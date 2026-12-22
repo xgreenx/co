@@ -290,6 +290,11 @@ impl Checkout {
     /// GitHub, whose `program` repository has this checkout's history and the checks `runs` of `rev`.
     fn github(&self, rev: &str, runs: Vec<ActionsRun>) -> FakeGitHub {
         let mut github = FakeGitHub::cloned(&self.root);
+        for run in &runs {
+            github
+                .attempts
+                .insert((PROGRAM_REPOSITORY.to_owned(), run.id), jobs(run));
+        }
         github
             .head_runs_at
             .insert((PROGRAM_REPOSITORY.to_owned(), rev.to_owned()), runs);
@@ -453,6 +458,18 @@ fn checked(rev: &str) -> ActionsRun {
     }
 }
 
+/// The jobs of `run`, which end as it did: one of its tests, and `ci` after it.
+fn jobs(run: &ActionsRun) -> Vec<JobAttempt> {
+    ["Tests on Linux", "ci"]
+        .map(|name| JobAttempt {
+            name: name.to_owned(),
+            attempt: run.attempt,
+            machine: true,
+            conclusion: run.conclusion.clone(),
+        })
+        .into()
+}
+
 /// The way there and back: a revert of the pin serves the kept binary of build/rust, and the pin again its own, with
 /// no build and no question to GitHub.
 #[test]
@@ -540,7 +557,7 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
     unanswered.fail_after = Some(0);
     let cases = [
         (&rev, vec![], "the newest: none"),
-        (&rev, vec![red.clone(), passed.clone()], "the newest: failure"),
+        (&rev, vec![red.clone(), passed.clone()], "is red on main"),
         (
             &rev,
             vec![ActionsRun {
@@ -724,6 +741,25 @@ fn a_passed_request_of_the_same_files_proves_a_commit_whose_own_run_has_no_red()
     assert_eq!(unborn.update().result, Ok(()));
 }
 
+/// GitHub ends a run as cancelled where one job got no machine, though another try at it passed.
+/// Break: ask the run for its conclusion.
+#[test]
+fn a_run_on_main_passed_when_its_gate_did() {
+    let mut scene = Squashed::open();
+    scene.github.merged_as.clear();
+    let rev = scene.rev.clone();
+    let run = &mut scene.runs(&rev)[0];
+    (run.status, run.conclusion) = ("completed".to_owned(), Some(Conclusion::Cancelled));
+    let jobs = [
+        (1, "Tests on macOS", false, "cancelled"),
+        (1, "Tests on macOS, second try", true, "success"),
+        (1, "ci", true, "success"),
+    ];
+    scene.tries(ON_MAIN, &jobs);
+    let ran = scene.update();
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+}
+
 /// Break: leave out main's red, or one of the conditions of `Pin::tested`, and its case is built.
 #[test]
 fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
@@ -731,7 +767,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
     let red = "is red on main";
     let unproven = "no pull request whose passed run tested the same files";
     type Change = fn(&mut Squashed);
-    let cases: [(&str, &str, Change); 17] = [
+    let cases: [(&str, &str, Change); 18] = [
         ("a red test", red, |s| {
             s.tries(ON_MAIN, &[(1, MAC, true, "failure"), (1, "ci", true, "failure")])
         }),
@@ -749,6 +785,16 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
         }),
         ("a red before one that runs", red, |s| {
             s.tries(ON_MAIN, &[(1, MAC, true, "failure"), (2, MAC, true, "")]);
+        }),
+        ("a red run before one that waits", red, |s| {
+            s.tries(ON_MAIN, &[(1, MAC, true, "failure")]);
+            let rev = s.rev.clone();
+            let waits = ActionsRun {
+                event: "workflow_dispatch".to_owned(),
+                id: ON_MAIN + 1,
+                ..s.runs(&rev)[0].clone()
+            };
+            s.runs(&rev).push(waits);
         }),
         ("no request", unproven, |s| s.github.merged_as.clear()),
         ("another request's merge", unproven, |s| {
@@ -870,7 +916,8 @@ fn a_commit_of_another_repository_is_not_built() {
     };
     github
         .head_runs_at
-        .insert((other.to_owned(), rev.clone()), vec![passed]);
+        .insert((other.to_owned(), rev.clone()), vec![passed.clone()]);
+    github.attempts.insert((other.to_owned(), passed.id), jobs(&passed));
 
     let ran = checkout.update_from(&github);
 
