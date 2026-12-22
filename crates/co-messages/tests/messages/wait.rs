@@ -483,10 +483,11 @@ fn the_caller_s_own_message_wakes_the_wait_and_another_s_does_not() {
 
 /// Break: look with the mailroom held and the append waits out the look.
 #[test]
-fn an_append_lands_within_100_ms_while_a_wait_looks() {
+fn an_append_lands_while_a_wait_looks() {
+    let look = Duration::from_secs(10);
     let (started, looking) = mpsc::channel();
     let ear = Ear {
-        sleep: Mutex::new(Some((Duration::from_secs(2), started))),
+        sleep: Mutex::new(Some((look, started))),
         ..Ear::default()
     };
     let desk = Desk::new(ear, &[]);
@@ -496,11 +497,7 @@ fn an_append_lands_within_100_ms_while_a_wait_looks() {
         .unwrap_or_else(|e| panic!("the wait never looked: {e}"));
     let appending = Instant::now();
     desk.append(&Message::due(1).to(LEAD));
-    assert!(
-        appending.elapsed() < Duration::from_millis(100),
-        "{:?}",
-        appending.elapsed()
-    );
+    assert!(appending.elapsed() < look / 2, "{:?}", appending.elapsed());
 }
 
 /// Names any caller the developer.

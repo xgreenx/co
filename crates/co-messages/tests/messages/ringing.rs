@@ -31,8 +31,8 @@ const CALLER: Caller = Caller {
 };
 /// Far enough ahead that only a record, never the ask's time, answers it.
 const LONG: Duration = Duration::from_secs(10);
-/// How soon a record answers an ask waiting for it.
-const WOKEN: Duration = Duration::from_millis(100);
+/// Within this an ask has answered on a loaded machine too, and one that waits out [`LONG`] has not.
+const WOKEN: Duration = Duration::from_secs(5);
 
 /// A developer and its lead, standing; `local_gone` left the staff.
 fn directory() -> Directory {
@@ -225,7 +225,7 @@ fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
 }
 
 #[test]
-fn a_record_wakes_an_ask_waiting_for_it_within_100_ms() {
+fn a_record_wakes_an_ask_waiting_for_it() {
     let desk = Desk::new();
     let seq = desk.seq();
     let answer = desk.aside(DueAsk {
