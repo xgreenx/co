@@ -358,7 +358,7 @@ fn a_note_is_held_against_what_members_read_already() -> Outcome {
 }
 
 /// A role's prompt, its brief, the company's rules and the lines the live triggers say are what members read; a file
-/// that is missing leaves the others, and the lessons at a prompt's end don't count. Break: read a prompt to its end.
+/// that is missing leaves the others.
 #[test]
 fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
     let checkout = tempfile::tempdir()?;
@@ -367,10 +367,7 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
         fs::create_dir_all(path.parent().unwrap_or(checkout.path()))?;
         fs::write(path, text)
     };
-    write(
-        ".claude/agents/developer.md",
-        "# Developer\n\nPush the branch once.\n\n## Company lessons\n\n- Push a branch that is stacked last.\n",
-    )?;
+    write(".claude/agents/developer.md", "# Developer\n\nPush the branch once.\n")?;
     write("docs/rules.md", "- Push nothing on a Friday.\n")?;
     let rule = |name: &str, live: bool| {
         format!(

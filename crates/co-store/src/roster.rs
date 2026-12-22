@@ -654,7 +654,7 @@ impl Roster {
         Staffing { gone: &self.fired }
     }
 
-    /// The task's members who owe no lessons: everybody but its manager, whose row closes it, when it is quiet; else
+    /// The task's members who owe no answer on what they learned: everybody but its manager when it is quiet; else
     /// its standing team leads, assigned to run the rounds and merge, a member on a company brief (the red team, which
     /// gets its messages alone), and whoever was fired since. `build` says which roles are briefed.
     pub fn owe_none<'t>(&self, task: &'t Task, build: &Build) -> Result<BTreeSet<&'t str>, ConfigError> {

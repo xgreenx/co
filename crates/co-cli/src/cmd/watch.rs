@@ -64,7 +64,6 @@ fn next(company: &Company<'_>, out: &mut dyn Write) -> Result<ExitCode, Refusal>
     let config = company.config()?;
     let reads = Reads {
         store: company.reader()?,
-        build: company.build(),
         merge: &config.approvals.merge,
         github: github.as_ref().map(|github| github as &dyn GitHub),
     };

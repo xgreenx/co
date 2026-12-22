@@ -193,7 +193,6 @@ fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
 /// What the task's owners read besides its events.
 struct Around {
     gone: BTreeSet<String>,
-    owe: Vec<String>,
     rows: Vec<Row>,
     merges: AtMerge,
 }
@@ -202,13 +201,12 @@ impl Around {
     fn new() -> Around {
         Around {
             gone: BTreeSet::new(),
-            owe: Vec::new(),
             rows: Vec::new(),
             merges: AtMerge::lead(),
         }
     }
 
-    /// Nobody gone or owing, and `merges` answering for the gate and GitHub.
+    /// Nobody gone, and `merges` answering for the gate and GitHub.
     fn merging(merges: AtMerge) -> Around {
         Around {
             merges,
@@ -220,7 +218,6 @@ impl Around {
         let staffing = Staffing { gone: &self.gone };
         let moves = Moves {
             staffing: &staffing,
-            owe: &self.owe,
             rows: &self.rows,
             merges: &self.merges,
         };
@@ -877,27 +874,9 @@ fn a_blocker_to_the_owner_holds_the_task() {
 }
 
 #[test]
-fn learning_is_each_member_owing_a_lessons_row_else_the_managers() {
+fn learning_is_the_managers_to_close() {
     let task_ = task(steps(&[Step::Execution, Step::Knowledge, Step::Learning]));
-    let owing = Around {
-        owe: vec![DEV.into(), ARCH.into()],
-        ..Around::new()
-    };
-    owing
-        .owners(&task_)
-        .is(&[(DEV, "your lessons row"), (ARCH, "your lessons row")], "");
     Around::new().owners(&task_).is(&[(MGR, "close it")], "");
-    let left = Around {
-        owe: vec!["local_left".into()],
-        ..Around::new()
-    };
-    left.owners(&task_).is(&[(MGR, "close it")], "");
-    let fired = Around {
-        owe: vec![DEV.into(), ARCH.into()],
-        gone: BTreeSet::from([ARCH.to_owned()]),
-        ..Around::new()
-    };
-    fired.owners(&task_).is(&[(DEV, "your lessons row")], "");
 }
 
 /// At clarification with a question to the owner open and a PR that waits on the manager's approval alone, the

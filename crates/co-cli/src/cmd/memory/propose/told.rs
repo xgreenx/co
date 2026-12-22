@@ -6,7 +6,6 @@ use std::fmt;
 
 use co_core::{Build, MANAGER};
 use co_memory::search::Bm25;
-use co_roles::roles::LESSONS_HEADING;
 
 use super::NEAREST;
 use crate::cmd::hook::triggers::Table;
@@ -80,8 +79,7 @@ impl ToldLines {
         let place = name
             .strip_prefix("../")
             .map_or_else(|| format!("build/{name}"), str::to_owned);
-        let lasting = text.lines().take_while(|line| line.trim_end() != LESSONS_HEADING);
-        let said = lasting.zip(1..).filter(|(line, _)| !line.trim().is_empty());
+        let said = text.lines().zip(1..).filter(|(line, _)| !line.trim().is_empty());
         self.0.extend(said.map(|(line, number)| ToldLine {
             place: format!("{place}:{number}"),
             text: line.trim().to_owned(),

@@ -124,8 +124,6 @@ pub struct Staffing<'m> {
 pub struct Moves<'m> {
     /// Who is around.
     pub staffing: &'m Staffing<'m>,
-    /// The members with no lessons row yet.
-    pub owe: &'m [String],
     /// The task's open plan rows, at execution.
     pub rows: &'m [Row],
     /// What the gate and GitHub say of its PRs.
@@ -144,8 +142,7 @@ impl<'t> Turns<'t, '_> {
     /// Whose move the task waits on, from its events alone. An open blocker to the owner holds it; another open blocker
     /// is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
     /// agreement is missing; discovery, planning and knowledge the team leads'; execution each open PR's turn, else
-    /// with no open PR the team leads', naming each open plan row; learning each member owing a lessons row, else the
-    /// managers'. Clarification rests but for its open PRs' turns, done rests, and so does a PR only the owner merges,
+    /// with no open PR the team leads', naming each open plan row; learning the managers'. Clarification rests but for its open PRs' turns, done rests, and so does a PR only the owner merges,
     /// except a covered one whose manager approve naming the covers is missing, which is the managers' move. A PR rests
     /// too while it is held until a time that has not settled, while it is the open PR whose head is its base, or, once
     /// reviewed or approved, on an outside author. A PR whose GitHub merge state conflicts, is behind or asks for
@@ -205,19 +202,7 @@ impl<'t> Turns<'t, '_> {
                 };
                 self.pr_owners(&managers, moves, idle)
             }
-            Step::Learning => {
-                let owing: Vec<&str> = moves
-                    .owe
-                    .iter()
-                    .filter(|m| task.members.contains_key(*m) && !gone.contains(*m))
-                    .map(String::as_str)
-                    .collect();
-                if owing.is_empty() {
-                    Owners::of([Found::new(&managers, "close it", "")], &managers)
-                } else {
-                    Owners::of([Found::new(&owing, "your lessons row", "")], &managers)
-                }
-            }
+            Step::Learning => Owners::of([Found::new(&managers, "close it", "")], &managers),
             step => Owners::of([Found::new(&leads, format!("move {step} on"), "")], &managers),
         }
     }

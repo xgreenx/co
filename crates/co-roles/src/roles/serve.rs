@@ -1,5 +1,5 @@
 //! What a checkout serves: its own personality export and each kept task pin's export and prompts, and the checks that
-//! they, the agent files and the lessons match their pins.
+//! they, and the agent files match their pins.
 //!
 //! A pin is a commit, so each folder is written once and served from its stamp after: a serve with nothing new reads
 //! only the keep list and the stamps, and starts no git. A verifying serve, `co roles sync` with no pin, compares
@@ -9,15 +9,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-use co_core::{Approvals, Build};
+use co_core::Build;
 
 use super::catalog::Catalog;
 use super::compose::Compose;
-use super::lessons::{self, Lessons};
 use super::personality::{Checkout, EXPORT, Personality, PersonalityError, Tree};
 use super::pins::{PinStates, TaskPin};
 use super::templates::Templates;
-use crate::knowledge::{Outside, Sentence};
 
 /// What a serve changed, and what it could not serve.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -171,17 +169,15 @@ impl Roles<'_> {
         Ok((personality, changed.into_iter().collect()))
     }
 
-    /// Why the export, the task pins' files, the agents or the lessons differ from their pins, and which template co
+    /// Why the export, the task pins' files, or the agents differ from their pins, and which template co
     /// cannot fill in. A checkout with no export yet, such as a fresh worktree, gets one first: an export that is absent
     /// has not drifted.
-    pub fn check(&self, catalog: &Catalog, approvals: &Approvals) -> Result<Vec<String>, PersonalityError> {
+    pub fn check(&self, catalog: &Catalog) -> Result<Vec<String>, PersonalityError> {
         if !self.personality.export.exists() {
             self.personality.sync()?;
         }
         let mut problems = self.personality.drift()?;
         problems.extend(self.pin_drift()?);
-        let rules = self.owner_rules()?;
-        problems.extend(Lessons(self.root).check(catalog, approvals, &rules)?);
         problems.extend(Templates::under(self.root).check());
         problems.extend(self.compose(catalog).drift(&self.personality.committed())?);
         Ok(problems)
@@ -192,17 +188,6 @@ impl Roles<'_> {
         Compose {
             root: self.root,
             catalog,
-        }
-    }
-
-    /// The owner's rules in the export of this checkout's pin, sentence by sentence.
-    pub fn owner_rules(&self) -> Result<Vec<Sentence>, PersonalityError> {
-        self.personality.sync()?;
-        let glob = self.personality.export.join("rules").join("*.jsonl");
-        let globs = [glob.to_string_lossy().into_owned()];
-        match Outside::unmatched(&globs)? {
-            Some(_) => Ok(Vec::new()),
-            None => Ok(lessons::rules(&globs)?),
         }
     }
 

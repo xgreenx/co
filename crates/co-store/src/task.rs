@@ -6,12 +6,12 @@ mod read;
 mod status;
 mod turn;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, PrSettled, Resolved, Route, Row, TEAM_LEAD, Verdict,
+    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, PrSettled, Resolved, Route, Row, TEAM_LEAD, Verdict,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -200,9 +200,11 @@ pub struct Task {
     pub route_note: String,
     /// Each step it took, its intake at its creation first.
     pub steps: Vec<Stepped>,
-    /// The members its close left owing a lessons row, by session, as its last `lessons-owed` record names them; none
-    /// before one, and again once it steps anywhere but done.
-    pub lessons_owed: Option<Vec<String>>,
+    /// The members its close left owing their answer on what they learned, by session, as its last `learned-owed`
+    /// record names them; none before one, and again once it steps anywhere but done.
+    pub learned_owed: Option<Vec<String>>,
+    /// Each member that said what it learned, by session, with the notes it named.
+    pub learned: BTreeMap<String, BTreeSet<NoteId>>,
     /// Each linked PR, with the member that linked it.
     pub prs: IndexMap<String, String>,
     /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
@@ -324,7 +326,7 @@ impl Task {
             Body::StepTaken(taken) => {
                 let step = taken.step.parse()?;
                 if step != Step::Done {
-                    self.lessons_owed = None;
+                    self.learned_owed = None;
                 }
                 self.steps.push(Stepped {
                     at: event.at,
@@ -333,7 +335,11 @@ impl Task {
                     note: taken.note.clone(),
                 });
             }
-            Body::LessonsOwed(owed) => self.lessons_owed = Some(owed.members.clone()),
+            Body::LearnedOwed(owed) => self.learned_owed = Some(owed.members.clone()),
+            Body::Learned(learned) => {
+                let member = self.member_id(&session).to_owned();
+                self.learned.entry(member).or_default().extend(learned.note);
+            }
             Body::PrLinked(linked) => {
                 self.prs.insert(linked.url.clone(), self.member_id(&session).to_owned());
                 if !linked.author.is_empty() {
@@ -407,9 +413,11 @@ impl Task {
         self.step() != Step::Done
     }
 
-    /// Whether its close left the member with session `member` owing a lessons row, written or not since.
+    /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
     pub fn left_owing(&self, member: &str) -> bool {
-        !self.open() && self.lessons_owed.iter().flatten().any(|owed| owed == member)
+        !self.open()
+            && !self.learned.contains_key(member)
+            && self.learned_owed.iter().flatten().any(|owed| owed == member)
     }
 
     /// Whether co's sync recorded the PR at `url` merged: a state GitHub never changes, so no one need ask it again.

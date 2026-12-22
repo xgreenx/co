@@ -1,5 +1,5 @@
 //! The company's writers' path into the curator's queue. While `build/memory.toml`'s `[intake]` is live, each
-//! lessons row `co lessons` writes, each decision `co decision add` records, each memory `co memory flag` flags, each
+//! decision `co decision add` records, each memory `co memory flag` flags, each
 //! memory `co memory propose` sends and each memory file of the listed projects goes to the curator, with what it came
 //! from: a session's Write or Edit sends its file, and `co memory propose --memory-files` sends every file whose text
 //! the queue lacks. A send that fails never undoes the write it follows: its writer says so on standard error.
@@ -11,7 +11,6 @@ use std::io::{self, Write as _};
 use co_core::Refusal;
 use co_core::company::OWNER;
 use co_ledger::decisions::Decision;
-use co_ledger::lessons::Lesson;
 use co_memory::{
     Flag, Flagged, Memory, MemoryFile, MemoryFolders, MemoryQueue, MemoryToml, Origin, OriginKind, SourceRef,
     SourceTime, SourceTimeError,
@@ -60,36 +59,6 @@ impl Intake {
     /// that source already.
     pub fn send(&self, source: String, text: &str, origin: Origin) -> Result<bool, Refusal> {
         Ok(self.queue.propose(Memory::of(source, text), origin, self.at)?)
-    }
-
-    /// Sends the lessons `added` to the task `task` by `co lessons` just now, each row found in `file`, its
-    /// `lessons.md` as it reads now; a `none` row is no lesson. The number queued.
-    pub fn lessons(&self, task: &str, file: &str, added: &[Lesson]) -> Result<usize, Refusal> {
-        let lines: Vec<&str> = file.lines().collect();
-        let mut queued = 0;
-        for lesson in added.iter().filter(|lesson| !lesson.none()) {
-            let row = lesson.to_string();
-            let Some(at) = lines.iter().rposition(|line| line.trim() == row) else {
-                return Err(Refusal::new(format!("{task}/lessons.md holds no row {row:?}")));
-            };
-            let source = SourceRef::Lesson {
-                task: task.to_owned(),
-                line: at + 1,
-            };
-            let text = format!(
-                "Trigger: {}\nLesson: {}\nEvidence: {}",
-                lesson.trigger, lesson.lesson, lesson.evidence
-            );
-            let mut origin = Origin::of(
-                OriginKind::Lesson,
-                Some(lesson.member.clone()),
-                self.now(),
-                vec![source.clone()],
-            );
-            origin.task = Some(task.to_owned());
-            queued += usize::from(self.send(source.to_string(), &text, origin)?);
-        }
-        Ok(queued)
     }
 
     /// Sends one of the owner's decisions as `co decision add` recorded it, word for word: whether it was queued.

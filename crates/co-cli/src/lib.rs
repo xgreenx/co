@@ -297,9 +297,9 @@ impl fmt::Display for Open<'_> {
                     "\n- unread {id} from {from} at {at}: read it (co msg show {id})",
                     from = from.0
                 )?,
-                Item::Lessons { task } => write!(
+                Item::Learned { task } => write!(
                     f,
-                    "\n- lessons {task}: write yours (co lessons {task} --body-file -, rows or none)"
+                    "\n- learned {task}: say what you learned (co memory learned {task} <N-… or nothing>)"
                 )?,
             }
         }
@@ -591,7 +591,7 @@ pub enum Area {
     /// `task`, `queue` and `publish`: the task store's commands.
     #[command(flatten)]
     Task(TaskArgs),
-    /// `decision`, `needs`, `remind`, `recall`, `lessons` and `curate`.
+    /// `decision`, `needs`, `remind` and `recall`.
     #[command(flatten)]
     Ledger(LedgerArgs),
     /// `cut`: the staff-cut judge over sessions' usage stops.

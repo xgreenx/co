@@ -7,7 +7,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use co_core::{Approvals, Build, Config};
+use co_core::Build;
 use co_fixtures::Prepared;
 use co_fixtures::github::Repo;
 use co_github::{Gh, GitHub, PinState};
@@ -32,12 +32,6 @@ const THINKING: &str = include_str!("../fixtures/roles/THINKING.md");
 /// Whether a task pin is on origin's main, as `co roles` reads it.
 pub(crate) fn merged(root: &Path, commit: &str) -> Result<PinState, PinStateError> {
     Ok(Gh::new("gh", "git").pin_state(root, commit)?)
-}
-
-/// The fixture build's approvals, which the lessons check reads credentials by.
-pub(crate) fn approvals() -> Outcome<Approvals> {
-    let build = Build::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/build"));
-    Ok(Config::load(&build)?.approvals)
 }
 
 /// A personality remote and a company checkout pinned to it.

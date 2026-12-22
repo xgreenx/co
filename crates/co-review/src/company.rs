@@ -6,13 +6,12 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LessonsOwed, MANAGER, Pinned,
+    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LearnedOwed, MANAGER, Pinned,
     Plan, PullRequestRef, PythonText, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Taken, Unassigned,
 };
 use co_github::github::gh::is_full_sha;
 use co_github::{GitHub, PinState};
 use co_ledger::LogError;
-use co_ledger::lessons::LessonError;
 use co_store::roster::{Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, LoadError, Task, Tasks};
@@ -39,9 +38,6 @@ pub enum CompanyError {
     /// The build's config does not read.
     #[error(transparent)]
     Config(#[from] ConfigError),
-    /// A lessons row does not take the line given.
-    #[error(transparent)]
-    Lesson(#[from] LessonError),
     /// A row of the notes log that does not read.
     #[error(transparent)]
     Log(#[from] LogError),
@@ -293,7 +289,7 @@ impl Company<'_> {
     }
 
     /// Ends `old`'s place on each open task it manages once `new` manages it too, as when the owner moves the manager to
-    /// another session, and on each closed task whose close left `old` owing a lessons row, whose record then names
+    /// another session, and on each closed task whose close left `old` owing its answer on what it learned, whose record then names
     /// `new` in its place; a line per task. The caller manages every such task, and all of it is checked before the
     /// first write. `old`'s verdicts, threads and PRs stay its own, and the conversations `records` holds for it stay
     /// the task's aliases of it, so the owner's word to it is still read once its process is gone.
@@ -361,12 +357,13 @@ impl Company<'_> {
                     write.append(&task.id, joined.into(), writer, None)?;
                 }
                 let mut task = self.append(write, &task.id, Unassigned { member: old.to_owned() }.into(), None)?;
-                if let Some(owed) = task.lessons_owed.as_ref().filter(|_| !task.open()) {
+                if task.left_owing(old) {
+                    let owed = task.learned_owed.iter().flatten();
                     let members = owed
-                        .iter()
+                        .filter(|member| task.left_owing(member))
                         .map(|member| if member == old { new } else { member.as_str() }.to_owned())
                         .collect();
-                    task = self.append(write, &task.id, LessonsOwed { members }.into(), None)?;
+                    task = self.append(write, &task.id, LearnedOwed { members }.into(), None)?;
                 }
                 let read = task.aliases.iter().filter(|(_, member)| *member == old);
                 let read = read.map(|(claude, _)| claude.as_str()).collect::<BTreeSet<_>>();

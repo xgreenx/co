@@ -74,8 +74,8 @@ impl Staff for Fixed {
     }
 }
 
-/// The closed tasks each member session owes a lessons row on, as the test sets them, or the refusal an unreadable
-/// lessons table gives.
+/// The closed tasks each member session owes its answer on, as the test sets them, or the refusal an unreadable
+/// store gives.
 struct Owes(Mutex<Result<Vec<(&'static str, &'static str)>, &'static str>>);
 
 impl Owes {
@@ -85,7 +85,7 @@ impl Owes {
 }
 
 impl Owing for Owes {
-    fn lessons(&self, member: &str) -> Result<Vec<TaskId>, Refusal> {
+    fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal> {
         let owed = self.0.lock().unwrap_or_else(|e| panic!("{e}"));
         let owed = owed.as_ref().map_err(|why| Refusal::new(*why))?;
         let mine = owed.iter().filter(|(by, _)| *by == member);
@@ -352,16 +352,16 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
     assert_eq!(desk.ask::<OpenRoute>(&()), Ok(Vec::new()));
 }
 
-/// After its unread messages and asks, the caller's open items name each closed task it owes a lessons row on,
-/// each holding its turn; another member's owed row is none of its, and an unreadable lessons table refuses the ask with
-/// the refusal its read gave. Break: drop the lessons from `queue.open`, and T-0002 and T-0004 hold nothing.
+/// After its unread messages and asks, the caller's open items name each closed task it owes its answer on,
+/// each holding its turn; another member's owed answer is none of its, and a store that does not read refuses the ask with
+/// the refusal its read gave. Break: drop the owed answers from `queue.open`, and T-0002 and T-0004 hold nothing.
 #[test]
-fn the_caller_s_open_items_end_with_the_closed_tasks_it_owes_lessons_on() {
+fn the_caller_s_open_items_end_with_the_closed_tasks_it_owes_its_answer_on() {
     let desk = Desk::new(&[sent(1, LEAD, &[ME], "an ask")]);
     desk.owing
         .set(Ok(vec![(ME, "T-0002"), (OTHER, "T-0003"), (ME, "T-0004")]));
     let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
-    let lessons = |task: &str| Item::Lessons {
+    let learned = |task: &str| Item::Learned {
         task: task.parse().unwrap_or_else(|e| panic!("{e}")),
     };
     let unread = Item::Unread {
@@ -371,13 +371,13 @@ fn the_caller_s_open_items_end_with_the_closed_tasks_it_owes_lessons_on() {
         wake: Wake::Now,
         landed: None,
     };
-    assert_eq!(open, [unread, lessons("T-0002"), lessons("T-0004")]);
+    assert_eq!(open, [unread, learned("T-0002"), learned("T-0004")]);
     assert!(open.iter().all(Item::holds_a_turn));
     desk.owing.set(Err(
-        "the daemon cannot read the lessons owed: /tasks/T-0002/lessons.md: Permission denied",
+        "the daemon cannot read the staff: /tasks/T-0002/events.jsonl: Permission denied",
     ));
     let refused = desk.ask::<OpenRoute>(&());
-    assert!(refused.is_err_and(|why| why.contains("/tasks/T-0002/lessons.md")));
+    assert!(refused.is_err_and(|why| why.contains("/tasks/T-0002/events.jsonl")));
 }
 
 #[test]

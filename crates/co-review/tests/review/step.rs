@@ -1,24 +1,13 @@
 //! test_task.py's Steps and Agreement: `co route` writes a task's route at triage, and `co step` moves it one step
-//! along that route; the manager alone closes it, recording each member who still owes a lessons row.
+//! along that route; the manager alone closes it, recording each member who has not said what it learned.
 
 use std::collections::BTreeSet;
-use std::fs;
 
-use co_core::{Assigned, Blocker, Decision, Resolved, RouteName, Routed, StepTaken, Verdict};
-use co_fixtures::pr;
+use co_core::{Assigned, Blocker, Decision, Learned, Resolved, RouteName, Routed, StepTaken, Verdict};
 use co_fixtures::tasks::verdict_of;
 use co_store::task::Step;
 
 use crate::fixture::{Desk, Outcome, Refused};
-
-/// The staffed task's members as test_task.py's `POSITIONS` names them: key, then position.
-const POSITIONS: [(&str, &str); 5] = [
-    ("developer", "developer"),
-    ("peer", "developer"),
-    ("team-lead", "team-lead"),
-    ("security-auditor", "security-auditor"),
-    ("architect", "architect"),
-];
 
 /// The keys of the triage questions answered yes.
 fn yes(keys: &[&str]) -> BTreeSet<String> {
@@ -26,23 +15,6 @@ fn yes(keys: &[&str]) -> BTreeSet<String> {
 }
 
 impl Desk {
-    /// `rows` appended to the task's `lessons.md`, each on its own line.
-    fn lessons(&self, rows: &[String]) -> Outcome {
-        let held = self.file("lessons.md");
-        fs::write(
-            self.path("lessons.md"),
-            format!("{held}{}", rows.iter().map(|r| format!("{r}\n")).collect::<String>()),
-        )?;
-        Ok(())
-    }
-
-    /// A `none` row from the manager and each of the staffed task's members.
-    fn everyone_wrote(&self) -> Outcome {
-        let mut rows = vec!["| manager | manager | | none | | 2026-11-01 | |".to_owned()];
-        rows.extend(POSITIONS.map(|(key, position)| format!("| {position} | dry-{key} | | none | | 2026-11-01 | |")));
-        self.lessons(&rows)
-    }
-
     /// `role`'s approve of the task's route.
     pub(crate) fn agree(&self, task_id: &str, role: &str) -> Outcome {
         let route = Verdict {
@@ -51,18 +23,6 @@ impl Desk {
             ..verdict_of(role, Decision::Approve)
         };
         self.write_to(task_id, role, route)
-    }
-
-    /// The rows of `task_id`'s `lessons.md` that read as a `none`, as `role | member`.
-    fn nones(&self, task_id: &str) -> Outcome<Vec<String>> {
-        let text = fs::read_to_string(self.store().root().join(task_id).join("lessons.md"))?;
-        Ok(text
-            .lines()
-            .filter_map(|line| {
-                let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-                (cells.len() == 9 && cells[4] == "none").then(|| format!("{} | {}", cells[1], cells[2]))
-            })
-            .collect())
     }
 }
 
@@ -140,50 +100,42 @@ fn only_the_manager_closes() -> Outcome {
     Ok(())
 }
 
-/// The close waits for no lessons; it records each member who owes a row and has none, by session.
-/// Break: refuse the close while a row is owed, or record no `lessons-owed`, and the close fails or names nobody.
+/// The close waits for nobody's answer; it records each member who has not said what it learned, by session. A quiet
+/// task owes its manager's alone, and one with every answer in names nobody. Break: record no `learned-owed`, and the
+/// close names nobody; count a member who answered, and it is asked twice.
 #[test]
-fn done_records_each_member_still_owing_a_lessons_row() -> Outcome {
-    let desk = Desk::open()?;
-    desk.write_as("architect", verdict_of("architect", Decision::Changes))?;
-    for step in [Step::Knowledge, Step::Learning] {
-        desk.co("manager").step(&desk.task, step, "")?;
+fn done_records_each_member_who_has_not_said_what_it_learned() -> Outcome {
+    for (sent_back, said, owed) in [
+        (
+            true,
+            &["developer"][..],
+            &["manager", "peer", "team-lead", "security-auditor", "architect"][..],
+        ),
+        (false, &[], &["manager"]),
+        (false, &["manager"], &[]),
+    ] {
+        let desk = Desk::open()?;
+        if sent_back {
+            desk.write_as("architect", verdict_of("architect", Decision::Changes))?;
+        }
+        for step in [Step::Knowledge, Step::Learning] {
+            desk.co("manager").step(&desk.task, step, "")?;
+        }
+        for key in said {
+            desk.co(key).learned(&desk.task, Learned { note: None })?;
+        }
+        let task = desk.co("manager").step(&desk.task, Step::Done, "")?;
+        let owed: Vec<String> = owed.iter().map(|key| format!("local_{key}")).collect();
+        assert_eq!(task.step(), Step::Done);
+        assert_eq!(task.learned_owed, (!owed.is_empty()).then_some(owed), "{said:?}");
     }
-    desk.lessons(&[
-        concat!(
-            "| developer | dry-developer | review found the class late | Audit every sibling site at the first \
-             finding. | ",
-            pr!(5),
-            " | 2026-11-01 | |"
-        )
-        .to_owned(),
-        "| developer | dry-somebody-else | | none | | 2026-11-01 | |".to_owned(),
-    ])?;
-    let task = desk.co("manager").step(&desk.task, Step::Done, "")?;
-    assert_eq!(task.step(), Step::Done);
-    let owed = ["manager", "peer", "team-lead", "security-auditor", "architect"].map(|key| format!("local_{key}"));
-    assert_eq!(task.lessons_owed, Some(owed.to_vec()));
-    assert!(task.left_owing("local_peer") && !task.left_owing("local_developer"));
     Ok(())
 }
 
-/// A close with every row in records nobody owing one. Break: record `lessons-owed` with no member, and a reader
-/// takes the empty record for a close that owes.
+/// test_the_manager_closes_a_stopped_task_from_any_step. Break: record who owes an answer on a `stopped:` close too, and
+/// a member who left is asked.
 #[test]
-fn a_close_with_every_row_in_records_nobody_owing() -> Outcome {
-    let desk = Desk::open()?;
-    for step in [Step::Knowledge, Step::Learning] {
-        desk.co("manager").step(&desk.task, step, "")?;
-    }
-    desk.everyone_wrote()?;
-    let task = desk.co("manager").step(&desk.task, Step::Done, "")?;
-    assert_eq!((task.step(), task.lessons_owed), (Step::Done, None));
-    Ok(())
-}
-
-/// test_the_manager_closes_a_stopped_task_from_any_step_and_none_stands_in_for_members_who_left.
-#[test]
-fn the_manager_closes_a_stopped_task_from_any_step_and_none_stands_in_for_members_who_left() -> Outcome {
+fn the_manager_closes_a_stopped_task_from_any_step_and_nobody_is_asked() -> Outcome {
     let desk = Desk::open()?;
     let fresh = desk.open_task("Steps")?;
     desk.write_to(
@@ -217,7 +169,7 @@ fn the_manager_closes_a_stopped_task_from_any_step_and_none_stands_in_for_member
         task.steps.last().map(|s| (s.step, s.note.as_str())),
         Some((Step::Done, "stopped: the owner stopped the pilot"))
     );
-    assert_eq!(desk.nones(&fresh)?, ["manager | manager", "developer | dry-gone"]);
+    assert_eq!(task.learned_owed, None);
     assert_eq!(
         desk.co("manager").step(&fresh, Step::Done, "stopped: again").refused(),
         format!("{fresh} is at done; the next step is none, not done.")
@@ -225,19 +177,9 @@ fn the_manager_closes_a_stopped_task_from_any_step_and_none_stands_in_for_member
     Ok(())
 }
 
-/// test_a_stopped_quiet_task_gets_the_managers_none_alone.
+/// test_done_needs_blockers_resolved; a finished task closed early records who has not said what it learned.
 #[test]
-fn a_stopped_quiet_task_gets_the_managers_none_alone() -> Outcome {
-    let desk = Desk::open()?;
-    desk.co("manager")
-        .step(&desk.task, Step::Done, "stopped: the owner dropped it")?;
-    assert_eq!(desk.nones(&desk.task)?, ["manager | manager"]);
-    Ok(())
-}
-
-/// test_done_needs_blockers_resolved; a finished task closed early records the rows still owed.
-#[test]
-fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_the_rows_owed() -> Outcome {
+fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_who_owes_an_answer() -> Outcome {
     let desk = Desk::open()?;
     desk.write_as(
         "developer",
@@ -267,30 +209,7 @@ fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_the_rows
         .co("manager")
         .step(&desk.task, Step::Done, "finished: PR 9 merged")?;
     assert_eq!(task.step(), Step::Done);
-    assert_eq!(task.lessons_owed.map(|owed| owed.len()), Some(6));
-    Ok(())
-}
-
-/// test_done_refuses_a_credential_in_the_lessons.
-#[test]
-fn done_refuses_a_credential_in_the_lessons() -> Outcome {
-    let desk = Desk::open()?;
-    for step in [Step::Knowledge, Step::Learning] {
-        desk.co("manager").step(&desk.task, step, "")?;
-    }
-    desk.everyone_wrote()?;
-    desk.lessons(&[format!(
-        "| developer | dry-developer | | Use the token ghp_{} | | 2026-11-01 | |",
-        "a".repeat(36)
-    )])?;
-    let refused = desk.co("manager").step(&desk.task, Step::Done, "").refused();
-    assert!(
-        refused.starts_with(&format!(
-            "{} holds a credential (ghp_aa…)",
-            desk.path("lessons.md").display()
-        )),
-        "{refused}"
-    );
+    assert_eq!(task.learned_owed.map(|owed| owed.len()), Some(6));
     Ok(())
 }
 
