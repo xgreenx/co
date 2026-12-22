@@ -1852,14 +1852,21 @@ fn a_burst_heard_during_a_tick_costs_one_more_tick() {
     let daemon = Arc::new(Appends::default());
     let turning = Turning::start(bench.ringing(&daemon));
     daemon.wait_for_asks(1);
-    *bench.staff.slow.lock().unwrap() = Some(Duration::from_secs(1));
+    // A tick reads the hold, so it lasts until the test lets go of it, however long the saves take.
+    let hold = bench.staff.hold.lock().unwrap();
     bench.staff_saves();
-    thread::sleep(Duration::from_millis(200));
+    let saved = Instant::now();
+    while bench.staff.ticks.load(Ordering::SeqCst) == 0 {
+        assert!(saved.elapsed() < Duration::from_secs(10), "no tick");
+        thread::sleep(Duration::from_millis(10));
+    }
     for _ in 0..20 {
         bench.staff_saves();
         thread::sleep(Duration::from_millis(10));
     }
-    thread::sleep(Duration::from_millis(1500));
+    thread::sleep(Duration::from_millis(500));
+    drop(hold);
+    thread::sleep(Duration::from_millis(500));
     let ticks = bench.staff.ticks.load(Ordering::SeqCst);
     turning.stop(|| bench.staff_saves());
     assert!(ticks <= 2, "{ticks} ticks");

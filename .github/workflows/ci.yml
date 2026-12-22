@@ -46,18 +46,19 @@ jobs:
             run: |
               cargo nextest run --locked --no-fail-fast
               cargo test --locked --doc
-          - name: Lints on macOS
-            os: macos-26
-            run: cargo clippy --locked --all-targets -- -D warnings
-          - name: Tests on macOS
-            os: macos-26
+          # One job for lints and tests, as a macOS machine can take minutes to come.
+          - name: Lints and tests on macOS
+            os: macos-15
             nextest: universal-apple-darwin
             sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
             # A pull request's tests of the crates that hold macOS code and of the programs compiled for macOS alone;
             # `main` runs every test.
-            run: >-
-              cargo nextest run --locked --no-fail-fast -E '${{ github.event_name != 'pull_request' && 'all()' ||
-              'package(co-core) + package(co-messages) + package(co-staff) + package(co-sys) + package(co-watch) + binary_id(co-cli::daemon) + binary_id(co-cli::update)' }}'
+            tests: >-
+              ${{ github.event_name != 'pull_request' && 'all()' ||
+              'package(co-core) + package(co-messages) + package(co-staff) + package(co-sys) + package(co-watch) + binary_id(co-cli::daemon) + binary_id(co-cli::update)' }}
+            run: |
+              cargo clippy --locked --all-targets -- -D warnings
+              cargo nextest run --locked --no-fail-fast -E "$TESTS"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +78,9 @@ jobs:
           file="$RUNNER_TEMP/nextest.tar.gz"
           curl -fsSL --retry 3 -o "$file" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$TARGET.tar.gz"
           echo "$SHA256  $file" | shasum -a 256 -c -
-          tar -xzf "$file" -C "$HOME/.cargo/bin" cargo-nextest
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$file" -C "$RUNNER_TEMP/bin" cargo-nextest
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Restore the dependencies' build
         id: cache
@@ -90,6 +93,8 @@ jobs:
           key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
 
       - name: ${{ matrix.name }}
+        env:
+          TESTS: ${{ matrix.tests }}
         run: |
           # The tests commit, and a runner has no git identity.
           git config --global user.name CI
