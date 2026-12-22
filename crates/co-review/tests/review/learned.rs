@@ -30,7 +30,13 @@ fn a_member_names_a_note_it_wrote() -> Outcome {
         .refused();
     assert!(taken.contains("dry-developer's note"), "{taken}");
     let task = desk.co("developer").learned(&desk.task, Learned { note: Some(id) })?;
-    let notes: Vec<NoteId> = task.learned["local_developer"].iter().copied().collect();
+    let notes: Vec<NoteId> = task
+        .learned
+        .get("local_developer")
+        .into_iter()
+        .flatten()
+        .copied()
+        .collect();
     assert_eq!(notes, [id]);
     Ok(())
 }
