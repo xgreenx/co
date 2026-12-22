@@ -632,8 +632,8 @@ impl Update<'_> {
     }
 
     /// Builds `sources` with the settings and tables of the main checkout and answers the path of its `co`: the
-    /// checkout's own workspace in its `target`, a pinned commit in [`Update::builds`], whatever the environment's
-    /// target folder. cargo's diagnostics go to `err`.
+    /// checkout's own workspace in its `target`, a pinned commit in the emptied `target` of [`Update::builds`],
+    /// whatever the environment's target folder. cargo's diagnostics go to `err`.
     fn build(&self, sources: &Sources, err: &mut dyn Write) -> Result<PathBuf, Stop> {
         let tree = &sources.tree;
         let rust = self.checkout.join(WORKSPACE);
@@ -641,6 +641,14 @@ impl Update<'_> {
             Some(_) => self.builds.join("target"),
             None => rust.join("target"),
         };
+        // Of two commits of one repository cargo takes the crates its target folder already holds for both.
+        if sources.pin.is_some()
+            && let Err(e) = fs::remove_dir_all(&target)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            let why = format!("{} was not emptied: {e}; {CURRENT} still serves", target.display());
+            return Err(Stop::new(Some(tree), Step::Other, why));
+        }
         // From the commit, not from the checkout's file, which may change during the build.
         let settings = target.join("company.toml");
         let committed = self.printed(&["show", &format!("HEAD:{SETTINGS}")])?;

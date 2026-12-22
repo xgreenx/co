@@ -42,7 +42,8 @@ use tempfile::TempDir;
 /// names it in a compiler-artifact line as cargo writes one, after a line that is not JSON, one that is no object and a
 /// library's artifact and before another binary's, counts its builds, takes SLOW seconds when set, and with MOVE set
 /// commits a change to build/rust during its first build; with EDIT set it leaves other text in build/company.toml
-/// before it reads its settings; its `install` writes the binary into cargo's install root. The binary prints the tree it was built from, lists `msg`, `msg send` and `msg wait`
+/// before it reads its settings; its `install` writes the binary into cargo's install root, and as cargo does for
+/// two commits of one repository, installs again what its target folder already holds. The binary prints the tree it was built from, lists `msg`, `msg send` and `msg wait`
 /// as its commands, and like clap refuses an unknown flag; its --help fails when BROKEN is set, and the --help of the
 /// words LACKS names fails.
 const CARGO: &str = r#"#!/bin/sh
@@ -57,6 +58,10 @@ printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
 echo "$CO_BUILD" > "$SETTINGS.build"
+if [ "$1" = install ]; then
+  [ ! -f "$CARGO_TARGET_DIR/compiled" ] || cp "$CARGO_TARGET_DIR/compiled" "$out/co"
+  cp "$out/co" "$CARGO_TARGET_DIR/compiled"
+fi
 chmod +x "$out/co"
 echo "a build script's line"
 echo "[1]"
@@ -493,6 +498,22 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     assert_eq!(checkout.update_from(&silent).result, Ok(()));
     assert_eq!(checkout.serves(), format!("built {pinned}"));
     assert_eq!(checkout.builds(), 2);
+}
+
+#[test]
+fn a_new_pin_serves_its_own_commit() {
+    let checkout = Checkout::open();
+    let first = checkout.git(&["rev-parse", "HEAD"]);
+    checkout.pin(&first);
+    let ran = checkout.update_from(&checkout.github(&first, vec![checked(&first)]));
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+
+    let second = checkout.git(&["rev-parse", "HEAD"]);
+    checkout.pin(&second);
+    let ran = checkout.update_from(&checkout.github(&second, vec![checked(&second)]));
+
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.serves(), format!("built {}", checkout.pinned(&second)));
 }
 
 /// Break: leave out a condition of `Pin::checks` or of `Pin::prove`, and its case builds.
