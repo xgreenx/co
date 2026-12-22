@@ -1,0 +1,7 @@
+# Lines no Python co of today writes, each a case the reader refuses or reads its own way.
+newer = '{"v":2,"at":"2026-12-15T10:00:00+00:00","kind":"verdict","session":"local_a","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","decision":"approve","since_base":"x"}'
+unversioned = '{"at":"2026-12-15T10:00:00+00:00","kind":"pinned","session":"local_a","commit":"abc"}'
+zero = '{"v":0,"at":"2026-12-15T10:00:00+00:00","kind":"pinned","session":"local_a","commit":"abc"}'
+unknown_kind = '{"v":1,"at":"2026-12-15T10:00:00+00:00","kind":"hired","session":"local_a","member":"m"}'
+no_moment = '{"v":1,"at":"2026-12-15T10:00Z","kind":"pinned","session":"local_a","commit":"abc"}'
+no_session = '{"v":1,"at":"2026-12-15T10:00:00+00:00","kind":"pinned","commit":"abc"}'

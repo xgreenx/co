@@ -1,0 +1,175 @@
+//! What a gh call writes in the repository of co's own code, which strangers read: the search `build/names.sh` runs on
+//! its words and files before gh does, and any name, id or credential it finds stops the call. A search that cannot
+//! run stops it too.
+
+use std::fs::File;
+use std::io::{Read, Seek};
+use std::path::PathBuf;
+
+use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
+use co_core::{Build, Command, CommandRunner, Repo, RepoError, System};
+
+use super::{GhCall, Shim, ShimError, Source, TIMEOUT};
+use crate::args::{API_VALUED, Flag};
+
+/// A repository strangers read, and the search each text written there passes.
+#[derive(Clone, Debug)]
+pub struct Public {
+    /// The repository.
+    repo: Repo,
+    /// The program that searches: `<search> text` reads a text on standard input, exits 0 when it finds nothing and
+    /// prints what it finds.
+    search: PathBuf,
+}
+
+/// The long flags of a gh command that name a file it sends the text of.
+const FILES: [&str; 3] = ["--body-file", "--notes-file", "--recover"];
+
+/// The short flags of gh's PR, issue and release commands that take a text, a name or a branch: what follows one in
+/// its word is its value.
+const VALUED: &str = "abtncBHlpAqRT";
+
+/// The words of a gh call that gh may send, and the files and standard input it reads them from.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Sent {
+    /// Every argument but a file's name.
+    words: Vec<String>,
+    /// What the call reads.
+    files: Vec<Source>,
+}
+
+impl Sent {
+    /// What `call` sends.
+    fn of(call: GhCall<'_>) -> Sent {
+        let command = call.0.iter().find(|a| !a.starts_with('-')).map(String::as_str);
+        let fields = matches!(command, Some("api" | "workflow"));
+        let mut sent = Sent::default();
+        let mut rest = call.0.iter();
+        while let Some(arg) = rest.next() {
+            if !arg.starts_with('-') || arg == "-" {
+                sent.words.push(arg.clone());
+            } else if fields {
+                sent.field(Flag::of(arg), &mut rest);
+            } else if let Some(attached) = Sent::file_flag(arg) {
+                let file = attached.or_else(|| rest.next().cloned()).unwrap_or_default();
+                sent.files.push(Source::named(file));
+            } else {
+                sent.words.push(arg.strip_prefix("-R").unwrap_or(arg).to_owned());
+            }
+        }
+        sent
+    }
+
+    /// Takes a flag of `gh api` or `gh workflow run`, its value from `rest` where none is attached. `--input x` and
+    /// `-F key=@x` read `x`.
+    fn field<'a>(&mut self, flag: Flag, rest: &mut impl Iterator<Item = &'a String>) {
+        if !API_VALUED.contains(&flag.name.as_str()) {
+            self.words.push(flag.name);
+            return;
+        }
+        let value = flag.value.or_else(|| rest.next().cloned()).unwrap_or_default();
+        match (flag.name.as_str(), value.split_once("=@")) {
+            ("--input", _) => self.files.push(Source::named(value)),
+            ("-F" | "--field", Some((key, file))) if !key.contains('=') => {
+                self.words.push(key.to_owned());
+                self.files.push(Source::named(file.to_owned()));
+            }
+            _ => self.words.push(value),
+        }
+    }
+
+    /// The value attached to `arg`, if it is a flag that names a file: one of [`FILES`], or `-F` at the end of a run of
+    /// short flags such as `-dF`. None for any other flag.
+    fn file_flag(arg: &str) -> Option<Option<String>> {
+        if let Some(long) = FILES.iter().find_map(|name| arg.strip_prefix(name)) {
+            return match long.strip_prefix('=') {
+                Some(file) => Some(Some(file.to_owned())),
+                None => long.is_empty().then_some(None),
+            };
+        }
+        if arg.starts_with("--") {
+            return None;
+        }
+        let (flags, file) = arg[1..].split_once('F')?;
+        if flags.contains(|c| VALUED.contains(c)) {
+            return None;
+        }
+        let file = file.strip_prefix('=').unwrap_or(file);
+        Some((!file.is_empty()).then(|| file.to_owned()))
+    }
+}
+
+impl Public {
+    /// `repo`, whose texts `search` reads.
+    pub fn new(repo: Repo, search: impl Into<PathBuf>) -> Public {
+        Public {
+            repo,
+            search: search.into(),
+        }
+    }
+
+    /// The repository of co's own code, searched by the program in `build`; None while co's code lies in the company's
+    /// own repository, whose texts name the company freely.
+    pub fn of(build: &Build) -> Result<Option<Public>, RepoError> {
+        if PROGRAM_REPOSITORY.eq_ignore_ascii_case(REPOSITORY) {
+            return Ok(None);
+        }
+        Ok(Some(Public::new(
+            PROGRAM_REPOSITORY.parse()?,
+            build.path().join("names.sh"),
+        )))
+    }
+
+    /// Whether a call that writes to `repo` writes here: by its name or its link there, or by a link of its own.
+    pub(super) fn takes(&self, repo: &str, call: GhCall<'_>) -> bool {
+        self.repo.named_in(repo) || call.links().any(|linked| self.repo.named_in(&linked))
+    }
+}
+
+impl Shim<'_> {
+    /// Refuses `call`, a write to the repository `public`, when the search finds something in what it sends or cannot
+    /// run. `input` is the standard input already read, else it is read from `stdin` where the call takes it; either way
+    /// gh reads it from its start.
+    pub(super) fn screen(
+        &self,
+        public: &Public,
+        call: GhCall<'_>,
+        mut input: Option<File>,
+        stdin: &mut impl Read,
+    ) -> Result<Option<File>, ShimError> {
+        let Sent { words, files } = Sent::of(call);
+        let mut sent = words.join("\n").into_bytes();
+        for file in files {
+            sent.push(b'\n');
+            match file {
+                Source::Argument(said) => sent.extend(said.into_bytes()),
+                Source::File(name) => {
+                    sent.extend(
+                        self.body_file(&name)
+                            .ok_or_else(|| ShimError::Unsearched(name.clone()))?,
+                    );
+                }
+                Source::Input => {
+                    if let Some(kept) = &mut input {
+                        kept.read_to_end(&mut sent)?;
+                        kept.rewind()?;
+                    } else {
+                        let (kept, bytes) = Shim::keep(tempfile::tempfile()?, stdin)?;
+                        sent.extend(bytes);
+                        input = Some(kept);
+                    }
+                }
+            }
+        }
+        let search = [public.search.display().to_string(), "text".to_owned()];
+        let command = Command::new(search, TIMEOUT).env(self.env.clone().real()).input(sent);
+        let done = System::default().run(&command)?;
+        if done.succeeded() {
+            return Ok(input);
+        }
+        Err(ShimError::Public {
+            repo: public.repo.clone(),
+            said: String::from_utf8_lossy(&done.stderr).trim().to_owned(),
+        })
+    }
+}

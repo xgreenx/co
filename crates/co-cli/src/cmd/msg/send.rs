@@ -1,0 +1,234 @@
+//! `co msg send`: a message's text, its addresses and its merge line, and what the send prints.
+
+use super::{ANSWER, Mail, Opener, Print as _, asks::Unexpected};
+use clap::Args;
+use co_core::daemon::ask;
+use co_core::{AskedMethod, PullRequestRef, Refusal};
+use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
+use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
+use std::convert::Infallible;
+use std::fmt;
+use std::fs;
+use std::io::{self, Read as _};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::str::FromStr;
+
+/// Where a message's text comes from: a file, or standard input for `-`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BodyFile {
+    /// Standard input.
+    Stdin,
+    /// A file.
+    Path(PathBuf),
+}
+
+impl FromStr for BodyFile {
+    type Err = Infallible;
+
+    fn from_str(text: &str) -> Result<BodyFile, Self::Err> {
+        Ok(match text {
+            "-" => BodyFile::Stdin,
+            path => BodyFile::Path(PathBuf::from(path)),
+        })
+    }
+}
+
+impl fmt::Display for BodyFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BodyFile::Stdin => f.write_str("-"),
+            BodyFile::Path(path) => write!(f, "{}", path.display()),
+        }
+    }
+}
+
+impl BodyFile {
+    /// The text it holds.
+    pub fn read(&self) -> Result<String, Refusal> {
+        let read = match self {
+            BodyFile::Stdin => {
+                let mut text = String::new();
+                io::stdin().read_to_string(&mut text).map(|_| text)
+            }
+            BodyFile::Path(path) => fs::read_to_string(path),
+        };
+        read.map_err(|e| Refusal::new(format!("cannot read --body-file {self}: {e}")))
+    }
+}
+
+/// The branch a merge line's head merges into, its repository's main, by its full ref so a tag of that name cannot
+/// answer for it.
+const MAIN: &str = "refs/heads/main";
+
+/// `co msg send`.
+#[derive(Debug, Args)]
+pub struct Send {
+    /// A session name or local_… id, a role, or manager.
+    pub to: String,
+    /// The message; - reads standard input.
+    #[arg(long)]
+    pub body_file: BodyFile,
+    /// An FYI: it needs no answer, so it never keeps the recipient busy nor stays an open ask, and it rides with the
+    /// recipient's next prompt. With `--re`, an acknowledgement: it closes the ask and rides with the asker's next
+    /// wake; an answer that unblocks the asker goes without it, and prompts.
+    #[arg(long)]
+    pub notice: bool,
+    /// A review sent to `reviewer` may go to a free performance engineer when no reviewer is free.
+    #[arg(long)]
+    pub no_deadline: bool,
+    /// The ask of yours, `M-…`, this message answers: it leaves your queue, and `to` must name its sender. One that is
+    /// no open ask of yours is answered by a plain message.
+    #[arg(long, conflicts_with = "no_deadline")]
+    pub re: Option<MessageId>,
+    /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>` and
+    /// `merges by <method>` above the body: the main commit the head last merged in, read from GitHub, and the method
+    /// approvals.toml gives the repository. Its merge answers it and tells
+    /// you with a notice that rides, or prompts when another head was merged.
+    #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re", "no_deadline"])]
+    pub merge: Option<PullRequestRef>,
+    /// With `--merge`: the head to merge.
+    #[arg(long, requires = "merge")]
+    pub sha: Option<String>,
+}
+
+impl Send {
+    /// How it meets the caller's queue.
+    pub fn queue(&self) -> QueueCheck {
+        QueueCheck::Resolve
+    }
+
+    /// What it asks of its recipients: a notice with `--notice`, else an ask.
+    pub fn kind(&self) -> Kind {
+        if self.notice { Kind::Notice } else { Kind::Ask }
+    }
+
+    /// Runs it, to the exit code it ends with.
+    pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
+        let text = self.body_file.read()?;
+        let merge = self.merge_ask(mail.github)?;
+        let landing = match &merge {
+            Some(merge) => Some(Landing {
+                tested_on: merge.tested_on.clone(),
+                method: (mail.method)(&merge.pr.repo)?,
+            }),
+            None => None,
+        };
+        let mut plain = None;
+        let sent = match self.re {
+            Some(item) => {
+                let answer = Resolve::Re {
+                    item,
+                    to: self.to.clone(),
+                    text,
+                    notice: self.notice,
+                };
+                let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
+                plain = matches!(resolved, Resolved::Plain(_)).then_some(item);
+                resolved.sent().map_err(Unexpected::Parked)?
+            }
+            None => {
+                let text = match merge.as_ref().zip(landing.as_ref()) {
+                    Some((MergeAsk { pr, sha, .. }, landing)) => format!("merge {pr} at {sha}\n{landing}{text}"),
+                    None => text,
+                };
+                let outgoing = Outgoing {
+                    kind: self.kind(),
+                    address: self.to.clone(),
+                    text,
+                    no_deadline: self.no_deadline,
+                    merge,
+                };
+                ask::<SendRoute>(mail.daemon, &outgoing, ANSWER)?
+            }
+        };
+        mail.out.print(Sent {
+            address: &self.to,
+            sent: &sent,
+        })?;
+        if let Some(item) = plain {
+            mail.out.print(format_args!(
+                "{item} is no open ask of yours, so it went as a plain message\n"
+            ))?;
+        }
+        if let Some(landing) = landing {
+            mail.out.print(landing)?;
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// The merge line `--merge` and `--sha` ask, with the main commit its head was tested on: the merge base of the
+    /// head and its repository's main as GitHub holds them now. None without `--merge`.
+    fn merge_ask(&self, github: &Opener<'_>) -> Result<Option<MergeAsk>, Refusal> {
+        let Some((pr, sha)) = self.merge.clone().zip(self.sha.clone()) else {
+            return Ok(None);
+        };
+        let tested_on = github()?.merge_base(pr.repo.as_str(), MAIN, &sha).map_err(|e| {
+            Refusal::new(format!(
+                "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
+                pr.repo
+            ))
+        })?;
+        Ok(Some(MergeAsk { pr, sha, tested_on }))
+    }
+}
+
+/// What a merge line adds to its author's words, for the manager and the author alike.
+struct Landing {
+    /// The main commit the head's checks ran on.
+    tested_on: String,
+    /// How the repository's pull requests merge, by approvals.toml.
+    method: AskedMethod,
+}
+
+impl fmt::Display for Landing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "tested on {}\nmerges by {}", self.tested_on, self.method)
+    }
+}
+
+/// The line `co msg send` prints: the id, the address, who got it, whose session rang and who cannot hear it; then a
+/// line for each member its limits kept it from, and one naming the messages it cites that its sender or a recipient
+/// cannot open.
+pub(crate) struct Sent<'a> {
+    /// The address it was sent to.
+    pub(crate) address: &'a str,
+    /// Who got it.
+    pub(crate) sent: &'a SentTo,
+}
+
+impl fmt::Display for Sent<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = |rang: bool| {
+            self.sent
+                .to
+                .iter()
+                .filter(move |r| r.rang || !rang)
+                .map(|r| r.name.0.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        write!(f, "sent {} to {}: {}", self.sent.id, self.address, names(false))?;
+        let rang = names(true);
+        if !rang.is_empty() {
+            write!(f, "; rang the session of {rang}")?;
+        }
+        for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name.0, r.deaf.as_ref()?))) {
+            write!(f, "; {name} was {deaf}")?;
+        }
+        writeln!(f)?;
+        for over in &self.sent.passed_over {
+            writeln!(f, "passed over {over}.")?;
+        }
+        let unopened = &self.sent.unopened;
+        if !unopened.is_empty() {
+            let ids = unopened.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+            let it = if unopened.len() == 1 { "it" } else { "them" };
+            writeln!(
+                f,
+                "it cites {ids}, which you or a recipient cannot open: quote the part they need instead of {it}."
+            )?;
+        }
+        Ok(())
+    }
+}

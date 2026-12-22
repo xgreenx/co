@@ -1,0 +1,382 @@
+//! The daemon's tally: every member's logs read as they grow and kept, so an answer reads only what grew since the
+//! last and attributes the kept turns to tasks as the store names them then.
+
+mod attribution;
+mod listing;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::convert::Infallible;
+use std::fs;
+use std::mem;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use co_core::company::USAGE_HISTORY_TASK;
+use co_core::daemon::Serves;
+use co_core::{Build, Home, SessionRecords, Sessions};
+use co_store::store::{API_HISTORY, Store};
+use jiff::Timestamp;
+
+use crate::document::{Ask, Document, UsageRoute};
+use crate::job::Jobs;
+use crate::kept::{Kept, Loaded};
+use crate::lines::Reader;
+use crate::live::Meta;
+use crate::log::{Cursor, Entry, Grown, Kind, Log, PIECE};
+use crate::mail::Mail;
+use listing::Listing;
+
+/// Where the tally reads and keeps.
+#[derive(Clone, Debug)]
+pub struct Places {
+    /// Claude Code's transcripts, `~/.claude/projects`.
+    pub projects: PathBuf,
+    /// Claude Code's records of its running processes, `~/.claude/sessions`.
+    pub sessions: SessionRecords,
+    /// The harness launchers' folders, `~/.cache/co-harness`: Kimi Code's session logs and the launchers' records.
+    pub harness: PathBuf,
+    /// What each session's `co agent` jobs spent.
+    pub jobs: Jobs,
+    /// `co`'s message log, the daemon's mailroom folder.
+    pub messages: PathBuf,
+    /// The company's build folder, whose `roles.toml` names the roles on a company brief.
+    pub build: Build,
+    /// What a member in a vendor's CLI spent before its launcher recorded it, counted from the CLI's own store.
+    pub history: PathBuf,
+    /// Where the tally keeps its reads.
+    pub kept: PathBuf,
+}
+
+impl Places {
+    /// The places of a daemon with `home`, its main checkout `main`, its mailroom `messages` and its state folder.
+    pub fn of(home: &Home, main: &Path, messages: PathBuf, state: &Path) -> Places {
+        Places {
+            projects: home.path().join(".claude").join("projects"),
+            sessions: SessionRecords(home.claude_sessions()),
+            harness: home.launchers(),
+            jobs: Jobs::of(state),
+            messages,
+            build: Build::at(main.join("build")),
+            history: Store::company_file(main, USAGE_HISTORY_TASK, API_HISTORY),
+            kept: state.join("usage"),
+        }
+    }
+}
+
+/// Where the reads are: the first pass after the start has not begun, runs, or ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Unloaded,
+    Reading,
+    Ready,
+}
+
+/// A log the tally holds, with the length of its kept entries and what a save has not kept yet.
+struct Held {
+    log: Log,
+    entries: u64,
+    unsaved: Vec<Entry>,
+}
+
+impl Held {
+    fn new(kind: Kind) -> Held {
+        Held {
+            log: Log::new(kind),
+            entries: 0,
+            unsaved: Vec::new(),
+        }
+    }
+}
+
+/// What the tally holds behind its lock.
+#[derive(Default)]
+pub(crate) struct Inner {
+    phase: Phase,
+    logs: BTreeMap<PathBuf, Held>,
+    /// The subagents' meta files, by their session's name.
+    metas: HashMap<String, Vec<Meta>>,
+    mail: Mail,
+    /// Each app id's Claude ids as process records showed them, kept for good.
+    seen: BTreeMap<String, BTreeSet<String>>,
+    /// The logs the first pass has not read to their end.
+    pending: BTreeSet<PathBuf>,
+    /// The folders and files the last listing could not read.
+    unlisted: usize,
+    /// The last answer that had read every log, kept, whose totals answer while the first pass reads every log again
+    /// after another build's reads went.
+    answered: Option<Document>,
+}
+
+/// The tally: every log's reads, the message log folded, and the sessions seen running.
+pub struct Tally {
+    places: Places,
+    kept: Kept,
+    piece: u64,
+    inner: Mutex<Inner>,
+    reader: Mutex<Reader>,
+    opened: AtomicUsize,
+}
+
+impl Tally {
+    /// A tally reading and keeping in `places`, a log `PIECE` bytes at a time; it reads nothing until its first pass or
+    /// answer.
+    pub fn new(places: Places) -> Tally {
+        Tally::reading(places, PIECE)
+    }
+
+    /// [`Tally::new`] reading `piece` bytes at a time.
+    pub fn reading(places: Places, piece: u64) -> Tally {
+        Tally {
+            kept: Kept::at(places.kept.clone()),
+            places,
+            piece,
+            inner: Mutex::new(Inner::default()),
+            reader: Mutex::new(Reader::default()),
+            opened: AtomicUsize::new(0),
+        }
+    }
+
+    /// How many reads of a log it has made.
+    pub fn opened(&self) -> usize {
+        self.opened.load(Ordering::Relaxed)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The bytes its read buffer holds: none between answers once the first pass ended.
+    pub fn buffered(&self) -> usize {
+        self.reader().capacity()
+    }
+
+    /// The read buffer. Taken after the state's lock when both are held, never before it.
+    fn reader(&self) -> MutexGuard<'_, Reader> {
+        self.reader.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads every log to its end the first time, a piece at a time, each piece kept as it is read: answers meanwhile
+    /// come from what is read, with the logs left counted as `pending`, and a restart goes on from the kept pieces. The
+    /// read buffer, a piece long, goes when it ends.
+    pub fn first_pass(&self) {
+        let todo: Vec<PathBuf> = {
+            let mut inner = self.lock();
+            self.begin(&mut inner);
+            inner.pending.iter().cloned().collect()
+        };
+        for path in todo {
+            loop {
+                let Some(cursor) = self.lock().logs.get(&path).map(|held| held.log.cursor.clone()) else {
+                    break;
+                };
+                let grown = self.grow(&path, &cursor);
+                let done = grown.done;
+                let mut inner = self.lock();
+                if let Some(held) = inner.logs.get_mut(&path) {
+                    self.apply(&path, held, grown);
+                }
+                if done {
+                    inner.pending.remove(&path);
+                    break;
+                }
+            }
+        }
+        self.reader().release();
+        let mut inner = self.lock();
+        inner.phase = Phase::Ready;
+        inner.answered = None;
+    }
+
+    /// The document for `ask` at `now`: once the first pass ended, every log that grew is read on first, and the
+    /// message log too, and the read buffer goes after them, and an answer whose listing read every place is kept.
+    /// While the first pass reads every log again after another build's reads went, the totals are the last answer
+    /// kept, with when it was answered. An answer that counts from a day on is never kept, nor stood in for: its
+    /// `pending` says that logs are left to read.
+    pub fn answer(&self, ask: &Ask, now: Timestamp) -> Document {
+        let mut inner = self.lock();
+        self.begin(&mut inner);
+        if inner.phase == Phase::Ready {
+            self.read_on(&mut inner);
+        } else {
+            self.listed(&mut inner);
+        }
+        let mut document = self.attribute(&mut inner, ask, now);
+        if ask.since.is_some() {
+            return document;
+        }
+        if inner.phase == Phase::Ready {
+            if document.pending == 0
+                && document.unlisted == 0
+                && let Err(error) = self.kept.keep_answered(&document, now)
+            {
+                tracing::warn!(path = %self.places.kept.display(), %error, "co usage: the full answer stays unkept");
+            }
+        } else if let Some(kept) = &inner.answered {
+            document.tasks = kept.tasks.clone();
+            document.untied = kept.untied.clone();
+            document.jobs = kept.jobs.clone();
+            document.days = kept.days.clone();
+            document.kept = kept.kept;
+        }
+        document
+    }
+
+    /// Reads on every log that grew and the message log, then lets the read buffer go.
+    fn read_on(&self, inner: &mut Inner) {
+        for path in self.look(inner) {
+            self.read_whole(inner, &path);
+        }
+        let mut reader = self.reader();
+        let grew = inner.mail.grow(&self.places.messages, &mut reader);
+        reader.release();
+        drop(reader);
+        self.opened.fetch_add(usize::from(grew), Ordering::Relaxed);
+    }
+
+    /// Loads the kept reads and lists the logs, once: what grew since is left for the first pass.
+    fn begin(&self, inner: &mut Inner) {
+        if inner.phase != Phase::Unloaded {
+            return;
+        }
+        match self.kept.load() {
+            Loaded::Reads(reads) => {
+                for (path, kept) in reads {
+                    inner.logs.insert(
+                        path,
+                        Held {
+                            log: kept.log,
+                            entries: kept.entries,
+                            unsaved: Vec::new(),
+                        },
+                    );
+                }
+            }
+            Loaded::Dropped => inner.answered = self.kept.answered(),
+        }
+        inner.seen = self.kept.seen();
+        let todo = self.look(inner);
+        inner.pending = todo.into_iter().collect();
+        let grew = inner.mail.grow(&self.places.messages, &mut self.reader());
+        self.opened.fetch_add(usize::from(grew), Ordering::Relaxed);
+        inner.phase = Phase::Reading;
+    }
+
+    /// Lists the logs and takes the subagents it found, with those under a folder it could not read as last listed, and
+    /// how many places it could not read.
+    fn listed(&self, inner: &mut Inner) -> Listing {
+        let mut listing = Listing::of(&self.places);
+        for (session, metas) in mem::take(&mut inner.metas) {
+            let stand: Vec<Meta> = metas.into_iter().filter(|meta| listing.missed(&meta.path)).collect();
+            if !stand.is_empty() {
+                listing.metas.entry(session).or_default().extend(stand);
+            }
+        }
+        inner.metas = mem::take(&mut listing.metas);
+        inner.unlisted = listing.unread.len();
+        listing
+    }
+
+    /// Lists the logs: a log gone is forgotten, a new one held, a shorter one read again from its start; one under a
+    /// folder or file the listing could not read stands as last read. Returns those with bytes past what was read, and
+    /// the new ones.
+    fn look(&self, inner: &mut Inner) -> Vec<PathBuf> {
+        let listing = self.listed(inner);
+        let present: BTreeSet<&Path> = listing.found.iter().map(|found| found.path.as_path()).collect();
+        let gone: Vec<PathBuf> = inner
+            .logs
+            .keys()
+            .filter(|path| !present.contains(path.as_path()) && !listing.missed(path))
+            .cloned()
+            .collect();
+        for path in gone {
+            inner.logs.remove(&path);
+            inner.pending.remove(&path);
+            self.kept.forget(&path);
+        }
+        let mut todo = Vec::new();
+        for found in listing.found {
+            let held = inner.logs.entry(found.path.clone()).or_insert_with(|| {
+                todo.push(found.path.clone());
+                Held::new(found.kind)
+            });
+            held.log.changed = found.changed;
+            let offset = held.log.cursor.offset();
+            if found.size < offset {
+                *held = Held::new(found.kind);
+                held.log.changed = found.changed;
+                todo.push(found.path);
+            } else if found.size > offset && todo.last() != Some(&found.path) {
+                todo.push(found.path);
+            }
+        }
+        todo
+    }
+
+    /// Reads one piece of `path` past `cursor`.
+    fn grow(&self, path: &Path, cursor: &Cursor) -> Grown {
+        let size = fs::symlink_metadata(path).map_or(0, |meta| meta.len());
+        self.opened.fetch_add(1, Ordering::Relaxed);
+        cursor.grow(path, size, self.piece, &mut self.reader())
+    }
+
+    /// Reads `path` to its end, a piece at a time, keeping each piece's read.
+    fn read_whole(&self, inner: &mut Inner, path: &Path) {
+        loop {
+            let Some(held) = inner.logs.get_mut(path) else {
+                return;
+            };
+            let grown = self.grow(path, &held.log.cursor);
+            let done = grown.done;
+            self.apply(path, held, grown);
+            if done {
+                return;
+            }
+        }
+    }
+
+    /// Takes a piece's read and keeps it.
+    fn apply(&self, path: &Path, held: &mut Held, grown: Grown) {
+        held.log.cursor = grown.cursor;
+        held.log.add(&grown.entries);
+        held.unsaved.extend(grown.entries);
+        match self.kept.save(path, &held.log, held.entries, &held.unsaved) {
+            Ok(entries) => {
+                held.entries = entries;
+                held.unsaved.clear();
+            }
+            Err(error) => tracing::warn!(
+                path = %self.places.kept.display(),
+                %error,
+                "co usage: kept at the next read that moves it"
+            ),
+        }
+    }
+
+    /// Adds the Claude ids the live ones of `records` name to those seen before, keeping them when they grew.
+    fn see(&self, inner: &mut Inner, records: &Sessions) {
+        let mut grew = false;
+        for record in records.0.iter().filter(|record| record.alive()) {
+            let Some(host) = record.host_session_id.as_ref().filter(|host| !host.is_empty()) else {
+                continue;
+            };
+            for id in record.conversations() {
+                grew |= inner.seen.entry(host.clone()).or_default().insert(id.to_owned());
+            }
+        }
+        if grew && let Err(error) = self.kept.keep_seen(&inner.seen) {
+            tracing::warn!(path = %self.places.kept.display(), %error, "co usage: the sessions seen stay unkept");
+        }
+    }
+}
+
+/// `usage.read`, answered from the tally at the time of the ask.
+impl Serves for Tally {
+    type Route = UsageRoute;
+    type Error = Infallible;
+
+    fn serve(&self, ask: Ask) -> Result<Document, Infallible> {
+        Ok(self.answer(&ask, Timestamp::now()))
+    }
+}

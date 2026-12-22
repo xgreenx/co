@@ -1,0 +1,843 @@
+//! Task actions: assign, take, plan writes, route, step, link, verdict, block and resolve.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+use std::str::FromStr;
+
+use co_core::company::OWNER;
+use co_core::{
+    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LessonsOwed, MANAGER, Pinned,
+    Plan, PullRequestRef, PythonText, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Taken, Unassigned,
+};
+use co_github::github::gh::is_full_sha;
+use co_github::{GitHub, PinState};
+use co_ledger::LogError;
+use co_ledger::lessons::LessonError;
+use co_store::roster::{Roster, RosterError, Session};
+use co_store::store::{Store, StoreError, Write, Writer};
+use co_store::task::{Carries, LoadError, Task, Tasks};
+use thiserror::Error;
+
+use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
+use crate::take::Takes;
+
+/// Why a task action wrote nothing.
+#[derive(Debug, Error)]
+pub enum CompanyError {
+    /// The company refuses it, for a reason the member reads.
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    /// The task does not load.
+    #[error(transparent)]
+    Load(#[from] LoadError),
+    /// The store could not be read or written.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The staff's roster does not read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// The build's config does not read.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// A lessons row does not take the line given.
+    #[error(transparent)]
+    Lesson(#[from] LessonError),
+    /// A row of the notes log that does not read.
+    #[error(transparent)]
+    Log(#[from] LogError),
+}
+
+impl From<CompanyError> for Refusal {
+    /// The refusal a member reads: the company's own reason, else what failed under it.
+    fn from(error: CompanyError) -> Refusal {
+        match error {
+            CompanyError::Refused(refusal) => refusal,
+            other => Refusal::new(other.to_string()),
+        }
+    }
+}
+
+/// A task's pin: a full 40-character company commit, which the task reads its prompts from for life.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pin(String);
+
+impl Pin {
+    /// The commit.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for Pin {
+    type Err = Refusal;
+
+    fn from_str(text: &str) -> Result<Pin, Refusal> {
+        match is_full_sha(text) {
+            true => Ok(Pin(text.to_owned())),
+            false => Err(Refusal::new(format!(
+                "a pin is a full 40-character company commit, not {}",
+                text.repr()
+            ))),
+        }
+    }
+}
+
+/// One role given to one session on a task, as `co assign` names it.
+#[derive(Clone, Copy, Debug)]
+pub struct Assignment<'a> {
+    /// The task's id.
+    pub task_id: &'a str,
+    /// The role.
+    pub role: &'a str,
+    /// The session's id.
+    pub member: &'a str,
+    /// The session's name in the sidebar, under which its clones live.
+    pub name: &'a str,
+    /// The one repo this member works for; a code owner names one.
+    pub repo: Option<&'a str>,
+    /// A peer developer's author, by name: the member whose PRs it reviews.
+    pub reviews: Option<&'a str>,
+}
+
+/// The company as one session acts on its tasks.
+pub struct Company<'a> {
+    /// The build's config.
+    pub config: &'a Config,
+    /// The build: which roles are briefed, and the templates new tasks take.
+    pub build: &'a Build,
+    /// The task store.
+    pub store: &'a Store,
+    /// The session acting.
+    pub session: Session,
+    /// Which earlier verdicts count at a PR's commit, for the `status.md` each write leaves.
+    pub carry: Box<dyn Carries + 'a>,
+}
+
+impl Company<'_> {
+    /// The staff as its log stands, refused when this session left it: whatever task still lists it, it writes to none.
+    pub(crate) fn staff(&self) -> Result<Roster, CompanyError> {
+        let roster = Roster::of(self.store)?;
+        match roster.left(&self.session.id) {
+            Some(left) => Err(left.refusal().into()),
+            None => Ok(roster),
+        }
+    }
+
+    /// This session as `task` knows it: without its conversation where that joined the task as a member that has left
+    /// the staff since, so it holds nothing of that member's.
+    fn known(&self, task: &Task, staff: &Roster) -> Session {
+        let joined_as = task.member_of(&self.session);
+        let left = joined_as.is_some_and(|member| staff.fired.contains(member));
+        Session {
+            id: self.session.id.clone(),
+            claude: self.session.claude.clone().filter(|_| !left),
+        }
+    }
+
+    /// The member of `task` this session is, as the task knows it ([`Company::known`]).
+    pub(crate) fn member_of<'t>(&self, task: &'t Task, staff: &Roster) -> Option<&'t str> {
+        task.member_of(&self.known(task, staff))
+    }
+
+    /// The role this session holds in `task`, as the task knows it ([`Company::known`]).
+    pub(crate) fn role<'t>(&self, task: &'t Task, staff: &Roster) -> Option<&'t str> {
+        task.role_of(&self.known(task, staff))
+    }
+
+    /// The role this session holds in `task`, refused when it left the staff or holds none, or none of `roles` when any
+    /// are named.
+    pub(crate) fn member<'t>(&self, task: &'t Task, roles: &[&str]) -> Result<&'t str, CompanyError> {
+        Ok(self.member_in(task, &self.staff()?, roles)?)
+    }
+
+    /// [`Company::member`] with the staff read already.
+    pub(crate) fn member_in<'t>(&self, task: &'t Task, staff: &Roster, roles: &[&str]) -> Result<&'t str, Refusal> {
+        let Some(role) = self.role(task, staff) else {
+            return Err(Refusal::new(format!(
+                "session {} is not a member of {}; a member joins it by taking a row: co take {} <row>.",
+                self.session.id, task.id, task.id
+            )));
+        };
+        if !roles.is_empty() && !roles.contains(&role) {
+            return Err(Refusal::new(format!(
+                "this belongs to {}; this session is {role} in {}.",
+                roles.join(" or "),
+                task.id
+            )));
+        }
+        Ok(role)
+    }
+
+    /// The position a record is written as: `role`, this session's own, or with `on_behalf` the position of a subagent
+    /// the manager ran, which `name` names in lowercase letters, digits and dashes.
+    pub(crate) fn position<'r>(
+        &self,
+        role: &'r str,
+        on_behalf: Option<&'r str>,
+        name: &str,
+    ) -> Result<&'r str, Refusal> {
+        if !name.is_empty() && on_behalf.is_none() {
+            return Err(Refusal::new(
+                "--name names a subagent the manager ran; pass it with --for <position>.",
+            ));
+        }
+        if !name.is_empty() && !sidebar_name(name) {
+            return Err(Refusal::new(format!(
+                "the name {} is not lowercase letters, digits and dashes.",
+                name.repr()
+            )));
+        }
+        let held = |position: &str| self.config.approvals.positions.iter().any(|held| held == position);
+        let Some(on_behalf) = on_behalf else {
+            if !held(role) {
+                return Err(Refusal::new(format!(
+                    "the {role} holds no position and records no verdict: it reports by message."
+                )));
+            }
+            return Ok(role);
+        };
+        if role != MANAGER {
+            return Err(Refusal::new(
+                "only the manager records for a subagent it ran, since a subagent shares its session.",
+            ));
+        }
+        if !held(on_behalf) {
+            return Err(Refusal::new(format!("no position {}", on_behalf.repr())));
+        }
+        Ok(on_behalf)
+    }
+
+    /// Refused when `text` holds a credential: task files are pushed to the tasks branch.
+    pub(crate) fn clean(&self, text: &str) -> Result<(), Refusal> {
+        match self.config.approvals.secret(text) {
+            Some(found) => Err(Refusal::new(format!(
+                "the text holds a credential ({found}); task files are pushed to the tasks branch, so remove it."
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// Writes a task's hand file whole, for the task's own manager or team lead; the text it replaced and the one
+    /// written. A file that moved since the rewrite's base (another lead's write, a member's take) is refused under
+    /// the store lock, naming the lines that moved, so no write reverts them.
+    pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
+        self.store.write(|write| {
+            let task = write.load(rewrite.task_id)?;
+            self.member(&task, rewrite.file.writers())?;
+            self.clean(rewrite.text)?;
+            if let Some(refusal) = rewrite.refusal() {
+                return Err(refusal.into());
+            }
+            let name = rewrite.file.name();
+            let (before, after) = write.replace(
+                rewrite.task_id,
+                name,
+                |held| rewrite.over(held).map_err(CompanyError::from),
+                name,
+            )?;
+            if rewrite.file == HandFile::Plan {
+                let member = task.member_of(&self.session).and_then(|member| task.names.get(member));
+                let by = member.map_or(self.session.id.as_str(), String::as_str);
+                self.end_built(write, rewrite.task_id, by, (&before, &after))?;
+                self.print_decisions(write, rewrite.task_id)?;
+            }
+            Ok(Planned {
+                file: rewrite.file,
+                before,
+                after,
+            })
+        })
+    }
+
+    /// Appends `body` to `task_id` as this session, inside `write`, and `text` to the PR's thread for a message or a
+    /// verdict on a PR the task links; a manager's first write to the task keeps its
+    /// conversation as an alias first, since the owner's word to it is read from there and the app's record of it goes
+    /// when its process exits.
+    pub(crate) fn append(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &str,
+        body: Body,
+        text: Option<&str>,
+    ) -> Result<Task, CompanyError> {
+        if let Some(claude) = self.session.claude.clone()
+            && !matches!(body, Body::Joined(_))
+        {
+            let task = write.load(task_id)?;
+            if !task.aliases.contains_key(&claude) && task.role_of(&self.session) == Some(MANAGER) {
+                self.append(write, task_id, Joined { claude_session: claude }.into(), None)?;
+            }
+        }
+        let writer = Writer {
+            session: &self.session,
+            routing: &self.config.routing,
+            carry: self.carry.as_mut(),
+        };
+        Ok(write.append(task_id, body, writer, text)?)
+    }
+
+    /// The task and this session's role in it, its conversation joined as an alias of it first when the task holds
+    /// none for it.
+    pub fn join(&mut self, task_id: &str) -> Result<(Task, String), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let mut task = write.load(task_id)?;
+            let role = self.member(&task, &[])?.to_owned();
+            if let Some(claude) = self.session.claude.clone()
+                && !task.aliases.contains_key(&claude)
+            {
+                task = self.append(write, task_id, Joined { claude_session: claude }.into(), None)?;
+            }
+            Ok((task, role))
+        })
+    }
+
+    /// Ends `old`'s place on each open task it manages once `new` manages it too, as when the owner moves the manager to
+    /// another session, and on each closed task whose close left `old` owing a lessons row, whose record then names
+    /// `new` in its place; a line per task. The caller manages every such task, and all of it is checked before the
+    /// first write. `old`'s verdicts, threads and PRs stay its own, and the conversations `records` holds for it stay
+    /// the task's aliases of it, so the owner's word to it is still read once its process is gone.
+    pub fn handover(&mut self, old: &str, new: &str, records: &SessionRecords) -> Result<Vec<String>, CompanyError> {
+        if old == new {
+            return Err(Refusal::new(format!(
+                "a handover moves the manager to another session; both are {old}."
+            ))
+            .into());
+        }
+        let store = self.store;
+        store.write(|write| {
+            let staff = self.staff()?;
+            let listing = write.tasks()?;
+            let tasks = listing
+                .tasks
+                .into_iter()
+                .filter(|task| (task.open() || task.left_owing(old)) && task.members.contains_key(old));
+            let tasks = tasks.collect::<Vec<_>>();
+            for task in &tasks {
+                let held = task.members.get(old).map(String::as_str).unwrap_or_default();
+                if self.role(task, &staff) != Some(MANAGER) {
+                    return Err(Refusal::new(format!(
+                        "{old} is {held} in {}, which this session does not manage: its manager runs the handover.",
+                        task.id
+                    ))
+                    .into());
+                }
+                if held != MANAGER {
+                    return Err(Refusal::new(format!(
+                        "{old} is {held} in {}: a handover moves the manager; a team member's work stays with its \
+                         session.",
+                        task.id
+                    ))
+                    .into());
+                }
+                if task.members.get(new).map(String::as_str) != Some(MANAGER) {
+                    return Err(Refusal::new(format!(
+                        "{new} does not manage {}: no `co` command makes a manager, so {OWNER} adds its line by hand \
+                         first (MANAGER.md §2).",
+                        task.id
+                    ))
+                    .into());
+                }
+            }
+            let former = Session {
+                id: old.to_owned(),
+                claude: None,
+            };
+            let conversations = records.conversations_of(old);
+            let mut lines = Vec::new();
+            for task in tasks {
+                for claude in conversations
+                    .iter()
+                    .filter(|claude| !task.aliases.contains_key(*claude))
+                {
+                    let writer = Writer {
+                        session: &former,
+                        routing: &self.config.routing,
+                        carry: self.carry.as_mut(),
+                    };
+                    let joined = Joined {
+                        claude_session: claude.clone(),
+                    };
+                    write.append(&task.id, joined.into(), writer, None)?;
+                }
+                let mut task = self.append(write, &task.id, Unassigned { member: old.to_owned() }.into(), None)?;
+                if let Some(owed) = task.lessons_owed.as_ref().filter(|_| !task.open()) {
+                    let members = owed
+                        .iter()
+                        .map(|member| if member == old { new } else { member.as_str() }.to_owned())
+                        .collect();
+                    task = self.append(write, &task.id, LessonsOwed { members }.into(), None)?;
+                }
+                let read = task.aliases.iter().filter(|(_, member)| *member == old);
+                let read = read.map(|(claude, _)| claude.as_str()).collect::<BTreeSet<_>>();
+                let read = match read.is_empty() {
+                    true => "no conversation: none was recorded, so a veto typed only there is not read".to_owned(),
+                    false => read.into_iter().collect::<Vec<_>>().join(", "),
+                };
+                lines.push(format!(
+                    "{}: manager {old} -> {new}; {OWNER}'s words to {old} read from {read}",
+                    task.id
+                ));
+            }
+            Ok(lines)
+        })
+    }
+
+    /// Gives this standing member the open row of the task's plan whose owner cell reads `free (<its role>)`, named by
+    /// its id or, where rows share it, by more of its label's first words, with or without the marks a label carries:
+    /// the cell then names it, under the name the task knows it by, and it holds the row's review position on the task
+    /// in the repos the row works in. The first take wins.
+    pub fn take(&mut self, task_id: &str, named: &str) -> Result<(Task, Row), CompanyError> {
+        let words: Vec<&str> = named.split_whitespace().collect();
+        let wanted = words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>().join(" ");
+        let roster = self.staff()?;
+        let Some(standing) = roster.by_session(&self.session.id) else {
+            return Err(Refusal::new(format!(
+                "session {} is no standing Claude Code member, and only a standing member takes a row.",
+                self.session.id
+            ))
+            .into());
+        };
+        let rows_named = |plan: &Plan| plan.named(&words);
+        let count = |found: Vec<Row>| match found.len() {
+            0 | 1 => Refusal::new(format!(
+                "{task_id}'s plan.md has {} rows named '{wanted}', not one.",
+                found.len()
+            )),
+            many => Refusal::new(format!(
+                "{task_id}'s plan.md has {many} rows named '{wanted}': name one by more words of its label.\n{}",
+                found
+                    .iter()
+                    .map(|row| format!("- {}", Row::cut(&row.label)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )),
+        };
+        let limits = self.build.limits()?;
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            let session = self.known(&task, &roster);
+            let member = task.member_of(&session).unwrap_or(&session.id).to_owned();
+            let name = task.names.get(&member).unwrap_or(&standing.name).clone();
+            let plan = HandFile::Plan.name();
+            let last = LastPlanned {
+                task_id,
+                text: store.snapshot()?.planned(task_id)?,
+            };
+            let claim = |text: &str| {
+                let plan = Plan::from(text);
+                let [row] = rows_named(&plan).try_into().map_err(count)?;
+                if let Some(refusal) = last.refusal(text) {
+                    return Err(refusal);
+                }
+                if let Some(refusal) = task.take_refusal(standing, &session, &row, &limits) {
+                    return Err(task.refused_take(refusal, &plan, standing, &session, &limits));
+                }
+                Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
+            };
+            let (_, after) = write.replace(task_id, plan, |text| claim(text).map_err(CompanyError::from), plan)?;
+            let [row] = rows_named(&Plan::from(after.as_str())).try_into().map_err(count)?;
+            let taken = Taken {
+                role: Roster::position_of(&standing.role).to_owned(),
+                member,
+                name,
+                row: row.id().to_owned(),
+                repos: row.repos_in(&task.repos),
+            };
+            Ok((self.append(write, task_id, taken.into(), None)?, row))
+        })
+    }
+
+    /// Opens a task `title` on `repos`, pinned for life to `pin`, the company commit its prompts come from;
+    /// this session manages it. Only the manager of an open task opens one, since its creator manages it and its
+    /// members' writes reach its repos; an empty store takes its first task from any session. The pin is one `github`
+    /// finds on origin's main in the `main` checkout: never a branch head or the personality sha, since only main's
+    /// commits passed review.
+    pub fn new_task(
+        &mut self,
+        title: &str,
+        repos: &[String],
+        pin: &Pin,
+        github: &impl GitHub,
+        main: &Path,
+    ) -> Result<Task, CompanyError> {
+        let names = named_repos(repos)?;
+        let pin = pin.as_str();
+        let state = github
+            .pin_state(main, pin)
+            .map_err(|e| Refusal::new(format!("cannot read {pin} in {}: {e}", main.display())))?;
+        match state {
+            PinState::Merged => {}
+            PinState::Unmerged => {
+                return Err(Refusal::new(format!(
+                    "{pin} is not on origin's main; a pin is a merged commit, main's head at intake"
+                ))
+                .into());
+            }
+            PinState::Unknown => {
+                return Err(Refusal::new(format!(
+                    "{pin} is not a commit of this repository; a pin is a company commit on main"
+                ))
+                .into());
+            }
+        }
+        let store = self.store;
+        store.write(|write| {
+            let staff = self.staff()?;
+            let listing = write.tasks()?;
+            let empty = listing.tasks.is_empty() && listing.broken.is_empty();
+            let manages = listing
+                .tasks
+                .iter()
+                .any(|task| task.open() && self.role(task, &staff) == Some(MANAGER));
+            if !empty && !manages {
+                return Err(Refusal::new("only the manager opens a task: this session manages no open task.").into());
+            }
+            let writer = Writer {
+                session: &self.session,
+                routing: &self.config.routing,
+                carry: self.carry.as_mut(),
+            };
+            let task = write.create(title, &names, writer, self.build)?;
+            let pinned = Pinned { commit: pin.to_owned() };
+            self.append(write, &task.id, pinned.into(), None)
+        })
+    }
+
+    /// Gives the session `assignment.member` a role on a task, as its manager: one role per session per task, a role
+    /// of the company's positions or one on a company brief, never the manager's, and a code owner bound to one of the
+    /// task's repos. A peer developer is bound by `reviews` to the author, by name, whose PRs it reviews.
+    pub fn assign(&mut self, assignment: &Assignment<'_>) -> Result<Task, CompanyError> {
+        let Assignment {
+            task_id,
+            role,
+            member,
+            name,
+            repo,
+            reviews,
+        } = *assignment;
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            self.member(&task, &[MANAGER])?;
+            let bound = match reviews {
+                Some(reviews) => self.author(&task, role, reviews)?,
+                None => String::new(),
+            };
+            if !Session::is_id(member) {
+                return Err(Refusal::new(format!("{} is no session id: {}", member.repr(), Session::ID_FORMS)).into());
+            }
+            if !sidebar_name(name) {
+                return Err(Refusal::new(format!(
+                    "session name {}: lowercase letters, digits and dashes, as in the sidebar",
+                    name.repr()
+                ))
+                .into());
+            }
+            let repo = repo
+                .map(|repo| repo.parse::<Repo>().map(String::from))
+                .transpose()
+                .map_err(|e| Refusal::new(e.to_string()))?;
+            if role == CODE_OWNER && repo.is_none() {
+                return Err(Refusal::new("a code owner owns one repo: --repo <owner/name>").into());
+            }
+            if let Some(repo) = repo.as_ref().filter(|repo| !task.repos.contains(repo)) {
+                return Err(Refusal::new(format!(
+                    "{repo} is not a repo of {task_id} ({}).",
+                    task.repos.join(", ")
+                ))
+                .into());
+            }
+            self.assignable(role)?;
+            if let Some(held) = task.members.get(member) {
+                return Err(Refusal::new(format!(
+                    "{member} is already {held} in {task_id}; one role per session per task."
+                ))
+                .into());
+            }
+            let assigned = Assigned {
+                role: role.to_owned(),
+                member: member.to_owned(),
+                name: name.to_owned(),
+                repo,
+                reviews: bound,
+            };
+            self.append(write, task_id, assigned.into(), None)
+        })
+    }
+
+    /// The session of `task`'s member named `reviews` that links PRs, whom a peer developer assigned as `role` reviews.
+    fn author(&self, task: &Task, role: &str, reviews: &str) -> Result<String, CompanyError> {
+        let linkers = self
+            .config
+            .approvals
+            .gate(GateName::Ready)
+            .map(|gate| gate.owners.clone())
+            .unwrap_or_default();
+        let linking: BTreeMap<&String, &String> = task
+            .names
+            .iter()
+            .filter(|(member, _)| task.members.get(*member).is_some_and(|held| linkers.contains(held)))
+            .collect();
+        let author = linking.iter().find(|(_, name)| name.as_str() == reviews);
+        match author {
+            Some((member, _)) if role == DEVELOPER => Ok((*member).clone()),
+            _ => {
+                let mut names: Vec<&str> = linking.values().map(|name| name.as_str()).collect();
+                names.sort_unstable();
+                Err(Refusal::new(format!(
+                    "--reviews binds a peer developer to a member of {} that links PRs, by name; {} is none of [{}]",
+                    task.id,
+                    reviews.repr(),
+                    names.iter().map(|name| name.repr()).collect::<Vec<_>>().join(", ")
+                ))
+                .into())
+            }
+        }
+    }
+
+    /// Refused unless a member may be assigned `role`: one of the company's positions or a role on a company brief,
+    /// never the manager.
+    fn assignable(&self, role: &str) -> Result<(), CompanyError> {
+        let positioned = self.config.approvals.positions.iter().any(|held| held == role);
+        if role != MANAGER && (positioned || self.build.briefed(role)?) {
+            return Ok(());
+        }
+        let mut positions: Vec<&str> = self
+            .config
+            .approvals
+            .positions
+            .iter()
+            .map(String::as_str)
+            .filter(|position| *position != MANAGER)
+            .collect();
+        positions.sort_unstable();
+        positions.dedup();
+        let mut briefs = Vec::new();
+        for staff in self.build.staff_roles()? {
+            if self.build.briefed(&staff)? {
+                briefs.push(staff);
+            }
+        }
+        let tail = match briefs.is_empty() {
+            true => String::new(),
+            false => format!(", or a role on a company brief ({})", briefs.join(", ")),
+        };
+        Err(Refusal::new(format!(
+            "no assignable role {}; roles: [{}]{tail}",
+            role.repr(),
+            positions
+                .iter()
+                .map(|position| position.repr())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+        .into())
+    }
+
+    /// Adds repos to a running task, after those named at intake: its PRs may link there and its members' gh and git
+    /// writes reach them. A name that is not `owner/name`, one the task holds, or a closed task is refused.
+    pub fn add_repos(&mut self, task_id: &str, repos: &[String]) -> Result<Task, CompanyError> {
+        let names = named_repos(repos)?;
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            self.member(&task, &[MANAGER])?;
+            if !task.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; a new task names its repos at intake.")).into());
+            }
+            let held: Vec<&str> = names
+                .iter()
+                .filter(|name| task.repos.contains(name))
+                .map(String::as_str)
+                .collect();
+            if !held.is_empty() {
+                return Err(Refusal::new(format!(
+                    "{} is already a repo of {task_id} ({}).",
+                    held.join(", "),
+                    task.repos.join(", ")
+                ))
+                .into());
+            }
+            self.append(write, task_id, ReposAdded { repos: names }.into(), None)
+        })
+    }
+
+    /// Takes repos off a running task: its members' gh and git writes stop reaching them. A closed task, a name the
+    /// task does not hold, the task's last repo, and a repo where the task links an open PR, whose members' gh would
+    /// break, are refused.
+    pub fn remove_repos(&mut self, task_id: &str, repos: &[String]) -> Result<Task, CompanyError> {
+        let names = named_repos(repos)?;
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            self.member(&task, &[MANAGER])?;
+            if !task.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; its repos stay as they were.")).into());
+            }
+            let missing: Vec<&str> = names
+                .iter()
+                .filter(|name| !task.repos.contains(name))
+                .map(String::as_str)
+                .collect();
+            if !missing.is_empty() {
+                return Err(Refusal::new(format!(
+                    "{} is not a repo of {task_id} ({}).",
+                    missing.join(", "),
+                    task.repos.join(", ")
+                ))
+                .into());
+            }
+            if task.repos.iter().all(|repo| names.contains(repo)) {
+                return Err(Refusal::new(format!(
+                    "{task_id} keeps at least one repo; a task done with all of them is closed instead."
+                ))
+                .into());
+            }
+            let linked: Vec<&str> = task
+                .prs
+                .keys()
+                .filter(|url| !task.settled.contains_key(*url))
+                .filter(|url| {
+                    url.parse::<PullRequestRef>()
+                        .is_ok_and(|pr| names.contains(&String::from(pr.repo)))
+                })
+                .map(String::as_str)
+                .collect();
+            if !linked.is_empty() {
+                return Err(Refusal::new(format!(
+                    "{task_id} links the open {}; its repo comes off once that settles.",
+                    linked.join(", ")
+                ))
+                .into());
+            }
+            self.append(write, task_id, ReposRemoved { repos: names }.into(), None)
+        })
+    }
+
+    /// Ends one member's role on a running task, named by its session or its name: the gate stops serving it the
+    /// task's repos, and its role's messages stop ringing it; its verdicts, threads and PRs stay its
+    /// own. The free cells of the open rows it took come back in the same write. Returns what it did and the
+    /// `plan.md` write that gave its rows back.
+    pub fn unassign(&mut self, task_id: &str, named: &str) -> Result<(String, Planned), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            self.member(&task, &[MANAGER])?;
+            if !task.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; its members stay as they were.")).into());
+            }
+            let known = |session: &str| task.names.get(session).map_or(session, String::as_str).to_owned();
+            let found: Vec<(&String, &String)> = task
+                .members
+                .iter()
+                .filter(|(session, _)| **session == named || task.names.get(*session).is_some_and(|n| n == named))
+                .collect();
+            let [(session, role)] = found.as_slice() else {
+                let mut names: Vec<String> = task
+                    .members
+                    .iter()
+                    .map(|(session, role)| format!("{} ({role})", known(session)))
+                    .collect();
+                names.sort();
+                return Err(Refusal::new(format!(
+                    "'{named}' names {} members of {task_id}, not one: {}",
+                    found.len(),
+                    names.join(", ")
+                ))
+                .into());
+            };
+            let (session, role, shown) = ((*session).clone(), (*role).clone(), known(session));
+            let name = task.names.get(&session).map_or("", String::as_str);
+            if role == MANAGER {
+                return Err(Refusal::new(format!(
+                    "{shown} manages {task_id}: a handover moves the manager (co handover)."
+                ))
+                .into());
+            }
+            let last = LastPlanned {
+                task_id,
+                text: store.snapshot()?.planned(task_id)?,
+            };
+            let restore = |text: &str| {
+                let plan = Plan::from(text);
+                let owners: HashMap<String, String> = plan
+                    .open_rows()
+                    .into_iter()
+                    .filter_map(|row| Some((row.line.clone(), row.took(name)?.to_owned())))
+                    .collect();
+                if owners.is_empty() {
+                    return Ok(text.to_owned());
+                }
+                last.refusal(text).map_or_else(|| Ok(plan.with_owners(&owners)), Err)
+            };
+            let file = HandFile::Plan;
+            let (before, after) = write.replace(
+                task_id,
+                file.name(),
+                |text| restore(text).map_err(CompanyError::from),
+                file.name(),
+            )?;
+            let owned: Vec<String> = Plan::from(after.as_str())
+                .open_rows()
+                .into_iter()
+                .filter(|row| row.owned_by(name))
+                .map(|row| row.id().to_owned())
+                .collect();
+            if !owned.is_empty() {
+                return Err(Refusal::new(format!(
+                    "{name} owns the open rows {} of {task_id}'s plan.md; give them to another member or close them \
+                     first.",
+                    owned.join(", ")
+                ))
+                .into());
+            }
+            let opened: Vec<&str> = task
+                .prs
+                .iter()
+                .filter(|(url, by)| **by == session && !task.settled.contains_key(*url))
+                .map(|(url, _)| url.as_str())
+                .collect();
+            if !opened.is_empty() {
+                return Err(Refusal::new(format!(
+                    "{shown} opened the unsettled {}; it leaves once that settles.",
+                    opened.join(", ")
+                ))
+                .into());
+            }
+            self.append(
+                write,
+                task_id,
+                Unassigned {
+                    member: session.clone(),
+                }
+                .into(),
+                None,
+            )?;
+            let line = format!("{task_id}: {shown} ({session}) is no longer its {role}");
+            Ok((line, Planned { file, before, after }))
+        })
+    }
+}
+
+/// Whether `name` is spelt as a session's name in the sidebar: lowercase letters, digits and dashes, opening with a
+/// letter or digit.
+fn sidebar_name(name: &str) -> bool {
+    let spelt = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    name.starts_with(spelt) && name.chars().all(|c| spelt(c) || c == '-')
+}
+
+/// `repos` lowercase, as the company keeps them (GitHub matches names without case); a name that is not `owner/name`,
+/// or one named twice, is refused.
+fn named_repos(repos: &[String]) -> Result<Vec<String>, Refusal> {
+    let mut names: Vec<String> = Vec::with_capacity(repos.len());
+    for repo in repos {
+        let name = String::from(repo.parse::<Repo>().map_err(|e| Refusal::new(e.to_string()))?);
+        if names.contains(&name) {
+            return Err(Refusal::new(format!("{name} is named twice")));
+        }
+        names.push(name);
+    }
+    Ok(names)
+}

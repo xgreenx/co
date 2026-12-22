@@ -1,0 +1,401 @@
+//! A member's wake: its claude continues the member's conversation headless, in a session of its own, with the few
+//! variables it needs from the watcher's environment and the settings of a wake, until it has read its inbox and
+//! answered.
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Read, Seek};
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use co_core::{Exited, Home, PythonText};
+use co_session::summon::Summon;
+use co_store::store::Store;
+use co_sys::NewSession;
+use rustix::io::Errno;
+use rustix::process::{Pid as RawPid, Signal, kill_process_group};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use thiserror::Error;
+
+use crate::profile::Profile;
+
+/// The context a woken claude compacts itself at, claude 2.1.341's least: a resumed history past it would be written to
+/// the cache again on every cold wake.
+pub const COMPACT_WINDOW: u32 = 100_000;
+/// The variables a woken claude keeps from the watcher's environment, which launchd gives it: where it runs, who for,
+/// and its locale. Nothing else passes, so no token or API key of the watcher's reaches a woken session, which signs in
+/// as the user.
+pub const KEPT: [&str; 9] = [
+    "HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+];
+
+/// What a member's own session reads first while a watcher's wake of it runs.
+pub const BESIDE: &str = "A headless wake of this session runs now, in your clones and under your name. Until co-watch's \
+notice that it has ended, touch no clone, push nothing and run no `co` command that writes; answer whoever prompts you \
+from what you can read. `co staff card --hook` repeats this paragraph while the wake runs.\n\n";
+
+/// The variable naming the member a claude runs as.
+pub const HOST: &str = "CLAUDE_CODE_HOST_SESSION_ID";
+/// The variable that marks a claude the watcher woke.
+pub const WAKE: &str = "CO_WATCHER_WAKE";
+/// The variable claude sets in every process it starts, so a claude started inside a wake carries it.
+pub const CLAUDE_CHILD: &str = "CLAUDECODE";
+
+/// The whole environment of one member's wake.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WakeEnv {
+    vars: Vec<(OsString, OsString)>,
+}
+
+impl WakeEnv {
+    /// The environment of `member`'s wake, keeping [`KEPT`] of `parent`, the watcher's own: its member id,
+    /// `CO_WATCHER_WAKE`, which keeps the inbox-push mod from listening in a run whose prompt already
+    /// names the messages, and the context it compacts itself at.
+    pub fn of(member: &str, parent: impl IntoIterator<Item = (OsString, OsString)>) -> WakeEnv {
+        let mut vars: Vec<(OsString, OsString)> = parent
+            .into_iter()
+            .filter(|(name, _)| KEPT.iter().any(|kept| OsStr::new(kept) == name))
+            .collect();
+        vars.extend([
+            (HOST.into(), member.into()),
+            (WAKE.into(), "1".into()),
+            (
+                "CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(),
+                COMPACT_WINDOW.to_string().into(),
+            ),
+        ]);
+        WakeEnv { vars }
+    }
+
+    /// The variables, as `of` set them.
+    pub fn vars(&self) -> &[(OsString, OsString)] {
+        &self.vars
+    }
+
+    /// The member whose wake `env`, a process's starting environment, is; none for any other. A claude a wake
+    /// started inherits it with claude's own marker, and is no wake.
+    pub fn woken(env: &BTreeMap<String, String>) -> Option<&str> {
+        let wake = env.get(WAKE).is_some_and(|wake| wake == "1") && !env.contains_key(CLAUDE_CHILD);
+        env.get(HOST).filter(|_| wake).map(String::as_str)
+    }
+
+    /// Gives `command` this environment and no other.
+    pub fn apply(&self, command: &mut Command) {
+        command
+            .env_clear()
+            .envs(self.vars.iter().map(|(name, value)| (name, value)));
+    }
+}
+
+/// How long a wake runs before it is stopped.
+pub const WAKE_DEADLINE: Duration = Duration::from_secs(4 * 3600);
+/// The flags that summarize a wake's thinking: hidden ones, which a claude release may drop, or drop the value of.
+pub const THINKING: [&str; 2] = ["--thinking-display", "summarized"];
+
+/// A wake to run: the member, the conversation it continues, where it runs and the messages it is summoned for.
+#[derive(Clone, Copy, Debug)]
+pub struct Woken<'w> {
+    /// The member's id.
+    pub member: &'w str,
+    /// The claude conversation it continues.
+    pub claude: &'w str,
+    /// The folder it runs in.
+    pub cwd: &'w Path,
+    /// The unread messages it is summoned for, by id.
+    pub unread: &'w [String],
+}
+
+/// A wake that answered nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum WakeError {
+    /// Its claude ended without a result: something stopped it, as a restart of the Mac does.
+    #[error("claude printed no result")]
+    Cut,
+    /// It failed, as the text says.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// How the watcher wakes members: the `co` command their prompt names, the model, the folder each wake prints its
+/// result into, the home whose claude it starts, the watcher's own environment and how long a wake may run.
+#[derive(Clone, Debug)]
+pub struct Resume {
+    /// The `co` command the prompt names.
+    pub co: String,
+    /// The model the wake runs on.
+    pub model: String,
+    /// Where each wake prints `<member>.json` and `<member>.err`.
+    pub folder: PathBuf,
+    /// The home whose claude and session profile the wake starts with.
+    pub home: Home,
+    /// The watcher's environment, of which a wake keeps [`KEPT`].
+    pub env: Vec<(OsString, OsString)>,
+    /// How long a wake runs before it is stopped.
+    pub deadline: Duration,
+}
+
+impl Resume {
+    /// Runs `wake` to its end and gives the conversation it continued in, which the next wake resumes. Its claude
+    /// starts with the member's session profile, as `store`'s staff has it, and its prompt last; a roster that does not
+    /// read fails the wake before any claude starts. `launched` hears the pid right after
+    /// the spawn; its error stops the wake. A claude that refuses [`THINKING`] runs again without it.
+    pub fn launch(
+        &self,
+        store: &Store,
+        wake: &Woken<'_>,
+        launched: &mut dyn FnMut(u32) -> io::Result<()>,
+    ) -> Result<Option<String>, WakeError> {
+        FileName::of(wake.member)
+            .ok_or_else(|| WakeError::Failed(format!("{:?} is no member id a wake prints under", wake.member)))?;
+        let flags = Profile::flags(store, wake.member, &self.home)
+            .map_err(|e| WakeError::Failed(format!("the session profile of {} did not read: {e}", wake.member)))?;
+        let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
+        let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());
+        let mut argv: Vec<OsString> = [
+            "-p",
+            "--resume",
+            wake.claude,
+            "--model",
+            &self.model,
+            "--output-format",
+            "json",
+        ]
+        .map(OsString::from)
+        .into();
+        argv.extend(flags);
+        let thinking: Vec<OsString> = THINKING.iter().map(OsString::from).chain([prompt.clone()]).collect();
+        let (mut code, mut error) = self.run(wake, &[argv.as_slice(), &thinking].concat(), launched)?;
+        if code != 0 && error.contains(&format!("option '{}", THINKING[0])) {
+            tracing::warn!(
+                member = wake.member,
+                refused = %THINKING.join(" "),
+                "co_staff::wake::Resume::launch: claude refuses an option; waking the member without it"
+            );
+            (code, error) = self.run(wake, &[argv.as_slice(), &[prompt]].concat(), launched)?;
+        }
+        let printed = Printed::of(&self.folder, wake.member).unwrap_or_default();
+        if code != 0 || printed.is_error() {
+            let said = printed.result().unwrap_or_else(|| {
+                let error = error.trim_python();
+                let skip = error.chars().count().saturating_sub(300);
+                error.chars().skip(skip).collect()
+            });
+            return Err(WakeError::Failed(format!("claude exit {code}: {said}")));
+        }
+        Ok(printed.session_id())
+    }
+
+    /// The conversation a wake whose process is gone continued in, by the result it printed: a wake that printed
+    /// none was cut.
+    pub fn ended(&self, member: &str) -> Result<Option<String>, WakeError> {
+        let printed = Printed::of(&self.folder, member)
+            .filter(|printed| !printed.is_empty())
+            .ok_or(WakeError::Cut)?;
+        if printed.is_error() {
+            let said = printed.result().unwrap_or_else(|| "an error with no result".to_owned());
+            return Err(WakeError::Failed(format!("claude: {said}")));
+        }
+        Ok(printed.session_id())
+    }
+
+    /// The tokens of context the member's last wake's last model call read.
+    pub fn context(&self, member: &str) -> Option<u64> {
+        Printed::of(&self.folder, member)?.context()
+    }
+
+    /// Runs claude once with `argv`: its exit code, negative for a signal, and what it printed on standard error.
+    fn run(
+        &self,
+        wake: &Woken<'_>,
+        argv: &[OsString],
+        launched: &mut dyn FnMut(u32) -> io::Result<()>,
+    ) -> Result<(i32, String), WakeError> {
+        let cannot = |e: io::Error| WakeError::Failed(format!("cannot run claude: {e}"));
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.folder)
+            .map_err(cannot)?;
+        let out = File::create(self.folder.join(format!("{}.json", wake.member))).map_err(cannot)?;
+        let mut err = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(self.folder.join(format!("{}.err", wake.member)))
+            .map_err(cannot)?;
+        let mut command = Command::new(self.home.claude());
+        command
+            .args(argv)
+            .current_dir(wake.cwd)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err.try_clone().map_err(cannot)?)
+            .new_session();
+        WakeEnv::of(wake.member, self.env.iter().cloned()).apply(&mut command);
+        let mut claude = Claude(command.spawn().map_err(cannot)?);
+        if let Err(e) = launched(claude.0.id()) {
+            claude.stop();
+            return Err(cannot(e));
+        }
+        match Exited::watch(&claude.0).within(self.deadline) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                claude.stop();
+                return Err(cannot(e));
+            }
+            Err(_running) => {
+                claude.stop();
+                let deadline = self.deadline.as_secs_f64();
+                return Err(WakeError::Failed(format!(
+                    "claude ran past {deadline:.0} s and was stopped"
+                )));
+            }
+        }
+        let status = claude.0.wait().map_err(cannot)?;
+        let code = status.code().or(status.signal().map(|signal| -signal)).unwrap_or(-1);
+        let mut said = Vec::new();
+        err.rewind().and_then(|()| err.read_to_end(&mut said)).map_err(cannot)?;
+        Ok((code, String::from_utf8_lossy(&said).into_owned()))
+    }
+}
+
+/// A wake's running claude.
+struct Claude(Child);
+
+impl Claude {
+    /// Kills it with the process group it leads, its Bash commands, MCP servers and subagents, and reaps it.
+    fn stop(&mut self) {
+        // Unreaped, its pid is still its own and its group's id; the kill fails only once the whole group exited, and
+        // the wait reaps it either way.
+        match i32::try_from(self.0.id()).ok().and_then(RawPid::from_raw) {
+            Some(group) => match kill_process_group(group, Signal::KILL) {
+                Ok(()) | Err(Errno::SRCH) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "co_staff::wake::Claude::stop: the wake's process group was not killed");
+                    drop(self.0.kill());
+                }
+            },
+            None => drop(self.0.kill()),
+        }
+        drop(self.0.wait());
+    }
+}
+
+/// A member id that names a file in the wakes folder: not empty, no `/`, and no leading `.`, so it never climbs out
+/// or hides.
+pub(crate) struct FileName;
+
+impl FileName {
+    /// `name`, when it is one.
+    pub(crate) fn of(name: &str) -> Option<&str> {
+        (!name.is_empty() && !name.starts_with('.') && !name.contains('/')).then_some(name)
+    }
+}
+
+/// What a wake's claude printed: `<member>.json`, its `--output-format json` result. A key of another type than
+/// claude prints reads as absent, so one odd key never hides the rest.
+#[derive(Debug, Default, Deserialize)]
+struct Printed {
+    #[serde(default)]
+    is_error: Field<bool>,
+    #[serde(default)]
+    result: Field<String>,
+    #[serde(default)]
+    session_id: Field<String>,
+    #[serde(default)]
+    usage: Field<Usage>,
+    #[serde(flatten)]
+    other: BTreeMap<String, IgnoredAny>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Usage {
+    #[serde(default)]
+    iterations: Field<Vec<Field<Iteration>>>,
+}
+
+/// One model call of a wake.
+#[derive(Debug, Deserialize)]
+struct Iteration {
+    #[serde(default)]
+    input_tokens: Field<u64>,
+    #[serde(default)]
+    cache_read_input_tokens: Field<u64>,
+    #[serde(default)]
+    cache_creation_input_tokens: Field<u64>,
+}
+
+/// One key of a printed result: absent, of the type claude prints, or of another.
+#[derive(Debug, Default, Deserialize)]
+#[serde(untagged)]
+enum Field<T> {
+    Typed(T),
+    Other(IgnoredAny),
+    #[default]
+    #[serde(skip)]
+    Absent,
+}
+
+impl<T> Field<T> {
+    fn typed(&self) -> Option<&T> {
+        match self {
+            Field::Typed(value) => Some(value),
+            Field::Other(_) | Field::Absent => None,
+        }
+    }
+
+    fn is_absent(&self) -> bool {
+        matches!(self, Field::Absent)
+    }
+}
+
+impl Printed {
+    /// The result `member`'s wake printed into `folder`; none when it is missing, does not parse or is no object.
+    fn of(folder: &Path, member: &str) -> Option<Printed> {
+        let raw = fs::read(folder.join(format!("{}.json", FileName::of(member)?))).ok()?;
+        serde_json::from_slice(&raw).ok()
+    }
+
+    /// Whether it holds no key at all.
+    fn is_empty(&self) -> bool {
+        self.is_error.is_absent()
+            && self.result.is_absent()
+            && self.session_id.is_absent()
+            && self.usage.is_absent()
+            && self.other.is_empty()
+    }
+
+    /// Whether claude said the run failed.
+    fn is_error(&self) -> bool {
+        self.is_error.typed().is_some_and(|failed| *failed)
+    }
+
+    /// What claude answered, when it is a text that is not empty.
+    fn result(&self) -> Option<String> {
+        self.result.typed().filter(|result| !result.is_empty()).cloned()
+    }
+
+    /// The conversation the run continued in.
+    fn session_id(&self) -> Option<String> {
+        self.session_id.typed().cloned()
+    }
+
+    /// The tokens of context its last model call read: its input, cache reads and cache writes. A resume restores the
+    /// session's counters, so the result's own totals count every earlier wake too.
+    fn context(&self) -> Option<u64> {
+        let last = self.usage.typed()?.iterations.typed()?.last()?.typed()?;
+        [
+            &last.input_tokens,
+            &last.cache_read_input_tokens,
+            &last.cache_creation_input_tokens,
+        ]
+        .iter()
+        .try_fold(0_u64, |sum, tokens| sum.checked_add(*tokens.typed()?))
+    }
+}

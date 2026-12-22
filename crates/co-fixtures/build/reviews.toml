@@ -1,0 +1,4 @@
+# The review seats, developer first, and the standing review task.
+task = "T-0004"
+
+seats = ["developer", "architect", "security-auditor", "performance-engineer", "release-operator", "team-lead"]

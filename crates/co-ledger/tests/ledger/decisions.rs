@@ -1,0 +1,1369 @@
+//! test_decisions.py: the ledger's rows, `co recall`'s ranking and `co decision import`'s proposals, on records each
+//! test writes. The owner's earlier words print first for each of seven re-asks; each test names the
+//! break that turns it red.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fs::{self, OpenOptions, Permissions};
+use std::io::{self, Write as _};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use co_core::company::OWNER;
+use co_core::{Approvals, At, Build, Config, DecisionId};
+use co_fixtures::Suite;
+use co_ledger::LogError;
+use co_ledger::decisions::{
+    Asker, Decision, Draft, Ends, Ledger, Level, Moment, Reach, Recall, Said, SaidError, Sorting, Source, SourceError,
+    Unit, WORDS_DECIDE,
+};
+use co_store::store::{CURRENT, Store, StoreError};
+use co_store::task::{Task, Tasks};
+use jiff::civil::date;
+use jiff::{SignedDuration, Timestamp};
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+/// The task files `co recall` reads, in the order it reads them; meetings come after every task's.
+const TASK_FILES: [&str; 4] = ["intake.md", "plan.md", "discovery.md", "questions.md"];
+
+/// This checkout's approvals, whose credential patterns `co decision add` refuses.
+fn approvals() -> Approvals {
+    Config::load(&Build::compiled())
+        .expect("this checkout's build files load")
+        .approvals
+}
+
+/// A decision as a test adds it.
+struct Row<'r> {
+    said: &'r str,
+    source: &'r str,
+    settles: &'r str,
+    words: &'r str,
+    task: Option<&'r str>,
+    supersedes: Option<DecisionId>,
+    reach: Option<Reach>,
+}
+
+fn row<'r>(said: &'r str, source: &'r str, settles: &'r str, words: &'r str) -> Row<'r> {
+    Row {
+        said,
+        source,
+        settles,
+        words,
+        task: None,
+        supersedes: None,
+        reach: None,
+    }
+}
+
+impl<'r> Row<'r> {
+    fn task(self, task: &'r str) -> Self {
+        Row {
+            task: Some(task),
+            ..self
+        }
+    }
+
+    fn supersedes(self, id: DecisionId) -> Self {
+        Row {
+            supersedes: Some(id),
+            ..self
+        }
+    }
+
+    fn reach(self, reach: Reach) -> Self {
+        Row {
+            reach: Some(reach),
+            ..self
+        }
+    }
+
+    fn draft(&self) -> Result<Draft, Box<dyn Error>> {
+        Ok(Draft {
+            said: self.said.parse()?,
+            words: self.words.to_owned(),
+            settles: self.settles.to_owned(),
+            task: self.task.map(str::to_owned),
+            source: self.source.parse()?,
+            supersedes: self.supersedes,
+            reach: self.reach.clone(),
+        })
+    }
+}
+
+/// The owner's words the spelling cases cite.
+const TRUSTED: &str = "a dropped code stays valid 2 hours";
+
+/// A plain folder store on disk, as `co decision add` reads one: case-blind on the Mac, with links and modes.
+struct Disk {
+    store: Store,
+    approvals: Approvals,
+    suite: Suite,
+}
+
+impl Disk {
+    fn open() -> Result<Disk, Box<dyn Error>> {
+        let suite = Suite::open()?;
+        Ok(Disk {
+            store: Store::folder(suite.root()),
+            approvals: approvals(),
+            suite,
+        })
+    }
+
+    fn root(&self) -> &Path {
+        self.suite.root()
+    }
+
+    /// Task `id`'s folder, with a log and `files`.
+    fn task(&self, id: &str, files: &[(&str, &str)]) -> io::Result<()> {
+        let folder = self.root().join(id);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join(CURRENT), "")?;
+        for (name, text) in files {
+            fs::write(folder.join(name), text)?;
+        }
+        Ok(())
+    }
+
+    /// Task `id`'s files under `lower` too, where the disk tells the two spellings apart.
+    fn lower(&self, id: &str, lower: &str) -> io::Result<()> {
+        let copy = self.root().join(lower);
+        if copy.exists() {
+            return Ok(());
+        }
+        fs::create_dir(&copy)?;
+        for entry in fs::read_dir(self.root().join(id))? {
+            let entry = entry?;
+            fs::copy(entry.path(), copy.join(entry.file_name()))?;
+        }
+        Ok(())
+    }
+
+    /// The decision `row` adds, its line appended to the store's log.
+    fn add(&self, row: Row) -> Result<Decision, Box<dyn Error>> {
+        let checked = row.draft()?.checked(&self.approvals, &self.store)?;
+        let (decision, line) = Ledger::of(&self.store)?.add(checked, "2026-12-17T10:00:00+00:00".parse::<At>()?)?;
+        let folder = self.root().join("decisions");
+        fs::create_dir_all(&folder)?;
+        let mut log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(folder.join(CURRENT))?;
+        writeln!(log, "{line}")?;
+        Ok(decision)
+    }
+}
+
+/// The records as a store holds them: each task's files under its folder, and the decisions log.
+impl Tasks for Records {
+    fn place(&self) -> String {
+        "the test's records".to_owned()
+    }
+
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let text = match path.split_once('/') {
+            Some(("decisions", CURRENT)) => Some(&self.log),
+            Some((task, name)) => self.tasks.get(task).and_then(|files| files.get(name)),
+            None => None,
+        };
+        Ok(text.map(|text| text.clone().into_bytes()))
+    }
+
+    fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
+        Ok(self.tasks.keys().cloned().collect())
+    }
+}
+
+/// The records a test writes: each task's `status.md` and files, review threads, `docs/decisions.md`, and the
+/// decisions log.
+struct Records {
+    approvals: Approvals,
+    tasks: BTreeMap<String, BTreeMap<String, String>>,
+    docs: String,
+    log: String,
+}
+
+impl Records {
+    fn new() -> Records {
+        Records {
+            approvals: approvals(),
+            tasks: BTreeMap::new(),
+            docs: String::new(),
+            log: String::new(),
+        }
+    }
+
+    fn task(&mut self, id: &str, title: &str, files: &[(&str, &str)]) {
+        let folder = self.tasks.entry(id.to_owned()).or_default();
+        folder.insert("status.md".to_owned(), format!("# {id} {title}\n"));
+        for (name, text) in files {
+            folder.insert((*name).to_owned(), (*text).to_owned());
+        }
+    }
+
+    fn ledger(&self) -> Result<Ledger, LogError> {
+        self.log.parse()
+    }
+
+    /// The decision `row` adds, its line appended to the log.
+    fn add(&mut self, row: Row) -> Result<Decision, Box<dyn Error>> {
+        let checked = row.draft()?.checked(&self.approvals, self)?;
+        let (decision, line) = self
+            .ledger()?
+            .add(checked, "2026-12-17T10:00:00+00:00".parse::<At>()?)?;
+        self.log.push_str(&format!("{line}\n"));
+        Ok(decision)
+    }
+
+    /// Decision `id` said at `said`, corrected; the correction's line appended to the log.
+    fn correct(&mut self, id: DecisionId, said: &str) -> Result<Decision, Box<dyn Error>> {
+        let (decision, line) = self
+            .ledger()?
+            .correct(id, said.parse()?, "2026-12-19T00:30:00+00:00".parse::<At>()?)?;
+        self.log.push_str(&format!("{line}\n"));
+        Ok(decision)
+    }
+
+    fn title(&self, task: &str) -> String {
+        let status = self.tasks.get(task).and_then(|files| files.get("status.md"));
+        Unit::title(task, status.map_or("", String::as_str))
+    }
+
+    /// The records `co recall` searches, in its order: `docs/decisions.md`, every task's files, every task's
+    /// meetings, then with `everything` the threads.
+    fn units(&self, everything: bool) -> Vec<Unit> {
+        let mut units = Unit::of_decisions_md(&self.docs);
+        let files = |names: &[&str]| -> Vec<Unit> {
+            self.tasks
+                .iter()
+                .flat_map(|(task, files)| {
+                    let title = self.title(task);
+                    names
+                        .iter()
+                        .filter_map(|name| files.get(*name).map(|text| Unit::of_file(task, &title, name, text)))
+                        .flatten()
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        units.extend(files(&TASK_FILES));
+        units.extend(files(&["meetings.md"]));
+        if everything {
+            for (task, files) in &self.tasks {
+                for (name, text) in files {
+                    if let Some(thread) = name.strip_prefix("threads/") {
+                        units.push(Unit::of_thread(task, thread, text));
+                    }
+                }
+            }
+        }
+        units
+    }
+
+    fn recalled(&self, terms: &[&str]) -> Result<String, Box<dyn Error>> {
+        self.search(terms, false)
+    }
+
+    fn search(&self, terms: &[&str], everything: bool) -> Result<String, Box<dyn Error>> {
+        self.best(5, terms, everything)
+    }
+
+    /// The first `limit` hits for a member on the task T-0001 of `acme/site`.
+    fn best(&self, limit: usize, terms: &[&str], everything: bool) -> Result<String, Box<dyn Error>> {
+        let mine = Task {
+            id: "T-0001".to_owned(),
+            repos: vec!["acme/site".to_owned()],
+            ..Task::default()
+        };
+        let projects = Build::compiled().projects()?;
+        let asker = Asker::of(Moment::at(self, date(2026, 12, 22)), [&mine], &projects);
+        let units = self.units(everything);
+        let title = |task: &str| self.title(task);
+        let hits = Recall::new(terms.iter().copied())?.search(&self.ledger()?, &units, title, &asker);
+        Ok(hits.text(limit))
+    }
+}
+
+/// The first record and its first printed line.
+fn first(printed: &str) -> String {
+    printed.lines().take(2).collect::<Vec<_>>().join("\n")
+}
+
+/// test_case_1_the_worked_row_prints_its_words_first
+///
+/// Red when recall leaves the ledger out: the intake says "2h", never "2 hours".
+#[test]
+fn the_worked_row_prints_its_words_first() -> Outcome {
+    let mut records = Records::new();
+    let intake = format!(
+        "# intake\n\n{}- **Source:** {OWNER}, 2026-11-26 ~23:40 UTC: \"both may open for 2h please\".\n",
+        "\n".repeat(9)
+    );
+    records.task(
+        "T-0014",
+        "Door code list: a replaced code set stays valid 2 hours",
+        &[("intake.md", &intake)],
+    );
+    records.task(
+        "T-0158",
+        "Manual: DOC-PRNT-14 keeps the previous code set",
+        &[(
+            "intake.md",
+            &format!("- {OWNER}, 2026-11-30: \"manual should match the doors\".\n"),
+        )],
+    );
+    let source: Source = ".tasks/T-0014/intake.md:12".parse()?;
+    assert!(source.quotes(&intake, "both may open for 2h please"));
+    records.add(
+        row(
+            "2026-11-26T23:40Z",
+            ".tasks/T-0014/intake.md:12",
+            "a dropped door code (only in previous) stays valid 2 hours after the change, not 30 days; DOC-PRNT-14",
+            "both may open for 2h please",
+        )
+        .task("T-0014"),
+    )?;
+
+    let printed = records.recalled(&["2 hours", "DOC-PRNT-14", "previous"])?;
+
+    assert!(
+        printed.starts_with(
+            "P-0001 2026-11-26 23:40 T-0014 \"both may open for 2h please\" — settles: a dropped door code"
+        ),
+        "{printed}"
+    );
+    assert!(
+        printed
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains("(.tasks/T-0014/intake.md:12)"))
+    );
+    // The intake's own copy of the same quote prints once, under the ledger's row.
+    assert_eq!(printed.matches("both may open for 2h please").count(), 1, "{printed}");
+    Ok(())
+}
+
+/// Red when answers lose their place before the owner's latest line.
+#[test]
+fn a_question_prints_the_owners_answer_before_later_lines() -> Outcome {
+    let mut records = Records::new();
+    records.task(
+        "T-0132",
+        "Courier rounds",
+        &[(
+            "questions.md",
+            &format!(
+                "# questions\n\n\
+             ## Q1 Which parcels does the courier pay for?\n\n- **Situation**: s\n- **Answer**: B, the default.\n\n\
+             ## Q4 Should the courier pay a new neighbour's door-bell?\n\n- **Situation**: no bell yet.\n- **Answer**:\n\
+             - **{OWNER} (2026-11-26 ~21:45 UTC, chat):** \"a new bell can be hung, no?\"\n\
+             - **Answer ({OWNER}, 2026-11-26 ~22:35 UTC):** \"Yes, let's ask the porter to look at my new list\".\n\
+             - **{OWNER} (2026-11-27 ~09:00 UTC):** \"rung?\"\n"
+            ),
+        )],
+    );
+
+    let printed = records.recalled(&["courier pay", "new neighbour", "door-bell"])?;
+
+    assert_eq!(
+        first(&printed),
+        format!(
+            "T-0132 Q4 Should the courier pay a new neighbour's door-bell? (questions.md) [3 of 3 terms, 5 of 5 words]\n    \
+         :13 - **Answer ({OWNER}, 2026-11-26 ~22:35 UTC):** \"Yes, let's ask the porter to look at my new list\"."
+        )
+    );
+    Ok(())
+}
+
+/// test_case_3_a_settles_line_in_the_re_asks_words_outranks_the_wrong_section
+///
+/// Red when a ledger row is matched on the owner's words alone, not its settles line: "New papper on Monday
+/// nihgt" shares no term with the re-ask, and T-0070's other section does.
+#[test]
+fn a_settles_line_in_the_re_asks_words_outranks_the_wrong_section() -> Outcome {
+    let mut records = Records::new();
+    records.task(
+        "T-0070",
+        "Move the desk upstairs",
+        &[(
+            "questions.md",
+            &format!(
+                "# questions\n\n\
+             ## Q1 Back room first\n\n- **Situation**: printer 2.4.0 in the back room.\n- **Answer**: {OWNER}, 2026-11-06: \
+             \"Ask bo\".\n\n\
+             ## Q3 Which evening\n\n- **Situation**: s\n- **Answer:** {OWNER}, 2026-11-07: \"New papper on Monday \
+             nihgt, the old rolls go to the school\".\n"
+            ),
+        )],
+    );
+    records.add(
+        row(
+            "2026-11-07",
+            ".tasks/T-0070/questions.md:11",
+            &format!("the old rolls leave printer 2.4.0 the evening before the next shop opening; {OWNER} has the van"),
+            "New papper on Monday nihgt, the old rolls go to the school",
+        )
+        .task("T-0070"),
+    )?;
+
+    let printed = records.recalled(&["printer 2.4.0", "before the next shop opening"])?;
+
+    assert!(
+        printed.starts_with("P-0001 2026-11-07 T-0070 \"New papper on Monday nihgt"),
+        "{printed}"
+    );
+    Ok(())
+}
+
+/// test_case_4_a_decision_from_a_chat_before_tasks_prints_first
+///
+/// Red when the ledger's tier stops breaking a tie: the newer intake matches as many terms.
+#[test]
+fn a_decision_from_a_chat_before_tasks_prints_first() -> Outcome {
+    let mut records = Records::new();
+    records.task(
+        "T-0154",
+        "Cartridge costs",
+        &[(
+            "intake.md",
+            &format!("- who pays for the cartridge: {OWNER}, 2026-11-29: \"ask bo about the monthly bill\".\n"),
+        )],
+    );
+    records.add(row(
+        "2026-10-14T09:12Z",
+        "~/.claude/projects/-Users-ada-acme-app/11111111-2222-4333-8444-555555555555.jsonl:120",
+        &format!("who pays for the colour and photo cartridge: one pay-as-you-go ink account, {OWNER} opened it 10-12"),
+        "use colour where we can't use plain",
+    ))?;
+
+    let printed = records.recalled(&["who pays", "cartridge", "free sample"])?;
+
+    assert!(
+        printed.starts_with("P-0001 2026-10-14 09:12 - \"use colour where we can't use plain\""),
+        "{printed}"
+    );
+    assert!(printed.contains("ask bo"), "{printed}");
+    Ok(())
+}
+
+/// test_case_5_a_relayed_quote_prints_once_under_the_ledger
+///
+/// Red when a repeated quote prints again: the thread relays the same words.
+#[test]
+fn a_relayed_quote_prints_once_under_the_ledger() -> Outcome {
+    let mut records = Records::new();
+    records.task(
+        "T-0150",
+        "Feeder cleaning",
+        &[(
+            "threads/x.md",
+            &format!("feeder tray: {OWNER}, 2026-10-14: \"You can fill them from the big box...\"\n"),
+        )],
+    );
+    records.add(row(
+        "2026-10-14T11:05Z",
+        "~/.claude/projects/-Users-ada-acme-app/11111111-2222-4333-8444-555555555555.jsonl:340",
+        &format!("add paper to the feeder trays from the big box; {OWNER} did it at 11:09 (\"Done\")"),
+        "You can fill them from the big box...",
+    ))?;
+
+    let printed = records.search(&["feeder", "add paper", "tray"], true)?;
+
+    assert!(
+        printed.starts_with("P-0001 2026-10-14 11:05 - \"You can fill them from the big box...\""),
+        "{printed}"
+    );
+    assert_eq!(
+        printed.matches("You can fill them from the big box").count(),
+        1,
+        "{printed}"
+    );
+    Ok(())
+}
+
+/// test_case_6_a_superseded_decision_prints_under_the_one_that_replaced_it
+///
+/// Red when a superseded decision stays current: it would print as a hit of its own.
+#[test]
+fn a_superseded_decision_prints_under_the_one_that_replaced_it() -> Outcome {
+    let mut records = Records::new();
+    let design = "~/acme/app/reports/parcels-in-one-round-design.md:41";
+    let old = records.add(row(
+        "2026-11-12",
+        design,
+        "a parcel added in a box never opens that box; new neighbour",
+        "Parcels added in a box start at shelf.number",
+    ))?;
+    let new = records.add(
+        row(
+            "2026-11-12",
+            design,
+            "a parcel added in a box leaves on the next morning, except the first (G-0002); a new neighbour \
+             rings first",
+            "A parcel added in a box doesn't move it, except the first",
+        )
+        .supersedes(old.id),
+    )?;
+
+    let printed = records.recalled(&["parcel added in a box", "next morning", "new neighbour"])?;
+
+    assert_eq!(
+        printed.lines().take(2).collect::<Vec<_>>(),
+        [
+            format!("{} [3 of 3 terms, 7 of 7 words]", new.line()),
+            format!("    supersedes {}", old.line())
+        ]
+    );
+    assert_eq!(printed.matches("P-0001").count(), 1, "{printed}");
+    Ok(())
+}
+
+/// The same match prints the most local decision first and names its level; what is over prints last, however well it
+/// matches, and by its id where the limit cuts it off. Breaks: leave the level out of the rank; leave `over` out; drop
+/// the ids of those cut off.
+#[test]
+fn the_most_local_decision_prints_first_and_what_is_over_last() -> Outcome {
+    let mut records = Records::new();
+    let event = || Ends::When("the site moves".to_owned());
+    let of_task = |id: &str| -> Result<Level, Box<dyn Error>> {
+        Ok(Level::Task {
+            task: id.parse()?,
+            rows: Vec::new(),
+        })
+    };
+    let source = "~/acme/app/reports/restarts.md:41";
+    let asked = "who may restart the site";
+    let levels = [
+        (of_task("T-0002")?, event(), "T-0002 whole task"),
+        ("company".parse()?, Ends::Used, "the company; over: used"),
+        ("company".parse()?, Ends::Replaced, "the company"),
+        ("project:site".parse()?, Ends::Replaced, "project site"),
+        ("acme/site".parse()?, Ends::Replaced, "acme/site"),
+        (of_task("T-0001")?, event(), "T-0001 whole task"),
+    ];
+    let mut lines = Vec::new();
+    for (n, (level, ends, named)) in levels.into_iter().enumerate() {
+        let settles = match ends {
+            Ends::Used => asked.to_owned(),
+            _ => format!("may {n} restart it"),
+        };
+        let words = format!("answer {n}");
+        let added = records.add(row("2026-12-20", source, &settles, &words).reach(Reach::of(level, ends)?))?;
+        lines.push(format!("{} [{named}]", added.line()));
+    }
+    let [elsewhere, over, company, project, repository, task] = &lines[..] else {
+        return Err("six decisions".into());
+    };
+    let some = " [1 of 2 words]";
+
+    let printed = records.best(9, &[asked], false)?;
+    let best_first = [task, repository, project, company, elsewhere].map(|line| format!("{line}{some}\n"));
+    assert_eq!(
+        printed,
+        format!("{}\n{}{over} [exact phrase]\n", *WORDS_DECIDE, best_first.concat())
+    );
+
+    let cut = records.best(1, &[asked], false)?;
+    assert_eq!(
+        cut,
+        format!("{}\n{task}{some}\nover, and matching as well: P-0002\n", *WORDS_DECIDE)
+    );
+
+    let named = records.recalled(&["P-0002"])?;
+    assert_eq!(named, format!("{over}\n"));
+    Ok(())
+}
+
+/// test_case_7_a_source_in_the_store_must_quote_the_words
+///
+/// Red when `add` stops reading its source line.
+#[test]
+fn a_source_in_the_store_must_quote_the_words() -> Outcome {
+    let mut records = Records::new();
+    let questions = &format!(
+        "# questions\n\n## Q1 Keepers\n\n- **Situation**: s\n- **Answer**: ({OWNER}, 2026-11-25): \"Give it \
+                     to bo and cy. They know the drawers; di steps in when both are out, but only then, ok?\"\n"
+    );
+    records.task(
+        "T-0074",
+        "What one helper can do with the store room",
+        &[("questions.md", questions)],
+    );
+    let words = "Give it to bo and cy. They know the drawers; di steps in when both are out, but only then, ok?";
+    let refused = records.add(row("2026-11-25", ".tasks/T-0074/questions.md:4", "s", words).task("T-0074"));
+    assert_eq!(
+        refused.map(|_| ()).map_err(|e| e.to_string()),
+        Err(format!(
+            ".tasks/T-0074/questions.md:4 does not hold these words; cite the line that quotes {OWNER}"
+        ))
+    );
+    records.add(
+        row(
+            "2026-11-25",
+            ".tasks/T-0074/questions.md:6",
+            &format!("the real keepers of the paper trays are bo and cy, not di; {OWNER} alone sets the alarm system"),
+            words,
+        )
+        .task("T-0074"),
+    )?;
+
+    let printed = records.recalled(&["paper tray", "real keepers", "alarm system"])?;
+
+    assert!(
+        printed.starts_with("P-0001 2026-11-25 T-0074 \"Give it to bo and cy."),
+        "{printed}"
+    );
+    Ok(())
+}
+
+/// A store copy of the owner's words never hides the ledger row that records them.
+fn owns_its_quotes() -> Result<(Records, Decision), Box<dyn Error>> {
+    let mut records = Records::new();
+    let intake = format!(
+        "# intake\n\nDOC-PRNT-14 change, previous codes.\n{}- **Source:** {OWNER}, 2026-11-26 ~23:40 UTC: \
+         \"both may open for 2h please\".\n- {OWNER}, 2026-11-27: \"log each drop\".\n",
+        "\n".repeat(8)
+    );
+    records.task("T-0014", "Door code list", &[("intake.md", &intake)]);
+    records.task(
+        "T-0158",
+        "Manual",
+        &[(
+            "intake.md",
+            &format!("- DOC-PRNT-14, previous: {OWNER}, 2026-11-30: \"manual should match\".\n"),
+        )],
+    );
+    let added = records.add(
+        row(
+            "2026-11-26T23:40Z",
+            ".tasks/T-0014/intake.md:12",
+            "a dropped code stays valid 2 hours",
+            "both may open for 2h please",
+        )
+        .task("T-0014"),
+    )?;
+    Ok((records, added))
+}
+
+/// test_a_copy_that_matches_more_terms_prints_as_the_ledger_row
+///
+/// Red when the row keeps only its own rank: T-0158 matches 2 terms, the row's own text 1; and when the copy keeps
+/// its line: `:12` prints again.
+#[test]
+fn a_copy_that_matches_more_terms_prints_as_the_ledger_row() -> Outcome {
+    let (records, added) = owns_its_quotes()?;
+    let printed = records.recalled(&["2 hours", "DOC-PRNT-14", "previous"])?;
+    // Both intakes match 2 terms; the newer one ranks first, and the row takes the rank of its copy.
+    assert_eq!(
+        printed.lines().take(5).collect::<Vec<_>>(),
+        [
+            format!("{} [2 of 3 terms, 2 of 4 words]", added.line()).as_str(),
+            "T-0158 Manual (intake.md) [2 of 3 terms, 2 of 4 words]",
+            &format!("    :1 - DOC-PRNT-14, previous: {OWNER}, 2026-11-30: \"manual should match\"."),
+            "T-0014 Door code list (intake.md) [2 of 3 terms, 2 of 4 words]",
+            &format!("    :13 - {OWNER}, 2026-11-27: \"log each drop\"."),
+        ]
+    );
+    assert_eq!(printed.matches("both may open for 2h please").count(), 1, "{printed}");
+    Ok(())
+}
+
+/// test_a_superseded_rows_words_lead_to_the_row_that_replaced_it
+///
+/// Red when a superseded row's quote no longer leads to its successor.
+#[test]
+fn a_superseded_rows_words_lead_to_the_row_that_replaced_it() -> Outcome {
+    let (mut records, added) = owns_its_quotes()?;
+    let new = records.add(
+        row(
+            "2026-11-29",
+            "chat:1",
+            "a dropped code stays valid 6 hours",
+            "make it 6h",
+        )
+        .task("T-0014")
+        .supersedes(added.id),
+    )?;
+    let printed = records.recalled(&["2 hours", "DOC-PRNT-14", "previous"])?;
+    assert_eq!(
+        printed.lines().take(2).collect::<Vec<_>>(),
+        [
+            format!("{} [2 of 3 terms, 2 of 4 words]", new.line()),
+            format!("    supersedes {}", added.line())
+        ]
+    );
+    Ok(())
+}
+
+/// test_a_superseded_rows_settles_is_searched
+///
+/// Red when only the current row's text is scored: nothing in the store copies these words.
+#[test]
+fn a_superseded_rows_settles_is_searched() -> Outcome {
+    let (mut records, _) = owns_its_quotes()?;
+    let old = records.add(row(
+        "2026-11-01",
+        "chat:2",
+        "paper trays kept by a Clerk",
+        "move to a clerk",
+    ))?;
+    let new = records.add(row("2026-11-20", "chat:3", "rota 2 of 3", "2 of 3").supersedes(old.id))?;
+    assert_eq!(
+        records.recalled(&["paper trays"])?,
+        format!("{} [exact phrase]\n    supersedes {}\n", new.line(), old.line())
+    );
+    Ok(())
+}
+
+/// The question a decision was recorded with finds it after a sorting gave it a new line. Break: search only the line
+/// that prints.
+#[test]
+fn a_rewritten_line_is_found_by_the_question_it_replaced() -> Outcome {
+    let mut records = Records::new();
+    let asked = "is the front door's lock changed";
+    let added = records.add(row("2026-12-01", "chat:1", asked, "keep"))?;
+    let sorting = Sorting {
+        reach: Reach::of("acme/infra".parse()?, Ends::Replaced)?,
+        settles: Some("The shop opens at nine.".to_owned()),
+    };
+    let line = records.ledger()?.sort(
+        added.id,
+        sorting,
+        "dev-1",
+        "2026-12-22T10:00:00+00:00".parse()?,
+        &records.approvals,
+    )?;
+    records.log.push_str(&format!("{line}\n"));
+
+    let printed = records.recalled(&[asked])?;
+
+    let settled = "settles: The shop opens at nine. (chat:1) [acme/infra] [exact phrase]";
+    assert!(printed.contains(settled), "{printed}");
+    Ok(())
+}
+
+/// test_a_quote_no_row_records_prints_once
+///
+/// Red without the dedup in recall: two task files copy the same words.
+#[test]
+fn a_quote_no_row_records_prints_once() -> Outcome {
+    let (mut records, _) = owns_its_quotes()?;
+    records.task(
+        "T-0160",
+        "Copies",
+        &[(
+            "intake.md",
+            &format!("- manual: {OWNER}, 2026-11-30: \"manual should match\".\n"),
+        )],
+    );
+    assert_eq!(records.recalled(&["manual"])?.matches("manual should match").count(), 1);
+    Ok(())
+}
+
+/// test_a_decision_counts_as_said_lately_by_its_time_or_its_whole_day
+///
+/// By the UTC calendar day, a decision taken at 23:40 lost its mark 20 min later, and a future
+/// date kept it for a year. Breaks: compare dates, and the 23:40 one is left out after midnight; read a bare date as
+/// its midnight, and one from yesterday is left out at 00:20; drop the upper bound, and next year's counts now.
+#[test]
+fn a_decision_counts_as_said_lately_by_its_time_or_its_whole_day() -> Outcome {
+    let (mut records, _) = owns_its_quotes()?;
+    records.log.clear();
+    let end: Timestamp = "2026-12-18T00:20:00Z".parse()?;
+    let start = end.checked_sub(SignedDuration::from_hours(24))?;
+    let late = records.add(row("2026-12-17T23:40Z", "chat:1", "late", "late"))?;
+    let day = records.add(row("2026-12-17", "chat:2", "a day", "a day"))?;
+    let stale = records.add(row("2026-12-16T23:40", "chat:3", "stale", "stale"))?;
+    let ahead = records.add(row("2027-12-17", "chat:4", "ahead", "ahead"))?;
+    let old = records.add(row("2026-11-01", "chat:5", "first", "first"))?;
+    let again = records.add(row("2026-12-18T00:10Z", "chat:6", "again", "again").supersedes(old.id))?;
+    let lately = records.ledger()?.said_between(start, end);
+    assert_eq!(lately, BTreeSet::from([late.id, day.id, again.id, old.id]));
+    assert!(!lately.contains(&stale.id));
+    assert!(!lately.contains(&ahead.id));
+    Ok(())
+}
+
+/// Decisions recorded with a time minutes after the owner spoke. A correction is a row of its
+/// own: the decision's row stays as written, and the current decision, the one it replaced and the window of
+/// `said_between` read the corrected time. Breaks: rewrite the added row, and the log is no longer append-only; correct
+/// only the current decisions, and a replaced one prints its old time under the one that replaced it; leave the
+/// correction out of the fold, and the window misses the decision.
+#[test]
+fn a_corrected_time_is_read_over_the_row_that_stays_as_written() -> Outcome {
+    let mut records = Records::new();
+    let old = records.add(row("2026-11-01", "chat:1", "old", "old"))?;
+    let late = records.add(row("2026-12-18T22:40Z", "chat:2", "late", "late").supersedes(old.id))?;
+    let added = records.log.clone();
+    let fixed = records.correct(late.id, "2026-12-18T22:05Z")?;
+    records.correct(old.id, "2026-10-31")?;
+    assert!(records.log.starts_with(&added), "the added rows stay as written");
+    assert_eq!(
+        records.log.lines().skip(2).collect::<Vec<_>>(),
+        [
+            r#"{"v": 1, "kind": "corrected", "at": "2026-12-19T00:30:00+00:00", "id": "P-0002", "said": "2026-12-18T22:05Z"}"#,
+            r#"{"v": 1, "kind": "corrected", "at": "2026-12-19T00:30:00+00:00", "id": "P-0001", "said": "2026-10-31"}"#,
+        ]
+    );
+    assert_eq!(
+        fixed.line(),
+        "P-0002 2026-12-18 22:05 - \"late\" — settles: late (chat:2)"
+    );
+    let ledger = records.ledger()?;
+    assert_eq!(ledger.newest(), [&fixed]);
+    assert_eq!(
+        ledger
+            .replaced(late.id)
+            .iter()
+            .map(|d| d.said.to_string())
+            .collect::<Vec<_>>(),
+        ["2026-10-31"]
+    );
+    let spoke: Timestamp = "2026-12-18T22:05:00Z".parse()?;
+    let window = SignedDuration::from_mins(5);
+    assert_eq!(
+        ledger.said_between(spoke.checked_sub(window)?, spoke.checked_add(window)?),
+        BTreeSet::from([late.id, old.id])
+    );
+    let recorded: Timestamp = "2026-12-18T22:40:00Z".parse()?;
+    assert_eq!(
+        ledger.said_between(recorded.checked_sub(window)?, recorded.checked_add(window)?),
+        BTreeSet::new()
+    );
+    Ok(())
+}
+
+/// A correction names a decision the ledger records and a time other than its own, and a refused one writes no line;
+/// a correction of a decision the log never added reads as nothing, as a reminder's move does. Breaks: write a
+/// correction of any id, and the log holds a row no read applies; write one of the same time, and the log grows by a
+/// row that changes nothing.
+#[test]
+fn a_correction_of_no_decision_or_of_its_own_time_is_refused() -> Outcome {
+    let mut records = Records::new();
+    let first = records.add(row("2026-12-18T22:40Z", "chat:1", "s", "w"))?;
+    assert_eq!(
+        records
+            .correct("P-0009".parse()?, "2026-12-18T22:05Z")
+            .map_err(|e| e.to_string()),
+        Err("P-0009 is no decision of the ledger".to_owned())
+    );
+    assert_eq!(
+        records
+            .correct(first.id, "2026-12-18T22:40Z")
+            .map_err(|e| e.to_string()),
+        Err("P-0001 already reads said 2026-12-18T22:40Z".to_owned())
+    );
+    assert_eq!(records.log.lines().count(), 1);
+    let orphan =
+        r#"{"v": 1, "kind": "corrected", "at": "2026-12-19T00:30:00+00:00", "id": "P-0009", "said": "2026-12-18"}"#;
+    let read = format!("{}{orphan}\n", records.log).parse::<Ledger>()?;
+    assert_eq!(read.newest(), [&first]);
+    Ok(())
+}
+
+/// test_a_row_of_another_version_is_refused
+#[test]
+fn a_row_of_another_version_is_refused() {
+    let refused = "{\"v\": 2, \"kind\": \"added\", \"id\": \"P-0002\"}\n"
+        .parse::<Ledger>()
+        .map(|_| ());
+    assert!(
+        matches!(&refused, Err(LogError::Version { id, found, .. }) if id == "P-0002" && found == "2"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.map_err(|e| e.to_string()),
+        Err("decisions row P-0002 is version 2; this co reads 1".to_owned())
+    );
+}
+
+/// test_a_task_id_spelt_unlike_its_folder_is_refused
+///
+/// Break: check `--task` by its folder alone, and the ledger keeps `t-0014`, which no task's id equals. A task spelt
+/// right with no folder is no task either.
+#[test]
+fn a_task_id_spelt_unlike_its_folder_is_refused() -> Outcome {
+    let disk = Disk::open()?;
+    disk.task("T-0014", &[])?;
+    disk.lower("T-0014", "t-0014")?;
+    let kept = disk.add(row("2026-11-26", "chat:1", "s", "w").task("T-0014"))?;
+    let refused = disk.add(row("2026-11-26", "chat:2", "s", "w").task("t-0014"));
+    assert_eq!(
+        refused.map(|_| ()).map_err(|e| e.to_string()),
+        Err("t-0014 is no task".to_owned())
+    );
+    let unknown = disk.add(row("2026-11-26", "chat:3", "s", "w").task("T-0015"));
+    assert_eq!(
+        unknown.map(|_| ()).map_err(|e| e.to_string()),
+        Err("T-0015 is no task".to_owned())
+    );
+    assert_eq!(Ledger::of(&disk.store)?.newest(), [&kept]);
+    Ok(())
+}
+
+/// test_a_source_in_a_task_folder_spelt_unlike_it_is_refused
+///
+/// Break: read the source's file by the task as the path spells it, and a case-blind disk quotes T-0014's line for
+/// `.tasks/t-0014/…`, a path no case-sensitive checkout holds. A row that cites one no longer stands, where the gate
+/// reads it, rather than failing the gate's check.
+#[test]
+fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
+    let disk = Disk::open()?;
+    disk.task("T-0014", &[("intake.md", &format!("{TRUSTED}\n"))])?;
+    disk.lower("T-0014", "t-0014")?;
+    let refused = disk.add(row("2026-11-26", ".tasks/t-0014/intake.md:1", "s", TRUSTED));
+    assert_eq!(
+        refused.map(|_| ()).map_err(|e| e.to_string()),
+        Err("t-0014 is no task".to_owned())
+    );
+    assert_eq!(Ledger::of(&disk.store)?, Ledger::default());
+    let mut cited = Decision {
+        id: "P-0001".parse()?,
+        at: "2026-11-26T00:00:00+00:00".parse()?,
+        said: "2026-11-26".parse()?,
+        words: TRUSTED.to_owned(),
+        settles: "s".to_owned(),
+        task: Some("T-0014".to_owned()),
+        source: ".tasks/t-0014/intake.md:1".parse()?,
+        supersedes: None,
+        reach: None,
+        asked: None,
+    };
+    assert!(cited.source.check(&disk.store, &cited.words).is_err());
+    cited.source = ".tasks/T-0014/intake.md:1".parse()?;
+    cited.source.check(&disk.store, &cited.words)?;
+    Ok(())
+}
+
+/// test_a_source_spelt_unlike_the_store_lists_it_is_refused
+///
+/// Break: read the source's file without checking each part's spelling, and a case-blind disk quotes `intake.md`
+/// for `Intake.md` and `./T-0014/intake.md`, paths the gate's git tree does not hold. A folder reached through a link
+/// is no folder of that tree either, and a folder that cannot be listed holds no source.
+#[test]
+fn a_source_spelt_unlike_the_store_lists_it_is_refused() -> Outcome {
+    let disk = Disk::open()?;
+    disk.task("T-0014", &[("intake.md", &format!("{TRUSTED}\n"))])?;
+    let refusal = |cited: &str| {
+        let source = format!(".tasks/{cited}:1");
+        let refused = disk.add(row("2026-11-26", &source, "s", TRUSTED));
+        (cited.to_owned(), refused.map(|_| ()).map_err(|e| e.to_string()))
+    };
+    let unlisted = |cited: &str| {
+        (
+            cited.to_owned(),
+            Err(format!(".tasks/{cited}:1: the store holds no file spelt {cited}")),
+        )
+    };
+    for cited in [
+        "T-0014/Intake.md",
+        "./T-0014/intake.md",
+        "T-0014//intake.md",
+        "T-0014/../T-0014/intake.md",
+    ] {
+        assert_eq!(refusal(cited), unlisted(cited));
+    }
+    let task = disk.root().join("T-0014");
+    let notes = task.join("notes");
+    fs::create_dir(&notes)?;
+    fs::write(notes.join("said.md"), format!("{TRUSTED}\n"))?;
+    std::os::unix::fs::symlink(&notes, task.join("linked"))?;
+    let shut = task.join("shut");
+    fs::create_dir(&shut)?;
+    fs::write(shut.join("said.md"), format!("{TRUSTED}\n"))?;
+    fs::set_permissions(&shut, Permissions::from_mode(0o000))?;
+    let listed = fs::read_dir(&shut).is_ok();
+    let linked = refusal("T-0014/linked/said.md");
+    let unreadable = refusal("T-0014/shut/said.md");
+    fs::set_permissions(&shut, Permissions::from_mode(0o755))?;
+    assert_eq!(linked, unlisted("T-0014/linked/said.md"));
+    // Root lists a folder whatever its mode.
+    if !listed {
+        assert_eq!(unreadable, unlisted("T-0014/shut/said.md"));
+    }
+    let added = disk.add(row("2026-11-26", ".tasks/T-0014/intake.md:1", "s", TRUSTED))?;
+    assert_eq!(added.id.to_string(), "P-0001");
+    Ok(())
+}
+
+/// test_a_source_in_a_store_folder_that_is_no_task_is_read_as_named
+///
+/// Break: check the source's first folder as a task id, and `.tasks/messages/…` is refused at `add`, and a row that
+/// cites it no longer stands where the gate reads it, though its line still quotes the words.
+#[test]
+fn a_source_in_a_store_folder_that_is_no_task_is_read_as_named() -> Outcome {
+    let disk = Disk::open()?;
+    let messages = disk.root().join("messages");
+    fs::create_dir(&messages)?;
+    fs::write(messages.join("said.md"), "ship the board on Friday\n")?;
+    let added = disk.add(row(
+        "2026-11-26",
+        ".tasks/messages/said.md:1",
+        "s",
+        "ship the board on Friday",
+    ))?;
+    added.source.check(&disk.store, &added.words)?;
+    Ok(())
+}
+
+/// test_a_credential_a_bad_date_and_an_unknown_supersedes_are_refused
+#[test]
+fn a_credential_a_bad_date_and_an_unknown_supersedes_are_refused() -> Outcome {
+    let mut records = Records::new();
+    let token = format!("ghp_{}", "a".repeat(36));
+    let words = format!("use {token}");
+    let source = format!("https://example.invalid/?t={token}:1");
+    for (said, source, words) in [
+        ("2026-11-26", "chat:1", words.as_str()),
+        ("2026-11-26", source.as_str(), "w"),
+    ] {
+        let refused = records
+            .add(row(said, source, "s", words))
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        assert!(
+            refused.as_ref().is_err_and(|e| e.contains("holds a credential")),
+            "{refused:?}"
+        );
+    }
+    for said in ["yesterday", "20261126", "2026-W48-1", "2026-11-26 23:40", "2026-13-01"] {
+        let refused = records.add(row(said, "chat:1", "s", "w"));
+        assert!(refused.is_err_and(|e| e.is::<SaidError>()), "{said}");
+    }
+    let unknown = records
+        .add(row("2026-11-26", "chat:1", "s", "w").supersedes("P-0009".parse()?))
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    assert_eq!(
+        unknown,
+        Err("P-0009 is superseded or unknown; current: none".to_owned())
+    );
+    let refused = records.add(row("2026-11-26", "chat", "s", "w"));
+    assert!(refused.is_err_and(|e| e.is::<SourceError>()));
+    assert_eq!(records.log, "");
+    Ok(())
+}
+
+/// test_ids_count_every_row_and_each_row_keeps_its_fields
+#[test]
+fn ids_count_every_row_and_each_row_keeps_its_fields() -> Outcome {
+    let mut records = Records::new();
+    let first = records.add(row("2026-11-26", "chat:1", "s", "w"))?;
+    let second = records.add(row("2026-11-27", "chat:2", "t", "v").supersedes(first.id))?;
+    let third = records.add(row("2026-11-28", "chat:3", "u", "x"))?;
+    assert_eq!(
+        [first.id, second.id, third.id].map(|id| id.to_string()),
+        ["P-0001", "P-0002", "P-0003"]
+    );
+    let ledger = records.ledger()?;
+    assert_eq!(
+        ledger.newest().iter().map(|d| d.id).collect::<Vec<_>>(),
+        [third.id, second.id]
+    );
+    assert_eq!(ledger.replaced(second.id), [first]);
+    assert_eq!(
+        records.log.lines().nth(1),
+        Some(
+            r#"{"v": 1, "kind": "added", "id": "P-0002", "at": "2026-12-17T10:00:00+00:00", "said": "2026-11-27", "words": "v", "settles": "t", "task": "", "source": "chat:2", "supersedes": "P-0001"}"#
+        )
+    );
+    Ok(())
+}
+
+/// A source's line counts from 1 in plain digits, each spelt one way, so a source writes back as it was read; a line
+/// past the file's end quotes nothing. Break: parse the number alone, and `:07` and `:+7` read as line 7.
+#[test]
+fn a_source_line_reads_in_the_one_form_co_writes() -> Outcome {
+    let text = "1\n2\n3\n4\n5\n6\nthe words\n";
+    for (cited, quotes) in [
+        ("chat:1", false),
+        ("chat:7", true),
+        ("chat:8", false),
+        ("chat:4096", false),
+    ] {
+        let source: Source = cited.parse()?;
+        assert_eq!(source.to_string(), cited);
+        assert_eq!(source.quotes(text, "the words"), quotes, "{cited}");
+    }
+    for cited in [
+        "chat:0",
+        "chat:07",
+        "chat:+7",
+        "chat:-7",
+        "chat: 7",
+        "chat:7a",
+        "chat:١٢",
+        "chat:²",
+        "chat:123456789012345678901234567890",
+        "chat:",
+        ":7",
+        "7",
+    ] {
+        assert!(cited.parse::<Source>().is_err(), "{cited}");
+    }
+    Ok(())
+}
+
+/// test_recall_reads_docs_decisions_and_meetings_and_says_none
+#[test]
+fn recall_reads_docs_decisions_and_meetings_and_says_none() -> Outcome {
+    let mut records = Records::new();
+    records.docs = format!(
+        "# Company decisions\n\n- **D-122 The tea break** ({OWNER}, 2026-11-01): \"please switch the \
+                    kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, \
+                    nit\".\n- **D-023 Other** ({OWNER}, 2026-11-02): \"x\".\n"
+    );
+    records.task(
+        "T-0034",
+        "Paper report",
+        &[(
+            "meetings.md",
+            &format!(
+                "## G-0001 T-0034 paper report\n\n- **Called** by arch-1.\n\nDecision: {OWNER} picked option B for the \
+             nit.\n"
+            ),
+        )],
+    );
+    let printed = records.recalled(&["nit"])?;
+    assert!(
+        printed.starts_with(&format!(
+            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :4 - **Amended** ({OWNER}, 2026-11-04)"
+        )),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(&format!(
+            "T-0034 G-0001 T-0034 paper report (meetings.md) [exact phrase]\n    :5 Decision: {OWNER} picked"
+        )),
+        "{printed}"
+    );
+    assert_eq!(
+        records.recalled(&["nothing like this"])?,
+        format!("none: no record of {OWNER}'s words matches\n")
+    );
+    Ok(())
+}
+
+/// Red when a bare id is only a phrase: the intake that cites P-0002 prints first and the row never does; and when
+/// the row prints without its words whole or without the decisions that replaced it.
+#[test]
+fn a_bare_id_prints_its_decision_first_and_whole() -> Outcome {
+    let mut records = Records::new();
+    records.task(
+        "T-0201",
+        "Paper trays",
+        &[(
+            "intake.md",
+            &format!("- On P-0002, {OWNER}, 2026-11-12: \"keep the old helpers\".\n"),
+        )],
+    );
+    let first = records.add(row(
+        "2026-11-01",
+        "chat:1",
+        "paper trays kept by a Clerk",
+        "move to a clerk\nwith two helpers",
+    ))?;
+    let second = records.add(row("2026-11-10", "chat:2", "rota 2 of 3", "2 of 3").supersedes(first.id))?;
+    let third = records.add(row("2026-11-20", "chat:3", "rota 3 of 5", "3 of 5").supersedes(second.id))?;
+
+    assert_eq!(
+        records.recalled(&["P-0002"])?,
+        format!(
+            "{} [over: replaced by P-0003]\n    supersedes {}\n    superseded by {}\n\
+             T-0201 Paper trays (intake.md) [exact phrase]\n    :1 - On P-0002, {OWNER}, 2026-11-12: \"keep the old helpers\".\n",
+            second.line(),
+            first.line(),
+            third.line()
+        )
+    );
+    assert_eq!(
+        records.recalled(&["P-0001"])?,
+        format!(
+            "{} [over: replaced by P-0002]\n    words: \"move to a clerk with two helpers\"\n    superseded by {}\n    superseded by {}\n",
+            first.line(),
+            second.line(),
+            third.line()
+        )
+    );
+    assert_eq!(
+        records.recalled(&["P-0003"])?,
+        format!(
+            "{}\n    supersedes {}\n    supersedes {}\n",
+            third.line(),
+            second.line(),
+            first.line()
+        )
+    );
+    assert_eq!(
+        records.recalled(&["P-0099"])?,
+        format!("none: no record of {OWNER}'s words matches\n")
+    );
+    Ok(())
+}
+
+/// Red when a bare D- id is only a phrase: the entry prints only the owner's line, `:4`; and when the entry that names
+/// it is missing, or one that names only D-0060 is listed.
+#[test]
+fn a_bare_entry_id_prints_its_entry_first_and_whole() -> Outcome {
+    let mut records = Records::new();
+    records.docs = format!(
+        "# Company decisions\n\n\
+                    - **D-006 Leftovers go back** ({OWNER}, 2026-11-01). Leftovers go back into it.\n  \
+                    - **Amended** ({OWNER}, 2026-11-04): \"only the clean ones\".\n\
+                    - **D-008 {OWNER}'s pens stay {OWNER}'s** (2026-11-01). Supersedes D-006's \"leftovers go back \
+                    into it\".\n\
+                    - **D-009 Other** ({OWNER}, 2026-11-02): \"keep it\", as D-0060 says.\n"
+    );
+
+    let printed = records.recalled(&["D-006"])?;
+
+    assert!(
+        printed.starts_with(&format!(
+            "D-006 Leftovers go back (docs/decisions.md)\n\
+             \x20   :3 - **D-006 Leftovers go back** ({OWNER}, 2026-11-01). Leftovers go back into it.\n\
+             \x20   :4 - **Amended** ({OWNER}, 2026-11-04): \"only the clean ones\".\n\
+             \x20   named by D-008 {OWNER}'s pens stay {OWNER}'s (docs/decisions.md)\n\
+             D-008 {OWNER}'s pens stay {OWNER}'s (docs/decisions.md) [exact phrase]\n"
+        )),
+        "{printed}"
+    );
+    assert_eq!(
+        printed.matches("D-006 Leftovers go back (docs/decisions.md)").count(),
+        1,
+        "{printed}"
+    );
+    assert!(!printed.contains("named by D-009"), "{printed}");
+    Ok(())
+}
+
+/// Red when a quoted phrase matches only whole: nothing holds "stamp questions parcels bo"; when words
+/// outrank an exact phrase: T-0303 holds four of the words, T-0302 two and the phrase; and when stop words count.
+#[test]
+fn a_quoted_phrase_also_matches_by_its_words_and_an_exact_phrase_ranks_first() -> Outcome {
+    let mut records = Records::new();
+    records.task(
+        "T-0301",
+        "Stamp reviews",
+        &[(
+            "intake.md",
+            &format!("- {OWNER}, 2026-11-05: \"parcels with a stamp go to bo first\".\n"),
+        )],
+    );
+    records.task(
+        "T-0302",
+        "Courier",
+        &[(
+            "intake.md",
+            &format!("- {OWNER}, 2026-11-06: \"who pays the courier is the shop\".\n"),
+        )],
+    );
+    records.task(
+        "T-0303",
+        "Neighbours",
+        &[(
+            "intake.md",
+            &format!("- {OWNER}, 2026-11-07: \"a neighbour that is new pays; the courier refunds it\".\n"),
+        )],
+    );
+
+    assert!(
+        first(&records.recalled(&["stamp questions parcels bo"])?).starts_with(&format!(
+            "T-0301 Stamp reviews (intake.md) [3 of 4 words]\n    :1 - {OWNER}, 2026-11-05"
+        )),
+    );
+    let printed = records.recalled(&["who pays the courier", "new neighbour"])?;
+    assert_eq!(
+        printed.lines().step_by(2).collect::<Vec<_>>(),
+        [
+            "T-0302 Courier (intake.md) [1 of 2 terms, 2 of 4 words]",
+            "T-0303 Neighbours (intake.md) [0 of 2 terms, 4 of 4 words]"
+        ],
+        "{printed}"
+    );
+    assert_eq!(
+        records.recalled(&["the of and"])?,
+        format!("none: no record of {OWNER}'s words matches\n")
+    );
+    Ok(())
+}
+
+/// Red when a hit's head line leaves out how much of the search it holds: a row sharing one word with a sentence
+/// reads as strong as the exact phrase. A record a bare id names prints none: it is the id's own.
+#[test]
+fn each_hit_says_how_much_of_the_search_it_holds() -> Outcome {
+    let mut records = Records::new();
+    let row = records.add(row(
+        "2026-11-01",
+        "chat:1",
+        "paper trays kept by a Clerk",
+        "move to a clerk",
+    ))?;
+    let head = |terms: &[&str]| -> Result<String, Box<dyn Error>> {
+        Ok(records.recalled(terms)?.lines().next().unwrap_or_default().to_owned())
+    };
+
+    assert_eq!(head(&["paper trays"])?, format!("{} [exact phrase]", row.line()));
+    assert_eq!(
+        head(&["spare trays cleaning"])?,
+        format!("{} [1 of 3 words]", row.line())
+    );
+    assert_eq!(
+        head(&["paper trays", "cleaning"])?,
+        format!("{} [1 of 2 terms, 2 of 3 words]", row.line())
+    );
+    assert_eq!(
+        head(&["by a", "to a", "of a"])?,
+        format!("{} [2 of 3 terms]", row.line())
+    );
+    assert_eq!(head(&["P-0001"])?, row.line());
+    Ok(())
+}
+
+/// A blank term counts for nothing, and a search with none is refused.
+#[test]
+fn recall_needs_a_term() {
+    assert_eq!(
+        Recall::new([" ", ""]).map(|_| ()).map_err(|r| r.to_string()),
+        Err("recall needs a term".to_owned())
+    );
+}
+
+/// Red when terms too long to compile panic: a pasted text of 200,000 words is refused instead.
+#[test]
+fn recall_refuses_terms_too_long_to_compile() {
+    let pasted: String = (0..200_000).map(|n| format!("w{n} ")).collect();
+    let refused = Recall::new([pasted.as_str()]).map(|_| ()).map_err(|r| r.to_string());
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|refusal| refusal.starts_with("recall's terms do not compile")),
+        "{refused:?}"
+    );
+}
+
+/// Every form `--said` takes writes back as it was read, and prints short in a ledger line.
+#[test]
+fn each_said_form_writes_back_as_read() -> Outcome {
+    for (said, short) in [
+        ("2026-11-26", "2026-11-26"),
+        ("2026-11-26T23:40", "2026-11-26 23:40"),
+        ("2026-11-26T23:40Z", "2026-11-26 23:40"),
+        ("2026-11-26T23:40:12Z", "2026-11-26 23:40"),
+        ("2026-11-26T23:40:12", "2026-11-26 23:40"),
+    ] {
+        let read: Said = said.parse()?;
+        assert_eq!((read.to_string(), read.short()), (said.to_owned(), short.to_owned()));
+    }
+    for said in [
+        "2026-11-26T23",
+        "2026-11-26T23:40:12.5Z",
+        "2026-11-26T24:00",
+        "2026-11-26T23:40+00:00",
+        " 2026-11-26",
+    ] {
+        assert!(said.parse::<Said>().is_err(), "{said}");
+    }
+    Ok(())
+}

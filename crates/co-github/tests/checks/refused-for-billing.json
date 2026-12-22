@@ -1,0 +1,68 @@
+{
+    "data": {
+        "p0": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/64",
+                "headRefName": "cy/faster-start",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "e5d20b8f6197ca43380f1b7e9ad4c25660387fbe",
+                                "statusCheckRollup": {
+                                    "state": "FAILURE",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "name": "Unit tests",
+                                                "conclusion": "FAILURE",
+                                                "annotations": {
+                                                    "nodes": [
+                                                        {
+                                                            "message": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+                                                        }
+                                                    ]
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "name": "Benchmarks",
+                                                "conclusion": "FAILURE",
+                                                "annotations": {
+                                                    "nodes": [
+                                                        {
+                                                            "message": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+                                                        }
+                                                    ]
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "name": "Release build",
+                                                "conclusion": "FAILURE",
+                                                "annotations": {
+                                                    "nodes": [
+                                                        {
+                                                            "message": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+                                                        }
+                                                    ]
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,43 @@
+[package]
+name = "co-command"
+description = "The gh shim, which runs each gh call on the owner's login or the GitHub App's token, the App's tokens, and the timeout shim."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 3
+
+[lib]
+test = false
+
+[dependencies]
+# base64: the GitHub App JWT's URL-safe base64.
+base64.workspace = true
+co-core.workspace = true
+# indexmap: a token's permissions in the order written.
+indexmap.workspace = true
+# jiff's serde: an App token's `expires_at`, as RFC 3339 text.
+jiff = { workspace = true, features = ["serde"] }
+# nix, as the workspace forbids `unsafe`: the user database for `~name` in a path (Python's `os.path.expanduser`),
+# flock on the token cache, getuid for the key file's owner check, and killpg for a command past its limit.
+nix.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# signal-hook: the end of a command run under a limit, and a SIGTERM or SIGINT passed on to it.
+signal-hook.workspace = true
+thiserror.workspace = true
+# tempfile: a gh call's standard input, kept for gh once the shim read it.
+tempfile.workspace = true
+# toml: the GitHub App's `app.toml`.
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

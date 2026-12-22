@@ -1,0 +1,65 @@
+//! A push to a pull request its reviewers judged: which of their verdicts it left behind, and the command that prints
+//! each one what changed since its own.
+
+use co_core::Body;
+use co_store::task::{Carries, Task};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// A task's open PR at the head a push gave it.
+pub(crate) struct Pushed<'p> {
+    /// The task.
+    pub(crate) task: &'p Task,
+    /// The PR, as the task spells its link.
+    pub(crate) url: &'p str,
+    /// The head's full sha.
+    pub(crate) head: &'p str,
+}
+
+impl<'p> Pushed<'p> {
+    /// The members that gave the PR a verdict and none at this head: neither its author, nor one of `gone`, nor one the
+    /// task unassigned since. A standing reviewer gives its verdict with no role on the task.
+    pub(crate) fn reviewers(&self, gone: &BTreeSet<String>) -> BTreeSet<&'p str> {
+        let task = self.task;
+        let mut given = BTreeMap::new();
+        for event in &task.events {
+            match &event.body {
+                Body::Verdict(verdict) if verdict.subject == self.url => {
+                    let here = verdict.sha.as_deref() == Some(self.head);
+                    *given.entry(task.member_id(&event.session)).or_insert(false) |= here;
+                }
+                Body::Unassigned(left) if !task.members.contains_key(&left.member) => {
+                    given.remove(left.member.as_str());
+                }
+                _ => {}
+            }
+        }
+        let author = task.self_reviewer(self.url);
+        given
+            .into_iter()
+            .filter(|(member, answered)| !answered && Some(*member) != author && !gone.contains(*member))
+            .map(|(member, _)| member)
+            .collect()
+    }
+
+    /// Of `reviewers`, those no verdict of whose counts at this head, as `carry` reads what the head kept of an earlier
+    /// one: a clean merge of the base asks nobody to look again.
+    pub(crate) fn behind(&self, reviewers: BTreeSet<&'p str>, carry: &mut dyn Carries) -> BTreeSet<&'p str> {
+        let ballots = self.task.turns(carry).ballots(self.url, Some(self.head), None);
+        let counted: BTreeSet<&str> = ballots.keys().map(|(member, _)| *member).collect();
+        &reviewers - &counted
+    }
+
+    /// The notice to a reviewer: the head and, ready to run in a clone, the command that prints the change since its
+    /// own verdict with `co`.
+    pub(crate) fn text(&self, co: &Path) -> String {
+        let Pushed { task, url, head } = self;
+        format!(
+            "{}: {url} is at {}, past your verdict. What changed since, from a clone: `git fetch origin {head} && {} pr \
+             diff {url} --since`",
+            task.id,
+            head.get(..7).unwrap_or(head),
+            co.display()
+        )
+    }
+}

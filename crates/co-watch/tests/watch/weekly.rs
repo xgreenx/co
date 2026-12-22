@@ -1,0 +1,122 @@
+//! The weekly runs: when a role is told of its run, what time the run covers, and what an `every` may say.
+
+use std::fs;
+use std::sync::Arc;
+use std::time::Duration;
+
+use co_core::Build;
+use co_messages::members::KeptStaff;
+use co_watch::duty::{Duty, Passed};
+use co_watch::weekly::{WeeklyError, WeeklyRuns};
+
+use crate::duties::Desk;
+
+const ROLE: &str = "process-contractor";
+const FIRST: &str = "local_first";
+const SECOND: &str = "local_second";
+/// Tuesday 2026-12-08, the due time `tuesday 06:45` names that week.
+const DUE: &str = "2026-12-08T06:45:00Z";
+/// Its next one.
+const NEXT: &str = "2026-12-15T06:45:00Z";
+
+impl Desk {
+    /// The duty a daemon started now holds, `ROLE` running `every`.
+    fn weekly(&self, every: &str) -> Result<WeeklyRuns, WeeklyError> {
+        let build = tempfile::tempdir().unwrap();
+        let roles = format!("[role.{ROLE}]\nbrief = \"x\"\nevery = \"{every}\"\n\n[role.developer]\n");
+        fs::write(build.path().join("roles.toml"), roles).unwrap();
+        WeeklyRuns::of(
+            &Build::at(build.path()),
+            Arc::new(KeptStaff::of(Arc::clone(&self.store))),
+        )
+    }
+
+    /// Whom a turn at `now` told of a run by `every`, and the time each is told to cover.
+    fn runs(&self, every: &str, now: &str) -> Vec<(String, String)> {
+        self.at(now);
+        let Passed::Told(ids) = self.duties.turn(&mut self.weekly(every).unwrap()) else {
+            panic!("the turn did not run")
+        };
+        ids.into_iter()
+            .map(|id| self.logged(id))
+            .map(|sent| {
+                assert!(sent.notice, "a run's notice asks no answer");
+                let covers = sent.text.strip_prefix("Weekly run due: cover ").expect("a run");
+                let covers = covers.strip_suffix(" UTC; report to the manager.").expect("a run");
+                (sent.to.join(" "), covers.to_owned())
+            })
+            .collect()
+    }
+}
+
+fn told(member: &str, covers: &str) -> (String, String) {
+    (member.to_owned(), covers.to_owned())
+}
+
+/// Break: tell at the first pass, and a daemon with no record tells of a week that was told by hand; drop the record of
+/// it, and the next week is not told.
+#[test]
+fn each_holder_is_told_once_at_the_due_time_from_the_one_after_the_first_pass_on() {
+    let desk = Desk::new();
+    desk.hire(FIRST, "first", ROLE);
+    desk.hire(SECOND, "second", ROLE);
+    desk.hire("local_dev", "dev", "developer");
+    let every = "tuesday 06:45";
+    assert_eq!(desk.runs(every, DUE), vec![]);
+    assert_eq!(desk.runs(every, "2026-12-15T06:44:59Z"), vec![]);
+    let week = "2026-12-08 06:45 to 2026-12-15 06:45";
+    assert_eq!(desk.runs(every, NEXT), vec![told(FIRST, week), told(SECOND, week)]);
+    assert_eq!(desk.runs(every, "2026-12-15T06:45:01Z"), vec![]);
+}
+
+/// Break: cover the last week alone, and the weeks a daemon was down for are in no run.
+#[test]
+fn a_late_run_is_told_once_and_covers_every_week_missed() {
+    let desk = Desk::new();
+    desk.hire(FIRST, "first", ROLE);
+    desk.runs("tuesday 06:45", DUE);
+    let missed = "2026-12-08 06:45 to 2026-12-29 06:45";
+    assert_eq!(
+        desk.runs("tuesday 06:45", "2026-12-31T10:00:00Z"),
+        vec![told(FIRST, missed)]
+    );
+    assert_eq!(desk.runs("tuesday 06:45", "2026-12-31T10:05:00Z"), vec![]);
+}
+
+/// Break: record a due time told to nobody, and the week without a holder is in no run.
+#[test]
+fn a_run_nobody_holds_stays_due() {
+    let desk = Desk::new();
+    desk.runs("tuesday 06:45", DUE);
+    assert_eq!(desk.runs("tuesday 06:45", NEXT), vec![]);
+    desk.hire(FIRST, "first", ROLE);
+    let both = "2026-12-08 06:45 to 2026-12-22 06:45";
+    assert_eq!(
+        desk.runs("tuesday 06:45", "2026-12-22T06:45:00Z"),
+        vec![told(FIRST, both)]
+    );
+}
+
+/// Break: count the wait from the pass, not from the due time, and each run comes later than the last.
+#[test]
+fn the_next_pass_is_at_the_next_due_time() {
+    let desk = Desk::new();
+    let runs = desk.weekly("tuesday 06:45").unwrap();
+    let wait = |now: &str| runs.every(now.parse().unwrap());
+    assert_eq!(wait("2026-12-15T06:44:00Z"), Duration::from_secs(60));
+    assert_eq!(wait(NEXT), Duration::from_secs(7 * 24 * 60 * 60));
+}
+
+/// Any case of a weekday's name reads; a day or a time that is none is refused with its text.
+#[test]
+fn an_every_that_is_no_weekly_time_is_refused_by_its_text() {
+    let desk = Desk::new();
+    assert!(desk.weekly("Tuesday 06:45").is_ok());
+    for every in ["someday 06:45", "tuesday", "tuesday 24:45", "tuesday 06:45 CET"] {
+        let refused = desk.weekly(every).err().expect("no weekly time").to_string();
+        assert!(
+            refused.starts_with(&format!("every `{every}` is no weekday and UTC time")),
+            "{refused}"
+        );
+    }
+}

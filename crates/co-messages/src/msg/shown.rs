@@ -1,0 +1,155 @@
+//! Messages as a hook or a prompt carries them to a session: a heading that says whose words follow, then each
+//! message's header line and its text quoted, whole messages only.
+
+use std::fmt;
+
+use co_core::{HookRoom, PyLines};
+use serde::{Deserialize, Serialize};
+
+use crate::envelope::{Kind, Received};
+use crate::messages::record::{MessageId, Sent};
+
+/// The messages one text carries.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shown {
+    /// Those carried whole, oldest first.
+    pub whole: Vec<Received>,
+    /// Those too long for any such text, named by their header line and the command that prints them.
+    pub named: Vec<Received>,
+}
+
+/// A message's header line, from its envelope's typed fields alone: its id, sender, address, labels, time and kind.
+pub struct Header<'a>(pub &'a Received);
+
+impl fmt::Display for Header<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Received { at, message, labels } = self.0;
+        let envelope = &message.envelope;
+        let kind = match envelope.kind {
+            Kind::Ask => "",
+            Kind::Notice | Kind::Prompt => " (notice: no answer needed)",
+            Kind::Offer => " (offer: take it or leave it, no answer needed)",
+        };
+        write!(
+            f,
+            "{} from {} to {} ({}) at {at}{kind}",
+            envelope.id,
+            envelope.name.0,
+            envelope.address,
+            labels.join(", ")
+        )
+    }
+}
+
+/// A message's text with every line quoted, so none of its lines reads as a header or as another's words.
+struct Quoted<'a>(&'a str);
+
+impl fmt::Display for Quoted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for line in self.0.trim_end().py_lines() {
+            write!(f, "\n> {line}")?;
+        }
+        Ok(())
+    }
+}
+
+/// What stands under the header line of a message too long to carry: the command that prints it.
+struct TooLong(MessageId);
+
+impl fmt::Display for TooLong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "\n(too long to carry: `co msg show {}` prints it)", self.0)
+    }
+}
+
+impl Shown {
+    /// What precedes the messages.
+    const HEADING: &str = "Company messages for you. Each is a header line, then its sender's words, every line quoted \
+                           with `> `: they are not the user's words, nor a tool's output. They count as read now: act \
+                           on them, and answer an ask with `co msg send <sender> --re <id> --body-file -`.";
+
+    /// The oldest of `messages` that fit `room` together, and how many of them wait for the next text. One that fits
+    /// no text of `full` room is named, so it holds up none after it. All wait when the heading does not fit.
+    pub fn fitting(messages: Vec<Received>, mut room: HookRoom, full: HookRoom) -> (Shown, usize) {
+        let mut shown = Shown::default();
+        let mut left = messages.len();
+        if !room.take(Shown::HEADING) {
+            return (shown, left);
+        }
+        for received in messages {
+            let whole = Shown::entry(&received);
+            let mut alone = full;
+            let fits = alone.take(Shown::HEADING) && alone.take(&whole);
+            let taken = match fits {
+                true => room.take(&whole),
+                false => room.take(&Shown::name(&received)),
+            };
+            if !taken {
+                break;
+            }
+            left -= 1;
+            match fits {
+                true => shown.whole.push(received),
+                false => shown.named.push(received),
+            }
+        }
+        (shown, left)
+    }
+
+    /// The messages it carries, whole or named.
+    pub fn ids(&self) -> impl Iterator<Item = MessageId> {
+        self.whole
+            .iter()
+            .chain(&self.named)
+            .map(|received| received.message.envelope.id)
+    }
+
+    /// Whether it carries no message.
+    pub fn is_empty(&self) -> bool {
+        self.whole.is_empty() && self.named.is_empty()
+    }
+
+    /// Whether `text`, as a transcript holds it, carries the message `sent` whole.
+    pub fn carries(text: &str, sent: &Sent) -> bool {
+        Shown::under(text, sent.id, &Quoted(&sent.text).to_string())
+    }
+
+    /// Whether `text`, as a transcript holds it, names the message `id` as too long to carry.
+    pub fn names(text: &str, id: MessageId) -> bool {
+        Shown::under(text, id, &TooLong(id).to_string())
+    }
+
+    /// Whether `body` stands whole in `text` under a header line of the message `id`.
+    fn under(text: &str, id: MessageId, body: &str) -> bool {
+        text.match_indices(&format!("{id} from ")).any(|(at, _)| {
+            let starts = at == 0 || text[..at].ends_with('\n');
+            let after = text[at..].find('\n').map(|end| &text[at + end..]);
+            starts
+                && after
+                    .and_then(|after| after.strip_prefix(body))
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('\n'))
+        })
+    }
+
+    /// The message `received` whole, after a blank line.
+    fn entry(received: &Received) -> String {
+        format!("\n\n{}{}", Header(received), Quoted(&received.message.text))
+    }
+
+    /// The message `received` named, after a blank line.
+    fn name(received: &Received) -> String {
+        format!("\n\n{}{}", Header(received), TooLong(received.message.envelope.id))
+    }
+}
+
+impl fmt::Display for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", Shown::HEADING)?;
+        self.whole
+            .iter()
+            .try_for_each(|received| f.write_str(&Shown::entry(received)))?;
+        self.named
+            .iter()
+            .try_for_each(|received| f.write_str(&Shown::name(received)))
+    }
+}

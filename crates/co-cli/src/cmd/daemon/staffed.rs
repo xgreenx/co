@@ -1,0 +1,136 @@
+//! The members the safeguard stops duty reads: each standing member and manager by name, in its current Claude
+//! session as the hearing finds it, and the open rows each owns in the open tasks' plans.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use co_core::{Home, MANAGER, Plan, SessionRecords};
+use co_messages::members::KeptStaff;
+use co_session::transcript::Transcript;
+use co_store::store::Store;
+use co_watch::ring::RingState;
+use co_watch::safeguards::{Row, Staffed};
+
+/// The company's members over its store, Claude Code's session records and transcripts, and the ringer's state.
+pub struct StoreStaffed {
+    staff: Arc<KeptStaff>,
+    store: Arc<Store>,
+    records: SessionRecords,
+    /// Claude Code's projects folder, which holds every session's transcript.
+    projects: PathBuf,
+    /// The ringer's `ring.json`, which names the Claude conversation each member last ran in.
+    ringer: PathBuf,
+}
+
+impl StoreStaffed {
+    /// The members of the company `staff` keeps over `store`, for the user whose home is `home`.
+    pub fn of(home: &Home, staff: Arc<KeptStaff>, store: Arc<Store>) -> StoreStaffed {
+        let records = home.claude_sessions();
+        StoreStaffed {
+            staff,
+            store,
+            projects: records.with_file_name("projects"),
+            records: SessionRecords(records),
+            ringer: RingState::file(home),
+        }
+    }
+}
+
+impl Staffed for StoreStaffed {
+    /// None, with a warning, while the store or the ringer's state does not read.
+    fn transcripts(&self) -> Vec<(String, Transcript)> {
+        let members = match self.staff.members() {
+            Ok(members) => members,
+            Err(why) => {
+                tracing::warn!("co daemon: safeguard stops are not read: the store does not read: {why}");
+                return Vec::new();
+            }
+        };
+        let state = match RingState::read(&self.ringer) {
+            Ok(state) => state,
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: safeguard stops are not read: the ringer's state does not read");
+                return Vec::new();
+            }
+        };
+        let records = self.records.all();
+        let directory = &members.directory;
+        let counted: BTreeSet<&String> = directory
+            .staff
+            .iter()
+            .chain(directory.roles.get(MANAGER).into_iter().flatten())
+            .collect();
+        counted
+            .into_iter()
+            .filter_map(|member| {
+                let session = state.current(&records, directory, member)?;
+                let name = directory
+                    .names
+                    .get(member)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(member);
+                match Transcript::of_session(&self.projects, &session) {
+                    Ok(transcript) => Some((name.clone(), transcript?)),
+                    Err(error) => {
+                        tracing::warn!(%error, %member, "co daemon: a member's transcript is not found");
+                        None
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Each row's lead by its member name. None, with a warning, while the store does not read; a plan that does not
+    /// read is passed over.
+    fn rows(&self, member: &str) -> Vec<Row> {
+        let open = self.staff.read(|index, roster| {
+            index
+                .tasks()
+                .filter(|task| task.open())
+                .map(|task| {
+                    let lead = task
+                        .lead(&roster.fired)
+                        .map(|lead| task.names.get(lead).map_or(lead, String::as_str));
+                    (task.id.clone(), lead.unwrap_or(MANAGER).to_owned())
+                })
+                .collect::<Vec<_>>()
+        });
+        let open = match open {
+            Ok(open) => open,
+            Err(why) => {
+                tracing::warn!("co daemon: a safeguard stop's rows are not read: {why}");
+                return Vec::new();
+            }
+        };
+        let snapshot = match self.store.snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: a safeguard stop's rows are not read");
+                return Vec::new();
+            }
+        };
+        let mut rows = Vec::new();
+        for (task, lead) in open {
+            let text = match snapshot.planned(&task) {
+                Ok(text) => text,
+                Err(error) => {
+                    tracing::warn!(%error, %task, "co daemon: a plan does not read");
+                    continue;
+                }
+            };
+            rows.extend(
+                Plan::from(text.as_str())
+                    .open_rows()
+                    .into_iter()
+                    .filter(|row| row.owned_by(member))
+                    .map(|row| Row {
+                        task: task.clone(),
+                        row: row.id().to_owned(),
+                        lead: lead.clone(),
+                    }),
+            );
+        }
+        rows
+    }
+}

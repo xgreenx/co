@@ -1,0 +1,4 @@
+{"member": "local_moss-1", "day": "2026-12-12", "until": "2026-12-13T00:00:00Z", "model": "gemini-4-neon-high", "input": 2000000, "cache_read": 100000000, "output": 300000, "calls": 500}
+{"member": 1}
+[
+{"member": "local_moss-1", "day": "2026-12-13", "until": "2026-12-13T23:43:30.123456789Z", "model": "gemini-4-neon-high", "input": 3000000, "cache_read": 180000000, "output": 400000, "calls": 700}

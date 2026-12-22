@@ -1,0 +1,3 @@
+Below is one memory of a company whose members are AI agents working with a person. Agents look memories up during their work by searching with words from their conversation. Write 5 to 10 triggers for this memory: each a short line saying a moment in an agent's work when this memory is needed, or a search an agent would make then, in the words that would appear in that agent's conversation at that moment (what it is doing, the command or file at hand, what the person said). Make them differ from each other and from the memory's own wording.
+
+MEMORY:

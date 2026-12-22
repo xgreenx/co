@@ -1,0 +1,537 @@
+//! test_task.py's Take: a standing member takes an open plan row marked free for its role, and holds that role on the
+//! task in the repos the row works in.
+
+use std::fs;
+
+use co_core::{Assigned, Body, StepTaken, Taken};
+use co_fixtures::tasks::REPO;
+use co_fixtures::{account, name};
+use co_store::task::{Step, Tasks};
+
+use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, member};
+
+/// Take's plan: rows free for each role, in either repo, one in none, one closed.
+const PLAN: &str = concat!(
+    "| row | owner | files | state |\n|---|---|---|---|\n\
+| A. the gate | free (developer) | infra: secrets.tf | open |\n\
+| B. the docs | free (developer) | ",
+    name!(),
+    ": docs/flow.md | open |\n\
+| C. the release | free (release-operator) | ",
+    name!(),
+    ": runs.toml | open |\n\
+| D. the board | free (developer) | ",
+    name!(),
+    ": build/co/board.py | done |\n\
+| F. the notes | free (developer) | notes.md | open |\n\
+| G. the review | free (reviewer) | ",
+    name!(),
+    ": build/co/plan.py | open |\n\
+| H. the owners | free (code-owner) | ",
+    name!(),
+    ": CODEOWNERS; infra: CODEOWNERS | open |\n\
+| I. the index | free (code-owner) | infra: index.md | open |\n\
+| J. the readme | free (code-owner) | ",
+    name!(),
+    ": README.md | open |\n"
+);
+
+/// Take's `setUp`: the staffed task on two repos, `PLAN` written, and dev-9 a standing developer.
+fn desk() -> Outcome<Desk> {
+    let desk = Desk::open()?.with_second_repo()?;
+    fs::write(desk.path("plan.md"), PLAN)?;
+    desk.hire("dev-9", "developer", "claude")?;
+    Ok(desk)
+}
+
+/// test_a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names. Breaks: drop the `Taken` append, and the
+/// taker holds no role; drop the cell rewrite, and the row stays free for a second taker.
+#[test]
+fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outcome {
+    let desk = desk()?;
+    let (task, row) = desk.co("dev-9").take(&desk.task, "A")?;
+    assert_eq!(row.id(), "A");
+    assert!(
+        desk.file("plan.md")
+            .contains("| A. the gate | dev-9 (took; was free (developer)) | infra: secrets.tf | open |")
+    );
+    let taker = member("dev-9");
+    assert_eq!(task.role_of(&taker), Some("developer"));
+    assert_eq!(task.names.get("local_dev-9").map(String::as_str), Some("dev-9"));
+    assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
+    let taken = Body::from(Taken {
+        role: "developer".into(),
+        member: "local_dev-9".into(),
+        name: "dev-9".into(),
+        row: "A".into(),
+        repos: vec![SECOND_REPO.into()],
+    });
+    assert_eq!(task.events.last().map(|e| &e.body), Some(&taken));
+    desk.hire("dev-8", "developer", "claude")?;
+    let again = desk.co("dev-8").take(&desk.task, "A").refused();
+    assert!(
+        again.starts_with(&format!(
+            "row A of {} is not free for a developer: its owner cell reads 'dev-9",
+            desk.task
+        )),
+        "{again}"
+    );
+    Ok(())
+}
+
+/// test_a_row_naming_no_repo_of_a_multi_repo_task_is_refused_unwritten.
+#[test]
+fn a_row_naming_no_repo_of_a_multi_repo_task_is_refused_unwritten() -> Outcome {
+    let desk = desk()?;
+    assert_eq!(
+        desk.co("dev-9").take(&desk.task, "F").refused(),
+        format!(
+            "row F of {task} names none of its repos ({REPO}, {SECOND_REPO}) in its files cell: ask the team lead to \
+             name the repo there first.\nFree for a developer in {task}:\n- co take {task} A: A. the gate\n- co take \
+             {task} B: B. the docs",
+            task = desk.task
+        )
+    );
+    assert_eq!(desk.file("plan.md"), PLAN);
+    assert_eq!(desk.store().load(&desk.task)?.role_of(&member("dev-9")), None);
+    Ok(())
+}
+
+/// test_a_single_repo_task_scopes_any_row_to_its_one_repo and test_a_further_take_records_its_rows_repos.
+#[test]
+fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
+    let desk = desk()?;
+    let single = desk.open_task("One repo")?;
+    fs::write(
+        desk.store().root().join(&single).join("plan.md"),
+        format!("{PLAN}| L. the log | free (developer) | log.md | open |\n"),
+    )?;
+    let (task, _) = desk.co("dev-9").take(&single, "F")?;
+    assert_eq!(task.repos_of(&member("dev-9")), [REPO]);
+    let (task, _) = desk.co("dev-9").take(&single, "L")?;
+    let rows = task.events.iter().filter_map(|e| match &e.body {
+        Body::Taken(taken) => Some((taken.row.as_str(), taken.repos.clone())),
+        _ => None,
+    });
+    assert_eq!(
+        rows.collect::<Vec<_>>(),
+        [("F", vec![REPO.to_owned()]), ("L", vec![REPO.to_owned()])]
+    );
+    Ok(())
+}
+
+/// Names: a take of a row someone took lists the rows a take gives the caller, as the commands that take them, and
+/// says so when none is left: rows of other roles, closed rows and a row naming no repo of the task are left out.
+/// Break: the refusal alone.
+#[test]
+fn a_take_of_a_taken_row_lists_the_rows_free_for_the_caller() -> Outcome {
+    let desk = desk()?;
+    desk.co("dev-9").take(&desk.task, "A")?;
+    desk.hire("dev-8", "developer", "claude")?;
+    let task = &desk.task;
+    let taken = format!(
+        "row A of {task} is not free for a developer: its owner cell reads 'dev-9 (took; was free (developer))'."
+    );
+
+    let refused = desk.co("dev-8").take(task, "A").refused();
+    assert_eq!(
+        refused,
+        format!("{taken}\nFree for a developer in {task}:\n- co take {task} B: B. the docs")
+    );
+
+    desk.co("dev-9").take(task, "B")?;
+    let refused = desk.co("dev-8").take(task, "A").refused();
+    assert_eq!(refused, format!("{taken}\nNo row of {task} is free for a developer."));
+    Ok(())
+}
+
+/// test_a_reviewer_takes_a_reviewer_row_as_the_developer, and test_a_reviewer_takes_no_developer_row.
+#[test]
+fn a_reviewer_takes_a_reviewer_row_as_the_developer_and_no_developer_row() -> Outcome {
+    let desk = desk()?;
+    desk.hire("rev-9", "reviewer", "claude")?;
+    let reviewer = member("rev-9");
+    let (task, _) = desk.co("rev-9").take(&desk.task, "G")?;
+    assert_eq!(
+        (task.role_of(&reviewer), task.repos_of(&reviewer)),
+        (Some("developer"), vec![REPO])
+    );
+    let refused = desk.co("dev-9").take(&desk.task, "G").refused();
+    assert!(
+        refused.starts_with(&format!("row G of {} is not free for a developer", desk.task)),
+        "{refused}"
+    );
+    let refused = desk.co("rev-9").take(&desk.task, "A").refused();
+    assert!(
+        refused.starts_with(&format!(
+            "row A of {} is not free for a reviewer (reviewers take no developer rows)",
+            desk.task
+        )),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// test_a_code_owner_takes_a_row_of_one_repo_only. Breaks: drop the check, and it owns two with row H; check the row
+/// alone, and row J widens it to two.
+#[test]
+fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
+    let desk = desk()?;
+    desk.hire("own-9", "code-owner", "claude")?;
+    let owner = member("own-9");
+    assert_eq!(
+        desk.co("own-9").take(&desk.task, "H").refused(),
+        format!(
+            "a code owner owns one repo; with row H of {task}, own-9 works in {REPO}, {SECOND_REPO}.\nFree for a \
+             code-owner in {task}:\n- co take {task} I: I. the index\n- co take {task} J: J. the readme",
+            task = desk.task
+        )
+    );
+    assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
+    let (task, _) = desk.co("own-9").take(&desk.task, "I")?;
+    assert_eq!(
+        (task.role_of(&owner), task.repos_of(&owner)),
+        (Some("code-owner"), vec![SECOND_REPO])
+    );
+    let taken = desk.file("plan.md");
+    assert_eq!(
+        desk.co("own-9").take(&desk.task, "J").refused(),
+        format!(
+            "a code owner owns one repo; with row J of {task}, own-9 works in {SECOND_REPO}, {REPO}.\nNo row of \
+             {task} is free for a code-owner.",
+            task = desk.task
+        )
+    );
+    assert_eq!(desk.file("plan.md"), taken);
+    assert_eq!(desk.store().load(&desk.task)?.repos_of(&owner), [SECOND_REPO]);
+    Ok(())
+}
+
+/// test_a_peer_bound_to_review_an_author_takes_no_row: a bound peer records no push self-review, so a row it took could
+/// never be pushed.
+#[test]
+fn a_peer_bound_to_review_an_author_takes_no_row() -> Outcome {
+    let desk = desk()?;
+    desk.hire("peer", "developer", "claude")?;
+    assert_eq!(
+        desk.co("peer").take(&desk.task, "A").refused(),
+        format!(
+            "dry-peer reviews dry-developer's PRs in {}, and a reviewer of an author records no self-review of its \
+             own: ask the manager to assign it without --reviews first.",
+            desk.task
+        )
+    );
+    assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
+    Ok(())
+}
+
+/// test_a_member_known_by_another_name_takes_under_that_name: the cell carries the name the task knows its taker by.
+#[test]
+fn a_member_known_by_another_name_takes_under_that_name() -> Outcome {
+    let desk = desk()?;
+    desk.write_as(
+        "manager",
+        Assigned {
+            role: "developer".into(),
+            member: "local_dev-9".into(),
+            name: "bob-dev".into(),
+            repo: None,
+            reviews: String::new(),
+        },
+    )?;
+    let (task, _) = desk.co("dev-9").take(&desk.task, "A")?;
+    assert!(
+        desk.file("plan.md")
+            .contains("| A. the gate | bob-dev (took; was free (developer)) | infra: secrets.tf | open |")
+    );
+    assert_eq!(task.names.get("local_dev-9").map(String::as_str), Some("bob-dev"));
+    Ok(())
+}
+
+/// test_a_further_row_of_the_same_role_adds_its_repos, and test_a_member_assigned_with_every_repo_keeps_them_when_it_
+/// takes_a_row.
+#[test]
+fn a_further_row_adds_its_repos_and_a_member_with_every_repo_keeps_them() -> Outcome {
+    let desk = desk()?;
+    let taker = member("dev-9");
+    let (task, _) = desk.co("dev-9").take(&desk.task, "A")?;
+    assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
+    let (task, _) = desk.co("dev-9").take(&desk.task, "B")?;
+    assert_eq!(task.repos_of(&taker), [REPO, SECOND_REPO]);
+    let desk = self::desk()?;
+    desk.hire("developer", "developer", "claude")?;
+    let (task, _) = desk.co("developer").take(&desk.task, "A")?;
+    assert_eq!(task.repos_of(&member("developer")), [REPO, SECOND_REPO]);
+    assert!(
+        desk.file("plan.md")
+            .contains("| A. the gate | dry-developer (took; was free (developer))")
+    );
+    Ok(())
+}
+
+/// test_a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_refused; the role refusal names
+/// the member by its roster name. Breaks: drop each check, and its case takes the row.
+#[test]
+fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_refused() -> Outcome {
+    let desk = desk()?;
+    desk.hire("moss-9", "developer", "antigravity")?;
+    desk.hire("architect", "developer", "claude")?;
+    let task = desk.task.clone();
+    let off = |session: &str| {
+        format!("session {session} is no standing Claude Code member, and only a standing member takes a row.")
+    };
+    let not_free = |row: &str, cell: &str| {
+        format!(
+            "row {row} of {task} is not free for a developer: its owner cell reads '{cell}'.\nFree for a developer in \
+             {task}:\n- co take {task} A: A. the gate\n- co take {task} B: B. the docs"
+        )
+    };
+    for (key, row, refusal) in [
+        ("stranger", "A", off("local_stranger")),
+        ("moss-9", "A", off("local_moss-9")),
+        ("dev-9", "C", not_free("C", "free (release-operator)")),
+        ("dev-9", "D", not_free("D", "free (developer)")),
+        ("dev-9", "Z", format!("{task}'s plan.md has 0 rows named 'Z', not one.")),
+        (
+            "architect",
+            "A",
+            format!("architect is architect in {task}; one role per session per task."),
+        ),
+    ] {
+        assert_eq!(desk.co(key).take(&task, row).refused(), refusal);
+    }
+    assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
+    assert!(!desk.store().load(&task)?.members.contains_key("local_dev-9"));
+    desk.write_as(
+        "manager",
+        StepTaken {
+            step: Step::Done.name().into(),
+            note: "stopped: the owner stopped the pilot".into(),
+        },
+    )?;
+    assert_eq!(
+        desk.co("dev-9").take(&task, "A").refused(),
+        format!("{task} is closed.")
+    );
+    Ok(())
+}
+
+/// test_a_plan_body_built_before_a_take_is_refused: the take writes its cell under the store lock, so a lead's stale
+/// body cannot revert it.
+#[test]
+fn a_plan_body_built_before_a_take_is_refused() -> Outcome {
+    let desk = desk()?;
+    let base = desk.held("plan.md")?;
+    desk.co("dev-9").take(&desk.task, "A")?;
+    let stale = base.replace("the docs", "the flow docs");
+    let refused = desk
+        .co("team-lead")
+        .plan(&desk.rewrite(co_review::plan::HandFile::Plan, &stale, Some(&base)))
+        .refused();
+    assert!(
+        refused.contains("moved since the text your body was built from"),
+        "{refused}"
+    );
+    assert!(desk.file("plan.md").contains("dev-9 (took; was free (developer))"));
+    Ok(())
+}
+
+/// test_flow.py's test_a_bold_or_italic_label_names_the_row_by_its_plain_id, on its one-repo task: a take names a row
+/// by its plain id, whatever marks the label or the argument carries.
+#[test]
+fn a_bold_or_italic_label_names_the_row_by_its_plain_id() -> Outcome {
+    let desk = Desk::open()?;
+    let table =
+        "| row | owner |\n|---|---|\n| **F12. Fees** | free (developer) |\n| _F13_: x | dev-4 |\n| **F14** | dev-4 |\n";
+    fs::write(desk.path("plan.md"), table)?;
+    desk.hire("dev-bold", "developer", "claude")?;
+    assert_eq!(
+        desk.co("dev-bold").take(&desk.task, "_F13_:").refused(),
+        format!(
+            "row F13 of {task} is not free for a developer: its owner cell reads 'dev-4'.\nFree for a developer in \
+             {task}:\n- co take {task} F12: **F12. Fees**",
+            task = desk.task
+        )
+    );
+    let (task, row) = desk.co("dev-bold").take(&desk.task, "**F12.")?;
+    assert_eq!(
+        (row.id(), task.role_of(&member("dev-bold"))),
+        ("F12", Some("developer"))
+    );
+    Ok(())
+}
+
+/// Rows that share their first word, two of them open, one done.
+const SHARED: &str = concat!(
+    "| row | owner | files | state |\n|---|---|---|---|\n\
+| **alert: the fee page** | free (developer) | ",
+    name!(),
+    ": fee.md | open |\n\
+| **alert: the fee route** | free (developer) | ",
+    name!(),
+    ": route.md | open |\n\
+| **alert: the old page** | free (developer) | ",
+    name!(),
+    ": old.md | done |\n\
+| **Report 1: a greeting** | free (developer) | ",
+    name!(),
+    ": one.md | open |\n\
+| **Report 2: none** | dev-4 | ",
+    name!(),
+    ": two.md | done |\n"
+);
+
+/// A take names a row whose first word other rows share by more of its label's words, and writes that row's owner cell
+/// alone. Break: match on the first word only, and the take refuses as two rows named 'alert'.
+#[test]
+fn a_shared_first_word_takes_the_row_its_label_s_words_name() -> Outcome {
+    let desk = Desk::open()?;
+    fs::write(desk.path("plan.md"), SHARED)?;
+    desk.hire("dev-9", "developer", "claude")?;
+    let (_, row) = desk.co("dev-9").take(&desk.task, "alert: the fee route")?;
+    assert_eq!(row.label, "**alert: the fee route**");
+    assert_eq!(
+        desk.file("plan.md"),
+        SHARED.replace(
+            "| **alert: the fee route** | free (developer) |",
+            "| **alert: the fee route** | dev-9 (took; was free (developer)) |"
+        )
+    );
+    Ok(())
+}
+
+/// One shared word names no one open row: the refusal lists the open rows it names, and nothing is written. Break: list
+/// every row the word names, and the done row shows too.
+#[test]
+fn a_shared_first_word_alone_refuses_and_lists_the_open_rows_it_names() -> Outcome {
+    let desk = Desk::open()?;
+    fs::write(desk.path("plan.md"), SHARED)?;
+    desk.hire("dev-9", "developer", "claude")?;
+    assert_eq!(
+        desk.co("dev-9").take(&desk.task, "alert").refused(),
+        format!(
+            "{}'s plan.md has 2 rows named 'alert': name one by more words of its label.\n\
+             - **alert: the fee page**\n- **alert: the fee route**",
+            desk.task
+        )
+    );
+    assert_eq!(desk.file("plan.md"), SHARED);
+    Ok(())
+}
+
+/// A first word one open row and a closed one share names the open row. Break: count closed rows too, and the take
+/// refuses as two rows named 'Report'.
+#[test]
+fn a_first_word_a_closed_row_shares_takes_the_open_one() -> Outcome {
+    let desk = Desk::open()?;
+    fs::write(desk.path("plan.md"), SHARED)?;
+    desk.hire("dev-9", "developer", "claude")?;
+    let (_, row) = desk.co("dev-9").take(&desk.task, "Report")?;
+    assert_eq!(row.label, "**Report 1: a greeting**");
+    Ok(())
+}
+
+/// test_gate.py's header and rows A and B, which `co plan` writes before each committed take.
+const COMMITTED: &str = concat!(
+    "| task | owner | files it owns | state |\n|---|---|---|---|\n\
+| A. ci | free (developer) | parser: ci | open |\n\
+| B. docs | dry-developer | ",
+    account!(),
+    "/",
+    name!(),
+    ": docs | open |\n"
+);
+
+/// test_gate.py's `Committed` setup for a take: the task on its branch, `COMMITTED` written by the manager's `co plan`,
+/// and dev-9 a standing developer.
+fn committed() -> Outcome<Desk> {
+    let desk = Desk::committed()?;
+    desk.co("manager")
+        .plan(&desk.rewrite(co_review::plan::HandFile::Plan, COMMITTED, None))?;
+    desk.hire("dev-9", "developer", "claude")?;
+    Ok(desk)
+}
+
+/// test_a_take_and_its_unassign_count_as_the_plan_co_last_wrote: the push gate's author reads `planned`, so a take
+/// writes plan.md as `co plan` does. Break: write it under another kind, and the plan keeps the free cell.
+#[test]
+fn a_take_counts_as_the_plan_co_last_wrote() -> Outcome {
+    let desk = committed()?;
+    desk.co("dev-9").take(&desk.task, "A")?;
+    assert!(
+        desk.planned()?
+            .contains("| A. ci | dev-9 (took; was free (developer)) |")
+    );
+    Ok(())
+}
+
+/// test_a_take_reads_the_plan_as_co_plan_last_wrote_it: plan.md is hand-editable, and a take commits the whole file as
+/// co's plan, so a row written or changed by hand, the taken one or another, or a header edit, grants nothing. Break:
+/// check only the taken row, and dev-9's hand edit of row B becomes the plan the push gate reads.
+#[test]
+fn a_take_reads_the_plan_as_co_plan_last_wrote_it() -> Outcome {
+    let desk = committed()?;
+    let planned = desk.file("plan.md");
+    let row_b = concat!(
+        "| B. docs | dry-developer | ",
+        account!(),
+        "/",
+        name!(),
+        ": docs | open |\n"
+    );
+    for (name, text, row, refused) in [
+        (
+            "a hand-added row",
+            format!("{planned}| X. mine | free (developer) | {REPO}: x | open |\n"),
+            "X",
+            "rows X",
+        ),
+        (
+            "a hand-changed cell",
+            planned.replace("parser: ci", &format!("{REPO}: ci")),
+            "A",
+            "rows A",
+        ),
+        (
+            "another row's owner",
+            planned.replace("| B. docs | dry-developer |", "| B. docs | dev-9 |"),
+            "A",
+            "rows B",
+        ),
+        (
+            "swapped header names",
+            planned.replace("| files it owns | state |", "| state | files it owns |"),
+            "A",
+            "the text",
+        ),
+        (
+            "a renamed state header",
+            planned.replace("| files it owns | state |", "| files it owns | status |"),
+            "A",
+            "the text",
+        ),
+        ("a deleted row", planned.replace(row_b, ""), "A", "rows B"),
+        ("a duplicated row", format!("{planned}{row_b}"), "A", "rows B"),
+    ] {
+        fs::write(desk.path("plan.md"), &text)?;
+        let said = desk.co("dev-9").take(&desk.task, row).refused();
+        let (what, verb) = match refused {
+            "the text" => (
+                "the text",
+                "reads otherwise than `co plan` last wrote it: ask the team lead to write it",
+            ),
+            _ => (
+                refused,
+                "read otherwise than `co plan` last wrote them: ask the team lead to write them",
+            ),
+        };
+        assert_eq!(
+            said,
+            format!("{what} of {}'s plan.md {verb} with co plan.", desk.task),
+            "{name}"
+        );
+        assert_eq!(desk.store().load(&desk.task)?.role_of(&member("dev-9")), None, "{name}");
+        assert!(!desk.planned()?.contains("dev-9"), "{name}");
+    }
+    Ok(())
+}

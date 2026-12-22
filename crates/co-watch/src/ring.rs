@@ -1,0 +1,1019 @@
+//! The ringer, `co msg ring`: it rings each member that has daemon messages it was not yet rung for, and resumes a
+//! down member's session headless through a [`Waker`], in the Claude conversation it keeps as that member's last.
+
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+
+use co_core::company::OWNER;
+use co_core::daemon::Daemon;
+use co_core::{At, Clock, CompanySession, Home, MemberName, SessionRecord, Sessions};
+use co_messages::envelope::{Due, MessageId, UnheardAsk};
+use co_messages::messages::Ring;
+use co_session::session::SessionId;
+use co_store::roster::Directory;
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use crate::state::{StateError, StateFile, WatchState};
+
+mod notices;
+
+/// How long a member whose wake failed waits before the next one, so a failure that repeats is not retried every tick.
+pub const RETRY: SignedDuration = SignedDuration::from_secs(600);
+
+/// How long a wake the owner's hold asked to end has to end before the ringer kills it.
+pub const HOLD_GRACE: SignedDuration = SignedDuration::from_secs(5);
+
+/// How long a wake's claude may run; one an earlier ringer left that runs longer is killed.
+pub const WAKE_LIMIT: SignedDuration = SignedDuration::from_secs(4 * 3600);
+
+/// How many wakes run at once; the next tick takes the rest, the one whose oldest message waits longest first.
+pub const WAKES_AT_ONCE: usize = 4;
+
+/// How long a live session sits idle on what should have moved it before the ringer acts: on the messages it was rung
+/// for, or after a turn its plan's usage limit ended.
+pub const IDLE_LIMIT: SignedDuration = SignedDuration::from_secs(660);
+
+/// Why a claimed wake launched nothing: its member's session came up since the tick saw it down.
+pub const LIVE: &str = "its session runs now";
+
+/// The staff as the ringer reads it: each read is fresh, and a tick asks all its questions of one read, so a pass over
+/// every due member reads the roster and the tasks once.
+pub trait Staff: Send + Sync {
+    /// The staff as it stands now.
+    fn read(&self) -> Box<dyn Staffed + '_>;
+}
+
+/// The staff as one read of the roster and the tasks found it.
+pub trait Staffed {
+    /// Whether `session` is a member now: the tasks or the roster name it.
+    fn is_member(&self, session: &CompanySession) -> bool;
+    /// Whether `session` runs in Claude Code; any other runs under its harness's launcher.
+    fn is_claude(&self, session: &CompanySession) -> bool;
+    /// Whether `session`'s member is off: nothing rings or wakes it.
+    fn off(&self, session: &CompanySession) -> bool;
+    /// Whether a pause of `session`'s member stands now: its launcher starts no turn until it resumes.
+    fn paused(&self, session: &CompanySession) -> bool;
+    /// When the last pause of `session`'s member ended.
+    fn pause_ended(&self, session: &CompanySession) -> Option<At>;
+    /// When the first pause that stands now ends, at which its member's messages ring again.
+    fn pause_ends(&self) -> Option<Timestamp>;
+    /// Whether the owner's hold stands; none when the roster did not read, which the ringer takes for neither.
+    fn held(&self) -> Option<bool>;
+}
+
+/// The machine's processes as the ringer reads and ends them.
+pub trait Processes: Send + Sync {
+    /// Claude Code's session records now, live or not.
+    fn records(&self) -> Sessions;
+    /// Whether the process `record` names still runs.
+    fn alive(&self, record: &SessionRecord) -> bool;
+    /// When `pid` started, as `ps -o lstart` prints it; none once it is gone.
+    fn started(&self, pid: u32) -> Option<String>;
+    /// Ends the process group `pid` leads: asked to end, or killed when `hard`.
+    fn end(&self, pid: u32, hard: bool) -> io::Result<()>;
+    /// The folder `conversation` started in, by the first `cwd` its transcript records; none without one.
+    fn folder(&self, conversation: &SessionId) -> Option<PathBuf>;
+    /// Whether `conversation`'s last turn ended on its plan's usage limit: its transcript's last assistant entry is
+    /// an API error of kind `rate_limit`.
+    fn limited(&self, conversation: &SessionId) -> bool;
+    /// The members' cuts as they stand now, read once for the members a tick asks about.
+    fn cuts(&self) -> Box<dyn Cuts + '_>;
+}
+
+/// The members' cuts as one read found them.
+pub trait Cuts {
+    /// Whether the app cut `session`'s last turn, so it waits for `co cut`, not for a wake.
+    fn cut(&self, session: &CompanySession) -> bool;
+}
+
+/// What one tick did: the wakes it claimed, which the caller runs, the sessions it rang, and the members no wake
+/// can reach, each named once per ringer.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Tick {
+    /// The wakes claimed in `ring.json`, oldest message first; each runs through [`Ringer::run`].
+    pub wakes: Vec<Wake>,
+    /// The sessions rung.
+    pub rung: Vec<CompanySession>,
+    /// The members first found this tick with messages that no wake can reach, and why.
+    pub stranded: Vec<(MemberName, &'static str)>,
+}
+
+/// How a wake [`Ringer::run`] ran ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ran {
+    /// It ran to its end.
+    Woke,
+    /// It launched nothing: its session came up, or the owner's hold stands.
+    Left(&'static str),
+    /// It ended without a result; its messages wake the member again, at once when cut, after [`RETRY`] when failed.
+    Ended(WakeEnd),
+}
+
+/// The ringer: its ports, its state file, and what it keeps in memory only.
+pub struct Ringer {
+    staff: Arc<dyn Staff>,
+    processes: Arc<dyn Processes>,
+    waker: Arc<dyn Waker>,
+    doorbell: Arc<dyn Ring + Send + Sync>,
+    clock: Arc<dyn Clock + Send + Sync>,
+    daemon: Arc<dyn Daemon + Send + Sync>,
+    kept: Mutex<Kept>,
+}
+
+/// The ringer's state, saved, and what it keeps for this run alone.
+struct Kept {
+    file: StateFile<RingState>,
+    state: RingState,
+    /// When each member's last wake failed.
+    failed: BTreeMap<CompanySession, Timestamp>,
+    /// The members named stranded and not found wakeable since.
+    stranded: BTreeSet<MemberName>,
+    /// The members whose wake an earlier ringer left in `ring.json`, claimed or running, until it ends.
+    inherited: BTreeSet<CompanySession>,
+    /// A member's turn ended normally since the last tick: the plan answers.
+    serves: bool,
+    /// By member's session, since when it sat idle after the last turn its plan's limit ended that it was told to go
+    /// on from: each such stop is told once.
+    resumed: BTreeMap<CompanySession, Timestamp>,
+}
+
+/// A down member's session to resume headless, in its folder, for its unread messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wake {
+    /// The member's session.
+    pub member: CompanySession,
+    /// The Claude conversation it continues.
+    pub claude: SessionId,
+    /// The folder that conversation started in.
+    pub cwd: PathBuf,
+    /// The messages it is woken for.
+    pub unread: Vec<MessageId>,
+}
+
+/// How a wake that answered no result ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WakeEnd {
+    /// Something stopped its claude, as a restart of the Mac does: its member is woken again at once.
+    Cut(String),
+    /// Its claude failed: its member is woken again after the retry wait.
+    Failed(String),
+}
+
+/// What resumes a member's session headless: the launch, and how an earlier wake ended.
+pub trait Waker: Send + Sync {
+    /// Runs the wake to its end, within the wake's time limit; `launched` hears the pid right after the spawn. The
+    /// conversation the wake continued in, if it printed one. When `launched` fails, the waker stops the child it
+    /// spawned and answers [`WakeEnd::Failed`], so no wake runs unrecorded.
+    fn launch(
+        &self,
+        wake: &Wake,
+        launched: &mut dyn FnMut(u32) -> io::Result<()>,
+    ) -> Result<Option<SessionId>, WakeEnd>;
+
+    /// How a wake whose process is gone ended, by what it printed.
+    fn ended(&self, member: &CompanySession) -> Result<Option<SessionId>, WakeEnd>;
+
+    /// Its last call's context in tokens.
+    fn context(&self, member: &CompanySession) -> Option<u64>;
+}
+
+/// What the ringer keeps between ticks: the messages each member was woken for, each wake not ended yet, and the
+/// messages each member in another harness was last rung for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RingState {
+    /// By member's session, the messages its wakes were started for.
+    #[serde(default)]
+    pub woken: BTreeMap<CompanySession, Vec<MessageId>>,
+    /// By member's session, each wake not ended yet.
+    #[serde(default)]
+    pub wakes: BTreeMap<CompanySession, Waking>,
+    /// By member's session, the ring its launcher last heard.
+    #[serde(default)]
+    pub rung: BTreeMap<CompanySession, Rung>,
+    /// By member's session, the Claude conversation it last ran in, which its next wake resumes: its newest live
+    /// session record's at each tick, else the one its last wake continued in. Claude Code drops a record when its
+    /// process ends, so this is all that names a down member's conversation.
+    #[serde(default)]
+    pub resumed: BTreeMap<CompanySession, SessionId>,
+    /// By member's session, the context in tokens its wake read in its last call past `CONTEXT_NOTICE`
+    /// ([`co_messages::envelope::CONTEXT_NOTICE`]), which the managers were told of: they are told again only after a
+    /// wake of the member read no more.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub large: BTreeMap<CompanySession, u64>,
+}
+
+/// A wake not ended yet, as the ringer claimed it, and once its claude started, that process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waking {
+    /// The messages it was woken for.
+    pub unread: Vec<MessageId>,
+    /// The Claude conversation it resumes.
+    pub claude: SessionId,
+    /// The folder it runs in.
+    pub cwd: PathBuf,
+    /// Whether the owner's hold asked it to end.
+    #[serde(default)]
+    pub held: bool,
+    /// When the owner's hold asked it to end: its claude is killed [`HOLD_GRACE`] later if it still runs.
+    #[serde(default, rename = "heldAt", skip_serializing_if = "Option::is_none")]
+    pub held_at: Option<At>,
+    /// Its claude's pid, once it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// When that process started, as `ps -o lstart` prints it, so a reused pid is no wake of its.
+    #[serde(default, rename = "procStart", skip_serializing_if = "Option::is_none")]
+    pub proc_start: Option<String>,
+    /// When its claude started, once it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
+    /// Whether a ringer killed its claude for running past [`WAKE_LIMIT`].
+    #[serde(default)]
+    pub stopped: bool,
+}
+
+/// The messages a member's session or launcher was rung for, and since when its last pause ended then: a pause that
+/// ended since rings it for them again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rung {
+    /// When the member's last pause ended, as the roster said at the ring.
+    pub since: Option<At>,
+    /// The messages it was rung for.
+    pub ids: Vec<MessageId>,
+    /// When it was rung; none in a ring saved without it, which is not rung a second time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
+    /// How far the ringer went for messages it did not read.
+    #[serde(default)]
+    pub step: Step,
+}
+
+/// How far the ringer went for a live session that sits idle on messages it was rung for: one step each [`IDLE_LIMIT`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    /// It was rung once.
+    #[default]
+    Rung,
+    /// It was rung a second time.
+    Again,
+    /// The messages' senders were told it did not read them.
+    Told,
+}
+
+/// A member's live session between turns.
+struct Idle {
+    /// Since when, as its records say; none when one of them does not.
+    since: Option<Timestamp>,
+    /// The conversations its live processes run.
+    conversations: Vec<SessionId>,
+}
+
+impl Idle {
+    /// Whether it has been idle for [`IDLE_LIMIT`] at `now`.
+    fn too_long(&self, now: Timestamp) -> bool {
+        self.since.is_some_and(|since| now.duration_since(since) >= IDLE_LIMIT)
+    }
+}
+
+impl Waking {
+    /// The wake of `member` this records.
+    fn wake(&self, member: CompanySession) -> Wake {
+        Wake {
+            member,
+            claude: self.claude.clone(),
+            cwd: self.cwd.clone(),
+            unread: self.unread.clone(),
+        }
+    }
+}
+
+impl RingState {
+    /// The ringer's state file in `home`.
+    pub fn file(home: &Home) -> PathBuf {
+        home.watcher().join("ring.json")
+    }
+
+    /// The state saved at `path`; none where no ringer saved one yet.
+    pub fn read(path: &Path) -> Result<RingState, StateError> {
+        Ok(StateFile::<RingState>::open(path.to_owned())?.state().clone())
+    }
+
+    /// `member`'s current Claude conversation, where a stop of it is judged and its next wake continues, as
+    /// [`Sessions::of`] names it: the one this state keeps as its last, else its newest record's in `records`, else
+    /// the one `directory` says it joined with.
+    pub fn current(&self, records: &Sessions, directory: &Directory, member: &str) -> Option<SessionId> {
+        let resumed = member
+            .parse::<CompanySession>()
+            .ok()
+            .and_then(|member| self.resumed.get(&member))
+            .map(ToString::to_string);
+        let joined = directory
+            .aliases
+            .iter()
+            .rev()
+            .find(|(_, one)| one.as_str() == member)
+            .map(|(claude, _)| claude.as_str());
+        records.of(member, resumed.as_deref(), joined).1?.parse().ok()
+    }
+
+    /// Notes each Claude member's conversation its newest live record in `records` names, `alive` telling which
+    /// records live and `claude` which sessions are Claude members.
+    fn note(
+        &mut self,
+        records: &Sessions,
+        alive: impl Fn(&SessionRecord) -> bool,
+        claude: impl Fn(&CompanySession) -> bool,
+    ) {
+        let mut newest: BTreeMap<CompanySession, &SessionRecord> = BTreeMap::new();
+        for record in records.0.iter().filter(|record| alive(record)) {
+            let Some(member) = record.host_session_id.as_deref().and_then(|host| host.parse().ok()) else {
+                continue;
+            };
+            let newer = newest
+                .get(&member)
+                .is_none_or(|kept| kept.updated_at.unwrap_or(0) < record.updated_at.unwrap_or(0));
+            if newer && claude(&member) {
+                newest.insert(member, record);
+            }
+        }
+        for (member, record) in newest {
+            if let Some(conversation) = record.session_id.as_deref().and_then(|id| id.parse().ok()) {
+                self.resumed.insert(member, conversation);
+            }
+        }
+    }
+
+    /// Forgets the messages `member` was woken for that are no longer due to it, `due` being all that are.
+    fn prune(&mut self, member: &CompanySession, due: &[MessageId]) {
+        let Some(woken) = self.woken.get_mut(member) else {
+            return;
+        };
+        let due: BTreeSet<&MessageId> = due.iter().collect();
+        woken.retain(|id| due.contains(id));
+        if woken.is_empty() {
+            self.woken.remove(member);
+        }
+    }
+}
+
+/// One ring a tick may make: the member, the messages it is rung for, and whether to ring it `again`, as if it heard
+/// none of them: its session's last turn ended on its plan's limit, and the plan answers now.
+struct Call<'m> {
+    member: &'m CompanySession,
+    ids: Vec<MessageId>,
+    again: bool,
+}
+
+/// The ports a [`Ringer`] reads, rings and wakes through.
+pub struct Ports {
+    /// The staff.
+    pub staff: Arc<dyn Staff>,
+    /// The machine's processes.
+    pub processes: Arc<dyn Processes>,
+    /// The headless launch.
+    pub waker: Arc<dyn Waker>,
+    /// The sessions' doorbell.
+    pub doorbell: Arc<dyn Ring + Send + Sync>,
+    /// Now.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+    /// The daemon, which posts the ringer's notices.
+    pub daemon: Arc<dyn Daemon + Send + Sync>,
+}
+
+/// How a wake whose claude a ringer killed past [`WAKE_LIMIT`] ended.
+const STOPPED: &str = "claude ran past the wake's time limit and was stopped";
+
+/// How a wake an earlier ringer claimed and never launched ended.
+const UNLAUNCHED: &str = "the ringer stopped before it launched the wake";
+
+/// Why a claimed wake launched nothing: the owner's hold stands.
+pub static HELD: LazyLock<String> = LazyLock::new(|| format!("{OWNER}'s hold stands"));
+
+/// Why a claimed wake launched nothing: the roster did not read, so whether the owner's hold stands is unknown.
+pub const UNREAD: &str = "the roster did not read";
+
+/// A wake a tick found due, with its oldest message, which orders the wakes.
+struct Found {
+    oldest: MessageId,
+    wake: Wake,
+}
+
+impl Ringer {
+    /// The ringer of `home`, with the state its last run saved in `ring.json`. A state saved before the ringer kept
+    /// conversations takes those of the watcher's `woken.json`, so a member down since then is woken where it left.
+    pub fn open(home: &Home, ports: Ports) -> Result<Ringer, StateError> {
+        let file: StateFile<RingState> = StateFile::open(RingState::file(home))?;
+        let mut state = file.state().clone();
+        if state.resumed.is_empty() {
+            match WatchState::read(&WatchState::file(home)) {
+                Ok(watched) => {
+                    state.resumed = watched
+                        .resumed
+                        .into_iter()
+                        .filter_map(|(member, conversation)| Some((member.parse().ok()?, conversation)))
+                        .collect();
+                }
+                Err(error) => tracing::warn!(
+                    %error,
+                    "co_watch::ring: no conversation taken from woken.json; each member's live session names its own"
+                ),
+            }
+        }
+        let inherited = state.wakes.keys().cloned().collect();
+        Ok(Ringer {
+            staff: ports.staff,
+            processes: ports.processes,
+            waker: ports.waker,
+            doorbell: ports.doorbell,
+            clock: ports.clock,
+            daemon: ports.daemon,
+            kept: Mutex::new(Kept {
+                file,
+                state,
+                failed: BTreeMap::new(),
+                stranded: BTreeSet::new(),
+                inherited,
+                serves: false,
+                resumed: BTreeMap::new(),
+            }),
+        })
+    }
+
+    /// One tick over `due`, the daemon's last `msg.due` answer, none when it gave none. It first ends the record of
+    /// each wake an earlier ringer left whose claude no longer runs. Under the owner's hold it then ends the wakes that
+    /// run and does nothing else. With no roster read it does nothing else either, so it neither wakes a member a hold
+    /// may cover nor ends a wake no hold covers. Otherwise it rings each due member's live session or launcher for the
+    /// messages it was not yet rung for, and claims a wake for each down Claude member with messages it was not yet
+    /// woken for, while fewer than [`WAKES_AT_ONCE`] run. A live session that sits idle on what it was rung for is rung
+    /// a second time, and then the messages' senders are told; one idle after a turn its plan's limit ended is told to
+    /// go on once the plan answers. Both wait [`IDLE_LIMIT`], which the loop's minute tick finds past. It reads the
+    /// staff once, and the cuts once a member it would wake is down, however many members are due.
+    pub fn tick(&self, due: Option<&[Due]>) -> Result<Tick, StateError> {
+        self.settle();
+        let staff = self.staff.read();
+        match staff.held() {
+            Some(false) => {}
+            Some(true) => {
+                self.end_wakes()?;
+                return Ok(Tick::default());
+            }
+            None => return Ok(Tick::default()),
+        }
+        let Some(due) = due else {
+            return Ok(Tick::default());
+        };
+        let records = self.processes.records();
+        let cuts = OnceCell::new();
+        let mut tick = Tick::default();
+        let mut found = Vec::new();
+        let mut unheard = Vec::new();
+        let mut kept = self.kept();
+        let serves = std::mem::take(&mut kept.serves);
+        kept.state.note(
+            &records,
+            |record| self.processes.alive(record),
+            |member| staff.is_claude(member),
+        );
+        for Due { name, session, ids } in due {
+            let name = name.clone();
+            if !staff.is_member(session) {
+                kept.strand(&mut tick, name, "it has no session on the staff");
+                continue;
+            }
+            if staff.off(session) {
+                continue;
+            }
+            let member = session.clone();
+            if kept.state.wakes.contains_key(&member) {
+                continue;
+            }
+            if !staff.is_claude(&member) {
+                let summons = ids.iter().filter(|p| p.summons).map(|p| p.id).collect();
+                let call = Call {
+                    member: &member,
+                    ids: summons,
+                    again: false,
+                };
+                self.ring(&*staff, &mut kept, &mut tick, call);
+                continue;
+            }
+            let ids: Vec<MessageId> = ids.iter().map(|p| p.id).collect();
+            kept.state.prune(&member, &ids);
+            let resumed = kept.state.resumed.get(&member).cloned();
+            if self.live(&records, &member, resumed.as_ref()) {
+                let idle = self.idle(&records, &member, resumed.as_ref());
+                let limited = idle.as_ref().is_some_and(|idle| self.limited(idle));
+                let too_long = idle.is_some_and(|idle| idle.too_long(self.clock.now()));
+                if too_long && !limited && !staff.paused(&member) {
+                    unheard.extend(self.unheard(&mut kept, &mut tick, &member, &ids));
+                }
+                let call = Call {
+                    member: &member,
+                    ids,
+                    again: serves && limited,
+                };
+                self.ring(&*staff, &mut kept, &mut tick, call);
+                continue;
+            }
+            let woken: BTreeSet<MessageId> = kept.state.woken.get(&member).into_iter().flatten().copied().collect();
+            let fresh: Vec<MessageId> = ids.into_iter().filter(|id| !woken.contains(id)).collect();
+            let failed = kept.failed.get(&member);
+            if fresh.is_empty()
+                || cuts.get_or_init(|| self.processes.cuts()).cut(&member)
+                || failed.is_some_and(|at| self.clock.now().duration_since(*at) < RETRY)
+            {
+                continue;
+            }
+            let Some(claude) = resumed else {
+                kept.strand(&mut tick, name, "no conversation of it is known");
+                continue;
+            };
+            let Some(cwd) = self.processes.folder(&claude) else {
+                kept.strand(&mut tick, name, "its conversation has no folder");
+                continue;
+            };
+            kept.stranded.remove(&name);
+            found.push(Found {
+                oldest: fresh[0],
+                wake: Wake {
+                    member,
+                    claude,
+                    cwd,
+                    unread: fresh,
+                },
+            });
+        }
+        found.sort_by_key(|f| f.oldest);
+        for Found { wake, .. } in found {
+            if kept.state.wakes.len() >= WAKES_AT_ONCE {
+                break;
+            }
+            kept.state.wakes.insert(
+                wake.member.clone(),
+                Waking {
+                    unread: wake.unread.clone(),
+                    claude: wake.claude.clone(),
+                    cwd: wake.cwd.clone(),
+                    held: false,
+                    held_at: None,
+                    pid: None,
+                    proc_start: None,
+                    at: None,
+                    stopped: false,
+                },
+            );
+            let woken = kept.state.woken.entry(wake.member.clone()).or_default();
+            woken.extend(wake.unread.iter().copied());
+            tick.wakes.push(wake);
+        }
+        let stopped = if serves {
+            self.stopped(&*staff, &kept, &records, due)
+        } else {
+            Vec::new()
+        };
+        if let Err(error) = kept.save() {
+            for wake in &tick.wakes {
+                kept.forget(wake);
+                kept.release(&wake.member);
+            }
+            return Err(error);
+        }
+        drop(kept);
+        for ask in unheard {
+            self.tell_senders(&ask);
+        }
+        for (member, since) in stopped {
+            self.go_on(&member, since);
+        }
+        Ok(tick)
+    }
+
+    /// Takes the next step for `member`, whose live session sits idle with `ids` unread, once [`IDLE_LIMIT`] passed
+    /// since the last one: rings it a second time, and then names the messages whose senders are to be told. Only
+    /// messages it was rung for count; [`Ringer::ring`] rings it for any other.
+    fn unheard(
+        &self,
+        kept: &mut Kept,
+        tick: &mut Tick,
+        member: &CompanySession,
+        ids: &[MessageId],
+    ) -> Option<UnheardAsk> {
+        let now = self.clock.now();
+        let rung = kept.state.rung.get_mut(member)?;
+        let waiting: Vec<MessageId> = ids.iter().filter(|id| rung.ids.contains(id)).copied().collect();
+        if waiting.is_empty() || now.duration_since(Timestamp::from(rung.at?)) < IDLE_LIMIT {
+            return None;
+        }
+        match rung.step {
+            Step::Rung => {
+                if self.doorbell.ring(member) {
+                    (rung.at, rung.step) = (Some(At::from(now)), Step::Again);
+                    tick.rung.push(member.clone());
+                    tracing::info!(
+                        member = member.as_str(),
+                        "co_watch::ring: rung a second time: it sits idle on what it was rung for"
+                    );
+                }
+                None
+            }
+            Step::Again => Some(UnheardAsk {
+                member: member.clone(),
+                ids: waiting,
+            }),
+            Step::Told => None,
+        }
+    }
+
+    /// The members with nothing due whose live session sat idle for [`IDLE_LIMIT`] after a turn their plan's limit
+    /// ended, each with since when, but for the stops told already. One with a message due is rung for it instead.
+    fn stopped(
+        &self,
+        staff: &dyn Staffed,
+        kept: &Kept,
+        records: &Sessions,
+        due: &[Due],
+    ) -> Vec<(CompanySession, Timestamp)> {
+        let owed: BTreeSet<&CompanySession> = due.iter().map(|due| &due.session).collect();
+        kept.state
+            .resumed
+            .iter()
+            .filter(|(member, _)| {
+                !owed.contains(member)
+                    && !kept.state.wakes.contains_key(*member)
+                    && staff.is_member(member)
+                    && staff.is_claude(member)
+                    && !staff.paused(member)
+            })
+            .filter_map(|(member, conversation)| {
+                let idle = self.idle(records, member, Some(conversation))?;
+                let since = idle.since.filter(|since| kept.resumed.get(member) != Some(since))?;
+                (idle.too_long(self.clock.now()) && self.limited(&idle)).then(|| (member.clone(), since))
+            })
+            .collect()
+    }
+
+    /// Runs a wake [`Ringer::tick`] claimed, to its end, and records how it ended. Right before the launch it reads
+    /// again whether the member's session came up and whether the owner's hold stands, and launches nothing if so. A
+    /// failed wake forgets its messages, which wake the member again after [`RETRY`], a cut one at once. A wake that
+    /// launched is handed over to its member's session that runs now, if one does, however it ended; one that answered
+    /// tells the managers of a context past `CONTEXT_NOTICE`.
+    pub fn run(&self, wake: &Wake) -> Result<Ran, StateError> {
+        if let Some(why) = self.left(wake) {
+            let mut kept = self.kept();
+            if why != LIVE {
+                kept.forget(wake);
+            }
+            kept.release(&wake.member);
+            kept.save()?;
+            return Ok(Ran::Left(why));
+        }
+        let mut launched = |pid: u32| -> io::Result<()> {
+            let started = self.processes.started(pid);
+            let mut kept = self.kept();
+            if let Some(waking) = kept.state.wakes.get_mut(&wake.member) {
+                (waking.pid, waking.proc_start) = (Some(pid), started);
+                waking.at = Some(At::from(self.clock.now()));
+            }
+            kept.save().map(drop).map_err(io::Error::other)
+        };
+        let ended = self.waker.launch(wake, &mut launched);
+        let since = self.kept().state.wakes.get(&wake.member).and_then(|waking| waking.at);
+        self.hand_over(wake, since);
+        let continued = matches!(ended, Ok(Some(_)));
+        let mut kept = self.kept();
+        let ran = kept.end(wake, ended, self.clock.now());
+        kept.save()?;
+        drop(kept);
+        if continued {
+            self.sized(&wake.member);
+        }
+        Ok(ran)
+    }
+
+    /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the
+    /// kill of a wake the owner's hold asked to end, a pause's end. None while no such time is ahead.
+    pub fn next(&self) -> Option<Timestamp> {
+        let now = self.clock.now();
+        let timed: Vec<Timestamp> = {
+            let kept = self.kept();
+            let retries = kept.failed.values().filter_map(|at| at.checked_add(RETRY).ok());
+            let limits = kept
+                .state
+                .wakes
+                .values()
+                .filter_map(|waking| Timestamp::from(waking.at?).checked_add(WAKE_LIMIT).ok());
+            let kills = kept
+                .state
+                .wakes
+                .values()
+                .filter_map(|waking| Timestamp::from(waking.held_at?).checked_add(HOLD_GRACE).ok());
+            retries.chain(limits).chain(kills).collect()
+        };
+        timed
+            .into_iter()
+            .chain(self.staff.read().pause_ends())
+            .filter(|at| *at > now)
+            .min()
+    }
+
+    /// The claude of each wake an earlier ringer left that still runs, by pid and start time: its exit settles the
+    /// wake.
+    pub fn adopted(&self) -> Vec<(u32, String)> {
+        let kept = self.kept();
+        kept.state
+            .wakes
+            .iter()
+            .filter(|(member, waking)| kept.inherited.contains(*member) && self.runs(waking))
+            .filter_map(|(_, waking)| Some((waking.pid?, waking.proc_start.clone()?)))
+            .collect()
+    }
+
+    /// Ends the record of each wake an earlier ringer claimed or launched before it stopped, once
+    /// its claude does not run, and kills one whose claude runs past [`WAKE_LIMIT`]. One never launched wakes its
+    /// member again at once; one killed fails; any other ends as its transcript says ([`Waker::ended`]). Each is
+    /// handed over and sized as [`Ringer::run`] does, before its record ends, so a ringer that stops between them
+    /// hands it over again rather than never.
+    fn settle(&self) {
+        let gone = self.stop_left(&mut self.kept());
+        let now = self.clock.now();
+        for (member, waking) in gone {
+            let wake = waking.wake(member);
+            let ended = if waking.pid.is_none() {
+                Err(WakeEnd::Cut(UNLAUNCHED.to_owned()))
+            } else if waking.stopped {
+                Err(WakeEnd::Failed(STOPPED.to_owned()))
+            } else {
+                self.waker.ended(&wake.member)
+            };
+            self.hand_over(&wake, waking.at);
+            let continued = matches!(ended, Ok(Some(_)));
+            let mut kept = self.kept();
+            let ran = kept.end(&wake, ended, now);
+            // Saved here, as the tick may end before its own save.
+            if let Err(error) = kept.save() {
+                tracing::warn!(
+                    member = wake.member.as_str(),
+                    %error,
+                    "co_watch::ring: the earlier wake's end was not saved"
+                );
+            }
+            drop(kept);
+            tracing::info!(
+                member = wake.member.as_str(),
+                ?ran,
+                "co_watch::ring: an earlier ringer's wake ended"
+            );
+            if continued {
+                self.sized(&wake.member);
+            }
+        }
+    }
+
+    /// Kills each claude an earlier ringer left that runs past [`WAKE_LIMIT`], once its stop is saved, and answers
+    /// the wakes that ringer left whose claude no longer runs.
+    fn stop_left(&self, kept: &mut Kept) -> Vec<(CompanySession, Waking)> {
+        let now = self.clock.now();
+        let mut gone = Vec::new();
+        let mut stopping = Vec::new();
+        for (member, waking) in &mut kept.state.wakes {
+            if !kept.inherited.contains(member) {
+                continue;
+            }
+            if !self.runs(waking) {
+                gone.push((member.clone(), waking.clone()));
+                continue;
+            }
+            let past = waking
+                .at
+                .is_some_and(|at| now.duration_since(Timestamp::from(at)) > WAKE_LIMIT);
+            if let Some(pid) = waking.pid.filter(|_| past) {
+                waking.stopped = true;
+                stopping.push((member.clone(), pid));
+            }
+        }
+        // The stop is saved before the kill, so a ringer that ends between them still fails the wake.
+        if !stopping.is_empty()
+            && let Err(error) = kept.save()
+        {
+            tracing::warn!(%error, "co_watch::ring: no wake past its time limit is killed until its stop is saved");
+            stopping.clear();
+        }
+        for (member, pid) in stopping {
+            tracing::warn!(
+                member = member.as_str(),
+                pid,
+                "co_watch::ring: killing a wake past its time limit"
+            );
+            if let Err(error) = self.processes.end(pid, true) {
+                tracing::warn!(member = member.as_str(), pid, %error, "co_watch::ring: the wake did not end");
+            }
+        }
+        gone
+    }
+
+    /// Whether `waking`'s claude runs: its pid is alive and started when the wake recorded.
+    fn runs(&self, waking: &Waking) -> bool {
+        let (Some(pid), Some(started)) = (waking.pid, waking.proc_start.as_deref()) else {
+            return false;
+        };
+        self.processes.started(pid).as_deref() == Some(started)
+    }
+
+    /// Why a claimed wake must launch nothing now, if it must not.
+    fn left(&self, wake: &Wake) -> Option<&'static str> {
+        if self.live(&self.processes.records(), &wake.member, Some(&wake.claude)) {
+            return Some(LIVE);
+        }
+        match self.staff.read().held() {
+            Some(false) => None,
+            Some(true) => Some(&HELD),
+            None => Some(UNREAD),
+        }
+    }
+
+    /// Under the owner's hold, ends each wake whose claude still runs: asked to end at the first tick, killed at the
+    /// first one [`HOLD_GRACE`] or more after the ask. The lift wakes the member again.
+    fn end_wakes(&self) -> Result<(), StateError> {
+        let now = self.clock.now();
+        let mut kept = self.kept();
+        let mut ending = Vec::new();
+        for (member, waking) in &mut kept.state.wakes {
+            let Some(pid) = waking.pid.filter(|_| self.runs(waking)) else {
+                continue;
+            };
+            if !waking.held {
+                (waking.held, waking.held_at) = (true, Some(At::from(now)));
+                ending.push((member.clone(), pid, false));
+            } else if waking
+                .held_at
+                .is_none_or(|at| now.duration_since(Timestamp::from(at)) >= HOLD_GRACE)
+            {
+                ending.push((member.clone(), pid, true));
+            }
+        }
+        kept.save()?;
+        drop(kept);
+        for (member, pid, hard) in ending {
+            tracing::warn!(
+                member = member.as_str(),
+                pid,
+                hard,
+                "co_watch::ring: ending a wake, the owner's hold stands"
+            );
+            if let Err(error) = self.processes.end(pid, hard) {
+                tracing::warn!(member = member.as_str(), pid, %error, "co_watch::ring: the wake did not end");
+            }
+        }
+        Ok(())
+    }
+
+    /// Rings the call's member for its messages unless it is paused or already heard every one of them since its last
+    /// pause ended.
+    fn ring(&self, staff: &dyn Staffed, kept: &mut Kept, tick: &mut Tick, call: Call<'_>) {
+        let Call { member, ids, again } = call;
+        if ids.is_empty() || staff.paused(member) {
+            return;
+        }
+        let since = staff.pause_ended(member);
+        let heard: BTreeSet<&MessageId> = kept
+            .state
+            .rung
+            .get(member)
+            .filter(|rung| rung.since == since && !again)
+            .into_iter()
+            .flat_map(|rung| &rung.ids)
+            .collect();
+        if ids.iter().all(|id| heard.contains(id)) {
+            return;
+        }
+        if again {
+            tracing::info!(
+                member = member.as_str(),
+                "co_watch::ring: rung again: its last turn ended on the plan's limit, and the plan answers now"
+            );
+        }
+        if self.doorbell.ring(member) {
+            let rung = Rung {
+                since,
+                ids,
+                at: Some(At::from(self.clock.now())),
+                step: Step::Rung,
+            };
+            kept.state.rung.insert(member.clone(), rung);
+            tick.rung.push(member.clone());
+        }
+    }
+
+    /// `member`'s live session between turns; none while one of its live processes runs a turn, or none lives.
+    fn idle(&self, records: &Sessions, member: &CompanySession, resumed: Option<&SessionId>) -> Option<Idle> {
+        let resumed = resumed.map(SessionId::to_string);
+        let (mine, _) = records.of(member.as_str(), resumed.as_deref(), None);
+        let live: Vec<&SessionRecord> = mine.into_iter().filter(|record| self.processes.alive(record)).collect();
+        if live.is_empty() || live.iter().any(|record| record.busy()) {
+            return None;
+        }
+        let since: Option<Vec<Timestamp>> = live
+            .iter()
+            .map(|record| Timestamp::from_millisecond(record.updated_at?).ok())
+            .collect();
+        Some(Idle {
+            since: since.and_then(|since| since.into_iter().max()),
+            conversations: live
+                .iter()
+                .filter_map(|record| record.session_id.as_deref()?.parse().ok())
+                .collect(),
+        })
+    }
+
+    /// Whether the last turn of a session now `idle` ended on its plan's usage limit.
+    fn limited(&self, idle: &Idle) -> bool {
+        idle.conversations
+            .iter()
+            .any(|conversation| self.processes.limited(conversation))
+    }
+
+    /// Whether a live process runs `member`'s session: under its own id, or in `resumed`, the conversation the ringer
+    /// keeps as its last.
+    fn live(&self, records: &Sessions, member: &CompanySession, resumed: Option<&SessionId>) -> bool {
+        let resumed = resumed.map(SessionId::to_string);
+        let (mine, _) = records.of(member.as_str(), resumed.as_deref(), None);
+        mine.iter().any(|record| self.processes.alive(record))
+    }
+
+    /// Notes that a member's turn ended normally since the last tick: the next
+    /// tick rings again each live session idle after a turn its plan's limit ended.
+    pub fn serves(&self) {
+        self.kept().serves = true;
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Kept {
+    /// Names `name` stranded the first time this ringer finds it so since it was last found wakeable.
+    fn strand(&mut self, tick: &mut Tick, name: MemberName, why: &'static str) {
+        if self.stranded.insert(name.clone()) {
+            tracing::warn!(
+                member = name.0.as_str(),
+                why,
+                "co_watch::ring: no wake reaches this member"
+            );
+            tick.stranded.push((name, why));
+        }
+    }
+
+    /// Records how `wake` ended and drops its claim. One that answered counts its messages woken; one that ended
+    /// otherwise forgets them, and its member waits [`RETRY`] after a failure the owner's hold did not cause.
+    fn end(&mut self, wake: &Wake, ended: Result<Option<SessionId>, WakeEnd>, now: Timestamp) -> Ran {
+        let held = self.state.wakes.get(&wake.member).is_some_and(|w| w.held);
+        let ran = match ended {
+            Ok(continued) => {
+                self.failed.remove(&wake.member);
+                if let Some(continued) = continued.filter(|c| *c != wake.claude) {
+                    tracing::info!(
+                        member = wake.member.as_str(),
+                        resumed = %wake.claude,
+                        continued = %continued,
+                        "co_watch::ring: the wake continued in another conversation, which its member's next wake resumes"
+                    );
+                    self.state.resumed.insert(wake.member.clone(), continued);
+                }
+                Ran::Woke
+            }
+            Err(end) => {
+                self.forget(wake);
+                if matches!(end, WakeEnd::Failed(_)) && !held {
+                    self.failed.insert(wake.member.clone(), now);
+                }
+                Ran::Ended(end)
+            }
+        };
+        self.release(&wake.member);
+        ran
+    }
+
+    /// Drops `member`'s claim: no wake of it runs any more.
+    fn release(&mut self, member: &CompanySession) {
+        self.state.wakes.remove(member);
+        self.inherited.remove(member);
+    }
+
+    /// Unrecords the messages `wake` was claimed for, so they wake its member again.
+    fn forget(&mut self, wake: &Wake) {
+        if let Some(woken) = self.state.woken.get_mut(&wake.member) {
+            let claimed: BTreeSet<&MessageId> = wake.unread.iter().collect();
+            woken.retain(|id| !claimed.contains(id));
+        }
+    }
+
+    /// Saves the state, as a whole-file replace, when it changed.
+    fn save(&mut self) -> Result<bool, StateError> {
+        self.file.save(&self.state)
+    }
+}

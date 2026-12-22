@@ -1,0 +1,30 @@
+# The same company's approvals: every repository merges on its team lead, and `acme/site` on its code owner.
+positions = [
+  "manager", "team-lead", "architect", "developer", "code-owner", "security-auditor", "release-operator",
+]
+
+[threads]
+refuse = ["gh[pousr]_[A-Za-z0-9]{36,}"]
+
+[notes]
+refuse = ["npm_[A-Za-z0-9]{36}"]
+
+[gate.ready]
+owners = ["developer"]
+requires = []
+
+[gate.merge]
+owners = ["team-lead"]
+requires = { "*" = [["team-lead"]], "acme/site" = [["code-owner"]] }
+opener = { "*" = "app" }
+merger = { "*" = "company", "acme/infra" = "ada" }
+retargeter = { "*" = "app" }
+method = { "*" = "rebase", "acme/site" = "squash" }
+
+[gate.release]
+owners = ["release-operator"]
+requires = [["release-operator"], ["manager"]]
+
+[gate.push]
+owners = ["manager"]
+requires = [["team-lead"], ["manager"]]

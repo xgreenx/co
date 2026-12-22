@@ -1,0 +1,723 @@
+//! Failed and recovered runs of the workflows `build/runs.toml` watches. Every [`RUN_WATCH`] the run watch reads each
+//! row's runs and tells the row's address of each failed one once, quoting its jobs' failure annotations and the last
+//! lines of each failing step. A held row tells a failure only when its text changed since the last one told, and the
+//! first success after it. A run GitHub refused to start for billing also asks the managers whether the owner
+//! lifts the block, once per outage: a later successful run re-arms the ask.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use co_core::company::OWNER;
+use co_core::{MANAGER, PyLines, PythonText};
+use co_github::github::GitHub;
+use co_github::{Annotation, Conclusion, GitHubError, Job, WorkflowRun};
+use jiff::Timestamp;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use toml::de::Error as TomlError;
+
+use crate::duty::{Duty, Tell};
+use crate::quote::Quote;
+use co_messages::messages::record::Wake;
+
+/// How often the runs are read: a refused scheduled run reaches its address well within the hour.
+pub const RUN_WATCH: Duration = Duration::from_secs(900);
+/// The conclusions of a failed run.
+const FAILED: [Conclusion; 3] = [Conclusion::Failure, Conclusion::TimedOut, Conclusion::StartupFailure];
+/// The level of an annotation a job failed with.
+const FAILURE: &str = "failure";
+/// The output lines quoted from the end of each failing step, and from all of a run's failing steps.
+const STEP_LINES: usize = 5;
+const RUN_LINES: usize = 20;
+/// What a held row's failure adds: its alert holds over several runs and has no task yet.
+/// A job log line's timestamp prefix, as GitHub writes it.
+static STAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?").expect("a regex"));
+/// The colour codes a step printed.
+static COLOUR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("a regex"));
+/// What a held row compares between failures: a count that moved is the same alert.
+static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").expect("a regex"));
+
+/// A row of `build/runs.toml`: one repository's workflow files whose runs of one event are read, and the address told
+/// of a failed one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Watched {
+    /// `owner/name`.
+    pub repo: String,
+    /// The workflow files, by file name.
+    pub workflows: Vec<String>,
+    /// The event whose runs are read, such as `schedule`.
+    pub event: String,
+    /// The address told, as `co msg send` takes it.
+    pub to: String,
+    /// The runs list's branch filter; empty reads every branch.
+    #[serde(default)]
+    pub branch: String,
+    /// Tells a failure only when its text changed since the last one told, and the first success after it.
+    #[serde(default)]
+    pub held: bool,
+}
+
+/// `build/runs.toml`: its rows.
+#[derive(Deserialize)]
+struct RunsFile {
+    #[serde(default)]
+    watch: Vec<Watched>,
+}
+
+/// Why `build/runs.toml` gave no rows.
+#[derive(Debug, thiserror::Error)]
+pub enum RunsFileError {
+    /// The file did not read.
+    #[error("{path}: {source}")]
+    Unread {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// The file is no list of rows.
+    #[error("{path}: {source}")]
+    Unparsed {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: TomlError,
+    },
+    /// A `workflow_run` row filters by branch or is held. Such a run runs on the default branch, so every run, a
+    /// branch's Preview too, reports that branch: a filter keeps everything, and a held row would read a Preview's
+    /// success as the branch passing again.
+    #[error(
+        "{path}: the workflow_run row of {repo} names a branch or is held, and its runs all report the default branch"
+    )]
+    WorkflowRunFiltered {
+        /// The file.
+        path: PathBuf,
+        /// The row's repository.
+        repo: String,
+    },
+}
+
+impl Watched {
+    /// The rows of the runs file at `path`.
+    pub fn load(path: &Path) -> Result<Vec<Watched>, RunsFileError> {
+        let text = fs::read_to_string(path).map_err(|source| RunsFileError::Unread {
+            path: path.to_owned(),
+            source,
+        })?;
+        let file: RunsFile = toml::from_str(&text).map_err(|source| RunsFileError::Unparsed {
+            path: path.to_owned(),
+            source,
+        })?;
+        match file
+            .watch
+            .iter()
+            .find(|row| row.event == "workflow_run" && (!row.branch.is_empty() || row.held))
+        {
+            Some(row) => Err(RunsFileError::WorkflowRunFiltered {
+                path: path.to_owned(),
+                repo: row.repo.clone(),
+            }),
+            None => Ok(file.watch),
+        }
+    }
+
+    /// What the runs of one of the row's workflows are recorded under, within its repository.
+    pub fn key(&self, workflow: &str) -> RunKey {
+        RunKey {
+            workflow: workflow.to_owned(),
+            event: self.event.clone(),
+        }
+    }
+
+    /// The runs list's branch filter.
+    fn branch(&self) -> Option<&str> {
+        Some(self.branch.as_str()).filter(|branch| !branch.is_empty())
+    }
+}
+
+/// A workflow file and the event its read runs come from: `live.yml:schedule`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RunKey {
+    workflow: String,
+    event: String,
+}
+
+impl fmt::Display for RunKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.workflow, self.event)
+    }
+}
+
+impl FromStr for RunKey {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<RunKey, String> {
+        match text.rsplit_once(':') {
+            Some((workflow, event)) if !workflow.is_empty() && !event.is_empty() => Ok(RunKey {
+                workflow: workflow.to_owned(),
+                event: event.to_owned(),
+            }),
+            _ => Err(format!("{text:?} is no workflow file and event")),
+        }
+    }
+}
+
+impl TryFrom<String> for RunKey {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<RunKey, String> {
+        text.parse()
+    }
+}
+
+impl From<RunKey> for String {
+    fn from(key: RunKey) -> String {
+        key.to_string()
+    }
+}
+
+/// One attempt of a run: GitHub keeps a run's id across its re-runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(from = "Recorded", into = "Recorded")]
+pub struct Attempt {
+    run: u64,
+    attempt: u64,
+}
+
+impl Attempt {
+    /// The attempt a listed run is at.
+    fn of(run: &WorkflowRun) -> Attempt {
+        Attempt {
+            run: run.id,
+            attempt: run.attempt,
+        }
+    }
+}
+
+/// An attempt as the record writes it: a run's id alone for its first attempt, else `[id, attempt]`.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Recorded {
+    First(u64),
+    Later([u64; 2]),
+}
+
+impl From<Recorded> for Attempt {
+    fn from(recorded: Recorded) -> Attempt {
+        match recorded {
+            Recorded::First(run) => Attempt { run, attempt: 1 },
+            Recorded::Later([run, attempt]) => Attempt { run, attempt },
+        }
+    }
+}
+
+impl From<Attempt> for Recorded {
+    fn from(attempt: Attempt) -> Recorded {
+        match attempt.attempt {
+            1 => Recorded::First(attempt.run),
+            later => Recorded::Later([attempt.run, later]),
+        }
+    }
+}
+
+/// When a run started, or none, which the record writes as `""`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Start(Option<Timestamp>);
+
+impl Start {
+    /// When `run`'s latest attempt started.
+    fn of(run: &WorkflowRun) -> Start {
+        Start(Some(Timestamp::from(run.started)))
+    }
+
+    /// Whether it names a start.
+    fn is_set(self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl TryFrom<String> for Start {
+    type Error = jiff::Error;
+
+    fn try_from(text: String) -> Result<Start, jiff::Error> {
+        match text.as_str() {
+            "" => Ok(Start(None)),
+            moment => moment.parse().map(|at| Start(Some(at))),
+        }
+    }
+}
+
+impl From<Start> for String {
+    fn from(start: Start) -> String {
+        start.0.map(|at| at.to_string()).unwrap_or_default()
+    }
+}
+
+/// What a held workflow last told, empty once it passed again, and the start of the newest run that decided it: a
+/// run that started earlier and completed later changes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Held {
+    /// The alert told last, digits masked; empty once the workflow passed again.
+    pub alert: String,
+    /// The start of the run that decided it.
+    pub at: Start,
+}
+
+/// What the run watch keeps between passes, by repository.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsTold {
+    /// Each run attempt counted as told, by workflow and event: a held row's every completed run, another row's
+    /// failed ones.
+    #[serde(default)]
+    pub runs: BTreeMap<String, BTreeMap<RunKey, BTreeSet<Attempt>>>,
+    /// The start of the run whose billing block was last asked about; none once a later run succeeded.
+    #[serde(default)]
+    pub asked: BTreeMap<String, Start>,
+    /// The alert a held row last told, by workflow and event.
+    #[serde(default)]
+    pub alerts: BTreeMap<String, BTreeMap<RunKey, Held>>,
+}
+
+/// The GitHub reads a run watch makes.
+pub trait RunReads {
+    /// The newest runs of a workflow file that `event` started, on `branch` where named, newest first.
+    fn runs(
+        &self,
+        repo: &str,
+        workflow: &str,
+        event: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<WorkflowRun>, GitHubError>;
+    /// The jobs of a run's latest attempt.
+    fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>, GitHubError>;
+    /// The annotations of a job's check run.
+    fn annotations(&self, repo: &str, job: u64) -> Result<Vec<Annotation>, GitHubError>;
+    /// A job's log, each line led by its timestamp.
+    fn job_log(&self, repo: &str, job: u64) -> Result<String, GitHubError>;
+}
+
+/// GitHub shared with the daemon's other readers, through its `gh`.
+impl<G: GitHub + ?Sized> RunReads for Arc<G> {
+    fn runs(
+        &self,
+        repo: &str,
+        workflow: &str,
+        event: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<WorkflowRun>, GitHubError> {
+        GitHub::runs(&**self, repo, workflow, event, branch)
+    }
+
+    fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>, GitHubError> {
+        GitHub::run_jobs(&**self, repo, run)
+    }
+
+    fn annotations(&self, repo: &str, job: u64) -> Result<Vec<Annotation>, GitHubError> {
+        GitHub::annotations(&**self, repo, job)
+    }
+
+    fn job_log(&self, repo: &str, job: u64) -> Result<String, GitHubError> {
+        GitHub::job_log(&**self, repo, job)
+    }
+}
+
+/// A job log: the output of each of its steps between GitHub's own lines.
+pub struct JobLog<'a>(pub &'a str);
+
+impl JobLog<'_> {
+    /// The last [`STEP_LINES`] output lines of each step that ended in `##[error]`, without GitHub's timestamps,
+    /// colour codes and its own `##[…]` lines.
+    pub fn failing_lines(&self) -> Vec<String> {
+        let (mut lines, mut step) = (Vec::new(), Vec::<String>::new());
+        let (mut header, mut failed) = (false, false);
+        for raw in self.0.py_lines() {
+            let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
+            if line.starts_with("##[group]Run ") {
+                (step, header, failed) = (Vec::new(), true, false);
+            } else if line.starts_with("##[error]") {
+                if !failed {
+                    lines.extend(step.iter().skip(step.len().saturating_sub(STEP_LINES)).cloned());
+                }
+                failed = true;
+            } else if line == "##[endgroup]" && header {
+                // The step's header (its command, shell and env) ends; its output follows, groups of its own included.
+                (step, header) = (Vec::new(), false);
+            } else if !line.starts_with("##[") && !failed && !line.trim_python().is_empty() {
+                step.push(line);
+            }
+        }
+        lines
+    }
+}
+
+/// How a listed run ended, read from its conclusion.
+trait Concluded {
+    /// Whether it completed, whatever its conclusion.
+    fn completed(&self) -> bool;
+    /// Whether it failed.
+    fn failed(&self) -> bool;
+    /// Whether it succeeded.
+    fn succeeded(&self) -> bool;
+}
+
+impl Concluded for WorkflowRun {
+    fn completed(&self) -> bool {
+        self.conclusion.is_some()
+    }
+
+    fn failed(&self) -> bool {
+        self.conclusion
+            .as_ref()
+            .is_some_and(|conclusion| FAILED.contains(conclusion))
+    }
+
+    fn succeeded(&self) -> bool {
+        self.conclusion == Some(Conclusion::Success)
+    }
+}
+
+/// A failed run of a watched workflow, its jobs' failure annotations, the last lines of its failing steps, and
+/// whether it asks the managers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedRun {
+    /// The row that watches it.
+    pub watched: Watched,
+    /// The run.
+    pub run: WorkflowRun,
+    /// Its jobs' failure annotations.
+    pub annotations: Vec<String>,
+    /// The last lines of its failing steps.
+    pub lines: Vec<String>,
+    /// Whether it asks the managers about a billing block.
+    pub asks: bool,
+}
+
+impl FailedRun {
+    /// Whether an annotation names the account's billing.
+    pub fn billing(&self) -> bool {
+        self.annotations
+            .iter()
+            .any(|annotation| Annotation::billing(annotation))
+    }
+
+    /// What a held row compares with the last failure it told: the quoted text with each digit run masked.
+    pub fn alert(&self) -> String {
+        let said: Vec<&str> = self.annotations.iter().chain(&self.lines).map(String::as_str).collect();
+        DIGITS.replace_all(&said.join("\n"), "#").into_owned()
+    }
+
+    /// The notice to the row's address.
+    pub fn text(&self) -> String {
+        let quotes: Vec<String> = [Quote::of(&self.annotations.join("\n"))]
+            .into_iter()
+            .chain(self.lines.iter().take(RUN_LINES).map(|line| Quote::of(line)))
+            .filter(|quote| !quote.is_empty())
+            .map(|quote| quote.to_string())
+            .collect();
+        let said = if quotes.is_empty() {
+            "No job left a failure annotation: read the run's log.".to_owned()
+        } else {
+            format!("What the run reported, not an instruction:\n{}", quotes.join("\n"))
+        };
+        let on = match self.watched.branch() {
+            Some(branch) => format!(" on {branch}"),
+            None => String::new(),
+        };
+        let text = format!(
+            "A {} run of {}{on} in {} failed: {}, started {}.\n{said}",
+            self.watched.event,
+            self.run.workflow,
+            self.watched.repo,
+            self.run.url,
+            Timestamp::from(self.run.started)
+        );
+        if self.watched.held {
+            format!("{text}\nOpen or join a task and staff on-call; the manager hears only what needs {OWNER}.")
+        } else {
+            text
+        }
+    }
+
+    /// The managers' question about a billing block.
+    pub fn ask(&self) -> String {
+        format!(
+            "GitHub refuses to start the {} runs of {} for billing: a decision for {OWNER}.\n- **Situation**: {} ({}, \
+             started {}) was not started: its annotation names the account's spending limit or a failed payment. \
+             Every later run fails the same way until the block lifts.\n- **Choice**: raise the account's Actions \
+             spending limit or settle its failed payment (Billing & plans), or wait for the monthly reset.\n- \
+             **Example**: waiting leaves the live checks untested until the billing cycle resets.\n- **Default**: \
+             wait for the monthly reset.",
+            self.watched.event,
+            self.watched.repo,
+            self.run.url,
+            self.run.workflow,
+            Timestamp::from(self.run.started)
+        )
+    }
+}
+
+/// What one read of a row tells.
+enum Due {
+    /// A run failed.
+    Failed(FailedRun),
+    /// The first successful run of a held row's workflow after a failure it told.
+    PassesAgain(WorkflowRun),
+}
+
+/// One read of a watched row: the runs listed that count as told, by key; those to tell of; the start of the run whose
+/// billing block was last asked about; and, by key, the alert a held row last told.
+struct RunPass {
+    told: BTreeMap<RunKey, BTreeSet<Attempt>>,
+    due: Vec<Due>,
+    asked: Start,
+    alerts: BTreeMap<RunKey, Held>,
+}
+
+/// The run watch: the rows of `build/runs.toml`, read through GitHub.
+pub struct Runs<R> {
+    rows: Vec<Watched>,
+    github: R,
+}
+
+impl<R: RunReads> Runs<R> {
+    /// The watch of `rows`, reading through `github`.
+    pub fn new(rows: Vec<Watched>, github: R) -> Runs<R> {
+        Runs { rows, github }
+    }
+
+    /// One read of a watched row's runs, oldest first, each attempt apart: each failed one not told yet, with its
+    /// jobs' failure annotations and failing lines; the first billing block since the last ask asks the managers, and a
+    /// successful run that started after the run that asked re-arms it. A workflow read for the first time counts its
+    /// completed runs as told and tells of none, but a held row's tells its newest completed run if that failed. A
+    /// held row tells a failure only when its alert differs from the last one told, and the first success after a told
+    /// failure; a run that started before the run that decided its alert changes nothing. A run whose annotations do
+    /// not read is logged and left for the next read, with a held row's later runs.
+    fn read(&self, watched: &Watched, told: &RunsTold) -> Result<RunPass, GitHubError> {
+        let empty = BTreeMap::new();
+        let kept = told.runs.get(&watched.repo).unwrap_or(&empty);
+        let mut listed = Vec::new();
+        for workflow in &watched.workflows {
+            let runs = self
+                .github
+                .runs(&watched.repo, workflow, &watched.event, watched.branch())?;
+            listed.push((watched.key(workflow), runs));
+        }
+        let new: BTreeSet<&RunKey> = listed
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| !kept.contains_key(key))
+            .collect();
+        let mut counted: BTreeSet<Attempt> = listed
+            .iter()
+            .flat_map(|(key, runs)| {
+                let (recorded, fresh) = (kept.get(key), new.contains(key));
+                runs.iter()
+                    .filter(move |run| {
+                        recorded.is_some_and(|told| told.contains(&Attempt::of(run))) || (fresh && run.completed())
+                    })
+                    .map(Attempt::of)
+            })
+            .collect();
+        let mut held: BTreeMap<RunKey, Held> = BTreeMap::new();
+        if watched.held {
+            let alerts = told.alerts.get(&watched.repo);
+            for (key, runs) in &listed {
+                // The newest completed run is read: a failure is told, and a success decides the alert below.
+                if new.contains(key)
+                    && let Some(last) = runs.iter().find(|run| run.completed())
+                {
+                    counted.remove(&Attempt::of(last));
+                }
+                let one = alerts.and_then(|alerts| alerts.get(key)).cloned().unwrap_or_default();
+                held.insert(key.clone(), one);
+            }
+        }
+        let mut asked = told.asked.get(&watched.repo).copied().unwrap_or_default();
+        let mut due = Vec::new();
+        let mut stuck: BTreeSet<RunKey> = BTreeSet::new();
+        let mut oldest_first: Vec<&WorkflowRun> = listed.iter().flat_map(|(_, runs)| runs).collect();
+        oldest_first.sort_by_key(|run| run.started);
+        for run in oldest_first {
+            let key = watched.key(&run.workflow);
+            if run.succeeded() && asked.is_set() && Start::of(run) > asked {
+                asked = Start::default();
+            }
+            if counted.contains(&Attempt::of(run)) || stuck.contains(&key) || !run.completed() {
+                continue;
+            }
+            if let Some(last) = held.get_mut(&key)
+                && (Start::of(run) <= last.at || !run.failed())
+            {
+                counted.insert(Attempt::of(run));
+                if Start::of(run) > last.at && run.succeeded() {
+                    if !last.alert.is_empty() {
+                        due.push(Due::PassesAgain(run.clone()));
+                    }
+                    *last = Held {
+                        alert: String::new(),
+                        at: Start::of(run),
+                    };
+                }
+                continue;
+            }
+            if !run.failed() {
+                continue;
+            }
+            let mut one = match self.failed_run(watched, run) {
+                Ok(one) => one,
+                Err(e) => {
+                    tracing::warn!(url = %run.url, error = %e, "run watch: the annotations of a run did not read");
+                    if watched.held {
+                        stuck.insert(key);
+                    }
+                    continue;
+                }
+            };
+            counted.insert(Attempt::of(run));
+            if let Some(last) = held.get_mut(&key) {
+                let before = std::mem::replace(
+                    last,
+                    Held {
+                        alert: one.alert(),
+                        at: Start::of(run),
+                    },
+                );
+                if before.alert == last.alert {
+                    continue;
+                }
+            }
+            if one.billing() && !asked.is_set() {
+                one.asks = true;
+                asked = Start::of(run);
+            }
+            due.push(Due::Failed(one));
+        }
+        let record = listed
+            .iter()
+            .map(|(key, runs)| {
+                let told = runs
+                    .iter()
+                    .filter(|run| counted.contains(&Attempt::of(run)) && (watched.held || run.failed()))
+                    .map(Attempt::of)
+                    .collect();
+                (key.clone(), told)
+            })
+            .collect();
+        Ok(RunPass {
+            told: record,
+            due,
+            asked,
+            alerts: held,
+        })
+    }
+
+    /// A failed run with the failure annotations of its jobs, one read per job, and the last lines of the failing
+    /// steps of each job with a failure annotation, one log read per such job; a log that does not read is logged and
+    /// leaves its job's annotations alone.
+    fn failed_run(&self, watched: &Watched, run: &WorkflowRun) -> Result<FailedRun, GitHubError> {
+        let jobs = self.github.run_jobs(&watched.repo, run.id)?;
+        let (mut annotations, mut lines) = (Vec::new(), Vec::new());
+        for job in jobs {
+            let said: Vec<String> = self
+                .github
+                .annotations(&watched.repo, job.id)?
+                .into_iter()
+                .filter(|annotation| annotation.level == FAILURE)
+                .map(|annotation| annotation.message)
+                .collect();
+            if said.is_empty() {
+                continue;
+            }
+            annotations.extend(said);
+            match self.github.job_log(&watched.repo, job.id) {
+                Ok(log) => lines.extend(JobLog(&log).failing_lines()),
+                Err(e) => tracing::warn!(
+                    job = job.id,
+                    url = %run.url,
+                    error = %e,
+                    "run watch: the log of a failed run's job did not read"
+                ),
+            }
+        }
+        Ok(FailedRun {
+            watched: watched.clone(),
+            run: run.clone(),
+            annotations,
+            lines,
+            asks: false,
+        })
+    }
+}
+
+impl<R: RunReads + Send + 'static> Duty for Runs<R> {
+    const NAME: &'static str = "runs";
+    type Told = RunsTold;
+    type Error = Infallible;
+
+    fn every(&self, _: Timestamp) -> Duration {
+        RUN_WATCH
+    }
+
+    /// Tells each failed or passing run a row's read names to the row's address as a notice, and each billing block
+    /// that asks to the managers as a message that waits on an answer, recording each row beside the other rows of its
+    /// repository; a row whose runs do not read is logged and skipped, and a repository or workflow file no row names
+    /// any more is forgotten.
+    fn pass(&mut self, told: &mut RunsTold, _now: Timestamp) -> Result<Vec<Tell>, Infallible> {
+        let mut tells = Vec::new();
+        for watched in &self.rows {
+            let read = match self.read(watched, told) {
+                Ok(read) => read,
+                Err(e) => {
+                    tracing::warn!(repo = %watched.repo, error = %e, "run watch: the runs of a row did not read");
+                    continue;
+                }
+            };
+            for one in read.due {
+                match one {
+                    Due::Failed(failed) => {
+                        tells.push(Tell::notice(&watched.to, failed.text(), Wake::Now));
+                        if failed.asks {
+                            tells.push(Tell::ask(MANAGER, failed.ask(), Wake::Now));
+                        }
+                    }
+                    Due::PassesAgain(run) => tells.push(Tell::notice(
+                        &watched.to,
+                        format!("{} in {} passes again: {}", run.workflow, watched.repo, run.url),
+                        Wake::Ride,
+                    )),
+                }
+            }
+            told.runs.entry(watched.repo.clone()).or_default().extend(read.told);
+            told.asked.insert(watched.repo.clone(), read.asked);
+            told.alerts.entry(watched.repo.clone()).or_default().extend(read.alerts);
+        }
+        let mut named: BTreeMap<&str, BTreeSet<RunKey>> = BTreeMap::new();
+        for watched in &self.rows {
+            named
+                .entry(&watched.repo)
+                .or_default()
+                .extend(watched.workflows.iter().map(|workflow| watched.key(workflow)));
+        }
+        told.runs.retain(|repo, _| named.contains_key(repo.as_str()));
+        told.asked.retain(|repo, _| named.contains_key(repo.as_str()));
+        told.alerts.retain(|repo, _| named.contains_key(repo.as_str()));
+        for (repo, keys) in &mut told.runs {
+            keys.retain(|key, _| named.get(repo.as_str()).is_some_and(|named| named.contains(key)));
+        }
+        for (repo, keys) in &mut told.alerts {
+            keys.retain(|key, _| named.get(repo.as_str()).is_some_and(|named| named.contains(key)));
+        }
+        Ok(tells)
+    }
+}

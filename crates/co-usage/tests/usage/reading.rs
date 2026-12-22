@@ -1,0 +1,109 @@
+//! A transcript read on from where the last read ended, and a turn's and an agent's span.
+
+use std::fs;
+
+use co_store::board::Listed;
+use co_usage::Ask;
+use co_usage::log::{Cursor, Kind, Log as Read, PIECE};
+use jiff::Timestamp;
+
+use crate::fixture::{Company, Counts, Line, Log, Reading, listed, seat};
+
+#[test]
+fn a_transcript_is_read_on_from_the_last_whole_line() {
+    let company = Company::new();
+    let transcript = company.transcript("s");
+    let rest = [
+        Line::assistant("a2", 2, vec![], ""),
+        Line::user("T-0002", "12:00"),
+        Line::assistant("a3", 4, vec![], ""),
+    ];
+    let line = serde_json::to_string(&rest[0]).unwrap_or_else(|e| panic!("{e}")) + "\n";
+    transcript.write(&[Line::user("T-0001", "12:00"), Line::assistant("a1", 1, vec![], "")]);
+    transcript.append_bytes(&line.as_bytes()[..10]);
+
+    let mut log = Read::new(Kind::Session);
+    log.read_on(&transcript.0, PIECE);
+    assert_eq!(log.turns(), vec![(vec!["T-0001".to_owned()], 1)]);
+
+    transcript.append_bytes(&line.as_bytes()[10..]);
+    transcript.append(&rest[1..]);
+    log.read_on(&transcript.0, PIECE);
+    assert_eq!(
+        log.turns(),
+        vec![(vec!["T-0001".to_owned()], 1 + 2), (vec!["T-0002".to_owned()], 4)]
+    );
+    assert_eq!(
+        log.cursor.offset(),
+        fs::metadata(&transcript.0).map_or(0, |meta| meta.len())
+    );
+}
+
+/// The developer `local_d`, whose Claude id is `d`, on two tasks.
+fn developer() -> Ask {
+    let task = |id: &str| Listed {
+        members: vec![seat("local_d", "developer")],
+        ..listed(id)
+    };
+    Ask {
+        tasks: vec![task("T-0001"), task("T-0002")],
+        staff: Some(Vec::new()),
+        since: None,
+    }
+}
+
+#[test]
+fn a_rewritten_transcript_is_read_from_the_start() {
+    let company = Company::new();
+    let transcript = company.transcript("d");
+    transcript.write(&[
+        Line::user("T-0001", "12:00"),
+        Line::assistant("a1", 1, vec![], ""),
+        Line::user("T-0002", "12:00"),
+        Line::assistant("a2", 2, vec![], ""),
+    ]);
+    let tally = company.tally();
+    tally.first_pass();
+    let ask = developer();
+    assert_eq!(
+        tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs(),
+        vec![("T-0001".to_owned(), 1), ("T-0002".to_owned(), 2)]
+    );
+
+    transcript.write(&[Line::user("T-0001", "12:00"), Line::assistant("b1", 5, vec![], "")]);
+    assert_eq!(
+        tally.answer(&ask, Timestamp::UNIX_EPOCH).inputs(),
+        vec![("T-0001".to_owned(), 5)]
+    );
+}
+
+#[test]
+fn a_turn_runs_until_its_last_record_and_an_agent_from_its_first_to_its_last() {
+    let company = Company::new();
+    let transcript = company.transcript("s");
+    transcript.write(&[
+        Line::user("T-0001", "10:00"),
+        Line::assistant("a1", 1, vec![], "10:01"),
+        Line::result("x", "ok", "10:05"),
+        Line::assistant("a2", 1, vec![], "10:06"),
+        Line::user("T-0002", "11:00"),
+        Line::assistant("a3", 1, vec![], "11:02"),
+    ]);
+    let on = |hhmm: &str| format!("2026-11-01T{hhmm}:00Z").parse::<Timestamp>().ok();
+    let mut log = Read::new(Kind::Session);
+    log.read_on(&transcript.0, PIECE);
+    let spans: Vec<_> = log.every_turn().map(|turn| (turn.at, turn.end)).collect();
+    assert_eq!(spans, vec![(on("10:00"), on("10:06")), (on("11:00"), on("11:02"))]);
+
+    let agent = Log(transcript.0.with_file_name("agent-x.jsonl"));
+    agent.write(&[
+        Line::user("Review T-0001", "10:02"),
+        Line::assistant("s1", 1, vec![], "10:09"),
+    ]);
+    let mut log = Read::new(Kind::Agent);
+    log.read_on(&agent.0, PIECE);
+    let Cursor::Agent { read, .. } = &log.cursor else {
+        panic!("a subagent's cursor reads {:?}", log.cursor.kind());
+    };
+    assert_eq!((read.start, read.end), (on("10:02"), on("10:09")));
+}

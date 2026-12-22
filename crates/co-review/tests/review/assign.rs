@@ -1,0 +1,148 @@
+//! test_task.py's assign cases: the manager gives a session a role on a task, and each refusal Python's `assign`
+//! gives writes nothing.
+
+use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, TEAM_LEAD};
+use co_fixtures::tasks::REPO;
+use co_review::company::Assignment;
+use co_review::plan::HandFile;
+use co_store::task::Tasks;
+
+use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
+
+/// `member`, named `name`, given `role` on the desk's task.
+fn assignment<'a>(desk: &'a Desk, role: &'a str, member: &'a str, name: &'a str) -> Assignment<'a> {
+    Assignment {
+        task_id: &desk.task,
+        role,
+        member,
+        name,
+        repo: None,
+        reviews: None,
+    }
+}
+
+/// An assigned team lead holds the role under its name, and its `co plan` write lands. Break: drop the `Assigned`
+/// append, and the lead's plan write is refused as from no member.
+#[test]
+fn the_manager_assigns_a_team_lead_whose_plan_write_lands() -> Outcome {
+    let desk = Desk::open()?;
+    let task = desk
+        .co("manager")
+        .assign(&assignment(&desk, TEAM_LEAD, "local_lead", "lead-x"))?;
+    assert_eq!(task.members.get("local_lead").map(String::as_str), Some(TEAM_LEAD));
+    assert_eq!(task.names.get("local_lead").map(String::as_str), Some("lead-x"));
+    let base = desk.held("plan.md")?;
+    let plan = "# plan\n\n| a |\n";
+    desk.co("lead").plan(&desk.rewrite(HandFile::Plan, plan, Some(&base)))?;
+    assert_eq!(desk.file("plan.md"), plan);
+    Ok(())
+}
+
+/// Only the manager assigns. Break: drop the manager check, and a developer assigns a lead.
+#[test]
+fn a_member_who_is_not_the_manager_assigns_no_one() -> Outcome {
+    let desk = Desk::open()?;
+    assert_eq!(
+        desk.co("developer")
+            .assign(&assignment(&desk, TEAM_LEAD, "local_lead", "lead-x"))
+            .refused(),
+        format!("this belongs to manager; this session is developer in {}.", desk.task)
+    );
+    assert!(!desk.store().load(&desk.task)?.members.contains_key("local_lead"));
+    Ok(())
+}
+
+/// A session id, name or role out of form is refused, and nobody joins. Break: skip the session id check, and `lead`
+/// joins the task.
+#[test]
+fn a_session_name_or_role_out_of_form_is_refused() -> Outcome {
+    let desk = Desk::open()?;
+    let manager = || desk.co("manager");
+    assert_eq!(
+        manager()
+            .assign(&assignment(&desk, TEAM_LEAD, "lead", "lead-x"))
+            .refused(),
+        "'lead' is no session id: a local_… id from the desktop app or a headless Claude session's id"
+    );
+    assert_eq!(
+        manager()
+            .assign(&assignment(&desk, TEAM_LEAD, "local_lead", "Lead X"))
+            .refused(),
+        "session name 'Lead X': lowercase letters, digits and dashes, as in the sidebar"
+    );
+    for role in ["manager", "boss"] {
+        let refused = manager()
+            .assign(&assignment(&desk, role, "local_lead", "lead-x"))
+            .refused();
+        assert!(
+            refused.starts_with(&format!("no assignable role '{role}'; roles: ['architect', ")),
+            "{refused}"
+        );
+        assert!(!refused.contains("'manager',"), "{refused}");
+    }
+    let task = desk.store().load(&desk.task)?;
+    assert!(!task.members.contains_key("lead") && !task.members.contains_key("local_lead"));
+    Ok(())
+}
+
+/// A code owner names one repo of the task, which it then holds alone; a session on the task takes no second role.
+/// Break: drop the repo-of-the-task check, and the code owner holds a repo the task lacks.
+#[test]
+fn a_code_owner_names_a_repo_of_the_task_and_a_member_holds_one_role() -> Outcome {
+    let desk = Desk::open()?;
+    let owner = |repo| Assignment {
+        repo,
+        ..assignment(&desk, CODE_OWNER, "local_owner", "owner-x")
+    };
+    assert_eq!(
+        desk.co("manager").assign(&owner(None)).refused(),
+        "a code owner owns one repo: --repo <owner/name>"
+    );
+    assert_eq!(
+        desk.co("manager").assign(&owner(Some(SECOND_REPO))).refused(),
+        format!("{SECOND_REPO} is not a repo of {} ({REPO}).", desk.task)
+    );
+    let upper = REPO.to_uppercase();
+    let task = desk.co("manager").assign(&owner(Some(&upper)))?;
+    assert_eq!(task.scopes.get("local_owner"), Some(&vec![REPO.to_owned()]));
+    assert_eq!(
+        desk.co("manager")
+            .assign(&assignment(&desk, ARCHITECT, "local_developer", "dev-x"))
+            .refused(),
+        format!(
+            "local_developer is already developer in {}; one role per session per task.",
+            desk.task
+        )
+    );
+    Ok(())
+}
+
+/// A peer developer is bound to the author it reviews, by that author's name; a name that links no PR, or a role
+/// other than developer, is refused. Break: bind the name instead of its session, and the bind misses the author.
+#[test]
+fn a_peer_developer_is_bound_to_an_author_by_name() -> Outcome {
+    let desk = Desk::open()?;
+    let peer = |role, reviews| Assignment {
+        reviews: Some(reviews),
+        ..assignment(&desk, role, "local_peer2", "peer-x")
+    };
+    let none = format!(
+        "--reviews binds a peer developer to a member of {} that links PRs, by name; ",
+        desk.task
+    );
+    let linking = "['dry-architect', 'dry-developer', 'dry-peer', 'dry-security-auditor']";
+    assert_eq!(
+        desk.co("manager").assign(&peer(DEVELOPER, "dry-team-lead")).refused(),
+        format!("{none}'dry-team-lead' is none of {linking}")
+    );
+    assert_eq!(
+        desk.co("manager").assign(&peer(ARCHITECT, "dry-developer")).refused(),
+        format!("{none}'dry-developer' is none of {linking}")
+    );
+    let task = desk.co("manager").assign(&peer(DEVELOPER, "dry-developer"))?;
+    assert_eq!(
+        task.binds.get("local_peer2").map(String::as_str),
+        Some("local_developer")
+    );
+    Ok(())
+}

@@ -1,0 +1,12 @@
+# When a PR merged or closed, who merged it, its branch and whether that is a fork's, its head and the commit it merged
+# as. The watcher asks it for the linked PRs that settled since its last pass, one aliased `repository` per PR.
+fragment Settled on PullRequest {
+  state
+  mergedAt
+  mergedBy { login }
+  closedAt
+  headRefName
+  isCrossRepository
+  headRefOid
+  mergeCommit { oid }
+}

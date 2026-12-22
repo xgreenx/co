@@ -1,0 +1,261 @@
+//! `msg` and `meet`: messages and meetings. `msg watch` carries `cmd::watch::MsgWatch`.
+
+mod asks;
+mod filtered;
+mod inbox;
+pub mod ring;
+mod send;
+mod wait;
+
+pub use asks::{GateArg, GateSwitch, Hand, Park};
+pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
+pub(crate) use send::Sent;
+pub use send::{BodyFile, Send};
+pub use wait::{Timeout, Wait};
+
+use crate::Company;
+use clap::Subcommand;
+use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
+use co_core::{AskedMethod, Build, CompanySession, Env, Home, Refusal, Repo, System};
+use co_github::GitHub;
+use co_messages::queue::QueueCheck;
+use co_staff::wake::CLAUDE_CHILD;
+use co_store::roster::{Session, SessionError};
+use co_store::store::Store;
+use std::ffi::OsStr;
+use std::fmt;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use crate::{Checked, Command, Context};
+use filtered::Filtered as _;
+
+/// `msg` and `meet`: messages and meetings.
+#[derive(Debug, Subcommand)]
+pub enum MsgArgs {
+    /// The company's messages: send to a session, a role or the manager; read; wait; ring.
+    #[command(subcommand, name = "msg")]
+    Msg(MsgCommand),
+}
+
+/// `co msg`'s subcommands.
+#[derive(Debug, Subcommand)]
+pub enum MsgCommand {
+    /// The caller's own mail, asked of the store's daemon.
+    #[command(flatten)]
+    Mail(Msg),
+    /// Ring and wake members for the co daemon's messages until stopped; launchd runs it, as no member's session.
+    Ring(ring::Ring),
+}
+
+impl Command for MsgArgs {
+    fn queue(&self) -> QueueCheck {
+        match self {
+            MsgArgs::Msg(MsgCommand::Mail(msg)) => msg.queue(),
+            // A server launchd starts, which waits on no one's queue.
+            MsgArgs::Msg(MsgCommand::Ring(_)) => QueueCheck::Read,
+        }
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        match self {
+            MsgArgs::Msg(MsgCommand::Mail(msg)) => {
+                let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+                let company = &ctx.company;
+                let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
+                let method = |repo: &Repo| company.config().map(|config| config.approvals.merge.method_of(repo));
+                let filtered = company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered();
+                desk.run(msg, &github, &method, filtered, &mut *ctx.out)
+            }
+            MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(),
+        }
+    }
+}
+
+/// The variable naming a plain folder of tasks to run against, for tests and dry runs.
+const COMPANY_TASKS: &str = "COMPANY_TASKS";
+
+/// Where a msg command runs: the store whose daemon serves the mail, the caller's session and its home.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Desk {
+    /// The store's folder, whose real path names its daemon's socket.
+    pub tasks: PathBuf,
+    /// Whether the store is a copy of the company's, whose daemon is under the caller's home.
+    pub copy: bool,
+    /// The caller's session.
+    pub session: CompanySession,
+    /// The caller's home: its co command and its wait's record.
+    pub home: Home,
+}
+
+impl Desk {
+    /// The desk `env` names. A plain folder `COMPANY_TASKS` names is the store, and the session is the one the
+    /// environment names beside it. Else the store is the company's, in the main checkout of `build`, and the session
+    /// is the Claude Code process above, which a command cannot pose as by setting its variables. The home is `HOME`,
+    /// else the user database's.
+    pub fn of(env: &Env, build: &Build) -> Result<Desk, Refusal> {
+        let var = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
+        let unnamed = |e: SessionError| Refusal::new(e.to_string());
+        let copy = var(COMPANY_TASKS);
+        let (tasks, session) = match copy {
+            Some(tasks) => (PathBuf::from(tasks), Session::from_env(env, None).map_err(unnamed)?),
+            None => {
+                Company::serves_one()?;
+                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+                let session = Session::of_process(&user).map_err(unnamed)?;
+                let main = build
+                    .main_checkout(&System::default())
+                    .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
+                (Store::company_folder(&main), session)
+            }
+        };
+        let session = session
+            .id
+            .parse::<CompanySession>()
+            .map_err(|e| Refusal::new(e.to_string()))?;
+        let home = match var("HOME") {
+            Some(home) => Home::at(home),
+            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?,
+        };
+        Ok(Desk {
+            tasks,
+            copy: copy.is_some(),
+            session,
+            home,
+        })
+    }
+
+    /// The store's daemon, at the socket [`Socket::of`] names for it.
+    pub fn daemon(&self) -> Result<Socket, Refusal> {
+        let kind = match self.copy {
+            true => StoreKind::Copy(&self.home),
+            false => StoreKind::Company,
+        };
+        Ok(Socket::of(&StoreId::of(&self.tasks)?, kind)?)
+    }
+
+    /// Runs `msg` against the store's daemon, with the GitHub `github` opens and the merge method `method` names where it
+    /// needs them, printing to `out`. `filtered` as [`Mail::filtered`] says.
+    pub fn run(
+        &self,
+        msg: Msg,
+        github: &Opener<'_>,
+        method: &Methods<'_>,
+        filtered: bool,
+        out: &mut dyn Write,
+    ) -> Result<ExitCode, Refusal> {
+        let daemon = self.daemon()?;
+        msg.run(&mut Mail {
+            daemon: &daemon,
+            github,
+            method,
+            home: &self.home,
+            session: &self.session,
+            filtered,
+            out,
+        })
+    }
+}
+
+/// How long a send, an inbox read or a mark waits for the daemon's answer.
+pub const ANSWER: Duration = Duration::from_secs(10);
+
+/// `co msg send`, `inbox`, `unread`, `show`, `read` and `wait`: the company's messages, asked of the co daemon.
+#[derive(Debug, Subcommand)]
+pub enum Msg {
+    /// Send a message; it waits in the log until the recipient reads it, and until answered it is an ask.
+    Send(Send),
+    /// Print this session's unread messages and mark them read.
+    Inbox(Inbox),
+    /// Print the prompt that sends this session to its unread messages; marks nothing.
+    Unread(Unread),
+    /// Print one message this session sent or received.
+    Show(Show),
+    /// The inbox-push mod's delivery as JSON: the unread messages it carries, its text and the reminder that names
+    /// them, or the seconds left in this member's quiet window; marks nothing.
+    Prompt(Prompt),
+    /// Mark these unread messages read: the session's own, once it acted on what the inbox-push mod delivered.
+    Read(MarkRead),
+    /// Run in the background: exits when this session has unread messages.
+    Wait(Wait),
+    /// Hand one of your asks on to another member of the staff, as a new ask in that member's queue.
+    Hand(Hand),
+    /// Park one of your asks until an answer, a pull request's merge or close, or a moment returns it to your queue.
+    Park(Park),
+    /// A manager's switch of the ask gate: while on, each new ask holds its member's forward steps until resolved.
+    Gate(GateSwitch),
+}
+
+/// Opens GitHub for a command that reads it.
+pub type Opener<'a> = dyn Fn() -> Result<Box<dyn GitHub>, Refusal> + 'a;
+
+/// How a repository's pull requests merge by approvals.toml, read only where a subcommand needs it.
+pub type Methods<'a> = dyn Fn(&Repo) -> Result<AskedMethod, Refusal> + 'a;
+
+/// What a msg command asks and where it prints.
+pub struct Mail<'a> {
+    /// The co daemon.
+    pub daemon: &'a dyn Daemon,
+    /// Opens GitHub, which a merge line reads for the main commit its head was tested on.
+    pub github: &'a Opener<'a>,
+    /// Names the merge method a merge line quotes.
+    pub method: &'a Methods<'a>,
+    /// The member's home: its co command and its wait's record.
+    pub home: &'a Home,
+    /// The caller's session.
+    pub session: &'a CompanySession,
+    /// Whether a filter may drop some of what is printed before the caller sees it.
+    pub filtered: bool,
+    /// Standard output, or the buffer of a caller that runs the command in-process.
+    pub out: &'a mut dyn Write,
+}
+
+impl Msg {
+    /// How it meets the caller's queue.
+    pub fn queue(&self) -> QueueCheck {
+        match self {
+            Msg::Send(send) => send.queue(),
+            Msg::Inbox(inbox) => inbox.queue(),
+            Msg::Unread(unread) => unread.queue(),
+            Msg::Show(show) => show.queue(),
+            Msg::Prompt(prompt) => prompt.queue(),
+            Msg::Read(read) => read.queue(),
+            Msg::Wait(wait) => wait.queue(),
+            Msg::Hand(hand) => hand.queue(),
+            Msg::Park(park) => park.queue(),
+            Msg::Gate(gate) => gate.queue(),
+        }
+    }
+
+    /// Runs it, to the exit code it ends with.
+    pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
+        match self {
+            Msg::Send(send) => send.run(mail),
+            Msg::Inbox(inbox) => inbox.run(mail),
+            Msg::Unread(unread) => unread.run(mail),
+            Msg::Show(show) => show.run(mail),
+            Msg::Prompt(prompt) => prompt.run(mail),
+            Msg::Read(read) => read.run(mail),
+            Msg::Wait(wait) => wait.run(mail),
+            Msg::Hand(hand) => hand.run(mail),
+            Msg::Park(park) => park.run(mail),
+            Msg::Gate(gate) => gate.run(mail),
+        }
+    }
+}
+
+/// A command's output, printed whole or refused.
+pub(crate) trait Print {
+    /// Writes `text` and flushes it.
+    fn print(&mut self, text: impl fmt::Display) -> Result<(), Refusal>;
+}
+
+impl Print for dyn Write + '_ {
+    fn print(&mut self, text: impl fmt::Display) -> Result<(), Refusal> {
+        write!(self, "{text}")
+            .and_then(|()| self.flush())
+            .map_err(|e| Refusal::new(format!("cannot write the output: {e}")))
+    }
+}

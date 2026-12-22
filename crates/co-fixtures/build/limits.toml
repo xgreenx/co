@@ -1,0 +1,15 @@
+# What a member of the sample company never takes.
+[[limit]]
+member = "dev-7"
+never = "reviews"
+reason = "it writes the code they read"
+
+[[limit]]
+member = "moss-1"
+never = "anything"
+reason = "it is away"
+
+[[limit]]
+member = "moss-1"
+never = { repos = ["acme/infra", "acme-labs/browser-tests"] }
+reason = "another team owns them"

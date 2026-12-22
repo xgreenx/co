@@ -1,0 +1,100 @@
+//! A woken member's claude flags.
+
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::PathBuf;
+
+use co_core::Home;
+use co_staff::profile::{Profile, UNUSED_TOOLS};
+
+/// A home with a member's clone in the work folder.
+fn home() -> (tempfile::TempDir, Home) {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let home = Home::at(dir.path());
+    fs::create_dir_all(home.work().join("dev-2").join("clone")).expect("the member's folder");
+    (dir, home)
+}
+
+/// The directories the flags add.
+fn added(flags: &[OsString]) -> Vec<PathBuf> {
+    flags
+        .iter()
+        .filter_map(|flag| flag.to_str()?.strip_prefix("--add-dir=").map(PathBuf::from))
+        .collect()
+}
+
+#[test]
+fn a_developers_wake_names_only_its_own_folder_and_loads_no_server_or_unused_tool() {
+    let (_dir, home) = home();
+    let flags = Profile::new("dev-2", "developer").argv(&home);
+    assert_eq!(added(&flags), [home.work().join("dev-2")]);
+    assert!(flags.contains(&OsString::from("--strict-mcp-config")));
+    assert_eq!(
+        flags[0],
+        OsString::from(format!("--disallowedTools={}", UNUSED_TOOLS.join(",")))
+    );
+    for tool in ["Artifact", "Skill", "AskUserQuestion"] {
+        assert!(UNUSED_TOOLS.contains(&tool), "{tool}");
+    }
+}
+
+#[test]
+fn on_call_and_the_process_contractor_keep_their_servers() {
+    let (_dir, home) = home();
+    for role in ["on-call", "process-contractor"] {
+        assert!(
+            !Profile::new("x-1", role)
+                .argv(&home)
+                .contains(&OsString::from("--strict-mcp-config")),
+            "{role}"
+        );
+    }
+}
+
+#[test]
+fn a_wake_runs_at_its_roles_effort() {
+    let (_dir, home) = home();
+    let effort = |role: &str| {
+        let flags = Profile::new("x-1", role).argv(&home);
+        let at = flags.iter().position(|flag| flag == "--effort")?;
+        flags.get(at + 1)?.to_str().map(str::to_owned)
+    };
+    for role in ["team-lead", "reviewer", "architect", "security-auditor"] {
+        assert_eq!(effort(role).as_deref(), Some("high"), "{role}");
+    }
+    for role in [
+        "developer",
+        "release-operator",
+        "performance-engineer",
+        "process-contractor",
+        "assistant",
+        "manager",
+    ] {
+        assert_eq!(effort(role).as_deref(), Some("medium"), "{role}");
+    }
+}
+
+#[test]
+fn a_name_that_climbs_or_a_linked_folder_adds_no_directory() {
+    let (_dir, home) = home();
+    symlink(home.work(), home.work().join("linked")).expect("a link");
+    fs::create_dir(home.watcher()).expect("the watcher's folder");
+    fs::create_dir(home.review_pass()).expect("the passes' folder");
+    let added: Vec<(&str, Vec<PathBuf>)> = [
+        "..",
+        "dev-2/../..",
+        "linked",
+        "absent",
+        "watcher",
+        "review-pass",
+        "Dev-2",
+        "dev--2",
+        "-dev",
+    ]
+    .into_iter()
+    .map(|name| (name, added(&Profile::new(name, "developer").argv(&home))))
+    .filter(|(_, added)| !added.is_empty())
+    .collect();
+    assert_eq!(added, []);
+}

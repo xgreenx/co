@@ -1,0 +1,301 @@
+//! `queue.resolve`: a member answers one of its asks, hands it on to another member, or parks it until an event.
+//! Each is one line of the mailroom's log, written under its lock after the check that the ask is still the
+//! member's and open, so two resolutions of one ask never both land.
+
+use co_core::{At, MemberName, PullRequestRef, Refusal};
+use co_store::roster::Directory;
+
+use crate::answer::{Answer, Asking};
+use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
+use crate::messages::mailroom::Mailroom;
+use crate::messages::record::{Parked, Record, Sent, Until};
+use crate::queue::{Resolve, ResolveRoute, Resolved};
+use crate::send::{Resolves, Sending};
+
+impl Answer<ResolveRoute> for Sending {
+    /// Answers, hands on or parks the caller's ask. An answer to a message that is no open ask of the caller's goes as
+    /// a plain message; its hand or park is refused.
+    fn answer(&self, asking: &Asking, ask: Resolve) -> Result<Resolved, Refusal> {
+        match ask {
+            Resolve::Re { item, to, text, notice } => {
+                let answer = Outgoing {
+                    address: to,
+                    text,
+                    kind: if notice { Kind::Notice } else { Kind::Ask },
+                    no_deadline: false,
+                    merge: None,
+                };
+                self.re(asking, item, answer)
+            }
+            Resolve::Hand { item, to, text } => self.hand(asking, item, &to, text).map(Resolved::Sent),
+            Resolve::Park { item, until, reason } => self.park(asking, item, until, reason).map(Resolved::Parked),
+        }
+    }
+}
+
+impl Sending {
+    /// `answer` to the caller's ask `item`, sent to the ask's sender, whom its address must name, or to the standing
+    /// member that has the name of a sender that left the staff. With none but the caller, it is logged to the sender,
+    /// so the ask closes. As a notice, it is an acknowledgement that rides with the sender's next wake. When `item` is
+    /// no open ask of the caller's, the same message to its address, resolving nothing; one that repeats the answer
+    /// `item` got is that answer.
+    fn re(&self, asking: &Asking, item: MessageId, answer: Outgoing) -> Result<Resolved, Refusal> {
+        let to = answer.address.as_str();
+        let member = asking.member.as_str();
+        let sender = self
+            .room
+            .read(|mailroom| mailroom.inbox(member).ask(item).map(|ask| ask.sender.clone()));
+        let reach = self.staff.reach(self.now())?;
+        let directory = &reach.directory;
+        let asker = match sender {
+            Some(sender) => Some(Asker { item, sender, member }.named(to, directory)?),
+            // One member's address is the one an answer has, so the same answer sent again is told as a repeat.
+            None => match directory.resolve(to)?.as_slice() {
+                [one] => Some(one.clone()),
+                _ => None,
+            },
+        };
+        let answer = Outgoing {
+            address: asker.clone().unwrap_or_else(|| to.to_owned()),
+            ..answer
+        };
+        let resolves = asker.map(|asker| Resolves {
+            id: item,
+            answers: Some(asker),
+        });
+        let logged = self.send(asking, answer, resolves)?;
+        Ok(match logged.resolved {
+            true => Resolved::Sent(logged.sent),
+            false => Resolved::Plain(logged.sent),
+        })
+    }
+
+    /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.
+    /// Only one standing member of the staff, by name or session, takes it: never a role, the caller itself or the
+    /// ask's own sender, whom an answer reaches.
+    fn hand(&self, asking: &Asking, item: MessageId, to: &MemberName, text: String) -> Result<SentTo, Refusal> {
+        let member = asking.member.as_str();
+        let to = to.0.as_str();
+        let sender = self
+            .room
+            .read(|mailroom| mailroom.open_ask(member, item).map(|ask| ask.sender.clone()))?;
+        let reach = self.staff.reach(self.now())?;
+        let directory = &reach.directory;
+        let named = directory.resolve(to)?;
+        let taker = match named.as_slice() {
+            [one] if !directory.is_role(to) && directory.staff.contains(one) => one.clone(),
+            _ => {
+                return Err(Refusal::new(format!(
+                    "{to} names no one member of the staff: hand {item} to a member by name"
+                )));
+            }
+        };
+        if taker == member {
+            return Err(Refusal::new(format!("{item} is your own ask already")));
+        }
+        if taker == directory.heir(&sender) {
+            return Err(Refusal::new(format!(
+                "{to} sent {item}: answer it instead, `co msg send {to} --re {item} --body-file -`"
+            )));
+        }
+        let handed = Outgoing {
+            address: taker,
+            text,
+            kind: Kind::Ask,
+            no_deadline: false,
+            merge: None,
+        };
+        let resolves = Resolves {
+            id: item,
+            answers: None,
+        };
+        self.send(asking, handed, Some(resolves)).map(|logged| logged.sent)
+    }
+
+    /// The caller's ask `item` parked until `until`, for `reason`: out of its queue until the event comes. A moment
+    /// that has passed parks nothing, nor an answer that has come, nor the answer to a message that asks none or to the
+    /// ask itself. A pull request is read again once the park stands, so one that settled meanwhile returns the ask.
+    fn park(&self, asking: &Asking, item: MessageId, until: Until, reason: String) -> Result<Until, Refusal> {
+        if reason.trim().is_empty() {
+            return Err(Refusal::new("a park needs its reason: why the ask waits"));
+        }
+        self.check(&reason)?;
+        let at = self.now();
+        if let Until::Time(moment) = until
+            && moment <= at
+        {
+            return Err(Refusal::new(format!(
+                "{moment} has passed: park {item} until a later moment"
+            )));
+        }
+        // Read before the park logs, outside the room's lock: a webhook after the park returns the ask, and the
+        // daemon's start reads every PR an ask waits on.
+        if let Until::Settled(pr) = &until {
+            match self.settlements.settled(pr) {
+                Ok(false) => {}
+                Ok(true) => {
+                    return Err(Refusal::new(format!(
+                        "{pr} is merged or closed already: {item} would wait for nothing"
+                    )));
+                }
+                Err(e) => {
+                    return Err(Refusal::new(format!(
+                        "{pr} did not read on GitHub, so a park until it might never return: {e}; park {item} \
+                         until a moment instead"
+                    )));
+                }
+            }
+        }
+        let member = asking.member.as_str();
+        let staged = |mailroom: &Mailroom| {
+            mailroom.open_ask(member, item)?;
+            if let Until::Answer(answered) = until {
+                if !mailroom.holds(answered) {
+                    return Err(Refusal::new(format!(
+                        "{answered} is in no message of the log: park {item} until the answer to a message sent"
+                    )));
+                }
+                if mailroom.awaited(answered) == item {
+                    return Err(Refusal::new(format!(
+                        "{item} would wait for its own answer: park it until another ask's answer, a PR or a moment"
+                    )));
+                }
+                if !mailroom.asks_answer(answered) {
+                    return Err(Refusal::new(format!(
+                        "{answered} asks no answer, so none may come: park {item} until the answer to an ask"
+                    )));
+                }
+                if mailroom.answered(answered) {
+                    return Err(Refusal::new(format!(
+                        "{answered} is answered already: {item} would wait for nothing"
+                    )));
+                }
+            }
+            let parked = Record::Parked(Parked {
+                id: item,
+                by: member.to_owned(),
+                at,
+                until: until.clone(),
+                reason,
+            });
+            Ok((vec![parked], ()))
+        };
+        self.room
+            .append(staged, |_, ()| ())
+            .map_err(|e| e.or(|e| Refusal::new(format!("the park did not log: {e}"))))?;
+        if let Until::Settled(pr) = &until {
+            self.settled_meanwhile(pr);
+        }
+        Ok(until)
+    }
+
+    /// Reads `pr` once more after a park until it logged, and logs its settle when it merged or closed meanwhile: its
+    /// webhook came before any ask waited on it, so `watch.github` logged nothing. One that does not read is left to
+    /// the next webhook or the daemon's next start.
+    fn settled_meanwhile(&self, pr: &PullRequestRef) {
+        match self.settlements.settled(pr) {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Err(error) = self.room.settle(pr, self.now(), None) {
+                    tracing::warn!(%pr, %error, "queue.resolve: a PR that settled during its park did not log");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%pr, %error, "queue.resolve: a PR did not read again after its park logged");
+            }
+        }
+    }
+
+    fn now(&self) -> At {
+        self.clock.now().into()
+    }
+}
+
+impl Resolves {
+    /// Whether the ask it names is an open one of `member`'s, which the message then resolves. An answer to any other
+    /// message resolves nothing; a hand of one is refused.
+    pub(crate) fn holds(&self, mailroom: &Mailroom, member: &str) -> Result<bool, Refusal> {
+        match mailroom.open_ask(member, self.id) {
+            Err(_) if self.answers.is_some() => Ok(false),
+            ask => ask.map(|_| true),
+        }
+    }
+}
+
+/// The ask `item` of the caller `member`, by the session that sent it.
+struct Asker<'a> {
+    item: MessageId,
+    sender: String,
+    member: &'a str,
+}
+
+impl Asker<'_> {
+    /// The session an answer addressed to `to` goes to, or the refusal of a `to` that does not name the asker.
+    fn named(self, to: &str, directory: &Directory) -> Result<String, Refusal> {
+        let asker = match directory.heir(&self.sender) {
+            heir if heir == self.member => self.sender.as_str(),
+            heir => heir,
+        };
+        let left =
+            directory.former.contains_key(&self.sender) && (to == self.sender || to == directory.label(&self.sender));
+        if !left {
+            let named = directory.resolve(to)?;
+            if named != [asker] {
+                return Err(NotAsker {
+                    item: self.item,
+                    asker,
+                    to,
+                    named: &named,
+                    directory,
+                }
+                .into());
+            }
+        }
+        Ok(asker.to_owned())
+    }
+}
+
+/// An answer to `item` addressed to `to`, which names `named` and not the `asker`. Two sessions of one name are told
+/// apart by their ids.
+struct NotAsker<'a> {
+    item: MessageId,
+    asker: &'a str,
+    to: &'a str,
+    named: &'a [String],
+    directory: &'a Directory,
+}
+
+impl From<NotAsker<'_>> for Refusal {
+    fn from(refused: NotAsker<'_>) -> Refusal {
+        let NotAsker {
+            item,
+            asker,
+            to,
+            named,
+            directory,
+        } = refused;
+        let name = directory.label(asker);
+        let namesakes: Vec<&str> = named
+            .iter()
+            .map(String::as_str)
+            .filter(|one| *one != asker && directory.label(one) == name)
+            .collect();
+        Refusal::new(match namesakes.as_slice() {
+            [] => format!("{item} came from {name}, not {to}: answer it to its sender"),
+            others => format!(
+                "{item} came from {name}, session {asker}, not session {}: answer it to its sender's session",
+                others.join(" or ")
+            ),
+        })
+    }
+}
+
+impl Mailroom {
+    /// `member`'s ask `item`, open or parked: refused when the message is none of its asks, or one it has answered or
+    /// handed on already.
+    fn open_ask(&self, member: &str, item: MessageId) -> Result<&Sent, Refusal> {
+        self.inbox(member)
+            .ask(item)
+            .ok_or_else(|| Refusal::new(format!("{item} is no open ask of yours")))
+    }
+}

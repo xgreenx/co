@@ -1,0 +1,65 @@
+//! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use co_core::{Command, CommandRunner, Env, GitDir, Refusal, System};
+use co_github::github::gh::ORIGIN_MAIN;
+use co_github::{Gh, GitHub};
+
+/// How long the fetch of main's head may take, as Python's.
+const FETCH: Duration = Duration::from_secs(60);
+
+/// origin's main in the main checkout, read with the real git and gh.
+pub struct MainHead<'m> {
+    gh: Gh,
+    env: Env,
+    main: &'m Path,
+}
+
+impl<'m> MainHead<'m> {
+    /// origin's main in `main`, read with the real tools `env` finds.
+    pub fn of(env: &Env, main: &'m Path) -> MainHead<'m> {
+        let real = env.clone().real();
+        let tool = |name: &str| real.which_real(name, main).unwrap_or_else(|| PathBuf::from(name));
+        MainHead {
+            gh: Gh::new(tool("gh"), tool("git")),
+            env: real.for_repo(),
+            main,
+        }
+    }
+
+    /// The git and gh that read the checkout.
+    pub(crate) fn gh(&self) -> &Gh {
+        &self.gh
+    }
+
+    /// The commit origin/main names, fetched first only when the checkout has none: a card's pin. The checkout's ref
+    /// files answer it, and git only where they do not.
+    pub fn pin(&self) -> Result<String, Refusal> {
+        if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(ORIGIN_MAIN)) {
+            return Ok(head);
+        }
+        if let Ok(Some(head)) = self.gh.commit(self.main, ORIGIN_MAIN) {
+            return Ok(head);
+        }
+        self.fetched()
+    }
+
+    /// The commit origin/main names after a fetch now: a new task's pin.
+    pub(crate) fn fetched(&self) -> Result<String, Refusal> {
+        let argv = ["git", "fetch", "--quiet", "origin", "refs/heads/main"].map(String::from);
+        let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
+        System::default()
+            .run(&fetch)
+            .and_then(|done| done.checked())
+            .map_err(|e| {
+                Refusal::new(format!(
+                    "cannot fetch origin main: {e}; fetch it, or pass --pin <commit>"
+                ))
+            })?;
+        self.gh.commit(self.main, ORIGIN_MAIN).ok().flatten().ok_or_else(|| {
+            Refusal::new("origin/main is unreadable in the main checkout: fetch it, or pass --pin <commit>")
+        })
+    }
+}

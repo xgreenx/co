@@ -1,0 +1,40 @@
+[package]
+name = "co-review"
+description = "Task actions: assignments, plan rows, routes, steps, PR links, verdicts, blocks and run leases."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 5
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+co-github.workspace = true
+co-ledger.workspace = true
+co-store.workspace = true
+indexmap.workspace = true
+# jiff: the UTC day a lessons row is dated, and the days plan rows are due on.
+jiff.workspace = true
+# regex: the command and the notes a small task's row names.
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# serde_path_to_error: a record that does not decode names its field, as Python's `_record` does.
+serde_path_to_error.workspace = true
+# similar: `co plan` refuses a moved base with the moved lines, printed as `difflib.unified_diff(n=0)` prints them.
+similar.workspace = true
+# tempfile: the borrowing bare repository a tree diff makes, removed on drop.
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+
+[lints]
+workspace = true

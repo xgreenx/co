@@ -1,0 +1,12 @@
+Nothing is recorded yet. Add what is missing to the line below and run it.
+
+--for       For whom does it hold? task, owner/repository, project:<name>, or company.
+--rows      Only for a task: which rows? N1,N2, or all. No row yet? all, with --ends task.
+--ends      What ends it?
+              used       a go for one act that is done now. It never shows as holding.
+              rows       an order to build or do something, over when its rows are done.
+              task       a rule for this task, also one said in passing about a row.
+              2026-12-31, or "when <what happens>"
+              replaced   only for a repository, a project or the company: it holds until another replaces it.
+            In doubt it holds on: task, or replaced.
+--replaces  Does it replace one? P-…, or none.

@@ -1,0 +1,1 @@
+{"id":1,"result":{"rateLimits":{"limitId":"codex","limitName":null,"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1797465600},"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":1797811200},"credits":null,"planType":"pro"}}}

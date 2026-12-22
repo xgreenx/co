@@ -1,0 +1,12 @@
+# The issues a role is told of.
+[[watch]]
+repo = "acme/site"
+label = "bug-report"
+creator = "ada"
+to = "team-lead"
+task = "T-0004"
+brief = "Cite it by its number."
+
+[[watch.field]]
+name = "page"
+values = ["home", "another page"]

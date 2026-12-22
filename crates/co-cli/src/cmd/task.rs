@@ -1,0 +1,351 @@
+//! `task`, `queue` and `publish`: the task store's commands.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::io;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use clap::{Args, Subcommand};
+use co_core::{At, Home, Refusal, daemon};
+use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
+use co_messages::queue::QueueCheck;
+use co_review::company::{Company as Review, Pin};
+use co_store::board::{BoardRoute, Form};
+use co_store::publish::{AppLogin, Pause, Publisher, Stall};
+use co_store::queue::{Queue, QueueRoute};
+use co_store::rank::{Kind, Ranks};
+use co_store::roster::Directory;
+use co_store::store::Store;
+use co_store::task::{NoCarry, Task, Tasks};
+use co_watch::kernel::Kernel;
+use co_watch::watcher::{Input, Next, Watch};
+
+use crate::main_head::MainHead;
+use crate::{Checked, Command, Company, Context};
+
+/// How long `co task list` waits for the daemon: it folds every task's log and, for the table, asks GitHub once, and
+/// the company board gives the command a minute.
+const LIST: Duration = Duration::from_secs(50);
+/// How long the publisher's notice to the managers may take.
+const TELL_DEADLINE: Duration = Duration::from_secs(10);
+/// How long `co queue` waits for the daemon: it folds every task's log and asks GitHub which earlier heads each
+/// waiting PR's head carries.
+const QUEUE: Duration = Duration::from_secs(50);
+
+/// `task`, `queue` and `publish`: the task store's commands.
+#[derive(Debug, Subcommand)]
+pub enum TaskArgs {
+    /// the task store
+    #[command(subcommand)]
+    Task(TaskCommand),
+    /// for each review seat type, the PRs waiting on it, the oldest wait first, and how many no member holds
+    Queue(QueueArgs),
+    /// Push the task store's commits to origin's `tasks` branch as the company's App while any wait, then exit. Each
+    /// write that leaves commits unpublished starts it; a second one exits at once.
+    Publish,
+}
+
+/// `co task`: the task store.
+#[derive(Debug, Subcommand)]
+pub enum TaskCommand {
+    /// every task with its step, open ones in rank order
+    List(ListArgs),
+    /// the whole order of the feature or the tooling tasks, first to last (manager): the first open feature ranks 1,
+    /// tooling 2.1, 2.2, …, the other features 3, 4, …
+    Rank(RankArgs),
+    /// add repos to a running task, or take them off (manager)
+    Repos(ReposArgs),
+    /// open a task folder; this session becomes its manager (the manager of an open task, or anyone in an empty store)
+    New(NewArgs),
+}
+
+/// `co task new <title> --repo <owner/name>… [--pin <commit>]`.
+#[derive(Debug, Args)]
+pub struct NewArgs {
+    /// the task's title
+    pub title: String,
+    /// each `owner/name`; repeat per repository
+    #[arg(long = "repo", required = true, value_name = "owner/name")]
+    pub repos: Vec<String>,
+    /// the company commit its prompts come from; default: origin's main, fetched now
+    #[arg(long, value_name = "commit")]
+    pub pin: Option<String>,
+}
+
+impl NewArgs {
+    /// Opens the task through `store` as the caller's, pinned to the commit named or to main's head fetched now, and
+    /// returns it.
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Task, Refusal> {
+        let given = self.pin.as_deref().map(str::parse::<Pin>).transpose()?;
+        let main = company.main_checkout()?;
+        let head = MainHead::of(company.env(), &main);
+        let pin = match given {
+            Some(pin) => pin,
+            None => head.fetched()?.parse::<Pin>()?,
+        };
+        let mut co = Review {
+            config: company.config()?,
+            build: company.build(),
+            store,
+            session: company.session()?.clone(),
+            carry: Box::new(NoCarry),
+        };
+        co.new_task(&self.title, &self.repos, &pin, head.gh(), &main)
+            .map_err(|e| Refusal::new(e.to_string()))
+    }
+}
+
+/// `co task repos <id> add|remove <owner/name>…`.
+#[derive(Debug, Args)]
+pub struct ReposArgs {
+    /// the task
+    pub id: String,
+    /// add or remove
+    pub action: ReposAction,
+    /// each `owner/name`
+    #[arg(required = true, value_name = "owner/name")]
+    pub repos: Vec<String>,
+}
+
+/// What `co task repos` does to the named repos.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum ReposAction {
+    /// The task's PRs may link there, and its members' gh and git writes reach them.
+    Add,
+    /// Its members' gh and git writes stop reaching them.
+    Remove,
+}
+
+impl ReposArgs {
+    /// Writes the change through `store` as the caller's, refused unless it manages the task, and returns the task's
+    /// repos after it.
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Vec<String>, Refusal> {
+        let mut co = Review {
+            config: company.config()?,
+            build: company.build(),
+            store,
+            session: company.session()?.clone(),
+            carry: Box::new(NoCarry),
+        };
+        let task = match self.action {
+            ReposAction::Add => co.add_repos(&self.id, &self.repos),
+            ReposAction::Remove => co.remove_repos(&self.id, &self.repos),
+        }
+        .map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(task.repos)
+    }
+}
+
+/// `co task list`.
+#[derive(Debug, Args)]
+pub struct ListArgs {
+    /// every task with its steps, members, PRs and open blockers, as JSON for the company board
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `co queue`.
+#[derive(Debug, Args)]
+pub struct QueueArgs {
+    /// the queue as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+impl QueueArgs {
+    /// The review queue: folded here with no carry on a `COMPANY_TASKS` folder, whose PRs GitHub does not hold, else
+    /// the daemon's, which reads each PR's carry from GitHub.
+    fn read(&self, company: &Company<'_>) -> Result<Queue, Refusal> {
+        match company.var(crate::COMPANY_TASKS) {
+            Some(_) => {
+                let limits = company
+                    .build()
+                    .limits()
+                    .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+                Queue::read(company.reader()?, &limits, &mut NoCarry)
+                    .map_err(|e| Refusal::new(format!("co queue: {e}")))
+            }
+            None => Ok(daemon::ask::<QueueRoute>(company.daemon()?, &(), QUEUE)?),
+        }
+    }
+
+    /// `queue` as this command prints it: JSON on one line, else a line per seat type with its waiting PRs.
+    fn printed(&self, queue: &Queue) -> Result<String, Refusal> {
+        if self.json {
+            let json = serde_json::to_string(queue).map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+            return Ok(format!("{json}\n"));
+        }
+        Ok(queue.to_string())
+    }
+}
+
+/// `co task rank`.
+#[derive(Debug, Args)]
+pub struct RankArgs {
+    /// feature or tooling
+    pub kind: Kind,
+    /// the tasks, first to last
+    #[arg(required = true, value_name = "id")]
+    pub ids: Vec<String>,
+}
+
+impl RankArgs {
+    /// Writes the order through `store` as the caller's, refused unless it runs as a manager, and returns the ranks
+    /// after it.
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Ranked, Refusal> {
+        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
+        if !directory.manages(company.session()?) {
+            return Err(Refusal::new("the order of tasks belongs to the manager"));
+        }
+        let ranks = store
+            .rank(self.kind, &self.ids, At::from(company.now()))
+            .map_err(|e| Refusal::new(e.to_string()))?;
+        let open = store.tasks().map_err(|e| Refusal::new(e.to_string()))?.open();
+        Ok(Ranked { ranks, open })
+    }
+}
+
+/// The ranks after an order and the open tasks they rank, printed one ranked open task a line, first to last, its
+/// rank padded to five.
+struct Ranked {
+    /// The orders after the write.
+    ranks: Ranks,
+    /// The open tasks' ids.
+    open: BTreeSet<String>,
+}
+
+impl fmt::Display for Ranked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let shown = self.ranks.shown(&self.open);
+        for id in self.ranks.ordered(&self.open, shown.keys().map(String::as_str)) {
+            if let Some(rank) = shown.get(id) {
+                writeln!(f, "{:<5}  {id}", rank.to_string())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Command for TaskArgs {
+    fn queue(&self) -> QueueCheck {
+        match self {
+            TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
+            TaskArgs::Queue(_) => QueueCheck::Read,
+            TaskArgs::Task(TaskCommand::Rank(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
+            // A process each write starts, which waits on no one's queue.
+            TaskArgs::Publish => QueueCheck::Read,
+        }
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        match self {
+            TaskArgs::Task(TaskCommand::List(list)) => {
+                let form = if list.json { Form::Json } else { Form::Table };
+                let printed = daemon::ask::<BoardRoute>(ctx.company.daemon()?, &form, LIST)?;
+                let newline = if list.json { "\n" } else { "" };
+                ctx.out
+                    .write_all(format!("{}{newline}", printed.0).as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task list: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Queue(args) => {
+                let printed = args.printed(&args.read(&ctx.company)?)?;
+                ctx.out
+                    .write_all(printed.as_bytes())
+                    .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Repos(repos)) => {
+                let after = repos.write(&ctx.company, ctx.company.store(&checked)?)?;
+                ctx.out
+                    .write_all(format!("{} repos: {}\n", repos.id, after.join(", ")).as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task repos: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::New(new)) => {
+                let store = ctx.company.store(&checked)?;
+                let task = new.write(&ctx.company, store)?;
+                let folder = store.root().join(&task.id);
+                let pin = task.pin.unwrap_or_default();
+                ctx.out
+                    .write_all(format!("{}  {}  pinned at {pin}\n", task.id, folder.display()).as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task new: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Rank(rank)) => {
+                let ranked = rank.write(&ctx.company, ctx.company.store(&checked)?)?;
+                ctx.out
+                    .write_all(ranked.to_string().as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task rank: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Publish => publish(&ctx.company, ctx.company.store(&checked)?),
+        }
+    }
+}
+
+/// Pushes `store`'s branch until origin's has every commit, waking on the branch's ref folder and on a retry's
+/// deadline, and tells the managers of a stall through the daemon. A refusal is a failing publish: each write starts
+/// a publisher that refuses the same way, and the daemon tells the managers once the backlog is late.
+fn publish(company: &Company<'_>, store: &Store) -> Result<ExitCode, Refusal> {
+    let daemon = company.daemon()?;
+    let mut tell = |stall: Stall| {
+        if let Err(e) = daemon::ask::<UnpublishedRoute>(daemon, &UnpublishedAsk { stall }, TELL_DEADLINE) {
+            tracing::warn!(?stall, "co publish: the managers were not told: {e}");
+        }
+    };
+    let mut heard = Heard(Watch::new());
+    let ran = heard.publisher(company, store).and_then(|(mut publisher, kernel)| {
+        let ran = publisher.run(&mut heard, &mut tell).map_err(|e| refused(&e));
+        drop(kernel);
+        ran
+    });
+    ran.inspect_err(|_| tell(Stall::Failing))?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `e` as `co publish`'s refusal.
+fn refused(e: &dyn fmt::Display) -> Refusal {
+    Refusal::new(format!("co publish: {e}"))
+}
+
+/// The deadline of a failed push's next try.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Retry;
+
+/// The kernel's word on the store's ref folder, and the next try's deadline.
+struct Heard(Watch<Retry>);
+
+impl Heard {
+    /// `store`'s publisher on the App's login, and the kernel that tells this of its branch's ref folder.
+    fn publisher<'s>(&self, company: &Company<'_>, store: &'s Store) -> Result<(Publisher<'s>, Kernel), Refusal> {
+        let main = company.main_checkout()?;
+        let user = Home::of_user().map_err(|e| refused(&e))?;
+        let login = AppLogin::of(&main, user.path()).map_err(|e| refused(&e))?;
+        let publisher = Publisher::new(store, login);
+        let kernel = Kernel::start(self.0.sender()).map_err(|e| refused(&e))?;
+        kernel
+            .follow(&publisher.ref_folder().map_err(|e| refused(&e))?)
+            .map_err(|e| refused(&e))?;
+        Ok((publisher, kernel))
+    }
+}
+
+impl Pause for Heard {
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<()> {
+        match until {
+            Some(at) => self.0.deadlines().set(Retry, at),
+            None => self.0.deadlines().cancel(&Retry),
+        }
+        match self.0.next() {
+            Some(Next::Input(Input::Stopped(source))) => Err(io::Error::other(format!("{source} stopped"))),
+            Some(Next::Input(Input::Dropped(path))) => {
+                Err(io::Error::other(format!("{} is no longer followed", path.display())))
+            }
+            _ => Ok(()),
+        }
+    }
+}

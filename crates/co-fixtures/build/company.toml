@@ -1,0 +1,42 @@
+# The settings every build but `co update`'s takes: the tests', the lane's, and one of a clone without a company.
+sample = true
+
+[company]
+# The repository that holds this file, `build/rust` and the company's records.
+repository = "ada/company"
+# The repository that holds co's own code.
+program = "ada/co"
+
+[owner]
+# What co prints; in lower case, the word in stored rows, in approvals.toml and in arguments.
+name = "Ada"
+login = "ada"
+
+[app]
+# `app/<login>` in gh's answers, `<login>[bot]` in the REST API's.
+login = "ada-s-agent"
+# From here on an unsigned note from the owner's login is the owner's own: agents post as the App.
+since = 2026-11-01T00:00:00Z
+
+# Under the home folder.
+[folders]
+checkout = "company"
+work = "company-work"
+
+[claude]
+# What co starts as Claude Code: a name on PATH, or with a slash a path under the home folder.
+program = "claude"
+
+[launchd]
+prefix = "example.co"
+
+[board]
+accounts = ["acme", "acme-labs"]
+fixtures = ["acme/sandbox-public", "acme/sandbox-private"]
+
+[alerts]
+daily = "site daily"
+
+[usage]
+# The task whose folder holds the counted history of token use.
+history_task = "T-0004"

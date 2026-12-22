@@ -1,0 +1,211 @@
+//! `co pr state`: the block it prints for a PR in each state, whose verdicts it names and whose notes it quotes.
+
+use std::collections::BTreeMap;
+
+use co_core::{At, Decision, Verdict};
+use co_fixtures::github::FakeGitHub;
+use co_fixtures::pr;
+use co_fixtures::tasks::{HEAD, URL, verdict_of};
+use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, PrState, ReviewDecision, RollupState};
+
+use crate::fixture::{Desk, Outcome, Refused};
+
+/// A PR no task links.
+const STRAY: &str = pr!(11);
+/// A head before [`HEAD`].
+const OLDER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// The last push.
+const PUSHED: &str = "2026-12-17T12:00:00+00:00";
+
+/// GitHub's answers on one PR, which a case changes.
+struct Answers {
+    ci: Ci,
+    merge: MergeState,
+    notes: Vec<Note>,
+}
+
+impl Answers {
+    /// An open PR of the App's at [`HEAD`] into `main`, one check passed, mergeable, with no note.
+    fn passing() -> Answers {
+        let mut ci = Ci::at(HEAD, Some(RollupState::Success), "feature", "main");
+        ci.passed = vec!["tests".to_owned()];
+        Answers {
+            ci,
+            merge: MergeState {
+                status: MergeStatus::Clean,
+                decision: None,
+                rebaseable: true,
+                state: PrState::Open,
+                stacked_on: None,
+                into_default: true,
+            },
+            notes: Vec::new(),
+        }
+    }
+
+    /// What `co pr state` prints of `url` with these answers, asked by the developer.
+    fn state(self, desk: &Desk, url: &str) -> Outcome<String> {
+        let activity = Activity {
+            pushed: Some(PUSHED.parse()?),
+            notes: self.notes,
+            opener: Login::app(),
+        };
+        let github = FakeGitHub {
+            ci: BTreeMap::from([(url.to_owned(), self.ci)]),
+            merge_state: BTreeMap::from([(url.to_owned(), self.merge)]),
+            activities: BTreeMap::from([(url.to_owned(), activity)]),
+            ..FakeGitHub::default()
+        };
+        Ok(desk.co("developer").state(&github, &url.parse()?)?.to_string())
+    }
+}
+
+/// A note a person of the repo wrote at `at`.
+fn note(at: &str, text: &str) -> Outcome<Note> {
+    Ok(Note {
+        author: Login::from("bo"),
+        at: at.parse::<At>()?,
+        url: format!("{URL}#issuecomment-1"),
+        bot: false,
+        says: true,
+        agent: false,
+        member: true,
+        commit: false,
+        text: text.to_owned(),
+    })
+}
+
+#[test]
+fn a_passing_pr_prints_one_short_block() -> Outcome {
+    let desk = Desk::open()?;
+    let printed = Answers::passing().state(&desk, URL)?;
+    let task = &desk.task;
+    assert_eq!(
+        printed,
+        format!(
+            "{URL}: open\nhead: {HEAD} into main\nmergeable: yes (CLEAN)\nchecks: 1 passed\nverdicts in {task}: \
+             none\npeople since the last push: nothing\n"
+        )
+    );
+    Ok(())
+}
+
+/// Break: keep a reviewer's first verdict, and the developer's `changes` prints for its `approve`.
+#[test]
+fn each_reviewers_last_verdict_names_the_head_it_judged() -> Outcome {
+    let desk = Desk::open()?;
+    let older = Verdict {
+        sha: Some(OLDER.to_owned()),
+        ..verdict_of("security-auditor", Decision::Approve)
+    };
+    desk.write_as("security-auditor", older)?;
+    desk.write_as("peer", verdict_of("developer", Decision::Changes))?;
+    desk.write_as("peer", verdict_of("developer", Decision::Approve))?;
+    let printed = Answers::passing().state(&desk, URL)?;
+    let task = &desk.task;
+    let verdicts = format!(
+        "\nverdicts in {task}:\n- security-auditor dry-security-auditor: approve at bbbbbbbbbbbb, not this head\n\
+         - developer dry-peer: approve at this head\npeople"
+    );
+    assert!(printed.contains(&verdicts), "{printed}");
+    Ok(())
+}
+
+/// Break: count `Unknown` as mergeable, as every status that blocks nothing is, and it prints `yes`.
+#[test]
+fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
+    let desk = Desk::open()?;
+    for (status, decision, says) in [
+        (
+            MergeStatus::Unknown,
+            None,
+            "not known yet, GitHub is working it out: ask again",
+        ),
+        (MergeStatus::Unstable, None, "yes, with a check failing or running"),
+        (MergeStatus::Dirty, None, "no, conflicts (DIRTY)"),
+        (
+            MergeStatus::Blocked,
+            Some(ReviewDecision::ReviewRequired),
+            "no, needs an approval (BLOCKED)",
+        ),
+    ] {
+        let mut answers = Answers::passing();
+        answers.merge.status = status;
+        answers.merge.decision = decision;
+        let printed = answers.state(&desk, URL)?;
+        assert!(
+            printed.contains(&format!("\nmergeable: {says}\n")),
+            "{status}: {printed}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_merged_pr_says_nothing_of_merging() -> Outcome {
+    let desk = Desk::open()?;
+    let mut answers = Answers::passing();
+    answers.merge.state = PrState::Merged;
+    let printed = answers.state(&desk, URL)?;
+    assert!(printed.starts_with(&format!("{URL}: merged\n")), "{printed}");
+    assert!(!printed.contains("mergeable"), "{printed}");
+    Ok(())
+}
+
+#[test]
+fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
+    let desk = Desk::open()?;
+    let mut answers = Answers::passing();
+    answers.ci.draft = true;
+    answers.ci.state = Some(RollupState::Failure);
+    answers.ci.failing = vec!["lint".to_owned(), "e2e".to_owned()];
+    answers.ci.refused = vec!["e2e".to_owned()];
+    let printed = answers.state(&desk, URL)?;
+    assert!(printed.starts_with(&format!("{URL}: open, draft\n")), "{printed}");
+    assert!(
+        printed.contains("\nchecks: failed: lint; never started, billing: e2e\n"),
+        "{printed}"
+    );
+    let mut answers = Answers::passing();
+    answers.ci.state = None;
+    assert!(answers.state(&desk, URL)?.contains("\nchecks: none\n"));
+    Ok(())
+}
+
+/// Break: drop the push's time from `Standing::said`, and the older note prints.
+#[test]
+fn only_the_repos_people_since_the_last_push_are_quoted() -> Outcome {
+    let desk = Desk::open()?;
+    let after = "2026-12-17T13:00:00+00:00";
+    let mut answers = Answers::passing();
+    let mut stranger = note(after, "a stranger's")?;
+    stranger.member = false;
+    let mut bot = note(after, "a bot's")?;
+    bot.bot = true;
+    answers.notes = vec![
+        note("2026-12-17T11:00:00+00:00", "an answered one")?,
+        stranger,
+        bot,
+        note(after, "\n  Please \u{1b}[31mrename it\nand more")?,
+    ];
+    let printed = answers.state(&desk, URL)?;
+    let quoted = format!(
+        "people since the last push:\n- bo at {}, {URL}#issuecomment-1\n  > Please [31mrename it\n",
+        after.parse::<At>()?
+    );
+    assert!(printed.ends_with(&quoted), "{printed}");
+    Ok(())
+}
+
+#[test]
+fn a_pr_of_no_task_prints_and_one_github_lacks_is_refused() -> Outcome {
+    let desk = Desk::open()?;
+    let printed = Answers::passing().state(&desk, STRAY)?;
+    assert!(printed.contains("\nverdicts: no task links it\n"), "{printed}");
+    let refusal = desk
+        .co("developer")
+        .state(&FakeGitHub::default(), &STRAY.parse()?)
+        .refused();
+    assert_eq!(refusal, format!("GitHub shows no {STRAY}."));
+    Ok(())
+}

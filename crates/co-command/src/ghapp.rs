@@ -1,0 +1,905 @@
+//! The company's GitHub App: installation tokens, each scoped to one repository, and git's credential helper.
+//!
+//! A token lives one hour and is minted once in it: it goes only to standard output and to git's credential cache,
+//! the memory of a process of this user, never to a log or a file. The App's private key signs a JWT with the
+//! system's `openssl`; GitHub is asked with the system's `curl`, its headers and body on standard input, out of the
+//! process list. The key's path comes from `app.toml` at run time.
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use co_core::company::OWNER;
+use co_core::{
+    Build, Clock, Command, CommandRunner, ConfigError, Env, PyLines, PythonText, RunError, System, SystemClock,
+};
+use indexmap::IndexMap;
+use jiff::{SignedDuration, Timestamp};
+use nix::errno::Errno;
+use nix::fcntl::{Flock, FlockArg};
+use nix::unistd::{Uid, getuid};
+use regex::Regex;
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::path::PosixPath;
+use crate::python::Pattern;
+
+mod deliveries;
+
+pub use deliveries::Asked;
+
+/// GitHub's API.
+pub const API: &str = "https://api.github.com";
+/// A kept token has at least this much of its hour left, for the push or the command that takes it.
+pub const LEFT: SignedDuration = SignedDuration::from_secs(600);
+/// How long GitHub has to answer.
+const TIMEOUT: Duration = Duration::from_secs(30);
+/// The system's own programs, which alone see the key, a JWT or a token: Python's `os.defpath` on macOS.
+const SYSTEM_PATH: &str = "/bin:/usr/bin";
+const API_VERSION: &str = "2022-11-28";
+/// How far back the App's JWT says it was issued, for a clock behind GitHub's.
+const JWT_BACKDATED: SignedDuration = SignedDuration::from_secs(60);
+/// How long from now the App's JWT lives: nine minutes, inside GitHub's ten.
+const JWT_LIVES: SignedDuration = SignedDuration::from_secs(540);
+
+static REPO: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"[\w.-]+/[\w.-]+").plain(true));
+
+/// Why no token: the App's config, a key it cannot use, a repository it does not reach, or GitHub's refusal.
+#[derive(Debug, Error)]
+pub enum AppError {
+    /// `app.toml` cannot be read.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// `app.toml` does not parse.
+    #[error("app.toml does not parse: {0}")]
+    Toml(#[from] toml::de::Error),
+    /// `app.toml`'s key starts with a `~` that names no home.
+    #[error("app.toml's key {key} names no home: {source}")]
+    Home {
+        /// The key's path as written.
+        key: String,
+        /// Why the home does not resolve.
+        source: nix::Error,
+    },
+    /// No file at the key's path.
+    #[error("no App key at {}: {OWNER} places it there (SETUP.md, step 1)", .0.display())]
+    NoKey(PathBuf),
+    /// The key's path cannot be read.
+    #[error("{}: {source}", key.display())]
+    KeyUnread {
+        /// The key's path.
+        key: PathBuf,
+        /// Why it cannot be read.
+        source: io::Error,
+    },
+    /// The key is a link, a folder or any other kind of file.
+    #[error("{} is not a regular file; the App key is a plain file, never a link", .0.display())]
+    KeyNotFile(PathBuf),
+    /// The key belongs to another user.
+    #[error("{} belongs to another user; the App key is this user's own", .0.display())]
+    KeyOwner(PathBuf),
+    /// Others may read or write the key.
+    #[error("{} has mode {mode:o}; chmod 600 it", key.display())]
+    KeyMode {
+        /// The key's path.
+        key: PathBuf,
+        /// Its mode.
+        mode: u32,
+    },
+    /// openssl could not sign the JWT with the key.
+    #[error("openssl could not sign with {}: {said}", key.display())]
+    Sign {
+        /// The key's path.
+        key: PathBuf,
+        /// Why: openssl's error, or why it did not run.
+        said: String,
+    },
+    /// A repository asked is not `owner/name`.
+    #[error("a repository is `owner/name`, not '{0}'")]
+    NotRepo(String),
+    /// The App is not installed on the repository's owner.
+    #[error("the App is installed on {}, not {owner}", .installed.join(", "))]
+    NotInstalled {
+        /// The repository's owner.
+        owner: String,
+        /// The accounts it is installed on, in `app.toml`'s order.
+        installed: Vec<String>,
+    },
+    /// git's credential request names no repository.
+    #[error("git named no repository: set credential.useHttpPath (SETUP.md)")]
+    NoPath,
+    /// curl did not run to its end.
+    #[error("{method} {url}: {source}")]
+    Curl {
+        /// The request's method.
+        method: String,
+        /// The request's URL.
+        url: String,
+        /// Why curl did not run.
+        source: RunError,
+    },
+    /// curl got no whole answer from GitHub: no network, no connection or no end in time.
+    #[error("{method} {url}: {said}")]
+    Unreached {
+        /// The request's method.
+        method: String,
+        /// The request's URL.
+        url: String,
+        /// curl's error.
+        said: String,
+    },
+    /// GitHub refused the request.
+    #[error("{method} {url}: {said}")]
+    Refused {
+        /// The request's method.
+        method: String,
+        /// The request's URL.
+        url: String,
+        /// curl's error and GitHub's message.
+        said: String,
+    },
+    /// GitHub's answer is not what the request expects.
+    #[error("{method} {url}: GitHub's answer is no {expected}: {source}")]
+    Answer {
+        /// The request's method.
+        method: String,
+        /// The request's URL.
+        url: String,
+        /// What the answer should be.
+        expected: &'static str,
+        /// Why it is not.
+        source: serde_json::Error,
+    },
+    /// GitHub scoped the token to other repositories than the one asked.
+    #[error("GitHub scoped the token to {scope}, not {repo}; refusing it")]
+    Scope {
+        /// The repositories it reaches, as Python lists them, or every repository.
+        scope: String,
+        /// The repository asked.
+        repo: String,
+    },
+    /// GitHub granted other permissions than [`Permissions::granted`].
+    #[error("GitHub granted {:?}, not {:?}; refusing it", .granted.0, .wanted.0)]
+    Grant {
+        /// What it granted.
+        granted: Box<Permissions>,
+        /// What it grants for the ask.
+        wanted: Box<Permissions>,
+    },
+    /// GitHub's token names no end.
+    #[error("GitHub's token names no expires_at")]
+    NoEnd,
+    /// A JSON text the App writes does not serialize.
+    #[error("{what}: {source}")]
+    Json {
+        /// The text: the JWT, or the token request.
+        what: &'static str,
+        /// Why it does not.
+        source: serde_json::Error,
+    },
+    /// git's request could not be read, or the answer written.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+/// A token's permissions, each name with its access, in the order written; two are equal whatever their order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Permissions(pub IndexMap<String, String>);
+
+impl Permissions {
+    /// What a token request asks for: contents, issues and pull requests.
+    pub fn asked() -> Permissions {
+        Permissions::of(&[("contents", "write"), ("issues", "write"), ("pull_requests", "write")])
+    }
+
+    /// What GitHub grants for that ask, which adds `metadata: read` to every token: a token granted any other is
+    /// refused.
+    pub fn granted() -> Permissions {
+        let mut granted = Permissions::asked();
+        granted.0.insert("metadata".to_owned(), "read".to_owned());
+        granted
+    }
+
+    /// The permissions `pairs` name, in their order.
+    pub fn of(pairs: &[(&str, &str)]) -> Permissions {
+        Permissions(
+            pairs
+                .iter()
+                .map(|(name, access)| ((*name).to_owned(), (*access).to_owned()))
+                .collect(),
+        )
+    }
+}
+
+/// A request for an installation token: the repositories it reaches, by name, and the permissions it asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenAsk {
+    /// Each repository's name, without its owner.
+    pub repositories: Vec<String>,
+    /// What the token may do.
+    pub permissions: Permissions,
+}
+
+/// GitHub's answer to a request for an installation token.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallationToken {
+    /// The token.
+    pub token: String,
+    /// The repositories it reaches; none means every repository of the installation.
+    #[serde(default)]
+    pub repositories: Vec<Scoped>,
+    /// What it may do.
+    #[serde(default)]
+    pub permissions: Permissions,
+    /// When it ends.
+    pub expires_at: Option<Timestamp>,
+}
+
+/// A repository a token is scoped to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scoped {
+    /// Its `owner/name`.
+    pub full_name: String,
+}
+
+/// A JSON Web Token's head: RS256.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JwtHead {
+    /// The signing algorithm.
+    pub alg: String,
+    /// The token's type.
+    pub typ: String,
+}
+
+/// The App's JWT claims: issued a minute ago, for ten minutes, by the App.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claims {
+    /// When it was issued, in Unix seconds: a minute back, for a clock behind GitHub's.
+    pub iat: i64,
+    /// When it ends, in Unix seconds.
+    pub exp: i64,
+    /// The App's id.
+    pub iss: String,
+}
+
+/// `app.toml`: the App's id, the path of its private key, and its installation per account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppConfig {
+    /// The App's id, the JWT's issuer.
+    pub id: u64,
+    /// The private key's path.
+    pub key: PathBuf,
+    /// The App's installation per account, by lowercase owner, in the file's order; a repository of any other
+    /// account gets no token.
+    pub installations: IndexMap<String, u64>,
+}
+
+#[derive(Deserialize)]
+struct AppToml {
+    id: u64,
+    key: String,
+    /// Each owner in the file's order, which the refusal of an owner lists.
+    installations: IndexMap<String, u64>,
+}
+
+impl AppConfig {
+    /// The config `app.toml`'s text holds, its key's `~` expanded.
+    pub fn of(text: &str) -> Result<AppConfig, AppError> {
+        let raw: AppToml = toml::from_str(text)?;
+        let key = PosixPath(&raw.key).expanduser().map_err(|source| AppError::Home {
+            key: raw.key.clone(),
+            source,
+        })?;
+        Ok(AppConfig {
+            id: raw.id,
+            key: PathBuf::from(key),
+            installations: raw
+                .installations
+                .into_iter()
+                .map(|(owner, i)| (owner.to_lowercase(), i))
+                .collect(),
+        })
+    }
+
+    /// The config in `build`'s `app.toml`, as pinned where it pinned it.
+    pub fn load(build: &Build) -> Result<AppConfig, AppError> {
+        AppConfig::of(&build.text("app.toml")?)
+    }
+}
+
+/// The App's private key, usable only as this user's own plain file at mode 600.
+#[derive(Clone, Copy, Debug)]
+pub struct AppKey<'a>(pub &'a Path);
+
+impl<'a> AppKey<'a> {
+    /// The key, once it is a plain file of `owner` at mode 600.
+    pub fn usable(self, owner: Uid) -> Result<UsableKey<'a>, AppError> {
+        let key = || self.0.to_owned();
+        let info = match fs::symlink_metadata(self.0) {
+            Ok(info) => info,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(AppError::NoKey(key())),
+            Err(source) => return Err(AppError::KeyUnread { key: key(), source }),
+        };
+        if !info.file_type().is_file() {
+            return Err(AppError::KeyNotFile(key()));
+        }
+        if info.uid() != owner.as_raw() {
+            return Err(AppError::KeyOwner(key()));
+        }
+        let mode = info.mode() & 0o7777;
+        if mode != 0o600 {
+            return Err(AppError::KeyMode { key: key(), mode });
+        }
+        Ok(UsableKey(self.0))
+    }
+}
+
+/// The App's private key, checked by [`AppKey::usable`]: this user's own plain file at mode 600.
+#[derive(Clone, Copy, Debug)]
+pub struct UsableKey<'a>(&'a Path);
+
+impl UsableKey<'_> {
+    /// The key's path.
+    pub fn path(&self) -> &Path {
+        self.0
+    }
+}
+
+/// GitHub's answer to one request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    /// Its JSON, empty for an answer with no body.
+    pub body: String,
+    /// The next page of a list, on GitHub's API.
+    pub next: Option<String>,
+}
+
+/// What curl writes after GitHub's body: the answer's `Link` header, on a line of its own.
+const LINK: &str = "\\n%header{link}";
+/// The `Link` header's mark on the next page's URL.
+const NEXT: &str = "rel=\"next\"";
+
+impl Answer {
+    /// The answer curl wrote with [`LINK`]. A next page anywhere but on GitHub's API is dropped: the request that
+    /// reads it carries the App's bearer.
+    fn of(written: &str) -> Answer {
+        let (body, link) = written.rsplit_once('\n').unwrap_or((written, ""));
+        let next = link.split(',').find(|link| link.contains(NEXT)).and_then(|link| {
+            let (_, url) = link.split_once('<')?;
+            let (url, _) = url.split_once('>')?;
+            url.strip_prefix(API)?.starts_with('/').then(|| url.to_owned())
+        });
+        Answer {
+            body: body.to_owned(),
+            next,
+        }
+    }
+}
+
+/// What asks GitHub: a method, a URL, headers and a JSON body, answered with GitHub's JSON.
+pub trait Http {
+    /// GitHub's answer.
+    fn call(&self, method: &str, url: &str, headers: &[(&str, String)], body: Option<&str>)
+    -> Result<Answer, AppError>;
+}
+
+/// The system's curl, which trusts the system's certificates, run with `env` but its PATH.
+#[derive(Clone, Debug)]
+pub struct Curl {
+    env: Env,
+}
+
+impl Curl {
+    /// curl with this process's environment but its PATH.
+    pub fn new() -> Curl {
+        Curl::with(Env::current())
+    }
+
+    /// curl with `env` but its PATH.
+    pub fn with(mut env: Env) -> Curl {
+        env.0.insert(OsString::from("PATH"), OsString::from(SYSTEM_PATH));
+        Curl { env }
+    }
+}
+
+impl Default for Curl {
+    fn default() -> Curl {
+        Curl::new()
+    }
+}
+
+impl Http for Curl {
+    fn call(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, String)],
+        body: Option<&str>,
+    ) -> Result<Answer, AppError> {
+        let mut lines = vec![
+            format!("request = {}", CurlQuoted(method)),
+            format!("url = {}", CurlQuoted(url)),
+            "silent".to_owned(),
+            "show-error".to_owned(),
+            "fail-with-body".to_owned(),
+            format!("max-time = {}", TIMEOUT.as_secs()),
+            format!("write-out = {}", CurlQuoted(LINK)),
+        ];
+        lines.extend(
+            headers
+                .iter()
+                .map(|(k, v)| format!("header = {}", CurlQuoted(&format!("{k}: {v}")))),
+        );
+        if let Some(body) = body {
+            lines.push(format!("header = {}", CurlQuoted("Content-Type: application/json")));
+            lines.push(format!("data = {}", CurlQuoted(body)));
+        }
+        // -q first: no ~/.curlrc, whose `verbose` or `trace` would write the JWT and token out.
+        let argv = ["curl", "-q", "--config", "-"].map(str::to_owned);
+        let command = Command::new(argv, TIMEOUT + Duration::from_secs(5))
+            .env(self.env.clone())
+            .input(lines.join("\n") + "\n");
+        let (method, url) = (method.to_owned(), url.to_owned());
+        let done = match System::default().run(&command) {
+            Ok(done) => done,
+            Err(source) => return Err(AppError::Curl { method, url, source }),
+        };
+        let answer = Answer::of(&String::from_utf8_lossy(&done.stdout));
+        if !done.succeeded() {
+            let stderr = String::from_utf8_lossy(&done.stderr);
+            let said = format!("{} {}", stderr.trim_python(), GitHubMessage(&answer.body));
+            let said = said.trim_python().to_owned();
+            return Err(match done.code {
+                Some(HTTP_ERROR) => AppError::Refused { method, url, said },
+                _ => AppError::Unreached { method, url, said },
+            });
+        }
+        // A DELETE answers 204 with no body.
+        if answer.body.trim_python().is_empty() {
+            return Ok(Answer::default());
+        }
+        if let Err(source) = serde_json::from_str::<IgnoredAny>(&answer.body) {
+            return Err(AppError::Answer {
+                method,
+                url,
+                expected: "JSON",
+                source,
+            });
+        }
+        Ok(answer)
+    }
+}
+
+/// curl's exit code for an HTTP status of 400 or more, under `fail-with-body`.
+const HTTP_ERROR: i32 = 22;
+
+/// A value in curl's config syntax: in double quotes, its backslashes and quotes escaped.
+struct CurlQuoted<'a>(&'a str);
+
+impl fmt::Display for CurlQuoted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "\"{}\"", self.0.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+/// The `message` of a GitHub error body; empty for any other text.
+struct GitHubMessage<'a>(&'a str);
+
+/// A GitHub error body.
+#[derive(Deserialize)]
+struct GitHubError {
+    #[serde(default)]
+    message: String,
+}
+
+impl fmt::Display for GitHubMessage<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let error = serde_json::from_str::<GitHubError>(self.0).ok();
+        f.write_str(error.as_ref().map_or("", |e| e.message.as_str()))
+    }
+}
+
+/// The tokens still valid, in git's credential cache: a process that holds them in memory, answers on a socket only
+/// this user reaches, drops each in time and ends with the last. It may end at any time; a token is then minted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenCache {
+    /// The cache's socket.
+    pub socket: PathBuf,
+    /// How long the cache has to answer.
+    pub deadline: Duration,
+}
+
+impl TokenCache {
+    /// The cache answering on `socket`.
+    pub fn at(socket: PathBuf) -> TokenCache {
+        TokenCache {
+            socket,
+            deadline: Duration::from_secs(5),
+        }
+    }
+
+    /// The token kept for `repo`.
+    pub fn get(&self, repo: &str) -> Option<String> {
+        Fields::of(&self.ask("get", &TokenCache::request(repo, None), None)).password()
+    }
+
+    /// Keeps `token` for `kept`, unless another command is keeping one: two at once can start a cache each, and the
+    /// first of those to end removes the socket of the other.
+    pub fn put(&self, repo: &str, token: &str, kept: Duration) {
+        let Some(folder) = self.socket.parent().and_then(Path::parent) else {
+            return;
+        };
+        let folder = match File::open(folder) {
+            Ok(folder) => folder,
+            Err(e) => {
+                tracing::warn!(path = %folder.display(), error = %e, "gh-app: the token is not kept");
+                return;
+            }
+        };
+        match Flock::lock(folder, FlockArg::LockExclusiveNonblock) {
+            Ok(locked) => {
+                self.ask("store", &TokenCache::request(repo, Some(token)), Some(kept));
+                drop(locked);
+            }
+            Err((_, Errno::EWOULDBLOCK)) => {}
+            Err((_, e)) => tracing::warn!(path = %self.socket.display(), error = %e, "gh-app: the token is not kept"),
+        }
+    }
+
+    /// Keeps `token` no longer; a newer one for the repository stays.
+    pub fn forget(&self, repo: &str, token: &str) {
+        self.ask("erase", &TokenCache::request(repo, Some(token)), None);
+    }
+
+    /// git's credential helper `erase`: GitHub refused the token, so it is kept no longer.
+    pub fn erase(&self, request: &str) -> Result<(), AppError> {
+        let fields = Fields::of(request);
+        if let Some(repo) = fields.github_repo()?
+            && let Some(token) = fields.password()
+        {
+            self.forget(&repo, &token);
+        }
+        Ok(())
+    }
+
+    fn request(repo: &str, token: Option<&str>) -> String {
+        let login = token.map_or(String::new(), |t| format!("username=x-access-token\npassword={t}\n"));
+        format!("protocol=https\nhost=github.com\npath={}\n{login}", repo.to_lowercase())
+    }
+
+    /// The cache's answer; a failure warns and answers what it wrote.
+    fn ask(&self, operation: &str, request: &str, timeout: Option<Duration>) -> String {
+        // git runs the program its environment names, and traces where it says: the system's PATH alone reaches it.
+        let mut argv = vec![
+            "git".to_owned(),
+            "credential-cache".to_owned(),
+            format!("--socket={}", self.socket.display()),
+        ];
+        argv.extend(timeout.map(|timeout| format!("--timeout={}", timeout.as_secs())));
+        argv.push(operation.to_owned());
+        let system = Env(BTreeMap::from([(OsString::from("PATH"), OsString::from(SYSTEM_PATH))]));
+        let command = Command::new(argv, self.deadline).env(system).input(request);
+        let (detail, answer) = match System::default().run(&command) {
+            Ok(done) => {
+                let stderr = String::from_utf8_lossy(&done.stderr).trim_python().to_owned();
+                let detail = if done.succeeded() { String::new() } else { stderr };
+                (detail, String::from_utf8_lossy(&done.stdout).into_owned())
+            }
+            Err(e) => (e.to_string(), String::new()),
+        };
+        if !detail.is_empty() {
+            tracing::warn!(path = %self.socket.display(), error = %detail, "gh-app: the token is not kept");
+        }
+        answer
+    }
+}
+
+/// The `key=value` lines of git's credential protocol, the last of a key winning.
+struct Fields(BTreeMap<String, String>);
+
+impl Fields {
+    fn of(text: &str) -> Fields {
+        Fields(
+            text.py_lines()
+                .into_iter()
+                .filter_map(|line| line.split_once('='))
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect(),
+        )
+    }
+
+    fn field(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
+    /// The password the request carries, when not empty.
+    fn password(&self) -> Option<String> {
+        self.field("password").filter(|p| !p.is_empty()).map(str::to_owned)
+    }
+
+    /// The repository a credential request names on github.com over HTTPS; none for any other host or protocol.
+    fn github_repo(&self) -> Result<Option<String>, AppError> {
+        if self.field("protocol") != Some("https") || self.field("host") != Some("github.com") {
+            return Ok(None);
+        }
+        let path = self.field("path").unwrap_or("");
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        if !REPO.is_match(path) {
+            return Err(AppError::NoPath);
+        }
+        Ok(Some(path.to_owned()))
+    }
+}
+
+impl InstallationToken {
+    /// How long the cache keeps the token: from `now` until [`LEFT`] before it ends, in whole seconds cut toward zero
+    /// as Python's `int` cuts them; none once that time has passed.
+    pub fn kept_for(&self, now: Timestamp) -> Result<Duration, AppError> {
+        let ends = self.expires_at.ok_or(AppError::NoEnd)?;
+        let left = ends
+            .duration_since(now)
+            .checked_sub(LEFT)
+            .map_or(0, |left| left.as_secs());
+        Ok(Duration::from_secs(u64::try_from(left).unwrap_or(0)))
+    }
+}
+
+/// What mints the App's tokens for the shim: the App, or a double in a test.
+pub trait Mint {
+    /// An installation token for `owner/name` alone, with at least ten minutes left.
+    fn token(&self, repo: &str) -> Result<String, AppError>;
+
+    /// git's credential helper `get`: the bot's token for the one repository git asks about.
+    ///
+    /// It needs `credential.useHttpPath`, so git names the repository; any other host or protocol gets nothing, and
+    /// git moves on without the owner's credentials, which the session's config has dropped.
+    fn credential(&self, request: &str) -> Result<String, AppError> {
+        Ok(match Fields::of(request).github_repo()? {
+            None => String::new(),
+            Some(repo) => format!("username=x-access-token\npassword={}\n", self.token(&repo)?),
+        })
+    }
+}
+
+/// The App, asking GitHub through `H` at the time `C` tells.
+#[derive(Debug)]
+pub struct App<H = Curl, C = SystemClock> {
+    /// Its config.
+    pub config: AppConfig,
+    /// The cache of its tokens, beside the key.
+    pub cache: TokenCache,
+    http: H,
+    clock: C,
+}
+
+impl App {
+    /// The App `config` names, asking GitHub with the system's curl.
+    pub fn new(config: AppConfig) -> App {
+        App::with(config, Curl::new(), SystemClock)
+    }
+}
+
+impl<H: Http, C: Clock> App<H, C> {
+    /// The App `config` names, asking GitHub through `http` at the time `clock` tells.
+    pub fn with(config: AppConfig, http: H, clock: C) -> App<H, C> {
+        let folder = config.key.parent().unwrap_or(Path::new("/"));
+        let cache = TokenCache::at(folder.join("tokens").join("socket"));
+        App {
+            config,
+            cache,
+            http,
+            clock,
+        }
+    }
+
+    /// The installation of `repo`'s owner, once the repository is `owner/name`.
+    fn installation(&self, repo: &str) -> Result<u64, AppError> {
+        if !REPO.is_match(repo) {
+            return Err(AppError::NotRepo(repo.to_owned()));
+        }
+        let owner = repo.split('/').next().unwrap_or(repo);
+        match self.config.installations.get(&owner.to_lowercase()) {
+            Some(installation) => Ok(*installation),
+            None => Err(AppError::NotInstalled {
+                owner: owner.to_owned(),
+                installed: self.config.installations.keys().cloned().collect(),
+            }),
+        }
+    }
+
+    /// The App's key, once it is this user's own plain file at mode 600.
+    pub fn key(&self) -> Result<UsableKey<'_>, AppError> {
+        AppKey(&self.config.key).usable(getuid())
+    }
+
+    /// GitHub's answer for a new token of `repo` alone, asked with a JWT `key` signs, refused unless it is scoped to
+    /// exactly that repository and grants exactly [`Permissions::granted`].
+    fn mint(&self, repo: &str, installation: u64, key: UsableKey<'_>) -> Result<InstallationToken, AppError> {
+        let headers = self.headers(&format!("Bearer {}", self.jwt(key)?));
+        let name = repo.split_once('/').map_or(repo, |(_, name)| name);
+        let ask = TokenAsk {
+            repositories: vec![name.to_owned()],
+            permissions: Permissions::asked(),
+        };
+        let body = serde_json::to_string(&ask).map_err(|source| AppError::Json {
+            what: "the token request",
+            source,
+        })?;
+        let url = format!("{API}/app/installations/{installation}/access_tokens");
+        let answer = self.http.call("POST", &url, &headers, Some(&body))?;
+        let granted: InstallationToken = serde_json::from_str(&answer.body).map_err(|source| AppError::Answer {
+            method: "POST".to_owned(),
+            url: url.clone(),
+            expected: "token",
+            source,
+        })?;
+        let scope: Vec<String> = granted
+            .repositories
+            .iter()
+            .map(|r| r.full_name.to_lowercase())
+            .collect();
+        if scope != [repo.to_lowercase()] {
+            let scope = if scope.is_empty() {
+                "every repository".to_owned()
+            } else {
+                format!("['{}']", scope.join("', '"))
+            };
+            return Err(AppError::Scope {
+                scope,
+                repo: repo.to_owned(),
+            });
+        }
+        let wanted = Permissions::granted();
+        if granted.permissions != wanted {
+            return Err(AppError::Grant {
+                granted: Box::new(granted.permissions),
+                wanted: Box::new(wanted),
+            });
+        }
+        Ok(granted)
+    }
+
+    fn headers(&self, authorization: &str) -> [(&'static str, String); 3] {
+        [
+            ("Authorization", authorization.to_owned()),
+            ("Accept", "application/vnd.github+json".to_owned()),
+            ("X-GitHub-Api-Version", API_VERSION.to_owned()),
+        ]
+    }
+
+    /// The App's JSON Web Token, valid nine minutes, signed with its private `key`.
+    pub fn jwt(&self, key: UsableKey<'_>) -> Result<String, AppError> {
+        let key = key.path();
+        let now = self.clock.now().as_second();
+        let head = JwtHead {
+            alg: "RS256".to_owned(),
+            typ: "JWT".to_owned(),
+        };
+        let claims = Claims {
+            iat: now - JWT_BACKDATED.as_secs(),
+            exp: now + JWT_LIVES.as_secs(),
+            iss: self.config.id.to_string(),
+        };
+        let json = |part: Result<String, serde_json::Error>| {
+            part.map(|text| URL_SAFE_NO_PAD.encode(text))
+                .map_err(|source| AppError::Json {
+                    what: "the JWT",
+                    source,
+                })
+        };
+        let head = json(serde_json::to_string(&head))?;
+        let claims = json(serde_json::to_string(&claims))?;
+        let signing = format!("{head}.{claims}");
+        let argv = ["openssl", "dgst", "-sha256", "-sign"].map(str::to_owned).into_iter();
+        let argv = argv.chain([key.display().to_string()]);
+        let system = Env(BTreeMap::from([(OsString::from("PATH"), OsString::from(SYSTEM_PATH))]));
+        let command = Command::new(argv, TIMEOUT).env(system).input(signing.as_bytes());
+        let signed = System::default().run(&command).map_err(|e| AppError::Sign {
+            key: key.to_owned(),
+            said: e.to_string(),
+        })?;
+        if !signed.succeeded() {
+            return Err(AppError::Sign {
+                key: key.to_owned(),
+                said: String::from_utf8_lossy(&signed.stderr).trim_python().to_owned(),
+            });
+        }
+        Ok(format!("{signing}.{}", URL_SAFE_NO_PAD.encode(&signed.stdout)))
+    }
+}
+
+impl<H: Http, C: Clock> Mint for App<H, C> {
+    fn token(&self, repo: &str) -> Result<String, AppError> {
+        let installation = self.installation(repo)?;
+        let key = self.key()?;
+        if let Some(kept) = self.cache.get(repo) {
+            return Ok(kept);
+        }
+        let granted = self.mint(repo, installation, key)?;
+        self.cache
+            .put(repo, &granted.token, granted.kept_for(self.clock.now())?);
+        Ok(granted.token)
+    }
+}
+
+/// The App this build's `app.toml` names, read at each mint as the Python shim's `_mint` reads it: a config that
+/// does not load refuses that mint alone.
+impl Mint for Build {
+    fn token(&self, repo: &str) -> Result<String, AppError> {
+        App::new(AppConfig::load(self)?).token(repo)
+    }
+}
+
+/// What git asks its credential helper to do. gitcredentials(7) has a helper ignore any other operation, which leaves
+/// room for git to add one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operation {
+    /// The credential for the request.
+    Get,
+    /// git used the credential and it worked.
+    Store,
+    /// GitHub refused the credential.
+    Erase,
+    /// An operation this helper does not know, by its name.
+    Other(String),
+}
+
+impl FromStr for Operation {
+    type Err = Infallible;
+
+    fn from_str(name: &str) -> Result<Operation, Infallible> {
+        Ok(match name {
+            "get" => Operation::Get,
+            "store" => Operation::Store,
+            "erase" => Operation::Erase,
+            other => Operation::Other(other.to_owned()),
+        })
+    }
+}
+
+/// A call of `gh-app`: a token for one repository, or git's credential helper.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GhApp {
+    /// `gh-app token <owner/name>`: an installation token on standard output, GH_TOKEN for gh.
+    Token(String),
+    /// `gh-app git-credential <operation>`: git runs it with get, store or erase.
+    Credential(Operation),
+}
+
+impl GhApp {
+    /// Answers the call on `out`, reading git's request from `input`.
+    pub fn answer(
+        &self,
+        app: &impl Mint,
+        cache: &TokenCache,
+        input: &mut dyn Read,
+        out: &mut dyn Write,
+    ) -> Result<(), AppError> {
+        match self {
+            GhApp::Token(repo) => Ok(writeln!(out, "{}", app.token(repo)?)?),
+            GhApp::Credential(operation) => {
+                let mut request = String::new();
+                input.read_to_string(&mut request)?;
+                match operation {
+                    Operation::Get => Ok(out.write_all(app.credential(&request)?.as_bytes())?),
+                    Operation::Erase => cache.erase(&request),
+                    // store: the token git used was kept when it was minted.
+                    Operation::Store | Operation::Other(_) => Ok(()),
+                }
+            }
+        }
+    }
+}

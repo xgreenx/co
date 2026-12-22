@@ -1,0 +1,19 @@
+{"body": "", "parts": [], "unpaired": null}
+{"body": "Approve. Nothing found.", "parts": ["Approve. Nothing found."], "unpaired": null}
+{"body": "Lead text.\n\n1. A finding.\nTrigger: realistic\nFix: small\nRule: none\n\n2. Another.\nTrigger: realistic\nFix: small\nRule: none\n\nComponents:\n- callers: held because none change\n", "parts": ["Lead text.\n\n", "1. A finding.\nTrigger: realistic\nFix: small\nRule: none\n\n", "2. Another.\nTrigger: realistic\nFix: small\nRule: none\n\n", "Components:\n- callers: held because none change\n"], "unpaired": null}
+{"body": "1. Quotes code:\n```\n2. not a finding\n```\nTrigger: realistic\nFix: small\nRule: none\n", "parts": ["1. Quotes code:\n```\n2. not a finding\n```\nTrigger: realistic\nFix: small\nRule: none\n"], "unpaired": null}
+{"body": "1. Item fence:\n   - ```yaml\n     3. quoted\n   - next item\n4. real\nTrigger: realistic\nFix: small\nRule: none\n", "parts": ["1. Item fence:\n   - ```yaml\n     3. quoted\n   - next item\n", "4. real\nTrigger: realistic\nFix: small\nRule: none\n"], "unpaired": "   - ```yaml\n"}
+{"body": "1. Tab fence:\n\t- ```go\n\t\tx := 1\n2. after\n", "parts": ["1. Tab fence:\n\t- ```go\n\t\tx := 1\n", "2. after\n"], "unpaired": "\t- ```go\n"}
+{"body": "1. Unclosed:\n```python\n2. inside\n", "parts": ["1. Unclosed:\n```python\n", "2. inside\n"], "unpaired": "```python\n"}
+{"body": "1. Inline: ```x``` stays text\n2. second\n", "parts": ["1. Inline: ```x``` stays text\n", "2. second\n"], "unpaired": null}
+{"body": "1. Tilde:\n~~~\n```\n3. still quoted\n~~~\n4. out\n", "parts": ["1. Tilde:\n~~~\n```\n3. still quoted\n~~~\n", "4. out\n"], "unpaired": null}
+{"body": "1. Long fence\n````\n```\n2. quoted\n````\n3. out\n", "parts": ["1. Long fence\n````\n```\n2. quoted\n````\n", "3. out\n"], "unpaired": null}
+{"body": "1. Windows\r\n2. lines\r\n## Components (P-0526):\r\n- x\r\n", "parts": ["1. Windows\r\n", "2. lines\r\n", "## Components (P-0526):\r\n- x\r\n"], "unpaired": null}
+{"body": "1. A  2. same line?\n3. next\n", "parts": ["1. A  2. same line?\n", "3. next\n"], "unpaired": null}
+{"body": "Pass findings:\n- 1 is fine\n**Components:**\n- a\n", "parts": ["Pass findings:\n- 1 is fine\n", "**Components:**\n- a\n"], "unpaired": null}
+{"body": "components/ path:\nComponents/x:\nComponents.rs:\n1. one\n", "parts": ["components/ path:\nComponents/x:\nComponents.rs:\n", "1. one\n"], "unpaired": null}
+{"body": "1. ```x\n   code\n2. item ends block\n", "parts": ["1. ```x\n   code\n", "2. item ends block\n"], "unpaired": "1. ```x\n"}
+{"body": "   \n\n1. x\n\u001c\n", "parts": ["1. x\n\u001c\n"], "unpaired": null}
+{"body": "1. Unicode é finding\n```\n2. ü quoted\n", "parts": ["1. Unicode é finding\n```\n", "2. ü quoted\n"], "unpaired": "```\n"}
+{"body": "1. two strays\n- ```a\nno indent\n- ```b\n", "parts": ["1. two strays\n- ```a\nno indent\n- ```b\n"], "unpaired": "- ```a\n"}
+{"body": "1. at the column\n- ```yaml\n  a: 1\n  ```\n2. y\n", "parts": ["1. at the column\n- ```yaml\n  a: 1\n  ```\n", "2. y\n"], "unpaired": null}

@@ -1,0 +1,2 @@
+{"v": 1, "kind": "sent", "id": "M-0004", "at": "2026-12-17T16:05:00+00:00", "sender": "local_lead", "name": "local_lead", "to": ["local_dev"], "address": "local_dev", "text": "from python, ünïcode"}
+{"v": 1, "kind": "read", "id": "M-0003", "reader": "local_lead", "at": "2026-12-17T16:06:00+00:00"}

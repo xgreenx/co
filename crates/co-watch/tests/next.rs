@@ -1,0 +1,422 @@
+//! `co next`: a member's moves on open tasks as the owner watch reads them, the asks of its queue, its move PRs red at
+//! their head, and the PRs GitHub did not tell, on co-fixtures' staffed task, whose developer linked PR 9.
+
+use co_core::company::OWNER;
+use co_core::{At, Body, Config, Decision, MemberName, PrSettled, TaskId, Verdict};
+use co_fixtures::github::{Batch, FakeGitHub};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
+use co_github::{Ci, GitHub, MergeMethods, MergeState, MergeStatus, PrState, RollupState};
+use co_messages::envelope::MessageId;
+use co_messages::messages::record::Wake;
+use co_messages::queue::Item;
+use co_store::task::{Carries, NoCarry};
+use co_watch::next::{Move, Next, NextError, Reads, Unknown, Unread};
+
+/// The head a merge of main made on top of [`HEAD`].
+const MERGED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// The review groups the developer's self-review requires.
+const REQUIRED: [&str; 2] = ["security-auditor", "team-lead"];
+
+/// co-fixtures' staffed task and the build's config, whose merge table has the company merge [`REPO`].
+struct Desk {
+    folder: TaskFolder,
+    task: String,
+    config: Config,
+}
+
+impl Desk {
+    fn open() -> Desk {
+        let folder = TaskFolder::open();
+        let task = folder.staffed().id;
+        let config = Config::load(folder.build()).expect("the build's config");
+        Desk { folder, task, config }
+    }
+
+    /// `body` written to the task by `local_<key>`.
+    fn write(&self, key: &str, body: impl Into<Body>) {
+        self.folder
+            .append(&self.task, &session(&format!("local_{key}")), body.into(), None)
+            .expect("a write");
+    }
+
+    /// The developer's self-review at `sha`, requiring the auditor and the team lead.
+    fn self_review(&self, sha: &str) {
+        let own = Verdict {
+            sha: Some(sha.into()),
+            required: REQUIRED.iter().map(|group| vec![(*group).to_owned()]).collect(),
+            ..verdict_of("developer", Decision::Approve)
+        };
+        self.write("developer", own);
+    }
+
+    /// `role`'s `decision` at HEAD, by the member of that key.
+    fn verdict(&self, role: &str, decision: Decision) {
+        self.write(role, verdict_of(role, decision));
+    }
+
+    /// The PR at its merge turn: self-reviewed and approved at HEAD.
+    fn at_merge(&self) {
+        self.self_review(HEAD);
+        self.verdict("security-auditor", Decision::Approve);
+        self.verdict("team-lead", Decision::Approve);
+    }
+
+    /// What waits on `local_<key>`, reading `github` and counting what `carry` carries.
+    fn next(&self, key: &str, github: Option<&dyn GitHub>, carry: &mut dyn Carries) -> Result<Next, NextError> {
+        let reads = Reads {
+            store: self.folder.store(),
+            build: self.folder.build(),
+            merge: &self.config.approvals.merge,
+            github,
+        };
+        Next::of(&format!("local_{key}"), &reads, carry, Vec::new())
+    }
+
+    /// What waits on `local_<key>` with no GitHub and no carry.
+    fn moves(&self, key: &str) -> Vec<Move> {
+        self.next(key, None, &mut NoCarry).expect("the moves").moves
+    }
+
+    /// The move `local_<key>` owes on PR 9, as the owner watch words it.
+    fn on_pr(&self, why: &str) -> Move {
+        Move {
+            task: self.task.clone(),
+            pr: URL.to_owned(),
+            why: format!("{URL}: {why}"),
+        }
+    }
+}
+
+/// GitHub with PR 9 open and clean to merge, and its CI as `ci`.
+fn github(ci: Ci) -> FakeGitHub {
+    let state = MergeState {
+        status: MergeStatus::Clean,
+        decision: None,
+        rebaseable: true,
+        state: PrState::Open,
+        stacked_on: None,
+        into_default: true,
+    };
+    FakeGitHub {
+        merge_state: [(URL.to_owned(), state)].into(),
+        ci: [(URL.to_owned(), ci)].into(),
+        ..FakeGitHub::default()
+    }
+}
+
+/// CI at `head` of PR 9 as `state`, with `failing` named.
+fn ci(head: &str, state: RollupState, failing: &[&str]) -> Ci {
+    Ci {
+        failing: failing.iter().map(|name| (*name).to_owned()).collect(),
+        ..Ci::at(head, Some(state), "t9", "main")
+    }
+}
+
+/// A carry that counts the verdicts at HEAD at MERGED, a merge of main on top of it.
+struct MainMerged;
+
+impl Carries for MainMerged {
+    fn heads(&mut self, _url: &str, sha: &str) -> Vec<String> {
+        if sha == MERGED {
+            vec![HEAD.to_owned()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn kept(&mut self, _url: &str, sha: &str, _verdict: &Verdict) -> bool {
+        sha == MERGED
+    }
+
+    fn hold(&mut self, _held: bool) {}
+}
+
+/// An ask, or an unread message, from dev-4, `id`.
+fn item(id: &str, ask: bool) -> Item {
+    let (id, from): (MessageId, _) = (id.parse().expect("an id"), MemberName("dev-4".into()));
+    let at: At = "2026-12-18T10:00:00+00:00".parse().expect("a moment");
+    if ask {
+        Item::Ask {
+            id,
+            from,
+            at,
+            review: None,
+        }
+    } else {
+        Item::Unread {
+            id,
+            from,
+            at,
+            wake: Wake::Now,
+            landed: None,
+        }
+    }
+}
+
+/// A task id, `id`.
+fn task(id: &str) -> TaskId {
+    id.parse().expect("a task id")
+}
+
+fn every() -> Next {
+    let pr = "https://github.com/o/r/pull/5";
+    Next {
+        moves: vec![
+            Move {
+                task: "T-0071".to_owned(),
+                pr: pr.to_owned(),
+                why: format!("{pr}: review it; {pr}: merge it; plain"),
+            },
+            Move {
+                task: "T-0001".to_owned(),
+                pr: String::new(),
+                why: ": answer the question; other".to_owned(),
+            },
+        ],
+        asks: vec![item("M-0001", true), item("M-0002", true)],
+        lessons: vec![task("T-0073")],
+        red: vec!["https://github.com/o/r/pull/9".to_owned()],
+        unread: vec![
+            Unread {
+                task: "T-0071".to_owned(),
+                pr: "https://github.com/o/r/pull/7".to_owned(),
+                unknown: Unknown::Merge,
+            },
+            Unread {
+                task: "T-0071".to_owned(),
+                pr: "https://github.com/o/r/pull/8".to_owned(),
+                unknown: Unknown::Ci,
+            },
+        ],
+    }
+}
+
+/// Moves print as nextmoves.py's `Next.text` printed them. Break: dropping the PR prefix strip prints `review it` as
+/// `https://github.com/o/r/pull/5: review it`.
+#[test]
+fn the_report_prints_a_line_each() {
+    assert_eq!(
+        every().to_string(),
+        "move: T-0071 https://github.com/o/r/pull/5: review it; merge it; plain\n\
+         move: T-0001: answer the question; other\n\
+         ask: M-0001 from dev-4, unanswered\n\
+         ask: M-0002 from dev-4, unanswered\n\
+         lessons: T-0073: write yours (co lessons T-0073 --body-file -, rows or none)\n\
+         CI red: https://github.com/o/r/pull/9\n\
+         unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
+         another's\n\
+         unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n"
+    );
+    assert_eq!(Next::default().to_string(), "nothing waits on you\n");
+}
+
+/// The author owes a fix once the team lead asked changes and every seat at the head answered. Break: read
+/// moves from `turn.notify` alone, and the lead's changes ring nobody.
+#[test]
+fn an_author_owes_a_fix_after_changes() {
+    let desk = Desk::open();
+    desk.self_review(HEAD);
+    desk.verdict("team-lead", Decision::Changes);
+    desk.verdict("security-auditor", Decision::Approve);
+    assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
+    assert_eq!(desk.moves("team-lead"), []);
+}
+
+/// A seat bound to a required group owes its verdict while the review waits on it.
+#[test]
+fn a_seat_holder_sees_the_review_waiting_on_it() {
+    let desk = Desk::open();
+    desk.self_review(HEAD);
+    let why = "your verdict (security-auditor, team-lead missing)";
+    assert_eq!(desk.moves("security-auditor"), [desk.on_pr(why)]);
+    assert_eq!(desk.moves("developer"), []);
+}
+
+/// A head that only merged main keeps the approves its base carried: the review moves no seat, and the
+/// company repo's merge is the manager's. Break: read the turns with no carry, and the auditor and the lead are asked
+/// again.
+#[test]
+fn a_head_that_only_merged_main_shows_no_review_move() {
+    let desk = Desk::open();
+    desk.at_merge();
+    desk.self_review(MERGED);
+    let github = github(ci(MERGED, RollupState::Success, &[]));
+    let carried = desk
+        .next("security-auditor", Some(&github), &mut MainMerged)
+        .expect("the moves");
+    assert_eq!(carried, Next::default());
+    let merge = desk.next("manager", Some(&github), &mut MainMerged).expect("the moves");
+    assert_eq!(
+        merge.moves,
+        [desk.on_pr(&format!("your merge, under {OWNER}'s window"))]
+    );
+    let uncarried = desk
+        .next("security-auditor", Some(&github), &mut NoCarry)
+        .expect("the moves");
+    assert_eq!(uncarried.moves.len(), 1, "{uncarried}");
+}
+
+/// CI red at the head of a move's PR shows; passed at the head, and a red of jobs GitHub never started for the
+/// account's billing, do not. Break: call any FAILURE red, and every PR reads red under a billing stop.
+#[test]
+fn red_at_the_head_shows_and_a_billing_refusal_does_not() {
+    let desk = Desk::open();
+    let red = github(ci(HEAD, RollupState::Failure, &["Tests"]));
+    let next = desk.next("developer", Some(&red), &mut NoCarry).expect("the moves");
+    assert_eq!(next.red, [URL]);
+    let passed = github(ci(HEAD, RollupState::Success, &[]));
+    let next = desk.next("developer", Some(&passed), &mut NoCarry).expect("the moves");
+    assert_eq!((next.red, next.unread), (Vec::new(), Vec::new()));
+    let refused = github(Ci {
+        refused: vec!["Tests".into()],
+        ..ci(HEAD, RollupState::Failure, &["Tests"])
+    });
+    let next = desk.next("developer", Some(&refused), &mut NoCarry).expect("the moves");
+    assert_eq!(next.red, Vec::<String>::new());
+}
+
+/// A PR whose CI or merge state GitHub did not tell prints as unread, never as passed or as nobody's move. Break: fold
+/// a failed read into an empty answer, and the author's red PR reads passed.
+#[test]
+fn a_pr_github_did_not_tell_is_unread() {
+    let desk = Desk::open();
+    let failing = FakeGitHub {
+        failing: [Batch::Checks].into(),
+        ..github(ci(HEAD, RollupState::Failure, &["Tests"]))
+    };
+    let next = desk.next("developer", Some(&failing), &mut NoCarry).expect("the moves");
+    let unread = Unread {
+        task: desk.task.clone(),
+        pr: URL.to_owned(),
+        unknown: Unknown::Ci,
+    };
+    assert_eq!((next.red, next.unread), (Vec::new(), vec![unread.clone()]));
+    let unlisted = FakeGitHub {
+        ci: [].into(),
+        ..github(ci(HEAD, RollupState::Success, &[]))
+    };
+    let next = desk
+        .next("developer", Some(&unlisted), &mut NoCarry)
+        .expect("the moves");
+    assert_eq!(next.unread, [unread]);
+
+    desk.at_merge();
+    let untold = FakeGitHub {
+        failing: [Batch::MergeStates].into(),
+        ..github(ci(HEAD, RollupState::Success, &[]))
+    };
+    let next = desk.next("developer", Some(&untold), &mut NoCarry).expect("the moves");
+    let unread = Unread {
+        task: desk.task.clone(),
+        pr: URL.to_owned(),
+        unknown: Unknown::Merge,
+    };
+    assert_eq!((next.moves, next.unread), (Vec::new(), vec![unread]));
+}
+
+/// A PR GitHub reports merged waits on co's sync, and one the task records settled is nobody's: neither is a move.
+#[test]
+fn a_merged_pr_drops() {
+    let desk = Desk::open();
+    desk.at_merge();
+    let merged = FakeGitHub {
+        merge_state: [(
+            URL.to_owned(),
+            MergeState {
+                status: MergeStatus::Unknown,
+                decision: None,
+                rebaseable: true,
+                state: PrState::Merged,
+                stacked_on: None,
+                into_default: true,
+            },
+        )]
+        .into(),
+        ..github(ci(HEAD, RollupState::Success, &[]))
+    };
+    let next = desk.next("manager", Some(&merged), &mut NoCarry).expect("the moves");
+    assert_eq!(next.moves, []);
+    let settled = PrSettled {
+        url: URL.to_owned(),
+        state: "merged".to_owned(),
+    };
+    desk.write("developer", settled);
+    let next = desk.next(
+        "manager",
+        Some(&github(ci(HEAD, RollupState::Success, &[]))),
+        &mut NoCarry,
+    );
+    assert_eq!(next.expect("the moves").moves, []);
+}
+
+/// A PR GitHub cannot rebase is its author's to open again only where the repo merges by rebase alone.
+#[test]
+fn an_unrebaseable_pr_is_its_authors_only_where_the_repo_rebases_alone() {
+    let desk = Desk::open();
+    desk.at_merge();
+    let unrebaseable = |rebase_alone: bool| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        if let Some(state) = github.merge_state.get_mut(URL) {
+            state.rebaseable = false;
+        }
+        let methods = MergeMethods {
+            rebase: true,
+            merge: !rebase_alone,
+            squash: false,
+        };
+        github.methods = [(REPO.to_owned(), methods)].into();
+        github
+    };
+    let rebased = unrebaseable(true);
+    let next = desk.next("developer", Some(&rebased), &mut NoCarry).expect("the moves");
+    let why = "open it again from main with its own commits: GitHub cannot rebase it";
+    assert_eq!(next.moves, [desk.on_pr(why)]);
+    let merged = unrebaseable(false);
+    let next = desk.next("manager", Some(&merged), &mut NoCarry).expect("the moves");
+    assert_eq!(next.moves, [desk.on_pr(&format!("your merge, under {OWNER}'s window"))]);
+}
+
+/// The asks of the queue and the lessons rows it holds the member to print; its unread messages do not, since
+/// `co msg inbox` lists those. Break: drop the queue's lessons items, and a member whose Stop hook holds on an owed row
+/// reads "nothing waits on you".
+#[test]
+fn only_the_queues_asks_and_owed_lessons_print() {
+    let desk = Desk::open();
+    let reads = Reads {
+        store: desk.folder.store(),
+        build: desk.folder.build(),
+        merge: &desk.config.approvals.merge,
+        github: None,
+    };
+    let lessons = Item::Lessons { task: task("T-0073") };
+    let queue = vec![item("M-0007", false), item("M-0008", true), lessons];
+    let next = Next::of("local_architect", &reads, &mut NoCarry, queue).expect("the moves");
+    assert_eq!(
+        (&next.asks, &next.lessons),
+        (&vec![item("M-0008", true)], &vec![task("T-0073")])
+    );
+    assert_eq!(
+        next.to_string(),
+        "ask: M-0008 from dev-4, unanswered\n\
+         lessons: T-0073: write yours (co lessons T-0073 --body-file -, rows or none)\n"
+    );
+}
+
+/// A session on no task and not on the staff has nothing that can wait on it.
+#[test]
+fn a_stranger_is_refused() {
+    let desk = Desk::open();
+    let found = desk.next("stranger", None, &mut NoCarry);
+    assert!(
+        matches!(&found, Err(NextError::Stranger(who)) if who == "local_stranger"),
+        "{found:?}"
+    );
+    assert_eq!(
+        NextError::Stranger("local_stranger".to_owned()).to_string(),
+        "session local_stranger is neither on the staff nor a member of an open task, so nothing waits on it"
+    );
+    assert_eq!(
+        desk.next("architect", None, &mut NoCarry).expect("the moves"),
+        Next::default()
+    );
+}

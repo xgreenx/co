@@ -1,0 +1,69 @@
+//! What we have already that is nearest to a note: the decision it rests on, the lines members read without any note,
+//! and the live notes.
+
+use co_core::Refusal;
+use co_ledger::decisions::Ledger;
+use co_ledger::notes::{Notes, Source, Standing};
+use co_memory::search::Bm25;
+use co_reader::Opened;
+use co_roles::roles::Catalog;
+use co_store::store::Store;
+
+use super::{NEAREST, ToldLines};
+use crate::Company;
+
+/// Where what we have stands.
+pub(crate) struct Have<'h, 'c> {
+    /// The company.
+    pub(crate) company: &'h Company<'c>,
+    /// Its store.
+    pub(crate) store: &'h Store,
+    /// Every note.
+    pub(crate) notes: &'h Notes,
+}
+
+impl Have<'_, '_> {
+    /// What is nearest to `standing`.
+    pub(crate) fn of(&self, standing: &Standing) -> Result<Vec<Opened>, Refusal> {
+        let form = &standing.note.form;
+        let text = form.text.to_string();
+        let mut have = Vec::new();
+        if let Source::Decision { id } = &form.source {
+            let ledger = Ledger::of(self.store).map_err(|e| Refusal::new(e.to_string()))?;
+            let newest = ledger.newest();
+            let decision = newest.iter().find(|decision| decision.id == *id);
+            have.extend(decision.map(|decision| Opened {
+                place: "the decision it rests on, which `co recall` finds".to_owned(),
+                text: decision.line(),
+            }));
+        }
+        let build = self.company.build();
+        let roles: Vec<String> = Catalog::load(build)
+            .map_err(|e| Refusal::new(format!("the roles: {e}")))?
+            .roles
+            .into_keys()
+            .collect();
+        let told = ToldLines::of(build, &roles);
+        have.extend(told.nearest(&text, &form.roles).lines().map(|line| Opened {
+            place: format!("read by members without any note, {}", line.place),
+            text: line.text.clone(),
+        }));
+        have.extend(self.live(standing, &text));
+        Ok(have)
+    }
+
+    /// The live notes nearest to `text`, the text of `standing`, without that note and those it replaces.
+    fn live(&self, standing: &Standing, text: &str) -> Vec<Opened> {
+        let replaced: Vec<_> = standing.note.form.replaced().collect();
+        let others = self.notes.live().filter_map(|other| {
+            let id = other.note.id;
+            (id != standing.note.id && !replaced.contains(&id)).then(|| Opened {
+                place: format!("live note {id}"),
+                text: other.note.form.text.to_string(),
+            })
+        });
+        let others: Vec<Opened> = others.collect();
+        let best = Bm25::of(others.iter().map(|other| other.text.as_str())).scored(text, NEAREST);
+        best.into_iter().map(|(at, _)| others[at].clone()).collect()
+    }
+}

@@ -1,0 +1,152 @@
+//! One member's part of the messages log: its unread messages, its queue of asks and its last message's place.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use co_core::At;
+
+use super::record::{MessageId, Sent, Until};
+use crate::envelope::Prompting;
+
+/// What the messages log holds for one member, as far as its commands ask.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inbox {
+    /// The messages to the member it has not read, by their place in the log: in the order logged.
+    unread: BTreeMap<u64, Sent>,
+    /// Each unread message's id and place: a read finds the messages it clears without a walk of `unread`.
+    places: BTreeSet<(MessageId, u64)>,
+    /// Its asks not resolved yet, in the order logged.
+    asks: Vec<Ask>,
+    /// The place in the log of the last message that reached the member: the first message folded is 1.
+    place: Option<u64>,
+    /// Read marks logged ahead of the message they name, which a log merged out of order holds.
+    ahead: Ahead,
+}
+
+/// An ask of the member's: a message that waits in its queue until the member answers it, hands it on or parks it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Ask {
+    sent: Sent,
+    /// The event a park waits for, until it comes.
+    parked: Option<Until>,
+}
+
+impl Ask {
+    /// Whether it stands in the queue at `now`: never parked, or its park's event came.
+    fn queued(&self, now: At) -> bool {
+        match &self.parked {
+            None => true,
+            Some(Until::Time(at)) => *at <= now,
+            Some(Until::Answer(_) | Until::Settled(_)) => false,
+        }
+    }
+}
+
+/// What names a message the member has not got yet: the highest id it got, and the read marks past it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Ahead {
+    got: Option<MessageId>,
+    read: BTreeSet<MessageId>,
+}
+
+impl Inbox {
+    /// A message reaching the member, the `place`-th message in the log.
+    pub(crate) fn got(&mut self, sent: &Sent, place: u64) {
+        self.place = Some(place);
+        self.ahead.got = self.ahead.got.max(Some(sent.id));
+        if !self.ahead.read.contains(&sent.id) {
+            self.unread.insert(place, sent.clone());
+            self.places.insert((sent.id, place));
+        }
+    }
+
+    /// A message that asks the member, which reached it already: it waits in the queue until resolved.
+    pub(crate) fn add_ask(&mut self, sent: &Sent) {
+        self.asks.push(Ask {
+            sent: sent.clone(),
+            parked: None,
+        });
+    }
+
+    /// The member's read mark of a message: each unread one with its id leaves, found through `places`.
+    pub(crate) fn read(&mut self, id: MessageId) {
+        if self.ahead.got.is_none_or(|got| id > got) {
+            self.ahead.read.insert(id);
+        }
+        while let Some(place) = self.unread_place(id) {
+            self.places.remove(&(id, place));
+            self.unread.remove(&place);
+        }
+    }
+
+    /// The place in the log of the first unread message with id `id`.
+    fn unread_place(&self, id: MessageId) -> Option<u64> {
+        self.places
+            .range((id, u64::MIN)..=(id, u64::MAX))
+            .next()
+            .map(|&(_, place)| place)
+    }
+
+    /// The member's answer to its ask `id`, or its hand of it to another member: the ask leaves the queue.
+    pub(crate) fn resolved(&mut self, id: MessageId) {
+        self.asks.retain(|a| a.sent.id != id);
+    }
+
+    /// The member's park of its ask `id` until `until`.
+    pub(crate) fn park(&mut self, id: MessageId, until: &Until) {
+        if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
+            ask.parked = Some(until.clone());
+        }
+    }
+
+    /// Parks each ask parked until `event` until `instead`.
+    pub(crate) fn reparked(&mut self, event: &Until, instead: &Until) {
+        self.asks
+            .iter_mut()
+            .filter(|a| a.parked.as_ref() == Some(event))
+            .for_each(|a| a.parked = Some(instead.clone()));
+    }
+
+    /// Returns each ask parked until `event` to the queue: the event came.
+    pub(crate) fn returned(&mut self, event: &Until) {
+        self.asks
+            .iter_mut()
+            .filter(|a| a.parked.as_ref() == Some(event))
+            .for_each(|a| a.parked = None);
+    }
+
+    /// The messages to the member it has not read, in the order logged.
+    pub fn unread(&self) -> impl Iterator<Item = &Sent> {
+        self.unread.values()
+    }
+
+    /// Its unread messages that prompt it now, in the order logged.
+    pub fn prompting(&self) -> impl Iterator<Item = Prompting> + '_ {
+        self.unread().filter(|sent| sent.prompts()).map(|sent| Prompting {
+            id: sent.id,
+            summons: sent.summons(),
+        })
+    }
+
+    /// The member's queue at `now`: its asks it has not answered, handed on or parked, and each parked one
+    /// whose event came, in the order logged.
+    pub fn queue(&self, now: At) -> impl Iterator<Item = &Sent> {
+        self.asks.iter().filter(move |a| a.queued(now)).map(|a| &a.sent)
+    }
+
+    /// The member's ask `id` it has not resolved, parked or not: the one an answer, a hand or a park of it names.
+    pub fn ask(&self, id: MessageId) -> Option<&Sent> {
+        self.asks.iter().map(|a| &a.sent).find(|m| m.id == id)
+    }
+
+    /// The place in the log of the last message that reached the member.
+    pub(crate) fn place(&self) -> Option<u64> {
+        self.place
+    }
+
+    /// The member's load at `now` for a dispatch: its unread messages that prompt and the asks in its queue it read;
+    /// a notice that rides is no work until the member's next wake.
+    pub fn load(&self, now: At) -> usize {
+        let read = |a: &&Ask| self.unread_place(a.sent.id).is_none();
+        self.unread().filter(|m| m.prompts()).count() + self.asks.iter().filter(read).filter(|a| a.queued(now)).count()
+    }
+}

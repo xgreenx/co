@@ -1,0 +1,807 @@
+//! Task events: the versioned lines of a task's `events.jsonl`.
+//!
+//! A line is `{"v":…,"at":…,"kind":…,"session":…,<the body's fields in declaration order>}`, compact, with every
+//! character outside the control range written as itself. Writers at newer commits share the log, so a reader skips a
+//! kind it does not know and fields it does not know, and a field a line predates takes its default.
+
+use std::fmt;
+use std::str::FromStr;
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::at::{At, AtError};
+use crate::config::Group;
+use crate::row_id::DecisionId;
+
+/// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
+pub fn json_lines(text: &str) -> Vec<&str> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.strip_suffix('\n').unwrap_or(text).split('\n').collect()
+}
+
+/// Why a line reads as no event.
+#[derive(Debug, thiserror::Error)]
+pub enum EventError {
+    /// A line written by a newer co, in a format this one would misread.
+    #[error("event version {found}, this co reads up to {max}: update the main checkout", max = Event::VERSION)]
+    Newer {
+        /// The line's version.
+        found: u32,
+    },
+    /// A line without a version, or with one no co wrote.
+    #[error("event version {found:?}, this co reads 1 to {max}", max = Event::VERSION)]
+    Unversioned {
+        /// The line's version, when it has a number there.
+        found: Option<u32>,
+    },
+    /// A line of a known kind without its `at` or `session`.
+    #[error("a {kind} event without its {field}")]
+    Envelope {
+        /// The line's kind.
+        kind: String,
+        /// The missing field.
+        field: &'static str,
+    },
+    /// A decision other than `approve` and `changes`.
+    #[error("no decision {found:?}: approve or changes")]
+    Decision {
+        /// The text given.
+        found: String,
+    },
+    /// A line of a known kind whose `at` names no moment in co's form.
+    #[error("a {kind} event at no moment: {source}")]
+    At {
+        /// The line's kind.
+        kind: String,
+        /// Why its `at` reads as none.
+        source: Box<AtError>,
+    },
+    /// A line that is no JSON object of the shape its kind takes.
+    #[error("unreadable event: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// A review's decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Decision {
+    /// The change may go on.
+    Approve,
+    /// The change needs another round.
+    Changes,
+}
+
+impl Decision {
+    fn word(self) -> &'static str {
+        match self {
+            Decision::Approve => "approve",
+            Decision::Changes => "changes",
+        }
+    }
+}
+
+impl fmt::Display for Decision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.word())
+    }
+}
+
+impl FromStr for Decision {
+    type Err = EventError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        [Decision::Approve, Decision::Changes]
+            .into_iter()
+            .find(|d| d.word() == text)
+            .ok_or_else(|| EventError::Decision { found: text.to_owned() })
+    }
+}
+
+/// Who can reach a finding: anyone an outsider can send or arrange, or only our own misuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trigger {
+    /// Anything an outsider can send or arrange.
+    Realistic,
+    /// Only our own misuse, or a setup no outsider can arrange.
+    Crafted,
+}
+
+impl fmt::Display for Trigger {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Trigger::Realistic => "realistic",
+            Trigger::Crafted => "crafted",
+        })
+    }
+}
+
+/// What a finding's fix costs: small, or costly (a lot of rework, a breaking change, code left inconsistent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fix {
+    /// A small fix.
+    Small,
+    /// A costly fix.
+    Costly,
+}
+
+impl fmt::Display for Fix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Fix::Small => "small",
+            Fix::Costly => "costly",
+        })
+    }
+}
+
+/// How much of a PR a typed review read: the whole change, or the change since its reviewer's own last verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    /// The whole change.
+    Whole,
+    /// The change since the reviewer's own last verdict.
+    Since,
+}
+
+/// A finding of a typed verdict as its event keeps it: where it is, its two tags and its text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tags {
+    /// The `file:line` it is at, or the code it reaches through a cited caller.
+    #[serde(rename = "where")]
+    pub place: String,
+    /// Who can reach it.
+    pub trigger: Trigger,
+    /// What its fix costs.
+    pub fix: Fix,
+    /// The card or decision rule it breaks.
+    pub rule: String,
+    /// What is wrong there.
+    #[serde(default)]
+    pub text: String,
+}
+
+impl Tags {
+    /// A finding is dropped only when only a crafted setup reaches it and its fix is costly.
+    pub fn kept(&self) -> bool {
+        !(self.trigger == Trigger::Crafted && self.fix == Fix::Costly)
+    }
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// A task's creation: its title and the repos it starts in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Created {
+    /// The task's title.
+    pub title: String,
+    /// The repos it works in, `owner/name`.
+    pub repos: Vec<String>,
+}
+
+/// A member bound to a role on the task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assigned {
+    /// The role.
+    pub role: String,
+    /// The member's id.
+    pub member: String,
+    /// The member's session name.
+    #[serde(default)]
+    pub name: String,
+    /// The one repo the binding covers; none for every repo of the task.
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// A peer developer's binding: the member whose PRs it reviews, so the turn wakes it and no other author.
+    #[serde(default)]
+    pub reviews: String,
+}
+
+/// A member's role on a task ends, as at a handover to another session; what it wrote stays its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unassigned {
+    /// The member's id.
+    pub member: String,
+}
+
+/// A standing member takes an open plan row marked free for its role, and with it that role on the task, in the
+/// repos the row names: none when it names none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Taken {
+    /// The role.
+    pub role: String,
+    /// The member's id.
+    pub member: String,
+    /// The member's session name.
+    pub name: String,
+    /// The row's id.
+    pub row: String,
+    /// The repos the row names.
+    #[serde(default)]
+    pub repos: Vec<String>,
+}
+
+/// A Claude session joined the task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Joined {
+    /// The Claude session's id.
+    pub claude_session: String,
+}
+
+/// Which steps a triaged task walks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RouteName {
+    /// Triage straight to execution.
+    Direct,
+    /// Every step.
+    Discovery,
+}
+
+impl fmt::Display for RouteName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            RouteName::Direct => "direct",
+            RouteName::Discovery => "discovery",
+        })
+    }
+}
+
+/// The task's route, from the triage answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Routed {
+    /// Its name.
+    pub route: RouteName,
+    /// Each triage question's answer, in the routing table's order.
+    pub answers: IndexMap<String, bool>,
+    /// The roles whose agreement the route needs.
+    pub agree: Vec<String>,
+    /// The note the route was taken with.
+    #[serde(default)]
+    pub note: String,
+}
+
+/// A flow step the task took.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepTaken {
+    /// The step's name.
+    pub step: String,
+    /// Why; its prefix says who took it when co did.
+    #[serde(default)]
+    pub note: String,
+}
+
+impl StepTaken {
+    /// The note of a step co takes because the task's events already decided it.
+    pub const AUTO: &str = "auto:";
+    /// The closing note of a task whose work merged before its steps caught up.
+    pub const FINISHED: &str = "finished:";
+}
+
+/// The members a task's close left owing a row of its `lessons.md`, by session: each one's queue holds the task until
+/// that row is in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LessonsOwed {
+    /// The members' sessions.
+    pub members: Vec<String>,
+}
+
+/// A PR the member running `co pr link` linked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrLinked {
+    /// The PR's link.
+    pub url: String,
+    /// Its GitHub login when someone outside the company opened it, else empty.
+    #[serde(default)]
+    pub author: String,
+}
+
+/// The GitHub login of someone outside the company who opened a linked PR, read from GitHub for a link that recorded
+/// no author: the member who linked it stays its linker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrOutside {
+    /// The PR's link.
+    pub url: String,
+    /// The opener's login.
+    pub author: String,
+}
+
+/// A linked PR's state on GitHub once it settles or reopens: merged or closed is no one's turn after it; open is a
+/// closed PR reopened, whose turns start again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrSettled {
+    /// The PR's link.
+    pub url: String,
+    /// `merged`, `closed` or `open`.
+    pub state: String,
+}
+
+/// A linked PR that merges only once another linked PR settles.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrHeld {
+    /// The held PR's link.
+    pub url: String,
+    /// The PR it waits on.
+    pub until: String,
+}
+
+/// A linked PR its team lead tagged with an importance of routing.toml: that importance's review groups join the
+/// ones its paths name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrTagged {
+    /// The PR's link.
+    pub url: String,
+    /// The importance.
+    pub importance: String,
+    /// The importance's review groups when it was tagged.
+    #[serde(default)]
+    pub groups: Vec<Group>,
+}
+
+/// A tag its team lead took back from a linked PR: that importance's review groups leave it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrUntagged {
+    /// The PR's link.
+    pub url: String,
+    /// The importance.
+    pub importance: String,
+}
+
+/// A message in a PR's review thread; its text is in the task's `threads/` file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    /// The subject the thread is about.
+    pub subject: String,
+    /// The head it was written at.
+    pub sha: String,
+    /// The writer's role.
+    pub role: String,
+    /// The review groups the head needed.
+    #[serde(default)]
+    pub required: Vec<Group>,
+    /// The writer's session name.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// A review's verdict on a subject at a head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verdict {
+    /// The subject: a PR link, a release, a push or `route`.
+    pub subject: String,
+    /// The head it judged; none for the route.
+    pub sha: Option<String>,
+    /// The reviewer's role.
+    pub role: String,
+    /// The decision.
+    pub decision: Decision,
+    /// The checks it claims.
+    #[serde(default)]
+    pub checks: Vec<String>,
+    /// The verdict's note.
+    #[serde(default)]
+    pub note: String,
+    /// The review groups the head needed.
+    #[serde(default)]
+    pub required: Vec<Group>,
+    /// The reviewer's session name.
+    #[serde(default)]
+    pub name: String,
+    /// The tip of a PR verdict's base branch as GitHub held it at the head; none where not read.
+    #[serde(
+        default,
+        deserialize_with = "none_when_empty",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub base_sha: Option<String>,
+    /// A typed verdict's findings (`co verdict --findings`), in the order the thread numbers them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Tags>,
+    /// What a typed review read; none for any other verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<Scope>,
+    /// The commit a typed since-read ran from: its reviewer's own last typed verdict's head; none for a whole read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_base: Option<String>,
+    /// The commit a since-run ran from; none for a run of the whole change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// The length of the diff since that commit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub since_bytes: u64,
+}
+
+impl Verdict {
+    /// The check by which an approve names the owner's decision that covers its change: this and the decision's id.
+    pub const COVERS: &str = "covers:";
+
+    /// The `covers:` checks among `checks` that name no decision id, in their order: `covers:P-42`, `covers:the drop`.
+    pub fn misnamed_covers(checks: &[String]) -> Vec<&str> {
+        checks
+            .iter()
+            .filter(|c| {
+                c.strip_prefix(Self::COVERS)
+                    .is_some_and(|id| id.parse::<DecisionId>().is_err())
+            })
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Whether it names any decision as covering its change, even where it names several.
+    pub fn claims_cover(&self) -> bool {
+        self.checks.iter().any(|c| c.starts_with(Self::COVERS))
+    }
+
+    /// The one decision an approve says covers the change; none for none, for several, or for a text that is no id.
+    pub fn covers(&self) -> Option<DecisionId> {
+        let mut named = self
+            .checks
+            .iter()
+            .filter_map(|check| check.strip_prefix(Self::COVERS))
+            .map(|id| id.parse::<DecisionId>().ok());
+        let one = named.next()??;
+        (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
+    }
+
+    /// Whether it read only the change since an earlier commit of its reviewer's: a typed since-read, or a since-run a
+    /// co from before `read` kept in `since`.
+    pub fn read_since(&self) -> bool {
+        self.since_base.is_some() || self.since.is_some()
+    }
+}
+
+/// A text a line holds; none for an empty one, as a line says where there was nothing to write.
+fn none_when_empty<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Some(String::deserialize(d)?).filter(|text| !text.is_empty()))
+}
+
+/// A question a member put to someone above it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Blocker {
+    /// The blocker's id.
+    pub id: String,
+    /// The asker's role.
+    pub role: String,
+    /// What blocks.
+    pub what: String,
+    /// Whom it goes to.
+    pub to: String,
+    /// The options it names.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// The option it recommends.
+    #[serde(default)]
+    pub recommend: String,
+}
+
+/// The company's commit a task's prompts come from, for its whole life.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pinned {
+    /// The commit.
+    pub commit: String,
+}
+
+/// The task runs until the manager closes it: no merge or lessons write takes it past execution.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {}
+
+/// Repos the manager added to a running task, after those its `created` event named.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReposAdded {
+    /// The repos.
+    pub repos: Vec<String>,
+}
+
+/// Repos the manager took off a running task: its PRs no longer link there, and its members' gh and git writes no
+/// longer reach them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReposRemoved {
+    /// The repos.
+    pub repos: Vec<String>,
+}
+
+/// The answer to a blocker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resolved {
+    /// The blocker's id.
+    pub blocker: String,
+    /// The decision.
+    pub decision: String,
+}
+
+/// The owner's grant to merge one PR at one head, in a repo the owner merges: the prompt typed into the manager's
+/// session, by its entry's id, with its words, when it was sent, and the manager's conversation it is in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Granted {
+    /// The PR's link.
+    pub subject: String,
+    /// The head.
+    pub sha: String,
+    /// The prompt's entry id.
+    pub entry: String,
+    /// The prompt's words.
+    pub words: String,
+    /// When it was sent.
+    pub said: String,
+    /// The manager's conversation.
+    pub conversation: String,
+}
+
+/// The owner's grant to act on one PR opened outside the company as on the company's own: push to its branch and mark
+/// it ready, with no head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActGranted {
+    /// The PR's link.
+    pub subject: String,
+    /// The prompt's entry id.
+    pub entry: String,
+    /// The prompt's words.
+    pub words: String,
+    /// When it was sent.
+    pub said: String,
+    /// The manager's conversation.
+    pub conversation: String,
+}
+
+/// A dispatch the shim ran from the owner's account, recorded before gh runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dispatched {
+    /// The dispatch's subject.
+    pub subject: String,
+    /// The entry of the grant it spends, so the grant runs once; empty for a free run or one under a window.
+    pub entry: String,
+    /// The entry of the window it ran under, which nothing spends.
+    #[serde(default)]
+    pub window: String,
+}
+
+/// The run a dispatch from the owner's account started, by the id gh printed after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DispatchStarted {
+    /// The dispatch's subject.
+    pub subject: String,
+    /// The repository.
+    pub repo: String,
+    /// The workflow.
+    pub workflow: String,
+    /// The run's id.
+    pub run: u64,
+    /// The inputs the gate read, as name and value.
+    pub inputs: Vec<(String, String)>,
+    /// A window destroy's probe run.
+    #[serde(default)]
+    pub probe: u64,
+    /// The deletes that probe printed.
+    #[serde(default)]
+    pub deletes: Vec<String>,
+}
+
+/// A merge the shim ran from the owner's account, recorded before gh runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Merged {
+    /// The PR's link.
+    pub subject: String,
+    /// The head it merges.
+    pub sha: String,
+    /// The entry of the owner's grant it rests on; empty where none is needed.
+    pub entry: String,
+}
+
+/// The owner's grant to run one command once from the manager's session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunGranted {
+    /// The prompt's id and the command's place among those it granted, `<uuid>/<n>`.
+    pub entry: String,
+    /// The argv as `shlex.join` writes it.
+    pub command: String,
+    /// The directory it runs in.
+    pub cwd: String,
+    /// That directory's git HEAD, when it is a worktree.
+    pub head: String,
+    /// A digest of its tracked edits, when it is a worktree.
+    pub tree: String,
+    /// Until when it holds.
+    pub until: String,
+    /// The prompt's words.
+    pub words: String,
+    /// When it was sent.
+    pub said: String,
+    /// The manager's conversation.
+    pub conversation: String,
+}
+
+/// The owner's leave over `scopes`, each a repository or every repository of one owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowGranted {
+    /// The prompt's entry id.
+    pub entry: String,
+    /// The repositories or owners.
+    pub scopes: Vec<String>,
+    /// Until when it holds.
+    pub until: String,
+    /// The prompt's words.
+    pub words: String,
+    /// When it was sent.
+    pub said: String,
+    /// The manager's conversation.
+    pub conversation: String,
+    /// Only acting on outside PRs, with no `until`.
+    #[serde(default)]
+    pub acts_only: bool,
+}
+
+/// A granted command `co run` started, recorded before it runs, so its grant runs once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ran {
+    /// The grant's entry.
+    pub entry: String,
+}
+
+/// The fields every line carries before its body.
+#[derive(Deserialize)]
+struct Head {
+    #[serde(default)]
+    v: Option<u32>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    at: Option<String>,
+    #[serde(default)]
+    session: Option<String>,
+}
+
+/// A line as written: the head, then the body's own fields.
+#[derive(Serialize)]
+struct Line<'a, B> {
+    v: u32,
+    at: At,
+    kind: &'static str,
+    session: &'a str,
+    #[serde(flatten)]
+    body: &'a B,
+}
+
+/// Declares [`Body`] from one list of its variants and their kinds: the enum, the kind of each, the reader and the
+/// writer.
+macro_rules! bodies {
+    ($($variant:ident => $kind:literal,)*) => {
+        /// What an event records: one variant per kind.
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub enum Body {
+            $(
+                #[doc = concat!("A `", $kind, "` line.")]
+                $variant($variant),
+            )*
+        }
+
+        impl Body {
+            /// The kind its line names.
+            pub fn kind(&self) -> &'static str {
+                match self {
+                    $(Body::$variant(_) => $kind,)*
+                }
+            }
+
+            /// The body of a line of `kind`; none for a kind this version does not know.
+            fn read(kind: &str, line: &str) -> Result<Option<Body>, serde_json::Error> {
+                Ok(Some(match kind {
+                    $($kind => Body::$variant(serde_json::from_str(line)?),)*
+                    _ => return Ok(None),
+                }))
+            }
+
+            fn write<S: Serializer>(&self, at: At, session: &str, s: S) -> Result<S::Ok, S::Error> {
+                match self {
+                    $(Body::$variant(body) => Line { v: Event::VERSION, at, kind: $kind, session, body }.serialize(s),)*
+                }
+            }
+        }
+
+        $(
+            impl From<$variant> for Body {
+                fn from(body: $variant) -> Body {
+                    Body::$variant(body)
+                }
+            }
+        )*
+    };
+}
+
+bodies! {
+    Created => "created",
+    Assigned => "assigned",
+    Unassigned => "unassigned",
+    Joined => "joined",
+    Routed => "routed",
+    StepTaken => "step",
+    LessonsOwed => "lessons-owed",
+    PrLinked => "pr",
+    PrOutside => "outside",
+    PrSettled => "settled",
+    PrHeld => "held",
+    PrTagged => "tagged",
+    PrUntagged => "untagged",
+    Message => "message",
+    Verdict => "verdict",
+    Blocker => "blocker",
+    Resolved => "resolved",
+    Pinned => "pinned",
+    Standing => "standing",
+    ReposAdded => "repos",
+    ReposRemoved => "repos-removed",
+    Granted => "granted",
+    Dispatched => "dispatched",
+    Merged => "merged",
+    RunGranted => "run-granted",
+    Ran => "ran",
+    WindowGranted => "window-granted",
+    DispatchStarted => "dispatch-started",
+    ActGranted => "act-granted",
+    Taken => "taken",
+}
+
+/// One line of a task's log: when, by which session, and what.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    /// When it was written.
+    pub at: At,
+    /// The writing session's member id.
+    pub session: String,
+    /// What it records.
+    pub body: Body,
+}
+
+impl Event {
+    /// The newest line format this reader reads.
+    ///
+    /// `v` grows when an existing field changes meaning, or a new field changes what the rest of the line means, so a
+    /// reader that skipped it would misread the line. A reader reads every version up to its own, since the log keeps
+    /// its oldest lines for good, and refuses a newer one ([`EventError::Newer`]) instead of guessing; a writer writes
+    /// the lowest version that carries the line's meaning, so readers at older commits keep reading every line that
+    /// needs nothing new.
+    pub const VERSION: u32 = 1;
+
+    /// The event on one line; none for a kind this version does not know.
+    pub fn from_json(line: &str) -> Result<Option<Event>, EventError> {
+        let head: Head = serde_json::from_str(line)?;
+        match head.v {
+            Some(v) if v > Event::VERSION => return Err(EventError::Newer { found: v }),
+            Some(1..) => {}
+            found => return Err(EventError::Unversioned { found }),
+        }
+        let Some(kind) = head.kind else {
+            return Ok(None);
+        };
+        let Some(body) = Body::read(&kind, line)? else {
+            return Ok(None);
+        };
+        let missing = |field| EventError::Envelope {
+            kind: kind.clone(),
+            field,
+        };
+        let at = head.at.ok_or_else(|| missing("at"))?;
+        let at = at.parse().map_err(|source| EventError::At {
+            kind: kind.clone(),
+            source: Box::new(source),
+        })?;
+        let session = head.session.ok_or_else(|| missing("session"))?;
+        Ok(Some(Event { at, session, body }))
+    }
+
+    /// The event as its line, without the line end.
+    pub fn to_json(&self) -> Result<String, EventError> {
+        Ok(serde_json::to_string(self)?)
+    }
+}
+
+impl Serialize for Event {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.body.write(self.at, &self.session, s)
+    }
+}

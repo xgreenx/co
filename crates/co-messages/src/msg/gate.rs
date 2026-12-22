@@ -1,0 +1,97 @@
+//! `queue.gate`: a manager turns the ask gate on or off. Turning it on tells each member, once, which of its
+//! asks were sent before the gate and stay out of its queue; the notice names their ids and senders, never their text.
+
+use std::fmt;
+
+use co_core::{At, MANAGER, MemberName, Refusal};
+
+use crate::answer::{Answer, Asking};
+use crate::messages::WatcherNotice;
+use crate::messages::mailroom::{Mailroom, MailroomError};
+use crate::messages::record::{MessageId, Sent, Wake};
+use crate::queue::{Gate, GateRoute, Gating, Listed};
+use crate::send::Sending;
+
+impl Answer<GateRoute> for Sending {
+    /// Switches the gate for a manager, as the daemon knows the caller, never as the ask says; refused for anyone else
+    /// and for a switch that changes nothing.
+    fn answer(&self, asking: &Asking, gate: Gate) -> Result<Gating, Refusal> {
+        let at: At = self.clock.now().into();
+        let reach = self.staff.reach(at)?;
+        let directory = &reach.directory;
+        let member = asking.member.as_str();
+        if !directory
+            .roles
+            .get(MANAGER)
+            .is_some_and(|managers| managers.contains(member))
+        {
+            return Err(Refusal::new("the ask gate is a manager's to switch"));
+        }
+        let staged = |mailroom: &Mailroom| match gate {
+            Gate::On => {
+                let mut id = mailroom.next_id();
+                let mut told = Vec::new();
+                let mut notices = Vec::new();
+                for (to, asks) in mailroom.queues(at) {
+                    let older = OlderAsks {
+                        since: at,
+                        asks: asks
+                            .iter()
+                            .map(|ask| (ask.id, directory.label(&ask.sender).to_owned()))
+                            .collect(),
+                    };
+                    told.push(Listed {
+                        member: MemberName(directory.label(to).to_owned()),
+                        asks: asks.len(),
+                    });
+                    notices.push(older.notice(to, id));
+                    id = id.next();
+                }
+                Ok::<_, MailroomError>((mailroom.gating(member, at, notices)?, told))
+            }
+            Gate::Off => Ok((mailroom.ungating(member, at)?, Vec::new())),
+        };
+        let told = self
+            .room
+            .append(staged, |_, told| told)
+            .map_err(|e| Refusal::new(format!("the ask gate did not switch: {}", e.flat())))?;
+        Ok(Gating { at, told })
+    }
+}
+
+/// One member's asks sent before the gate, which stay out of its queue: each by its id and its sender's name.
+struct OlderAsks {
+    since: At,
+    asks: Vec<(MessageId, String)>,
+}
+
+impl OlderAsks {
+    /// The watcher's notice of them to `member`, logged as `id`; it rides with the member's next wake.
+    fn notice(&self, member: &str, id: MessageId) -> Sent {
+        WatcherNotice {
+            address: member.to_owned(),
+            to: vec![member.to_owned()],
+            text: self.to_string(),
+            at: self.since,
+            wake: Wake::Ride,
+        }
+        .sent(id)
+    }
+}
+
+impl fmt::Display for OlderAsks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "The ask gate stands from {}: an ask sent to you from now on holds your forward steps until you answer it \
+             (`co msg send <sender> --re <id> --body-file -`, with `--notice` for an acknowledgement), hand it on \
+             (`co msg hand <id> <member> --body-file -`) or park it (`co msg park <id> --until <M-…, PR link or time> \
+             --reason <why>`). These older asks of yours stay out of your queue:",
+            self.since
+        )?;
+        for (id, from) in &self.asks {
+            write!(f, "\n- {id} from {from}")?;
+        }
+        Ok(())
+    }
+}

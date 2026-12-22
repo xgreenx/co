@@ -1,0 +1,371 @@
+//! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
+//! how many no member holds. The command's own cases are co-cli's.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use co_core::{
+    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, Routing, StaffLimits, StepTaken, Verdict,
+};
+use co_fixtures::Suite;
+use co_store::queue::{Line, Queue, Wait};
+use co_store::roster::{Seating, Session, Sitter};
+use co_store::store::{Store, Writer};
+use co_store::task::{Carries, LoadError, NoCarry};
+use jiff::Timestamp;
+
+const REPO: &str = "ada/company";
+const URL: &str = "https://github.com/ada/company/pull/9";
+/// A second PR of the task.
+const SECOND: &str = "https://github.com/ada/company/pull/10";
+/// The head the author first reviewed.
+const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// A merge of main into [`OLD`], which carries it.
+const MERGED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/// A push after a request for changes, which carries nothing.
+const NEW: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+const AUDITOR: &[&[&str]] = &[&["security-auditor"]];
+const DEVELOPER_AND_AUDITOR: &[&[&str]] = &[&["developer"], &["security-auditor"]];
+
+/// A session's id: `local_` and the key the tests name it by.
+fn id(who: &str) -> String {
+    format!("local_{who}")
+}
+
+/// The moment `time` on the tests' day, as the store writes an event's `at`.
+fn at(time: &str) -> At {
+    let moment: Timestamp = format!("2026-12-17T{time}:00Z").parse().expect("a moment");
+    At::from(moment)
+}
+
+/// A clock the test sets, which each write after reads.
+#[derive(Clone)]
+struct Wall(Arc<Mutex<Timestamp>>);
+
+impl Wall {
+    fn set(&self, time: &str) {
+        let moment = format!("2026-12-17T{time}:00Z").parse().expect("a moment");
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = moment;
+    }
+}
+
+impl Clock for Wall {
+    fn now(&self) -> Timestamp {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The carry of a merge of main: [`MERGED`] of PR 9 carries [`OLD`], and no other head carries any.
+struct MainMerge;
+
+impl Carries for MainMerge {
+    fn heads(&mut self, url: &str, sha: &str) -> Vec<String> {
+        if url == URL && sha == MERGED {
+            vec![OLD.to_owned()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> bool {
+        false
+    }
+
+    fn hold(&mut self, _held: bool) {}
+}
+
+/// A task in a plain folder, written by the company's sessions at the times the test sets.
+struct Case {
+    store: Store,
+    wall: Wall,
+    routing: Routing,
+    task: String,
+    _suite: Suite,
+}
+
+impl Case {
+    /// A task whose manager staffed an author, a peer developer bound to it and a security auditor; the author linked
+    /// PR 9 at 10:00.
+    fn new() -> Case {
+        let suite = Suite::open().expect("a temporary folder");
+        let wall = Wall(Arc::new(Mutex::new(Timestamp::UNIX_EPOCH)));
+        wall.set("10:00");
+        let store = Store::folder(suite.root().join("tasks")).with_clock(wall.clone());
+        let build = Build::compiled();
+        let routing = Config::load(&build).expect("the build's config").routing;
+        let manager = session("manager");
+        let writer = Writer {
+            session: &manager,
+            routing: &routing,
+            carry: &mut NoCarry,
+        };
+        let task = store
+            .create("Review queue", &[REPO.into()], writer, &build)
+            .expect("a new task")
+            .id;
+        let case = Case {
+            store,
+            wall,
+            routing,
+            task,
+            _suite: suite,
+        };
+        for (who, role, reviews) in [
+            ("developer", "developer", ""),
+            ("peer", "developer", "developer"),
+            ("security-auditor", "security-auditor", ""),
+        ] {
+            let assigned = Assigned {
+                role: role.into(),
+                member: id(who),
+                name: format!("dry-{who}"),
+                repo: None,
+                reviews: if reviews.is_empty() { String::new() } else { id(reviews) },
+            };
+            case.by("manager", assigned);
+        }
+        case.link(URL)
+    }
+
+    /// The writes after this happen at `time`.
+    fn at(&self, time: &str) -> &Case {
+        self.wall.set(time);
+        self
+    }
+
+    /// `body` appended to the task by `who`.
+    fn by(&self, who: &str, body: impl Into<Body>) -> &Case {
+        let who = session(who);
+        let writer = Writer {
+            session: &who,
+            routing: &self.routing,
+            carry: &mut NoCarry,
+        };
+        let body = body.into();
+        self.store
+            .append(&self.task, |_| Ok::<_, LoadError>(body), writer, None)
+            .expect("a write");
+        self
+    }
+
+    /// The author links `url`.
+    fn link(self, url: &str) -> Case {
+        let linked = PrLinked {
+            url: url.into(),
+            author: String::new(),
+        };
+        self.by("developer", linked);
+        self
+    }
+
+    /// `who`'s `decision` in `role` on `url` at `sha`, requiring `required`.
+    fn verdict(
+        &self,
+        who: &str,
+        role: &str,
+        decision: Decision,
+        (url, sha): (&str, &str),
+        required: &[&[&str]],
+    ) -> &Case {
+        let verdict = Verdict {
+            subject: url.into(),
+            sha: Some(sha.into()),
+            role: role.into(),
+            decision,
+            checks: Vec::new(),
+            note: String::new(),
+            required: required
+                .iter()
+                .map(|group| group.iter().map(|role| (*role).to_owned()).collect())
+                .collect(),
+            name: String::new(),
+            base_sha: None,
+            findings: Vec::new(),
+            read: None,
+            since_base: None,
+            since: None,
+            since_bytes: 0,
+        };
+        self.by(who, verdict)
+    }
+
+    /// The author's self-review of `url` at `sha`, requiring `required`.
+    fn reviewed(&self, url: &str, sha: &str, required: &[&[&str]]) -> &Case {
+        self.verdict("developer", "developer", Decision::Approve, (url, sha), required)
+    }
+
+    /// GitHub's word that `url` is now `state`.
+    fn settled(&self, url: &str, state: &str) -> &Case {
+        let settled = PrSettled {
+            url: url.into(),
+            state: state.into(),
+        };
+        self.by("manager", settled)
+    }
+
+    /// The manager closes the task.
+    fn done(&self) -> &Case {
+        let taken = StepTaken {
+            step: "done".into(),
+            note: String::new(),
+        };
+        self.by("manager", taken)
+    }
+
+    /// The queue now, its standing members `standing`, read with `carry`.
+    fn queue(&self, standing: &Seating, carry: &mut dyn Carries) -> Queue {
+        Queue::of(&self.store, standing, carry).expect("the queue")
+    }
+
+    /// The queue now, with no standing member and the carry of a merge of main.
+    fn now(&self) -> Queue {
+        self.queue(&Seating::default(), &mut MainMerge)
+    }
+}
+
+/// A session named `local_<who>`, with no Claude transcript.
+fn session(who: &str) -> Session {
+    Session {
+        id: id(who),
+        claude: None,
+    }
+}
+
+/// The line of the seat type `group`, its PRs waiting since each time, `unheld` of them with no holder.
+fn line(group: &str, waiting: &[(&str, &str)], unheld: usize) -> Line {
+    Line {
+        group: vec![group.to_owned()],
+        waiting: waiting
+            .iter()
+            .map(|(url, time)| Wait {
+                url: (*url).to_owned(),
+                since: at(time),
+            })
+            .collect(),
+        unheld,
+    }
+}
+
+/// Only a seat still waiting counts: one a member approved or sent back waits on no reviewer.
+///
+/// Break: count every seat whatever its state, and the approved developer seat and the auditor's changes stay listed.
+#[test]
+fn an_approved_or_sent_back_seat_is_not_waiting() {
+    let case = Case::new();
+    case.at("10:01").reviewed(URL, OLD, DEVELOPER_AND_AUDITOR);
+    let both = vec![
+        line("developer", &[(URL, "10:01")], 0),
+        line("security-auditor", &[(URL, "10:01")], 0),
+    ];
+    assert_eq!(case.now().lines, both);
+    case.at("10:05").verdict(
+        "peer",
+        "developer",
+        Decision::Approve,
+        (URL, OLD),
+        DEVELOPER_AND_AUDITOR,
+    );
+    assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
+    case.at("10:06").verdict(
+        "security-auditor",
+        "security-auditor",
+        Decision::Changes,
+        (URL, OLD),
+        DEVELOPER_AND_AUDITOR,
+    );
+    assert_eq!(case.now(), Queue::default());
+}
+
+/// A merge of main moves the head but not the wait: the merged head's seats wait since the first entry at the head it
+/// carries.
+///
+/// Break: start the wait at the first entry at the head alone, and the merged head waits since 10:30.
+#[test]
+fn a_head_a_merge_of_main_carries_keeps_its_wait() {
+    let case = Case::new();
+    case.at("10:01").reviewed(URL, OLD, AUDITOR);
+    case.at("10:30").reviewed(URL, MERGED, AUDITOR);
+    assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
+    let uncarried = case.queue(&Seating::default(), &mut NoCarry);
+    assert_eq!(uncarried.lines, [line("security-auditor", &[(URL, "10:30")], 0)]);
+}
+
+/// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.
+///
+/// Break: start the wait at the thread's first entry, and the auditor's seat waits since 10:01.
+#[test]
+fn a_new_head_after_changes_waits_from_its_own_first_entry() {
+    let case = Case::new();
+    case.at("10:01").reviewed(URL, OLD, AUDITOR);
+    case.at("10:10").verdict(
+        "security-auditor",
+        "security-auditor",
+        Decision::Changes,
+        (URL, OLD),
+        AUDITOR,
+    );
+    assert_eq!(case.now(), Queue::default());
+    case.at("10:30").reviewed(URL, NEW, AUDITOR);
+    assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:30")], 0)]);
+}
+
+/// A merged PR waits on no one; reopened, its seats wait again as they did.
+///
+/// Break: fold settled PRs too, and the merged PR stays in the queue.
+#[test]
+fn a_merged_pr_leaves_the_queue_and_a_reopened_one_returns() {
+    let case = Case::new();
+    case.at("10:01").reviewed(URL, OLD, AUDITOR);
+    case.at("10:20").settled(URL, "merged");
+    assert_eq!(case.now(), Queue::default());
+    case.at("10:40").settled(URL, "open");
+    assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
+}
+
+/// Two PRs waiting on one seat type count two on its line, the older wait first, and the line with the oldest wait
+/// comes first.
+///
+/// Break: keep the fold's order, or one line per PR, and PR 10's wait is not first.
+#[test]
+fn two_prs_waiting_on_one_seat_type_count_two_by_the_older_wait() {
+    let case = Case::new().link(SECOND);
+    case.at("10:05").reviewed(SECOND, NEW, AUDITOR);
+    case.at("10:30").reviewed(URL, OLD, DEVELOPER_AND_AUDITOR);
+    let lines = vec![
+        line("security-auditor", &[(SECOND, "10:05"), (URL, "10:30")], 0),
+        line("developer", &[(URL, "10:30")], 0),
+    ];
+    assert_eq!(case.now().lines, lines);
+}
+
+/// A seat type no member of the task holds and no standing member's position fills counts as unheld; a standing
+/// member of its position holds it.
+///
+/// Break: count unheld seats by the task's members alone, and the standing engineer's seat stays unheld.
+#[test]
+fn a_seat_type_no_member_holds_counts_as_unheld() {
+    let case = Case::new();
+    case.at("10:01").reviewed(URL, OLD, &[&["performance-engineer"]]);
+    assert_eq!(case.now().lines, [line("performance-engineer", &[(URL, "10:01")], 1)]);
+    let standing = Seating {
+        sitters: vec![Sitter {
+            session: id("perf-1"),
+            name: "perf-1".to_owned(),
+            position: "performance-engineer".to_owned(),
+        }],
+        limits: StaffLimits::default(),
+    };
+    let held = case.queue(&standing, &mut MainMerge);
+    assert_eq!(held.lines, [line("performance-engineer", &[(URL, "10:01")], 0)]);
+}
+
+/// A done task's PRs wait on no one, whatever GitHub's word on them the store lacks.
+///
+/// Break: fold every task, and the done task's PR stays in the queue.
+#[test]
+fn a_done_tasks_prs_are_not_in_the_queue() {
+    let case = Case::new();
+    case.at("10:01").reviewed(URL, OLD, AUDITOR);
+    case.at("11:00").done();
+    assert_eq!(case.now(), Queue::default());
+}

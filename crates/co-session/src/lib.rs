@@ -1,0 +1,21 @@
+//! A Claude session's transcript: its prompts, cuts, places and the context a compaction starts. Which sessions a
+//! member runs, and whether each is alive, are co-core's session records.
+
+#![deny(dead_code)]
+#![deny(missing_docs)]
+#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+
+mod backwards;
+pub mod conversation;
+pub mod cuts;
+mod dates;
+mod loose;
+pub mod mark;
+pub mod place;
+pub mod prompt;
+pub mod refusal;
+pub mod session;
+pub mod stood;
+pub mod summon;
+pub mod transcript;
+pub mod typed;

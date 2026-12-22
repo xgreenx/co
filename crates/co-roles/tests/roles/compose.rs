@@ -1,0 +1,150 @@
+//! Each role's agent file from the sample templates and the owner's text at the pin, and the drift between the files and what they compose.
+
+use std::fs;
+
+use co_roles::roles::Member;
+
+use super::fixture::Outcome;
+use super::pinned::{Files, ORG, Pinned};
+
+/// The pin a brief names.
+const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+/// The process contractor's company brief, its row in `docs/org.md` and its role.
+fn contract(company: &Pinned) -> Outcome {
+    company
+        .root
+        .join("build/briefs/process-contractor.md")
+        .write("# Process contractor\n\nFind where time goes.\n")?;
+    let row = "| **Process contractor** | `process-contractor`, a company brief | manager | none | nothing |\n";
+    fs::write(company.root.join("docs/org.md"), format!("{ORG}{row}"))?;
+    let toml = company.root.join("build/roles.toml");
+    let role = "\n[role.process-contractor]\nbrief = \"build/briefs/process-contractor.md\"\nmodel = \"opus\"\n\
+                tools = [\"Read\"]\ndescription = \"Finds delays.\"\n";
+    Ok(fs::write(&toml, fs::read_to_string(&toml)? + role)?)
+}
+
+#[test]
+fn agent_inlines_core_card_and_thinking() -> Outcome {
+    let company = Pinned::open()?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    let text = company
+        .compose(&catalog)
+        .agent(catalog.role("reviewer")?, &personality)?;
+    assert!(text.starts_with("---\nname: reviewer\n"), "{text}");
+    for part in [
+        "**LN-59** Answer first.",
+        "Verify each finding.",
+        "Count the plates before you cook.",
+        "| A soup | 8 deep pot |",
+    ] {
+        assert!(text.contains(part), "{part}");
+    }
+    assert!(!text.contains("Tests first."));
+    Ok(())
+}
+
+#[test]
+fn only_a_role_with_a_layer_carries_its_bullet_after_the_hierarchy() -> Outcome {
+    let company = Pinned::open()?;
+    company.edit_roles(
+        "description = \"Reviews PRs.\"\n",
+        "description = \"Reviews PRs.\"\nlayer = \"**Your layer** (D-1). Hand work down.\"\n",
+    )?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    let compose = company.compose(&catalog);
+    let reviewer = compose.agent(catalog.role("reviewer")?, &personality)?;
+    let developer = compose.agent(catalog.role("developer")?, &personality)?;
+    assert!(reviewer.contains("when unsure.\n- **Your layer** (D-1). Hand work down.\n\n> Write short."));
+    assert!(developer.contains("when unsure.\n\n> Write short."));
+    assert!(!developer.contains("Your layer"));
+    Ok(())
+}
+
+#[test]
+fn drift_names_edited_and_orphaned_agents() -> Outcome {
+    let company = Pinned::open()?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    company.compose(&catalog).write(&personality)?;
+    assert_eq!(company.compose(&catalog).drift(&personality)?, Vec::<String>::new());
+    let developer = company.root.join(".claude/agents/developer.md");
+    fs::write(&developer, fs::read_to_string(&developer)? + "\nedited\n")?;
+    company.roles(false)?;
+    let org = ORG.replace(", and `reviewer` when reading a colleague's", "");
+    fs::write(company.root.join("docs/org.md"), org)?;
+    let catalog = company.catalog()?;
+    assert_eq!(
+        company.compose(&catalog).drift(&personality)?,
+        [
+            ".claude/agents/developer.md differs from the composed text",
+            ".claude/agents/reviewer.md was generated for a role build/roles.toml no longer has",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_read_row_naming_a_missing_file_fails() -> Outcome {
+    let company = Pinned::open()?;
+    company.edit_roles("roles/HABITS.md", "roles/GONE.md")?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    let refused = company.compose(&catalog).agent(catalog.role("reviewer")?, &personality);
+    let refused = refused.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(refused.contains("roles/GONE.md"), "{refused}");
+    Ok(())
+}
+
+#[test]
+fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -> Outcome {
+    let company = Pinned::open()?;
+    contract(&company)?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    let compose = company.compose(&catalog);
+    let role = catalog.role("process-contractor")?;
+    let text = compose.agent(role, &personality)?;
+    assert!(text.starts_with("---\nname: process-contractor\n"), "{text}");
+    let brief =
+        "<!-- build/briefs/process-contractor.md, verbatim -->\n\n# Process contractor\n\nFind where time goes.\n";
+    assert!(text.contains(brief), "{text}");
+    let you = "You are the **Process contractor** of the company, and not a copy of the owner.";
+    assert!(text.contains(you), "{text}");
+    for owned in [
+        "**LN-59** Answer first.",
+        "Count the plates before you cook.",
+        "| A soup | 8 deep pot |",
+        "the owner's copy",
+        "agents/CORE.md",
+        "roles/THINKING.md",
+        "Hierarchy",
+    ] {
+        assert!(!text.contains(owned), "{owned}");
+    }
+    assert!(!compose.loaded().contains("agents/process-contractor.md"));
+    let member = Member {
+        task: "T-0001",
+        name: "proc",
+        manager: "local_abc",
+        reports: "lead-9",
+        runs: 10,
+        about: "",
+        pin: PIN,
+    };
+    let refused = compose
+        .brief(role, &member)
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    let standing = "standing role that runs from its own brief, build/briefs/process-contractor.md";
+    assert!(refused.contains(standing), "{refused}");
+    Ok(())
+}

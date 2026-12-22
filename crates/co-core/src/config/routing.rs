@@ -1,0 +1,198 @@
+//! routing.toml: triage, reviews by path and importance, and escalation.
+
+use std::collections::BTreeSet;
+
+use indexmap::IndexMap;
+use serde::Deserialize;
+
+use crate::company::OWNER_WORD;
+use crate::event::RouteName;
+use crate::globs::Globs;
+
+use super::{ConfigError, Group};
+
+/// A triage question.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Question {
+    /// Its key.
+    pub key: String,
+    /// What it asks.
+    pub ask: String,
+    /// Whether a yes sends the task to discovery.
+    #[serde(default)]
+    pub discovery: bool,
+    /// The role whose agreement a yes needs.
+    #[serde(default)]
+    pub agree: Option<String>,
+}
+
+/// A task's route from its triage answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    /// Its name.
+    pub name: RouteName,
+    /// Each question's answer, in the table's order.
+    pub answers: IndexMap<String, bool>,
+    /// The roles whose agreement it needs.
+    pub agree: Vec<String>,
+}
+
+/// A rule giving the PRs that change some paths of a repo an importance.
+#[derive(Clone, Debug)]
+pub struct PathRule {
+    /// The repo, or `*` for every repo.
+    pub repo: String,
+    /// The paths.
+    pub globs: Globs,
+    /// The importance.
+    pub importance: String,
+}
+
+impl PathRule {
+    /// Whether the rule covers `path` of `repo`.
+    pub fn matches(&self, repo: &str, path: &str) -> bool {
+        (self.repo == "*" || self.repo == repo) && self.globs.holds(path)
+    }
+}
+
+/// routing.toml: triage, reviews by path and importance, and escalation.
+#[derive(Clone, Debug)]
+pub struct Routing {
+    /// The triage questions.
+    pub questions: Vec<Question>,
+    /// The review groups every PR needs.
+    pub always: Vec<Group>,
+    /// Each importance's review groups.
+    pub importance: IndexMap<String, Vec<Group>>,
+    /// The path rules.
+    pub paths: Vec<PathRule>,
+    /// The review rounds before escalation.
+    pub rounds: u32,
+    /// Whom each role escalates to.
+    pub next: IndexMap<String, String>,
+    /// Whom each topic escalates to.
+    pub topic: IndexMap<String, String>,
+}
+
+impl Routing {
+    /// The route the questions answered yes in `yes` take.
+    pub fn route(&self, yes: &BTreeSet<String>) -> Result<Route, ConfigError> {
+        let keys: Vec<&str> = self.questions.iter().map(|q| q.key.as_str()).collect();
+        let unknown: Vec<&String> = yes.iter().filter(|y| !keys.contains(&y.as_str())).collect();
+        if !unknown.is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "no triage question {unknown:?}; questions: {keys:?}"
+            )));
+        }
+        let answers: IndexMap<String, bool> = self
+            .questions
+            .iter()
+            .map(|q| (q.key.clone(), yes.contains(&q.key)))
+            .collect();
+        let hit: Vec<&Question> = self.questions.iter().filter(|q| yes.contains(&q.key)).collect();
+        let mut agree: Vec<String> = Vec::new();
+        for role in hit.iter().filter_map(|q| q.agree.as_ref()).filter(|a| !a.is_empty()) {
+            if !agree.contains(role) {
+                agree.push(role.clone());
+            }
+        }
+        let name = if hit.iter().any(|q| q.discovery) {
+            RouteName::Discovery
+        } else {
+            RouteName::Direct
+        };
+        Ok(Route { name, answers, agree })
+    }
+
+    /// The review groups a PR of `repo` changing `files` needs.
+    pub fn review_groups(&self, repo: &str, files: &[String]) -> Vec<Group> {
+        let mut groups: Vec<Group> = Vec::new();
+        let rules = self
+            .paths
+            .iter()
+            .filter(|rule| files.iter().any(|f| rule.matches(repo, f)));
+        let named = rules.flat_map(|rule| self.importance.get(&rule.importance).into_iter().flatten());
+        for group in self.always.iter().chain(named) {
+            if !groups.contains(group) {
+                groups.push(group.clone());
+            }
+        }
+        groups
+    }
+
+    /// Whom `role` escalates to, or the topic's owner where a topic is named.
+    pub fn escalate(&self, role: &str, topic: Option<&str>) -> Result<String, ConfigError> {
+        if let Some(topic) = topic {
+            return self.topic.get(topic).cloned().ok_or_else(|| {
+                let mut topics: Vec<&String> = self.topic.keys().collect();
+                topics.sort();
+                ConfigError::Invalid(format!("no escalation topic {topic:?}; topics: {topics:?}"))
+            });
+        }
+        Ok(self.next.get(role).cloned().unwrap_or_else(|| OWNER_WORD.to_owned()))
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RoutingFile {
+    triage: Triage,
+    review: Review,
+    escalation: Escalation,
+}
+
+#[derive(Deserialize)]
+struct Triage {
+    question: Vec<Question>,
+}
+
+#[derive(Deserialize)]
+struct Review {
+    always: Vec<Group>,
+    importance: IndexMap<String, Vec<Group>>,
+    #[serde(default)]
+    path: Vec<PathRow>,
+}
+
+#[derive(Deserialize)]
+struct PathRow {
+    repo: String,
+    globs: Vec<String>,
+    importance: String,
+}
+
+#[derive(Deserialize)]
+struct Escalation {
+    rounds: u32,
+    next: IndexMap<String, String>,
+    topic: IndexMap<String, String>,
+}
+
+impl TryFrom<RoutingFile> for Routing {
+    type Error = ConfigError;
+
+    fn try_from(raw: RoutingFile) -> Result<Routing, ConfigError> {
+        let paths = raw
+            .review
+            .path
+            .into_iter()
+            .map(|p| {
+                let globs =
+                    Globs::new(p.globs).map_err(|e| ConfigError::Invalid(format!("a review path glob: {e}")))?;
+                Ok(PathRule {
+                    repo: p.repo.to_lowercase(),
+                    globs,
+                    importance: p.importance,
+                })
+            })
+            .collect::<Result<_, ConfigError>>()?;
+        Ok(Routing {
+            questions: raw.triage.question,
+            always: raw.review.always,
+            importance: raw.review.importance,
+            paths,
+            rounds: raw.escalation.rounds,
+            next: raw.escalation.next,
+            topic: raw.escalation.topic,
+        })
+    }
+}

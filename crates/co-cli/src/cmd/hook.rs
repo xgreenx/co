@@ -1,0 +1,283 @@
+//! `hook`: Claude Code's hooks into co. `hook stop` keeps a member's turn from ending, once, while its queue holds an
+//! unread line that prompts, an ask it owes or a closed task's lessons row it owes, and lets the turn end at once under
+//! the owner's hold or a person's stop. Its block carries the unread messages' text. A line that rides, a member's
+//! notice, waits for the next wake on its own. `hook prompt` adds the member's unread messages beside its next prompt,
+//! and `hook post` to its next tool result. `hook failed` says when a failed command's output lost its end.
+//! `hook write` refuses a write into Claude Code's own memory folders. `hook triggers` prints where the plain trigger
+//! rules of `build/triggers.toml` fire in a conversation's transcript.
+
+pub mod failed;
+pub mod heard;
+pub mod lines;
+pub mod notes;
+pub mod post;
+pub mod refused;
+pub mod rules;
+pub mod shell;
+pub mod triggers;
+pub mod workplace;
+pub mod write;
+
+use clap::{Args, Subcommand};
+use co_core::daemon::{Unanswered, ask};
+use co_core::{Home, HookRoom, Pid, Refusal, SessionRecords};
+use co_messages::envelope::{EndedRoute, PostAsk, PostRoute, StandsRoute};
+use co_messages::msg::shown::Shown;
+use co_messages::queue::{Item, OpenRoute, QueueCheck};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::io::{self, Read as _, Write as _};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use crate::cmd::hook::failed::FailedHook;
+use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::post::{Conversation, GAP, PostHook};
+use crate::cmd::hook::triggers::{Table, TriggersHook};
+use crate::cmd::hook::write::WriteHook;
+use crate::cmd::msg::Desk;
+use crate::{Checked, Command, Context, Open};
+
+/// How long each ask of the daemon waits: they answer at once or not at all, so the hook ends within the 15 s
+/// `.claude/settings.json` gives it, and a headless wake's 4 h limit holds it many times over.
+const DEADLINE: Duration = Duration::from_secs(5);
+
+/// `hook`: Claude Code's hooks into co.
+#[derive(Debug, Subcommand)]
+pub enum HookArgs {
+    /// Claude Code's hooks into co.
+    #[command(subcommand, name = "hook")]
+    Hook(Hook),
+}
+
+/// `co hook`'s subcommands.
+#[derive(Debug, Subcommand)]
+pub enum Hook {
+    /// Claude Code's Stop hook: reads its input on standard input and, while an unread line that prompts, an owed ask
+    /// or an owed lessons row holds the turn, prints a block with the unread messages and each other open item; else
+    /// nothing.
+    Stop(StopHook),
+    /// Claude Code's PostToolUse hook: reads its input on standard input and prints, as text added to the tool result,
+    /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it; else
+    /// nothing.
+    Post(PostHook),
+    /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
+    /// lost its end to `BASH_MAX_OUTPUT_LENGTH`, says so beside it; else nothing.
+    Failed(FailedHook),
+    /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
+    /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
+    Prompt(PostHook),
+    /// Claude Code's PreToolUse hook: reads its input on standard input and, while `build/memory.toml`'s `[intake]` has
+    /// `only_way = true`, refuses a call that writes into Claude Code's own memory folders; else nothing.
+    Write(WriteHook),
+    /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
+    /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.
+    Triggers(TriggersHook),
+}
+
+impl Command for HookArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        match self {
+            HookArgs::Hook(Hook::Stop(stop)) => stop.run(ctx),
+            HookArgs::Hook(Hook::Post(post) | Hook::Prompt(post)) => post.run(ctx),
+            HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
+            HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
+            HookArgs::Hook(Hook::Triggers(triggers)) => triggers.run(ctx),
+        }
+    }
+}
+
+/// `co hook stop`.
+#[derive(Debug, Args)]
+pub struct StopHook {}
+
+/// Claude Code's Stop hook input, the fields the hook reads. Its `session_id` only checks that the input belongs to
+/// the conversation the process walk finds: the daemon names whose queue it reads by its own walk.
+#[derive(Debug, Default, Deserialize)]
+pub struct StopInput {
+    /// The Claude conversation whose turn would end.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Whether the turn goes on from this hook's own block: then it ends, so the hook blocks a turn once.
+    #[serde(default)]
+    pub stop_hook_active: bool,
+    /// The turn's last words.
+    #[serde(default)]
+    pub last_assistant_message: Option<String>,
+}
+
+/// The block Claude Code reads on standard output: the turn goes on, with `reason` as its next instruction.
+#[derive(Debug, Serialize)]
+struct Block {
+    decision: &'static str,
+    reason: String,
+}
+
+/// Why the hook let a turn end without the caller's queue.
+#[derive(Debug)]
+pub enum Allowed {
+    /// Standard input did not read.
+    Unread(io::Error),
+    /// Standard input is no Stop hook input.
+    Garbled(serde_json::Error),
+    /// Standard input names another conversation than the one the process walk finds.
+    Elsewhere {
+        /// The conversation standard input names.
+        given: String,
+        /// The conversation the walk finds.
+        walked: String,
+    },
+    /// No store or session names the caller's daemon: why.
+    Unplaced(String),
+    /// The daemon did not answer.
+    Unanswered(Unanswered),
+}
+
+impl fmt::Display for Allowed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Allowed::Unread(e) => write!(f, "standard input did not read: {e}"),
+            Allowed::Garbled(e) => write!(f, "standard input is no Stop hook input: {e}"),
+            Allowed::Elsewhere { given, walked } => {
+                write!(
+                    f,
+                    "standard input names conversation {given}, but this process runs in {walked}"
+                )
+            }
+            Allowed::Unplaced(why) => write!(f, "{why}"),
+            Allowed::Unanswered(e) => write!(f, "the daemon did not say what your queue holds: {e}"),
+        }
+    }
+}
+
+impl StopHook {
+    /// Prints the block, or nothing. Every failure lets the turn end, with one line on standard error, so the hook
+    /// never traps a session.
+    pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        let mut text = String::new();
+        let decided = io::stdin()
+            .read_to_string(&mut text)
+            .map_err(Allowed::Unread)
+            .and_then(|_| {
+                self.replied(ctx, &text);
+                self.decide(ctx, &text)
+            });
+        match decided {
+            Ok(None) => {}
+            Ok(Some(reason)) => {
+                let block = Block {
+                    decision: "block",
+                    reason,
+                };
+                let line = serde_json::to_string(&block).map_err(|e| Refusal::new(format!("the block: {e}")))?;
+                writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the block did not print: {e}")))?;
+            }
+            Err(allowed) => {
+                writeln!(io::stderr(), "co hook stop: {allowed}; the turn ends").ok();
+            }
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Keeps the line the turn's last words owe the conversation; a step that fails is logged, as the turn ends
+    /// either way.
+    fn replied(&self, ctx: &Context<'_>, text: &str) {
+        let Ok(input) = serde_json::from_str::<StopInput>(text) else {
+            return;
+        };
+        let conversation = input
+            .session_id
+            .as_deref()
+            .and_then(|id| id.parse::<Conversation>().ok());
+        let (Some(conversation), Some(reply)) = (conversation, input.last_assistant_message) else {
+            return;
+        };
+        let kept = Home::of_env()
+            .map_err(|e| Refusal::new(e.to_string()))
+            .and_then(|home| {
+                let table = Table::of(ctx.company.build())?;
+                let kept = Lines::of(&home).replied(&table, &conversation, &reply);
+                kept.map_err(|e| Refusal::new(e.to_string()))
+            });
+        if let Err(error) = kept {
+            tracing::warn!(%error, "co hook stop: the reply's line was not kept");
+        }
+    }
+
+    /// What the caller reads when its turn goes on; none when it ends.
+    fn decide(&self, ctx: &Context<'_>, text: &str) -> Result<Option<String>, Allowed> {
+        let input: StopInput = serde_json::from_str(text).map_err(Allowed::Garbled)?;
+        if input.session_id.is_some() {
+            let records = Home::of_user().map(|home| SessionRecords(home.claude_sessions()));
+            let walked = records
+                .ok()
+                .and_then(|records| records.conversation(&Pid::own().ancestors()));
+            input.matches(walked.as_deref())?;
+        }
+        let unplaced = |e: &dyn fmt::Display| Allowed::Unplaced(e.to_string());
+        let desk = Desk::of(ctx.company.env(), ctx.company.build()).map_err(|e| unplaced(&e))?;
+        let daemon = desk
+            .daemon()
+            .map_err(|e| unplaced(&e))?
+            .restarting_within(Duration::ZERO);
+        // This turn ended normally, so its plan answers: the ringer rings again the sessions a usage limit stopped, and
+        // no ring wakes this one for a message the turn read. A daemon that cannot count it fails the queue's ask below
+        // too, which says so.
+        ask::<EndedRoute>(&daemon, &(), DEADLINE).ok();
+        if input.stop_hook_active {
+            return Ok(None);
+        }
+        // The owner's hold and a person's stop each say to end the turn: a block on unread lines would trap the member.
+        if ask::<StandsRoute>(&daemon, &(), DEADLINE)
+            .map_err(Allowed::Unanswered)?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
+        // A riding line alone waits for the next wake; once a prompting one blocks, the block carries it too.
+        if !open.iter().any(Item::holds_a_turn) {
+            return Ok(None);
+        }
+        let mut room = HookRoom::hook();
+        let carried = match open.iter().any(|item| matches!(item, Item::Unread { .. }))
+            && room.take(&format!("{}{GAP}", Open(&open)))
+        {
+            true => {
+                let asked = PostAsk {
+                    conversation: input.session_id.as_deref().and_then(|id| id.parse().ok()),
+                    room,
+                };
+                // A daemon that does not say what they hold leaves each named in the list.
+                ask::<PostRoute>(&daemon, &asked, DEADLINE).map_or_else(|_| Shown::default(), |posted| posted.shown)
+            }
+            false => Shown::default(),
+        };
+        let left: Vec<Item> = open
+            .into_iter()
+            .filter(|item| !matches!(item, Item::Unread { id, .. } if carried.ids().any(|carried| carried == *id)))
+            .collect();
+        let list = (!left.is_empty()).then(|| Open(&left).to_string());
+        let messages = (!carried.is_empty()).then(|| carried.to_string());
+        let parts: Vec<String> = messages.into_iter().chain(list).collect();
+        Ok(Some(parts.join(GAP)))
+    }
+}
+
+impl StopInput {
+    /// Refused when it names another conversation than `walked`, the one the process walk finds. An input or a walk
+    /// that names none passes: the daemon reads the queue of the caller its own walk finds either way.
+    pub fn matches(&self, walked: Option<&str>) -> Result<(), Allowed> {
+        match (self.session_id.as_deref(), walked) {
+            (Some(given), Some(walked)) if given != walked => Err(Allowed::Elsewhere {
+                given: given.to_owned(),
+                walked: walked.to_owned(),
+            }),
+            _ => Ok(()),
+        }
+    }
+}

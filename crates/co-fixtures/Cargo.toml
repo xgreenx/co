@@ -1,0 +1,37 @@
+[package]
+name = "co-fixtures"
+description = "Test drivers the co crates' suites share: a temporary task store, a fake GitHub and the warnings a test logs."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 6
+harness = true
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+co-github.workspace = true
+co-store.workspace = true
+indexmap = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
+# rustix: a prepared folder copied as one APFS clone.
+rustix = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+
+[features]
+# The test drivers, which the suites' dev-dependencies enable.
+test-helpers = ["dep:indexmap", "dep:jiff", "dep:rustix", "dep:tempfile", "dep:tracing", "dep:tracing-subscriber"]
+
+[dev-dependencies]
+# Its own tests run with the drivers they test.
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+
+[lints]
+workspace = true

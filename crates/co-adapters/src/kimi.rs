@@ -1,0 +1,228 @@
+//! Moonshot's Kimi Code CLI as a company member: one `kimi -p` per summon, which starts a session on the member's card
+//! or resumes the member's session, runs the summon's prompt with every tool call allowed, and exits. Kimi keeps its
+//! sign-in, its sessions and its settings in `.kimi-code` under the CLI's home; the adapter writes the card there and
+//! reads which models the sign-in lists.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use co_core::company::OWNER;
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+
+use crate::usage::ReadUsage;
+use crate::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor, Written};
+
+mod usage;
+
+pub use usage::WebUsage;
+
+/// The member's card: Kimi puts it in place of its default main agent's prompt, in each session it starts.
+const SYSTEM: &str = ".kimi-code/SYSTEM.md";
+
+/// Kimi's settings, where its sign-in lists the account's models.
+const CONFIG: &str = ".kimi-code/config.toml";
+
+/// The folder under the CLI's home Kimi reads skills from.
+const SKILLS: &str = ".kimi-code/skills";
+
+/// How Kimi 2.10.0, the release `build/harness.toml` pins, starts the stderr line of a prompt it could not run. A new
+/// release is recorded again (`tests/kimi/RECORDING.md`), and the tests show a change to this text.
+const FAILED: &str = "error: failed to run prompt: ";
+
+/// How that line goes on when the session the summon resumes is gone, around the session's id.
+const NO_SESSION: (&str, &str) = ("Session \"", "\" not found.");
+
+/// The `error_name` of a model call Kimi tries again because the plan's usage limit refused it. The failure that
+/// ends the turn names no cause, so the last retry before it says whether the limit ended it.
+const RATE_LIMIT: &str = "rate_limit";
+
+/// A line `kimi -p --output-format stream-json` prints with a `type`; the member's text and its tool calls carry none.
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum Meta {
+    /// The session the turn ran on, printed once the turn ended as the member finished it.
+    #[serde(rename = "session.resume_hint")]
+    ResumeHint { session_id: String },
+    /// A model call Kimi tries again, and why it failed.
+    #[serde(rename = "turn.step.retrying")]
+    Retrying { error_name: String, error_message: String },
+    /// Kimi's version, and any other kind.
+    #[serde(other)]
+    Other,
+}
+
+/// What the adapter reads of Kimi's settings: the models its sign-in lists, by name.
+#[derive(Deserialize)]
+struct SignedIn {
+    #[serde(default)]
+    models: BTreeMap<String, IgnoredAny>,
+}
+
+/// Kimi at its install.
+struct Kimi {
+    executable: PathBuf,
+    model: String,
+    /// Why the plan's usage limit refused the turn's last model call, while Kimi tries it again.
+    limited: Option<String>,
+}
+
+impl Kimi {
+    fn of(install: Install) -> Result<Kimi, AdapterError> {
+        if !install.executable.is_file() {
+            return Err(AdapterError::Missing {
+                vendor: Vendor::Kimi,
+                path: install.executable,
+            });
+        }
+        Ok(Kimi {
+            executable: install.executable,
+            model: install.model,
+            limited: None,
+        })
+    }
+
+    /// Whether Kimi's sign-in under `home` lists the adapter's model; with no sign-in or no such model, the member
+    /// halts on the owner's step.
+    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
+        let path = home.join(CONFIG);
+        let step = format!(
+            "{} needs `kimi login` with HOME={}, {OWNER}'s step in SETUP.md 5j",
+            card.name.0,
+            home.display()
+        );
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(source) if source.kind() == ErrorKind::NotFound => {
+                return Err(AdapterError::SignIn {
+                    vendor: Vendor::Kimi,
+                    why: format!("is missing: {step}"),
+                });
+            }
+            Err(source) => return Err(AdapterError::Io { path, source }),
+        };
+        // toml's own text quotes the line it failed on, and the file holds the providers' keys too: the halt names
+        // only the line's number.
+        let signed: SignedIn = toml::from_str(&text).map_err(|error| {
+            let line = error
+                .span()
+                .and_then(|span| text.as_bytes().get(..span.start))
+                .map(|before| before.iter().filter(|byte| **byte == b'\n').count() + 1);
+            let why = line.map_or_else(
+                || "does not parse as TOML".to_owned(),
+                |line| format!("does not parse as TOML at line {line}"),
+            );
+            AdapterError::Io {
+                path,
+                source: io::Error::new(ErrorKind::InvalidData, why),
+            }
+        })?;
+        if signed.models.contains_key(&self.model) {
+            return Ok(());
+        }
+        let listed: Vec<&str> = signed.models.keys().map(String::as_str).collect();
+        Err(AdapterError::SignIn {
+            vendor: Vendor::Kimi,
+            why: format!(
+                "lists no model {} (it lists {}): {step}, or [launcher.adapter.kimi] model in build/harness.toml set \
+                 to one it lists",
+                self.model,
+                if listed.is_empty() {
+                    "none".to_owned()
+                } else {
+                    listed.join(", ")
+                }
+            ),
+        })
+    }
+
+    /// What the rest of a [`FAILED`] line means: a lost session, a turn the usage limit refused, or a failed turn.
+    fn failed(&mut self, failure: &str) -> Heard {
+        if failure.starts_with(NO_SESSION.0) && failure.ends_with(NO_SESSION.1) {
+            return Heard::Lost;
+        }
+        match self.limited.take() {
+            Some(error) => Heard::Ended(Ended::Limited { error, refresh: None }),
+            None => Heard::Ended(Ended::Failed(failure.to_owned())),
+        }
+    }
+}
+
+/// The adapter that runs the CLI `install` names.
+pub fn adapter(install: Install) -> Result<Box<dyn Adapter>, AdapterError> {
+    Ok(Box::new(Kimi::of(install)?))
+}
+
+impl Adapter for Kimi {
+    fn vendor(&self) -> Vendor {
+        Vendor::Kimi
+    }
+
+    /// No telemetry, and no update an interactive run staged: the release that runs stays the one installed.
+    fn env(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("KIMI_DISABLE_TELEMETRY", "1".to_owned()),
+            ("KIMI_CODE_NO_AUTO_UPDATE", "1".to_owned()),
+        ]
+    }
+
+    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
+        self.signed_in(card, home)?;
+        Ok(vec![Written {
+            path: PathBuf::from(SYSTEM),
+            text: card.text.clone(),
+        }])
+    }
+
+    fn skills(&self) -> PathBuf {
+        PathBuf::from(SKILLS)
+    }
+
+    /// Kimi's print mode asks nothing before a tool call. A resumed session keeps the card it started on.
+    fn turn(&mut self, _card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError> {
+        self.limited = None;
+        let mut argv: Vec<OsString> = vec![
+            self.executable.clone().into(),
+            "--output-format".into(),
+            "stream-json".into(),
+            "-m".into(),
+            self.model.clone().into(),
+        ];
+        if let Some(conversation) = conversation {
+            argv.extend(["-S".into(), conversation.0.clone().into()]);
+        }
+        argv.extend(["-p".into(), prompt.into()]);
+        Ok(Turn {
+            argv,
+            stdin: Vec::new(),
+        })
+    }
+
+    fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
+        match from {
+            Output::Stderr => line.strip_prefix(FAILED).map(|failure| self.failed(failure)),
+            Output::Stdout => match serde_json::from_str::<Meta>(line) {
+                Ok(Meta::ResumeHint { session_id }) => Some(Heard::Finished(Conversation(session_id))),
+                Ok(Meta::Retrying {
+                    error_name,
+                    error_message,
+                }) => {
+                    self.limited = (error_name == RATE_LIMIT).then_some(error_message);
+                    None
+                }
+                Ok(Meta::Other) => None,
+                Err(_) if serde_json::from_str::<IgnoredAny>(line).is_ok() => None,
+                Err(_) => (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned())),
+            },
+        }
+    }
+
+    fn usage(&self) -> Box<dyn ReadUsage> {
+        Box::new(WebUsage {
+            executable: self.executable.clone(),
+        })
+    }
+}

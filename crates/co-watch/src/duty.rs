@@ -1,0 +1,421 @@
+//! The watcher's timed duties, which the daemon runs: each reads its source at its own pace against what it told
+//! before, and names the messages to send. Each runs on a thread of its own, so a slow or failing one holds up no
+//! other.
+
+use std::error::Error;
+use std::fs;
+use std::io;
+use std::iter;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use co_core::daemon::StoreId;
+use co_core::{Clock, Home};
+use co_messages::envelope::MessageId;
+use co_messages::messages::record::Wake;
+use co_messages::msg::notices::WatcherSends;
+use co_store::roster::Roster;
+use co_store::store::Store;
+#[cfg(target_os = "macos")]
+use co_sys::Notifications;
+use jiff::Timestamp;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::kernel::Kernel;
+use crate::state::{StateError, StateFile};
+use crate::watcher::Input;
+
+/// How soon a duty looks again while the owner's hold stands.
+pub const RECHECK: Duration = Duration::from_secs(30);
+/// The longest a duty waits after a failed turn, so one whose next pass is a day away tries again the same day.
+pub const RETRY: Duration = Duration::from_secs(300);
+/// What tells a duty's thread to stop.
+const STOP: Input = Input::Stopped("duties");
+/// The folder of the duties' records in the daemon's state.
+const RECORDS: &str = "watch-told";
+
+/// A message a duty's pass names. The daemon logs it from the watcher with the address as `co msg send` resolves it,
+/// so a role with standing members reaches one free member and `manager` every manager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tell {
+    /// The address, such as `team-lead` or `manager`.
+    pub address: String,
+    /// What it says.
+    pub text: String,
+    /// A notice asks no answer; any other message waits on one.
+    pub notice: bool,
+    /// When it reaches its recipients, as the duty that names it decides.
+    pub wake: Wake,
+}
+
+impl Tell {
+    /// A notice to `address`, which asks no answer, reaching it as `wake` says.
+    pub fn notice(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+        Tell {
+            address: address.into(),
+            text: text.into(),
+            notice: true,
+            wake,
+        }
+    }
+
+    /// A message to `address` that waits on an answer, reaching it as `wake` says.
+    pub fn ask(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+        Tell {
+            address: address.into(),
+            text: text.into(),
+            notice: false,
+            wake,
+        }
+    }
+}
+
+/// One of the watcher's timed duties.
+///
+/// The daemon runs each duty on a thread of its own, one pass at a time: the first at once, each next one as
+/// [`Duty::every`] answers once the last ended. No pass runs under the owner's hold; the first after the lift runs at
+/// once.
+///
+/// A pass reads its source against `told`, the record the duty keeps between passes, and answers the messages to
+/// send. The daemon posts them in order, records each one posted, and once all are out saves `told` as the pass left
+/// it. A pass that fails or panics, or one whose post fails, leaves `told` as it was, so its news is told at the next
+/// pass; the messages it had already posted are not posted again then.
+pub trait Duty: Send + 'static {
+    /// The duty's name: its key in the daemon's told record and in its log lines.
+    const NAME: &'static str;
+
+    /// What the duty keeps between passes; a duty with no record yet starts from its default.
+    type Told: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send;
+
+    /// Why a pass failed.
+    type Error: Error;
+
+    /// How long after a pass that ends at `now` the next one runs.
+    fn every(&self, now: Timestamp) -> Duration;
+
+    /// The files and folders a change of which brings the next pass at once; none for a duty its pace alone runs.
+    fn follows(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// A source whose news brings the next pass at once; none for a duty its pace and the paths it follows run.
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(None)
+    }
+
+    /// One pass at `now`: the messages to send, with `told` moved on past them.
+    fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Self::Error>;
+}
+
+/// A source that tells a duty of a change no file shows.
+pub trait News: Send {
+    /// Waits for the next change since the last wait.
+    fn wait(&mut self) -> io::Result<()>;
+}
+
+#[cfg(target_os = "macos")]
+impl News for Notifications {
+    fn wait(&mut self) -> io::Result<()> {
+        Notifications::wait(self)
+    }
+}
+
+/// A message of a pass that is out: its address and text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Posted {
+    address: String,
+    text: String,
+}
+
+impl From<&Tell> for Posted {
+    fn from(tell: &Tell) -> Posted {
+        Posted {
+            address: tell.address.clone(),
+            text: tell.text.clone(),
+        }
+    }
+}
+
+/// A duty's record in the daemon's state: what it told, and the messages of a pass that failed after posting them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Kept<T> {
+    told: T,
+    #[serde(default)]
+    posted: Vec<Posted>,
+}
+
+/// A duty's record as a pass opened it: its file, none before a pass saved one, and the record the pass starts from.
+struct Record<T> {
+    file: StateFile<Option<Kept<T>>>,
+    kept: Kept<T>,
+}
+
+impl<T: Serialize + PartialEq + Clone> Record<T> {
+    /// Saves that `posted`, this pass's messages so far, and `earlier`, an unfinished pass's this one has not named
+    /// yet, are out, beside what the pass started from.
+    fn posted(&mut self, posted: &[Posted], earlier: &[Posted]) -> Result<bool, StateError> {
+        let kept = Kept {
+            told: self.kept.told.clone(),
+            posted: posted.iter().chain(earlier).cloned().collect(),
+        };
+        self.file.save(&Some(kept))
+    }
+
+    /// Saves `told`, the record once every message of the pass is out.
+    fn save(mut self, told: T) -> Result<bool, StateError> {
+        self.file.save(&Some(Kept {
+            told,
+            posted: Vec::new(),
+        }))
+    }
+}
+
+/// Where the duties keep their records, one `<name>.json` each.
+#[derive(Debug, Clone)]
+pub struct Records {
+    /// The folder of the duties' records.
+    pub folder: PathBuf,
+}
+
+impl Records {
+    /// The records of the daemon of store `id` in `home`'s state.
+    pub fn of(home: &Home, id: &StoreId) -> Records {
+        Records {
+            folder: home.state_dir(id).join(RECORDS),
+        }
+    }
+
+    /// Duty `D`'s record as a pass starts from it: its own once a pass saved one, else the default.
+    fn open<D: Duty>(&self) -> Result<Record<D::Told>, StateError> {
+        fs::create_dir_all(&self.folder).map_err(|error| StateError::Save {
+            path: self.folder.clone(),
+            error,
+        })?;
+        let file = StateFile::<Option<Kept<D::Told>>>::open(self.folder.join(format!("{}.json", D::NAME)))?;
+        let kept = file.state().clone().unwrap_or_else(|| Kept {
+            told: D::Told::default(),
+            posted: Vec::new(),
+        });
+        Ok(Record { file, kept })
+    }
+}
+
+/// What one turn of a duty came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Passed {
+    /// the owner's hold stands.
+    Held,
+    /// The pass ran and these messages went out at this turn, in order; its record is saved.
+    Told(Vec<MessageId>),
+    /// The pass, a post, the roster or the record failed, as the daemon's log says; what it told stands as it was.
+    Failed,
+}
+
+impl Passed {
+    /// How long until the next turn of a duty whose next pass is `every` away: within [`RETRY`] after a failed turn.
+    pub fn wait(&self, every: Duration) -> Duration {
+        match self {
+            Passed::Held => RECHECK,
+            Passed::Told(_) => every,
+            Passed::Failed => every.min(RETRY),
+        }
+    }
+}
+
+/// What each duty's turn reads and writes: the owner's hold in the store, the mailroom the messages go to, the records
+/// and the clock.
+pub struct Duties {
+    /// The store, whose roster holds the owner's hold.
+    pub store: Arc<Store>,
+    /// The mailroom the messages go to.
+    pub sends: WatcherSends,
+    /// The duties' records.
+    pub records: Records,
+    /// The time a pass runs at.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+impl Duties {
+    /// One turn of `duty`: a pass, unless the owner's hold stands. A panic anywhere in it is logged as a failed turn,
+    /// and the duty's thread goes on.
+    pub fn turn<D: Duty>(&self, duty: &mut D) -> Passed {
+        panic::catch_unwind(AssertUnwindSafe(|| self.pass(duty))).unwrap_or_else(|_| {
+            tracing::error!(duty = D::NAME, "duties: the turn panicked; its record stands");
+            Passed::Failed
+        })
+    }
+
+    fn pass<D: Duty>(&self, duty: &mut D) -> Passed {
+        let now = self.clock.now();
+        match Roster::of(&self.store) {
+            Ok(roster) if roster.hold.is_some() => return Passed::Held,
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(duty = D::NAME, %error, "duties: the roster did not read, so the hold is unknown");
+                return Passed::Failed;
+            }
+        }
+        let mut record = match self.records.open::<D>() {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::warn!(duty = D::NAME, %error, "duties: the record did not read");
+                return Passed::Failed;
+            }
+        };
+        let mut told = record.kept.told.clone();
+        let tells = match duty.pass(&mut told, now) {
+            Ok(tells) => tells,
+            Err(error) => {
+                tracing::warn!(duty = D::NAME, %error, "duties: the pass failed; its record stands");
+                return Passed::Failed;
+            }
+        };
+        let mut earlier = record.kept.posted.clone();
+        let mut posted = Vec::with_capacity(tells.len());
+        let mut sent = Vec::with_capacity(tells.len());
+        for tell in &tells {
+            let out = Posted::from(tell);
+            if let Some(at) = earlier.iter().position(|before| *before == out) {
+                earlier.remove(at);
+                posted.push(out);
+                continue;
+            }
+            match self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake) {
+                Ok(id) => sent.push(id),
+                Err(error) => {
+                    tracing::warn!(
+                        duty = D::NAME,
+                        address = %tell.address,
+                        %error,
+                        "duties: a message did not go out; what it told stands, so the next pass tells the rest"
+                    );
+                    return Passed::Failed;
+                }
+            }
+            posted.push(out);
+            if let Err(error) = record.posted(&posted, &earlier) {
+                tracing::warn!(duty = D::NAME, %error, "duties: a posted message did not save; the next pass may tell it again");
+                return Passed::Failed;
+            }
+        }
+        if let Err(error) = record.save(told) {
+            tracing::warn!(duty = D::NAME, %error, "duties: the record did not save; the next pass skips what went out");
+            return Passed::Failed;
+        }
+        Passed::Told(sent)
+    }
+}
+
+/// The duties' threads, each taking one duty's turns until stopped. Dropped, it stops each at its next wait.
+#[derive(Default)]
+pub struct Running {
+    bells: Vec<Sender<Input>>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Running {
+    /// Tells each duty's thread to stop at its next wait.
+    fn ring(&self) {
+        for bell in &self.bells {
+            if bell.send(STOP).is_err() {
+                tracing::debug!("duties: a duty's thread had ended");
+            }
+        }
+    }
+
+    /// Starts `duty`'s thread over `duties`: its first turn at once, each next one as the last turn's [`Passed::wait`]
+    /// says of the duty's next pass from the time the turn ended, at a change of what it follows, or at its news. A
+    /// path that is not followed and news that is not heard are logged, and the duty keeps to its pace.
+    pub fn start<D: Duty>(&mut self, duties: &Arc<Duties>, mut duty: D) -> io::Result<()> {
+        let duties = Arc::clone(duties);
+        let (bell, heard) = mpsc::channel();
+        let paths = duty.follows();
+        let kernel = if paths.is_empty() {
+            None
+        } else {
+            Some(Kernel::start(bell.clone())?)
+        };
+        for path in &paths {
+            if let Some(Err(error)) = kernel.as_ref().map(|kernel| kernel.follow(path)) {
+                tracing::warn!(duty = D::NAME, %error, "duties: no change there brings a pass");
+            }
+        }
+        match duty.news() {
+            Ok(Some(news)) => Self::hear(news, bell.clone(), D::NAME)?,
+            Ok(None) => {}
+            Err(error) => tracing::warn!(duty = D::NAME, %error, "duties: no news there brings a pass"),
+        }
+        self.bells.push(bell);
+        let thread = thread::Builder::new()
+            .name(format!("co duty {}", D::NAME))
+            .spawn(move || {
+                loop {
+                    let passed = duties.turn(&mut duty);
+                    let wait = passed.wait(duty.every(duties.clock.now()));
+                    if heard.stopped_within(wait) {
+                        break;
+                    }
+                }
+                drop(kernel);
+            })?;
+        self.threads.push(thread);
+        Ok(())
+    }
+
+    /// Rings `bell` at each of `news`, on a thread of its own, which ends at the first news after the duty stopped.
+    fn hear(mut news: Box<dyn News>, bell: Sender<Input>, duty: &'static str) -> io::Result<()> {
+        let hearing = move || {
+            loop {
+                if let Err(error) = news.wait() {
+                    tracing::warn!(duty, %error, "duties: its news is heard no more");
+                    break;
+                }
+                if bell.send(Input::News).is_err() {
+                    break;
+                }
+            }
+        };
+        thread::Builder::new()
+            .name(format!("co news {duty}"))
+            .spawn(hearing)
+            .map(drop)
+    }
+
+    /// Stops each duty at its next wait, and waits for its thread to end.
+    pub fn stop(mut self) {
+        self.ring();
+        for thread in self.threads.drain(..) {
+            if thread.join().is_err() {
+                tracing::error!("duties: a duty's thread panicked outside its turns");
+            }
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.ring();
+    }
+}
+
+/// What a duty's thread waits on between turns.
+trait Bell {
+    /// Waits `wait`, or less once a followed path changes, its news comes or the duties stop; whether they stopped.
+    fn stopped_within(&self, wait: Duration) -> bool;
+}
+
+impl Bell for Receiver<Input> {
+    fn stopped_within(&self, wait: Duration) -> bool {
+        match self.recv_timeout(wait) {
+            // One pass answers every change heard by now.
+            Ok(first) => iter::once(first).chain(self.try_iter()).any(|input| input == STOP),
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => true,
+        }
+    }
+}

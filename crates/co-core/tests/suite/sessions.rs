@@ -1,0 +1,267 @@
+//! The session records' reads: a member's conversations, its presence, its last wake, and the staff list built on
+//! them.
+
+use std::fs::{self, File};
+use std::time::{Duration, SystemTime};
+
+use co_core::{Paused, Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes};
+
+fn record(host: &str, session: &str, status: &str, updated: i64) -> SessionRecord {
+    SessionRecord {
+        host_session_id: Some(host.to_owned()),
+        session_id: Some(session.to_owned()),
+        status: Some(status.to_owned()),
+        updated_at: Some(updated),
+        ..SessionRecord::default()
+    }
+}
+
+fn row(session: &str, state: &str) -> StaffRow {
+    StaffRow {
+        session: session.to_owned(),
+        name: session.trim_start_matches("local_").to_owned(),
+        role: "developer".to_owned(),
+        hired: "2026-12-01".to_owned(),
+        state: state.to_owned(),
+        unread: 0,
+        paused: None,
+        woke: None,
+        limits: Vec::new(),
+    }
+}
+
+/// A member with a live busy record works, one with only idle live records idles, and one whose records all ended
+/// is down, or headless when the watcher woke it.
+#[test]
+fn a_member_works_idles_or_is_down_by_its_live_records() {
+    let sessions = Sessions(vec![
+        record("local_rev-1", "c-rev", "busy", 1),
+        record("local_arch-1", "c-arch", "idle", 1),
+        record("local_lead-1", "c-lead", "busy", 1),
+    ]);
+    let alive = |r: &SessionRecord| r.session_id.as_deref() != Some("c-lead");
+    assert_eq!(sessions.presence("local_rev-1", alive, false), Presence::Working);
+    assert_eq!(sessions.presence("local_arch-1", alive, false), Presence::Idle);
+    assert_eq!(sessions.presence("local_lead-1", alive, false), Presence::Down);
+    assert_eq!(sessions.presence("local_lead-1", alive, true), Presence::Headless);
+    assert_eq!(
+        sessions.presence("local_arch-1", alive, true),
+        Presence::Idle,
+        "an app session wins"
+    );
+}
+
+/// The conversation a wake continues is the resumed one, else the newest record's, else the one the member joined
+/// with; a record of the resumed conversation is the member's whoever started it.
+#[test]
+fn a_wake_continues_the_resumed_then_the_newest_then_the_joined_conversation() {
+    let sessions = Sessions(vec![
+        record("local_dev-1", "c-new", "idle", 20),
+        record("local_dev-1", "c-old", "idle", 10),
+        record("local_other", "c-resumed", "idle", 5),
+    ]);
+    let (mine, claude) = sessions.of("local_dev-1", None, Some("c-joined"));
+    let ids: Vec<_> = mine.iter().map(|r| r.session_id.as_deref()).collect();
+    assert_eq!(
+        (ids, claude.as_deref()),
+        (vec![Some("c-old"), Some("c-new")], Some("c-new"))
+    );
+    let (mine, claude) = sessions.of("local_dev-1", Some("c-resumed"), Some("c-joined"));
+    assert_eq!((mine.len(), claude.as_deref()), (3, Some("c-resumed")));
+    assert_eq!(
+        sessions.of("local_dev-1", Some(""), None).1.as_deref(),
+        Some("c-new"),
+        "an empty resume is none"
+    );
+    assert_eq!(
+        sessions.of("local_dev-2", None, Some("c-joined")).1.as_deref(),
+        Some("c-joined")
+    );
+}
+
+/// A record names a live process only with that process's start time.
+#[test]
+fn a_record_is_alive_only_with_its_process_s_start_time() {
+    let pid = Pid(i32::try_from(std::process::id()).expect("a pid"));
+    let started = pid.read().expect("this process").start().started;
+    let mut own = SessionRecord {
+        pid: Some(pid.0),
+        proc_start: Some(started.clone()),
+        ..SessionRecord::default()
+    };
+    assert!(own.alive());
+    own.proc_start = Some(format!("{started} "));
+    assert!(!own.alive(), "a reused pid is another process");
+    assert!(!SessionRecord::default().alive());
+}
+
+/// A record as claude writes it names the conversation it runs, then those it ran before; one whose former names have
+/// another shape still names the one it runs.
+#[test]
+fn a_record_names_the_conversation_it_runs_then_its_former_ones() {
+    let with_former = |names: &str| -> SessionRecord {
+        serde_json::from_str(&format!(
+            r#"{{"pid": 7, "sessionId": "c-new", "formerNames": {names}}}"#
+        ))
+        .expect("a record")
+    };
+    let cleared = with_former(
+        r#"[{"name": "dev-1", "until": 1797044405000, "sessionId": "c-old"}, {"name": "dev-1", "sessionId": ""}]"#,
+    );
+    assert_eq!(cleared.conversations().collect::<Vec<_>>(), ["c-new", "c-old"]);
+    for other in ["null", "{}", r#"["c-old"]"#] {
+        let read = with_former(other);
+        assert_eq!(read.conversations().collect::<Vec<_>>(), ["c-new"], "{other}");
+    }
+}
+
+/// A member's conversations are those its own processes run and ran, never another member's; a list of former ones in
+/// another shape hides none of the others. Break: read the conversation each record runs alone.
+#[test]
+fn a_member_s_conversations_are_every_one_its_processes_ran() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let records = SessionRecords(dir.path().to_owned());
+    for (pid, record) in [
+        (
+            1,
+            r#"{"hostSessionId": "local_dev-1", "sessionId": "c-now", "formerNames": [{"sessionId": "c-first"}, {"sessionId": "c-now"}]}"#,
+        ),
+        (
+            2,
+            r#"{"hostSessionId": "local_dev-1", "sessionId": "c-other", "formerNames": {"sessionId": "c-hidden"}}"#,
+        ),
+        (
+            3,
+            r#"{"hostSessionId": "local_dev-2", "sessionId": "c-theirs", "formerNames": [{"sessionId": "c-theirs-first"}]}"#,
+        ),
+        (4, r#"{"sessionId": "headless", "formerNames": null}"#),
+    ] {
+        fs::write(dir.path().join(format!("{pid}.json")), record).expect("a record");
+    }
+
+    let of = |member| records.conversations_of(member).into_iter().collect::<Vec<_>>();
+
+    assert_eq!(of("local_dev-1"), ["c-first", "c-now", "c-other"]);
+    assert_eq!(of("headless"), ["headless"]);
+    assert_eq!(of("local_dev-3"), Vec::<String>::new());
+}
+
+/// A wake's result file gives when it ended; a failed wake answered nothing and reads as none, and an empty result is
+/// a wake still running.
+#[test]
+fn the_last_wake_ended_at_its_result_s_time_unless_it_failed() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let ended = SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_044_405);
+    fs::write(dir.path().join("local_rev-1.json"), r#"{"session_id": "c-rev"}"#).expect("written");
+    File::options()
+        .write(true)
+        .open(dir.path().join("local_rev-1.json"))
+        .and_then(|f| f.set_modified(ended))
+        .expect("its time");
+    fs::write(
+        dir.path().join("local_lead-1.json"),
+        r#"{"is_error": true, "result": "usage limit"}"#,
+    )
+    .expect("written");
+    fs::write(dir.path().join("local_dev-1.json"), "").expect("written");
+    let wakes = Wakes(dir.path().to_owned());
+    assert_eq!(
+        wakes.woken_at("local_rev-1").map(|at| at.to_string()).as_deref(),
+        Some("2026-12-12T03:00:05+00:00")
+    );
+    assert_eq!(wakes.woken_at("local_lead-1"), None);
+    assert!(wakes.woken_at("local_dev-1").is_some());
+    assert_eq!(wakes.woken_at("local_never"), None);
+}
+
+/// `co staff list --json` prints one line: the rows and what follows them, a letter past ASCII as itself.
+#[test]
+fn the_list_prints_as_one_line_of_json() {
+    let mut paused = row("local_b", "paused until 2026-12-13 00:00 UTC");
+    paused.name = "ü-1".to_owned();
+    paused.hired = "2026-12-02".to_owned();
+    paused.paused = Some(Paused {
+        until: "2026-12-13T00:00:00+00:00".to_owned(),
+        reason: "limit".to_owned(),
+    });
+    let mut idle = row("local_a", "idle");
+    idle.name = "dev-1".to_owned();
+    idle.unread = 2;
+    idle.woke = Some("2026-12-12T03:00:05+00:00".to_owned());
+    let list = StaffList {
+        v: 1,
+        staff: vec![idle, paused],
+    };
+    assert_eq!(
+        list.to_json().expect("it writes"),
+        concat!(
+            r#"{"v": 1, "staff": [{"session": "local_a", "name": "dev-1", "role": "developer", "hired": "2026-12-01", "#,
+            r#""state": "idle", "unread": 2, "paused": null, "woke": "2026-12-12T03:00:05+00:00"}, {"session": "#,
+            r#""local_b", "name": "ü-1", "role": "developer", "hired": "2026-12-02", "state": "paused until "#,
+            r#"2026-12-13 00:00 UTC", "unread": 0, "paused": {"until": "2026-12-13T00:00:00+00:00", "reason": "#,
+            r#""limit"}, "woke": null}]}"#
+        )
+    );
+}
+
+/// A claude's record as Claude Code writes it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Written<'a> {
+    pid: i32,
+    proc_start: String,
+    session_id: &'a str,
+}
+
+/// A claude process with `argv` and its record naming `recorded`, in a folder of records.
+fn claude(argv: &[&str], recorded: &str) -> (tempfile::TempDir, SessionRecords, Vec<Proc>) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let proc = Proc {
+        pid: Pid(4242),
+        ppid: Pid(1),
+        exe: "/Users/x/.local/share/claude/versions/2.1.0".to_owned(),
+        argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+        env: None,
+        since: 0,
+    };
+    let written = Written {
+        pid: 4242,
+        proc_start: proc.start().started,
+        session_id: recorded,
+    };
+    let body = serde_json::to_vec(&written).expect("it serializes");
+    fs::write(dir.path().join("4242.json"), body).expect("the record is written");
+    let records = SessionRecords(dir.path().to_owned());
+    (dir, records, vec![proc])
+}
+
+/// A session the desktop app resumed runs with `--resume` alone: its conversation is the one that flag names, which the
+/// app's own id says nothing of.
+#[test]
+fn a_resumed_session_names_its_conversation() {
+    let (dir, records, mut chain) = claude(&["claude", "--resume", "X"], "X");
+    let host = ("CLAUDE_CODE_HOST_SESSION_ID".to_owned(), "local_s".to_owned());
+    chain[0].env = Some([host].into());
+    assert_eq!(records.claude_session(&chain), Some(("local_s".to_owned(), None)));
+    assert_eq!(records.conversation(&chain), Some("X".to_owned()));
+    drop(dir);
+}
+
+/// An empty `--session-id` falls back to the record, and an empty `--resume` to `--session-id`. Break: drop the empty
+/// filters before `or`, and the first reads none and the second the record's id.
+#[test]
+fn an_empty_flag_falls_through_to_the_next_id() {
+    let (dir, records, chain) = claude(&["claude", "--session-id", ""], "Y");
+    assert_eq!(
+        records.claude_session(&chain),
+        Some(("Y".to_owned(), Some("Y".to_owned())))
+    );
+    drop(dir);
+    let (dir, records, chain) = claude(&["claude", "--resume", "", "--session-id", "X"], "Y");
+    assert_eq!(
+        records.conversation(&chain),
+        None,
+        "X and the record's Y are two conversations"
+    );
+    drop(dir);
+}

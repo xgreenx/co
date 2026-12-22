@@ -1,0 +1,133 @@
+//! The doorbell: one line on the socket a member's session listens on, which the session's inbox-push mod reads as a
+//! ring and answers by delivering the member's unread messages between turns.
+
+use std::fs::{self, DirBuilder, Permissions};
+use std::io::{self, ErrorKind, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use co_core::{CompanySession, Home, PythonJson};
+use co_messages::messages::Ring;
+#[cfg(target_vendor = "apple")]
+use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, setsockopt, socket, sockopt};
+use nix::sys::time::{TimeVal, TimeValLike};
+use serde::Serialize;
+
+/// The ring's format, which the inbox-push mod checks before it delivers.
+pub const RING_VERSION: u32 = 1;
+
+/// How long a ring waits for the session's socket to take its line.
+pub const RING_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The longest a ring waits: a send timeout of zero waits without bound, and the system refuses one past its clock.
+const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The flags a ring's socket is made with: close-on-exec where the system takes it at `socket()`, so a child another
+/// thread spawns during the ring never holds the session's ring connection open.
+#[cfg(not(target_vendor = "apple"))]
+const SOCKET: SockFlag = SockFlag::SOCK_CLOEXEC;
+/// The flags a ring's socket is made with: macOS takes none at `socket()`, so [`Doorbell::open`] sets close-on-exec
+/// right after.
+#[cfg(target_vendor = "apple")]
+const SOCKET: SockFlag = SockFlag::empty();
+
+/// The line a ring writes: `{"v": 1, "to": "<session>"}`, as Python's `json.dumps` writes it.
+#[derive(Serialize)]
+struct Bell<'s> {
+    v: u32,
+    to: &'s str,
+}
+
+/// The folder each session listens in, on `<session>.sock`, and how long a ring waits there.
+#[derive(Clone, Debug)]
+pub struct Doorbell {
+    sockets: PathBuf,
+    timeout: TimeVal,
+}
+
+impl Doorbell {
+    /// The doorbell of the sessions under `home`: `~/.cache/co-inbox`, where the inbox-push mod listens.
+    pub fn of(home: &Home) -> Doorbell {
+        Doorbell::at(home.path().join(".cache").join("co-inbox"), RING_TIMEOUT)
+    }
+
+    /// The doorbell of the sessions listening in `sockets`, each ring's connect and write waiting up to `timeout`,
+    /// held between a microsecond and a day.
+    pub fn at(sockets: impl Into<PathBuf>, timeout: Duration) -> Doorbell {
+        let micros = timeout.clamp(Duration::from_micros(1), LONGEST).as_micros();
+        Doorbell {
+            sockets: sockets.into(),
+            timeout: TimeVal::microseconds(i64::try_from(micros).unwrap_or(i64::MAX)),
+        }
+    }
+
+    /// Rings `session`, on `<session>.sock` in its folder: whether its socket took the line. Nothing listening, a
+    /// socket left by a session that ended and a path that is no socket answer false, as a session that was never
+    /// rung, and so does a session whose socket takes no connection or line within the timeout; any failure but
+    /// nothing listening is logged.
+    pub fn ring(&self, session: &CompanySession) -> bool {
+        let bell = Bell {
+            v: RING_VERSION,
+            to: session.as_str(),
+        };
+        let rung = (PythonJson { ascii: true })
+            .write(&bell)
+            .map_err(io::Error::other)
+            .and_then(|line| self.open(session)?.write_all((line + "\n").as_bytes()));
+        match rung {
+            Ok(()) => true,
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => false,
+            Err(error) => {
+                tracing::warn!(
+                    %session,
+                    path = %self.path(session).display(),
+                    %error,
+                    "co_staff::doorbell::Doorbell::ring: the ring failed"
+                );
+                false
+            }
+        }
+    }
+
+    /// The connection a ring to `session` writes its line on, close-on-exec as std and Python make theirs. Its send
+    /// timeout is set before the connect: Linux holds a connect to a listener whose backlog is full that long before
+    /// it fails, where macOS refuses it at once, and the write waits no longer.
+    pub fn open(&self, session: &CompanySession) -> io::Result<UnixStream> {
+        let socket = socket(AddressFamily::Unix, SockType::Stream, SOCKET, None)?;
+        #[cfg(target_vendor = "apple")]
+        fcntl(&socket, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
+        setsockopt(&socket, sockopt::SendTimeout, &self.timeout)?;
+        connect(socket.as_raw_fd(), &UnixAddr::new(&self.path(session))?)?;
+        Ok(UnixStream::from(socket))
+    }
+
+    /// Listens for `session`'s rings on `<session>.sock`, in a folder and on a socket only this user reaches; a socket
+    /// an ended listener left is replaced.
+    pub fn listen(&self, session: &CompanySession) -> io::Result<UnixListener> {
+        DirBuilder::new().recursive(true).mode(0o700).create(&self.sockets)?;
+        fs::set_permissions(&self.sockets, Permissions::from_mode(0o700))?;
+        let path = self.path(session);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+            Ok(()) | Err(_) => {}
+        }
+        let listener = UnixListener::bind(&path)?;
+        fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+        Ok(listener)
+    }
+
+    /// The socket `session` listens on.
+    fn path(&self, session: &CompanySession) -> PathBuf {
+        self.sockets.join(format!("{session}.sock"))
+    }
+}
+
+impl Ring for Doorbell {
+    fn ring(&self, session: &CompanySession) -> bool {
+        Doorbell::ring(self, session)
+    }
+}

@@ -1,0 +1,524 @@
+//! `co roles` on the binary: SessionStart's own line through a launcher, which starts no git when nothing
+//! is new, and every line a session's start runs, which start no process then; a second sync at a pin already served,
+//! which starts no git and writes nothing; the keep lines a sync drops, a member's earlier pin among them; and what its
+//! command line refuses. A `git`, `gh` and `python3` first on PATH log every one co starts.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fmt;
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use co_cli::main_head::MainHead;
+use co_core::company::CHECKOUT;
+use co_core::{At, Build, Env};
+use co_fixtures::github::Repo;
+use co_fixtures::tasks::{TaskFolder, session};
+use co_fixtures::{Prepared, Program};
+use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
+use co_store::roster::{Change, FOLDER};
+use tempfile::TempDir;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// The developer's role, the personality pin and the common reads.
+const ROLES: &str = include_str!("../../../co-roles/tests/fixtures/roles/roles.toml");
+/// The reviewer's role, which the positions table's developer row names.
+const REVIEWER: &str = include_str!("../../../co-roles/tests/fixtures/roles/reviewer.toml");
+/// A positions table whose developer row names `developer` and `reviewer`.
+const ORG: &str = include_str!("../../../co-roles/tests/fixtures/roles/org.md");
+/// `roles/THINKING.md`, holding the sections every session reads at start.
+const THINKING: &str = include_str!("../../../co-roles/tests/fixtures/roles/THINKING.md");
+/// The commit the fixture's `build/roles.toml` names, replaced with the personality remote's.
+const FIXTURE_PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
+/// A launcher that names its checkout and runs that checkout's binary.
+const LAUNCHER: &str = r#"#!/bin/sh
+here=$(cd "$(dirname "$0")/.." && pwd -P)
+CO_CHECKOUT="$here" exec "$here/bin/co-current" "$@"
+"#;
+/// The tools a session's start could start, each logged by a script of its name first on PATH.
+const LOGGED: [&str; 3] = ["git", "gh", "python3"];
+
+/// What a run printed and how it exited.
+struct Done {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Done {
+    fn of(output: Output) -> Outcome<Done> {
+        Ok(Done {
+            code: output.status.code(),
+            stdout: String::from_utf8(output.stdout)?,
+            stderr: String::from_utf8(output.stderr)?,
+        })
+    }
+}
+
+impl fmt::Display for Done {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "exit {:?}\nstdout:\n{}\nstderr:\n{}",
+            self.code, self.stdout, self.stderr
+        )
+    }
+}
+
+/// A personality remote, a company checkout pinned to it with its agents committed and its launcher running this
+/// build's binary, a task store with one open task, and a logging `git`.
+struct World {
+    dir: TempDir,
+    root: PathBuf,
+    tasks: TaskFolder,
+    task: String,
+    pin: String,
+}
+
+impl World {
+    fn open() -> Outcome<World> {
+        static PERSONALITY: Prepared = Prepared::new("personality", |remote| {
+            for (path, text) in [
+                ("agents/CORE.md", "# Core\n\n- **LN-59** Answer first.\n"),
+                ("agents/developer.md", "# Developer\n\nTests first.\n"),
+                ("agents/reviewer.md", "# Reviewer\n\nVerify each finding.\n"),
+                ("roles/THINKING.md", THINKING),
+                ("roles/HABITS.md", "# Habits\n"),
+            ] {
+                write(&remote.join(path), text)?;
+            }
+            remote.init("main");
+            remote.run(&["add", "."]);
+            remote.run(&["commit", "-qm", "cards"]);
+            Ok(())
+        });
+        let dir = TempDir::new()?;
+        let remote = dir.path().join("personality");
+        PERSONALITY.copy(&remote)?;
+        let personality = remote.run(&["rev-parse", "HEAD"]);
+        let root = dir.path().join("company");
+        write(&root.join("docs/org.md"), ORG)?;
+        let roles = format!("{ROLES}\n{REVIEWER}").replace(FIXTURE_PIN, &personality);
+        write(&root.join("build/roles.toml"), &roles)?;
+        let build = Build::compiled();
+        let copied = Command::new("cp")
+            .arg("-R")
+            .arg(build.path().join("templates"))
+            .arg(root.join("build"))
+            .status()?;
+        if !copied.success() {
+            return Err(format!("copying the templates: {copied}").into());
+        }
+        let launcher = root.join("bin/co");
+        fs::create_dir_all(root.join("bin"))?;
+        launcher.script(LAUNCHER)?;
+        symlink(env!("CARGO_BIN_EXE_co"), root.join("bin/co-current"))?;
+        root.init("main");
+        root.run(&["remote", "add", "origin", &root.display().to_string()]);
+        let catalog = Catalog::load(&Build::at(root.join("build")))?;
+        let personality = Personality::new(&root, catalog.pin.clone(), Some(remote.display().to_string()));
+        personality.sync()?;
+        Compose {
+            root: &root,
+            catalog: &catalog,
+        }
+        .write(&personality)?;
+        root.run(&["add", "build", "docs", ".claude"]);
+        root.run(&["commit", "-qm", "cards"]);
+        root.run(&["fetch", "-q", "origin"]);
+        let pin = root.run(&["rev-parse", "HEAD"]);
+        let log = dir.path().join("git.log");
+        for tool in LOGGED {
+            let Some(real) = Env::current().real().which_real(tool, dir.path()) else {
+                continue;
+            };
+            let logging = format!(
+                "#!/bin/sh\necho \"{tool} $*\" >> '{}'\nexec '{}' \"$@\"\n",
+                log.display(),
+                real.display()
+            );
+            let shim = dir.path().join("shims").join(tool);
+            fs::create_dir_all(dir.path().join("shims"))?;
+            shim.script(&logging)?;
+        }
+        let company = dir.path().join("home").join(CHECKOUT);
+        fs::create_dir_all(company.parent().ok_or("a folder above the company")?)?;
+        symlink(&root, &company)?;
+        let tasks = TaskFolder::open();
+        let task = tasks.create("A task", &session("local_m")).id;
+        Ok(World {
+            dir,
+            root,
+            tasks,
+            task,
+            pin,
+        })
+    }
+
+    /// This process's environment with the logging tools first on PATH.
+    fn env(&self) -> Env {
+        let mut env = Env::current();
+        env.0.insert("PATH".into(), self.path().into());
+        env
+    }
+
+    /// PATH with the logging tools first.
+    fn path(&self) -> String {
+        let shims = self.dir.path().join("shims");
+        format!("{}:{}", shims.display(), std::env::var("PATH").unwrap_or_default())
+    }
+
+    /// `co <args>` as a member runs it in the company checkout on the task store.
+    fn co(&self, args: &[&str]) -> Outcome<Done> {
+        let output = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(args)
+            .env_clear()
+            .env("PATH", self.path())
+            .env("HOME", self.dir.path().join("home"))
+            .env("CO_CHECKOUT", &self.root)
+            .env("COMPANY_TASKS", self.tasks.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
+            .current_dir(&self.root)
+            .output()?;
+        Done::of(output)
+    }
+
+    /// `co roles sync --pin <the company's commit> --task <the open task>`.
+    fn sync(&self) -> Outcome<Done> {
+        self.co(&["roles", "sync", "--pin", &self.pin, "--task", &self.task])
+    }
+
+    /// `co roles sync --pin <pin> --task <name>`, as a member's card has it run.
+    fn sync_as(&self, pin: &str, name: &str) -> Outcome<Done> {
+        self.co(&["roles", "sync", "--pin", pin, "--task", name])
+    }
+
+    /// The developer `name`, hired with the session `local_<key>`.
+    fn hire(&self, name: &str, key: &str) -> Outcome {
+        let hired = Change::Hired {
+            at: "2026-12-18T10:00:00+00:00".parse::<At>()?,
+            session: format!("local_{key}"),
+            name: name.to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let line = hired.line()?;
+        self.tasks
+            .store()
+            .write(|write| write.add_lines(FOLDER, &[line], "staff hire"))?;
+        Ok(())
+    }
+
+    /// A new commit on main, fetched as origin's: a newer pin.
+    fn commit_again(&self) -> Outcome<String> {
+        write(&self.root.join("docs/next.md"), "# Next\n")?;
+        self.root.run(&["add", "docs"]);
+        self.root.run(&["commit", "-qm", "next"]);
+        self.root.run(&["fetch", "-q", "origin"]);
+        Ok(self.root.run(&["rev-parse", "HEAD"]))
+    }
+
+    /// The folder holding the prompts of `pin`.
+    fn prompts(&self, pin: &str) -> PathBuf {
+        self.root.join(EXPORT).join(format!("{pin}{PROMPTS}"))
+    }
+
+    /// `line` run as Claude Code runs a SessionStart hook in the company checkout for the session `local_<key>`, its
+    /// store the task folder.
+    fn session_start_of(&self, line: &str, key: &str) -> Outcome<Done> {
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(line)
+            .env_clear()
+            .env("PATH", self.path())
+            .env("HOME", self.dir.path().join("home"))
+            .env("CLAUDE_PROJECT_DIR", &self.root)
+            .env("COMPANY_TASKS", self.tasks.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+            .current_dir(&self.root)
+            .output()?;
+        Done::of(output)
+    }
+
+    /// `line` run as Claude Code runs a SessionStart hook in the company checkout.
+    fn session_start(&self, line: &str) -> Outcome<Done> {
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(line)
+            .env_clear()
+            .env("PATH", self.path())
+            .env("HOME", self.dir.path().join("home"))
+            .env("CLAUDE_PROJECT_DIR", &self.root)
+            .current_dir(&self.root)
+            .output()?;
+        Done::of(output)
+    }
+
+    /// The command lines of the logged tools started since the last [`World::forget_gits`].
+    fn gits(&self) -> Outcome<Vec<String>> {
+        match fs::read_to_string(self.dir.path().join("git.log")) {
+            Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn forget_gits(&self) -> Outcome {
+        let log = self.dir.path().join("git.log");
+        match fs::remove_file(log) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The keep list: each pin with the tasks that keep it.
+    fn kept(&self) -> Outcome<Vec<(String, Vec<String>)>> {
+        Ok(Checkout(self.root.clone()).kept()?.into_iter().collect())
+    }
+}
+
+/// Size, mode, modification time and link target of every entry under `folder`, links not followed.
+type Snapshot = BTreeMap<PathBuf, (u64, u32, i64, i64, Option<PathBuf>)>;
+
+fn snapshot(folder: &Path) -> Outcome<Snapshot> {
+    let mut found = Snapshot::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(next) = folders.pop() {
+        for entry in fs::read_dir(&next)? {
+            let path = entry?.path();
+            let meta = fs::symlink_metadata(&path)?;
+            let target = meta.is_symlink().then(|| fs::read_link(&path)).transpose()?;
+            if meta.is_dir() {
+                folders.push(path.clone());
+            }
+            found.insert(path, (meta.len(), meta.mode(), meta.mtime(), meta.mtime_nsec(), target));
+        }
+    }
+    Ok(found)
+}
+
+/// The commands a session's start runs in the company's checkout, the one for the `startup` source first;
+/// a company's own tests hold its `.claude/settings.json` to them.
+fn start_hooks() -> [String; 4] {
+    let co = format!("\"$HOME/{CHECKOUT}/bin/co\"");
+    [
+        "\"$CLAUDE_PROJECT_DIR\"/bin/co roles hook".to_owned(),
+        format!("{co} shims"),
+        format!("{co} staff card --hook"),
+        format!("{co} recall --topics || true"),
+    ]
+}
+
+/// `text` at `path`, its folders made.
+fn write(path: &Path, text: &str) -> Outcome {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(fs::write(path, text)?)
+}
+
+/// Y1: a pin is a commit, so its folder is written once and skipped after. Break: resolve the pin, or read its prompts
+/// from git, on a sync whose task already keeps a served pin.
+#[test]
+fn a_second_sync_at_the_same_pin_starts_no_git_process_and_writes_nothing() -> Outcome {
+    let world = World::open()?;
+    let first = world.sync()?;
+    assert_eq!(first.code, Some(0), "{first}");
+    let prompts = world.root.join(EXPORT).join(format!("{}{PROMPTS}", world.pin));
+    assert!(prompts.join("developer.md").is_file(), "{first}");
+    assert!(
+        !world.gits()?.is_empty(),
+        "the first sync reads the pin's prompts from git"
+    );
+    assert_eq!(world.kept()?, [(world.pin.clone(), vec![world.task.clone()])]);
+    world.forget_gits()?;
+    let before = snapshot(&world.root)?;
+    let second = world.sync()?;
+    assert_eq!(second.code, Some(0), "{second}");
+    let held = format!(
+        "{EXPORT}/{}{PROMPTS}/ holds the prompts of task pin {}\n",
+        world.pin,
+        &world.pin[..7]
+    );
+    assert_eq!(second.stdout, held, "{second}");
+    assert_eq!(world.gits()?, Vec::<String>::new());
+    assert_eq!(snapshot(&world.root)?, before);
+    Ok(())
+}
+
+/// Y1: the SessionStart hook is one call of the Rust binary, through the company's launcher, that starts no git when
+/// nothing is new, and tells the session what is wrong without failing it. Break: point the hook at another command,
+/// or run git in the launcher or the hook with nothing new.
+#[test]
+fn sessionstart_runs_its_own_line_on_the_rust_binary() -> Outcome {
+    let world = World::open()?;
+    let [line, ..] = &start_hooks();
+    let first = world.sync()?;
+    assert_eq!(first.code, Some(0), "{first}");
+    world.forget_gits()?;
+    let before = snapshot(&world.root)?;
+    let quiet = world.session_start(line)?;
+    assert_eq!(
+        (quiet.code, quiet.stdout.as_str(), quiet.stderr.as_str()),
+        (Some(0), "", ""),
+        "{quiet}"
+    );
+    assert_eq!(world.gits()?, Vec::<String>::new());
+    assert_eq!(snapshot(&world.root)?, before);
+    let developer = world.root.join(".claude/agents/developer.md");
+    fs::write(&developer, fs::read_to_string(&developer)? + "\nedited\n")?;
+    let told = world.session_start(line)?;
+    assert_eq!(told.code, Some(0), "{told}");
+    let differs = "co roles check: .claude/agents/developer.md differs from the composed text. Stop and tell the \
+                   manager.\n";
+    assert_eq!(told.stdout, differs, "{told}");
+    assert_eq!(world.gits()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Y-h: a session's start with nothing new starts no process: every line SessionStart runs at a start, `co staff
+/// card --hook` among them, which finds the main checkout from its files. The session is off the staff: a member's
+/// card pins origin's main in the checkout the binary was built from, which a test cannot set, and
+/// `a_cards_pin_is_read_from_the_ref_files_without_a_process` covers it. Break: ask git for the main checkout.
+#[test]
+fn a_session_start_with_nothing_new_starts_no_process() -> Outcome {
+    let world = World::open()?;
+    let first = world.sync()?;
+    assert_eq!(first.code, Some(0), "{first}");
+    world.forget_gits()?;
+    for line in start_hooks() {
+        let ran = world.session_start_of(&line, "visitor")?;
+        assert_eq!(ran.code, Some(0), "{line}: {ran}");
+    }
+    assert_eq!(world.gits()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Y-h: a card's pin is origin's main read from the main checkout's ref files, packed or not, with no process; git
+/// answers only where the files hold none. Break: ask git first in `MainHead::pin`.
+#[test]
+fn a_cards_pin_is_read_from_the_ref_files_without_a_process() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    assert_eq!(MainHead::of(&env, &world.root).pin()?, world.pin);
+    world.root.run(&["pack-refs", "--all"]);
+    assert_eq!(MainHead::of(&env, &world.root).pin()?, world.pin);
+    assert_eq!(world.gits()?, Vec::<String>::new());
+    world.root.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    assert_eq!(MainHead::of(&env, &world.root).pin()?, world.pin);
+    let gits = world.gits()?;
+    assert!(gits.iter().any(|line| line.starts_with("git fetch")), "{gits:?}");
+    Ok(())
+}
+
+/// Y-h: a member moved to a new pin drops its old one when nobody else names it, and keeps it while another member
+/// does. Break: keep every pin a member synced, or drop a pin another member still names.
+#[test]
+fn a_member_moved_to_a_new_pin_drops_its_old_one_unless_another_member_keeps_it() -> Outcome {
+    let world = World::open()?;
+    world.hire("dev-1", "dev1")?;
+    world.hire("dev-2", "dev2")?;
+    let old = world.pin.clone();
+    for name in ["dev-1", "dev-2"] {
+        let ran = world.sync_as(&old, name)?;
+        assert_eq!(ran.code, Some(0), "{ran}");
+    }
+    let new = world.commit_again()?;
+    let moved = world.sync_as(&new, "dev-1")?;
+    assert_eq!(moved.code, Some(0), "{moved}");
+    assert_eq!(
+        world.kept()?,
+        [
+            (old.clone(), vec!["dev-2".to_owned()]),
+            (new.clone(), vec!["dev-1".to_owned()])
+        ]
+    );
+    assert!(world.prompts(&old).join("developer.md").is_file(), "{moved}");
+    let both = world.sync_as(&new, "dev-2")?;
+    assert_eq!(both.code, Some(0), "{both}");
+    assert_eq!(
+        world.kept()?,
+        [(new.clone(), vec!["dev-1".to_owned(), "dev-2".to_owned()])]
+    );
+    assert!(!world.prompts(&old).exists(), "{both}");
+    assert!(world.prompts(&new).join("developer.md").is_file(), "{both}");
+    Ok(())
+}
+
+/// Y1: pins no standing member or open task names are dropped. Break: keep every line the list holds.
+#[test]
+fn a_sync_drops_the_keep_lines_no_open_task_or_standing_member_names() -> Outcome {
+    let world = World::open()?;
+    Checkout(world.root.clone()).keep(&world.pin, "T-0999")?;
+    let ran = world.sync()?;
+    assert_eq!(ran.code, Some(0), "{ran}");
+    assert!(
+        ran.stdout
+            .contains("dropped 1 keep lines no open task or standing member names"),
+        "{ran}"
+    );
+    assert_eq!(world.kept()?, [(world.pin.clone(), vec![world.task.clone()])]);
+    Ok(())
+}
+
+/// test_release_needs_a_flag
+#[test]
+fn release_needs_a_flag() -> Outcome {
+    let world = World::open()?;
+    let ran = world.co(&["roles", "release"])?;
+    assert_eq!(ran.code, Some(2), "{ran}");
+    assert!(ran.stderr.contains("--task") && ran.stderr.contains("--work"), "{ran}");
+    Ok(())
+}
+
+/// test_brief_and_review_refuse_to_run_without_the_task_pin
+#[test]
+fn brief_and_review_refuse_to_run_without_the_task_pin() -> Outcome {
+    let world = World::open()?;
+    let pr = "https://github.com/ada/company/pull/5";
+    for args in [
+        &[
+            "roles",
+            "brief",
+            "developer",
+            "--task",
+            "T-0001",
+            "--name",
+            "dev",
+            "--manager",
+            "local_abc",
+        ][..],
+        &["roles", "review", pr, "--name", "review-5", "--manager", "local_abc"],
+    ] {
+        let ran = world.co(args)?;
+        assert_eq!(ran.code, Some(2), "{ran}");
+        assert!(ran.stderr.contains("--pin"), "{ran}");
+    }
+    Ok(())
+}
+
+/// test_the_digest_lists_added_and_retired_lessons_by_role, its command line: `--since` takes a date.
+#[test]
+fn lessons_since_takes_a_date() -> Outcome {
+    let world = World::open()?;
+    let ran = world.co(&["roles", "lessons", "--since", "not-a-date"])?;
+    assert_eq!(ran.code, Some(2), "{ran}");
+    assert!(ran.stderr.contains("not-a-date"), "{ran}");
+    Ok(())
+}
+
+/// test_a_rules_glob_matching_no_file_is_refused, its command line. Break: drop the refusal, and `--rules` with a
+/// mistyped glob checks the lessons against none of the owner's rules and passes.
+#[test]
+fn lessons_check_refuses_a_rules_glob_matching_no_file() -> Outcome {
+    let world = World::open()?;
+    let glob = world.dir.path().join("nowhere/*.jsonl").display().to_string();
+    let ran = world.co(&["roles", "lessons", "--check", "--rules", &glob])?;
+    assert_eq!(ran.code, Some(1), "{ran}");
+    assert!(ran.stderr.contains("matches no file"), "{ran}");
+    Ok(())
+}

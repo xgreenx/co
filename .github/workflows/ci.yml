@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  # A newer push of a pull request stops the run before it; each run on main ends.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # gemm-f16 uses half-precision instructions, which rustc leaves off for ARM Linux.
+  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C target-feature=+fp16,+fhm
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Lints on Linux
+            os: ubuntu-24.04-arm
+            run: |
+              cargo fmt --check
+              cargo clippy --locked --all-targets -- -D warnings
+          - name: Tests on Linux
+            os: ubuntu-24.04-arm
+            nextest: aarch64-unknown-linux-gnu
+            sha256: 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80
+            run: |
+              cargo nextest run --locked --no-fail-fast
+              cargo test --locked --doc
+          - name: Lints on macOS
+            os: macos-26
+            run: cargo clippy --locked --all-targets -- -D warnings
+          - name: Tests on macOS
+            os: macos-26
+            nextest: universal-apple-darwin
+            sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
+            # A pull request's tests of the crates that hold macOS code and of the programs compiled for macOS alone;
+            # `main` runs every test.
+            run: >-
+              cargo nextest run --locked --no-fail-fast -E '${{ github.event_name != 'pull_request' && 'all()' ||
+              'package(co-core) + package(co-messages) + package(co-staff) + package(co-sys) + package(co-watch) + binary_id(co-cli::daemon) + binary_id(co-cli::update)' }}'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        # rust-toolchain.toml names the version, with clippy and rustfmt.
+        run: rustup toolchain install
+
+      - name: Install nextest
+        if: matrix.nextest
+        env:
+          VERSION: 0.9.154
+          TARGET: ${{ matrix.nextest }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          file="$RUNNER_TEMP/nextest.tar.gz"
+          curl -fsSL --retry 3 -o "$file" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$TARGET.tar.gz"
+          echo "$SHA256  $file" | shasum -a 256 -c -
+          tar -xzf "$file" -C "$HOME/.cargo/bin" cargo-nextest
+
+      - name: Restore the dependencies' build
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
+
+      - name: ${{ matrix.name }}
+        run: |
+          # The tests commit, and a runner has no git identity.
+          git config --global user.name CI
+          git config --global user.email ci@users.noreply.github.com
+          ${{ matrix.run }}
+
+      - name: Leave the workspace's own output out of the cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace
+
+      - name: Save the dependencies' build
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed.
+  ci:
+    name: ci
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Every other job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = success ]

@@ -1,0 +1,60 @@
+{
+    "data": {
+        "p0": {
+            "pullRequest": {
+                "url": "https://github.com/acme/site/pull/23",
+                "headRefName": "bo/search-page",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "author": {
+                    "login": "acme-agent"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "7c41e0d92ab35f68140be97d3c5a26f80e9b1d47",
+                                "statusCheckRollup": {
+                                    "state": "FAILURE",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "name": "Docs check",
+                                                "conclusion": "FAILURE",
+                                                "annotations": {
+                                                    "nodes": [
+                                                        {
+                                                            "message": "Process completed with exit code 1."
+                                                        }
+                                                    ]
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "name": "Unit tests",
+                                                "conclusion": "SUCCESS",
+                                                "annotations": {
+                                                    "nodes": []
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "name": "Benchmarks",
+                                                "conclusion": "SUCCESS",
+                                                "annotations": {
+                                                    "nodes": []
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

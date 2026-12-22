@@ -1,0 +1,12 @@
+# The smallest routing table co-core loads: no triage question, no review group, no escalation.
+[triage]
+question = []
+
+[review]
+always = []
+importance = {}
+
+[escalation]
+rounds = 3
+next = {}
+topic = {}

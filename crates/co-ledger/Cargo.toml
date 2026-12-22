@@ -1,0 +1,31 @@
+[package]
+name = "co-ledger"
+description = "Decisions, the owner's needs list, reminders, lessons and notes."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 3
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+co-github.workspace = true
+co-store.workspace = true
+indexmap.workspace = true
+jiff.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,14 @@
+{
+  "action": "completed",
+  "check_suite": {
+    "id": 3,
+    "head_branch": "webhook",
+    "head_sha": "2688d8a0328d986d3391677e5d50014e0e3b2ef8",
+    "status": "completed",
+    "conclusion": "failure",
+    "pull_requests": [{"number": 62, "head": {"ref": "webhook"}, "base": {"ref": "main"}}],
+    "app": {"slug": "github-actions"}
+  },
+  "repository": {"full_name": "ada/company"},
+  "sender": {"login": "github-actions[bot]"}
+}

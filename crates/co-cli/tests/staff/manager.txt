@@ -1,0 +1,9 @@
+Before any question to OWNER, run `/opt/co/bin/co recall <the question's own words>` and cite its hit, or `none`. Record each decision OWNER takes with `/opt/co/bin/co decision add` in the same turn.
+Open items:
+  M-200007 from dev-4 at 2026-12-18T02:00:00+00:00 waits on your answer
+  M-200009 from dev-4 at 2026-12-18T02:00:00+00:00 is unread
+  T-0001 B2: which release takes it (waits on you since 2026-12-17)
+  T-0001 B1: the mainnet key (waits on OWNER since 2026-12-17)
+OWNER's decisions in force on the open tasks, newest first:
+  P-0001 2026-12-10 2026-12-10 settles it
+  P-0002 2026-11-01 2026-11-01 settles it

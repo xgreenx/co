@@ -1,0 +1,22 @@
+[personality]
+repo = "ada/personality"
+commit = "cccccccccccccccccccccccccccccccccccccccc"
+paths = ["*.md", "agents", "roles"]
+
+[[personality.start]]
+file = "roles/THINKING.md"
+heading = "## The kitchen, on one page"
+
+[[personality.start]]
+file = "roles/THINKING.md"
+heading = "### Which pan first"
+
+[common]
+read = [["a problem no rule covers", "roles/THINKING.md §1"]]
+
+[role.developer]
+card = "developer"
+model = "opus"
+tools = ["Read", "Edit"]
+description = "Writes code: tests first."
+read = []

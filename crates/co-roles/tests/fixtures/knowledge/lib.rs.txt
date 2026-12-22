@@ -1,0 +1,5 @@
+//! The recording loop.
+pub fn follow(weather: &Weather) {
+    // Read the dial every interval; there is no broadcast.
+    read(weather, READ_INTERVAL);
+}

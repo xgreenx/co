@@ -1,0 +1,1811 @@
+//! The task actions as `co` takes them on its command line: what each prints, writes and refuses, and which of them
+//! wait on the caller's queue.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::symlink;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use clap::Parser;
+use co_cli::Command as _;
+use co_cli::cmd::company::CompanyArgs;
+use co_core::company::{CHECKOUT, OWNER};
+use co_core::daemon::{Reply, Request, Route, StoreId};
+use co_core::{At, Body, Build, Decision, Env, Home, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
+use co_fixtures::github::FakeGitHub;
+use co_fixtures::name;
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
+use co_github::PrState;
+use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
+use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_store::roster::{Change, FOLDER};
+use co_store::store::{Store, StoreError};
+use co_store::task::{Step, Tasks};
+use jiff::{SignedDuration, Timestamp};
+use serde::Deserialize;
+use tempfile::TempDir;
+
+/// A plan with one row free for a developer.
+const PLAN: &str = concat!(
+    "| row | owner | files | state |\n|---|---|---|---|\n\
+| A. the docs | free (developer) | ",
+    name!(),
+    ": docs/flow.md | open |\n"
+);
+
+/// A plan with one row free for a team lead.
+const PLAN_FOR_LEAD: &str = concat!(
+    "| row | owner | files | state |\n|---|---|---|---|\n\
+| B. the lead's part | free (team-lead) | ",
+    name!(),
+    ": docs/flow.md | open |\n"
+);
+
+/// A questions.md with one question waiting on the owner and one answered.
+const QUESTIONS: &str = "# Questions\n\n## Q1 Should the courier pay?\n\
+- **Situation**: a new neighbour rings.\n- **Choice**: the courier or the guest.\n- **Example**: one ring.\n\
+- **Answer**:\n\n## Q2 Which paper?\n- **Situation**: two papers.\n- **Choice**: one.\n- **Example**: Plain.\n\
+- **Answer (OWNER, 2026-12-17)**: Plain.\n";
+
+/// What `co take` prints last, whatever the row.
+fn ask_first() -> String {
+    format!("Ask whoever the row needs before code; {OWNER}'s questions go through the manager.\n")
+}
+
+/// What one `co` run ended in.
+struct Ran {
+    code: Option<i32>,
+    out: String,
+    err: String,
+}
+
+/// The notices a fake daemon took, in order, until [`Post::inbox`] reads them.
+#[derive(Clone, Default)]
+struct Post(Arc<Mutex<Vec<Outgoing>>>, Arc<Mutex<Queue>>);
+
+/// The caller's queue as the daemon holds it.
+#[derive(Debug, Default)]
+struct Queue {
+    /// Its open items.
+    open: Vec<Item>,
+    /// Each resolution the daemon took.
+    resolved: Vec<Resolve>,
+}
+
+/// What a route that writes is asked: a message, or a resolution of an ask.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Message(Outgoing),
+    Resolution(Resolve),
+}
+
+impl Post {
+    /// Takes `resolve`, as the message that carries it.
+    fn resolve(&self, resolve: Resolve) -> Resolved {
+        let Resolve::Re { to, text, .. } = &resolve else {
+            panic!("no answer: {resolve:?}");
+        };
+        let sent = self.take(Outgoing {
+            address: to.clone(),
+            text: text.clone(),
+            kind: Kind::Notice,
+            no_deadline: false,
+            merge: None,
+        });
+        self.1.lock().expect("the queue").resolved.push(resolve);
+        Resolved::Sent(sent)
+    }
+
+    /// Takes `outgoing`, numbered from `M-0001`, as sent to the member its address names, `dry-` and its key.
+    fn take(&self, outgoing: Outgoing) -> SentTo {
+        let mut taken = self.0.lock().expect("the notices");
+        taken.push(outgoing.clone());
+        let recipient = Recipient {
+            name: MemberName(outgoing.address.replace("local_", "dry-")),
+            session: outgoing.address.parse().expect("a session"),
+            rang: true,
+            deaf: None,
+        };
+        SentTo {
+            id: format!("M-{:04}", taken.len()).parse::<MessageId>().expect("an id"),
+            to: vec![recipient],
+            unopened: Vec::new(),
+            passed_over: Vec::new(),
+        }
+    }
+
+    /// The messages sent to `local_<key>` since the last read, each with what it asks, which this read takes.
+    fn mail(&self, key: &str) -> Vec<(Kind, String)> {
+        let address = format!("local_{key}");
+        let mut sent = self.0.lock().expect("the notices");
+        let (mine, rest): (Vec<Outgoing>, Vec<Outgoing>) =
+            sent.drain(..).partition(|outgoing| outgoing.address == address);
+        *sent = rest;
+        mine.into_iter()
+            .map(|outgoing| (outgoing.kind, outgoing.text))
+            .collect()
+    }
+
+    /// The texts sent to `local_<key>` since the last read, which this read takes.
+    fn inbox(&self, key: &str) -> Vec<String> {
+        self.mail(key).into_iter().map(|(_, text)| text).collect()
+    }
+
+    /// How many notices wait unread.
+    fn waiting(&self) -> usize {
+        self.0.lock().expect("the notices").len()
+    }
+}
+
+/// co-fixtures' staffed task, and a home short enough for the daemon's socket under it.
+struct Case {
+    folder: TaskFolder,
+    home: TempDir,
+    task: String,
+}
+
+impl Case {
+    fn new() -> Case {
+        let folder = TaskFolder::open();
+        let task = folder.staffed().id;
+        let home = tempfile::Builder::new()
+            .prefix("co")
+            .tempdir_in("/tmp")
+            .expect("a short home");
+        Case { folder, home, task }
+    }
+
+    /// A daemon at the store's socket that names an empty queue and nothing standing to every caller and takes each
+    /// notice, for as long as the test runs.
+    fn daemon(&self) -> Post {
+        self.post(None, None)
+    }
+
+    /// A daemon at the store's socket that answers `msg.stands` with `stands`, refuses each notice with `refusal` when
+    /// one is named, else takes it, takes each resolution, and names the queue it holds, empty until a test fills it,
+    /// for every other route: the notices it took.
+    fn post(&self, stands: Option<&str>, refusal: Option<&str>) -> Post {
+        let id = StoreId::of(self.folder.root()).expect("the store's id");
+        let path = Home::at(self.home.path()).daemon_socket(&id);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
+        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let post = Post::default();
+        let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
+        thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    continue;
+                }
+                // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
+                let asked: Request<Option<Written>> = serde_json::from_str(&line).expect("a request");
+                let reply = match (asked.route.as_str(), asked.ask, &refusal) {
+                    (StandsRoute::NAME, _, _) => serde_json::to_string(&Reply::Answer(stands.clone())),
+                    (SendRoute::NAME, Some(_), Some(refusal)) => {
+                        serde_json::to_string(&Reply::<SentTo>::Refused(refusal.clone()))
+                    }
+                    (SendRoute::NAME, Some(Written::Message(outgoing)), None) => {
+                        serde_json::to_string(&Reply::Answer(taken.take(outgoing)))
+                    }
+                    (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => {
+                        serde_json::to_string(&Reply::Answer(taken.resolve(resolve)))
+                    }
+                    _ => serde_json::to_string(&Reply::Answer(&taken.1.lock().expect("the queue").open)),
+                };
+                (&stream)
+                    .write_all(format!("{}\n", reply.expect("a reply")).as_bytes())
+                    .ok();
+            }
+        });
+        post
+    }
+
+    /// `co <args>` run by the member `local_<key>` on this case's store, `input` on its standard input.
+    fn co(&self, key: &str, args: &[&str], input: &str) -> Ran {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", self.home.path())
+            .env("COMPANY_TASKS", self.folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("co starts");
+        let mut stdin = child.stdin.take().expect("its input");
+        if !input.is_empty() {
+            stdin.write_all(input.as_bytes()).expect("the body is written");
+        }
+        drop(stdin);
+        let ran = child.wait_with_output().expect("co ends");
+        Ran {
+            code: ran.status.code(),
+            out: String::from_utf8(ran.stdout).expect("text"),
+            err: String::from_utf8(ran.stderr).expect("text"),
+        }
+    }
+
+    /// `key` hired onto the staff as `role`, under the session `local_<key>` and the name `key`.
+    fn hire(&self, key: &str, role: &str) {
+        self.hire_in(key, role, "claude");
+    }
+
+    /// `key` hired onto the staff as `role` in `harness`, under the session `local_<key>` and the name `key`.
+    fn hire_in(&self, key: &str, role: &str, harness: &str) {
+        self.staff(Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse::<At>().expect("a moment"),
+            session: format!("local_{key}"),
+            name: key.to_owned(),
+            role: role.to_owned(),
+            harness: harness.to_owned(),
+        });
+    }
+
+    /// `change` appended to the staff's log.
+    fn staff(&self, change: Change) {
+        let line = change.line().expect("a roster line");
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .expect("the staff's log");
+    }
+
+    /// `key`'s conversation, ended two minutes ago by a person's stop: Claude Code's record of it and the marker it
+    /// writes in the transcript when a turn is cut.
+    fn stop(&self, key: &str) {
+        let claude = "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f6";
+        let record = serde_json::json!({"sessionId": claude, "hostSessionId": format!("local_{key}"), "updatedAt": 1});
+        let sessions = self.home.path().join(".claude/sessions");
+        fs::create_dir_all(&sessions).expect("the records' folder");
+        fs::write(sessions.join("1.json"), record.to_string()).expect("a record");
+        let at = Timestamp::now() - SignedDuration::from_mins(2);
+        let marker = serde_json::json!({
+            "type": "user",
+            "uuid": "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9",
+            "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+            "isSidechain": false,
+            "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]},
+        });
+        let projects = self.home.path().join(".claude/projects/-dev");
+        fs::create_dir_all(&projects).expect("the transcripts' folder");
+        fs::write(projects.join(format!("{claude}.jsonl")), format!("{marker}\n")).expect("a transcript");
+    }
+
+    /// `text` written as the task's plan by `key`, built from the plan it holds: what `co plan` printed.
+    fn plan_as(&self, key: &str, text: &str) -> Ran {
+        let held = self.folder.store().text(&self.task, "plan.md").expect("the held plan");
+        let base = self.saved("base.md", &held);
+        self.co(
+            key,
+            &["plan", &self.task, "plan.md", "--body-file", "-", "--base-file", &base],
+            text,
+        )
+    }
+
+    /// `text` written as the task's plan by the manager, which must succeed: what it printed.
+    fn plan(&self, text: &str) -> String {
+        let ran = self.plan_as("manager", text);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    }
+
+    /// The brief a member of `role` hears with `rows` its rows of plan.md.
+    fn brief(&self, role: &str, rows: &str) -> String {
+        let folder = self.folder.root().join(&self.task);
+        format!(
+            "{} Gate dry run: you are its {role}. Intake: {}.\nYour rows of {}:\n{rows}Answer in a line once you have \
+             started, or say what blocks it.",
+            self.task,
+            folder.join("intake.md").display(),
+            folder.join("plan.md").display()
+        )
+    }
+
+    /// The offer of row `id`, written `line`, `ask` its opening.
+    fn offer(&self, ask: &str, id: &str, line: &str) -> String {
+        let co = self.home.path().join(CHECKOUT).join("bin/co");
+        format!(
+            "{ask}{task} row {id} is free for a developer: run `{} take {task} {id}`.\n{line}",
+            co.display(),
+            task = self.task
+        )
+    }
+
+    /// The architect's `changes` on PR 9 with a thread message, after which each member owes a lessons row.
+    fn sent_back(&self) {
+        let verdict = Body::Verdict(verdict_of("architect", Decision::Changes));
+        self.folder
+            .append(&self.task, &session("local_architect"), verdict, Some("no"))
+            .expect("the verdict");
+    }
+
+    /// `co lessons` by `local_<key>` with `text`, which must succeed.
+    fn lessons(&self, key: &str, text: &str) -> String {
+        let ran = self.co(key, &["lessons", &self.task, "--body-file", "-"], text);
+        assert_eq!(ran.code, Some(0), "{key}: {}", ran.err);
+        ran.out
+    }
+
+    /// `none` as the lessons of each of `keys`, which tells no one.
+    fn none_from(&self, keys: &[&str]) {
+        for key in keys {
+            let out = self.lessons(key, "none");
+            assert!(!out.contains("sent M-"), "{key}: {out}");
+        }
+    }
+
+    /// The manager closes the task with `note`: what it printed.
+    fn step_done(&self, note: &str) -> String {
+        let ran = self.co("manager", &["step", &self.task, "done", "--note", note], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    }
+
+    /// What the curator hears once `waiting` rows wait for its mark.
+    fn told(&self, waiting: usize) -> String {
+        format!(
+            "{task}: its lessons are in, {waiting} to mark: `co roles lessons --task {task}`, then \
+             `co curate {task} --body-file -`.",
+            task = self.task
+        )
+    }
+
+    /// The task's `name` on disk.
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.root().join(&self.task).join(name)
+    }
+
+    /// The task's `name` as it reads now, empty when there is none.
+    fn file(&self, name: &str) -> String {
+        fs::read_to_string(self.path(name)).unwrap_or_default()
+    }
+
+    /// `text` saved outside the store, as a member saves a copy of the task's file for `--base-file`; its path.
+    fn saved(&self, name: &str, text: &str) -> String {
+        let path = self.home.path().join(name);
+        fs::write(&path, text).expect("a saved file");
+        path.display().to_string()
+    }
+}
+
+/// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
+/// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; tell
+/// nobody, and the team lead does not learn who took the row.
+#[test]
+fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_the_lead() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    fs::write(case.path("questions.md"), QUESTIONS.replace("OWNER", OWNER)).expect("questions");
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let taken = concat!(
+        "| A. the docs | dev-9 (took; was free (developer)) | ",
+        name!(),
+        ": docs/flow.md | open |"
+    );
+    let opening = format!(
+        "{}: you took row A, working in {REPO}.\n{taken}\nAgrees the route: security-auditor (dry-security-auditor)\n",
+        case.task
+    );
+    let ask = ask_first();
+    let closing = format!(
+        "Open question: Q1 Should the courier pay?\n{ask}\
+         sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n"
+    );
+    assert!(ran.out.starts_with(&opening), "{}", ran.out);
+    assert!(ran.out.ends_with(&closing), "{}", ran.out);
+    let between = &ran.out[opening.len()..ran.out.len() - closing.len()];
+    assert!(between.lines().all(|line| line.starts_with("Reviews: ")), "{between}");
+    assert!(case.file("plan.md").contains(taken));
+    assert_eq!(post.inbox("team-lead"), [format!("{}: dev-9 took row A.", case.task)]);
+    assert_eq!(post.waiting(), 0, "only the team lead hears");
+}
+
+/// `co take` reads every word after the task as the row's name, so a row whose first word others share is taken by its
+/// label's first words. Break: take only the first word, and the take refuses as two rows named 'alert'.
+#[test]
+fn a_take_reads_the_row_s_name_from_every_word_after_the_task() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let plan = concat!(
+        "| row | owner | files | state |\n|---|---|---|---|\n| **alert: the fee page** | free (developer) | ",
+        name!(),
+        ": fee.md | open |\n| **alert: the fee route** | free (developer) | ",
+        name!(),
+        ": route.md | open |\n"
+    );
+    fs::write(case.path("plan.md"), plan).expect("a plan");
+    let ran = case.co("dev-9", &["take", &case.task, "alert:", "the", "fee", "route"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        case.file("plan.md").contains(concat!(
+            "| **alert: the fee route** | dev-9 (took; was free (developer)) | ",
+            name!(),
+            ": route.md | open |"
+        )),
+        "{}",
+        case.file("plan.md")
+    );
+}
+
+/// Break: tell a lead that left the staff, whose session takes no message, and nobody hears who took the row.
+#[test]
+fn a_take_on_a_task_whose_team_lead_left_the_staff_tells_the_manager() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    case.hire("team-lead", "team-lead");
+    case.staff(Change::Fired {
+        at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
+        name: "team-lead".to_owned(),
+    });
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(post.inbox("manager"), [format!("{}: dev-9 took row A.", case.task)]);
+    assert_eq!(post.waiting(), 0, "only the manager hears");
+}
+
+/// Break: tell every team lead, the taker too, and a lead that took its own row hears of it while the manager does not.
+#[test]
+fn a_team_lead_taking_a_row_tells_the_manager() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("team-lead", "team-lead");
+    fs::write(case.path("plan.md"), PLAN_FOR_LEAD).expect("a plan");
+    let ran = case.co("team-lead", &["take", &case.task, "B"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.out
+            .ends_with("sent M-0001 to local_manager: dry-manager; rang the session of dry-manager\n"),
+        "{}",
+        ran.out
+    );
+    assert_eq!(
+        post.inbox("manager"),
+        [format!("{}: team-lead took row B.", case.task)],
+        "the staff's name"
+    );
+    assert_eq!(post.waiting(), 0);
+}
+
+/// Break: let a forward step through when no daemon answers, and the row is taken with the taker's queue unread.
+#[test]
+fn a_forward_step_whose_queue_no_daemon_names_is_refused_unwritten() {
+    let case = Case::new();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(1));
+    assert_eq!(ran.err, "co: cannot read your queue: co daemon not answering\n");
+    assert_eq!(case.file("plan.md"), PLAN);
+}
+
+/// Break: drop the check of what stands, and a member a person stopped takes a row.
+#[test]
+fn a_stopped_member_takes_no_row() {
+    let case = Case::new();
+    case.post(Some("A person stopped you."), None);
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(1));
+    assert_eq!(ran.err, "co: a stopped member takes no row: A person stopped you.\n");
+    assert_eq!(case.file("plan.md"), PLAN);
+}
+
+/// test_the_row_that_leaves_nobody_owing_messages_the_team_lead. Breaks: tell the curator on every write, and a member
+/// writing again tells it twice; tell nobody, and the lessons wait unmarked.
+#[test]
+fn the_row_that_leaves_nobody_owing_tells_the_team_lead() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.sent_back();
+    let out = case.lessons("developer", "late | Audit. | link");
+    assert!(!out.contains("sent M-"), "{out}");
+    case.none_from(&["peer", "architect", "security-auditor", "team-lead"]);
+    let out = case.lessons("manager", "none");
+    assert!(
+        out.contains("sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n"),
+        "{out}"
+    );
+    case.none_from(&["manager"]);
+    assert_eq!(post.inbox("team-lead"), [case.told(1)]);
+    assert_eq!(post.waiting(), 0, "only the team lead hears");
+}
+
+/// A closed task takes `co lessons` from each member its close left owing, with no queue asked, and the row
+/// that leaves nobody owing tells the curator as on an open task. Break: refuse `co lessons` on a closed task, and the
+/// developer's row is refused.
+#[test]
+fn a_closed_task_takes_the_rows_owed_and_the_last_tells_the_team_lead() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.sent_back();
+    let out = case.step_done("finished: PR 9 merged");
+    assert!(!out.contains("sent M-"), "{out}");
+    case.lessons("developer", "late | Audit. | link");
+    case.none_from(&["peer", "architect", "security-auditor", "team-lead"]);
+    let out = case.lessons("manager", "none");
+    assert!(out.contains("sent M-0001 to local_team-lead"), "{out}");
+    assert_eq!(post.inbox("team-lead"), [case.told(1)]);
+}
+
+/// test_a_curator_that_writes_the_last_row_reads_it_on_its_own_output. Break: message the writer too, and the lead
+/// gets a message from itself.
+#[test]
+fn a_curator_that_writes_the_last_row_reads_it_on_its_own_output() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.sent_back();
+    case.lessons("developer", "late | Audit. | link");
+    case.none_from(&["peer", "architect", "security-auditor", "manager"]);
+    let out = case.lessons("team-lead", "none");
+    assert_eq!(out.lines().skip(1).collect::<Vec<_>>(), [case.told(1)]);
+    assert_eq!(post.waiting(), 0);
+}
+
+/// test_without_a_lesson_nobody_is_told.
+#[test]
+fn without_a_lesson_nobody_is_told() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.sent_back();
+    case.none_from(&["developer", "peer", "architect", "security-auditor", "manager"]);
+    let out = case.lessons("team-lead", "none");
+    assert!(!out.contains("to mark"), "{out}");
+    assert_eq!(post.waiting(), 0);
+}
+
+/// test_a_task_stopped_before_every_row_is_in_tells_its_curator and test_a_task_closed_with_every_row_in_tells_nobody
+/// _again. Breaks: tell nobody on a step, and a stopped task's lessons wait unmarked; tell on every step, and a lead
+/// told once hears again.
+#[test]
+fn a_stop_tells_the_curator_once_whoever_told_it_first() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.sent_back();
+    case.lessons("developer", "late | Audit. | link");
+    let out = case.step_done("stopped: the owner dropped it");
+    assert!(out.contains("sent M-0001"), "{out}");
+    assert_eq!(post.inbox("team-lead"), [case.told(1)]);
+    let case = Case::new();
+    let post = case.daemon();
+    case.sent_back();
+    case.lessons("developer", "late | Audit. | link");
+    case.none_from(&["peer", "architect", "security-auditor", "team-lead"]);
+    case.lessons("manager", "none");
+    let out = case.step_done("stopped: the owner dropped it");
+    assert!(!out.contains("sent M-"), "{out}");
+    assert_eq!(post.inbox("team-lead"), [case.told(1)]);
+}
+
+/// test_a_curators_message_that_fails_leaves_the_rows. Break: return the failed message as the command's refusal, and
+/// the member writes its rows again.
+#[test]
+fn a_curators_message_that_fails_leaves_the_rows() {
+    let case = Case::new();
+    case.post(None, Some("disk full"));
+    case.sent_back();
+    case.none_from(&["peer", "architect", "security-auditor", "team-lead", "manager"]);
+    let ran = case.co(
+        "developer",
+        &["lessons", &case.task, "--body-file", "-"],
+        "late | Audit. | link",
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(
+        ran.err,
+        format!(
+            "co: the message to the curator that {}'s lessons are in failed: disk full\n",
+            case.task
+        )
+    );
+    assert!(
+        case.file("lessons.md").contains("| Audit. |"),
+        "{}",
+        case.file("lessons.md")
+    );
+}
+
+/// A plan whose row A the developer owns.
+const OWNED: &str = "| task | owner | files it owns |\n|---|---|---|\n\
+| A. `next_owners` | dry-developer | `build/co/task.py` |\n";
+
+/// Row A of [`OWNED`].
+const ROW_A: &str = "| A. `next_owners` | dry-developer | `build/co/task.py` |";
+
+/// test_a_plan_edit_briefs_only_the_members_its_changed_rows_name. Breaks: drop the briefs from `co plan`, and the
+/// developer never hears of its row; brief each member a row names rather than a changed row, and the developer hears
+/// again; send the brief as a notice, and a new owner owes no answer.
+#[test]
+fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
+    let case = Case::new();
+    let post = case.daemon();
+    let out = case.plan(OWNED);
+    assert!(out.contains("sent M-0001 to local_developer: dry-developer"), "{out}");
+    assert_eq!(
+        post.mail("developer"),
+        [(Kind::Ask, case.brief("developer", &format!("{ROW_A}\n")))]
+    );
+    let row = "| C. watcher | dry-peer | `build/co/turnwatch.py` |";
+    let out = case.plan(&format!("{OWNED}{row}\n"));
+    assert!(out.contains("to local_peer: dry-peer"), "{out}");
+    assert_eq!(
+        post.mail("peer"),
+        [(Kind::Ask, case.brief("developer", &format!("{row}\n")))]
+    );
+    assert_eq!(
+        post.waiting(),
+        0,
+        "the developer's row did not change, and the writer briefs nobody"
+    );
+}
+
+/// test_a_note_added_to_a_row_tells_its_owner_and_sends_no_brief and test_the_writer_of_the_plan_is_not_briefed_on_its
+/// _own_rows. Breaks: brief on every changed row, and a note re-briefs the developer; leave the writer in, and the team
+/// lead hears of its own row.
+#[test]
+fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.plan(OWNED);
+    post.mail("developer");
+    let noted = "| A. `next_owners` (the wake keeps its order) | dry-developer | `build/co/task.py` |";
+    case.plan(&OWNED.replace(ROW_A, noted));
+    let plan = case.folder.root().join(&case.task).join("plan.md");
+    let changed = format!("{}: your rows of {} changed:\n{noted}\n", case.task, plan.display());
+    assert_eq!(post.mail("developer"), [(Kind::Notice, changed)]);
+    let own = "| D. replay | dry-team-lead | `build/tests/test_turnwatch_replay.py` |";
+    let ran = case.plan_as("team-lead", &format!("{}{own}\n", OWNED.replace(ROW_A, noted)));
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(post.waiting(), 0, "{}", ran.out);
+}
+
+/// Breaks: drop the ask from `co plan`, and nobody hears that its row is done; send the writer's to its inbox, and it
+/// reads its own write as a message.
+#[test]
+fn a_row_closed_as_done_asks_its_owner_and_prints_the_writers() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    case.hire("team-lead", "team-lead");
+    let plan = |state: &str| {
+        format!(
+            "| task | owner | state |\n|---|---|---|\n| A. lock | dev-ring | {state} |\n| B. lead's part | \
+             team-lead | {state} |\n"
+        )
+    };
+    case.plan_as("team-lead", &plan("open"));
+    post.mail("dev-ring");
+    let ran = case.plan_as("team-lead", &plan("done"));
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let own = format!("{} row B done. Did you learn", case.task);
+    assert!(ran.out.lines().any(|line| line.starts_with(&own)), "{}", ran.out);
+    let mail = post.mail("dev-ring");
+    let asked = format!("{} row A done. Did you learn", case.task);
+    let asks = mail
+        .iter()
+        .filter(|(kind, text)| *kind == Kind::Notice && text.starts_with(&asked));
+    assert_eq!(asks.count(), 1, "{mail:?}");
+    assert_eq!(post.waiting(), 0, "{}", ran.out);
+}
+
+/// test_a_write_that_frees_a_row_offers_it_to_each_member_who_can_take_it_once and test_editing_a_free_row_s_text
+/// _offers_it_again_to_nobody. Breaks: drop the offers from `co plan`, and no developer hears of row C; compare cells
+/// across the write no more, and a second write offers it again; send a plain notice, and the offer is no offer.
+#[test]
+fn a_write_that_frees_a_row_offers_it_to_each_developer_who_can_take_it_once() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    case.hire("dev-two", "developer");
+    case.hire("arch-ring", "architect");
+    case.hire_in("neon-ring", "developer", "kimi");
+    case.hire("manager", "manager");
+    let row = "| C. ring | free (developer) | `build/co/cli.py` |";
+    let out = case.plan(&format!("{OWNED}{row}\n"));
+    assert!(out.contains("to local_dev-ring: dry-dev-ring"), "{out}");
+    let offer = (Kind::Offer, case.offer("", "C", row));
+    assert_eq!(post.mail("dev-ring"), std::slice::from_ref(&offer));
+    assert_eq!(post.mail("dev-two"), [offer], "every idle developer");
+    post.mail("developer");
+    assert_eq!(
+        post.waiting(),
+        0,
+        "no architect, member of another harness or writer hears it"
+    );
+    let edited = "| C. ring the members of its role | free (developer) | `build/co/cli.py` |";
+    case.plan(&format!("{OWNED}{edited}\n"));
+    assert_eq!(post.waiting(), 0, "the row was free before this write");
+}
+
+/// test_a_write_that_frees_a_row_offers_it_to_each_member_who_can_take_it_once: the writer rings nobody about its own
+/// write. Break: leave the writer out of the skipped, and the team lead is offered the lead's row it just freed.
+#[test]
+fn the_writer_of_a_plan_is_not_offered_the_row_it_freed() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("team-lead", "team-lead");
+    case.hire("lead-two", "team-lead");
+    let row = concat!(
+        "| B. the lead's part | free (team-lead) | ",
+        name!(),
+        ": docs/flow.md |"
+    );
+    let ran = case.plan_as("team-lead", &format!("{OWNED}{row}\n"));
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(post.inbox("team-lead"), Vec::<String>::new(), "{}", ran.out);
+    let offer = case.offer("", "B", row).replace("for a developer", "for a team-lead");
+    assert_eq!(post.inbox("lead-two"), [offer]);
+}
+
+/// test_a_freed_row_citing_a_decision_of_late_is_offered_first_and_marked. Breaks: offer in the plan's order,
+/// and row E comes last; drop the mark, and its offer reads like the rest; read every decision as recent, and row C,
+/// citing one from 30 h ago, is marked too; match an id as a prefix, and row D's P-00021 reads as P-0002.
+#[test]
+fn a_freed_row_citing_a_decision_of_late_is_offered_first_and_marked() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    let now = Timestamp::now();
+    for (hours, source, settles, words) in [
+        (30, "chat:1", "an older ask", "then"),
+        (1, "chat:2", "a recent ask", "now"),
+    ] {
+        let said = (now - SignedDuration::from_hours(hours))
+            .strftime("%Y-%m-%dT%H:%MZ")
+            .to_string();
+        let args = [
+            "decision",
+            "add",
+            "--said",
+            &said,
+            "--source",
+            source,
+            "--settles",
+            settles,
+            "--words",
+            words,
+            "--for",
+            "company",
+            "--ends",
+            "replaced",
+            "--replaces",
+            "none",
+        ];
+        let ran = case.co("manager", &args, "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+    }
+    let rows = [
+        "| C. older | free (developer) | `build/co/cli.py`, P-0001 |",
+        "| D. plain | free (developer) | `build/co/plan.py`, P-00021 |",
+        "| E. asked | free (developer) | `build/co/staff.py`, the owner's P-0002 |",
+    ];
+    case.plan(&format!("{OWNED}{}\n", rows.join("\n")));
+    assert_eq!(
+        post.inbox("dev-ring"),
+        [
+            case.offer(&format!("{OWNER}'s recent ask (P-0002): "), "E", rows[2]),
+            case.offer("", "C", rows[0]),
+            case.offer("", "D", rows[1]),
+        ]
+    );
+}
+
+/// test_a_ledger_of_another_version_marks_no_offer_and_still_offers_the_row. Breaks: refuse the write on a ledger that
+/// does not read, and the row reaches nobody; look for offers on a write that frees nothing, and it speaks of them.
+#[test]
+fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    let ledger = case.folder.root().join("decisions/events.jsonl");
+    fs::create_dir_all(ledger.parent().expect("a folder")).expect("the ledger's folder");
+    fs::write(&ledger, "{\"v\": 2, \"kind\": \"added\", \"id\": \"P-0001\"}\n").expect("a ledger");
+    let row = "| C. ring | free (developer) | `build/co/cli.py`, P-0001 |";
+    let ran = case.plan_as("manager", &format!("{OWNED}{row}\n"));
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.err.contains(&format!(
+            "co: the offers carry no mark of {OWNER}'s asks, as the decision ledger does not read: "
+        )),
+        "{}",
+        ran.err
+    );
+    assert_eq!(post.inbox("dev-ring"), [case.offer("", "C", row)]);
+    let ran = case.plan_as(
+        "manager",
+        &format!("{OWNED}{row}\n| D. docs | dry-peer | `docs/flow.md` |\n"),
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(!ran.err.contains("the offers"), "the write frees nothing: {}", ran.err);
+}
+
+/// test_an_offer_skips_a_member_a_person_stopped, and one its usage limit paused. Breaks: drop the stop from the
+/// filter, and dev-a gets row C while a person's stop stands; drop the pause, and dev-b gets it while paused.
+#[test]
+fn an_offer_skips_a_member_a_person_stopped_or_its_limit_paused() {
+    let case = Case::new();
+    let post = case.daemon();
+    for key in ["dev-a", "dev-b", "dev-c"] {
+        case.hire(key, "developer");
+    }
+    case.stop("dev-a");
+    let now = Timestamp::now();
+    case.staff(Change::Paused {
+        at: At::from(now),
+        name: "dev-b".into(),
+        until: At::from(now + SignedDuration::from_hours(1)),
+        reason: "the five-hour limit".into(),
+        asking: Vec::new(),
+    });
+    let row = "| C. ring | free (developer) | `build/co/cli.py` |";
+    case.plan(&format!("{OWNED}{row}\n"));
+    assert_eq!(post.inbox("dev-a"), Vec::<String>::new(), "a person stopped it");
+    assert_eq!(post.inbox("dev-b"), Vec::<String>::new(), "its limit paused it");
+    assert_eq!(post.inbox("dev-c"), [case.offer("", "C", row)]);
+}
+
+/// A freed row reaches only idle developers: one that linked a PR still open, and one whose take holds an open row,
+/// hear nothing. Break: offer every developer, and both busy ones hear row D.
+#[test]
+fn a_freed_row_is_offered_only_to_developers_with_no_open_pr_or_taken_row() {
+    let case = Case::new();
+    let post = case.daemon();
+    for key in ["dev-pr", "dev-row", "dev-idle"] {
+        case.hire(key, "developer");
+    }
+    let linked = PrLinked {
+        url: URL.into(),
+        author: String::new(),
+    };
+    case.folder
+        .append(&case.task, &session("local_dev-pr"), Body::PrLinked(linked), None)
+        .expect("dev-pr's open PR");
+    case.plan(&format!("{OWNED}| C. ring | free (developer) | `build/co/cli.py` |\n"));
+    let ran = case.co("dev-row", &["take", &case.task, "C"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    for key in ["dev-pr", "dev-row", "dev-idle", "developer", "team-lead"] {
+        post.mail(key);
+    }
+    let held = case.file("plan.md");
+    let row = "| D. docs | free (developer) | `docs/flow.md` |";
+    case.plan(&format!("{held}{row}\n"));
+    assert_eq!(post.inbox("dev-idle"), [case.offer("", "D", row)]);
+    assert_eq!(post.inbox("dev-pr"), Vec::<String>::new(), "its PR is open");
+    assert_eq!(post.inbox("dev-row"), Vec::<String>::new(), "its taken row C is open");
+}
+
+/// test_an_unassign_offers_the_row_it_gives_back_to_all_but_the_member_it_removed. Break: drop `gone` from the
+/// unassign's offers, and the member just removed is offered its row back.
+#[test]
+fn an_unassign_offers_the_row_it_gives_back_to_all_but_the_member_it_removed() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-new", "developer");
+    case.hire("dev-ring", "developer");
+    case.plan(&format!("{OWNED}| C. ring | free (developer) | `build/co/cli.py` |\n"));
+    let ran = case.co("dev-new", &["take", &case.task, "C"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    for key in ["dev-new", "dev-ring", "developer", "team-lead"] {
+        post.mail(key);
+    }
+    let ran = case.co("manager", &["unassign", &case.task, "dev-new"], "");
+    assert!(ran.out.contains("is no longer its developer"), "{}", ran.err);
+    let freed = case
+        .file("plan.md")
+        .lines()
+        .find(|line| line.starts_with("| C."))
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(post.inbox("dev-ring"), [case.offer("", "C", &freed)]);
+    assert_eq!(post.inbox("dev-new"), Vec::<String>::new());
+}
+
+/// test_a_freed_row_no_member_can_take_is_said. Break: drop the line, and the row reaches nobody in silence.
+#[test]
+fn a_freed_row_no_member_can_take_is_said() {
+    let case = Case::new();
+    case.daemon();
+    let out = case.plan(&format!(
+        "{OWNED}| C. audit | free (security-auditor) | `build/co/cli.py` |\n"
+    ));
+    assert!(
+        out.ends_with(&format!(
+            "{} row C is free for a security-auditor, and no standing Claude Code member can take it: send it to \
+             one.\n",
+            case.task
+        )),
+        "{out}"
+    );
+}
+
+/// test_a_brief_that_fails_leaves_the_assignment, for a plan. Break: return the failed brief as the command's
+/// refusal, and the lead writes the plan again.
+#[test]
+fn a_brief_that_fails_is_said_and_the_plan_stays() {
+    let case = Case::new();
+    case.post(None, Some("disk full"));
+    let ran = case.plan_as("manager", OWNED);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(
+        ran.err,
+        format!("co: the brief to local_developer on {} failed: disk full\n", case.task)
+    );
+    assert_eq!(case.file("plan.md"), OWNED);
+}
+
+/// Breaks: print `B1` with no addressee, and the member does not learn who answers; check the queue for a blocker or
+/// its answer, and neither runs while the daemon is down.
+#[test]
+fn a_blocker_names_its_addressee_and_it_and_its_answer_run_with_no_daemon() {
+    let case = Case::new();
+    let args = [
+        "block",
+        &case.task,
+        "stuck",
+        "--option",
+        "wait",
+        "--option",
+        "go",
+        "--recommend",
+        "go",
+    ];
+    let ran = case.co("developer", &args, "");
+    assert_eq!(
+        (ran.code, ran.out.as_str()),
+        (Some(0), "B1 to team-lead\n"),
+        "{}",
+        ran.err
+    );
+    let ran = case.co("team-lead", &["resolve", &case.task, "B1", "go"], "");
+    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""));
+    let task = case.folder.store().load(&case.task).expect("the task");
+    assert_eq!(task.resolutions.len(), 1);
+    let ran = case.co("team-lead", &["resolve", &case.task, "B1", "again"], "");
+    assert_eq!(ran.code, Some(1));
+    assert_eq!(ran.err, format!("co: no open blocker B1 in {}.\n", case.task));
+}
+
+/// Breaks: print the written text instead of its diff, and the lead cannot see what changed; print nothing for an
+/// unchanged write; read the base from standard input, and the body and its base are one text.
+#[test]
+fn a_plan_write_prints_its_diff_and_refuses_a_base_that_moved() {
+    let case = Case::new();
+    case.daemon();
+    let held = case.folder.store().text(&case.task, "plan.md").expect("the held plan");
+    let base = case.saved("base.md", &held);
+    let write = |base: &str| {
+        let args = ["plan", &case.task, "plan.md", "--body-file", "-", "--base-file", base];
+        case.co("manager", &args, PLAN)
+    };
+    let ran = write(&base);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(ran.out.starts_with("--- plan.md before\n+++ plan.md\n"), "{}", ran.out);
+    assert!(
+        ran.out.contains(concat!(
+            "\n+| A. the docs | free (developer) | ",
+            name!(),
+            ": docs/flow.md | open |\n"
+        )),
+        "{}",
+        ran.out
+    );
+    assert_eq!(case.file("plan.md"), PLAN);
+    let ran = write(&case.saved("now.md", PLAN));
+    assert_eq!(
+        ran.out,
+        format!("{}: plan.md holds this text\n", case.task),
+        "{}",
+        ran.err
+    );
+    let ran = write(&base);
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.starts_with("co: "), "{}", ran.err);
+    assert_eq!(case.file("plan.md"), PLAN);
+    let ran = write("-");
+    assert_eq!(
+        ran.err,
+        "co: --base-file names a file, not standard input: save a copy of `.tasks/<task>/<file>` to one first.\n"
+    );
+}
+
+/// Break: print nothing of a row's day, and a lead learns that a date it wrote rings nobody only by missing it.
+#[test]
+fn a_plan_write_prints_which_due_days_ring() {
+    let case = Case::new();
+    case.daemon();
+    let held = case.folder.store().text(&case.task, "plan.md").expect("the held plan");
+    let base = case.saved("base.md", &held);
+    let args = ["plan", &case.task, "plan.md", "--body-file", "-", "--base-file", &base];
+    let plan = PLAN.replace("A. the docs", "A. the docs, due 2026-12-01, then due 9999-01-01");
+    let ran = case.co("manager", &args, &plan);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let said = format!(
+        "\n{0}: A never rings on 2026-12-01: the day is not after today\n{0}: A rings on 9999-01-01\n",
+        case.task
+    );
+    assert!(ran.out.contains(&said), "{}", ran.out);
+}
+
+/// Breaks: drop the lessons line, and a member cannot tell its rows were written; print each marked row without its
+/// task, and a curator of two tasks cannot tell them apart.
+#[test]
+fn lessons_print_the_rows_written_and_curate_each_row_it_marked() {
+    let case = Case::new();
+    case.daemon();
+    let args = ["lessons", &case.task, "--body-file", "-"];
+    let ran = case.co("developer", &args, "late | Audit every sibling site. | link\n");
+    assert_eq!(
+        ran.out,
+        format!(
+            "{}: 1 lessons rows written to {}\n",
+            case.task,
+            case.path("lessons.md").display()
+        ),
+        "{}",
+        ran.err
+    );
+    let ran = case.co(
+        "team-lead",
+        &["curate", &case.task, "--body-file", "-"],
+        "1 rejected no\n",
+    );
+    assert_eq!(
+        ran.out,
+        format!(
+            "{} row 1, developer dry-developer, Audit every sibling site.: rejected: no\n",
+            case.task
+        ),
+        "{}",
+        ran.err
+    );
+}
+
+/// Breaks: print the route without the roles that agree it, and the manager does not learn whom to ask; parse an
+/// unknown step as some other step, and the task moves where nobody asked.
+#[test]
+fn a_step_moves_the_task_and_the_route_names_who_agrees_it() {
+    let case = Case::new();
+    case.daemon();
+    let task = case.folder.create("Routed", &session("local_manager")).id;
+    let ran = case.co("manager", &["step", &task, "triage"], "");
+    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""));
+    let moved = case.folder.store().load(&task).expect("the task");
+    assert_eq!(moved.step(), Step::Triage);
+    let ran = case.co("manager", &["route", &task, "--yes", "security, "], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let route = case
+        .folder
+        .routing()
+        .route(&BTreeSet::from(["security".to_owned()]))
+        .expect("the build's route");
+    assert!(!route.agree.is_empty(), "a security answer needs agreement");
+    assert_eq!(
+        ran.out,
+        format!("{task}: {}, agreement from {}\n", route.name, route.agree.join(", "))
+    );
+    let ran = case.co("manager", &["step", &task, "nowhere"], "");
+    assert_eq!(ran.code, Some(2));
+    assert!(ran.err.contains("no step \"nowhere\""), "{}", ran.err);
+}
+
+/// test_task.py's assign through the command line: the assigned session hears its brief as an ask, the task's other
+/// team lead hears that it joined, and its own `co plan` write lands. Break: send no brief, and the lead's mail is
+/// empty.
+#[test]
+fn an_assigned_team_lead_hears_its_brief_and_writes_the_plan() {
+    let case = Case::new();
+    let post = case.daemon();
+
+    let args = ["assign", &case.task, "team-lead", "local_lead2", "--name", "lead-2x"];
+    let ran = case.co("manager", &args, "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.err);
+    let mail = post.mail("lead2");
+    let opening = format!("{} Gate dry run: you are its team-lead.", case.task);
+    assert!(
+        matches!(&mail[..], [(Kind::Ask, brief)] if brief.starts_with(&opening)),
+        "{mail:?}"
+    );
+    assert_eq!(
+        post.inbox("team-lead"),
+        [format!("lead-2x joined {} as team-lead.", case.task)]
+    );
+    let planned = case.plan_as("lead2", PLAN);
+    assert_eq!(planned.code, Some(0), "{}", planned.err);
+    assert_eq!(case.folder.store().text(&case.task, "plan.md").expect("the plan"), PLAN);
+}
+
+/// Breaks: print nothing on an unassign, and the manager cannot tell which member left; print nothing on a handover
+/// that moved nothing, and the manager cannot tell it from one that worked.
+#[test]
+fn an_unassign_and_a_handover_say_what_they_did() {
+    let case = Case::new();
+    case.daemon();
+    let ran = case.co("manager", &["unassign", &case.task, "dry-architect"], "");
+    assert_eq!(
+        ran.out,
+        format!(
+            "{}: dry-architect (local_architect) is no longer its architect\n",
+            case.task
+        ),
+        "{}",
+        ran.err
+    );
+    let ran = case.co("manager", &["handover", "local_gone", "local_manager"], "");
+    assert_eq!(ran.out, "local_gone manages no open task\n", "{}", ran.err);
+}
+
+/// `co` as its command line reads a task action.
+#[derive(Parser)]
+struct Line {
+    #[command(subcommand)]
+    action: CompanyArgs,
+}
+
+/// `co <args>` as its command line reads it.
+fn action(args: &[&str]) -> CompanyArgs {
+    Line::try_parse_from(["co"].iter().chain(args))
+        .expect("a task action")
+        .action
+}
+
+/// co-fixtures' staffed task with PR 9 at [`HEAD`] changing `build/approvals.toml`, a gate path, on a fake GitHub, so
+/// the developer, a peer developer, the security auditor, the architect and the team lead are required, and a daemon
+/// that takes each notice sent to it, as test_flow.py's VerdictWithMessage runs `co verdict`.
+struct Desk {
+    case: Case,
+    /// The shipped build but for `reviews.toml`, which lists no seat whose review is typed.
+    build: PathBuf,
+    github: FakeGitHub,
+    /// Each notice the daemon took.
+    sent: Post,
+}
+
+impl Desk {
+    fn new() -> Desk {
+        Desk::answering(None)
+    }
+
+    /// The desk whose daemon refuses each notice with `refusal`, when one is named.
+    fn answering(refusal: Option<&str>) -> Desk {
+        let case = Case::new();
+        let build = case.folder.suite().root().join("build");
+        fs::create_dir_all(&build).expect("a build folder");
+        let shipped = Build::compiled();
+        for entry in fs::read_dir(shipped.path())
+            .expect("the shipped build")
+            .map_while(Result::ok)
+        {
+            if entry.file_name() != "reviews.toml" {
+                symlink(entry.path(), build.join(entry.file_name())).expect("a shipped file");
+            }
+        }
+        let roles = case.folder.suite().root().join(".claude");
+        symlink(shipped.path().join("..").join(".claude"), roles).expect("the shipped roles");
+        fs::write(build.join("reviews.toml"), "seats = []\n").expect("no typed seats");
+        let mut github = FakeGitHub::new();
+        github.add(URL, HEAD, &["build/approvals.toml"]);
+        let sent = case.post(None, refusal);
+        Desk {
+            case,
+            build,
+            github,
+            sent,
+        }
+    }
+
+    /// The environment of the member `local_<key>` on this desk's store, with no Claude session of its own, as the
+    /// staffed task holds it.
+    fn env(&self, key: &str) -> Env {
+        Env(BTreeMap::from([
+            (
+                OsString::from("COMPANY_TASKS"),
+                self.case.folder.root().as_os_str().to_owned(),
+            ),
+            (OsString::from("HOME"), self.case.home.path().as_os_str().to_owned()),
+            (
+                OsString::from("CLAUDE_CODE_HOST_SESSION_ID"),
+                OsString::from(format!("local_{key}")),
+            ),
+        ]))
+    }
+
+    /// `co verdict <task> <args>` by the member `local_<key>`, GitHub answering from the fake: what it printed.
+    fn verdict(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
+        let line = [&["verdict", self.case.task.as_str()], args].concat();
+        let CompanyArgs::Verdict(verdict) = action(&line) else {
+            panic!("{line:?} is no verdict");
+        };
+        let env = self.env(key);
+        let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
+        let mut out = Vec::new();
+        // The store `co verdict` writes through: the folder `COMPANY_TASKS` names, on the system clock.
+        let store = Store::folder(self.case.folder.root());
+        verdict.record(&company, &store, &self.github, &mut out)?;
+        Ok(String::from_utf8(out).expect("text"))
+    }
+
+    /// `key`'s verdict on PR 9 at [`HEAD`] with `args`, which must record.
+    fn judge(&self, key: &str, args: &[&str]) -> String {
+        let line = [&[URL], args, &["--sha", HEAD]].concat();
+        self.verdict(key, &line)
+            .unwrap_or_else(|e| panic!("{key} {args:?}: {e}"))
+    }
+
+    /// Each of `keys` approves PR 9 at [`HEAD`]: what they printed.
+    fn approve(&self, keys: &[&str]) -> String {
+        keys.iter().map(|key| self.judge(key, &["approve"])).collect()
+    }
+
+    /// The notices sent to `local_<key>` since the last read, which this read takes.
+    fn inbox(&self, key: &str) -> Vec<String> {
+        self.sent.inbox(key)
+    }
+
+    /// `key`, staffed as `local_<key>`, fired.
+    fn fire(&self, key: &str) {
+        self.case.hire(key, "developer");
+        let fired = Change::Fired {
+            at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
+            name: key.to_owned(),
+        };
+        let line = fired.line().expect("a roster line");
+        self.case
+            .folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .expect("fired");
+    }
+
+    /// PR 9's thread in the task's folder.
+    fn thread(&self) -> PathBuf {
+        self.case
+            .path("threads")
+            .join(format!("{}-9.md", REPO.replace('/', "-")))
+    }
+
+    /// The message the PR's developer gets once every seat answered the head, naming `by` as asking for changes.
+    fn fold(&self, by: &str) -> String {
+        format!(
+            "{}: {by} asked for changes on {URL} at {HEAD}; every seat has answered it, so fold them into one push.\n\
+             Findings: {}",
+            self.case.task,
+            self.thread().display()
+        )
+    }
+
+    /// The message the team lead gets once the PR's required approvals are complete, `since` its own verdict those of
+    /// these reviewers.
+    fn complete(&self, since: &str) -> String {
+        format!(
+            "{}: {URL} at {}: every required approval is in. Given since your own verdict, by {since}: read them in {}. \
+             The merge step is yours, with no word of the manager.",
+            self.case.task,
+            &HEAD[..7],
+            self.thread().display()
+        )
+    }
+}
+
+/// test_one_write_one_wake_up_named_subagent. Breaks: print no `thread:` line, and the writer cannot name the thread
+/// it wrote; print no sent line, and it does not know the developer heard.
+#[test]
+fn a_subagents_changes_is_one_event_that_tells_the_developer_and_wakes_no_one_else() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "peer", "security-auditor"]);
+    let before = desk
+        .case
+        .folder
+        .store()
+        .load(&desk.case.task)
+        .expect("the task")
+        .events
+        .len();
+    let body = desk.case.saved("finding.md", "## Finding\nThe lock leaks.");
+    let args = [
+        URL,
+        "changes",
+        "--sha",
+        HEAD,
+        "--for",
+        "team-lead",
+        "--name",
+        "arch-58",
+        "--note",
+        "lock order",
+        "--body-file",
+        &body,
+    ];
+    let out = desk.verdict("manager", &args).expect("recorded");
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    assert_eq!(
+        task.events.len(),
+        before + 1,
+        "one event carries the verdict and the message"
+    );
+    assert_eq!(
+        out,
+        format!(
+            "recorded: team-lead (arch-58) changes on {URL} at {HEAD}\nthread: {}\n\
+             sent M-0001 to local_developer: dry-developer; rang the session of dry-developer\n",
+            desk.thread().display()
+        ),
+        "the message woke the developer; nobody is left to notify"
+    );
+    let thread = fs::read_to_string(desk.thread()).expect("the thread");
+    assert!(
+        thread.contains(&format!(
+            "· team-lead (arch-58) at {} · changes\n\n## Finding\nThe lock leaks.\n",
+            &HEAD[..12]
+        )),
+        "{thread}"
+    );
+    assert!(
+        !thread.contains("lock order"),
+        "the note stays in status.md when a message is given"
+    );
+}
+
+/// test_changes_reach_the_developer_once_every_seat_has_answered_the_head. Break: drop the `unanswered`
+/// check from `send_back`, and the auditor's changes reach the developer before the peer has read the head; send them
+/// as any notice, and the developer's session sleeps on.
+#[test]
+fn changes_reach_the_developer_once_every_seat_has_answered_the_head() {
+    let desk = Desk::new();
+    desk.approve(&["developer"]);
+    desk.judge("security-auditor", &["changes", "--note", "lock order"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        Vec::<String>::new(),
+        "the peer has not answered the head"
+    );
+    desk.judge("peer", &["changes", "--note", "a race"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        Vec::<String>::new(),
+        "the team lead has not answered the head"
+    );
+    desk.judge("team-lead", &["changes", "--note", "both"]);
+    let fold = desk.fold("security-auditor (dry-security-auditor), developer (dry-peer), team-lead (dry-team-lead)");
+    assert_eq!(desk.sent.mail("developer"), [(Kind::Prompt, fold)]);
+    assert_eq!(
+        desk.inbox("team-lead"),
+        Vec::<String>::new(),
+        "changes go to the developer alone"
+    );
+}
+
+/// test_the_architect_reading_last_brings_the_changes_back_once and test_an_approve_after_the_round_ended_sends_nothing
+/// _again. Break: drop the check of the task before the approve in `send_back`, and the developer is told to fold
+/// the same changes twice.
+#[test]
+fn the_changes_go_back_once_however_many_approves_follow() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "security-auditor"]);
+    desk.judge("peer", &["changes", "--note", "a race"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        Vec::<String>::new(),
+        "the team lead has not answered the head"
+    );
+    desk.judge("team-lead", &["changes", "--note", "the race stands"]);
+    assert_eq!(desk.inbox("developer").len(), 1);
+    desk.approve(&["security-auditor", "architect"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        Vec::<String>::new(),
+        "the same changes are not sent twice"
+    );
+}
+
+/// test_changes_the_team_lead_approved_over_reach_nobody. Break: drop the lead's approve check in
+/// `send_back`, and the developer is told to fold findings the lead dropped.
+#[test]
+fn changes_the_team_lead_approved_over_reach_nobody() {
+    let desk = Desk::new();
+    desk.approve(&["developer"]);
+    desk.judge("security-auditor", &["changes", "--note", "lock order"]);
+    desk.approve(&["team-lead", "architect", "peer"]);
+    assert_eq!(desk.inbox("developer"), Vec::<String>::new());
+}
+
+/// test_the_last_seats_approve_sends_the_changes_back. Break: return early on an approve in `send_back`, and the
+/// changes given first never reach the developer.
+#[test]
+fn the_last_seats_approve_sends_the_changes_back() {
+    let desk = Desk::new();
+    desk.approve(&["developer"]);
+    desk.judge("team-lead", &["changes", "--note", "a name"]);
+    desk.judge("security-auditor", &["changes", "--note", "lock order"]);
+    desk.approve(&["peer"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        [desk.fold("team-lead (dry-team-lead), security-auditor (dry-security-auditor)")]
+    );
+}
+
+/// test_an_approve_verdict_messages_nobody and test_the_authors_own_changes_verdict_messages_nobody. Break: drop the
+/// self-reviewer check in `send_back`, and the author's own `changes` after the round tells it the round's findings
+/// again.
+#[test]
+fn an_approve_and_the_authors_own_changes_message_nobody() {
+    let desk = Desk::new();
+    let out = desk.judge("developer", &["changes", "--note", "not yet"]);
+    assert!(!out.contains("sent M-"), "{out}");
+    desk.approve(&["developer"]);
+    let out = desk.approve(&["security-auditor"]);
+    assert!(!out.contains("sent M-"), "{out}");
+    assert_eq!(desk.sent.waiting(), 0);
+    desk.approve(&["architect"]);
+    desk.judge("peer", &["changes", "--note", "a race"]);
+    desk.judge("team-lead", &["changes", "--note", "it stands"]);
+    assert_eq!(desk.inbox("developer").len(), 1);
+    let out = desk.judge("developer", &["changes", "--note", "folding"]);
+    assert!(!out.contains("sent M-"), "{out}");
+    assert_eq!(desk.inbox("developer"), Vec::<String>::new());
+}
+
+/// The one asked to fold knows its own findings: with the author fired, the team lead's lone `changes` tells nobody.
+/// Break: send whenever any seat objects, and the lead is told to fold its own findings.
+#[test]
+fn the_one_asked_to_fold_hears_nothing_of_its_own_changes() {
+    let desk = Desk::new();
+    desk.fire("developer");
+    desk.approve(&["peer", "security-auditor", "architect"]);
+    let out = desk.judge("team-lead", &["changes", "--note", "a name"]);
+    assert!(!out.contains("sent M-"), "{out}");
+    assert_eq!(desk.sent.waiting(), 0);
+}
+
+/// test_a_changes_verdict_on_a_fired_authors_pr_messages_the_team_lead. Break: send to the author's member id
+/// whatever the staff says, and a fired developer gets the findings.
+#[test]
+fn a_changes_on_a_fired_authors_pr_goes_to_the_team_lead_once_it_ruled() {
+    let desk = Desk::new();
+    desk.fire("developer");
+    desk.approve(&["peer", "security-auditor", "team-lead"]);
+    desk.judge("architect", &["changes", "--note", "lock order"]);
+    assert_eq!(
+        desk.inbox("team-lead"),
+        Vec::<String>::new(),
+        "the architect's changes after the lead's approve are its call"
+    );
+    let out = desk.judge("team-lead", &["changes", "--note", "it stands"]);
+    assert!(out.contains("sent M-0001 to local_team-lead: dry-team-lead"), "{out}");
+    assert_eq!(desk.inbox("team-lead").len(), 1);
+}
+
+/// test_with_the_author_and_the_team_lead_fired_the_manager_hears and test_a_manager_completing_the_head_for_another
+/// _seat_hears_the_changes. Break: return early when the writer is the one asked, and the peer's findings reach
+/// nobody.
+#[test]
+fn with_the_author_and_the_team_lead_fired_the_manager_hears_the_changes() {
+    let desk = Desk::new();
+    desk.approve(&["security-auditor", "team-lead", "architect"]);
+    desk.fire("developer");
+    desk.fire("team-lead");
+    desk.judge("peer", &["changes", "--note", "a race"]);
+    assert_eq!(
+        desk.inbox("manager"),
+        Vec::<String>::new(),
+        "the lead has not ruled on the peer's changes"
+    );
+    desk.judge("manager", &["changes", "--for", "team-lead"]);
+    assert_eq!(desk.inbox("manager"), [desk.fold("developer (dry-peer), team-lead")]);
+    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
+}
+
+/// test_a_changes_after_the_team_leads_approve_waits_for_its_call. Break: drop both the `unanswered` and the
+/// lead's approve checks from `send_back`, and the developer is told to fold before the lead decides.
+#[test]
+fn a_changes_after_the_team_leads_approve_waits_for_its_call() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "peer", "security-auditor", "team-lead", "architect"]);
+    desk.inbox("team-lead");
+    desk.judge("security-auditor", &["changes", "--note", "lock order"]);
+    assert_eq!(
+        desk.inbox("developer"),
+        Vec::<String>::new(),
+        "the lead has not ruled on the auditor's changes"
+    );
+    desk.judge("team-lead", &["changes", "--note", "it stands"]);
+    assert_eq!(desk.inbox("developer").len(), 1);
+}
+
+/// test_the_approval_that_completes_those_required_messages_the_team_lead_once. Breaks: drop the check of the task
+/// before the write in `tell_leads`, and a second approve tells the lead again; leave `told` out of `notify`, and the
+/// writer is asked to wake the lead it just messaged.
+#[test]
+fn the_approval_that_completes_those_required_messages_the_team_lead_once() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
+    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
+    let out = desk.approve(&["peer"]);
+    assert!(
+        out.contains("sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n"),
+        "{out}"
+    );
+    assert!(!out.contains("notify local_team-lead"), "{out}");
+    assert_eq!(
+        desk.inbox("team-lead"),
+        [desk.complete("architect (dry-architect), developer (dry-peer)")]
+    );
+    desk.approve(&["peer"]);
+    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
+    assert_eq!(desk.sent.waiting(), 0, "nobody else hears");
+}
+
+/// test_the_team_leads_own_approval_messages_nobody. Break: tell every lead, and the lead hears of its own approve.
+#[test]
+fn the_team_leads_own_approval_messages_nobody() {
+    let desk = Desk::new();
+    let out = desk.approve(&["developer", "security-auditor", "peer", "architect", "team-lead"]);
+    assert!(!out.contains("sent M-"), "{out}");
+    assert_eq!(desk.sent.waiting(), 0);
+}
+
+/// Break: tell each lead whose approve is in, and the one that left the staff is written to.
+#[test]
+fn a_team_lead_that_left_the_staff_is_not_told_the_approvals_are_in() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
+    desk.fire("team-lead");
+    desk.approve(&["peer"]);
+    assert_eq!(desk.sent.waiting(), 0);
+}
+
+/// test_the_team_lead_is_messaged_once_the_last_objection_is_lifted. Break: read `complete` from the task before
+/// the write, and the lead never hears that the approvals are in.
+#[test]
+fn the_team_lead_is_messaged_once_the_last_objection_is_lifted() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "security-auditor", "team-lead"]);
+    desk.judge("architect", &["changes", "--note", "lock order"]);
+    desk.approve(&["peer"]);
+    assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
+    desk.approve(&["architect"]);
+    assert_eq!(
+        desk.inbox("team-lead"),
+        [desk.complete("developer (dry-peer), architect (dry-architect)")]
+    );
+}
+
+/// test_a_message_that_fails_leaves_the_verdict. Breaks: return a failed send, to the developer or to the team lead,
+/// as the command's refusal, and the member reruns a verdict that landed.
+#[test]
+fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
+    let desk = Desk::answering(Some("disk full"));
+    desk.approve(&["developer", "peer", "security-auditor", "architect"]);
+    let out = desk.judge("team-lead", &["changes", "--note", "a name"]);
+    assert_eq!(
+        out,
+        format!(
+            "recorded: team-lead changes on {URL} at {HEAD}\nthread: {path}\n\
+             notify local_developer (dry-developer): your turn: {path} at {}\n",
+            &HEAD[..7],
+            path = desk.thread().display()
+        )
+    );
+    let desk = Desk::answering(Some("disk full"));
+    desk.approve(&["developer", "security-auditor", "team-lead", "architect"]);
+    let out = desk.approve(&["peer"]);
+    assert!(
+        out.starts_with(&format!("recorded: developer approve on {URL} at {HEAD}\n")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "notify local_team-lead (dry-team-lead): your turn: {} at {}\n",
+            desk.thread().display(),
+            &HEAD[..7]
+        )),
+        "{out}"
+    );
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    let last = task.verdicts.last().expect("a verdict");
+    assert_eq!(
+        (last.session.as_str(), last.body.role.as_str()),
+        ("local_peer", "developer")
+    );
+}
+
+/// test_a_pr_a_person_merged_is_no_ones_turn_once_synced: a late verdict on a merged PR wakes no one, the manager
+/// included. Breaks: wake the managers when the turn names nobody, and the manager is asked to act on a merged PR;
+/// say nothing, and the writer cannot tell the PR settled.
+#[test]
+fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
+    let desk = Desk::new();
+    desk.approve(&["developer", "team-lead"]);
+    let settled = Body::PrSettled(PrSettled {
+        url: URL.to_owned(),
+        state: "merged".to_owned(),
+    });
+    desk.case
+        .folder
+        .append(&desk.case.task, &session("local_manager"), settled, None)
+        .expect("settled");
+    let typed = desk.case.saved(
+        "findings.json",
+        r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#,
+    );
+    let out = desk
+        .verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
+        .expect("recorded");
+    assert!(!out.contains("notify"), "{out}");
+    assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
+}
+
+/// A verdict on a PR GitHub reports merged, while the task holds no settle for it, wakes no one and records the
+/// settle, so later readers of the task find the PR merged too. Breaks: read only the task's settles, and a post-merge
+/// approve wakes the PR's team lead (issue 772); print the line but record nothing, and the task keeps the PR open.
+#[test]
+fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one() {
+    let mut desk = Desk::new();
+    desk.approve(&["developer", "team-lead"]);
+    desk.github.prs.get_mut(URL).expect("the PR").state = PrState::Merged;
+    let out = desk.judge("peer", &["approve"]);
+    assert!(!out.contains("notify"), "{out}");
+    assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    let settled = task.settled.get(URL).map(|settled| settled.body.state.as_str());
+    assert_eq!(settled, Some("merged"));
+}
+
+/// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`
+/// without trimming, and a spaced list records ` lint`; print no `notify` line, and the writer wakes nobody.
+#[test]
+fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
+    let desk = Desk::new();
+    desk.approve(&["peer", "security-auditor", "team-lead", "architect"]);
+    let out = desk.judge("developer", &["approve", "--checks", "build, lint,,test"]);
+    assert_eq!(
+        out,
+        format!(
+            "recorded: developer approve on {URL} at {HEAD}, checks build, lint, test\nthread: {path}\n\
+             sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n",
+            path = desk.thread().display()
+        )
+    );
+    let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    assert_eq!(
+        out,
+        format!(
+            "recorded: developer changes on {URL} at {HEAD}\nthread: {path}\n\
+             notify local_team-lead (dry-team-lead): your turn: {path} at {}\n",
+            &HEAD[..7],
+            path = desk.thread().display()
+        )
+    );
+}
+
+/// A route agreement names no PR, so it prints no thread and sends nothing. Break: print a thread for any subject,
+/// and a route verdict names a file that is no thread.
+#[test]
+fn a_verdict_on_no_pr_prints_only_what_it_recorded() {
+    let desk = Desk::new();
+    let out = desk
+        .verdict("security-auditor", &["route", "approve"])
+        .expect("recorded");
+    assert_eq!(out, "recorded: security-auditor approve on route\n");
+    assert_eq!(desk.sent.waiting(), 0);
+}
+
+/// Breaks: let a `changes` wait on the queue, and a reviewer with an open ask cannot stop a PR; let an approve or a
+/// diff skip it, and a member steps forward past its asks.
+#[test]
+fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_reads() {
+    let suite = TempDir::new().expect("a folder");
+    let changes = suite.path().join("changes.json");
+    fs::write(
+        &changes,
+        r#"{"decision": "changes", "read": "whole", "findings": [], "components": []}"#,
+    )
+    .expect("findings");
+    let typed = changes.display().to_string();
+    let cases: [(&[&str], QueueCheck); 5] = [
+        (&["verdict", "T-1", URL, "approve"], QueueCheck::Forward),
+        (&["verdict", "T-1", URL, "changes"], QueueCheck::Stop(Stop::Changes)),
+        (
+            &["verdict", "T-1", URL, "--findings", &typed],
+            QueueCheck::Stop(Stop::Changes),
+        ),
+        (&["verdict", "T-1", "route", "approve"], QueueCheck::Forward),
+        (&["pr", "diff", URL], QueueCheck::Read),
+    ];
+    for (args, check) in cases {
+        assert_eq!(action(args).queue(), check, "{args:?}");
+    }
+}
+
+/// The open ask `id` of the member `local_<key>`, for a review of `pr`.
+fn review_ask(id: &str, key: &str, pr: &str) -> Item {
+    Item::Ask {
+        id: id.parse::<MessageId>().expect("an id"),
+        from: MemberName(format!("dry-{key}")),
+        at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
+        review: Some(ReviewAsk {
+            pr: pr.parse().expect("a pull request"),
+            sender: format!("local_{key}"),
+        }),
+    }
+}
+
+/// Breaks: leave the author's ask open, and the reviewer answers it by hand after its verdict; answer each ask that
+/// names the PR, and the lead's question is closed by a verdict that does not answer it.
+#[test]
+fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
+    for decision in ["approve", "changes"] {
+        let desk = Desk::new();
+        desk.sent.1.lock().expect("the queue").open = vec![
+            review_ask("M-0011", "developer", URL),
+            review_ask("M-0012", "team-lead", URL),
+            review_ask("M-0013", "developer", &format!("https://github.com/{REPO}/pull/10")),
+        ];
+        let printed = desk.judge("peer", &[decision]);
+        let answer = Resolve::Re {
+            item: "M-0011".parse::<MessageId>().expect("an id"),
+            to: "local_developer".to_owned(),
+            text: format!("{}: recorded: developer {decision} on {URL} at {HEAD}", desk.case.task),
+            notice: true,
+        };
+        assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
+        assert_eq!(settled(&printed), [SETTLED], "{decision}");
+    }
+}
+
+/// Breaks: ask after any approve; ask at the `changes` itself.
+#[test]
+fn an_approve_after_the_reviewers_own_changes_asks_the_author_for_a_note() {
+    let desk = Desk::new();
+    let mut texts = Vec::new();
+    for (reviewer, decision) in [("team-lead", "approve"), ("peer", "changes"), ("peer", "approve")] {
+        desk.sent.1.lock().expect("the queue").open = vec![review_ask("M-0011", "developer", URL)];
+        desk.judge(reviewer, &[decision]);
+        let answers = std::mem::take(&mut desk.sent.1.lock().expect("the queue").resolved);
+        texts.extend(answers.into_iter().map(|answer| match answer {
+            Resolve::Re { text, .. } => text.contains("Would one line have saved this round?"),
+            other => panic!("{other:?}"),
+        }));
+    }
+    assert_eq!(texts, [false, false, true]);
+}
+
+/// The line that says the developer's ask `M-0011` is answered.
+const SETTLED: &str = "settled: ask M-0011 from dry-developer; if it asks more than this review, answer that too";
+
+/// The asks `printed` says a verdict answered.
+fn settled(printed: &str) -> Vec<&str> {
+    printed.lines().filter(|line| line.starts_with("settled: ")).collect()
+}
+
+/// A `changes` at an earlier commit leaves the author's ask open, for the head has no review yet, and one at the head
+/// answers it. Break: answer the ask whatever commit the verdict names.
+#[test]
+fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
+    let earlier = "b".repeat(40);
+    let mut desk = Desk::new();
+    desk.github.older.insert(URL.to_owned(), vec![earlier.clone()]);
+    desk.sent.1.lock().expect("the queue").open = vec![review_ask("M-0011", "developer", URL)];
+    let printed = desk
+        .verdict("peer", &[URL, "changes", "--sha", &earlier])
+        .expect("recorded");
+    assert!(printed.starts_with(&format!("recorded: developer changes on {URL} at {earlier}\n")));
+    assert!(settled(&printed).is_empty(), "{printed}");
+    assert!(desk.sent.1.lock().expect("the queue").resolved.is_empty());
+    assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
+}

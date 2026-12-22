@@ -1,0 +1,13 @@
+{
+  "key": "station/heat-source",
+  "statement": "The station follows the weather by reading the dial every READ_INTERVAL and writing notes for new hours.",
+  "why": "reading costs half of a broadcast",
+  "citations": [
+    {"kind": "file", "repo": "acme/station", "path": "src/lib.rs", "line": 3, "quote": "Read the dial every interval"},
+    {"kind": "pr", "pr": "https://github.com/acme/station/pull/6"}
+  ],
+  "rules": [],
+  "date": "2026-10-20",
+  "author": "developer",
+  "supersedes": ["repos/acme/station/x"]
+}

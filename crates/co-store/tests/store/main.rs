@@ -1,0 +1,20 @@
+//! co-store's suite: the tasks' logs, the roster and the message log as the store's branch holds them, each write as
+//! one commit, and what the board, the queues and the lookups fold from them. The publisher's tests are a program of
+//! their own, beside this folder: they take its lock without waiting, and a child another test starts holds a copy of
+//! that lock's file until it execs.
+
+mod beside;
+mod board;
+mod directory;
+mod index;
+mod journal;
+mod log;
+mod owners;
+mod query;
+mod queue;
+mod rank;
+mod roster;
+mod snapshot;
+mod tasks;
+mod turns;
+mod write;

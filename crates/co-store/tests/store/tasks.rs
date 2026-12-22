@@ -1,0 +1,804 @@
+//! Tasks in a store: a new task from the build's templates, its events appended under the store lock, each write
+//! leaving `status.md` and a PR's thread, and a log read back only under the id its folder spells.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use co_core::{
+    Assigned, Body, Build, Config, Decision, Event, Message, Pinned, PrLinked, ReposAdded, ReposRemoved, Verdict,
+};
+use co_fixtures::store::GitStore;
+use co_fixtures::tasks::{AT, HEAD, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
+use co_store::store::{CURRENT, STATUS, StoreError, Write, Writer};
+use co_store::task::{Carries, LoadError, NoCarry, Step, Task, Tasks};
+
+const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// A repo a task takes on while it runs, lowercase as intake keeps it.
+const ADDED: &str = "acme-labs/browser-tests";
+
+/// The file of [`URL`]'s thread.
+fn thread_name() -> String {
+    format!("{}-9.md", REPO.replace('/', "-"))
+}
+
+fn verdict(role: &str, decision: Decision) -> Body {
+    verdict_of(role, decision).into()
+}
+
+/// A second spelling of a task's folder.
+trait Spelt {
+    /// A copy of `task`'s folder named `name`, as a disk that tells case apart lists a second spelling.
+    fn copy_as(&self, task: &Task, name: &str);
+}
+
+impl Spelt for TaskFolder {
+    fn copy_as(&self, task: &Task, name: &str) {
+        let copy = self.root().join(name);
+        fs::create_dir(&copy).expect("the copy's folder");
+        for entry in fs::read_dir(self.root().join(&task.id)).expect("the folder").flatten() {
+            fs::copy(entry.path(), copy.join(entry.file_name())).expect("a copy");
+        }
+    }
+}
+
+#[test]
+fn a_new_task_gets_the_next_id_and_the_templates() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let first = folder.create("One", &manager);
+    let second = folder.create("Two", &manager);
+    assert_eq!((first.id.as_str(), second.id.as_str()), ("T-0001", "T-0002"));
+    let mut files: Vec<String> = fs::read_dir(folder.root().join("T-0001"))
+        .expect("the task's folder")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    let expected = [
+        "discovery.md",
+        "events.jsonl",
+        "intake.md",
+        "lessons.md",
+        "plan.md",
+        "questions.md",
+        "status.md",
+    ];
+    assert_eq!(files, expected);
+    assert!(folder.file("T-0001", "intake.md").contains("# T-0001 One: intake"));
+}
+
+/// A folder at the highest number leaves no next one: the new task is refused, never numbered zero.
+#[test]
+fn past_the_last_number_no_task_is_opened() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let first = folder.create("One", &manager);
+    folder.copy_as(&first, &format!("T-{}", u64::MAX));
+    let writer = Writer {
+        session: &manager,
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let refused = folder.store().create("Two", &[REPO.into()], writer, &Build::compiled());
+    assert!(
+        matches!(refused, Err(LoadError::Store(StoreError::NoNumber { .. }))),
+        "{refused:?}"
+    );
+    assert!(!folder.root().join("T-0000").exists());
+}
+
+/// A store whose folder cannot be listed is no empty store: a new task is refused and the listing fails, so no task
+/// takes the number of one already on disk.
+#[test]
+fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    folder.create("One", &manager);
+    let log = folder.file("T-0001", CURRENT);
+    fs::set_permissions(folder.root(), fs::Permissions::from_mode(0o300)).expect("unlisted");
+    let writer = Writer {
+        session: &manager,
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let opened = folder
+        .store()
+        .create("Two", &[REPO.into()], writer, &Build::compiled())
+        .map(|task| task.id);
+    let listed = folder.store().tasks().map(|listing| listing.tasks.len());
+    fs::set_permissions(folder.root(), fs::Permissions::from_mode(0o755)).expect("listed again");
+    assert!(
+        matches!(opened, Err(LoadError::Store(StoreError::Io { .. }))),
+        "{opened:?}"
+    );
+    assert!(matches!(listed, Err(StoreError::Io { .. })), "{listed:?}");
+    assert_eq!(folder.file("T-0001", CURRENT), log);
+}
+
+#[test]
+fn its_creator_manages_it_at_intake() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let task = folder.create("One", &manager);
+    assert_eq!(task.role_of(&manager), Some("manager"));
+    assert_eq!(task.step(), Step::Intake);
+    assert_eq!(folder.store().load("T-0001").expect("the task"), task);
+}
+
+/// A template's `$id`, `$title` and `$repos` are filled in, `$$` is a `$`, and a name with no value stays as written.
+#[test]
+fn a_template_takes_its_values_and_keeps_other_dollars() {
+    let folder = TaskFolder::open();
+    let build = folder.suite().root().join("build");
+    fs::create_dir_all(build.join("templates/task")).expect("the templates' folder");
+    fs::write(
+        build.join("templates/task/plan.md"),
+        "$id ${title}: $repos, $$5 ${id}x $nothing ${ open $ $id2 ${} $_id",
+    )
+    .expect("a template");
+    let writer = Writer {
+        session: &session("local_m"),
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let repos = [REPO.to_owned(), "ada/other".to_owned()];
+    folder
+        .store()
+        .create("A $title", &repos, writer, &Build::at(build))
+        .expect("a new task");
+    let plan = folder.file("T-0001", "plan.md");
+    assert_eq!(
+        plan,
+        format!("T-0001 A $title: {REPO}, ada/other, $5 T-0001x $nothing ${{ open $ $id2 ${{}} $_id")
+    );
+}
+
+#[test]
+fn an_empty_log_names_its_file() {
+    let folder = TaskFolder::open();
+    let task = folder.create("One", &session("local_m"));
+    fs::write(folder.root().join(&task.id).join(CURRENT), "").expect("an emptied log");
+    let error = folder.store().load(&task.id).expect_err("no task");
+    assert!(matches!(error, LoadError::Fold { .. }), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .ends_with("T-0001/events.jsonl: the first event must be `created`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_line_that_reads_as_no_event_names_its_file_and_number() {
+    let folder = TaskFolder::open();
+    let task = folder.create("One", &session("local_m"));
+    let log = folder.root().join(&task.id).join(CURRENT);
+    let text = fs::read_to_string(&log).expect("the log");
+    fs::write(
+        &log,
+        format!("{text}{{\"v\":2,\"at\":\"x\",\"kind\":\"pr\",\"session\":\"s\",\"url\":\"u\"}}\n"),
+    )
+    .expect("a line of another version");
+    match folder.store().load(&task.id) {
+        Err(LoadError::Line { line, path, .. }) => assert_eq!((line, path.as_str()), (2, "T-0001/events.jsonl")),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A case-blind disk, the Mac's, opens a lowercase id as the task's folder, so a command read the task under a spelling it
+/// never had. A folder of that spelling stands in for such a disk where the disk tells case apart. Breaks: drop the
+/// id check in `Tasks::events`, and the lowercase id loads; let `Task::is_id` take any digit, and an id in Arabic digits loads.
+#[test]
+fn a_task_id_spelt_unlike_its_folder_is_refused() {
+    let folder = TaskFolder::open();
+    let task = folder.create("One", &session("local_m"));
+    let lower = folder.root().join(task.id.to_lowercase());
+    if !lower.exists() {
+        folder.copy_as(&task, &task.id.to_lowercase());
+    }
+    let digits = "T-\u{660}\u{660}\u{660}\u{661}";
+    folder.copy_as(&task, digits);
+    assert_eq!(folder.store().load(&task.id).expect("the task").id, task.id);
+    for spelling in [task.id.to_lowercase().as_str(), digits] {
+        let error = folder.store().load(spelling).expect_err("no task");
+        assert!(matches!(error, LoadError::NoTask { .. }), "{error:?}");
+        assert!(
+            error.to_string().starts_with(&format!("no task {spelling} in ")),
+            "{error}"
+        );
+    }
+}
+
+/// Break: stage the log line by the id as given, and a caller going on past the refusal inside its write lands
+/// a lowercase id's event in the task's log.
+#[test]
+fn an_event_under_a_task_id_spelt_unlike_its_folder_is_refused_before_it_is_staged() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let task = folder.create("One", &manager);
+    let lower = folder.root().join(task.id.to_lowercase());
+    if !lower.exists() {
+        folder.copy_as(&task, &task.id.to_lowercase());
+    }
+    let before = fs::read_to_string(lower.join(CURRENT)).expect("the log");
+    let routing = &folder.routing();
+    folder
+        .store()
+        .write(|write| {
+            let writer = Writer {
+                session: &manager,
+                routing,
+                carry: &mut NoCarry,
+            };
+            let pinned = Pinned { commit: "a".repeat(40) };
+            let refused = write.append(&task.id.to_lowercase(), pinned.into(), writer, None);
+            assert!(matches!(refused, Err(LoadError::NoTask { .. })), "{refused:?}");
+            Ok::<_, StoreError>(())
+        })
+        .expect("a write that goes on past the refusal");
+    assert_eq!(fs::read_to_string(lower.join(CURRENT)).expect("the log"), before);
+}
+
+#[test]
+fn ids_go_past_four_digits() {
+    let folder = TaskFolder::open();
+    fs::create_dir_all(folder.root().join("T-9999")).expect("a folder with no log");
+    let manager = session("local_m");
+    assert_eq!(folder.create("A", &manager).id, "T-10000");
+    assert_eq!(folder.create("B", &manager).id, "T-10001");
+    let listing = folder.store().tasks().expect("the tasks");
+    let ids: Vec<&str> = listing.tasks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["T-10000", "T-10001"]);
+}
+
+#[test]
+fn a_log_that_does_not_load_is_listed_broken_beside_the_rest() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    folder.create("A", &manager);
+    folder.create("B", &manager);
+    fs::write(folder.root().join("T-0001").join(CURRENT), "").expect("an emptied log");
+    let staff = folder.root().join("staff");
+    fs::create_dir(&staff).expect("the roster's folder");
+    fs::write(staff.join(CURRENT), "{}\n").expect("a log beside the tasks");
+    let listing = folder.store().tasks().expect("the tasks");
+    let ids: Vec<&str> = listing.tasks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["T-0002"]);
+    let broken: Vec<&str> = listing.broken.keys().map(String::as_str).collect();
+    assert_eq!(broken, ["T-0001"]);
+}
+
+#[test]
+fn a_note_keeps_a_line_break_of_unicode() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    for mark in ['\u{2028}', '\u{2029}', '\u{85}'] {
+        let task = folder.create("One", &manager);
+        let note = format!("a{mark}b");
+        folder
+            .append(&task.id, &manager, step(Step::Triage, &note), None)
+            .expect("a step");
+        let loaded = folder.store().load(&task.id).expect("the task");
+        assert_eq!(
+            loaded.steps.last().map(|s| s.note.as_str()),
+            Some(note.as_str()),
+            "{mark:?}"
+        );
+    }
+}
+
+/// Each write leaves `status.md` as the task now reads, and the event records the store's clock.
+#[test]
+fn each_write_leaves_the_status_the_task_reads() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let task = folder.create("One", &manager);
+    assert_eq!(
+        folder.file(&task.id, STATUS),
+        task.status(folder.routing(), &mut NoCarry)
+    );
+    let task = folder
+        .append(&task.id, &manager, step(Step::Triage, "a | b"), None)
+        .expect("a step");
+    let status = folder.file(&task.id, STATUS);
+    assert_eq!(status, task.status(folder.routing(), &mut NoCarry));
+    assert!(
+        status.contains(&format!("| {AT} | triage | local_m | a \\| b |")),
+        "{status}"
+    );
+    let last = fs::read_to_string(folder.root().join(&task.id).join(CURRENT)).expect("the log");
+    let event = Event::from_json(last.lines().last().expect("a line"))
+        .expect("an event")
+        .expect("a known kind");
+    assert_eq!(event.at.to_string(), AT);
+}
+
+/// A message or a verdict on a PR the task links appends its entry to the PR's thread; the first opens it with the
+/// PR's title line; a verdict on a subject the task does not link writes no thread.
+#[test]
+fn a_verdict_on_a_linked_pr_appends_its_thread() {
+    let folder = TaskFolder::open();
+    let (manager, developer) = (session("local_m"), session("local_dev"));
+    let task = folder.create("One", &manager);
+    let thread = folder.root().join(&task.id).join("threads").join(thread_name());
+    folder
+        .append(
+            &task.id,
+            &developer,
+            verdict("developer", Decision::Approve),
+            Some("early"),
+        )
+        .expect("a verdict before the link");
+    assert!(!thread.exists());
+    let link = PrLinked {
+        url: URL.into(),
+        author: String::new(),
+    };
+    folder.append(&task.id, &developer, link.into(), None).expect("a link");
+    let text = Some("  Self-review: clean.\n\n");
+    folder
+        .append(&task.id, &developer, verdict("developer", Decision::Approve), text)
+        .expect("a self-review");
+    let message = Message {
+        subject: URL.into(),
+        sha: HEAD.into(),
+        role: "team-lead".into(),
+        required: Vec::new(),
+        name: "lead-1".into(),
+    };
+    folder
+        .append(&task.id, &manager, message.into(), None)
+        .expect("a message");
+    let expected = format!(
+        "# {URL}\n\n## {AT} · developer (local_dev) at aaaaaaaaaaaa · approve\n\nSelf-review: clean.\n\n## {AT} · \
+         team-lead (lead-1) at aaaaaaaaaaaa\n"
+    );
+    assert_eq!(fs::read_to_string(&thread).expect("the thread"), expected);
+}
+
+/// A refusal from the decision writes nothing: no event, no status.
+#[test]
+fn a_refused_decision_writes_nothing() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let task = folder.create("One", &manager);
+    let (log, status) = (folder.file(&task.id, CURRENT), folder.file(&task.id, STATUS));
+    let writer = Writer {
+        session: &manager,
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let refused = folder.store().append(
+        &task.id,
+        |task| {
+            Err::<Body, _>(LoadError::NoTask {
+                task: task.id.clone(),
+                place: "refused".into(),
+            })
+        },
+        writer,
+        None,
+    );
+    assert!(refused.is_err());
+    assert_eq!(
+        (folder.file(&task.id, CURRENT), folder.file(&task.id, STATUS)),
+        (log, status)
+    );
+}
+
+/// `advance` writes each event its decision takes from the task as it stands, until it takes none; a second writer
+/// that decided the same finds it written and writes nothing.
+#[test]
+fn advance_writes_until_the_decision_takes_none() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let task = folder.create("One", &manager);
+    let next = |task: &Task| match task.step() {
+        Step::Intake => Some(step(Step::Triage, "")),
+        Step::Triage => Some(step(Step::Execution, "")),
+        _ => None,
+    };
+    let advance = || {
+        let writer = Writer {
+            session: &manager,
+            routing: folder.routing(),
+            carry: &mut NoCarry,
+        };
+        folder
+            .store()
+            .advance(&task.id, |_, task| Ok::<_, LoadError>(next(task)), writer)
+            .expect("an advance")
+    };
+    let task = advance();
+    let steps: Vec<Step> = task.steps.iter().map(|s| s.step).collect();
+    assert_eq!(steps, [Step::Intake, Step::Triage, Step::Execution]);
+    let log = folder.file(&task.id, CURRENT);
+    assert_eq!(advance(), task);
+    assert_eq!(folder.file(&task.id, CURRENT), log);
+}
+
+/// `advance` decides from the task's other files as the write has them, here `plan.md`; a refusal after an event it
+/// took writes neither, and once the file allows it the same advance writes both steps.
+///
+/// Break: end the advance at a refusal instead of returning it, and the refused advance lands `Triage`.
+#[test]
+fn advance_decides_from_the_writes_files_and_its_refusal_writes_nothing() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let task = folder.create("One", &manager);
+    let plan = folder.root().join(&task.id).join("plan.md");
+    fs::write(&plan, "| a row | open |\n").expect("a plan with an open row");
+    let decide = |write: &Write<'_>, task: &Task| match task.step() {
+        Step::Intake => Ok(Some(step(Step::Triage, ""))),
+        Step::Triage if write.text(&task.id, "plan.md")?.contains("open") => Err(LoadError::NoTask {
+            task: task.id.clone(),
+            place: "a plan with an open row".into(),
+        }),
+        Step::Triage => Ok(Some(step(Step::Execution, ""))),
+        _ => Ok(None),
+    };
+    let advance = || {
+        let writer = Writer {
+            session: &manager,
+            routing: folder.routing(),
+            carry: &mut NoCarry,
+        };
+        folder.store().advance(&task.id, decide, writer)
+    };
+    let (log, status) = (folder.file(&task.id, CURRENT), folder.file(&task.id, STATUS));
+    let refused = advance();
+    assert!(matches!(refused, Err(LoadError::NoTask { .. })), "{refused:?}");
+    assert_eq!(
+        (folder.file(&task.id, CURRENT), folder.file(&task.id, STATUS)),
+        (log, status)
+    );
+    fs::write(&plan, "| a row | done |\n").expect("a plan with no open row");
+    let steps: Vec<Step> = advance().expect("an advance").steps.iter().map(|s| s.step).collect();
+    assert_eq!(steps, [Step::Intake, Step::Triage, Step::Execution]);
+}
+
+/// A command that advances its task inside its own write lands what it wrote and the steps it decided in one commit.
+///
+/// Break: append the steps to a write of their own, and they never land.
+#[test]
+fn an_advance_inside_a_write_lands_in_its_commit() {
+    let fixture = GitStore::open();
+    let store = fixture.store().with_clock(Stopped);
+    let config = Config::load(&Build::compiled()).expect("the build's config");
+    let manager = session("local_m");
+    let writer = Writer {
+        session: &manager,
+        routing: &config.routing,
+        carry: &mut NoCarry,
+    };
+    let task = store
+        .create("One", &[REPO.into()], writer, &Build::compiled())
+        .expect("a new task");
+    let writer = Writer {
+        session: &manager,
+        routing: &config.routing,
+        carry: &mut NoCarry,
+    };
+    let triage =
+        |_: &Write<'_>, task: &Task| Ok::<_, LoadError>((task.step() == Step::Intake).then(|| step(Step::Triage, "")));
+    let advanced = store
+        .write(|write| {
+            write.note(&task.id, "lessons.md", "row\n", "lessons")?;
+            write.advance(&task.id, triage, writer)
+        })
+        .expect("one write");
+    assert_eq!(advanced.step(), Step::Triage);
+    assert_eq!(fixture.subjects(), ["T-0001: created", "T-0001: lessons; T-0001: step"]);
+}
+
+/// A carry that answers that nothing carries, and keeps the PR each question named.
+#[derive(Default)]
+struct Asked(Vec<String>);
+
+impl Carries for Asked {
+    fn heads(&mut self, url: &str, _sha: &str) -> Vec<String> {
+        self.0.push(url.to_owned());
+        Vec::new()
+    }
+
+    fn kept(&mut self, url: &str, _sha: &str, _verdict: &Verdict) -> bool {
+        self.0.push(url.to_owned());
+        false
+    }
+
+    fn hold(&mut self, _held: bool) {}
+}
+
+/// A write re-renders `status.md` with the writer's carry for the PR its verdict judges and none for the task's other
+/// open PRs, so it asks GitHub about one PR however many are open; an event that judges no PR asks about none.
+///
+/// Break: render with the writer's carry for every PR, and the verdict's write asks about PRs 10 and 11 too.
+#[test]
+fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let developer = session("local_developer");
+    for url in [
+        format!("https://github.com/{REPO}/pull/10"),
+        format!("https://github.com/{REPO}/pull/11"),
+    ] {
+        let link = PrLinked {
+            url: url.clone(),
+            author: String::new(),
+        };
+        folder.append(&task.id, &developer, link.into(), None).expect("a link");
+        let review = Verdict {
+            subject: url,
+            ..verdict_of("developer", Decision::Approve)
+        };
+        folder
+            .append(&task.id, &developer, review.into(), None)
+            .expect("a self-review");
+    }
+    let write = |body: Body| {
+        let mut asked = Asked::default();
+        let writer = Writer {
+            session: &developer,
+            routing: folder.routing(),
+            carry: &mut asked,
+        };
+        folder
+            .store()
+            .append(&task.id, |_| Ok::<_, LoadError>(body), writer, None)
+            .expect("a write");
+        asked.0
+    };
+    let asked = write(verdict("developer", Decision::Approve));
+    assert!(!asked.is_empty() && asked.iter().all(|url| url == URL), "{asked:?}");
+    let pinned = Pinned { commit: "a".repeat(40) };
+    assert_eq!(write(pinned.into()), Vec::<String>::new());
+}
+
+/// On the branch, a new task and its creation land in one commit named for the task and the kind.
+#[test]
+fn a_task_lands_in_one_commit_on_the_branch() {
+    let fixture = GitStore::open();
+    let store = fixture.store().with_clock(Stopped);
+    let config = Config::load(&Build::compiled()).expect("the build's config");
+    let manager = session("local_m");
+    let writer = Writer {
+        session: &manager,
+        routing: &config.routing,
+        carry: &mut NoCarry,
+    };
+    let task = store
+        .create("One", &[REPO.into()], writer, &Build::compiled())
+        .expect("a new task");
+    let writer = Writer {
+        session: &manager,
+        routing: &config.routing,
+        carry: &mut NoCarry,
+    };
+    store
+        .append(&task.id, |_| Ok::<_, LoadError>(step(Step::Triage, "")), writer, None)
+        .expect("a step");
+    assert_eq!(fixture.subjects(), ["T-0001: created", "T-0001: step"]);
+    assert_eq!(fixture.status(), "");
+    assert_eq!(
+        fixture.committed("T-0001/status.md"),
+        store
+            .load(&task.id)
+            .expect("the task")
+            .status(&config.routing, &mut NoCarry)
+    );
+}
+
+#[test]
+fn the_status_escapes_table_cells() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let changes = Verdict {
+        note: "a | b\nc".into(),
+        ..verdict_of("developer", Decision::Changes)
+    };
+    folder
+        .append(&task.id, &session("local_developer"), changes.into(), None)
+        .expect("a write");
+    assert!(folder.file(&task.id, STATUS).contains("| a \\| b c |"));
+}
+
+/// Break: write the members' names past `Cell`, and the bar splits the row.
+#[test]
+fn a_members_name_with_a_bar_stays_in_its_cell() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let task = folder.create("One", &manager);
+    let assigned = Assigned {
+        role: "developer".into(),
+        member: "local_d".into(),
+        name: "dev | 1".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    folder
+        .append(&task.id, &manager, assigned.into(), None)
+        .expect("an assignment");
+    let status = folder.file(&task.id, STATUS);
+    assert!(status.contains("| developer | local_d | dev \\| 1 |  |"), "{status}");
+}
+
+#[test]
+fn the_status_links_the_thread_and_says_whose_turn() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let message = Message {
+        subject: URL.into(),
+        sha: HEAD.into(),
+        role: "security-auditor".into(),
+        required: Vec::new(),
+        name: String::new(),
+    };
+    let auditor = session("local_security-auditor");
+    folder
+        .append(&task.id, &auditor, message.into(), Some("a finding"))
+        .expect("a write");
+    let status = folder.file(&task.id, STATUS);
+    assert!(status.contains(&format!("- **Thread**: [threads/{0}](threads/{0})", thread_name())));
+    assert!(status.contains("- **Waiting on**: author since"));
+}
+
+#[test]
+fn the_status_shows_the_route_the_members_and_the_verdicts() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let approve = verdict("developer", Decision::Approve);
+    folder
+        .append(&task.id, &session("local_developer"), approve, None)
+        .expect("a write");
+    let status = folder.file(&task.id, STATUS);
+    let shown = [
+        "- **Step**: execution",
+        "direct, agreement from security-auditor",
+        "| developer | local_peer | dry-peer |",
+        &format!("### {URL} (author dry-developer)"),
+        "| developer | approve |",
+    ];
+    for text in shown {
+        assert!(status.contains(text), "{text}");
+    }
+}
+
+#[test]
+fn the_first_pin_counts_for_the_tasks_life_and_its_status_names_it() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let manager = session("local_manager");
+    for commit in [HEAD, OLD] {
+        let pinned = Pinned { commit: commit.into() };
+        folder.append(&task.id, &manager, pinned.into(), None).expect("a write");
+    }
+    assert_eq!(
+        folder.store().load(&task.id).expect("the task").pin.as_deref(),
+        Some(HEAD)
+    );
+    assert!(
+        folder
+            .file(&task.id, STATUS)
+            .contains(&format!("- **Pin**: company `{HEAD}`"))
+    );
+}
+
+/// Break: drop the `ReposRemoved` arm of the fold, and the repo stays on the task.
+#[test]
+fn a_repo_added_to_a_running_task_reaches_its_status_and_leaves_it_when_removed() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    assert_eq!(task.repos, [REPO]);
+    let manager = session("local_manager");
+    let added = ReposAdded {
+        repos: vec![ADDED.into()],
+    };
+    let task = folder.append(&task.id, &manager, added.into(), None).expect("a write");
+    assert_eq!(task.repos, [REPO, ADDED]);
+    assert!(
+        folder
+            .file(&task.id, STATUS)
+            .contains(&format!("- **Repos**: {REPO}, {ADDED}"))
+    );
+    let removed = ReposRemoved {
+        repos: vec![ADDED.into()],
+    };
+    let task = folder
+        .append(&task.id, &manager, removed.into(), None)
+        .expect("a write");
+    assert_eq!(task.repos, [REPO]);
+}
+
+#[test]
+fn two_tasks_one_write_creates_take_the_next_ids_in_turn() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let ids = folder.store().write(|write| {
+        let mut created = Vec::new();
+        for title in ["One", "Two"] {
+            let writer = Writer {
+                session: &manager,
+                routing: folder.routing(),
+                carry: &mut NoCarry,
+            };
+            created.push(write.create(title, &[REPO.into()], writer, folder.build())?.id);
+        }
+        Ok::<_, LoadError>(created)
+    });
+    assert_eq!(ids.expect("two new tasks"), ["T-0001", "T-0002"]);
+}
+
+/// A file is listed only as its folder spells it and through no link: a disk that ignores case opens other
+/// spellings, and a linked folder opens files no git tree holds.
+#[test]
+fn the_store_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
+    let folder = TaskFolder::open();
+    let task = folder.create("Listed", &session("local_m"));
+    fs::write(folder.root().join(&task.id).join("intake.md"), "asked").expect("the intake");
+    let elsewhere = folder.suite().root().join("elsewhere");
+    fs::create_dir(&elsewhere).expect("a folder outside the tasks");
+    fs::write(elsewhere.join("intake.md"), "theirs").expect("their file");
+    std::os::unix::fs::symlink(&elsewhere, folder.root().join("T-0009")).expect("a linked task folder");
+    let listed = |path: &str| folder.store().listed(path);
+    assert!(listed(&format!("{}/intake.md", task.id)));
+    assert!(!listed(&format!("{}/Intake.md", task.id)), "another spelling");
+    assert!(!listed(&format!("./{}/intake.md", task.id)), "a path through `.`");
+    assert!(!listed("T-0009/intake.md"), "a file through a linked folder");
+    assert!(!listed(&format!("{}/notes.md", task.id)), "a missing file");
+}
+
+/// A write lists a file the store holds as the store does: a spelling the folder does not list, or a path through a
+/// linked folder, is no file of the tasks, though the disk opens it.
+#[test]
+fn a_write_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
+    let folder = TaskFolder::open();
+    let task = folder.create("Listed", &session("local_m"));
+    fs::write(folder.root().join(&task.id).join("intake.md"), "asked").expect("the intake");
+    let elsewhere = folder.suite().root().join("elsewhere");
+    fs::create_dir(&elsewhere).expect("a folder outside the tasks");
+    fs::write(elsewhere.join("intake.md"), "theirs").expect("their file");
+    std::os::unix::fs::symlink(&elsewhere, folder.root().join("T-0009")).expect("a linked task folder");
+    let seen = folder.store().write(|write| {
+        Ok::<_, StoreError>([
+            write.listed(&format!("{}/intake.md", task.id)),
+            write.listed(&format!("{}/Intake.md", task.id)),
+            write.listed("T-0009/intake.md"),
+        ])
+    });
+    assert_eq!(seen.expect("the write"), [true, false, false]);
+}
+
+#[test]
+fn a_hand_written_file_reads_as_text_lossily_and_empty_when_missing() {
+    let folder = TaskFolder::open();
+    let task = folder.create("Text", &session("local_m"));
+    fs::write(folder.root().join(&task.id).join("intake.md"), b"asked \xff").expect("the intake");
+    let text = |name: &str| folder.store().text(&task.id, name).expect("a read");
+    assert_eq!(
+        (text("intake.md"), text("notes.md")),
+        ("asked \u{fffd}".to_owned(), String::new())
+    );
+}
+
+/// A write lists and reads what it added before it commits, as the trait's defaults read through its `read`.
+#[test]
+fn a_write_lists_and_reads_the_text_it_added() {
+    let folder = TaskFolder::open();
+    let task = folder.create("Write", &session("local_m"));
+    let seen = folder.store().write(|write| {
+        let before = (
+            write.listed(&format!("{}/notes.md", task.id)),
+            write.text(&task.id, "notes.md")?,
+        );
+        write.annotate(&task.id, "notes.md", "noted\n")?;
+        let after = (
+            write.listed(&format!("{}/notes.md", task.id)),
+            write.text(&task.id, "notes.md")?,
+        );
+        Ok::<_, StoreError>((before, after))
+    });
+    assert_eq!(
+        seen.expect("the write"),
+        ((false, String::new()), (true, "noted\n".to_owned()))
+    );
+}

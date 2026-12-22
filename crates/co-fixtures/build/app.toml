@@ -1,0 +1,8 @@
+# The sample company's GitHub App and its installation on each account.
+id = 4242
+key = "~/.config/company/app.pem"
+
+[installations]
+ada = 101
+acme = 102
+acme-labs = 103

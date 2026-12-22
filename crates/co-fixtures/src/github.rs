@@ -1,0 +1,848 @@
+//! `FakeGitHub`, a `GitHub` answered from maps a test fills, or from a local repository for commits and compares; and
+//! `ScriptedGh`, a `gh` program that records each call and prints the answers a test gave, for the live `Gh`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
+
+use co_core::{Command, CommandRunner, Env, PullRequestRef, System};
+use co_github::github::Result;
+use co_github::{
+    ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, GitHub, GitHubError, GitHubReview, Head, Issue,
+    IssueText, Job, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merger, Note, PinState, PrFile,
+    PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
+};
+use tempfile::TempDir;
+
+use crate::prepared::Folder;
+use crate::{Prepared, Program, tasks};
+
+/// The repository every fake answer names.
+pub const REPO: &str = tasks::REPO;
+/// The branch the fake's PRs are based on, as GitHub names a repository's default branch.
+pub const TRUNK: &str = "trunk";
+
+/// A GitHub answered from maps a test fills: each read answers from its map, a missing entry as GitHub answers an
+/// unknown one. With `clone`, a commit's parents and every compare are read from that local repository, as GitHub
+/// computes them.
+#[derive(Default)]
+pub struct FakeGitHub {
+    /// Each PR by its link.
+    pub prs: BTreeMap<String, PullRequest>,
+    /// Each PR's changed paths by its link.
+    pub files: BTreeMap<String, Vec<String>>,
+    /// The old path of each renamed path, as a PR's own file list gives it.
+    pub renamed: BTreeMap<String, String>,
+    /// Each local revision's commit.
+    pub commits: BTreeMap<String, String>,
+    /// The commits on origin's main.
+    pub main: BTreeSet<String>,
+    /// Each PR's GitHub reviews by its link.
+    pub posted: BTreeMap<String, Vec<GitHubReview>>,
+    /// Each PR's commits older than its head.
+    pub older: BTreeMap<String, Vec<String>>,
+    /// The comments on each PR's conversation by its link, oldest first; a test adds one with [`FakeGitHub::say`].
+    pub conversations: Mutex<BTreeMap<String, Vec<Note>>>,
+    /// Each repository's merge methods, lowercase; others allow all three.
+    pub methods: BTreeMap<String, MergeMethods>,
+    /// Each merge asked for: the PR's link, the head and the method.
+    pub merged: Mutex<Vec<(String, String, MergeMethod)>>,
+    /// Each PR's state by its link.
+    pub states: BTreeMap<String, PrState>,
+    /// Each PR's opener and whether it is a bot; a PR not here is the App's.
+    pub openers: BTreeMap<String, (Login, bool)>,
+    /// The PRs GitHub marks drafts, by link.
+    pub drafts: BTreeSet<String>,
+    /// `gh search` results by kind and filter flags joined by a space.
+    pub found: BTreeMap<(SearchKind, String), Vec<SearchHit>>,
+    /// Each PR's pushes, comments and reviews by its link.
+    pub activities: BTreeMap<String, Activity>,
+    /// How CI stands on each PR by its link.
+    pub ci: BTreeMap<String, Ci>,
+    /// How it stood at the first read, for PRs whose CI ran again before the second.
+    pub ci_first: Mutex<Option<BTreeMap<String, Ci>>>,
+    /// Each PR's head by its link.
+    pub head_states: BTreeMap<String, Head>,
+    /// How each PR was settled by its link.
+    pub settled: BTreeMap<String, Settlement>,
+    /// Each PR's merge state by its link.
+    pub merge_state: BTreeMap<String, MergeState>,
+    /// The workflow runs Actions lists at each repository and commit, newest first.
+    pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
+    /// Each run's jobs by repository and run id.
+    pub jobs: BTreeMap<(String, u64), Vec<Job>>,
+    /// Each job's log by repository and job id.
+    pub logs: BTreeMap<(String, u64), String>,
+    /// GitHub's compares by base and head.
+    pub compares: BTreeMap<(String, String), Compare>,
+    /// The compare every pair answers with where `compares` names none.
+    pub compare_any: Option<Compare>,
+    /// Each repository, ancestor and head whose history holds the ancestor.
+    pub holds: BTreeSet<(String, String, String)>,
+    /// The batched reads that fail, as GitHub's answer to a query it refused.
+    pub failing: BTreeSet<Batch>,
+    /// The batched reads whose next one fails, each answering again from the one after.
+    pub failing_once: Mutex<BTreeSet<Batch>>,
+    /// Each commit's parents, answered before `clone`'s for every sha it names.
+    pub parents_of: BTreeMap<String, Vec<String>>,
+    /// Whether every parents read fails.
+    pub parents_fail: bool,
+    /// The local repository commits and compares are read from.
+    pub clone: Option<PathBuf>,
+    /// Reads of `clone` that answer before the next one fails; None never fails.
+    pub fail_after: Option<usize>,
+    /// Each parents, compare, contains and merge base read, in order.
+    pub asked: Mutex<Vec<Asked>>,
+    /// How many PR reads were answered or refused.
+    pub pull_reads: AtomicUsize,
+    /// The PRs each batched read last asked about, lowercase.
+    pub batched: Mutex<BTreeMap<Batch, Vec<String>>>,
+    /// Reads that answer only once asked together.
+    pub together: Vec<Together>,
+    /// Each job's steps by repository and job id.
+    pub steps: BTreeMap<(String, u64), BTreeMap<String, String>>,
+    /// Each file's text by repository, path and ref.
+    pub texts: BTreeMap<(String, String, String), String>,
+    /// Each watched list of open issues, by repository, label and who opened them.
+    pub issues_of: BTreeMap<(String, String, String), Vec<Issue>>,
+    /// The first answer of `issues`, whatever it is asked, in place of `issues_of`'s.
+    pub issues_first: Mutex<Option<Vec<Issue>>>,
+    /// What stands in each issue, by its number's PR link; an unnamed one does not answer.
+    pub issue_texts: BTreeMap<String, IssueText>,
+    /// Each repository's newest PRs; an unnamed one does not answer.
+    pub newest: BTreeMap<String, Vec<ListedPr>>,
+}
+
+/// How long a read a [`Together`] holds waits for the others before it fails.
+const TOGETHER: Duration = Duration::from_secs(5);
+
+/// Reads that answer only once `count` of them are in flight at the same time: a double for a caller that asks them
+/// at once. One asked while fewer are in flight waits up to [`TOGETHER`] for the rest, then fails.
+#[derive(Debug, Default)]
+pub struct Together {
+    /// The reads it holds.
+    pub reads: Vec<Read>,
+    /// How many of them must be in flight at once.
+    pub count: usize,
+    arrived: Mutex<usize>,
+    all_in: Condvar,
+}
+
+/// A read a [`Together`] can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    /// `search`.
+    Search,
+    /// A batched read.
+    Batch(Batch),
+}
+
+impl Together {
+    /// `count` of `reads` that answer only together.
+    pub fn new(reads: Vec<Read>, count: usize) -> Together {
+        Together {
+            reads,
+            count,
+            ..Together::default()
+        }
+    }
+
+    /// Waits until `count` reads arrived; false when [`TOGETHER`] passed first.
+    fn arrive(&self) -> bool {
+        let mut arrived = self.arrived.lock().unwrap_or_else(PoisonError::into_inner);
+        *arrived += 1;
+        self.all_in.notify_all();
+        let (arrived, waited) = self
+            .all_in
+            .wait_timeout_while(arrived, TOGETHER, |arrived| *arrived < self.count)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(arrived);
+        !waited.timed_out()
+    }
+}
+
+/// A read that asks about many PRs in one call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Batch {
+    /// `activity`.
+    Activity,
+    /// `checks`.
+    Checks,
+    /// `merge_states`.
+    MergeStates,
+    /// `heads`.
+    Heads,
+    /// `pr_states`.
+    PrStates,
+    /// `settlements`.
+    Settlements,
+}
+
+/// One read of commits or compares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    /// A commit's parents.
+    Parents(String),
+    /// A compare of a base with a head, in a repository.
+    Compare(String, String, String),
+    /// Whether a head's history holds an ancestor, in a repository.
+    Contains(String, String, String),
+    /// The merge base of a base and a head, in a repository.
+    MergeBase(String, String, String),
+    /// A file's text, by its repository, path and ref.
+    FileText(String, String, String),
+}
+
+/// A local repository as the fake and the suites drive it.
+pub trait Repo {
+    /// `git <args>` here, past the company's shims, as author and committer `t`; its output, a failure as GitHub's.
+    fn git(&self, args: &[&str]) -> Result<String>;
+
+    /// `git <args>` here for a suite's setup: its output trimmed; a failure fails the suite.
+    fn run(&self, args: &[&str]) -> String {
+        self.git(args).unwrap_or_else(|e| panic!("{e}")).trim().to_owned()
+    }
+
+    /// Makes this folder, files it holds included, a repository on `branch` with no commit, as `git init` does; its
+    /// `.git` is a copy of one prepared repository's.
+    fn init(&self, branch: &str);
+
+    /// Makes `to`, which must not exist, a copy of this repository's folder.
+    fn copy_to(&self, to: &Path);
+
+    /// Points a copied clone, whose origin's address is [`ORIGIN`], at `origin`.
+    fn follow(&self, origin: &Path);
+}
+
+/// The origin's address in a prepared clone, which [`Repo::follow`] replaces in each copy.
+pub const ORIGIN: &str = "the-origin-s-path";
+
+impl Repo for Path {
+    fn init(&self, branch: &str) {
+        static EMPTY: Prepared = Prepared::new("empty", |folder| {
+            folder.run(&["init", "-q"]);
+            Ok(())
+        });
+        let git = self.join(".git");
+        fs::create_dir_all(self).expect("the repository's folder");
+        EMPTY.copy_part(".git", &git).expect("the repository");
+        fs::write(git.join("HEAD"), format!("ref: refs/heads/{branch}\n")).expect("the branch");
+    }
+
+    fn copy_to(&self, to: &Path) {
+        Folder(self).copy(to).expect("the copy's folder");
+    }
+
+    fn follow(&self, origin: &Path) {
+        let config = self.join(".git/config");
+        let text = fs::read_to_string(&config).expect("the clone's configuration");
+        let followed = text.replace(ORIGIN, &origin.display().to_string());
+        assert_ne!(followed, text, "no prepared clone's configuration: {text}");
+        fs::write(&config, followed).expect("the clone's configuration");
+    }
+
+    fn git(&self, args: &[&str]) -> Result<String> {
+        let mut env = Env::current().real().for_repo();
+        for (key, value) in [
+            ("GIT_AUTHOR_NAME", "t"),
+            ("GIT_COMMITTER_NAME", "t"),
+            ("GIT_AUTHOR_EMAIL", "t@t"),
+            ("GIT_COMMITTER_EMAIL", "t@t"),
+        ] {
+            env.0.insert(key.into(), value.into());
+        }
+        let argv = ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .map(str::to_owned);
+        let command = Command::new(argv, Duration::from_secs(60)).cwd(self).env(env);
+        let command_line = format!("git {}", args.join(" "));
+        let done = System::default().run(&command).map_err(|source| GitHubError::Run {
+            command: command_line.clone(),
+            source,
+        })?;
+        if !done.succeeded() {
+            return Err(GitHubError::Failed {
+                command: command_line,
+                stderr: String::from_utf8_lossy(&done.stderr).into_owned(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+}
+
+impl FakeGitHub {
+    /// A fake whose two core repositories allow a squash only, as on GitHub.
+    pub fn new() -> Self {
+        let squash = MergeMethods {
+            rebase: false,
+            merge: false,
+            squash: true,
+        };
+        Self {
+            methods: ["acme-labs/engine"].map(|r| (r.to_owned(), squash)).into(),
+            ..Self::default()
+        }
+    }
+
+    /// A fake whose parents, compares and containment are read from the local repository at `repo`.
+    pub fn cloned(repo: impl Into<PathBuf>) -> Self {
+        Self {
+            clone: Some(repo.into()),
+            ..Self::new()
+        }
+    }
+
+    /// Adds the open PR at `url` with head `head`, based on `TRUNK`, changing `files`.
+    pub fn add(&mut self, url: &str, head: &str, files: &[&str]) {
+        let reference: PullRequestRef = url.parse().expect("a PR link");
+        let mut pr = PullRequest::open(reference, head);
+        pr.base = TRUNK.into();
+        pr.changed_count = files.len() as u64;
+        self.prs.insert(url.to_owned(), pr);
+        self.files
+            .insert(url.to_owned(), files.iter().map(|f| (*f).to_owned()).collect());
+    }
+
+    /// Tags `sha` as `name`.
+    pub fn tag(&mut self, name: &str, sha: &str) {
+        self.commits.insert(name.to_owned(), sha.to_owned());
+        self.commits.insert(format!("refs/tags/{name}"), sha.to_owned());
+    }
+
+    /// The number of PR reads.
+    pub fn pulls(&self) -> usize {
+        self.pull_reads.load(Ordering::Relaxed)
+    }
+
+    /// The number of reads recorded.
+    pub fn reads(&self) -> usize {
+        self.asked.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    /// How often `asked` was read.
+    pub fn count(&self, asked: &Asked) -> usize {
+        self.asked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|a| *a == asked)
+            .count()
+    }
+
+    /// Holds `read` until each [`Together`] naming it has its count in flight; an error when one waited in vain.
+    fn arrive(&self, read: Read) -> Result<()> {
+        for together in self.together.iter().filter(|together| together.reads.contains(&read)) {
+            if !together.arrive() {
+                return Err(GitHubError::Failed {
+                    command: format!("{read:?}"),
+                    stderr: format!("asked alone: {} reads were to be in flight at once", together.count),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Records a read; the local repository, when there is one, once `fail_after` reads answered fails it.
+    fn read(&self, asked: Asked) -> Result<Option<&Path>> {
+        let mut log = self.asked.lock().unwrap_or_else(|p| p.into_inner());
+        log.push(asked);
+        if self.fail_after.is_some_and(|n| log.len() > n) {
+            return Err(GitHubError::Failed {
+                command: "gh api".into(),
+                stderr: "HTTP 502".into(),
+            });
+        }
+        Ok(self.clone.as_deref())
+    }
+
+    fn ancestor(repo: &Path, older: &str, newer: &str) -> bool {
+        repo.git(&["merge-base", "--is-ancestor", older, newer]).is_ok()
+    }
+
+    fn rev(repo: &Path, name: &str) -> Result<String> {
+        Ok(repo.git(&["rev-parse", name])?.trim().to_owned())
+    }
+
+    /// GitHub's compare computed from the local repository: the merge base to the head, renames found.
+    fn compare_local(repo: &Path, base: &str, head: &str) -> Result<Compare> {
+        let (base, head) = (Self::rev(repo, base)?, Self::rev(repo, head)?);
+        let status = if base == head {
+            "identical"
+        } else if Self::ancestor(repo, &base, &head) {
+            "ahead"
+        } else if Self::ancestor(repo, &head, &base) {
+            "behind"
+        } else {
+            "diverged"
+        };
+        let fork = repo.git(&["merge-base", &base, &head])?.trim().to_owned();
+        let raw = repo.git(&["diff", "--raw", "-z", "-M", &fork, &head])?;
+        let raw: Vec<&str> = raw.split('\0').collect();
+        let mut files = Vec::new();
+        let mut i = 0;
+        while i + 1 < raw.len() {
+            let letter = raw[i]
+                .split_whitespace()
+                .last()
+                .and_then(|s| s.chars().next())
+                .unwrap_or('M');
+            let count = if letter == 'R' { 2 } else { 1 };
+            let paths = &raw[i + 1..i + 1 + count];
+            i += count + 1;
+            let mut args = vec!["diff", "-M", &fork, &head, "--"];
+            args.extend(paths.iter().copied());
+            let text = repo.git(&args)?;
+            let hunks = text
+                .find("\n@@")
+                .map(|at| text[at + 1..].trim_end_matches('\n').to_owned());
+            let changes = hunks
+                .as_deref()
+                .unwrap_or("")
+                .split('\n')
+                .filter(|l| l.starts_with(['+', '-']))
+                .count();
+            files.push(FileDiff {
+                filename: paths[count - 1].to_owned(),
+                status: Self::status(letter).to_owned(),
+                previous_filename: (letter == 'R').then(|| paths[0].to_owned()),
+                patch: hunks,
+                changes: changes as u64,
+            });
+        }
+        Ok(Compare {
+            status: status.into(),
+            files,
+            merge_base: fork,
+        })
+    }
+
+    /// GitHub's file status by `git diff --raw`'s letter.
+    fn status(letter: char) -> &'static str {
+        match letter {
+            'A' => "added",
+            'D' => "removed",
+            'R' => "renamed",
+            'T' => "changed",
+            _ => "modified",
+        }
+    }
+
+    fn none(what: String) -> GitHubError {
+        GitHubError::NotFound(what)
+    }
+
+    /// Comments `note` on the conversation of the PR at `url`.
+    pub fn say(&self, url: &str, note: Note) {
+        let mut conversations = self.conversations.lock().unwrap_or_else(|p| p.into_inner());
+        conversations.entry(url.to_owned()).or_default().push(note);
+    }
+
+    /// The PRs `batch` last asked about, lowercase; empty if it never ran.
+    pub fn batched(&self, batch: Batch) -> Vec<String> {
+        let batched = self.batched.lock().unwrap_or_else(|p| p.into_inner());
+        batched.get(&batch).cloned().unwrap_or_default()
+    }
+
+    fn by_pr<T: Clone>(&self, batch: Batch, map: &BTreeMap<String, T>, prs: &[PullRequestRef]) -> Result<ByPr<T>> {
+        self.arrive(Read::Batch(batch))?;
+        let known = map.iter().filter_map(|(url, value)| Some((url.parse().ok()?, value)));
+        let found = known.filter(|(pr, _)| prs.contains(pr));
+        let found = found.map(|(pr, value)| (pr, value.clone())).collect();
+        let asked = prs.iter().map(ToString::to_string).collect();
+        let mut batched = self.batched.lock().unwrap_or_else(|p| p.into_inner());
+        batched.insert(batch, asked);
+        drop(batched);
+        let once = self
+            .failing_once
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&batch);
+        if once || self.failing.contains(&batch) {
+            return Err(GitHubError::Failed {
+                command: format!("gh api graphql ({batch:?})"),
+                stderr: "HTTP 502".to_owned(),
+            });
+        }
+        Ok(found)
+    }
+}
+
+impl Merger for FakeGitHub {
+    fn merge(&self, pr: &PullRequestRef, sha: &str, method: MergeMethod) -> Result<()> {
+        self.merged
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((pr.to_string(), sha.to_owned(), method));
+        Ok(())
+    }
+}
+
+impl GitHub for FakeGitHub {
+    fn pull_request(&self, pr: Option<&str>, _repo: Option<&str>, _cwd: &Path) -> Result<PullRequest> {
+        self.pull_reads.fetch_add(1, Ordering::Relaxed);
+        pr.and_then(|pr| self.prs.get(pr))
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no PR {pr:?}")))
+    }
+
+    fn search(&self, kind: SearchKind, _owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>> {
+        self.arrive(Read::Search)?;
+        Ok(self.found.get(&(kind, flags.join(" "))).cloned().unwrap_or_default())
+    }
+
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
+        self.by_pr(Batch::Activity, &self.activities, prs)
+    }
+
+    fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
+        let first = self.ci_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.by_pr(Batch::Checks, first.as_ref().unwrap_or(&self.ci), prs)
+    }
+
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
+        self.by_pr(Batch::MergeStates, &self.merge_state, prs)
+    }
+
+    fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {
+        self.by_pr(Batch::Heads, &self.head_states, prs)
+    }
+
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
+        self.by_pr(Batch::PrStates, &self.states, prs)
+    }
+
+    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
+        let states = self.pr_states(prs)?;
+        let link = |pr: &PullRequestRef, state: PrState| {
+            let names = |url: &String| url.parse().is_ok_and(|named: PullRequestRef| named == *pr);
+            let opener = self
+                .openers
+                .iter()
+                .find(|(url, _)| names(url))
+                .map(|(_, opener)| opener.clone());
+            let (author, bot) = opener.unwrap_or((Login::app(), true));
+            let draft = self.drafts.iter().any(names);
+            LinkState {
+                state,
+                draft,
+                author,
+                bot,
+            }
+        };
+        Ok(states
+            .into_iter()
+            .map(|(pr, state)| (pr.clone(), link(&pr, state)))
+            .collect())
+    }
+
+    fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
+        self.by_pr(Batch::Settlements, &self.settled, prs)
+    }
+
+    fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>> {
+        let url = pr.reference.to_string();
+        self.files
+            .get(&url)
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no files of {url}")))
+    }
+
+    fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<PrFile>> {
+        let url = pr.to_string();
+        let files = self
+            .files
+            .get(&url)
+            .ok_or_else(|| Self::none(format!("no files of {url}")))?;
+        Ok(files
+            .iter()
+            .map(|path| PrFile(path.clone(), self.renamed.get(path).cloned()))
+            .collect())
+    }
+
+    fn parents(&self, _repo: &str, sha: &str) -> Result<Vec<String>> {
+        if self.parents_fail {
+            self.read(Asked::Parents(sha.to_owned()))?;
+            return Err(GitHubError::Failed {
+                command: "gh api".into(),
+                stderr: "HTTP 502".into(),
+            });
+        }
+        match self.read(Asked::Parents(sha.to_owned()))? {
+            Some(repo) if !self.parents_of.contains_key(sha) => {
+                let line = repo.git(&["rev-list", "--parents", "-n", "1", sha])?;
+                Ok(line.split_whitespace().skip(1).map(str::to_owned).collect())
+            }
+            _ => Ok(self.parents_of.get(sha).cloned().unwrap_or_default()),
+        }
+    }
+
+    fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compare> {
+        let local = self.read(Asked::Compare(repo.to_owned(), base.to_owned(), head.to_owned()))?;
+        if let Some(compare) = self
+            .compares
+            .get(&(base.to_owned(), head.to_owned()))
+            .or(self.compare_any.as_ref())
+        {
+            return Ok(compare.clone());
+        }
+        match local {
+            Some(local) => Self::compare_local(local, base, head),
+            None => Err(Self::none(format!("no compare of {base} with {head} in {repo}"))),
+        }
+    }
+
+    fn contains(&self, repo: &str, ancestor: &str, head: &str) -> Result<bool> {
+        let local = self.read(Asked::Contains(repo.to_owned(), ancestor.to_owned(), head.to_owned()))?;
+        if self
+            .holds
+            .contains(&(repo.to_owned(), ancestor.to_owned(), head.to_owned()))
+        {
+            return Ok(true);
+        }
+        match local {
+            Some(local) => Ok(Self::ancestor(
+                local,
+                &Self::rev(local, ancestor)?,
+                &Self::rev(local, head)?,
+            )),
+            None => Err(Self::none(format!("no compare of {ancestor} with {head} in {repo}"))),
+        }
+    }
+
+    fn merge_base(&self, repo: &str, base: &str, head: &str) -> Result<String> {
+        let local = self.read(Asked::MergeBase(repo.to_owned(), base.to_owned(), head.to_owned()))?;
+        if let Some(compare) = self
+            .compares
+            .get(&(base.to_owned(), head.to_owned()))
+            .or(self.compare_any.as_ref())
+        {
+            return Ok(compare.merge_base.clone());
+        }
+        match local {
+            Some(local) => Ok(local.git(&["merge-base", base, head])?.trim().to_owned()),
+            None => Err(Self::none(format!("no compare of {base} with {head} in {repo}"))),
+        }
+    }
+
+    fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<String>> {
+        let url = pr.to_string();
+        let head = self.prs.get(&url).ok_or_else(|| Self::none(format!("no PR {url}")))?;
+        let mut commits = self.older.get(&url).cloned().unwrap_or_default();
+        commits.push(head.head_sha.clone());
+        Ok(commits)
+    }
+
+    fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
+        Ok(self.posted.get(&pr.to_string()).cloned().unwrap_or_default())
+    }
+
+    fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
+        let conversations = self.conversations.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(conversations.get(&pr.to_string()).cloned().unwrap_or_default())
+    }
+
+    fn pr_text(&self, pr: &PullRequestRef) -> Result<String> {
+        self.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
+        let said = self.conversation(pr)?;
+        Ok(said
+            .iter()
+            .map(|note| note.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
+    fn merge_methods(&self, repo: &str) -> Result<MergeMethods> {
+        let all = MergeMethods {
+            rebase: true,
+            merge: true,
+            squash: true,
+        };
+        Ok(self.methods.get(&repo.to_lowercase()).copied().unwrap_or(all))
+    }
+
+    fn commit(&self, _cwd: &Path, rev: &str) -> Result<Option<String>> {
+        Ok(self.commits.get(rev).cloned())
+    }
+
+    fn pin_state(&self, _cwd: &Path, commit: &str) -> Result<PinState> {
+        Ok(match (self.commits.contains_key(commit), self.main.contains(commit)) {
+            (false, _) => PinState::Unknown,
+            (true, true) => PinState::Merged,
+            (true, false) => PinState::Unmerged,
+        })
+    }
+
+    fn current_branch(&self, _cwd: &Path) -> Result<String> {
+        Ok("feature".into())
+    }
+
+    fn repo_default_branch(&self, _repo: &str) -> Result<String> {
+        Ok(TRUNK.into())
+    }
+
+    fn head_runs(&self, repo: &str, sha: &str) -> Result<Vec<ActionsRun>> {
+        Ok(self
+            .head_runs_at
+            .get(&(repo.to_owned(), sha.to_owned()))
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>> {
+        self.jobs
+            .get(&(repo.to_owned(), run))
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no jobs of run {run} in {repo}")))
+    }
+
+    fn job_log(&self, repo: &str, job: u64) -> Result<String> {
+        self.logs
+            .get(&(repo.to_owned(), job))
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no log of job {job} in {repo}")))
+    }
+
+    fn runs(&self, _repo: &str, _workflow: &str, _event: &str, _branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
+        Ok(Vec::new())
+    }
+
+    fn annotations(&self, _repo: &str, _check_run: u64) -> Result<Vec<Annotation>> {
+        Ok(Vec::new())
+    }
+
+    fn file_text(&self, repo: &str, path: &str, git_ref: &str) -> Result<Option<String>> {
+        self.read(Asked::FileText(repo.to_owned(), path.to_owned(), git_ref.to_owned()))?;
+        Ok(self
+            .texts
+            .get(&(repo.to_owned(), path.to_owned(), git_ref.to_owned()))
+            .cloned())
+    }
+
+    fn issues(&self, repo: &str, label: &str, creator: &str) -> Result<Vec<Issue>> {
+        let first = self.issues_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let key = (repo.to_owned(), label.to_owned(), creator.to_owned());
+        Ok(first.unwrap_or_else(|| self.issues_of.get(&key).cloned().unwrap_or_default()))
+    }
+
+    fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText> {
+        let text = self.issue_texts.get(&issue.to_string()).cloned();
+        text.ok_or_else(|| Self::none(format!("no issue {issue}")))
+    }
+
+    fn job_steps(&self, repo: &str, job: u64) -> Result<BTreeMap<String, String>> {
+        self.steps
+            .get(&(repo.to_owned(), job))
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no steps of job {job} in {repo}")))
+    }
+
+    fn newest_prs(&self, repo: &str) -> Result<Vec<ListedPr>> {
+        self.newest
+            .get(repo)
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no PR list of {repo}")))
+    }
+}
+
+/// One answer of a scripted `gh`: what it prints, its exit code, and how long it waits first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Answer {
+    /// What it prints on stdout.
+    pub stdout: String,
+    /// What it prints on stderr.
+    pub stderr: String,
+    /// Its exit code.
+    pub code: i32,
+    /// Seconds it sleeps instead of answering, as a hung call does.
+    pub hang: Option<u32>,
+}
+
+impl Answer {
+    /// A call that prints `stdout` and exits 0.
+    pub fn ok(stdout: impl Into<String>) -> Self {
+        Self {
+            stdout: stdout.into(),
+            ..Self::default()
+        }
+    }
+
+    /// A call that prints `stderr` and exits 1.
+    pub fn failed(stderr: impl Into<String>) -> Self {
+        Self {
+            stderr: stderr.into(),
+            code: 1,
+            ..Self::default()
+        }
+    }
+
+    /// A call that answers nothing for `seconds`.
+    pub fn hung(seconds: u32) -> Self {
+        Self {
+            hang: Some(seconds),
+            ..Self::default()
+        }
+    }
+}
+
+/// A `gh` program in a folder of its own: call N prints answer N, the last answer repeating, and records its
+/// arguments.
+pub struct ScriptedGh {
+    dir: TempDir,
+}
+
+/// The script: numbers the call, keeps its arguments NUL-separated, then answers.
+const SCRIPT: &str = r#"#!/bin/sh
+d=$(dirname "$0")
+n=$(($(cat "$d/count") + 1))
+echo "$n" > "$d/count"
+for a in "$@"; do printf '%s\0' "$a"; done > "$d/call.$n"
+[ -f "$d/out.$n" ] || n=$(cat "$d/last")
+[ -f "$d/hang.$n" ] && exec sleep "$(cat "$d/hang.$n")"
+cat "$d/out.$n"
+cat "$d/err.$n" >&2
+exit "$(cat "$d/code.$n")"
+"#;
+
+impl ScriptedGh {
+    /// A `gh` giving `answers` in order.
+    pub fn new(answers: &[Answer]) -> Self {
+        let dir = TempDir::new().expect("a temporary folder");
+        let at = |name: String| dir.path().join(name);
+        let write = |name: String, text: &str| fs::write(at(name), text).expect("a writable temporary folder");
+        write("count".into(), "0");
+        write("last".into(), &answers.len().to_string());
+        for (n, answer) in answers.iter().enumerate().map(|(i, a)| (i + 1, a)) {
+            write(format!("out.{n}"), &answer.stdout);
+            write(format!("err.{n}"), &answer.stderr);
+            write(format!("code.{n}"), &answer.code.to_string());
+            if let Some(seconds) = answer.hang {
+                write(format!("hang.{n}"), &seconds.to_string());
+            }
+        }
+        at("gh".into()).script(SCRIPT).expect("an executable script");
+        Self { dir }
+    }
+
+    /// The program's path.
+    pub fn path(&self) -> PathBuf {
+        self.dir.path().join("gh")
+    }
+
+    /// The arguments of each call, in order.
+    pub fn calls(&self) -> Vec<Vec<String>> {
+        let count: usize = fs::read_to_string(self.dir.path().join("count"))
+            .ok()
+            .and_then(|c| c.trim().parse().ok())
+            .unwrap_or(0);
+        (1..=count)
+            .map(|n| {
+                let raw = fs::read_to_string(self.dir.path().join(format!("call.{n}"))).unwrap_or_default();
+                raw.split_terminator('\0').map(str::to_owned).collect()
+            })
+            .collect()
+    }
+}

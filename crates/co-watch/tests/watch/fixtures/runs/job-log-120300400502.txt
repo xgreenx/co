@@ -1,0 +1,44 @@
+2026-12-03T09:41:09.2003118Z       "mail": {
+2026-12-03T09:41:09.2003447Z         "name": "mail",
+2026-12-03T09:41:09.2004096Z         "id": "0x00000000000000000000000000000000000000000000000000000000000000a7",
+2026-12-03T09:41:09.2004702Z         "enabled": true,
+2026-12-03T09:41:09.2005211Z         "endpoint": "https://mail.acme.example",
+2026-12-03T09:41:09.2005680Z         "quota": "0",
+2026-12-03T09:41:09.2006093Z         "cacheSeconds": 0,
+2026-12-03T09:41:09.2006731Z         "fallback": null
+2026-12-03T09:41:09.2007102Z       }
+2026-12-03T09:41:09.2007455Z     }
+2026-12-03T09:41:09.2007809Z   }
+2026-12-03T09:41:09.2008166Z }
+2026-12-03T09:41:09.2341605Z ##[group]Run pnpm uptime alerts
+2026-12-03T09:41:09.2341822Z [36;1mpnpm uptime alerts[0m
+2026-12-03T09:41:09.2368714Z shell: /usr/bin/bash -e {0}
+2026-12-03T09:41:09.2368871Z env:
+2026-12-03T09:41:09.2369008Z   UPTIME_DEPLOYMENTS: production staging
+2026-12-03T09:41:09.2369213Z   PNPM_HOME: /home/runner/setup-pnpm/node_modules/.bin
+2026-12-03T09:41:09.2369440Z   METRICS_ACCOUNT: acme-metrics
+2026-12-03T09:41:09.2370126Z   METRICS_TOKEN: ***
+2026-12-03T09:41:09.2370291Z ##[endgroup]
+2026-12-03T09:41:09.5216380Z $ node --import tsx tools/uptime.ts alerts
+2026-12-03T09:41:10.7903457Z ALERT staging (24 h): 6 failed requests
+2026-12-03T09:41:10.7917684Z 1 alerts
+2026-12-03T09:41:10.8101193Z [ELIFECYCLE] Command failed with exit code 1.
+2026-12-03T09:41:10.8332048Z ##[error]Process completed with exit code 1.
+2026-12-03T09:41:10.8393561Z Post job cleanup.
+2026-12-03T09:41:10.9326409Z Pruning is unnecessary.
+2026-12-03T09:41:10.9443758Z Post job cleanup.
+2026-12-03T09:41:11.0031982Z [command]/usr/bin/git version
+2026-12-03T09:41:11.0072175Z git version 2.50.0
+2026-12-03T09:41:11.0097421Z Temporarily overriding HOME='/home/runner/work/_temp/00000000-0000-4000-8000-000000000001' before making global git config changes
+2026-12-03T09:41:11.0098355Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-03T09:41:11.0099160Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/site/site
+2026-12-03T09:41:11.0128543Z Removing SSH command configuration
+2026-12-03T09:41:11.0160261Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-03T09:41:11.0191979Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-03T09:41:11.0223697Z Removing HTTP extra header
+2026-12-03T09:41:11.0255415Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-03T09:41:11.0287133Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-03T09:41:11.0318851Z Removing includeIf entries pointing to credentials config files
+2026-12-03T09:41:11.0350569Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-03T09:41:11.0382287Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-03T09:41:11.0414005Z Cleaning up orphan processes

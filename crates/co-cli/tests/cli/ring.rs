@@ -1,0 +1,403 @@
+//! `co msg ring`'s ports over the company: the staff as the store's roster and tasks say it, the machine's
+//! transcripts and processes, and the one ringer a home runs.
+
+use std::fs::{self, File};
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use co_cli::cmd::msg::ring::{Company, Machine};
+use co_core::{Clock, CompanySession, Home, Limit, MemberName, Never, SessionRecord, StaffLimits, SystemClock};
+use co_fixtures::Suite;
+use co_fixtures::store::GitStore;
+use co_messages::members::KeptStaff;
+use co_session::session::SessionId;
+use co_store::roster::{Directory, FOLDER, Roster};
+use co_store::store::StoreError;
+use co_watch::ring::{Processes, Staff};
+use jiff::Timestamp;
+
+const HIRED: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_peer", "name": "dev-2", "role": "developer"}"#;
+const PAUSED: &str = r#"{"v": 1, "kind": "paused", "at": "2026-12-17T10:34:00+00:00", "name": "dev-2", "until": "2026-12-17T15:00:00+00:00", "reason": "limit", "asking": []}"#;
+const HELD: &str =
+    r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+
+/// A conversation a transcript records.
+const CONVERSATION: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
+/// What a ringer logs once it holds its lock and rings.
+const RINGING: &str = "co msg ring: ringing for the store's daemon";
+/// How long a ringer may take to start: a loaded machine starts the debug binary in seconds.
+const STARTS_WITHIN: Duration = Duration::from_secs(60);
+
+/// A clock stopped at one time.
+struct Stopped(Timestamp);
+
+impl Clock for Stopped {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
+}
+
+/// A store whose staff log holds `lines`, and the company over it at `now`.
+fn company(lines: &[&str], now: &str) -> (GitStore, Company) {
+    limited(lines, now, StaffLimits::default())
+}
+
+/// [`company`], whose members never take what `limits` lists.
+fn limited(lines: &[&str], now: &str, limits: StaffLimits) -> (GitStore, Company) {
+    let git = GitStore::open();
+    let store = git.store();
+    let lines: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
+    store
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines))
+        .expect("the staff lines");
+    let now = Stopped(now.parse().expect("a time"));
+    let store = Arc::new(store);
+    let kept = Arc::new(KeptStaff::of(store.clone()));
+    (git, Company::of(store, kept, Arc::new(now), limits))
+}
+
+fn session(id: &str) -> CompanySession {
+    id.parse().expect("a session id")
+}
+
+/// A standing member's session is a member; a session the tasks and the roster never named is none.
+#[test]
+fn a_standing_members_session_is_a_member_and_an_unknown_one_is_not() {
+    let (_git, company) = company(&[HIRED], "2026-12-17T12:00:00Z");
+    assert!(company.read().is_member(&session("local_peer")));
+    assert!(!company.read().is_member(&session("local_other")));
+}
+
+/// A member is off by its name in the limits, whatever session it has.
+#[test]
+fn a_member_the_limits_keep_off_reads_as_off() {
+    let limits = StaffLimits {
+        limits: vec![Limit {
+            member: MemberName("dev-2".into()),
+            never: Never::Anything,
+            reason: "a test".into(),
+        }],
+    };
+    let (_git, off) = limited(&[HIRED], "2026-12-17T12:00:00Z", limits);
+    assert!(off.read().off(&session("local_peer")));
+    let (_git, on) = company(&[HIRED], "2026-12-17T12:00:00Z");
+    assert!(!on.read().off(&session("local_peer")));
+}
+
+#[test]
+fn a_pause_stands_until_its_window_refreshes_and_that_end_is_the_next_rule() {
+    let (_git, during) = company(&[HIRED, PAUSED], "2026-12-17T12:00:00Z");
+    assert!(during.read().paused(&session("local_peer")));
+    assert_eq!(
+        during.read().pause_ends(),
+        Some("2026-12-17T15:00:00Z".parse().expect("a time"))
+    );
+    let (_git, after) = company(&[HIRED, PAUSED], "2026-12-17T16:00:00Z");
+    assert!(!after.read().paused(&session("local_peer")));
+    assert_eq!(after.read().pause_ends(), None);
+}
+
+/// A read answers every question from one look at the store, so a tick over every member reads
+/// the store once; a hold appended after the read shows in the next one.
+#[test]
+fn one_read_answers_from_one_look_at_the_store() {
+    let (_git, company) = company(&[HIRED], "2026-12-17T12:00:00Z");
+    let read = company.read();
+    let mut log = fs::OpenOptions::new()
+        .append(true)
+        .open(company.log())
+        .expect("the staff log");
+    writeln!(log, "{HELD}").expect("the hold appended");
+    assert_eq!(read.held(), Some(false));
+    assert!(read.is_member(&session("local_peer")));
+    assert_eq!(company.read().held(), Some(true));
+}
+
+/// Tasks that do not read find no member, and the roster read alone still tells the owner's hold, so it ends the wakes
+/// that run.
+#[test]
+fn tasks_that_do_not_read_still_tell_the_owners_hold() {
+    let (git, company) = company(&[HIRED, HELD], "2026-12-17T12:00:00Z");
+    git.store()
+        .log("T-0001", "task", |_| Ok::<_, StoreError>(vec![HIRED.to_owned()]))
+        .expect("a task log");
+    let log = git.root().join("T-0001").join("events.jsonl");
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o000)).expect("the log shut");
+    let read = company.read();
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).expect("the log open again");
+    assert!(!read.is_member(&session("local_peer")));
+    assert_eq!(read.held(), Some(true));
+}
+
+/// A roster with a line that does not parse, as a torn append leaves, reads as neither held nor free.
+#[test]
+fn a_roster_that_does_not_read_tells_no_hold() {
+    let (_git, torn) = company(
+        &[HIRED, r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#],
+        "2026-12-17T12:00:00Z",
+    );
+    assert_eq!(torn.read().held(), None);
+    assert!(!torn.read().is_claude(&session("local_peer")), "no Claude wake picked");
+    let (_git, read) = company(&[HIRED], "2026-12-17T12:00:00Z");
+    assert!(read.read().is_claude(&session("local_peer")));
+}
+
+/// A machine whose home is a folder of its own, over an empty store.
+/// Cuts that do not read, here over a roster with a torn line, count every member cut, so no wake starts on a guess.
+#[test]
+fn cuts_that_do_not_read_count_every_member_cut() {
+    let dir = Suite::open().expect("a temporary folder");
+    let git = GitStore::open();
+    let store = git.store();
+    let torn = vec![
+        HIRED.to_owned(),
+        r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#.to_owned(),
+    ];
+    store
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(torn))
+        .expect("the staff lines");
+    let machine = Machine::of(
+        Home::at(dir.root()),
+        Arc::new(KeptStaff::of(Arc::new(store))),
+        Arc::new(SystemClock),
+    );
+    assert!(machine.cuts().cut(&session("local_peer")));
+}
+
+fn machine() -> (Suite, GitStore, Machine) {
+    let dir = Suite::open().expect("a temporary folder");
+    let git = GitStore::open();
+    let machine = Machine::of(
+        Home::at(dir.root()),
+        Arc::new(KeptStaff::of(Arc::new(git.store()))),
+        Arc::new(SystemClock),
+    );
+    (dir, git, machine)
+}
+
+/// A member whose newest session record names no conversation is judged in none, though it joined with one: the
+/// daemon's hearing names a member's conversation by the same rule. Break: the ringer falling back to the joined
+/// conversation.
+#[test]
+fn a_member_whose_newest_record_names_no_conversation_is_judged_in_none() {
+    let dir = Suite::open().expect("a temporary folder");
+    let sessions = dir.root().join(".claude").join("sessions");
+    fs::create_dir_all(&sessions).expect("a sessions folder");
+    let record = SessionRecord {
+        pid: Some(1),
+        host_session_id: Some("local_peer".to_owned()),
+        updated_at: Some(9),
+        ..SessionRecord::default()
+    };
+    let record = serde_json::to_string(&record).expect("a session record");
+    fs::write(sessions.join("1.json"), record).expect("a session record");
+    let directory = Directory {
+        names: [("local_peer".to_owned(), "dev-2".to_owned())].into(),
+        aliases: [(CONVERSATION.to_owned(), "local_peer".to_owned())]
+            .into_iter()
+            .collect(),
+        staff: ["local_peer".to_owned()].into(),
+        ..Directory::default()
+    };
+    let staff = Machine::staff(&Home::at(dir.root()), &directory, &Roster::default()).expect("the cuts");
+    assert_eq!(staff.sessions.get("local_peer"), None);
+}
+
+/// Writes `conversation`'s transcript in the project `-work` under the home at `root`, line by line.
+fn transcript(root: &Path, lines: &[String]) {
+    transcript_in(root, "-work", lines);
+}
+
+/// Writes `conversation`'s transcript in `project` under the home at `root`, line by line.
+fn transcript_in(root: &Path, project: &str, lines: &[String]) {
+    let project = root.join(".claude").join("projects").join(project);
+    fs::create_dir_all(&project).expect("a projects folder");
+    fs::write(project.join(format!("{CONVERSATION}.jsonl")), lines.join("\n")).expect("a transcript");
+}
+
+#[test]
+fn a_conversations_folder_is_the_first_cwd_its_transcript_records() {
+    let (dir, _git, machine) = machine();
+    let first = dir.root().join("first");
+    let later = dir.root().join("later");
+    fs::create_dir_all(&first).expect("a folder");
+    fs::create_dir_all(&later).expect("a folder");
+    transcript(
+        dir.root(),
+        &[
+            r#"{"type": "summary"}"#.to_owned(),
+            format!(r#"{{"type": "user", "cwd": "{}"}}"#, first.display()),
+            format!(r#"{{"type": "user", "cwd": "{}"}}"#, later.display()),
+        ],
+    );
+    let conversation: SessionId = CONVERSATION.parse().expect("a session id");
+    assert_eq!(machine.folder(&conversation), Some(first));
+}
+
+/// A turn the plan's usage limit ended, as the transcript records it: an assistant entry that is an API error.
+const LIMITED: &str = r#"{"type": "assistant", "isApiErrorMessage": true, "error": "rate_limit", "message": {}}"#;
+
+#[test]
+fn a_conversation_is_limited_while_its_last_assistant_entry_is_the_usage_limit() {
+    let (dir, _git, machine) = machine();
+    let conversation: SessionId = CONVERSATION.parse().expect("a session id");
+    let answered = r#"{"type": "assistant", "message": {"content": "done"}}"#.to_owned();
+    let other_error = r#"{"type": "assistant", "isApiErrorMessage": true, "error": "overloaded"}"#.to_owned();
+    // An earlier transcript line longer than the tail the read takes: the limit after it still reads.
+    let long = format!(r#"{{"type": "user", "message": "{}"}}"#, "x".repeat(300 * 1024));
+    let after = r#"{"type": "system", "subtype": "stop_hook_summary"}"#.to_owned();
+
+    transcript(dir.root(), &[answered.clone(), long, LIMITED.to_owned(), after.clone()]);
+    assert!(machine.limited(&conversation), "the limit ended its last turn");
+
+    transcript(dir.root(), &[LIMITED.to_owned(), answered, after.clone()]);
+    assert!(!machine.limited(&conversation), "a later turn ended with an answer");
+
+    transcript(dir.root(), &[LIMITED.to_owned(), other_error, after]);
+    assert!(!machine.limited(&conversation), "another API error is no usage limit");
+
+    let unknown: SessionId = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37".parse().expect("a session id");
+    assert!(!machine.limited(&unknown), "no transcript");
+}
+
+#[test]
+fn a_conversation_whose_first_cwd_is_gone_has_no_folder() {
+    let (dir, _git, machine) = machine();
+    transcript(
+        dir.root(),
+        &[r#"{"type": "user", "cwd": "/a/folder/that/is/gone"}"#.to_owned()],
+    );
+    let conversation: SessionId = CONVERSATION.parse().expect("a session id");
+    assert_eq!(machine.folder(&conversation), None);
+    let unknown: SessionId = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37".parse().expect("a session id");
+    assert_eq!(machine.folder(&unknown), None);
+}
+
+#[test]
+fn a_conversation_in_two_projects_takes_the_cwd_that_is_a_folder() {
+    let (dir, _git, machine) = machine();
+    let kept = dir.root().join("kept");
+    fs::create_dir_all(&kept).expect("a folder");
+    transcript_in(
+        dir.root(),
+        "-gone",
+        &[r#"{"type": "user", "cwd": "/a/folder/that/is/gone"}"#.to_owned()],
+    );
+    transcript_in(
+        dir.root(),
+        "-kept",
+        &[format!(r#"{{"type": "user", "cwd": "{}"}}"#, kept.display())],
+    );
+    let conversation: SessionId = CONVERSATION.parse().expect("a session id");
+    assert_eq!(machine.folder(&conversation), Some(kept));
+}
+
+/// Python's `end_wakes`: a wake is ended by its process group, so the commands its claude runs end with it.
+#[test]
+fn a_wake_is_ended_with_every_process_of_its_group() {
+    let (dir, _git, machine) = machine();
+    let pid_file = dir.root().join("child");
+    let mut leader = Command::new("sh")
+        .arg("-c")
+        .arg(format!("sleep 30 & echo $! > '{}'; wait", pid_file.display()))
+        .process_group(0)
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("a group leader");
+    let started = Instant::now();
+    let child = loop {
+        if let Some(pid) = fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<i32>().ok())
+        {
+            break pid;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "the child never started");
+        std::thread::yield_now();
+    };
+    machine.end(leader.id(), false).expect("the group ends");
+    let status = leader.wait().expect("the leader's status");
+    assert_eq!(status.signal(), Some(15), "the leader got SIGTERM");
+    let gone = Instant::now();
+    while co_core::Pid(child).read().is_some() {
+        assert!(
+            gone.elapsed() < Duration::from_secs(5),
+            "the group's child outlived the end"
+        );
+        std::thread::yield_now();
+    }
+}
+
+/// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped.
+#[test]
+fn a_second_ringer_in_one_home_is_refused() {
+    // Under `/tmp`, so the daemon's socket path in it fits a socket address.
+    let dir = tempfile::Builder::new()
+        .prefix("ring")
+        .tempdir_in("/tmp")
+        .expect("a temporary folder");
+    let tasks = dir.path().join("tasks");
+    fs::create_dir_all(&tasks).expect("a store folder");
+    let ring = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
+        command
+            .args(["msg", "ring", "--tasks"])
+            .arg(&tasks)
+            .env("HOME", dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        command
+    };
+    // The first ringer says it rings once it holds the lock; a probe of the lock would hold it for a moment and could
+    // turn the first ringer away.
+    let said_first = dir.path().join("first.err");
+    let mut first = ring()
+        .env("RUST_LOG", "info")
+        .stderr(File::create(&said_first).expect("the first ringer's error file"))
+        .spawn()
+        .expect("the first ringer");
+    let started = Instant::now();
+    while !fs::read_to_string(&said_first).is_ok_and(|said| said.contains(RINGING)) {
+        if let Some(status) = first.try_wait().expect("the first ringer's status") {
+            panic!(
+                "the first ringer stopped, {status}: {}",
+                fs::read_to_string(&said_first).unwrap_or_default()
+            );
+        }
+        assert!(started.elapsed() < STARTS_WITHIN, "the first ringer never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let said_second = dir.path().join("second.err");
+    let mut second = ring()
+        .stderr(File::create(&said_second).expect("the second ringer's error file"))
+        .spawn()
+        .expect("the second ringer");
+    let refused = stopped(&mut second, STARTS_WITHIN);
+    if refused.is_none() {
+        second.kill().expect("the second ringer stops");
+        second.wait().expect("its status");
+    }
+    first.kill().expect("the first ringer stops");
+    first.wait().expect("its status");
+    let refused = refused.expect("the second ringer runs beside the first");
+    assert!(!refused.success());
+    let said = fs::read_to_string(&said_second).expect("the second ringer's error");
+    assert!(said.contains("another `co msg ring` holds it"), "{said}");
+}
+
+/// `child`'s status once it stops, polled every 10 ms; none while it still runs after `within`.
+fn stopped(child: &mut Child, within: Duration) -> Option<ExitStatus> {
+    let started = Instant::now();
+    while started.elapsed() < within {
+        if let Some(status) = child.try_wait().expect("the child's status") {
+            return Some(status);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}

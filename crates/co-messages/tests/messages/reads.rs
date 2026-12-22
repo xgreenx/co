@@ -1,0 +1,427 @@
+//! `msg.inbox`, `msg.show`, `msg.read`, `msg.unread` and `queue.open` through their served routes: what a member reads
+//! of its mail, what it may not read, what of it and of the lessons it owes holds its forward steps, and that the staff
+//! is read with the mailroom's lock let go.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use co_core::company::OWNER;
+use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::{At, Clock, MemberName, Refusal, TaskId};
+use co_messages::answer::{Answer, Asking, Identify, Served};
+use co_messages::envelope::{
+    InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute, Unread, UnreadRoute,
+};
+use co_messages::members::{Reach, Staff};
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Record, Sent, Wake};
+use co_messages::messages::room::Room;
+use co_messages::messages::{PANEL, WATCHER};
+use co_messages::msg::delivered::Deliveries;
+use co_messages::msg::reads::Reading;
+use co_messages::queue::{Item, OpenRoute, Owing};
+use co_store::roster::Directory;
+use jiff::Timestamp;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::value::to_raw_value;
+use tempfile::TempDir;
+
+const ME: &str = "local_me";
+const LEAD: &str = "local_lead";
+const OTHER: &str = "local_other";
+const CALLER: Caller = Caller {
+    pid: 4242,
+    pid_version: 7,
+};
+/// Long enough that only an answer held behind the lock reaches it.
+const BOUND: Duration = Duration::from_secs(10);
+
+/// A developer, its lead and another developer, each standing.
+fn directory() -> Directory {
+    let names = [(ME, "me"), (LEAD, "lead-1"), (OTHER, "other")];
+    Directory {
+        names: names
+            .iter()
+            .map(|(id, name)| (id.to_string(), name.to_string()))
+            .collect(),
+        roles: [("developer".to_owned(), [ME, OTHER].map(str::to_owned).into())].into(),
+        aliases: Default::default(),
+        former: Default::default(),
+        staff: [ME, LEAD, OTHER]
+            .map(str::to_owned)
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+    }
+}
+
+/// The staff as the test sets it; a read of it can be held until the test lets it go.
+struct Fixed {
+    reach: Reach,
+    gate: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
+}
+
+impl Staff for Fixed {
+    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+        if let Some((entered, release)) = self.gate.lock().unwrap_or_else(|e| panic!("{e}")).take() {
+            entered.send(()).unwrap_or_else(|e| panic!("{e}"));
+            release.recv().unwrap_or_else(|e| panic!("{e}"));
+        }
+        Ok(self.reach.clone())
+    }
+}
+
+/// The closed tasks each member session owes a lessons row on, as the test sets them, or the refusal an unreadable
+/// lessons table gives.
+struct Owes(Mutex<Result<Vec<(&'static str, &'static str)>, &'static str>>);
+
+impl Owes {
+    fn set(&self, owed: Result<Vec<(&'static str, &'static str)>, &'static str>) {
+        *self.0.lock().unwrap_or_else(|e| panic!("{e}")) = owed;
+    }
+}
+
+impl Owing for Owes {
+    fn lessons(&self, member: &str) -> Result<Vec<TaskId>, Refusal> {
+        let owed = self.0.lock().unwrap_or_else(|e| panic!("{e}"));
+        let owed = owed.as_ref().map_err(|why| Refusal::new(*why))?;
+        let mine = owed.iter().filter(|(by, _)| *by == member);
+        Ok(mine
+            .map(|(_, task)| task.parse().unwrap_or_else(|e| panic!("{e}")))
+            .collect())
+    }
+}
+
+/// Every caller runs as `me`.
+struct Me;
+
+impl Identify for Me {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        Ok(Asking {
+            name: MemberName("me".to_owned()),
+            member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
+            session: ME.parse().unwrap_or_else(|e| panic!("{e}")),
+        })
+    }
+}
+
+struct Stopped(Timestamp);
+
+impl Clock for Stopped {
+    fn now(&self) -> Timestamp {
+        self.0
+    }
+}
+
+fn at() -> At {
+    "2026-12-17T20:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn id(n: u32) -> MessageId {
+    format!("M-{n:04}").parse().unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
+    Sent {
+        id: id(n),
+        at: at(),
+        sender: sender.to_owned(),
+        name: String::new(),
+        to: to.iter().map(|to| (*to).to_owned()).collect(),
+        address: "developer".to_owned(),
+        text: text.to_owned(),
+        meeting: None,
+        notice: false,
+        no_deadline: false,
+        answer: false,
+        reply: None,
+        offer: false,
+        wake: None,
+    }
+}
+
+/// A mailroom whose history holds `messages`, and the answers that read it.
+struct Desk {
+    _folder: TempDir,
+    room: Arc<Room>,
+    staff: Arc<Fixed>,
+    owing: Arc<Owes>,
+    reading: Reading,
+}
+
+impl Desk {
+    fn new(messages: &[Sent]) -> Desk {
+        let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let log: String = messages
+            .iter()
+            .map(|sent| Record::Sent(sent.clone()).line().unwrap_or_else(|e| panic!("{e}")) + "\n")
+            .collect();
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: log.into_bytes(),
+        };
+        let mailroom =
+            Mailroom::start(&folder.path().join("messages"), &history, at()).unwrap_or_else(|e| panic!("{e}"));
+        let room = Arc::new(Room::of(mailroom));
+        let staff = Arc::new(Fixed {
+            reach: Reach {
+                directory: Arc::new(directory()),
+                paused: BTreeMap::new(),
+            },
+            gate: Mutex::new(None),
+        });
+        let owing = Arc::new(Owes(Mutex::new(Ok(Vec::new()))));
+        let reading = Reading {
+            room: Arc::clone(&room),
+            staff: staff.clone(),
+            owing: owing.clone(),
+            deliveries: Arc::new(Deliveries::open(
+                folder.path().join(Deliveries::FILE),
+                folder.path().join("projects"),
+            )),
+            clock: Arc::new(Stopped(at().into())),
+        };
+        Desk {
+            _folder: folder,
+            room,
+            staff,
+            owing,
+            reading,
+        }
+    }
+
+    /// The answer to `ask` on route `R`, as the wire carries it.
+    fn ask<R: Route>(&self, ask: &R::Ask) -> Result<R::Answer, String>
+    where
+        R::Ask: Serialize,
+        R::Answer: DeserializeOwned,
+        Reading: Answer<R>,
+    {
+        let served = Served::<R, _>::of(self.reading.clone(), Arc::new(Me));
+        let ask = to_raw_value(ask).unwrap_or_else(|e| panic!("{e}"));
+        match served.handle(&CALLER, R::NAME, &ask) {
+            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))),
+            Reply::Refused(reason) => Err(reason),
+        }
+    }
+}
+
+fn ids(received: &[Received]) -> Vec<MessageId> {
+    received.iter().map(|r| r.message.envelope.id).collect()
+}
+
+#[test]
+fn the_inbox_holds_the_caller_s_unread_messages_and_all_of_them_with_its_own() {
+    let desk = Desk::new(&[
+        sent(1, LEAD, &[ME], "first"),
+        sent(2, LEAD, &[OTHER], "not mine"),
+        sent(3, ME, &[LEAD], "my answer"),
+        sent(4, LEAD, &[ME, OTHER], "both of us"),
+    ]);
+    let unread = desk
+        .ask::<InboxRoute>(&InboxAsk::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&unread), [id(1), id(4)]);
+    let both = &unread[1];
+    assert_eq!(
+        both.message.envelope.sender,
+        Sender::Member(LEAD.parse().unwrap_or_else(|e| panic!("{e}")))
+    );
+    assert_eq!(both.message.envelope.kind, Kind::Ask);
+    assert_eq!(both.message.text, "both of us");
+    assert_eq!(both.labels, ["me", "other"]);
+    let every = InboxAsk { all: true, after: None };
+    let all = desk.ask::<InboxRoute>(&every).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&all), [id(1), id(3), id(4)]);
+    let after = |all: bool| InboxAsk {
+        all,
+        after: Some(id(1)),
+    };
+    let unread_after = desk.ask::<InboxRoute>(&after(false)).unwrap_or_else(|e| panic!("{e}"));
+    let all_after = desk.ask::<InboxRoute>(&after(true)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((ids(&unread_after), ids(&all_after)), (vec![id(4)], vec![id(3), id(4)]));
+}
+
+#[test]
+fn a_read_marks_only_the_caller_s_unread_messages_and_the_inbox_then_holds_none_of_them() {
+    let desk = Desk::new(&[
+        sent(1, LEAD, &[ME], "one"),
+        sent(2, LEAD, &[OTHER], "theirs"),
+        sent(3, LEAD, &[ME], "three"),
+    ]);
+    let marked = desk
+        .ask::<ReadRoute>(&vec![id(3), id(2), id(1)])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(marked, [id(1), id(3)]);
+    assert_eq!(
+        desk.ask::<InboxRoute>(&InboxAsk::default())
+            .unwrap_or_else(|e| panic!("{e}")),
+        Vec::new()
+    );
+    let others = desk.room.read(|mailroom| mailroom.inbox(OTHER).unread().count());
+    assert_eq!(others, 1);
+}
+
+#[test]
+fn show_finds_the_caller_s_message_and_refuses_another_s_as_a_missing_one() {
+    let desk = Desk::new(&[sent(1, LEAD, &[ME], "mine"), sent(2, LEAD, &[OTHER], "theirs")]);
+    desk.ask::<ReadRoute>(&vec![id(1)]).unwrap_or_else(|e| panic!("{e}"));
+    let shown = desk.ask::<ShowRoute>(&id(1)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(shown.message.text, "mine");
+    assert_eq!(
+        desk.ask::<ShowRoute>(&id(2)),
+        Err("no message M-0002 of yours".to_owned())
+    );
+    assert_eq!(
+        desk.ask::<ShowRoute>(&id(9)),
+        Err("no message M-0009 of yours".to_owned())
+    );
+}
+
+#[test]
+fn unread_counts_each_name_s_members_and_refuses_a_name_that_names_none() {
+    let desk = Desk::new(&[
+        sent(1, LEAD, &[ME], "one"),
+        sent(2, LEAD, &[ME], "two"),
+        sent(3, LEAD, &[OTHER], "three"),
+    ]);
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| MemberName((*name).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let counts = desk
+        .ask::<UnreadRoute>(&names(&["me", "developer", "lead-1"]))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let count = |name: &str, count: u32| Unread {
+        name: MemberName(name.to_owned()),
+        count,
+    };
+    assert_eq!(counts, [count("me", 2), count("developer", 3), count("lead-1", 0)]);
+    let refused = desk.ask::<UnreadRoute>(&names(&["nobody"])).map(|_| ());
+    assert!(refused.is_err_and(|reason| reason.contains("nobody")));
+}
+
+/// The caller's open items are its unread messages, oldest first, a member's, the watcher's and the owner's
+/// panel's alike, each sender named as the inbox names it; a message it read, or one to another member, is none, and
+/// a read clears the rest.
+#[test]
+fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
+    let desk = Desk::new(&[
+        Sent {
+            name: "lead-1".to_owned(),
+            ..sent(1, LEAD, &[ME], "an ask")
+        },
+        sent(2, WATCHER, &[ME], "a notice"),
+        sent(3, PANEL, &[ME], &format!("from {OWNER}'s panel")),
+        sent(4, LEAD, &[OTHER], "not mine"),
+        sent(5, LEAD, &[ME], "read already"),
+        Sent {
+            notice: true,
+            ..sent(6, LEAD, &[ME], "a member's notice")
+        },
+    ]);
+    desk.ask::<ReadRoute>(&vec![id(5)]).unwrap_or_else(|e| panic!("{e}"));
+    let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
+    let unread = |n: u32, from: &str, wake: Wake| Item::Unread {
+        id: id(n),
+        from: MemberName(from.to_owned()),
+        at: at(),
+        wake,
+        landed: None,
+    };
+    assert_eq!(
+        open,
+        [
+            unread(1, "lead-1", Wake::Now),
+            unread(2, WATCHER, Wake::Now),
+            unread(3, PANEL, Wake::Now),
+            unread(6, LEAD, Wake::Ride),
+        ]
+    );
+    assert_eq!(
+        open.iter().map(Item::holds_a_turn).collect::<Vec<_>>(),
+        [true, true, true, false]
+    );
+    desk.ask::<ReadRoute>(&vec![id(1), id(2), id(3), id(6)])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(desk.ask::<OpenRoute>(&()), Ok(Vec::new()));
+}
+
+/// After its unread messages and asks, the caller's open items name each closed task it owes a lessons row on,
+/// each holding its turn; another member's owed row is none of its, and an unreadable lessons table refuses the ask with
+/// the refusal its read gave. Break: drop the lessons from `queue.open`, and T-0002 and T-0004 hold nothing.
+#[test]
+fn the_caller_s_open_items_end_with_the_closed_tasks_it_owes_lessons_on() {
+    let desk = Desk::new(&[sent(1, LEAD, &[ME], "an ask")]);
+    desk.owing
+        .set(Ok(vec![(ME, "T-0002"), (OTHER, "T-0003"), (ME, "T-0004")]));
+    let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
+    let lessons = |task: &str| Item::Lessons {
+        task: task.parse().unwrap_or_else(|e| panic!("{e}")),
+    };
+    let unread = Item::Unread {
+        id: id(1),
+        from: MemberName(LEAD.to_owned()),
+        at: at(),
+        wake: Wake::Now,
+        landed: None,
+    };
+    assert_eq!(open, [unread, lessons("T-0002"), lessons("T-0004")]);
+    assert!(open.iter().all(Item::holds_a_turn));
+    desk.owing.set(Err(
+        "the daemon cannot read the lessons owed: /tasks/T-0002/lessons.md: Permission denied",
+    ));
+    let refused = desk.ask::<OpenRoute>(&());
+    assert!(refused.is_err_and(|why| why.contains("/tasks/T-0002/lessons.md")));
+}
+
+#[test]
+fn a_recipient_the_log_names_by_no_session_is_left_out_of_what_the_caller_reads() {
+    let desk = Desk::new(&[sent(1, LEAD, &[ME, "dev-1"], "to an old row too")]);
+    let unread = desk
+        .ask::<InboxRoute>(&InboxAsk::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let envelope = &unread[0].message.envelope;
+    assert_eq!(envelope.to, [ME.parse().unwrap_or_else(|e| panic!("{e}"))]);
+    assert_eq!(unread[0].labels, ["me"]);
+}
+
+/// Rule (a): the staff is read with the mailroom's lock let go, so an append goes through while an inbox reads it.
+#[test]
+fn an_inbox_reads_the_staff_with_the_mailroom_s_lock_let_go() {
+    let desk = Desk::new(&[sent(1, LEAD, &[ME], "one")]);
+    let (entered, in_staff) = mpsc::sync_channel(1);
+    let (release, released) = mpsc::sync_channel(1);
+    *desk.staff.gate.lock().unwrap_or_else(|e| panic!("{e}")) = Some((entered, released));
+    let reading = desk.reading.clone();
+    let inbox = thread::spawn(move || {
+        let served = Served::<InboxRoute, _>::of(reading, Arc::new(Me));
+        let ask = to_raw_value(&InboxAsk::default()).unwrap_or_else(|e| panic!("{e}"));
+        served.handle(&CALLER, InboxRoute::NAME, &ask)
+    });
+    in_staff
+        .recv_timeout(BOUND)
+        .unwrap_or_else(|e| panic!("the inbox never read the staff: {e}"));
+    let (appended, done) = mpsc::channel();
+    let room = Arc::clone(&desk.room);
+    thread::spawn(move || {
+        let logged = room.add(vec![Record::Sent(sent(200_000, LEAD, &[ME], "two"))]);
+        appended
+            .send(logged.map_err(|e| e.to_string()))
+            .unwrap_or_else(|e| panic!("{e}"));
+    });
+    let logged = done.recv_timeout(BOUND).map_err(|e| e.to_string());
+    release.send(()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(logged, Ok(Ok(())), "the append waited on the inbox's staff read");
+    let answer = inbox.join().unwrap_or_else(|_| panic!("the inbox panicked"));
+    let Reply::Answer(answer) = answer else {
+        panic!("the inbox refused: {answer:?}")
+    };
+    let unread: Vec<Received> = serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ids(&unread), [id(1), id(200_000)]);
+}

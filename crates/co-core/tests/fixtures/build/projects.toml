@@ -1,0 +1,3 @@
+# The repositories that make a project, as `owner/name` patterns.
+core = ["acme-labs/*"]
+site = ["acme/site", "acme-labs/indexer"]

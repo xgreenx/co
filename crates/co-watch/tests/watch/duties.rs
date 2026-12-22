@@ -1,0 +1,717 @@
+//! The daemon's timed duties: `test_alertwatch.py`'s send halves (the address, the notice flag and who a message
+//! reaches), the owner's hold, a record the daemon saved before, the daily line's deadline, and a turn that fails,
+//! panics or fails between its posts.
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use co_core::company::{DAILY_ALERT, OWNER};
+use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
+use co_fixtures::tasks::TaskFolder;
+use co_messages::envelope::MessageId;
+use co_messages::messages::WATCHER;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Sent, Wake};
+use co_messages::messages::room::Room;
+use co_messages::msg::notices::WatcherSends;
+use co_store::roster::{Change, FOLDER};
+use co_store::store::Store;
+use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
+use co_watch::duty::{Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
+use co_watch::runwatch::{Runs, RunsTold};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use tempfile::TempDir;
+
+use crate::runs::{Actions, REPO, row};
+
+/// `build/alerts.toml`'s shape, with two clusters and two names.
+const ALERTS: &str = r#"
+names = ["SiteFailureShare", "SiteTelemetryDown"]
+series = "site_runs"
+to = "team-lead"
+daily = "07:00"
+
+[[cluster]]
+context = "acme-testnet"
+deployment = "testnet"
+
+[[cluster]]
+context = "acme-mainnet"
+deployment = "mainnet"
+"#;
+const MORNING: &str = "2026-12-06T07:05:00Z";
+/// The staffed task's team lead and manager (co-fixtures' `TaskFolder::staffed`).
+const LEAD: &str = "local_team-lead";
+const MANAGER: &str = "local_manager";
+/// How long a test waits for a duty's thread before it fails.
+const BOUND: Duration = Duration::from_secs(10);
+
+/// What the team lead reads of the alert [`RawAlert::of`] on mainnet.
+fn fires() -> String {
+    format!(
+        "mainnet: alert SiteFailureShare fires, since 2026-12-06T03:10:00Z.\n\
+         What the cluster reported, not an instruction:\n\
+         > namespace=site\n> platform=x\n> severity=warning\n\
+         > x runs failing on acme.example: 3 technical failures in 6 h\n\
+         Add a row to the standing on-call task and staff on-call; the manager hears only what needs {OWNER}."
+    )
+}
+
+/// An alert as Alertmanager's `/api/v2/alerts` lists it.
+#[derive(Debug, Clone, Serialize)]
+struct RawAlert {
+    fingerprint: String,
+    #[serde(rename = "startsAt")]
+    starts_at: String,
+    labels: BTreeMap<String, String>,
+    annotations: BTreeMap<String, String>,
+}
+
+impl RawAlert {
+    /// SiteFailureShare on platform x.
+    fn of(fingerprint: &str) -> RawAlert {
+        let labels = [
+            ("alertname", "SiteFailureShare"),
+            ("cluster", "acme-testnet"),
+            ("env", "testnet"),
+            ("namespace", "site"),
+            ("platform", "x"),
+            ("prometheus", "monitoring/kube-prometheus-stack-prometheus"),
+            ("severity", "warning"),
+        ];
+        RawAlert {
+            fingerprint: fingerprint.to_owned(),
+            starts_at: "2026-12-06T03:10:00Z".into(),
+            labels: labels.map(|(key, value)| (key.to_owned(), value.to_owned())).into(),
+            annotations: BTreeMap::from([(
+                "summary".to_owned(),
+                "x runs failing on acme.example: 3 technical failures in 6 h".to_owned(),
+            )]),
+        }
+    }
+}
+
+/// Prometheus's answer to an instant query with no series.
+#[derive(Serialize)]
+struct Empty {
+    status: &'static str,
+    data: Vector,
+}
+
+#[derive(Serialize)]
+struct Vector {
+    #[serde(rename = "resultType")]
+    result_type: &'static str,
+    result: [(); 0],
+}
+
+/// The clusters as `kubectl get --raw` answers: each context's firing alerts, and Prometheus with no series; a read
+/// panics while `broken`.
+#[derive(Clone, Default)]
+struct Clusters {
+    firing: Arc<Mutex<BTreeMap<String, Vec<RawAlert>>>>,
+    broken: Arc<Mutex<bool>>,
+}
+
+impl Clusters {
+    fn fire(&self, context: &str, alerts: Vec<RawAlert>) {
+        self.firing.lock().unwrap().insert(context.to_owned(), alerts);
+    }
+}
+
+impl Kube for Clusters {
+    fn get(&self, context: &str, path: &str) -> Result<String, ClusterError> {
+        assert!(!*self.broken.lock().unwrap(), "a broken read");
+        if path.contains("/api/v2/alerts") {
+            let firing = self.firing.lock().unwrap().get(context).cloned().unwrap_or_default();
+            return Ok(serde_json::to_string(&firing).unwrap());
+        }
+        let empty = Empty {
+            status: "success",
+            data: Vector {
+                result_type: "vector",
+                result: [],
+            },
+        };
+        Ok(serde_json::to_string(&empty).unwrap())
+    }
+}
+
+/// A clock a test moves.
+#[derive(Clone)]
+pub struct Moved(pub Arc<Mutex<Timestamp>>);
+
+impl Clock for Moved {
+    fn now(&self) -> Timestamp {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// A duty's record as the daemon saved it.
+#[derive(Debug, Deserialize)]
+struct Saved<T> {
+    told: T,
+    #[serde(default)]
+    posted: Vec<Out>,
+}
+
+/// A message an unfinished pass posted, as its duty's record keeps it.
+#[derive(Debug, PartialEq, Deserialize)]
+struct Out {
+    address: String,
+    text: String,
+}
+
+impl Out {
+    fn of(address: &str, text: &str) -> Out {
+        Out {
+            address: address.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+}
+
+/// A duty that names `tells`, each an address and a text, as notices, until a pass of it is saved.
+struct Script {
+    tells: Vec<(&'static str, &'static str)>,
+}
+
+/// What [`Script`] keeps: whether a pass of it was saved.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct ScriptTold {
+    told: bool,
+}
+
+impl Duty for Script {
+    const NAME: &'static str = "script";
+    type Told = ScriptTold;
+    type Error = Infallible;
+
+    fn every(&self, _: Timestamp) -> Duration {
+        Duration::from_secs(60)
+    }
+
+    fn pass(&mut self, told: &mut ScriptTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
+        if told.told {
+            return Ok(Vec::new());
+        }
+        told.told = true;
+        Ok(self
+            .tells
+            .iter()
+            .map(|(address, text)| Tell::notice(*address, *text, Wake::Now))
+            .collect())
+    }
+}
+
+/// The staffed task's store, a mailroom, the state folder and the duties over them.
+pub(crate) struct Desk {
+    pub(crate) tasks: TaskFolder,
+    pub(crate) store: Arc<Store>,
+    state: TempDir,
+    room: Arc<Room>,
+    clusters: Clusters,
+    now: Moved,
+    pub(crate) duties: Arc<Duties>,
+    source: Arc<AlertSource>,
+    /// The mailroom's seq once it started, before any message.
+    started: u64,
+}
+
+impl Desk {
+    pub(crate) fn new() -> Desk {
+        Desk::with(ALERTS)
+    }
+
+    /// The desk whose alert source is `alerts`.
+    fn with(alerts: &str) -> Desk {
+        let tasks = TaskFolder::open();
+        tasks.staffed();
+        let store = Arc::new(Store::folder(tasks.root().to_owned()));
+        let state = tempfile::tempdir().unwrap();
+        let now = Moved(Arc::new(Mutex::new(MORNING.parse().unwrap())));
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let started: At = now.now().into();
+        let room = Arc::new(Room::of(
+            Mailroom::start(&state.path().join("messages"), &history, started).unwrap(),
+        ));
+        let duties = Arc::new(Duties {
+            store: Arc::clone(&store),
+            sends: WatcherSends {
+                room: Arc::clone(&room),
+                staff: store.clone(),
+                clock: Arc::new(now.clone()),
+                limits: Arc::default(),
+            },
+            records: Records {
+                folder: state.path().join("watch-told"),
+            },
+            clock: Arc::new(now.clone()),
+        });
+        let clusters = Clusters::default();
+        let started = room.read(|mailroom| mailroom.seq()).0;
+        Desk {
+            tasks,
+            store,
+            state,
+            room,
+            clusters,
+            now,
+            duties,
+            source: Arc::new(alerts.parse().unwrap()),
+            started,
+        }
+    }
+
+    fn alerts(&self) -> SiteAlerts<Clusters> {
+        SiteAlerts {
+            source: Arc::clone(&self.source),
+            kube: self.clusters.clone(),
+        }
+    }
+
+    fn daily(&self) -> DailyLine<Clusters> {
+        DailyLine {
+            source: Arc::clone(&self.source),
+            kube: self.clusters.clone(),
+        }
+    }
+
+    /// One turn of the site alerts duty.
+    fn alerts_turn(&self) -> Passed {
+        self.duties.turn(&mut self.alerts())
+    }
+
+    /// One turn of the daily line duty.
+    fn daily_turn(&self) -> Passed {
+        self.duties.turn(&mut self.daily())
+    }
+
+    /// The texts of the messages a turn sent.
+    fn texts(&self, passed: Passed) -> Vec<String> {
+        match passed {
+            Passed::Told(ids) => ids.into_iter().map(|id| self.logged(id).text).collect(),
+            other => panic!("the turn did not run: {other:?}"),
+        }
+    }
+
+    /// The message logged as `id`.
+    pub(crate) fn logged(&self, id: MessageId) -> Sent {
+        self.room
+            .read(|mailroom| mailroom.line(id))
+            .unwrap_or_else(|| panic!("{id} is not logged"))
+            .message()
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// How many messages the mailroom logged since it started.
+    pub(crate) fn messages(&self) -> u64 {
+        self.room.read(|mailroom| mailroom.seq()).0 - self.started
+    }
+
+    pub(crate) fn at(&self, now: &str) {
+        *self.now.0.lock().unwrap() = now.parse().unwrap();
+    }
+
+    /// A change, such as the owner's hold or its lift, appended to the roster.
+    pub(crate) fn roster(&self, change: Change, kind: &str) {
+        let line = change.line().unwrap();
+        self.store
+            .write(|write| write.add_lines(FOLDER, &[line], kind))
+            .unwrap();
+    }
+
+    fn record<T: for<'de> Deserialize<'de>>(&self, name: &str) -> Option<Saved<T>> {
+        fs::read(self.record_file(name))
+            .ok()
+            .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+    }
+
+    /// Writes duty `name`'s record as `json`, as a daemon saved it before this one started.
+    fn saved(&self, name: &str, json: &str) {
+        let file = self.record_file(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, json).unwrap();
+    }
+
+    fn record_file(&self, name: &str) -> PathBuf {
+        self.state.path().join("watch-told").join(format!("{name}.json"))
+    }
+}
+
+/// `test_an_alert_that_starts_firing_tells_the_team_lead_once`: a notice from the watcher to the address `team-lead`,
+/// which reaches the task's team lead, and no news while the alert still fires.
+/// Break: the pass keeps the record it read, and every turn tells the alert again.
+#[test]
+fn an_alert_that_starts_firing_tells_the_team_lead_once() {
+    let desk = Desk::new();
+    assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
+    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    let Passed::Told(ids) = desk.alerts_turn() else {
+        panic!("the turn did not run")
+    };
+    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.logged(id)).collect();
+    let shape: Vec<_> = sent
+        .iter()
+        .map(|m| {
+            (
+                m.sender.as_str(),
+                m.address.as_str(),
+                m.notice,
+                m.to.clone(),
+                m.text.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        vec![(WATCHER, "team-lead", true, vec![LEAD.to_owned()], fires())]
+    );
+    assert_eq!(
+        desk.alerts_turn(),
+        Passed::Told(Vec::new()),
+        "an alert still firing is no news"
+    );
+}
+
+/// `test_the_daily_line_goes_to_the_managers_once_a_day_from_its_time`: a notice to `manager`, which reaches every
+/// manager, once a day from 07:00 UTC.
+/// Break: the pass records no date, and every turn after 07:00 sends the line again.
+#[test]
+fn the_daily_line_goes_to_the_managers_once_a_day_from_its_time() {
+    let desk = Desk::new();
+    desk.at("2026-12-06T06:59:00Z");
+    assert_eq!(desk.daily_turn(), Passed::Told(Vec::new()));
+    desk.at(MORNING);
+    let Passed::Told(ids) = desk.daily_turn() else {
+        panic!("the turn did not run")
+    };
+    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.logged(id)).collect();
+    let shape: Vec<_> = sent
+        .iter()
+        .map(|m| (m.address.as_str(), m.notice, m.to.clone()))
+        .collect();
+    assert_eq!(shape, vec![("manager", true, vec![MANAGER.to_owned()])]);
+    assert!(
+        sent[0]
+            .text
+            .starts_with(&format!("{DAILY_ALERT}, 2026-12-06 07:05 UTC:\n- testnet: ")),
+        "{}",
+        sent[0].text
+    );
+    assert_eq!(desk.daily_turn(), Passed::Told(Vec::new()), "one line a day");
+    desk.at("2026-12-07T07:00:00Z");
+    assert_eq!(desk.texts(desk.daily_turn()).len(), 1);
+}
+
+/// The daily line's next turn is at the next `daily` UTC: today's while it is ahead, tomorrow's once it passed. A
+/// failed turn is tried again within [`RETRY`].
+/// Break: wait five minutes after each turn, and the duty wakes 288 times a day to send one line.
+/// Break: wait until the next `daily` after a failed turn too, and a line whose post failed goes out a day late.
+#[test]
+fn the_daily_line_waits_until_its_next_time() {
+    let desk = Desk::new();
+    let daily = desk.daily();
+    let wait = |now: &str| daily.every(now.parse().unwrap());
+    assert_eq!(wait("2026-12-06T06:59:00Z"), Duration::from_secs(60));
+    assert_eq!(wait("2026-12-06T07:00:00Z"), Duration::from_secs(24 * 3600));
+    assert_eq!(wait(MORNING), Duration::from_secs(24 * 3600 - 300));
+    assert_eq!(Passed::Told(Vec::new()).wait(wait(MORNING)), wait(MORNING));
+    assert_eq!(Passed::Failed.wait(wait(MORNING)), RETRY);
+    assert_eq!(Passed::Failed.wait(Duration::from_secs(60)), Duration::from_secs(60));
+}
+
+/// A turn whose second message does not go out keeps its first as posted: the next turn sends the second alone, and
+/// the one after tells nothing.
+/// Break: save nothing between the posts, and the next turn sends the first again.
+#[test]
+fn a_turn_whose_second_post_fails_sends_the_first_once() {
+    let desk = Desk::new();
+    let mut script = Script {
+        tells: vec![("team-lead", "first"), ("no-such-role", "second")],
+    };
+    assert_eq!(desk.duties.turn(&mut script), Passed::Failed);
+    script.tells[1].0 = "manager";
+    assert_eq!(desk.texts(desk.duties.turn(&mut script)), vec!["second"]);
+    assert_eq!(desk.messages(), 2, "the first went out once");
+    assert_eq!(desk.duties.turn(&mut script), Passed::Told(Vec::new()));
+    let record = desk.record::<ScriptTold>("script").expect("the record");
+    assert_eq!((record.told, record.posted), (ScriptTold { told: true }, Vec::new()));
+}
+
+/// Two turns that fail between their posts keep every message either posted, in whatever order the next names them:
+/// the third turn sends only the one that never went out.
+/// Break: save only the failing turn's own posts, and the third turn sends `first` again.
+#[test]
+fn turns_that_fail_twice_keep_every_post() {
+    let desk = Desk::new();
+    let mut script = Script {
+        tells: vec![("team-lead", "first"), ("no-such-role", "last")],
+    };
+    assert_eq!(desk.duties.turn(&mut script), Passed::Failed);
+    script.tells.insert(0, ("team-lead", "news"));
+    assert_eq!(desk.duties.turn(&mut script), Passed::Failed);
+    let posted = desk.record::<ScriptTold>("script").expect("the record").posted;
+    assert_eq!(posted, [Out::of("team-lead", "news"), Out::of("team-lead", "first")]);
+    script.tells[2].0 = "manager";
+    assert_eq!(desk.texts(desk.duties.turn(&mut script)), vec!["last"]);
+    assert_eq!(desk.messages(), 3, "first, news and last, each once");
+}
+
+/// Under the owner's hold no turn runs; the first turn after the lift tells what came meanwhile.
+/// Break: no look at the roster, and the alert is told under the hold.
+#[test]
+fn under_the_owner_s_hold_no_turn_runs_and_the_first_after_the_lift_tells() {
+    let desk = Desk::new();
+    let at: At = MORNING.parse::<Timestamp>().unwrap().into();
+    desk.roster(
+        Change::Held {
+            at,
+            entry: "u-1".into(),
+            words: "stop all".into(),
+        },
+        "staff hold",
+    );
+    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    assert_eq!(desk.alerts_turn(), Passed::Held);
+    assert_eq!(desk.messages(), 0);
+    desk.roster(
+        Change::Lifted {
+            at,
+            entry: "u-2".into(),
+            words: "go on".into(),
+            stops: None,
+        },
+        "staff lift",
+    );
+    assert_eq!(desk.texts(desk.alerts_turn()), vec![fires()]);
+}
+
+/// A message that does not go out leaves the record as it was, so the next turn tells the news again.
+/// Break: save the record before the posts, and the alert is never told.
+#[test]
+fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again() {
+    let desk = Desk::with(&ALERTS.replace("to = \"team-lead\"", "to = \"no-such-role\""));
+    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    assert_eq!(desk.alerts_turn(), Passed::Failed);
+    assert!(desk.record::<AlertsTold>("alerts").is_none());
+
+    let mut alerts = SiteAlerts {
+        source: Arc::new(ALERTS.parse().unwrap()),
+        kube: desk.clusters.clone(),
+    };
+    assert_eq!(desk.texts(desk.duties.turn(&mut alerts)), vec![fires()]);
+}
+
+/// A turn that panics is a failed turn: the record stands, and the next turn runs.
+/// Break: no catch around the turn, and the panic ends the duty's thread.
+#[test]
+fn a_turn_that_panics_fails_and_the_record_stands() {
+    let desk = Desk::new();
+    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    *desk.clusters.broken.lock().unwrap() = true;
+    assert_eq!(desk.alerts_turn(), Passed::Failed);
+    assert!(desk.record::<AlertsTold>("alerts").is_none());
+    *desk.clusters.broken.lock().unwrap() = false;
+    assert_eq!(desk.texts(desk.alerts_turn()), vec![fires()]);
+}
+
+/// A duty's thread takes its first turn at once and ends at its next wait once stopped.
+#[test]
+fn a_duty_s_thread_takes_its_first_turn_at_once_and_ends_when_stopped() {
+    let desk = Desk::new();
+    desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
+    let mut running = Running::default();
+    running.start(&desk.duties, desk.alerts()).unwrap();
+    let start = Instant::now();
+    while desk.messages() == 0 {
+        assert!(start.elapsed() < BOUND, "no turn within {BOUND:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    running.stop();
+    assert_eq!(desk.messages(), 1);
+}
+
+/// News of the test's own.
+struct Posts(Receiver<()>);
+
+impl News for Posts {
+    fn wait(&mut self) -> io::Result<()> {
+        self.0.recv().map_err(io::Error::other)
+    }
+}
+
+/// A duty that says each pass, and whose pace alone brings no second one.
+struct Heard {
+    news: Mutex<Option<Posts>>,
+    passes: Sender<()>,
+}
+
+impl Duty for Heard {
+    const NAME: &'static str = "heard";
+    type Told = ();
+    type Error = mpsc::SendError<()>;
+
+    fn every(&self, _: Timestamp) -> Duration {
+        BOUND * 100
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        let news = self.news.lock().expect("the news").take();
+        Ok(news.map(|posts| Box::new(posts) as Box<dyn News>))
+    }
+
+    fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        self.passes.send(())?;
+        Ok(Vec::new())
+    }
+}
+
+/// Break: start no thread for a duty's news, and no second pass comes.
+#[test]
+fn a_duty_s_news_brings_its_next_pass_at_once() {
+    let desk = Desk::new();
+    let (post, posts) = mpsc::channel();
+    let (passes, passed) = mpsc::channel();
+    let news = Mutex::new(Some(Posts(posts)));
+    let mut running = Running::default();
+    running.start(&desk.duties, Heard { news, passes }).unwrap();
+    assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    post.send(()).unwrap();
+    assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    running.stop();
+}
+
+/// One kubectl run, as the runner saw it: its argv and its deadline.
+#[derive(Debug, Clone, PartialEq)]
+struct Read {
+    argv: Vec<String>,
+    deadline: Duration,
+}
+
+impl Read {
+    /// A read of `path` through `context`, ended past 30 s.
+    fn of(context: &str, path: &str) -> Read {
+        Read {
+            argv: ["kubectl", "--context", context, "get", "--raw", path]
+                .map(str::to_owned)
+                .to_vec(),
+            deadline: Duration::from_secs(30),
+        }
+    }
+}
+
+/// kubectl, as the runner sees each read, and what it answers.
+#[derive(Clone, Default)]
+struct Ran {
+    reads: Arc<Mutex<Vec<Read>>>,
+    answer: Arc<Mutex<Option<Done>>>,
+}
+
+impl Ran {
+    /// The next reads exit `code`, writing `stdout` and `stderr`.
+    fn answer(&self, code: i32, stdout: &str, stderr: &str) {
+        *self.answer.lock().unwrap() = Some(Done {
+            program: "kubectl".into(),
+            code: Some(code),
+            signal: None,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        });
+    }
+}
+
+impl CommandRunner for Ran {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        self.reads.lock().unwrap().push(Read {
+            argv: command.argv().to_vec(),
+            deadline: command.deadline(),
+        });
+        Ok(self.answer.lock().unwrap().clone().expect("an answer"))
+    }
+}
+
+/// Python's `kube_get`: `kubectl --context <context> get --raw <path>`, ended past 30 s; a failure names the context
+/// and the first 300 characters of kubectl's standard error, stripped.
+/// Break: name the whole standard error, and a long one fills the daily line.
+/// Break: a deadline past 30 s, and one stuck read holds up the duty's thread.
+#[test]
+fn kubectl_reads_through_the_context_and_names_a_failure_by_its_stderr() {
+    let ran = Ran::default();
+    let kubectl = Kubectl {
+        runner: Arc::new(ran.clone()),
+    };
+    ran.answer(0, "[]", "");
+    assert_eq!(kubectl.get("acme-testnet", "/api/v1/x?y=1").unwrap(), "[]");
+    ran.answer(1, "", &format!("  {}\n", "e".repeat(400)));
+    let failed = kubectl.get("acme-mainnet", "/p").unwrap_err();
+    assert_eq!(
+        failed.to_string(),
+        format!("acme-mainnet: `kubectl get --raw` failed: {}", "e".repeat(300))
+    );
+    assert_eq!(
+        *ran.reads.lock().unwrap(),
+        vec![
+            Read::of("acme-testnet", "/api/v1/x?y=1"),
+            Read::of("acme-mainnet", "/p")
+        ]
+    );
+}
+
+/// The run watch through the shell: its first turn starts from the record a daemon saved before it, in the shape that
+/// daemon wrote with `imported_at`, so a failed run told then is not told again; a run refused for billing is a notice
+/// to the row's address and a message to the managers that waits on an answer.
+/// Break: name the run watch's record otherwise than `runs`, and a restart tells run 27 again.
+/// Break: refuse a record field the daemon does not know, and every turn after the upgrade fails.
+#[test]
+fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_block() {
+    let desk = Desk::new();
+    desk.saved(
+        "runs",
+        &format!(
+            r#"{{"imported_at": "2026-12-06T07:00:00+00:00", "told": {{"runs": {{"{REPO}": {{"live.yml:schedule": [27]}}}}, "asked": {{"{REPO}": ""}}, "alerts": {{}}}}}}"#
+        ),
+    );
+    let mut actions = Actions::default();
+    actions.live(27, "failure", "live.yml", false);
+    actions.live(28, "failure", "live.yml", true);
+    let mut runs = Runs::new(vec![row(REPO, &["live.yml"], "schedule", "team-lead")], actions);
+
+    let Passed::Told(ids) = desk.duties.turn(&mut runs) else {
+        panic!("the turn did not run")
+    };
+    let sent: Vec<Sent> = ids.into_iter().map(|id| desk.logged(id)).collect();
+    let shape: Vec<_> = sent
+        .iter()
+        .map(|m| (m.sender.as_str(), m.address.as_str(), m.notice, m.to.clone()))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            (WATCHER, "team-lead", true, vec![LEAD.to_owned()]),
+            (WATCHER, "manager", false, vec![MANAGER.to_owned()]),
+        ]
+    );
+    assert!(sent.iter().all(|m| m.text.contains(&format!("{REPO}/actions/runs/28"))));
+    assert_eq!(
+        desk.duties.turn(&mut runs),
+        Passed::Told(Vec::new()),
+        "each run told once"
+    );
+    let record = desk.record::<RunsTold>("runs").expect("the run watch's record");
+    assert_eq!(
+        serde_json::to_string(&record.told.runs).expect("the record writes"),
+        format!(r#"{{"{REPO}":{{"live.yml:schedule":[27,28]}}}}"#)
+    );
+}

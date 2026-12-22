@@ -1,0 +1,108 @@
+# The sample company's routing: the triage questions, the reviews by path and importance, and who is asked next.
+[[triage.question]]
+key = "multi-repo"
+ask = "Do two repositories or more change together?"
+discovery = true
+
+[[triage.question]]
+key = "parallel"
+ask = "Do several people write it side by side?"
+discovery = true
+
+[[triage.question]]
+key = "unknown"
+ask = "Is there something to find out before anyone can start?"
+discovery = true
+
+[[triage.question]]
+key = "research"
+ask = "Does it end in a paper, not in code?"
+discovery = true
+
+[[triage.question]]
+key = "interface"
+ask = "Will a program outside this repository have to change with it?"
+discovery = true
+agree = "architect"
+
+[[triage.question]]
+key = "core"
+ask = "Would everything else stop if this part broke?"
+agree = "architect"
+
+[[triage.question]]
+key = "security"
+ask = "Could a stranger gain something from a mistake in it?"
+agree = "security-auditor"
+
+[[triage.question]]
+key = "performance"
+ask = "Will someone wait longer or pay more after it?"
+agree = "performance-engineer"
+
+[review]
+always = [["developer"]]
+
+[review.importance]
+design = [["architect"]]
+security = [["security-auditor"]]
+performance = [["performance-engineer"]]
+deployability = [["release-operator"]]
+gate = [["security-auditor"], ["architect"]]
+
+[[review.path]]
+repo = "*"
+globs = [".github/workflows/**"]
+importance = "security"
+
+[[review.path]]
+repo = "acme-labs/plugins"
+globs = ["trusted/**"]
+importance = "security"
+
+[[review.path]]
+repo = "ada/company"
+globs = ["build/approvals.toml", "build/routing.toml", "build/reviews.toml", "bin/co", "build/company.toml"]
+importance = "gate"
+
+[[review.path]]
+repo = "acme/site"
+globs = ["src/till/**", "worker/**"]
+importance = "security"
+
+[[review.path]]
+repo = "acme/infra"
+globs = ["**"]
+importance = "security"
+
+[[review.path]]
+repo = "ada/company"
+globs = ["build/roles.toml"]
+importance = "design"
+
+[[review.path]]
+repo = "*"
+globs = ["**/Dockerfile*", "**/migrations/**", "**/src/main.rs", "deploy/**"]
+importance = "deployability"
+
+[escalation]
+rounds = 3
+
+[escalation.next]
+developer = "team-lead"
+team-lead = "manager"
+architect = "manager"
+code-owner = "manager"
+security-auditor = "manager"
+performance-engineer = "manager"
+release-operator = "manager"
+on-call = "manager"
+manager = "ada"
+
+[escalation.topic]
+design = "architect"
+security = "security-auditor"
+performance = "performance-engineer"
+release = "release-operator"
+product = "ada"
+deploy = "ada"

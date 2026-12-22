@@ -1,0 +1,22 @@
+# A PR's head commit, its size against the base, its state, its opener with their association with the repo, the users
+# asked to review it and when, its base branch, and the one GitHub last moved it off as that branch was deleted.
+# `co daemon` asks it of a PR no open task links at each of its webhooks, as it starts of the PRs that request the
+# owner's review, and at a merge of the repo's other open linked PRs, one aliased repository per PR.
+fragment Head on PullRequest {
+  headRefOid
+  additions
+  deletions
+  changedFiles
+  state
+  isDraft
+  author { login }
+  authorAssociation
+  baseRefName
+  timelineItems(last: 1, itemTypes: [AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
+    nodes { ... on AutomaticBaseChangeSucceededEvent { oldBase } }
+  }
+  reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
+  requests: timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) {
+    nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } } } }
+  }
+}

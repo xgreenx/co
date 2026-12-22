@@ -1,0 +1,13 @@
+//! co-session's suite: transcripts written as Claude Code writes them, read through the crate's public types.
+
+mod asked;
+mod company;
+mod cut;
+mod fixture;
+mod prompt;
+mod refused;
+mod seen;
+mod session;
+mod stood;
+mod transcript;
+mod unparsed;

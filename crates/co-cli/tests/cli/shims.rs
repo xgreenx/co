@@ -1,0 +1,347 @@
+//! `co gh-app`, the binary `bin/gh-app` becomes: each call answers or refuses before any token is minted, so no test
+//! reads the App's real key. The minting answers are `co-command`'s `tests/ghapp.rs`, with a key each test makes.
+//! `co shims`, the SessionStart line that puts a checkout's bin/shims first on PATH.
+
+use co_cli::cmd::env_file::EnvFile;
+use co_command::git::GitSettings;
+use co_command::shim::{MOST_NESTED, NESTED};
+use co_core::company::CHECKOUT;
+use co_fixtures::Program;
+use rustix::process::{Pid, Signal, kill_process};
+use std::collections::BTreeMap;
+use std::env;
+use std::error::Error;
+use std::fs;
+use std::io::{BufRead as _, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const ENV_FILE: &str = EnvFile::VAR;
+
+/// `co gh-app <args>` with `input` on standard input.
+fn gh_app(args: &[&str], input: &str) -> Result<Output, Box<dyn Error>> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
+        .arg("gh-app")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or("no standard input")?
+        .write_all(input.as_bytes())?;
+    Ok(child.wait_with_output()?)
+}
+
+/// TestCredential.test_another_host_gets_nothing_and_a_missing_path_is_refused, through the binary: exit 0 with no
+/// answer, and 1 with `gh-app: <why>` for a request with no path.
+#[test]
+fn another_host_gets_nothing_and_a_missing_path_is_refused() -> Result<(), Box<dyn Error>> {
+    for request in [
+        "protocol=https\nhost=gitlab.com\npath=a/b.git\n",
+        "protocol=http\nhost=github.com\npath=a/b.git\n",
+        "protocol=https\nhost=github.com.evil.example\npath=ada/company.git\n",
+    ] {
+        let out = gh_app(&["git-credential", "get"], request)?;
+        assert_eq!(
+            (out.status.code(), out.stdout.as_slice()),
+            (Some(0), &b""[..]),
+            "{request}"
+        );
+    }
+    let out = gh_app(&["git-credential", "get"], "protocol=https\nhost=github.com\n")?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        said.starts_with("gh-app: ") && said.contains("set credential.useHttpPath"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// A call with no operation exits 2 with the usage, as argparse's `required=True` does.
+#[test]
+fn a_call_with_no_operation_exits_2() -> Result<(), Box<dyn Error>> {
+    for args in [&[][..], &["token"][..], &["git-credential"][..]] {
+        let out = gh_app(args, "")?;
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(String::from_utf8(out.stderr)?.contains("Usage: co gh-app"), "{args:?}");
+    }
+    Ok(())
+}
+
+/// A checkout whose path holds a quote and a space, with a copy of the binary in its `bin`.
+struct Copied {
+    /// The checkout.
+    checkout: PathBuf,
+    /// The folder that holds it, removed when dropped.
+    _folder: tempfile::TempDir,
+}
+
+impl Copied {
+    fn new() -> Result<Copied, Box<dyn Error>> {
+        let folder = tempfile::tempdir()?;
+        let checkout = folder.path().canonicalize()?.join("it's here");
+        fs::create_dir_all(checkout.join("bin"))?;
+        checkout
+            .join("bin/co-test")
+            .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+        Ok(Copied {
+            checkout,
+            _folder: folder,
+        })
+    }
+
+    /// `co shims` from the copy, with `env_file` set as Claude Code sets it, or none, in a session given co's git
+    /// settings.
+    fn shims(&self, env_file: Option<&Path>) -> Result<Output, Box<dyn Error>> {
+        self.shims_with(env_file, GitSettings::SESSION.env())
+    }
+
+    /// `co shims` from the copy, in a session given `git` and no other git variable.
+    fn shims_with(&self, env_file: Option<&Path>, git: BTreeMap<String, String>) -> Result<Output, Box<dyn Error>> {
+        let mut command = Command::new(self.checkout.join("bin/co-test"));
+        command.arg("shims").env_remove(ENV_FILE);
+        for (name, _) in env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("GIT_")) {
+            command.env_remove(name);
+        }
+        command.envs(git);
+        if let Some(env_file) = env_file {
+            command.env(ENV_FILE, env_file);
+        }
+        Ok(command.output()?)
+    }
+}
+
+/// Python's `shims` in bin/co: a SessionStart appends the line that puts the checkout's bin/shims first on PATH, its
+/// path single-quoted for the shell; the next start of the session leaves the file as it is.
+/// Break: write the path unquoted; the shell splits it at the space.
+/// Break: append a line the file holds; the second start repeats it.
+#[test]
+fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<dyn Error>> {
+    let sourced = tempfile::tempdir()?;
+    let env_file = sourced.path().join("env.sh");
+    fs::write(&env_file, "export EARLIER=1\n")?;
+    let copied = Copied::new()?;
+    for _ in 0..2 {
+        let out = copied.shims(Some(&env_file))?;
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.stdout, b"");
+    }
+    let shims = copied.checkout.join("bin/shims");
+    let quoted = shims.display().to_string().replace('\'', "'\\''");
+    assert_eq!(
+        fs::read_to_string(&env_file)?,
+        format!("export EARLIER=1\nexport PATH='{quoted}':\"$PATH\"\n")
+    );
+    let path = Command::new("sh")
+        .arg("-c")
+        .arg(". \"$1\" && printf %s \"$PATH\"")
+        .arg("sh")
+        .arg(&env_file)
+        .output()?;
+    let path = String::from_utf8(path.stdout)?;
+    assert!(path.starts_with(&format!("{}:", shims.display())), "{path}");
+    Ok(())
+}
+
+/// Python's `shims` outside a SessionStart, with no file to append to: exit 0, nothing written.
+#[test]
+fn shims_with_no_env_file_writes_nothing() -> Result<(), Box<dyn Error>> {
+    let out = Copied::new()?.shims(None)?;
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.stdout, b"");
+    assert_eq!(out.stderr, b"");
+    Ok(())
+}
+
+/// A session given git settings other than co's hears the first variable that differs and the settings entry that
+/// fixes it, and its PATH line is written all the same. Break: drop the check; nothing is printed.
+#[test]
+fn a_session_given_other_git_settings_hears_the_first_difference() -> Result<(), Box<dyn Error>> {
+    let copied = Copied::new()?;
+    let said = |git: BTreeMap<String, String>| -> Result<String, Box<dyn Error>> {
+        let out = copied.shims_with(None, git)?;
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        Ok(String::from_utf8(out.stdout)?)
+    };
+    let heard = |at: &str| format!("co shims: the session's git settings differ from co's at {at}\n");
+    let mut own = GitSettings::SESSION.env();
+    own.insert("GIT_CONFIG_VALUE_1".to_owned(), "!own-helper".to_owned());
+    let helper = format!(r#""!\"$HOME/{CHECKOUT}/bin/gh-app\" git-credential""#);
+    assert_eq!(
+        said(own)?,
+        heard(&format!(
+            "GIT_CONFIG_VALUE_1: set .claude/settings.json's env entry to {helper}"
+        ))
+    );
+    let mut extra = GitSettings::SESSION.env();
+    extra.insert("GIT_CONFIG_KEY_9".to_owned(), "credential.helper".to_owned());
+    assert_eq!(
+        said(extra)?,
+        heard("GIT_CONFIG_KEY_9: remove it from .claude/settings.json's env")
+    );
+    assert_eq!(
+        said(BTreeMap::new())?,
+        heard("GIT_CONFIG_COUNT: set .claude/settings.json's env entry to \"9\"")
+    );
+    Ok(())
+}
+
+/// A gh shim that runs this build's `co gh-app gh`, and behind it on PATH a gh wrapper that logs each call and calls
+/// gh back, which the shim takes for the real gh. The wrapper stops itself after 20 calls, so a shim that never stops
+/// fails a test here instead of filling the machine with processes.
+struct GhLoop {
+    /// The folder that holds the shim, the wrapper and the log, removed when dropped.
+    dir: tempfile::TempDir,
+}
+
+impl GhLoop {
+    /// Calls past which the wrapper stops itself.
+    const MOST_CALLS: usize = 20;
+
+    fn new() -> Result<GhLoop, Box<dyn Error>> {
+        let gh_loop = GhLoop {
+            dir: tempfile::tempdir()?,
+        };
+        let shim = format!(
+            "#!/bin/sh\n# co shim: the test's gh shim\nexec '{}' gh-app gh \"$@\"\n",
+            env!("CARGO_BIN_EXE_co")
+        );
+        let calls = gh_loop.calls();
+        let wrapper = format!(
+            "#!/bin/sh\necho \"$*\" >> '{log}'\n[ $(( $(wc -l < '{log}') )) -gt {most} ] && exit 99\ngh \"$@\"\n",
+            log = calls.display(),
+            most = GhLoop::MOST_CALLS
+        );
+        for (folder, text) in [("shims", shim), ("wrapper", wrapper)] {
+            let gh = gh_loop.dir.path().join(folder).join("gh");
+            fs::create_dir(gh_loop.dir.path().join(folder))?;
+            gh.script(&text)?;
+        }
+        Ok(gh_loop)
+    }
+
+    /// The wrapper's log: one line per call.
+    fn calls(&self) -> PathBuf {
+        self.dir.path().join("calls")
+    }
+
+    /// `gh <args>` through the shim, the shims first on PATH and the wrapper next.
+    fn gh(&self, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+        let folder = |name: &str| self.dir.path().join(name).display().to_string();
+        let path = format!("{}:{}:/usr/bin:/bin", folder("shims"), folder("wrapper"));
+        Ok(Command::new(self.dir.path().join("shims/gh"))
+            .args(args)
+            .env("PATH", path)
+            .env_remove(NESTED)
+            .output()?)
+    }
+}
+
+/// A gh wrapper that called gh back, taken by the shim for the real gh, ran the shim inside itself
+/// until about 6,200 processes stood. The shim now stops at [`MOST_NESTED`], once the wrapper ran that many times.
+/// Break: drop the bound; the wrapper stops itself at its 21st call and exits 99.
+#[test]
+fn a_gh_wrapper_that_calls_gh_back_stops_at_the_shim_s_bound() -> Result<(), Box<dyn Error>> {
+    let gh = GhLoop::new()?;
+    let done = gh.gh(&["pr", "view", "9"])?;
+    let stderr = String::from_utf8_lossy(&done.stderr);
+    assert_eq!(done.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("calls gh back"), "{stderr}");
+    let calls = fs::read_to_string(gh.calls())?;
+    assert_eq!(calls.lines().count(), usize::try_from(MOST_NESTED)?, "{calls}");
+    assert!(calls.lines().all(|call| call == "pr view 9"), "{calls}");
+    Ok(())
+}
+
+/// The writer hears what is wrong with its text before gh runs, or before the App refuses the call, as here on an
+/// account it is not installed on. Break: print the lines after gh replaced this process.
+#[test]
+fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let gh = folder.path().join("gh");
+    gh.script("#!/bin/sh\n")?;
+    let done = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args([
+            "gh-app",
+            "gh",
+            "pr",
+            "comment",
+            "9",
+            "-R",
+            "someone/x",
+            "--body",
+            "after #5",
+        ])
+        .env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()))
+        .env_remove(NESTED)
+        .output()?;
+    let stderr = String::from_utf8(done.stderr)?;
+    let said: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        said.first(),
+        Some(
+            &"gh-app: write each number in the comment as its full link, https://github.com/<owner>/<repo>/pull/<n>: #5"
+        ),
+        "{stderr}"
+    );
+    assert!(said.get(1).is_some_and(|line| line.contains("not someone")), "{stderr}");
+    assert_eq!(done.status.code(), Some(1));
+    Ok(())
+}
+
+/// `co timeout`, which `bin/shims/timeout` runs: the command gets its own options, and its code comes back; 124 when it
+/// ran too long, with nothing on standard error. It does not get the checkout `bin/co` named to co.
+/// Break: read a word after the command as co's own; `-c` is refused.
+/// Break: leave `CO_CHECKOUT` in the command's environment; it prints `/w`.
+#[test]
+fn a_command_runs_under_a_time_limit() -> Result<(), Box<dyn Error>> {
+    let timeout = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_co"))
+            .arg("timeout")
+            .args(args)
+            .output()
+    };
+    let out = timeout(&["20", "sh", "-c", "echo $0 $1; exit 3", "-k", "--help"])?;
+    assert_eq!(
+        (out.status.code(), String::from_utf8(out.stdout)?.as_str()),
+        (Some(3), "-k --help\n")
+    );
+    let out = timeout(&["-k", "5", "-s", "INT", "0.2s", "sleep", "60"])?;
+    assert_eq!((out.status.code(), out.stderr.as_slice()), (Some(124), &b""[..]));
+    let out = timeout(&["20", "/no/such/command"])?;
+    assert_eq!(out.status.code(), Some(127));
+    assert!(String::from_utf8(out.stderr)?.starts_with("timeout: /no/such/command did not start"));
+    let out = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["timeout", "20", "sh", "-c", "echo \"[$CO_CHECKOUT]\""])
+        .env("CO_CHECKOUT", "/w")
+        .output()?;
+    assert_eq!(String::from_utf8(out.stdout)?, "[]\n");
+    Ok(())
+}
+
+/// A signal that asks co to end reaches the command, which stands in a group of its own.
+/// Break: hear one signal less; it ends co and the command runs on.
+#[test]
+fn a_signal_to_co_timeout_reaches_the_command() -> Result<(), Box<dyn Error>> {
+    for (name, signal) in [
+        ("TERM", Signal::TERM),
+        ("INT", Signal::INT),
+        ("HUP", Signal::HUP),
+        ("QUIT", Signal::QUIT),
+    ] {
+        let script = format!("trap 'exit 9' {name}; echo up; sleep 20 & wait");
+        let mut co = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["timeout", "20", "sh", "-c", &script])
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut up = String::new();
+        BufReader::new(co.stdout.take().ok_or("no standard output")?).read_line(&mut up)?;
+        kill_process(Pid::from_child(&co), signal)?;
+        assert_eq!((up.as_str(), co.wait()?.code()), ("up\n", Some(9)), "{name}");
+    }
+    Ok(())
+}

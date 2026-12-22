@@ -1,0 +1,182 @@
+//! The store as its branch's last commit has it, read from the main checkout: test_scan's `Snapshot` readers, and the
+//! plan `co plan` last committed, which `co take`, `co unassign` and the gate rest on.
+
+use std::error::Error;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::os::unix::fs::symlink;
+use std::path::PathBuf;
+
+use co_core::{Build, Config, Routing};
+use co_fixtures::Suite;
+use co_fixtures::store::{Clones, git};
+use co_store::roster::Session;
+use co_store::store::{Store, StoreError, Writer, Writers};
+use co_store::task::{NoCarry, Tasks};
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+/// A main checkout whose `.tasks` is the `tasks` branch, written by the manager.
+struct Branch {
+    store: Store,
+    root: PathBuf,
+    build: Build,
+    routing: Routing,
+    manager: Session,
+    _clones: Clones,
+}
+
+impl Branch {
+    fn open() -> Result<Branch, Box<dyn Error>> {
+        let clones = Clones::open();
+        let main = clones.clone("main");
+        let build = Build::compiled();
+        Ok(Branch {
+            store: clones.store(&main, Writers::Any),
+            root: main.join(".tasks"),
+            routing: Config::load(&build)?.routing,
+            build,
+            manager: Session {
+                id: "local_manager".into(),
+                claude: None,
+            },
+            _clones: clones,
+        })
+    }
+
+    /// A new task's id.
+    fn create(&self, title: &str) -> Result<String, Box<dyn Error>> {
+        let writer = Writer {
+            session: &self.manager,
+            routing: &self.routing,
+            carry: &mut NoCarry,
+        };
+        Ok(self
+            .store
+            .create(title, &["ada/company".into()], writer, &self.build)?
+            .id)
+    }
+
+    /// `text` written as the task's `plan.md` by a write of `kind`: `plan.md` is `co plan`'s.
+    fn plan(&self, task_id: &str, text: &str, kind: &str) -> Result<(), StoreError> {
+        self.store.write(|write| {
+            write.replace(task_id, "plan.md", |_| Ok::<_, StoreError>(text.to_owned()), kind)?;
+            Ok(())
+        })
+    }
+
+    /// The branch's last commit, as a snapshot names it.
+    fn place(&self) -> String {
+        let head = git(&self.root, &["rev-parse", "HEAD"]);
+        format!("tasks at {}", &head[..12])
+    }
+}
+
+/// test_scan's `Snapshot` readers: the tasks are the branch's last commit, so a line or a folder no write committed
+/// has no say.
+#[test]
+fn a_snapshot_reads_the_tasks_its_branch_last_committed() -> Outcome {
+    let branch = Branch::open()?;
+    let first = branch.create("first")?;
+    let second = branch.create("second")?;
+    let log = branch.root.join(&second).join("events.jsonl");
+    OpenOptions::new()
+        .append(true)
+        .open(log)?
+        .write_all(b"not an event\n")?;
+    fs::create_dir(branch.root.join("T-0099"))?;
+    fs::copy(
+        branch.root.join(&first).join("events.jsonl"),
+        branch.root.join("T-0099/events.jsonl"),
+    )?;
+    let on_disk = branch.store.tasks()?;
+    assert_eq!(on_disk.broken.keys().collect::<Vec<_>>(), [&second]);
+    let snapshot = branch.store.snapshot()?;
+    let committed = snapshot.tasks()?;
+    let ids: Vec<&str> = committed.tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(
+        (ids, committed.broken.len()),
+        (vec![first.as_str(), second.as_str()], 0)
+    );
+    assert_eq!(snapshot.place(), branch.place());
+    Ok(())
+}
+
+/// A link the branch holds is no file, so its target's log reads as no task; nor is a folder without a log one.
+#[test]
+fn a_link_or_a_folder_without_a_log_on_the_branch_is_no_task() -> Outcome {
+    let branch = Branch::open()?;
+    let first = branch.create("first")?;
+    fs::create_dir(branch.root.join("T-0099"))?;
+    symlink(
+        format!("../{first}/events.jsonl"),
+        branch.root.join("T-0099/events.jsonl"),
+    )?;
+    fs::create_dir(branch.root.join("T-0098"))?;
+    fs::write(branch.root.join("T-0098/notes.md"), "a note\n")?;
+    git(&branch.root, &["add", "T-0099/events.jsonl", "T-0098/notes.md"]);
+    git(&branch.root, &["commit", "-q", "-m", "a link"]);
+    let snapshot = branch.store.snapshot()?;
+    assert_eq!(snapshot.folders()?.into_iter().collect::<Vec<_>>(), [first]);
+    assert!(!snapshot.listed("T-0099/events.jsonl"));
+    Ok(())
+}
+
+/// A checkout with no store and no branch to check out holds no task and no plan.
+#[test]
+fn a_checkout_without_a_store_holds_no_task() -> Outcome {
+    let clones = Clones::open();
+    let store = clones.store(&clones.clone("main"), Writers::Any);
+    let snapshot = store.snapshot()?;
+    assert!(snapshot.tasks()?.tasks.is_empty());
+    assert_eq!(snapshot.place(), "tasks, which has no commit");
+    assert_eq!(snapshot.planned("T-0001")?, "");
+    Ok(())
+}
+
+/// test_task's take and unassign: the plan is as `co plan` last committed it; a hand edit committed by another write
+/// or left on disk decides nothing.
+#[test]
+fn the_plan_is_as_co_plan_last_committed_it() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("planned")?;
+    let other = branch.create("unplanned")?;
+    branch.plan(&task, "| row | free |\n", "plan.md")?;
+    branch.plan(&task, "| row | mine |\n", "notes")?;
+    fs::write(branch.root.join(&task).join("plan.md"), "| row | yours |\n")?;
+    let snapshot = branch.store.snapshot()?;
+    assert_eq!(snapshot.planned(&task)?, "| row | free |\n");
+    assert_eq!(snapshot.planned(&other)?, "");
+    assert_eq!(snapshot.planned("t-0001")?, "", "no task is spelt so");
+    branch.plan(&task, "| row | dev-10 |\n", "plan.md")?;
+    assert_eq!(
+        snapshot.planned(&task)?,
+        "| row | free |\n",
+        "a snapshot is the commit it resolved"
+    );
+    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | dev-10 |\n");
+    Ok(())
+}
+
+/// A take reads the plan under the store lock: a snapshot taken inside a write is the last write's commit.
+#[test]
+fn a_snapshot_taken_inside_a_write_reads_the_last_write() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("planned")?;
+    branch.plan(&task, "| row | free |\n", "plan.md")?;
+    let read = branch.store.write(|_| branch.store.snapshot()?.planned(&task))?;
+    assert_eq!(read, "| row | free |\n");
+    Ok(())
+}
+
+/// A plain folder commits nothing: its plan is the file.
+#[test]
+fn a_plain_folder_plans_its_file() -> Outcome {
+    let suite = Suite::open()?;
+    let root = suite.root().join("tasks");
+    fs::create_dir_all(root.join("T-0001"))?;
+    fs::write(root.join("T-0001/plan.md"), "| row | free |\n")?;
+    let store = Store::folder(&root);
+    assert_eq!(store.snapshot()?.planned("T-0001")?, "| row | free |\n");
+    Ok(())
+}

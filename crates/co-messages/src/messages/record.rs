@@ -1,0 +1,425 @@
+//! The lines of the messages log: a message sent, a read mark, a meeting called and decided, an ask parked, a pull
+//! request an ask waits on settled, the ask gate switched, and the genesis line the daemon's own file starts with. Each
+//! line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
+//! read alike.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::ops::Not;
+use std::str::FromStr;
+
+use co_core::{At, PullRequestRef, PythonJson};
+use serde::{Deserialize, Deserializer, Serialize};
+use thiserror::Error;
+
+/// The format version each line carries as `v`.
+pub const VERSION: u8 = 1;
+
+/// A text that is no id of its kind: its prefix and at least four digits, as co numbers them.
+#[derive(Debug, Error)]
+#[error("{text:?} is no {kind} id, such as {kind}-0001")]
+pub struct IdError {
+    text: String,
+    kind: &'static str,
+}
+
+/// Declares an id written as a prefix and a number of at least four digits, and its parse, display and order.
+macro_rules! numbered {
+    ($(#[$doc:meta])* $name:ident, $kind:literal) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $name(u32);
+
+        impl FromStr for $name {
+            type Err = IdError;
+
+            /// Only the spelling co writes reads back: `M-7`, `M-+007` and `M-00007` are no ids, so each id has one
+            /// spelling.
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                text.strip_prefix(concat!($kind, "-"))
+                    .and_then(|digits| digits.parse().ok())
+                    .map(Self)
+                    .filter(|id| id.to_string() == text)
+                    .ok_or_else(|| IdError { text: text.to_owned(), kind: $kind })
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = IdError;
+
+            fn try_from(text: String) -> Result<Self, Self::Error> {
+                text.parse()
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, concat!($kind, "-{:04}"), self.0)
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(id: $name) -> Self {
+                id.to_string()
+            }
+        }
+    };
+}
+
+numbered!(
+    /// A message's id, `M-0001` on, ordered by its number, not its text. In the log and on the daemon's
+    /// socket it is its text.
+    MessageId,
+    "M"
+);
+
+numbered!(
+    /// A meeting's id in the log, `G-0001` on. No co calls a meeting now; the lines logged while one did still read.
+    MeetingId,
+    "G"
+);
+
+impl MessageId {
+    /// The first id the daemon hands out, past every one Python's co logged.
+    pub const DAEMON: MessageId = MessageId(200_000);
+
+    /// The id after this one. The last id there is stays itself, and an append refuses it as taken.
+    pub fn next(self) -> MessageId {
+        MessageId(self.0.saturating_add(1))
+    }
+
+    /// The ids `text` cites, each once, lowest first: each word spelled as co spells an id.
+    pub fn cited(text: &str) -> BTreeSet<MessageId> {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter_map(|word| word.parse().ok())
+            .collect()
+    }
+}
+
+/// When a message reaches its recipient's session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Wake {
+    /// Prompts a live session at once and resumes a down one.
+    Now,
+    /// Waits for the session's next wake, and shows as one line with its next `co` command.
+    Ride,
+}
+
+impl<'de> Deserialize<'de> for Wake {
+    /// A value from a later co reads as `Now`: prompting loses no message to a rule this co cannot read.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(if String::deserialize(deserializer)? == "ride" {
+            Wake::Ride
+        } else {
+            Wake::Now
+        })
+    }
+}
+
+/// One message as the log holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    /// Its number in the log.
+    pub id: MessageId,
+    /// When it was logged.
+    pub at: At,
+    /// The sending member's id, or a sender no roster names: [`WATCHER`](super::WATCHER), [`PANEL`](super::PANEL).
+    pub sender: String,
+    /// The sender's name as recipients read it.
+    pub name: String,
+    /// The members it reached, by id.
+    pub to: Vec<String>,
+    /// What its sender addressed: a member, a name, a role or `manager`.
+    pub address: String,
+    /// Its words.
+    pub text: String,
+    /// The meeting it belongs to: such a message is answered in the meeting, never by a private reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting: Option<MeetingId>,
+    /// A notice asks no answer, so it never keeps its recipient busy.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub notice: bool,
+    /// A review for a busy reviewer that may go to a free performance engineer.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub no_deadline: bool,
+    /// An answer to the recipient's own message: it summons no harness turn.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub answer: bool,
+    /// The ask it resolves for its sender: the one an answer answers, or a hand passes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<MessageId>,
+    /// An offer of a free plan row to one free member of its role: it prompts, and asks no answer.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub offer: bool,
+    /// When it reaches its recipient, as logged; an older line has none ([`Sent::wakes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<Wake>,
+}
+
+/// A member's mark that it read a message in full.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Read {
+    /// The message read.
+    pub id: MessageId,
+    /// The member who read it.
+    pub reader: String,
+    /// When.
+    pub at: At,
+}
+
+/// A meeting as its caller called it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Called {
+    /// Its number in the log.
+    pub id: MeetingId,
+    /// When it was called.
+    pub at: At,
+    /// What it decides.
+    pub topic: String,
+    /// The member who called it.
+    pub caller: String,
+    /// Its members, the caller first.
+    pub attendees: Vec<String>,
+    /// The task whose folder records its decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+}
+
+/// The decision that closes a meeting, with the member who acts on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decided {
+    /// The meeting decided.
+    pub id: MeetingId,
+    /// When.
+    pub at: At,
+    /// The member who decided: its caller, or a manager.
+    pub by: String,
+    /// The decision's words.
+    pub decision: String,
+    /// The member who acts on it.
+    pub owner: String,
+}
+
+/// The first line of the daemon's own log: the tasks branch's commit its history was copied from, and that history's
+/// hash, where its hash chain starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Genesis {
+    /// When the daemon started its log.
+    pub at: At,
+    /// The commit of the tasks branch the history was copied from.
+    pub tasks: String,
+    /// The SHA-256 of the history's bytes, in hex.
+    pub history: String,
+}
+
+/// A line of the store's log that Python's co wrote, as the daemon's own file keeps it: byte for byte, and with where
+/// Python wrote it, so an audit tells it from a line of the daemon's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Imported {
+    /// The line, without its end.
+    pub line: String,
+    /// The file of the store's log it was read from, by its name then.
+    pub file: String,
+    /// Where it starts in that file, in bytes.
+    pub offset: u64,
+}
+
+/// What returns a parked ask to its member's queue, written as `co msg park --until` reads it: a message's id, a pull
+/// request's link or a moment.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Until {
+    /// An answer to this message: one sent as an answer that names it as its `reply`.
+    Answer(MessageId),
+    /// This pull request merged or closed, so a pull request closed unmerged never parks an ask for good.
+    Settled(PullRequestRef),
+    /// This moment.
+    Time(At),
+}
+
+/// A text that names no event a park waits for.
+#[derive(Debug, Error)]
+#[error(
+    "{0:?} names no message, pull request or time: give M-0001, https://github.com/<owner>/<repo>/pull/<n> or \
+         2026-12-17T18:00:00+00:00"
+)]
+pub struct UntilError(String);
+
+impl FromStr for Until {
+    type Err = UntilError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if let Ok(id) = text.parse() {
+            return Ok(Until::Answer(id));
+        }
+        if let Ok(pr) = text.parse() {
+            return Ok(Until::Settled(pr));
+        }
+        text.parse().map(Until::Time).map_err(|_| UntilError(text.to_owned()))
+    }
+}
+
+impl fmt::Display for Until {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Until::Answer(id) => id.fmt(f),
+            Until::Settled(pr) => pr.fmt(f),
+            Until::Time(at) => at.fmt(f),
+        }
+    }
+}
+
+impl TryFrom<String> for Until {
+    type Error = UntilError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<Until> for String {
+    fn from(until: Until) -> Self {
+        until.to_string()
+    }
+}
+
+/// A member's park of an ask in its queue: out of the queue until an event, for a reason it gives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Parked {
+    /// The ask parked.
+    pub id: MessageId,
+    /// The member whose ask it is.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// The event that returns it.
+    pub until: Until,
+    /// Why it waits.
+    pub reason: String,
+}
+
+/// The daemon's word that a pull request an ask is parked until merged or closed, read from GitHub after
+/// `watch.github` reported it: each ask parked until it returns to its member's queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settled {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// When GitHub read it settled.
+    pub at: At,
+}
+
+/// An ask sent as a merge line (`co msg send --merge`): the pull request its author asks to have merged and the head
+/// it names. That pull request's merge answers it; a close unmerged leaves it open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeLine {
+    /// The ask.
+    pub id: MessageId,
+    /// Its author.
+    pub by: String,
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The head its author asks to have merged.
+    pub sha: String,
+    /// The main commit that head was tested on; none in a line written before co named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested_on: Option<String>,
+}
+
+/// How a pull request merged, as GitHub reads it: the head it merged and the commit the merge made on its base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Merge {
+    /// The head merged.
+    pub head: String,
+    /// The merge's commit.
+    pub commit: String,
+}
+
+/// The daemon's word that a pull request a merge line names merged, read from GitHub after `watch.github` reported
+/// it: each open merge line naming it is answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Merged {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// When GitHub read it merged.
+    pub at: At,
+    /// The head it merged.
+    pub head: String,
+    /// The commit the merge made on its base.
+    pub commit: String,
+}
+
+/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it refuses its member's
+/// forward steps until answered, handed on or parked; an `ungated` line ends that.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Switch {
+    /// The manager's session.
+    pub by: String,
+    /// When.
+    pub at: At,
+}
+
+/// One line of the messages log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Record {
+    /// A message sent.
+    Sent(Sent),
+    /// A read mark.
+    Read(Read),
+    /// A meeting called.
+    Meeting(Called),
+    /// A meeting decided.
+    Decided(Decided),
+    /// An ask parked.
+    Parked(Parked),
+    /// A pull request an ask waits on merged or closed.
+    Settled(Settled),
+    /// An ask sent as a merge line.
+    #[serde(rename = "merge_line")]
+    MergeLine(MergeLine),
+    /// A pull request a merge line names merged.
+    Merged(Merged),
+    /// The ask gate turned on.
+    Gated(Switch),
+    /// The ask gate turned off.
+    Ungated(Switch),
+    /// Where the daemon's log starts.
+    Genesis(Genesis),
+    /// A line Python's co wrote to the store's log, in the daemon's own file.
+    Imported(Imported),
+}
+
+/// A record's line: the format's version, the record's kind and fields, then in the daemon's own file its chain, in the
+/// order they are written.
+#[derive(Serialize)]
+struct Versioned<'a> {
+    v: u8,
+    #[serde(flatten)]
+    record: &'a Record,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chain: Option<&'a str>,
+}
+
+impl Record {
+    /// The line as the Python co writes it, without its newline. A read mark escapes every character past ASCII, as
+    /// Python's default does; the other kinds keep them, as their writers ask.
+    pub fn line(&self) -> Result<String, serde_json::Error> {
+        self.write(None)
+    }
+
+    /// The line as the daemon's own file holds it: [`Record::line`] with `chain` as its last key.
+    pub(crate) fn chained(&self, chain: &str) -> Result<String, serde_json::Error> {
+        self.write(Some(chain))
+    }
+
+    fn write(&self, chain: Option<&str>) -> Result<String, serde_json::Error> {
+        let ascii = matches!(self, Record::Read(_));
+        PythonJson { ascii }.write(&Versioned {
+            v: VERSION,
+            record: self,
+            chain,
+        })
+    }
+}

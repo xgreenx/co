@@ -1,0 +1,413 @@
+//! One reading: a headless Claude session given the note, whose only tools are the look-ups.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use co_core::company::OWNER;
+use co_core::{Command, CommandRunner, Env, RunError};
+use co_usage::Tokens;
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::config::ReaderToml;
+use crate::reading::{Answer, Judged, SCHEMA, Session, Unproved};
+use crate::screen::Screen;
+
+/// The session's whole system prompt, the owner's name written `{owner}`.
+const PROMPT: &str = include_str!("prompt.md");
+/// The tool server's name, and the rule that lets the session call each of its tools.
+const SERVER: &str = "look";
+const TOOLS: &str = "mcp__look";
+/// How long one reading may take.
+const DEADLINE: Duration = Duration::from_secs(10 * 60);
+/// The caller's variables the session keeps: its PATH, home and user, so it signs in as the user does, and its locale.
+const KEPT: [&str; 4] = ["PATH", "HOME", "USER", "LANG"];
+/// What it runs with besides: none of the company's context, and the
+/// five-minute cache, whose writes cost 1.25 times the input and not twice: a reading's turns follow one another at once.
+const SET: [(&str, &str); 4] = [
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+    ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1"),
+    ("FORCE_PROMPT_CACHING_5M", "1"),
+];
+
+/// The environment a session runs with: [`KEPT`] of `caller`, and [`SET`].
+pub(crate) fn bare(caller: &Env) -> Env {
+    let kept = KEPT.iter().filter_map(|name| {
+        let (name, value) = caller.0.get_key_value(&OsString::from(name))?;
+        Some((name.clone(), value.clone()))
+    });
+    let set = SET
+        .iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+    Env(kept.chain(set).collect()).attaching_nothing()
+}
+
+/// `document` as the JSON a session is given, each `@` escaped.
+pub(crate) fn input(document: &impl Serialize) -> Result<String, serde_json::Error> {
+    Ok(serde_json::to_string_pretty(document)?.replace('@', "\\u0040"))
+}
+
+/// What the reader is given of one note.
+#[derive(Clone, Debug, Serialize)]
+pub struct Asked<'n, N> {
+    /// The note, as its ledger holds it.
+    pub note: &'n N,
+    /// Its text.
+    #[serde(skip)]
+    pub text: &'n str,
+    /// Whether it names an event.
+    #[serde(skip)]
+    pub event: bool,
+    /// What we have already that is nearest to it.
+    pub have: Vec<Opened>,
+    /// The live notes it ends once it is live, each whole.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<&'n N>,
+    /// Its source and what shows the harm, opened: the text around each quote.
+    pub opened: Vec<Opened>,
+    /// How often its event fired in the last week; none for a topic note, or when nobody counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fired: Option<u32>,
+    /// Places where it fired; the reader numbers them from 1.
+    pub places: Vec<Opened>,
+}
+
+/// A place a note names, and the text that stands there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {
+    /// Where.
+    pub place: String,
+    /// What stands there; what was looked for and not found is said in words.
+    pub text: String,
+}
+
+impl Opened {
+    /// The place as the reader may see it.
+    pub fn shown(self, screen: &Screen<'_>) -> Opened {
+        Opened {
+            place: screen.shown(self.place),
+            text: screen.shown(self.text),
+        }
+    }
+}
+
+/// Starts readings.
+pub struct Reader<'r> {
+    /// What runs `claude`.
+    pub runner: &'r dyn CommandRunner,
+    /// The program to run, `Home::claude`.
+    pub program: PathBuf,
+    /// The model and its cap.
+    pub config: &'r ReaderToml,
+    /// The command line that serves the look-ups.
+    pub server: Vec<String>,
+    /// The caller's environment, of which the session keeps [`KEPT`].
+    pub env: Env,
+    /// The folder it runs in.
+    pub folder: PathBuf,
+}
+
+/// Why a reading gave no verdict. The note stays as it was.
+#[derive(Debug, Error)]
+pub enum ReadError {
+    /// The question did not write, or an answer did not read.
+    #[error("the reader's {what}: {source}")]
+    Json {
+        /// Which text.
+        what: &'static str,
+        /// Why.
+        source: serde_json::Error,
+    },
+    /// claude did not run to its end.
+    #[error("the reader: {0}")]
+    Run(#[from] RunError),
+    /// The model had no look-ups, so it judged from the note alone.
+    #[error("the reader's look-ups did not reach it")]
+    Unserved {
+        /// What it cost.
+        spent: Tokens,
+    },
+    /// claude ended without an answer.
+    #[error("the reader gave no answer: {said}")]
+    Unanswered {
+        /// What it says.
+        said: String,
+        /// What it cost until then.
+        spent: Tokens,
+    },
+    /// Its answer is no verdict.
+    #[error("{source}")]
+    Unproved {
+        /// Why.
+        source: Unproved,
+        /// What it cost.
+        spent: Tokens,
+    },
+}
+
+impl ReadError {
+    /// What the reading cost before it failed; none where claude never said.
+    pub fn spent(&self) -> Option<&Tokens> {
+        match self {
+            ReadError::Unserved { spent } | ReadError::Unanswered { spent, .. } | ReadError::Unproved { spent, .. } => {
+                Some(spent)
+            }
+            ReadError::Json { .. } | ReadError::Run(_) => None,
+        }
+    }
+}
+
+/// `--mcp-config`'s text.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Servers<'s> {
+    mcp_servers: BTreeMap<&'static str, Served<'s>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Served<'s> {
+    command: &'s str,
+    args: &'s [String],
+    /// claude waits for this server, and gives the model its tools, before the first turn.
+    always_load: bool,
+}
+
+/// A line of `--output-format stream-json`.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Line {
+    System {
+        /// The model's tools, on the session's first line.
+        #[serde(default)]
+        tools: Vec<String>,
+    },
+    User {
+        message: Message,
+    },
+    Result(Box<Ending>),
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    content: Content,
+}
+
+/// A message's content: blocks, or a plain text no look-up wrote.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Content {
+    Blocks(Vec<Block>),
+    Other(IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Block {
+    ToolResult {
+        #[serde(default)]
+        is_error: bool,
+        content: Parts,
+    },
+    #[serde(other)]
+    Other,
+}
+
+/// A tool's answer: parts, or one text.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Parts {
+    Many(Vec<Part>),
+    One(String),
+}
+
+#[derive(Deserialize)]
+struct Part {
+    #[serde(default)]
+    text: String,
+}
+
+/// claude's last line.
+#[derive(Deserialize)]
+struct Ending {
+    #[serde(default)]
+    result: Option<String>,
+    #[serde(default)]
+    structured_output: Option<Answer>,
+    #[serde(default)]
+    total_cost_usd: f64,
+    #[serde(rename = "modelUsage", default)]
+    models: BTreeMap<String, Used>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Used {
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_read_input_tokens: u64,
+    cache_creation_input_tokens: u64,
+}
+
+impl Ending {
+    fn spent(&self) -> Tokens {
+        let used = || self.models.values();
+        Tokens {
+            usd: self.total_cost_usd,
+            ..Tokens::counted(
+                used().map(|u| u.input_tokens).sum(),
+                used().map(|u| u.cache_creation_input_tokens).sum(),
+                used().map(|u| u.cache_read_input_tokens).sum(),
+                used().map(|u| u.output_tokens).sum(),
+            )
+        }
+    }
+}
+
+impl Block {
+    /// A look-up's number, with which its answer starts, and the answer, when it was answered.
+    fn answered(&self) -> Option<(u32, String)> {
+        let Block::ToolResult {
+            is_error: false,
+            content,
+        } = self
+        else {
+            return None;
+        };
+        let text = match content {
+            Parts::Many(parts) => &parts.first()?.text,
+            Parts::One(text) => text,
+        };
+        let (number, answer) = text.strip_prefix('#')?.split_once('\n')?;
+        Some((number.parse().ok()?, answer.to_owned()))
+    }
+}
+
+impl Reader<'_> {
+    /// What the reader says of `asked`.
+    pub fn read<N: Serialize>(&self, asked: &Asked<'_, N>) -> Result<Judged, ReadError> {
+        let question = input(asked).map_err(|source| ReadError::Json {
+            what: "question",
+            source,
+        })?;
+        let command = Command::new(self.argv()?, DEADLINE)
+            .env(self.session())
+            .cwd(&self.folder)
+            .input(question);
+        let done = self.runner.run(&command)?;
+        let mut answered = BTreeMap::new();
+        let mut ending = None;
+        let mut served = false;
+        for line in done.stdout.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+            match serde_json::from_slice::<Line>(line) {
+                Ok(Line::User {
+                    message: Message {
+                        content: Content::Blocks(blocks),
+                    },
+                }) => answered.extend(blocks.iter().filter_map(Block::answered)),
+                Ok(Line::System { tools }) => served |= tools.iter().any(|tool| tool.starts_with(TOOLS)),
+                Ok(Line::Result(last)) => ending = Some(*last),
+                Ok(_) => {}
+                Err(source) => {
+                    return Err(ReadError::Json { what: "stream", source });
+                }
+            }
+        }
+        let Some(ending) = ending else {
+            done.checked()?;
+            return Err(ReadError::Unanswered {
+                said: "claude printed no result".to_owned(),
+                spent: Tokens::counted(0, 0, 0, 0),
+            });
+        };
+        let spent = ending.spent();
+        if !served {
+            return Err(ReadError::Unserved { spent });
+        }
+        let Some(answer) = ending.structured_output else {
+            return Err(ReadError::Unanswered {
+                said: ending.result.unwrap_or_else(|| "claude ended without one".to_owned()),
+                spent,
+            });
+        };
+        let session = Session {
+            text: asked.text,
+            event: asked.event,
+            replaces: !asked.replaces.is_empty(),
+            answered: &answered,
+        };
+        match answer.verdict(session) {
+            Ok(verdict) => Ok(Judged {
+                verdict,
+                answer,
+                looked: answered.len(),
+                spent,
+            }),
+            Err(source) => Err(ReadError::Unproved { source, spent }),
+        }
+    }
+
+    fn argv(&self) -> Result<Vec<String>, ReadError> {
+        let (command, args) = self
+            .server
+            .split_first()
+            .map_or(("", &[][..]), |(c, a)| (c.as_str(), a));
+        let servers = Servers {
+            mcp_servers: BTreeMap::from([(
+                SERVER,
+                Served {
+                    command,
+                    args,
+                    always_load: true,
+                },
+            )]),
+        };
+        let servers = serde_json::to_string(&servers).map_err(|source| ReadError::Json {
+            what: "tool server",
+            source,
+        })?;
+        let dollars = self.config.dollars.to_string();
+        let prompt = PROMPT.replace("{owner}", OWNER);
+        let program = self.program.display().to_string();
+        Ok([
+            program.as_str(),
+            "-p",
+            "--model",
+            &self.config.model,
+            "--effort",
+            "high",
+            "--system-prompt",
+            &prompt,
+            "--tools",
+            "",
+            "--allowedTools",
+            TOOLS,
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            &servers,
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--max-budget-usd",
+            &dollars,
+            "--json-schema",
+            SCHEMA.trim_end(),
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ]
+        .map(str::to_owned)
+        .to_vec())
+    }
+
+    fn session(&self) -> Env {
+        bare(&self.env)
+    }
+}

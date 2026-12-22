@@ -1,0 +1,566 @@
+//! `msg.handover`, `msg.sized`, `msg.limited`, `msg.unheard` and `msg.unpublished`: the ringer's and the publisher's
+//! notices from `co-watch`. Each ask names facts the
+//! daemon checks, and the daemon writes the text, so a caller posts nothing of its own as `co-watch`. Beside them, the
+//! watcher's own messages, which the daemon's timed duties send in its process (messages.py's `from_watcher`).
+
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::{At, Clock, CompanySession, MANAGER, MemberName, Refusal, StaffLimits};
+use co_store::publish::{LATE, Stall};
+use co_store::store::{Store, StoreError, Unpublished};
+use jiff::Timestamp;
+use serde_json::value::RawValue;
+use thiserror::Error;
+
+use crate::envelope::{
+    CONTEXT_NOTICE, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, Recipient, SentTo, SizedAsk,
+    SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, WOKEN_LIMIT,
+};
+use crate::members::{Reach, Staff};
+use crate::messages::WatcherNotice;
+use crate::messages::mailroom::{Mailroom, MailroomError};
+use crate::messages::record::{MessageId, Record, Sent, Wake};
+use crate::messages::room::Room;
+use crate::send::Dispatched;
+use co_store::roster::Directory;
+
+/// The ringer's notices over the daemon's mailroom, served to any peer of the daemon's socket: the ringer runs as no
+/// member.
+#[derive(Clone)]
+pub struct WakeNotices {
+    /// The daemon's mailroom.
+    pub room: Arc<Room>,
+    /// Who the members are: whom a notice may name and the managers.
+    pub staff: Arc<dyn Staff>,
+    /// The daemon's clock, which a wake's start is read against.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+    /// The context a woken claude compacts at, which the large-context notice names (co-staff's `COMPACT_WINDOW`).
+    pub compact: u32,
+    /// The task store, whose unpublished commits the publisher's notice names.
+    pub store: Arc<Store>,
+    /// The log the publisher's output goes to, which a failing publish's notice names.
+    pub publish_log: PathBuf,
+    /// Each stall told, by the oldest unpublished commit's time: a backlog's stall is told once.
+    pub told: Arc<Mutex<HashSet<(Stall, Timestamp)>>>,
+}
+
+/// Why a notice was not posted.
+#[derive(Debug, Error)]
+pub enum NoticeError {
+    /// The member named is no member of a task or the staff.
+    #[error("{0} is no member of a task or the staff")]
+    NoMember(CompanySession),
+    /// The wake's start lies ahead of now.
+    #[error("the wake's start, {since}, lies ahead of now, {now}")]
+    Ahead {
+        /// The start asked.
+        since: At,
+        /// The daemon's now.
+        now: At,
+    },
+    /// The wake's start lies before any message named the member: nothing older is the member's to hand over.
+    #[error("the wake's start, {since}, lies before any message to or from {member}")]
+    Before {
+        /// The start asked.
+        since: At,
+        /// The member asked.
+        member: CompanySession,
+    },
+    /// The ask names no message the wake was woken for.
+    #[error("a hand-over names the messages its wake was woken for, and this names none")]
+    NoWoken,
+    /// The ask names more messages than one hand-over does.
+    #[error("{0} messages are more than the {WOKEN_LIMIT} one hand-over names")]
+    TooMany(usize),
+    /// The ask names a message twice.
+    #[error("{0} is named twice")]
+    Twice(MessageId),
+    /// The ask names a message the member was never sent.
+    #[error("{id} is no message to {member}")]
+    NotTo {
+        /// The message named.
+        id: MessageId,
+        /// The member asked.
+        member: CompanySession,
+    },
+    /// Origin's branch has every commit of the store.
+    #[error("the task store is published: there is nothing to tell")]
+    Published,
+    /// The oldest unpublished commit waited no longer than a failing publish is told after.
+    #[error("{waiting}: a failing publish is told once its oldest commit waited {} s", LATE.as_secs())]
+    NotLate {
+        /// What origin's branch lacks.
+        waiting: Unpublished,
+    },
+    /// This stall of this backlog was told already.
+    #[error("{waiting}: the managers were told of this already")]
+    Told {
+        /// What origin's branch lacks.
+        waiting: Unpublished,
+    },
+    /// The store did not read.
+    #[error("the task store did not read: {0}")]
+    Store(#[from] StoreError),
+    /// The context is no more than a compacted wake reads.
+    #[error("{tokens} tokens is no large context: the notice is for more than {CONTEXT_NOTICE}")]
+    Small {
+        /// The tokens asked.
+        tokens: u64,
+    },
+    /// The staff could not be read, or names no manager.
+    #[error(transparent)]
+    Staff(#[from] Refusal),
+    /// The notice could not be logged.
+    #[error("the notice did not log: {0}")]
+    Log(#[from] MailroomError),
+}
+
+impl WakeNotices {
+    /// Tells `ask.member` that its wake for `ask.woken`, started at `ask.since`, has ended, and which messages it sent
+    /// since: the woken messages are checked and the sent ones read from the fold under one read; the notice is
+    /// written outside the lock and logged under a write.
+    pub fn handover(&self, ask: HandoverAsk) -> Result<HandedOver, NoticeError> {
+        let now: At = self.clock.now().into();
+        if ask.since > now {
+            return Err(NoticeError::Ahead { since: ask.since, now });
+        }
+        WakeNotices::bounded(&ask.woken)?;
+        let reach = self.member(&ask.member, now)?;
+        let member = ask.member.as_str();
+        let sent = self.room.read(|mailroom| {
+            let traffic = mailroom.traffic();
+            if let Some(&id) = ask.woken.iter().find(|&&id| !traffic.received(member, id)) {
+                return Err(NoticeError::NotTo {
+                    id,
+                    member: ask.member.clone(),
+                });
+            }
+            if !traffic.known_by(member, ask.since) {
+                return Err(NoticeError::Before {
+                    since: ask.since,
+                    member: ask.member.clone(),
+                });
+            }
+            Ok(traffic.sent_since(member, ask.since))
+        })?;
+        let text = Handover {
+            woken: &ask.woken,
+            sent: &sent,
+        }
+        .to_string();
+        let notice = self.post(
+            &reach,
+            WatcherNotice {
+                address: member.to_owned(),
+                to: vec![member.to_owned()],
+                text,
+                at: now,
+                // The restarted session is waiting on it: what it missed is its next step.
+                wake: Wake::Now,
+            },
+        )?;
+        Ok(HandedOver { notice, sent })
+    }
+
+    /// Refuses a woken list that is empty, longer than [`WOKEN_LIMIT`], or names a message twice.
+    fn bounded(woken: &[MessageId]) -> Result<(), NoticeError> {
+        if woken.is_empty() {
+            return Err(NoticeError::NoWoken);
+        }
+        if woken.len() > WOKEN_LIMIT {
+            return Err(NoticeError::TooMany(woken.len()));
+        }
+        let mut seen = HashSet::with_capacity(woken.len());
+        match woken.iter().find(|&&id| !seen.insert(id)) {
+            Some(&id) => Err(NoticeError::Twice(id)),
+            None => Ok(()),
+        }
+    }
+
+    /// Tells the managers that `ask.member`'s wake read `ask.tokens` of context in its last call.
+    pub fn sized(&self, ask: SizedAsk) -> Result<SentTo, NoticeError> {
+        if ask.tokens <= CONTEXT_NOTICE {
+            return Err(NoticeError::Small { tokens: ask.tokens });
+        }
+        let now: At = self.clock.now().into();
+        let reach = self.member(&ask.member, now)?;
+        let text = Large {
+            name: reach.directory.label(ask.member.as_str()),
+            member: &ask.member,
+            tokens: ask.tokens,
+            compact: self.compact,
+        }
+        .to_string();
+        let managers = reach.directory.resolve(MANAGER)?;
+        self.post(
+            &reach,
+            WatcherNotice {
+                address: MANAGER.to_owned(),
+                to: managers,
+                text,
+                at: now,
+                wake: Wake::Now,
+            },
+        )
+    }
+
+    /// Tells `ask.member`, whose last turn its plan's limit ended, to go on.
+    pub fn limited(&self, ask: LimitedAsk) -> Result<SentTo, NoticeError> {
+        let now: At = self.clock.now().into();
+        let reach = self.member(&ask.member, now)?;
+        let member = ask.member.as_str();
+        self.post(
+            &reach,
+            WatcherNotice {
+                address: member.to_owned(),
+                to: vec![member.to_owned()],
+                text: LIMITED.to_owned(),
+                at: now,
+                wake: Wake::Now,
+            },
+        )
+    }
+
+    /// Tells the sender of each message in `ask.ids` that `ask.member` still has not read, one notice a sender. A
+    /// sender that is no member now, as the watcher itself, is told nothing.
+    pub fn unheard(&self, ask: UnheardAsk) -> Result<Vec<SentTo>, NoticeError> {
+        let now: At = self.clock.now().into();
+        let reach = self.member(&ask.member, now)?;
+        let member = ask.member.as_str();
+        let asked: HashSet<MessageId> = ask.ids.into_iter().collect();
+        let mut waiting: BTreeMap<String, Vec<MessageId>> = BTreeMap::new();
+        self.room.read(|mailroom| {
+            for sent in mailroom.inbox(member).unread().filter(|sent| asked.contains(&sent.id)) {
+                waiting.entry(sent.sender.clone()).or_default().push(sent.id);
+            }
+        });
+        waiting
+            .into_iter()
+            .filter(|(sender, _)| reach.directory.names.contains_key(sender))
+            .map(|(sender, ids)| {
+                let text = Unheard {
+                    name: reach.directory.label(member),
+                    ids: &ids,
+                }
+                .to_string();
+                self.post(
+                    &reach,
+                    WatcherNotice {
+                        address: sender.clone(),
+                        to: vec![sender],
+                        text,
+                        at: now,
+                        wake: Wake::Now,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Tells the managers that the task store is not published, as `ask.stall` says, once per stall of one backlog.
+    pub fn unpublished(&self, ask: UnpublishedAsk) -> Result<SentTo, NoticeError> {
+        let now: At = self.clock.now().into();
+        let waiting = self.store.unpublished()?.ok_or(NoticeError::Published)?;
+        if ask.stall == Stall::Failing && waiting.age(Timestamp::from(now)) <= LATE {
+            return Err(NoticeError::NotLate { waiting });
+        }
+        let reach = self.staff.reach(now)?;
+        let managers = reach.directory.resolve(MANAGER)?;
+        let key = (ask.stall, waiting.since);
+        if !self.told().insert(key) {
+            return Err(NoticeError::Told { waiting });
+        }
+        let text = Stalled {
+            stall: ask.stall,
+            waiting,
+            log: &self.publish_log,
+        }
+        .to_string();
+        let posted = self.post(
+            &reach,
+            WatcherNotice {
+                address: MANAGER.to_owned(),
+                to: managers,
+                text,
+                at: now,
+                wake: Wake::Now,
+            },
+        );
+        if posted.is_err() {
+            self.told().remove(&key);
+        }
+        posted
+    }
+
+    fn told(&self) -> MutexGuard<'_, HashSet<(Stall, Timestamp)>> {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The staff at `now`, refused unless it names `member`.
+    fn member(&self, member: &CompanySession, now: At) -> Result<Reach, NoticeError> {
+        let reach = self.staff.reach(now)?;
+        if !reach.directory.names.contains_key(member.as_str()) {
+            return Err(NoticeError::NoMember(member.clone()));
+        }
+        Ok(reach)
+    }
+
+    /// Logs `notice` from `co-watch` in the daemon's mailroom.
+    fn post(&self, reach: &Reach, notice: WatcherNotice) -> Result<SentTo, NoticeError> {
+        notice.post(&self.room, &reach.directory)
+    }
+}
+
+impl Handler for WakeNotices {
+    fn routes(&self) -> &'static [&'static str] {
+        &[
+            HandoverRoute::NAME,
+            SizedRoute::NAME,
+            LimitedRoute::NAME,
+            UnheardRoute::NAME,
+            UnpublishedRoute::NAME,
+        ]
+    }
+
+    fn handle(&self, _: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+        match route {
+            HandoverRoute::NAME => HandoverRoute::reply(ask, |ask| self.handover(ask)),
+            SizedRoute::NAME => SizedRoute::reply(ask, |ask| self.sized(ask)),
+            LimitedRoute::NAME => LimitedRoute::reply(ask, |ask| self.limited(ask)),
+            UnheardRoute::NAME => UnheardRoute::reply(ask, |ask| self.unheard(ask)),
+            UnpublishedRoute::NAME => UnpublishedRoute::reply(ask, |ask| self.unpublished(ask)),
+            other => Reply::Refused(format!("no route {other}")),
+        }
+    }
+}
+
+/// The watcher's own messages to an address, which its timed duties send, logged as Python's `from_watcher` logs
+/// them: the address resolves as `co msg send` resolves it, so a role with standing members reaches one free member and
+/// `manager` every manager. Where a pause would refuse the send, as a paused recipient of a list or a role whose every
+/// member is paused does, it goes to the paused ones too and waits for the resume, which rings it. When every
+/// recipient is off it goes to the managers.
+#[derive(Clone)]
+pub struct WatcherSends {
+    /// The daemon's mailroom.
+    pub room: Arc<Room>,
+    /// Who the members are: whom an address reaches and who is paused.
+    pub staff: Arc<dyn Staff>,
+    /// The time each message is logged at.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+    /// What the members never take: a message to a role passes over one it keeps.
+    pub limits: Arc<StaffLimits>,
+}
+
+impl WatcherSends {
+    /// Logs `text` to `address` from the watcher, a notice when `notice` and otherwise a message that waits on an
+    /// answer, reaching its recipients as `wake` says, and answers its id. The staff is read before the mailroom's
+    /// lock; under it, only the choice of recipient and the append run.
+    pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
+        let at: At = self.clock.now().into();
+        let reach = self.staff.reach(at)?;
+        let to = reach.directory.resolve(address)?;
+        let (address, to) = match reach.but_off(to, &self.limits) {
+            Ok(to) => (address, to),
+            Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
+        };
+        let staged = |mailroom: &Mailroom| {
+            let draft = Sent {
+                notice,
+                ..WatcherNotice {
+                    address: address.to_owned(),
+                    to: Vec::new(),
+                    text: text.to_owned(),
+                    at,
+                    wake,
+                }
+                .sent(mailroom.next_id())
+            };
+            let Dispatched { to, .. } = match reach.recipients(&draft, to.clone(), mailroom, &self.limits) {
+                Ok(dispatched) => dispatched,
+                Err(_) => {
+                    let unpaused = Reach {
+                        directory: Arc::clone(&reach.directory),
+                        paused: BTreeMap::new(),
+                    };
+                    unpaused.recipients(&draft, to, mailroom, &self.limits)?
+                }
+            };
+            let sent = Sent { to, ..draft };
+            Ok::<_, NoticeError>((vec![Record::Sent(sent.clone())], sent.id))
+        };
+        self.room
+            .append(staged, |_, id| id)
+            .map_err(|e| e.or(NoticeError::from))
+    }
+}
+
+impl WatcherNotice {
+    /// Logs it in `room`'s mailroom, as Python's `notice` and `from_watcher` log one, and says who got it by
+    /// `directory`'s names. A watcher's notice prompts its recipients, so the ringer rings or wakes each as for any
+    /// message due, and a recipient's parked wait counts as rung.
+    pub(crate) fn post(self, room: &Room, directory: &Directory) -> Result<SentTo, NoticeError> {
+        let sessions: Vec<CompanySession> = self
+            .to
+            .iter()
+            .map(|member| {
+                member
+                    .parse()
+                    .map_err(|e| Refusal::new(format!("recipient {member} has no session id: {e}")))
+            })
+            .collect::<Result<_, Refusal>>()?;
+        room.append(
+            |mailroom| {
+                let sent = self.sent(mailroom.next_id());
+                Ok::<_, NoticeError>((vec![Record::Sent(sent.clone())], sent))
+            },
+            |_, sent| {
+                let to = sessions
+                    .into_iter()
+                    .map(|session| Recipient {
+                        name: MemberName(directory.label(session.as_str()).to_owned()),
+                        rang: sent.prompts() && room.parked(session.as_str()),
+                        session,
+                        deaf: None,
+                    })
+                    .collect();
+                SentTo {
+                    id: sent.id,
+                    to,
+                    unopened: Vec::new(),
+                    passed_over: Vec::new(),
+                }
+            },
+        )
+        .map_err(|e| e.or(NoticeError::from))
+    }
+}
+
+/// Python's `HANDOVER`: what the member's session is told once a wake that ran beside it has ended.
+struct Handover<'a> {
+    woken: &'a [MessageId],
+    sent: &'a [MessageId],
+}
+
+impl fmt::Display for Handover<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "A headless wake of this session ran beside you for {}",
+            Ids(self.woken)
+        )?;
+        write!(f, " and has ended. Its work is not in your conversation: ")?;
+        if self.sent.is_empty() {
+            write!(f, "it sent no message")?;
+        } else {
+            write!(f, "it sent {} (`co msg inbox --all | tail -60`)", Ids(self.sent))?;
+        }
+        write!(f, ". Read your threads and branches before you redo or continue it.")
+    }
+}
+
+/// Python's `sized` text: what the managers are told of a wake that read more context than a compacted one does.
+struct Large<'a> {
+    name: &'a str,
+    member: &'a CompanySession,
+    tokens: u64,
+    compact: u32,
+}
+
+impl fmt::Display for Large<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} ({})'s wake read {} tokens of context in its last call, past {}: claude did not compact it at \
+             CLAUDE_CODE_AUTO_COMPACT_WINDOW={}, so each cold wake writes that history to the cache again. A claude \
+             release may have dropped the variable.",
+            self.name,
+            self.member,
+            Grouped(self.tokens),
+            Grouped(CONTEXT_NOTICE),
+            self.compact,
+        )
+    }
+}
+
+/// What a member is told whose last turn its plan's usage limit ended, once the plan answers again.
+const LIMITED: &str = "The plan's usage limit ended your last turn, and the plan answers again. Go on with what that turn \
+                       left unfinished.";
+
+/// What a sender is told of its messages to a member whose session was rung twice for them and sits idle.
+struct Unheard<'a> {
+    name: &'a str,
+    ids: &'a [MessageId],
+}
+
+impl fmt::Display for Unheard<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} has not read {}: its session was rung twice and sits idle. Do not wait on it: ask its team lead or \
+             another member.",
+            self.name,
+            Ids(self.ids)
+        )
+    }
+}
+
+/// What the managers are told of a publish that stopped: publish.py's tells, the push's own words left in its log.
+struct Stalled<'a> {
+    stall: Stall,
+    waiting: Unpublished,
+    log: &'a PathBuf,
+}
+
+impl fmt::Display for Stalled<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.stall {
+            Stall::Refused => write!(
+                f,
+                "The tasks branch on origin has commits this store does not, so nothing is published: {}. Merge them \
+                 by build/task-folder.md, \"A refused publish\".",
+                self.waiting
+            ),
+            Stall::Failing => write!(
+                f,
+                "The task store is not published: {}. Its pushes fail; `co publish` logs why in {}.",
+                self.waiting,
+                self.log.display()
+            ),
+        }
+    }
+}
+
+/// Ids joined by `, `, as Python's `", ".join(ids)` writes them.
+struct Ids<'a>(&'a [MessageId]);
+
+impl fmt::Display for Ids<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (n, id) in self.0.iter().enumerate() {
+            if n > 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{id}")?;
+        }
+        Ok(())
+    }
+}
+
+/// A count with commas between groups of three digits, as Python's `{:,}` writes it.
+struct Grouped(u64);
+
+impl fmt::Display for Grouped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let digits = self.0.to_string();
+        for (n, digit) in digits.chars().enumerate() {
+            if n > 0 && (digits.len() - n).is_multiple_of(3) {
+                write!(f, ",")?;
+            }
+            write!(f, "{digit}")?;
+        }
+        Ok(())
+    }
+}

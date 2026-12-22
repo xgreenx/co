@@ -1,0 +1,172 @@
+//! What the store says of a brief's or a release's member: the task's recorded pin, whom the member reports to, and
+//! whether it still holds another open task.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::iter;
+use std::path::{Path, PathBuf};
+
+use co_core::MANAGER;
+use co_store::roster::{Directory, Roster};
+use co_store::store::Store;
+use co_store::task::Task;
+use co_store::task::{LoadError, Tasks};
+
+use super::catalog::{Catalog, Role};
+use super::personality::{Checkout, PersonalityError};
+use super::pins::{PinStates, TaskPin};
+use super::work::{Folder, WorkError};
+
+/// A checkout's task pins, each checked against the pin its task recorded and against origin's main.
+#[derive(Clone, Copy)]
+pub struct Pins<'p> {
+    /// The checkout.
+    pub root: &'p Path,
+    /// Whether a pin is on origin's main.
+    pub pin_state: PinStates<'p>,
+}
+
+impl Pins<'_> {
+    /// The pin a brief or sync names, refused when the task it serves recorded another one.
+    pub fn of(&self, commit: &str, task: Option<&Task>) -> Result<TaskPin, PersonalityError> {
+        let pin = TaskPin::resolve(self.root, commit, self.pin_state)?;
+        match task.and_then(|t| t.pin.as_deref().map(|recorded| (t, recorded))) {
+            Some((task, recorded)) if recorded != pin.commit => Err(PersonalityError::Pin(format!(
+                "{} is pinned at {recorded}, not {}: brief with --pin {recorded}",
+                task.id, pin.commit
+            ))),
+            _ => Ok(pin),
+        }
+    }
+
+    /// Keeps a task's pin in this checkout once it is the one the task recorded.
+    pub fn keep(&self, commit: &str, task_id: &str, task: Option<&Task>) -> Result<TaskPin, PersonalityError> {
+        let pin = self.of(commit, task)?;
+        Checkout(self.root.to_path_buf()).keep(&pin.commit, task_id)?;
+        Ok(pin)
+    }
+}
+
+/// The company's members as the store records them, in the positions of the catalog.
+#[derive(Clone, Copy)]
+pub struct Members<'m> {
+    /// The task store, with the roster.
+    pub store: &'m Store,
+    /// The roles and the positions they hold.
+    pub catalog: &'m Catalog,
+}
+
+impl Members<'_> {
+    /// The task a sync keeps its pin for; a review's session name names no task, so none.
+    pub fn task(&self, id: &str) -> Result<Option<Task>, PersonalityError> {
+        match self.store.load(id) {
+            Ok(task) => Ok(Some(task)),
+            Err(LoadError::NoTask { .. }) => Ok(None),
+            Err(e) => Err(PersonalityError::Pin(e.to_string())),
+        }
+    }
+
+    /// The names a keep line may hold and still be served: each open task's id and its members' names, and each
+    /// standing member's name. A pin only others name is dropped.
+    pub fn alive(&self) -> Result<BTreeSet<String>, PersonalityError> {
+        let unread = |e: &dyn fmt::Display| PersonalityError::Pin(e.to_string());
+        let listing = self.store.tasks().map_err(|e| unread(&e))?;
+        let roster = Roster::of(self.store).map_err(|e| unread(&e))?;
+        let open = listing.tasks.iter().filter(|t| t.open());
+        let tasks = open.flat_map(|t| iter::once(t.id.clone()).chain(t.names.values().cloned()));
+        let staff = roster.members().iter().map(|m| m.name.clone());
+        Ok(tasks.chain(staff).filter(|name| !name.is_empty()).collect())
+    }
+
+    /// Whom `role`'s member `name` of `task` reports to: the member `reports` names, else the task's first member in
+    /// the position its own position reports to; none for the manager.
+    pub fn superior(
+        &self,
+        role: &Role,
+        task: &Task,
+        name: &str,
+        reports: Option<&str>,
+    ) -> Result<Option<String>, PersonalityError> {
+        let directory = Directory::load(self.store).map_err(|e| PersonalityError::Pin(e.to_string()))?;
+        if let Some(reports) = reports {
+            let found = directory
+                .resolve(reports)
+                .map_err(|e| PersonalityError::Pin(e.to_string()))?;
+            let [one] = found.as_slice() else {
+                return Err(PersonalityError::Pin(format!(
+                    "--reports {reports} names {} members who work here; name one",
+                    found.len()
+                )));
+            };
+            return Ok(Some(directory.label(one).to_owned()));
+        }
+        let above = role.position.reports_to.to_lowercase();
+        let Some(key) = self
+            .catalog
+            .roles
+            .values()
+            .find(|r| r.position.name.to_lowercase() == above)
+        else {
+            return Ok(None);
+        };
+        let found = task.members.iter().find(|(member, held)| {
+            **held == key.key
+                && key.key != MANAGER
+                && !directory.former.contains_key(*member)
+                && directory.label(member) != name
+        });
+        Ok(found.map(|(member, _)| directory.label(member).to_owned()))
+    }
+
+    /// Removes `name`'s work folder under `work` and drops the pins `task` kept in the checkout at `root`; refuses,
+    /// changing nothing, while either names a member that holds an open task other than `task`, or the folder keeps
+    /// unsaved work. Returns the folder removed.
+    pub fn release(
+        &self,
+        root: &Path,
+        task: Option<&str>,
+        name: Option<&str>,
+        work: &Path,
+    ) -> Result<Option<PathBuf>, WorkError> {
+        let unread = |e: &dyn fmt::Display| WorkError::Held(e.to_string());
+        let roster = Roster::of(self.store).map_err(|e| unread(&e))?;
+        let listing = self.store.tasks().map_err(|e| unread(&e))?;
+        let who: BTreeSet<&str> = task.into_iter().chain(name).collect();
+        for who in who {
+            let session = roster.member(who).map(|m| m.session.as_str());
+            let others: Vec<&str> = listing
+                .tasks
+                .iter()
+                .filter(|t| t.open())
+                .filter(|t| t.names.values().any(|n| n == who) || session.is_some_and(|s| t.members.contains_key(s)))
+                .map(|t| t.id.as_str())
+                .filter(|id| Some(*id) != task)
+                .collect();
+            let named = |text: &str| {
+                text.contains(&format!("\"{who}\"")) || session.is_some_and(|s| text.contains(&format!("\"{s}\"")))
+            };
+            if let Some(error) = listing
+                .broken
+                .iter()
+                .find(|(id, _)| self.store.text(id, "events.jsonl").is_ok_and(|text| named(&text)))
+                .map(|(_, error)| error)
+            {
+                return Err(WorkError::Held(error.clone()));
+            }
+            if !others.is_empty() {
+                return Err(WorkError::Held(format!(
+                    "{who} holds open tasks: {}; release when the last one closes",
+                    others.join(", ")
+                )));
+            }
+        }
+        let removed = match name {
+            Some(name) => Folder::new(name, work)?.remove()?,
+            None => None,
+        };
+        if let Some(task) = task {
+            Checkout(root.to_path_buf()).release(task).map_err(|e| unread(&e))?;
+        }
+        Ok(removed)
+    }
+}

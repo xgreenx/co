@@ -1,0 +1,597 @@
+//! `co check`: rustfmt, clippy and the tests of the Rust workspace of `co` in one call, in the lane every checkout's
+//! cargo runs share. It prints what failed and one last line, and exits with the first failure's code.
+
+use std::collections::{BTreeSet, HashSet};
+use std::env;
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{self, ExitCode};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use cargo_metadata::Metadata;
+use clap::Args;
+use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
+use co_messages::queue::QueueCheck;
+use jiff::SignedDuration;
+
+use crate::{Checked, Command as CliCommand, Context};
+
+mod output;
+
+use output::{Counts, Output, Program};
+
+/// Where a checkout holds the Cargo workspace, from its root: in the company's folder of it, or the root itself.
+const WORKSPACES: [&str; 2] = ["build/rust", ""];
+/// The crate that tells the workspace from another repository's.
+const OWN_CRATE: &str = "co-cli";
+/// The script that runs cargo commands one checkout at a time, from the main checkout's root.
+const LANE: &str = "build/lane/lane4.sh";
+/// The variable the lane sets, and its value once a run holds the lane.
+const LANE_HELD: (&str, &str) = ("LANE4_LOCKED", "2");
+/// The variable the lane names the checkout by whose copy its commands run in.
+const LANE_CHECKOUT: &str = "LANE4_WORKTREE";
+/// The branch whose merge base a changed file is told from.
+const MAIN: &str = "origin/main";
+/// The folder of each step's whole output, in the work tree's git folder.
+const LOGS: &str = "co-check";
+/// How long git and `cargo metadata` have to answer.
+const ANSWER: Duration = Duration::from_secs(60);
+/// How long one of a step's commands may hold the lane.
+const STEP: Duration = Duration::from_secs(60 * 60);
+/// How many test programs run at once, and with how many threads each: most of a program's time is one slow test.
+const PROGRAMS: usize = 4;
+const TEST_THREADS: &str = "6";
+
+/// `co check [<crate>…]`: runs `cargo fmt --check`, `cargo clippy -D warnings` and every test over the named crates,
+/// else over each crate with a file changed since origin/main and the crates that depend on it.
+///
+/// It prints what failed, then one line, and exits with the first failure's code. It waits for the lane by itself. It
+/// builds and runs the checkout's code: check an outside author's commit only in the credential-free container.
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// Crates to check, and no other.
+    #[arg(value_name = "CRATE")]
+    crates: Vec<String>,
+    /// Check every crate.
+    #[arg(long, conflicts_with = "crates")]
+    all: bool,
+}
+
+impl CliCommand for CheckArgs {
+    /// It reads no store and writes none, so it never waits on a queue.
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("co check: no working folder: {e}")))?;
+        let env = ctx.company.env();
+        let of = env.0.get(OsStr::new(LANE_CHECKOUT)).filter(|_| Lane::is_held(env));
+        let checkout = Checkout::of(of.map_or(cwd.as_path(), Path::new), &cwd, env)?;
+        // Before the lane too, so a check of nothing is refused without a wait.
+        let scope = checkout.scope(&self.crates, self.all, env)?;
+        if !Lane::is_held(env)
+            && let Some(lane) = Lane::of(&ctx.company.main_checkout()?)
+        {
+            let mut lane = lane.command(&checkout.root, &self.crates, self.all);
+            return Err(Refusal::new(format!(
+                "co check: {LANE} does not start: {}",
+                lane.exec()
+            )));
+        }
+        let report = checkout.check(scope, env, ctx.out)?;
+        writeln!(ctx.out, "{report}").map_err(|e| Refusal::new(format!("co check: {e}")))?;
+        Ok(report.exit())
+    }
+}
+
+/// The lane's script in co's own main checkout, never the checkout's under check: a branch cut before a change of the
+/// script would wait on another lock.
+pub struct Lane {
+    script: PathBuf,
+    co: PathBuf,
+}
+
+impl Lane {
+    /// Whether a caller with this environment already runs in the lane.
+    fn is_held(env: &Env) -> bool {
+        let (name, held) = LANE_HELD;
+        env.0.get(OsStr::new(name)).is_some_and(|value| value == held)
+    }
+
+    /// The lane of the main checkout at `main`; none where it has no script.
+    pub fn of(main: &Path) -> Option<Lane> {
+        let script = main.join(LANE);
+        script.is_file().then(|| Lane {
+            script,
+            co: main.join("bin").join("co"),
+        })
+    }
+
+    /// The check of the checkout at `root`, run again inside the lane by the launcher: a run may wait past the
+    /// `co update` that removes this binary.
+    pub fn command(&self, root: &Path, crates: &[String], all: bool) -> process::Command {
+        let words = [self.co.display().to_string(), "check".to_owned()]
+            .into_iter()
+            .chain(all.then(|| "--all".to_owned()))
+            .chain(crates.iter().cloned())
+            .map(|word| Quoted(&word).to_string())
+            .collect::<Vec<_>>();
+        let mut lane = process::Command::new(&self.script);
+        lane.arg(root).arg(format!("exec {}", words.join(" ")));
+        lane
+    }
+}
+
+/// A word as sh reads it back, whatever it holds.
+struct Quoted<'w>(&'w str);
+
+impl fmt::Display for Quoted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "'{}'", self.0.replace('\'', r"'\''"))
+    }
+}
+
+/// A checkout that holds the workspace: its root, its work tree's git folder, and the workspace's crates.
+struct Checkout {
+    root: PathBuf,
+    git: PathBuf,
+    /// The workspace, from the root; empty where it is the root.
+    workspace: &'static str,
+    /// The workspace the steps build: that of the lane's copy of the checkout, or of the checkout itself.
+    built: PathBuf,
+    members: Vec<Member>,
+}
+
+/// A crate of the workspace.
+struct Member {
+    name: String,
+    /// Its folder, from the workspace.
+    folder: PathBuf,
+    /// The crates its manifest names, those of its tests and build script included.
+    needs: BTreeSet<String>,
+}
+
+/// Which crates a check covers.
+enum Scope {
+    /// The caller named them.
+    Named(BTreeSet<String>),
+    /// Those with a changed file and those that depend on them; `outside` changed files lie outside the workspace.
+    Changed { crates: BTreeSet<String>, outside: Outside },
+    /// The whole workspace, and why.
+    Whole(Whole),
+}
+
+/// Why a check covers every crate.
+enum Whole {
+    /// The caller asked for it.
+    Asked,
+    /// This file of the workspace belongs to no crate.
+    Shared(PathBuf),
+    /// Git names no commit this branch shares with origin/main.
+    NoBase,
+}
+
+impl Checkout {
+    /// The checkout that holds `folder`, its steps run on the files of the one that holds `built`.
+    fn of(folder: &Path, built: &Path, env: &Env) -> Result<Checkout, Refusal> {
+        let answer = |folder: &Path, question: &str| {
+            git(folder, env, &["rev-parse", question])
+                .map(|answer| PathBuf::from(answer.trim_end_matches('\n')))
+                .map_err(|e| Refusal::new(format!("co check: {} is in no checkout: {e}", folder.display())))
+        };
+        let root = answer(folder, "--show-toplevel")?;
+        let git = answer(folder, "--absolute-git-dir")?;
+        let built = answer(built, "--show-toplevel")?;
+        let foreign = || {
+            Refusal::new(format!(
+                "co check: {} holds no workspace of co, the one it knows the checks of: nothing ran",
+                root.display()
+            ))
+        };
+        let workspace = Checkout::workspace(&root).ok_or_else(foreign)?;
+        let built = built.join(Checkout::workspace(&built).ok_or_else(foreign)?);
+        let crates_root = root.join(workspace);
+        let argv = ["cargo", "metadata", "--no-deps", "--format-version=1"].map(str::to_owned);
+        let done = System::default()
+            .run(&Command::new(argv, ANSWER).cwd(&crates_root).env(env.clone()))
+            .and_then(Done::checked)
+            .map_err(|e| Refusal::new(format!("co check: {e}")))?;
+        let metadata: Metadata = serde_json::from_slice(&done.stdout)
+            .map_err(|e| Refusal::new(format!("co check: cargo metadata's answer: {e}")))?;
+        let members = metadata
+            .packages
+            .into_iter()
+            .map(|package| {
+                let folder = package
+                    .manifest_path
+                    .parent()
+                    .map_or(Path::new(""), |folder| folder.as_std_path());
+                Ok(Member {
+                    folder: folder.strip_prefix(&crates_root).map_err(|_| foreign())?.to_path_buf(),
+                    name: package.name.to_string(),
+                    needs: package.dependencies.into_iter().map(|needed| needed.name).collect(),
+                })
+            })
+            .collect::<Result<Vec<_>, Refusal>>()?;
+        if !members.iter().any(|member| member.name == OWN_CRATE) {
+            return Err(foreign());
+        }
+        Ok(Checkout {
+            root,
+            git,
+            workspace,
+            built,
+            members,
+        })
+    }
+
+    /// Where the checkout at `root` holds a Cargo workspace; none where it holds none.
+    fn workspace(root: &Path) -> Option<&'static str> {
+        WORKSPACES
+            .into_iter()
+            .find(|folder| root.join(folder).join("Cargo.toml").is_file())
+    }
+
+    /// What to check: the crates the caller named, or all of them, else those the files changed since origin/main
+    /// touch. Refused when a name is no crate's, and when nothing changed: a check that ran nothing is no pass.
+    fn scope(&self, named: &[String], all: bool, env: &Env) -> Result<Scope, Refusal> {
+        if all {
+            return Ok(Scope::Whole(Whole::Asked));
+        }
+        if !named.is_empty() {
+            let known: BTreeSet<&str> = self.members.iter().map(|member| member.name.as_str()).collect();
+            if let Some(unknown) = named.iter().find(|name| !known.contains(name.as_str())) {
+                let known = known.into_iter().collect::<Vec<_>>().join(" ");
+                return Err(Refusal::new(format!(
+                    "co check: no crate {unknown} in the workspace: {known}"
+                )));
+            }
+            return Ok(Scope::Named(named.iter().cloned().collect()));
+        }
+        let Ok(base) = git(&self.root, env, &["merge-base", MAIN, "HEAD"]) else {
+            return Ok(Scope::Whole(Whole::NoBase));
+        };
+        let unread = |e: RunError| Refusal::new(format!("co check: the changed files: {e}"));
+        let tracked = ["diff", "--name-only", "--no-renames", "-z", base.trim()];
+        let untracked = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let changed =
+            git(&self.root, env, &tracked).map_err(unread)? + &git(&self.root, env, &untracked).map_err(unread)?;
+        let mut touched = BTreeSet::new();
+        let mut outside = Outside(0);
+        for file in changed.split('\0').filter(|file| !file.is_empty()).map(Path::new) {
+            let Ok(held) = file.strip_prefix(self.workspace) else {
+                outside.0 += 1;
+                continue;
+            };
+            match self.members.iter().find(|member| held.starts_with(&member.folder)) {
+                Some(member) => {
+                    touched.insert(member.name.clone());
+                }
+                None => return Ok(Scope::Whole(Whole::Shared(file.to_path_buf()))),
+            }
+        }
+        if touched.is_empty() {
+            return Err(Refusal::new(format!(
+                "co check: no crate changed since {MAIN}, nothing ran{outside}; name crates, or --all"
+            )));
+        }
+        Ok(Scope::Changed {
+            crates: self.with_dependents(touched),
+            outside,
+        })
+    }
+
+    /// `crates` and each crate that depends on one of them, at any depth.
+    fn with_dependents(&self, mut crates: BTreeSet<String>) -> BTreeSet<String> {
+        loop {
+            let more: Vec<String> = self
+                .members
+                .iter()
+                .filter(|member| !crates.contains(&member.name) && !member.needs.is_disjoint(&crates))
+                .map(|member| member.name.clone())
+                .collect();
+            if more.is_empty() {
+                return crates;
+            }
+            crates.extend(more);
+        }
+    }
+
+    /// Runs the steps over `scope`, each whatever an earlier one found, and prints to `out` what each found as it ends.
+    /// Each step's whole output replaces its last one in the logs' folder. One that gave no answer ends the check.
+    fn check(&self, scope: Scope, env: &Env, out: &mut dyn io::Write) -> Result<Report, Refusal> {
+        let logs = self.git.join(LOGS);
+        fs::create_dir_all(&logs).map_err(|e| Refusal::new(format!("co check: {}: {e}", logs.display())))?;
+        let started = Instant::now();
+        let mut told = HashSet::new();
+        let mut steps = Vec::new();
+        for step in Step::ALL {
+            let (ended, log) = match step.run(self, &scope, env) {
+                Ok(ended) => ended,
+                Err(e) => {
+                    steps.push(Ended {
+                        step,
+                        texts: Vec::new(),
+                        words: e.to_string(),
+                        failed: Some(1),
+                    });
+                    break;
+                }
+            };
+            let path = logs.join(format!("{step}.log"));
+            fs::write(&path, log).map_err(|e| Refusal::new(format!("co check: {}: {e}", path.display())))?;
+            for text in &ended.texts {
+                if told.insert(text.clone()) {
+                    writeln!(out, "{}\n", text.trim_end()).map_err(|e| Refusal::new(format!("co check: {e}")))?;
+                }
+            }
+            steps.push(ended);
+        }
+        Ok(Report {
+            steps,
+            scope,
+            took: started.elapsed(),
+            logs,
+        })
+    }
+
+    /// Runs `cargo <args>` over `scope` in the workspace, `rest` its last arguments.
+    fn cargo(&self, args: &[&str], scope: &Scope, rest: &[&str], env: &Env) -> Result<Output, RunError> {
+        let argv = ["cargo"].iter().chain(args).map(|word| (*word).to_owned());
+        let argv = argv
+            .chain(scope.packages())
+            .chain(rest.iter().map(|word| (*word).to_owned()));
+        let command = Command::new(argv, STEP).cwd(&self.built).env(env.clone());
+        System::default().run(&command).map(|done| Output::of(&done))
+    }
+
+    /// Runs each test program cargo built, in its crate's folder as cargo does, some at once. Their order is cargo's.
+    fn programs(&self, output: &Output, env: &Env) -> Result<Vec<Program>, RunError> {
+        let left = Mutex::new(output.programs.iter().enumerate());
+        let one = || -> Result<Vec<(usize, Program)>, RunError> {
+            let mut ran = Vec::new();
+            loop {
+                let next = left.lock().unwrap_or_else(|e| e.into_inner()).next();
+                let Some((at, built)) = next else {
+                    return Ok(ran);
+                };
+                let folder = built.manifest.parent().unwrap_or(&self.built);
+                let mut env = env.clone();
+                env.0.insert("CARGO_MANIFEST_DIR".into(), folder.into());
+                env.0.insert("RUST_TEST_THREADS".into(), TEST_THREADS.into());
+                let command = Command::new([built.path.clone()], STEP).cwd(folder).env(env);
+                let done = System::default().run(&command)?;
+                let of = folder.strip_prefix(&self.built).ok();
+                let member = self.members.iter().find(|member| Some(member.folder.as_path()) == of);
+                let name = member.map_or("?", |member| member.name.as_str());
+                ran.push((at, Program::of(format!("-p {name} {}", built.target), &done)));
+            }
+        };
+        let mut ran = thread::scope(|scope| {
+            let threads: Vec<_> = (0..PROGRAMS).map(|_| scope.spawn(one)).collect();
+            let mut ran = Vec::new();
+            for thread in threads {
+                ran.extend(thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))?);
+            }
+            Ok::<_, RunError>(ran)
+        })?;
+        ran.sort_by_key(|(at, _)| *at);
+        Ok(ran.into_iter().map(|(_, program)| program).collect())
+    }
+}
+
+/// What git answers in `folder`.
+fn git(folder: &Path, env: &Env, args: &[&str]) -> Result<String, RunError> {
+    let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
+    let command = Command::new(argv, ANSWER)
+        .cwd(folder)
+        .env(env.clone().real().for_repo());
+    let done = System::default().run(&command)?.checked()?;
+    Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+}
+
+/// A step of the check, in the order they run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Fmt,
+    Clippy,
+    Tests,
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Step::Fmt => "fmt",
+            Step::Clippy => "clippy",
+            Step::Tests => "tests",
+        })
+    }
+}
+
+impl Step {
+    const ALL: [Step; 3] = [Step::Fmt, Step::Clippy, Step::Tests];
+
+    /// Runs CI's command, `.github/workflows/tests.yml`, over `scope`, going on past a failure: what it found, and its
+    /// whole output.
+    fn run(self, checkout: &Checkout, scope: &Scope, env: &Env) -> Result<(Ended, String), RunError> {
+        const JSON: &str = "--message-format=json";
+        let output = match self {
+            Step::Fmt => checkout.cargo(&["fmt", "--check"], scope, &["--", "-l"], env)?,
+            Step::Clippy => {
+                let args = ["clippy", "--all-targets", "--locked", "--keep-going", JSON];
+                checkout.cargo(&args, scope, &["--", "-D", "warnings"], env)?
+            }
+            Step::Tests => {
+                let args = ["test", "--no-run", "--locked", "--no-fail-fast", JSON];
+                let built = checkout.cargo(&args, scope, &[], env)?;
+                if built.failed.is_none() {
+                    let programs = checkout.programs(&built, env)?;
+                    let docs = checkout.cargo(&["test", "--doc", "--locked", "--no-fail-fast"], scope, &[], env)?;
+                    return Ok(Step::tests(&built, &programs, &docs));
+                }
+                built
+            }
+        };
+        let (texts, words) = match self {
+            Step::Fmt => {
+                let files: Vec<String> = output
+                    .text
+                    .lines()
+                    .map(|file| Path::new(file).strip_prefix(&checkout.built).unwrap_or(Path::new(file)))
+                    .map(|file| format!("not formatted: {}", file.display()))
+                    .collect();
+                let words = format!("{} files not formatted", files.len());
+                (files, words)
+            }
+            Step::Clippy => (output.errors.clone(), format!("{} errors", output.errors.len())),
+            Step::Tests => (output.errors.clone(), "they did not build".to_owned()),
+        };
+        // A failure this reads nothing from, such as a build script's, prints cargo's own words, so none is silent.
+        let (texts, words) = match output.failed {
+            None => (Vec::new(), words),
+            Some(_) if texts.is_empty() => (vec![output.words()], "cargo's own words above".to_owned()),
+            Some(_) => (texts, words),
+        };
+        let ended = Ended {
+            step: self,
+            texts,
+            words,
+            failed: output.failed,
+        };
+        Ok((ended, output.to_string()))
+    }
+
+    /// Each failed test's own output under the arguments that run its program again, and the counts of all the tests.
+    fn tests(built: &Output, programs: &[Program], docs: &Output) -> (Ended, String) {
+        let mut texts: Vec<String> = programs.iter().filter_map(Program::failure).collect();
+        let mut all = Counts::in_all(&docs.text);
+        for counts in programs.iter().filter_map(|program| program.counts.as_ref()) {
+            all.add(counts);
+        }
+        let mut words = all.to_string();
+        let died = programs.iter().filter(|program| program.counts.is_none()).count();
+        if died > 0 {
+            words += &format!(", {died} test programs died");
+        }
+        if docs.failed.is_some() {
+            texts.push(format!(
+                "doc tests failed:\n{}\n{}",
+                output::unpassed(&docs.text),
+                docs.words()
+            ));
+        }
+        let ended = Ended {
+            step: Step::Tests,
+            texts,
+            words,
+            failed: programs.iter().find_map(|program| program.failed).or(docs.failed),
+        };
+        let log = programs.iter().map(Program::to_string).collect::<String>();
+        (ended, format!("{built}{log}{docs}"))
+    }
+}
+
+/// A step that ended.
+struct Ended {
+    step: Step,
+    /// What it prints: each failure in full.
+    texts: Vec<String>,
+    /// Its words in the last line.
+    words: String,
+    /// The code it failed with; none when it passed.
+    failed: Option<u8>,
+}
+
+impl fmt::Display for Ended {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Ended { step, words, .. } = self;
+        match (self.failed, step) {
+            (Some(_), _) => write!(f, "{step} FAILED ({words})"),
+            (None, Step::Tests) => write!(f, "{step} ok ({words})"),
+            (None, _) => write!(f, "{step} ok"),
+        }
+    }
+}
+
+/// A whole check, which prints as its last line.
+struct Report {
+    steps: Vec<Ended>,
+    scope: Scope,
+    took: Duration,
+    logs: PathBuf,
+}
+
+impl Report {
+    /// The first failed step's code, 0 when each passed.
+    fn exit(&self) -> ExitCode {
+        ExitCode::from(self.steps.iter().find_map(|ended| ended.failed).unwrap_or(0))
+    }
+}
+
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let failed = self.steps.iter().any(|ended| ended.failed.is_some());
+        let steps = self.steps.iter().map(Ended::to_string).collect::<Vec<_>>().join(", ");
+        let took = SignedDuration::try_from(self.took).unwrap_or(SignedDuration::MAX);
+        let took = SignedDuration::from_secs(took.as_secs());
+        write!(
+            f,
+            "co check: {}: {steps}; {}; {took:#}",
+            if failed { "FAILED" } else { "passed" },
+            self.scope,
+        )?;
+        match failed {
+            true => write!(f, "; whole output: {}", self.logs.display()),
+            false => Ok(()),
+        }
+    }
+}
+
+impl Scope {
+    /// Cargo's arguments that name its crates; none for every crate.
+    fn packages(&self) -> Vec<String> {
+        match self {
+            Scope::Named(crates) | Scope::Changed { crates, .. } => {
+                crates.iter().map(|name| format!("--package={name}")).collect()
+            }
+            Scope::Whole(_) => Vec::new(),
+        }
+    }
+}
+
+impl fmt::Display for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |crates: &BTreeSet<String>| crates.iter().cloned().collect::<Vec<_>>().join(" ");
+        match self {
+            Scope::Named(crates) => write!(f, "crates {}", list(crates)),
+            Scope::Changed { crates, outside } => write!(
+                f,
+                "crates changed since {MAIN} and those that depend on them: {}{outside}",
+                list(crates)
+            ),
+            Scope::Whole(Whole::Asked) => f.write_str("every crate"),
+            Scope::Whole(Whole::Shared(file)) => write!(f, "every crate, since {} changed", file.display()),
+            Scope::Whole(Whole::NoBase) => write!(f, "every crate, since git names no merge base with {MAIN}"),
+        }
+    }
+}
+
+/// How many changed files lie outside the workspace, which no step checks.
+#[derive(Clone, Copy)]
+struct Outside(usize);
+
+impl fmt::Display for Outside {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            0 => Ok(()),
+            n => write!(f, "; {n} changed files outside the workspace not checked"),
+        }
+    }
+}

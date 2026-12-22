@@ -1,0 +1,10 @@
+{"role":"meta","type":"system.version","version":"2.10.0"}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":1,"next_attempt":2,"max_attempts":10,"delay_ms":575.0,"error_name":"rate_limit","error_message":"mock 429","status_code":429}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":2,"next_attempt":3,"max_attempts":10,"delay_ms":1112.5,"error_name":"rate_limit","error_message":"mock 429","status_code":429}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":3,"next_attempt":4,"max_attempts":10,"delay_ms":2150.0,"error_name":"rate_limit","error_message":"mock 429","status_code":429}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":4,"next_attempt":5,"max_attempts":10,"delay_ms":4187.5,"error_name":"rate_limit","error_message":"mock 429","status_code":429}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":5,"next_attempt":6,"max_attempts":10,"delay_ms":8225.0,"error_name":"rate_limit","error_message":"mock 429","status_code":429}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":6,"next_attempt":7,"max_attempts":10,"delay_ms":16262.5,"error_name":"rate_limit","error_message":"mock 429","status_code":429}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":7,"next_attempt":8,"max_attempts":10,"delay_ms":32300.0,"error_name":"rate_limit","error_message":"mock 429","status_code":429}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":8,"next_attempt":9,"max_attempts":10,"delay_ms":32337.5,"error_name":"rate_limit","error_message":"mock 429","status_code":429}
+{"role":"meta","type":"turn.step.retrying","failed_attempt":9,"next_attempt":10,"max_attempts":10,"delay_ms":32375.0,"error_name":"rate_limit","error_message":"mock 429","status_code":429}

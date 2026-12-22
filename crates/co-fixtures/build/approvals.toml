@@ -1,0 +1,62 @@
+# The sample company's positions, gated actions and the shapes of a credential.
+# `made-up-key-…` is no program's credential: a test that needs one writes it.
+clones = "~/company-work"
+
+positions = [
+  "manager", "team-lead", "architect", "developer", "code-owner",
+  "security-auditor", "performance-engineer", "release-operator", "on-call",
+]
+peer_review = "reviewer"
+
+[store]
+writer = "~/company"
+
+[threads]
+refuse = ["made-up-key-[A-Za-z0-9]{36,}", "ghp_[A-Za-z0-9]{36,}", "AKIA[0-9A-Z]{16}", "sk-[A-Za-z0-9]{32,}"]
+
+# A note holds none of these either. A match counts only when the text its `mixed` group names holds a digit and a
+# letter.
+[notes]
+refuse = ['\bnpm_[A-Za-z0-9]{36}', 'made-up-token=(?P<mixed>[\w-]{20,})']
+
+[gate.ready]
+owners = [
+  "developer", "architect", "code-owner", "security-auditor", "performance-engineer", "release-operator", "on-call",
+]
+requires = []
+checks = { "*" = ["build", "lint", "test", "fail-to-pass"], "ada/company" = ["roles-check"] }
+
+[gate.merge]
+owners = ["team-lead", "code-owner", "manager"]
+requires = { "*" = [["team-lead"]] }
+opener = { "*" = "app", "acme-labs/Engine" = "ada" }
+retargeter = { "*" = "app", "acme/infra" = "ada" }
+
+[gate.merge.method]
+"*" = "rebase"
+"ada/company" = "squash"
+
+[gate.merge.merger]
+"*" = "company"
+"ada/personality" = "ada"
+"acme/infra" = "ada"
+"acme/site" = "ada"
+
+[gate.merge.admin_code]
+"acme-labs/Engine" = ["src/**/*.ts", "!**/*.config.*"]
+
+[gate.merge.routine]
+"acme/site" = ["src/**", "docs/**", "*.md", "!src/till/**"]
+"acme/infra" = ["docs/**", "*.md"]
+
+[gate.merge.never]
+"acme/infra" = ["terraform/**"]
+"ada/personality" = ["**"]
+
+[gate.release]
+owners = ["release-operator"]
+requires = [["release-operator"], ["manager"]]
+
+[gate.push]
+owners = ["manager"]
+requires = [["team-lead"], ["manager"]]

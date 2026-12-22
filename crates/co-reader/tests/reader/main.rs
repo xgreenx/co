@@ -1,0 +1,7 @@
+//! co-reader's suite: the look-ups over repositories, decisions and pull requests a test makes, asked through the tool
+//! server, and a note or a report read against a `claude` that prints what a test wrote.
+
+mod caught;
+mod look;
+mod reading;
+mod report;

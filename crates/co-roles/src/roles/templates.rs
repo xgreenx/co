@@ -1,0 +1,211 @@
+//! The company's own paragraphs, `build/templates/`: what the staff cards, the briefs and the agent files say around
+//! the values co fills in.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use co_core::{Build, Template};
+
+use super::personality::PersonalityError;
+
+/// The templates' folder, in the checkout.
+const FOLDER: &str = "build/templates";
+
+/// A paragraph a card, a brief or an agent file carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// Its file, under the templates' folder.
+    pub path: &'static str,
+    /// The values co fills in there.
+    pub blanks: &'static [&'static str],
+}
+
+impl Part {
+    /// A standing member's card.
+    pub const STANDING: Part = Part {
+        path: "card/standing.md",
+        blanks: &[
+            "name",
+            "role",
+            "co",
+            "read",
+            "run",
+            "load",
+            "skills",
+            "review",
+            "tags",
+            "components",
+            "take",
+            "idle",
+            "stop",
+        ],
+    };
+    /// The card of a member whose role is a company brief.
+    pub const CONTRACTOR: Part = Part {
+        path: "card/contractor.md",
+        blanks: &["name", "role", "read", "run", "skills", "idle", "stop"],
+    };
+    /// How the member reads its role card.
+    pub const READ: Part = Part {
+        path: "card/read.md",
+        blanks: &["co", "pin", "name", "role", "how"],
+    };
+    /// Where a review's verdict goes.
+    pub const REVIEW: Part = Part {
+        path: "card/review.md",
+        blanks: &["how"],
+    };
+    /// How a seat reviews, and which PRs take none.
+    pub const SEAT: Part = Part {
+        path: "card/seat.md",
+        blanks: &["own", "typed"],
+    };
+    /// How a member takes a free row.
+    pub const TAKE: Part = Part {
+        path: "card/take.md",
+        blanks: &["co", "recent_ask", "hours"],
+    };
+    /// Which processes the member may stop.
+    pub const STOP: Part = Part {
+        path: "card/stop.md",
+        blanks: &["co"],
+    };
+    /// The persona step of a member that works from the owner's text.
+    pub const PERSONA: Part = Part {
+        path: "card/persona.md",
+        blanks: &["persona"],
+    };
+    /// The persona step of a member with a company brief.
+    pub const ANGLE: Part = Part {
+        path: "card/angle.md",
+        blanks: &["persona"],
+    };
+    /// How an agent gets a product repository's playbook.
+    pub const LOAD: Part = Part {
+        path: "shared/load.md",
+        blanks: &[],
+    };
+    /// How a Claude Code agent reads a skill.
+    pub const SKILLS: Part = Part {
+        path: "shared/skills.md",
+        blanks: &[],
+    };
+    /// The lines each review finding ends with, which `co fidelity` reads.
+    pub const TAGS: Part = Part {
+        path: "shared/tags.md",
+        blanks: &[],
+    };
+    /// What every review lists beside its findings; `co verdict --findings` refuses typed fields without it.
+    pub const COMPONENTS: Part = Part {
+        path: "shared/components.md",
+        blanks: &[],
+    };
+    /// How a seat in Claude Code reviews and records its verdict.
+    pub const OWN_SESSION: Part = Part {
+        path: "shared/own-session.md",
+        blanks: &["co"],
+    };
+    /// What stands above a role's lessons.
+    pub const LESSONS: Part = Part {
+        path: "shared/lessons.md",
+        blanks: &["above", "lessons"],
+    };
+    /// The team lead's pass after every position's verdict at a head.
+    pub const DECIDE: Part = Part {
+        path: "brief/decide.md",
+        blanks: &[],
+    };
+    /// Every part.
+    pub const ALL: [Part; 16] = [
+        Part::STANDING,
+        Part::CONTRACTOR,
+        Part::READ,
+        Part::REVIEW,
+        Part::SEAT,
+        Part::TAKE,
+        Part::STOP,
+        Part::PERSONA,
+        Part::ANGLE,
+        Part::LOAD,
+        Part::SKILLS,
+        Part::TAGS,
+        Part::COMPONENTS,
+        Part::OWN_SESSION,
+        Part::LESSONS,
+        Part::DECIDE,
+    ];
+}
+
+/// A checkout's templates.
+#[derive(Clone, Debug)]
+pub struct Templates(PathBuf);
+
+impl Templates {
+    /// The templates of the checkout at `root`.
+    pub fn under(root: &Path) -> Templates {
+        Templates(root.join(FOLDER))
+    }
+
+    /// The templates of `build`.
+    pub fn of(build: &Build) -> Templates {
+        Templates(build.path().join("templates"))
+    }
+
+    fn read(&self, path: &str) -> Result<String, PersonalityError> {
+        let path = self.0.join(path);
+        fs::read_to_string(&path).map_err(PersonalityError::io(&path))
+    }
+
+    /// The whole file `path`, each of its blanks filled in: one that `values` lacks refuses.
+    pub fn fill(&self, path: &str, values: &[(&str, &str)]) -> Result<String, PersonalityError> {
+        Template(&self.read(path)?)
+            .substitute(values)
+            .map_err(|e| PersonalityError::Pin(format!("{FOLDER}/{path}: {e}")))
+    }
+
+    /// `part` without its file's last line break, each of its blanks filled in: one that `values` lacks refuses.
+    pub fn part(&self, part: Part, values: &[(&str, &str)]) -> Result<String, PersonalityError> {
+        let mut text = self.fill(part.path, values)?;
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        Ok(text)
+    }
+
+    /// `part` for a reader that gets what there is: a file newer than this co keeps a blank co does not know as
+    /// written, and one that cannot be read is no text, which the log names.
+    pub fn shown(&self, part: Part, values: &[(&str, &str)]) -> Option<String> {
+        match self.read(part.path) {
+            Ok(text) => {
+                let text = text.strip_suffix('\n').unwrap_or(&text);
+                Some(Template(text).safe_substitute(values))
+            }
+            Err(error) => {
+                tracing::warn!(part = part.path, %error, "a template is left out");
+                None
+            }
+        }
+    }
+
+    /// What the role `key` looks for in a review, `brief/lens/<key>.md`; no text for a role without the file.
+    pub fn lens(&self, key: &str) -> Result<String, PersonalityError> {
+        let path = self.0.join("brief").join("lens").join(format!("{key}.md"));
+        match fs::read_to_string(&path) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
+            Err(e) => Err(PersonalityError::io(&path)(e)),
+        }
+    }
+
+    /// Why a part cannot be filled in: its file is missing, or has a blank co does not know.
+    pub fn check(&self) -> Vec<String> {
+        Part::ALL
+            .iter()
+            .filter_map(|part| {
+                let values: Vec<(&str, &str)> = part.blanks.iter().map(|blank| (*blank, "")).collect();
+                self.part(*part, &values).err().map(|e| e.to_string())
+            })
+            .collect()
+    }
+}

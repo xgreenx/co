@@ -1,0 +1,12 @@
+//! The gh shim's login for each call, the owner's or the GitHub App's, and the App's installation tokens.
+
+#![deny(dead_code)]
+#![deny(missing_docs)]
+#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+
+mod args;
+pub mod ghapp;
+pub mod git;
+mod path;
+mod python;
+pub mod shim;

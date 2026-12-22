@@ -1,0 +1,44 @@
+{
+    "data": {
+        "p0": {
+            "pullRequest": {
+                "url": "https://github.com/acme-labs/engine/pull/35",
+                "headRefName": "drop-old-config",
+                "baseRefName": "master",
+                "isCrossRepository": true,
+                "author": {
+                    "login": "cy"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "a80d5f1c63e74b29980ce1d7f25b6403da917be8",
+                                "statusCheckRollup": {
+                                    "state": "FAILURE",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "StatusContext",
+                                                "context": "merge-queue",
+                                                "state": "ERROR",
+                                                "createdAt": "2026-12-02T07:31:50Z"
+                                            },
+                                            {
+                                                "__typename": "StatusContext",
+                                                "context": "config-check",
+                                                "state": "FAILURE",
+                                                "createdAt": "2026-12-02T07:30:05Z"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

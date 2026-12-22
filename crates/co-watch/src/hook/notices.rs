@@ -1,0 +1,1108 @@
+//! The daemon's `watch.github` route: it takes each event the listener hands on at once and queues it by pull request
+//! and by what it may be news of, a workflow's run that is no PR's by its commit. A worker re-reads what GitHub holds
+//! now and tells the member who linked the PR, once per merge, per review, per comment, per person's commit on a PR of
+//! ours, and per head and CI outcome, a red one again once a rerun fails. A merge's notice rides; it wakes only a
+//! member whose own open PR was held until the merged one or stacked on it, as a close unmerged wakes that member.
+//! Passed CI rides too. A push is told to each reviewer whose verdict it left behind, in a notice that rides
+//! ([`Pushed`]). The end of a release's runs wakes the release operator who approved its commit ([`Approved`]). Of a PR
+//! no open task links it reads only, where its state moved, whether it requests the owner's review ([`Requests`]). A PR
+//! an ask is parked until is read for its merge or close first, linked or not, and its settle logged returns those asks
+//! to their queues. The same read records the PR's merge, close or reopening in each open task linking it, and
+//! the worker's start takes as moved each PR that merged or closed with an ask still waiting on it or its task still
+//! holding it open, for what no webhook said. News a failed read or notice left untold is kept, each once, and told
+//! first at the next event the worker takes. A panic while telling drops the news it held, and the worker goes on to
+//! the next.
+
+use crate::event::{GitHubEvent, GitHubRoute};
+use crate::hook::delivery::{Kind, Sha};
+use crate::hook::logged::Logged;
+use crate::hook::pushed::Pushed;
+use crate::hook::reach::Reach;
+use crate::hook::released::{Approved, Ended};
+use crate::hook::reports::{Reports, Watch};
+use crate::hook::requests::{Requests, Reviews};
+use co_core::daemon::Serves;
+use co_core::{At, Clock, Home, MANAGER, PullRequestRef, Refusal, Repo, StaffLimits, TEAM_LEAD};
+use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, PrState, ReviewState, Settlement};
+use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::record::{Merge, Record, Wake};
+use co_messages::messages::room::Room;
+use co_messages::messages::{WATCHER, WatcherNotice};
+use co_messages::send::Settlements;
+use co_store::index::Index;
+use co_store::roster::Roster;
+use co_store::task::Task;
+use jiff::Timestamp;
+use lru::LruCache;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::io;
+use std::iter;
+use std::num::NonZeroUsize;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::slice;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread;
+
+/// The most news waiting for the worker; past it an event is refused, and GitHub lists the delivery as failed.
+const WAITING: usize = 1024;
+/// The most news a failed read or notice keeps for the next event; past it the oldest is dropped untold.
+const KEPT: usize = 1024;
+/// How many things told are kept, so a redelivery or another event about the same news tells nothing again.
+const TOLD: NonZeroUsize = NonZeroUsize::new(4096).expect("4096 is not zero");
+
+/// Where the watcher's notices go.
+pub trait Notify: Send + Sync {
+    /// Logs `text` as the watcher's notice to `member`, which reaches its session as `wake` says.
+    fn notify(&self, member: &str, text: &str, wake: Wake) -> Result<(), Refusal>;
+
+    /// Each text the watcher logged so far, with the members it went to.
+    fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal>;
+}
+
+/// Where a pull request's merge or close is logged for the asks parked until it.
+pub trait Settles: Send + Sync {
+    /// Whether an ask waits for `pr` to merge or close.
+    fn waits_on(&self, pr: &PullRequestRef) -> bool;
+
+    /// Each pull request an ask waits on to merge or close.
+    fn waited(&self) -> Vec<PullRequestRef>;
+
+    /// Logs that `pr` merged or closed, at `at` as GitHub gives it, else now, and for a merge, `merge`; the author of
+    /// each merge line that answers, told of the merge by it.
+    fn settled(&self, pr: &PullRequestRef, at: Option<At>, merge: Option<Merge>) -> Result<Vec<String>, Refusal>;
+}
+
+/// A settlement's merge, as the mailroom logs it.
+trait Merging {
+    /// The head merged and the merge's commit; None for a PR not merged, or one GitHub gave no merge commit for.
+    fn merge(&self) -> Option<Merge>;
+}
+
+impl Merging for Settlement {
+    fn merge(&self) -> Option<Merge> {
+        let commit = self.commit.clone().filter(|_| self.state == PrState::Merged)?;
+        Some(Merge {
+            head: self.head.clone(),
+            commit,
+        })
+    }
+}
+
+/// Where a linked pull request's merge, close or reopening is recorded in an open task linking it.
+pub trait TaskSettles: Send + Sync {
+    /// Records in `task` the state GitHub reports for each of its linked PRs in `states`, by the task's spelling of
+    /// each link, and the steps that decides.
+    fn settled(&self, task: &Task, states: &[(&str, PrState)]) -> Result<(), Refusal>;
+}
+
+/// GitHub, read for whether a pull request a park would wait on merged or closed already.
+pub struct GitHubSettlements<G>(pub Arc<G>);
+
+impl<G: GitHub + Send + Sync> Settlements for GitHubSettlements<G> {
+    fn settled(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+        let read = self
+            .0
+            .settlements(slice::from_ref(pr))
+            .map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(read.values().any(|settled| settled.state != PrState::Open))
+    }
+}
+
+/// The daemon's mailroom: each notice goes into its log as a message the watcher sent.
+pub struct RoomNotices {
+    /// The mailroom.
+    pub room: Arc<Room>,
+    /// The time each notice is logged at.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+impl Settles for RoomNotices {
+    fn waits_on(&self, pr: &PullRequestRef) -> bool {
+        self.room.read(|mailroom| mailroom.waits_on(pr))
+    }
+
+    fn waited(&self) -> Vec<PullRequestRef> {
+        self.room.read(Mailroom::waited)
+    }
+
+    fn settled(&self, pr: &PullRequestRef, at: Option<At>, merge: Option<Merge>) -> Result<Vec<String>, Refusal> {
+        let at = at.unwrap_or_else(|| self.clock.now().into());
+        let authors = |mailroom: &Mailroom| mailroom.merge_lines(pr).map(|line| line.by.clone()).collect();
+        let answered = merge.as_ref().map(|_| self.room.read(authors)).unwrap_or_default();
+        self.room
+            .settle(pr, at, merge)
+            .map_err(|e| Refusal::new(format!("the settle did not log: {e}")))?;
+        Ok(answered)
+    }
+}
+
+impl Notify for RoomNotices {
+    fn notify(&self, member: &str, text: &str, wake: Wake) -> Result<(), Refusal> {
+        let at: At = self.clock.now().into();
+        let staged = |mailroom: &Mailroom| {
+            let sent = WatcherNotice {
+                address: member.to_owned(),
+                to: vec![member.to_owned()],
+                text: text.to_owned(),
+                at,
+                wake,
+            }
+            .sent(mailroom.next_id());
+            Ok::<_, Refusal>((vec![Record::Sent(sent)], ()))
+        };
+        self.room
+            .append(staged, |_, ()| ())
+            .map_err(|e| e.or(|e| Refusal::new(format!("the notice did not log: {e}"))))
+    }
+
+    fn told(&self) -> Result<HashMap<String, HashSet<String>>, Refusal> {
+        let written = self.room.read(Mailroom::written);
+        written
+            .told(Timestamp::UNIX_EPOCH.into())
+            .map_err(|e| Refusal::new(format!("the notices told do not read: {e}")))
+    }
+}
+
+/// The `watch.github` route's handler: it queues each event's news for the worker and answers at once.
+pub struct Notices {
+    waiting: Arc<Waiting>,
+}
+
+/// What the route's worker reads and writes through.
+pub struct GitHubPorts<G> {
+    /// The tasks and the roster: the daemon's one copy of them.
+    pub staff: Arc<KeptStaff>,
+    /// The members these keep off get no notice.
+    pub limits: StaffLimits,
+    /// GitHub, re-read for each event.
+    pub github: Arc<G>,
+    /// What it writes to.
+    pub ledgers: Ledgers,
+    /// What is told of the PRs and the issues no task holds.
+    pub unlinked: Unlinked,
+    /// The members' sessions: a notice goes past a member it finds none for.
+    pub reach: Arc<dyn Reach>,
+}
+
+/// What the route's worker writes to.
+pub struct Ledgers {
+    /// Its notices.
+    pub notices: Arc<dyn Notify>,
+    /// A PR's merge or close, for the asks parked until it.
+    pub settles: Arc<dyn Settles>,
+    /// A linked PR's merge, close or reopening, in its tasks.
+    pub records: Arc<dyn TaskSettles>,
+}
+
+/// What the route's worker looks for beside the linked PRs; none in a store that is a copy.
+pub struct Unlinked {
+    /// The PRs that request the owner's review.
+    pub reviews: Option<Reviews>,
+    /// The issues somebody is to be told of.
+    pub reports: Option<Reports>,
+}
+
+impl Notices {
+    /// The route, with its worker started on `ports`. `home` holds the co a notice names and the parents `co`
+    /// processes keep.
+    pub fn start<G: GitHub + Send + Sync + 'static>(ports: GitHubPorts<G>, home: &Home) -> io::Result<Notices> {
+        let GitHubPorts {
+            staff,
+            limits,
+            github,
+            ledgers: Ledgers {
+                notices,
+                settles,
+                records,
+            },
+            unlinked,
+            reach,
+        } = ports;
+        let waiting = Arc::new(Waiting::default());
+        let queue = Arc::clone(&waiting);
+        let reports = unlinked.reports.map(|reports| Watch::of(reports, Arc::clone(&github)));
+        let requests = unlinked
+            .reviews
+            .map(|reviews| Requests::of(reviews, Arc::clone(&staff), limits.clone(), Arc::clone(&github)));
+        let mut teller = Teller {
+            staff,
+            limits,
+            github,
+            log: Logged::of(notices),
+            reach,
+            known: Known::home(home),
+            co: home.co(),
+            settles,
+            records,
+            requests,
+            reports,
+            told: LruCache::new(TOLD),
+            kept: VecDeque::new(),
+        };
+        thread::Builder::new()
+            .name("co watch.github".to_owned())
+            .spawn(move || {
+                teller.guarded("the start's reads", |teller| teller.catch_up());
+                teller.guarded("the start's reads", |teller| teller.search());
+                loop {
+                    let news = queue.next();
+                    teller.guarded("news", |teller| teller.heard(news));
+                }
+            })?;
+        Ok(Notices { waiting })
+    }
+
+    /// Queues the news `event` may bring: of the PR it names, else, for a workflow's run alone, of its commit's runs.
+    /// One of a kind no notice follows brings none.
+    fn take(&self, event: &GitHubEvent) -> Result<(), Full> {
+        let repo = event.repo.clone();
+        let news = match (News::of(event.kind), event.number, &event.head) {
+            (Some(news), Some(number), _) => Item::Pr(PullRequestRef { repo, number }, news),
+            _ if event.kind == Kind::Issues => Item::Issues(repo),
+            (Some(News::Ci), None, Some(head)) if event.kind == Kind::WorkflowRun => Item::Runs(repo, head.clone()),
+            _ => {
+                tracing::debug!(delivery = %event.delivery, kind = %event.kind, "co watch.github: no news to read");
+                return Ok(());
+            }
+        };
+        self.waiting.add(news).inspect_err(|full| {
+            tracing::warn!(delivery = %event.delivery, error = %full, "co watch.github: refused");
+        })
+    }
+}
+
+impl Serves for Notices {
+    type Route = GitHubRoute;
+    type Error = Full;
+
+    fn serve(&self, event: GitHubEvent) -> Result<(), Full> {
+        self.take(&event)
+    }
+}
+
+/// What an event may be news of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum News {
+    /// The PR's state moved: it opened, was pushed to, asked a review, merged or closed.
+    Moved,
+    /// A review was submitted.
+    Review,
+    /// A comment was written on the PR's conversation.
+    Comment,
+    /// CI ended on the PR's head.
+    Ci,
+}
+
+impl News {
+    /// The news of a PR an event of `kind` may bring; none for a kind that is of no PR.
+    fn of(kind: Kind) -> Option<News> {
+        match kind {
+            Kind::PullRequest => Some(News::Moved),
+            Kind::PullRequestReview | Kind::PullRequestReviewComment => Some(News::Review),
+            Kind::IssueComment => Some(News::Comment),
+            Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun => Some(News::Ci),
+            Kind::Issues | Kind::Push => None,
+        }
+    }
+}
+
+/// What an event has the worker read again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Item {
+    /// A PR, for this news of it.
+    Pr(PullRequestRef, News),
+    /// The runs at a commit of a repository that no one PR's head is, for a release's.
+    Runs(Repo, Sha),
+    /// The issues of a repository, for one somebody is to be told of.
+    Issues(Repo),
+}
+
+/// Why an event was refused: the worker is that far behind.
+#[derive(Debug, thiserror::Error)]
+#[error("{WAITING} events' news wait already")]
+pub struct Full;
+
+/// The news waiting for the worker, each once, and the signal that some came.
+#[derive(Default)]
+struct Waiting {
+    news: Mutex<VecDeque<Item>>,
+    came: Condvar,
+}
+
+impl Waiting {
+    /// Queues `news` unless it waits already.
+    fn add(&self, news: Item) -> Result<(), Full> {
+        let mut waiting = self.news.lock().unwrap_or_else(PoisonError::into_inner);
+        if waiting.contains(&news) {
+            return Ok(());
+        }
+        if waiting.len() >= WAITING {
+            return Err(Full);
+        }
+        waiting.push_back(news);
+        self.came.notify_one();
+        Ok(())
+    }
+
+    /// The oldest news, once some waits.
+    fn next(&self) -> Item {
+        let mut waiting = self.news.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(news) = waiting.pop_front() {
+                return news;
+            }
+            waiting = self.came.wait(waiting).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// News left untold because a read or a notice failed; its warning is logged where it failed.
+#[derive(Debug)]
+pub(crate) struct Untold;
+
+/// The worker: the staff it reads tasks and the roster through, what its members never take, the GitHub it re-reads, the
+/// parents every `co` process keeps, the `co` a notice names, the log it tells through, the review requests and
+/// the issues it looks for, the member and thing of each notice it told, and the news a failed read or notice left
+/// untold, oldest first.
+struct Teller<G> {
+    staff: Arc<KeptStaff>,
+    limits: StaffLimits,
+    github: Arc<G>,
+    reach: Arc<dyn Reach>,
+    known: Known,
+    co: PathBuf,
+    log: Logged,
+    settles: Arc<dyn Settles>,
+    records: Arc<dyn TaskSettles>,
+    requests: Option<Requests<G>>,
+    reports: Option<Watch<G>>,
+    told: LruCache<Once, ()>,
+    kept: VecDeque<Item>,
+}
+
+impl<G: GitHub> Teller<G> {
+    /// Runs `work` on the teller; a panic in it is logged and drops the news it held, and the worker goes on.
+    fn guarded(&mut self, what: &'static str, work: impl FnOnce(&mut Self)) {
+        if panic::catch_unwind(AssertUnwindSafe(|| work(self))).is_err() {
+            tracing::error!(
+                what,
+                "co watch.github: telling panicked; what it held is dropped untold, the worker goes on"
+            );
+        }
+    }
+
+    /// Searches for the review requests and the watched issues no webhook said, where somebody is told of them.
+    fn search(&mut self) {
+        if let Some(requests) = &mut self.requests {
+            requests.search(&mut self.log);
+        }
+        if let Some(reports) = &mut self.reports {
+            reports.catch_up(&mut self.log);
+        }
+    }
+
+    /// Tells the kept news, oldest first, then `news`, an event having come: news that fails again is kept for the next
+    /// event. The kept stop at the first that fails again, which goes last, since what failed it likely
+    /// still fails. A start's search that failed runs again first.
+    fn heard(&mut self, news: Item) {
+        self.search();
+        self.kept.retain(|kept| *kept != news);
+        while let Some(kept) = self.kept.pop_front() {
+            if self.follow(&kept).is_err() {
+                self.kept.push_back(kept);
+                break;
+            }
+        }
+        if self.follow(&news).is_ok() {
+            return;
+        }
+        if self.kept.len() >= KEPT
+            && let Some(dropped) = self.kept.pop_front()
+        {
+            tracing::warn!(news = ?dropped, "co watch.github: kept news dropped untold, {KEPT} kept already");
+        }
+        self.kept.push_back(news);
+    }
+
+    /// Tells what `news` names, read again on GitHub. Untold when a read or a notice failed.
+    fn follow(&mut self, news: &Item) -> Result<(), Untold> {
+        match news {
+            Item::Pr(pr, news) => self.tell(pr, *news),
+            Item::Runs(repo, sha) => self.released(repo, sha),
+            Item::Issues(repo) => match &mut self.reports {
+                Some(reports) => reports.moved(&mut self.log, repo),
+                None => Ok(()),
+            },
+        }
+    }
+
+    /// Wakes the release operator who approved a release of `repo` at `sha` once every run its tag started ended,
+    /// passed or failed: the rollout, or the repair, is its next step. GitHub is read once, and not at all when no open
+    /// task holds such an approve.
+    fn released(&mut self, repo: &Repo, sha: &Sha) -> Result<(), Untold> {
+        let reached = self.reach.look();
+        let approved = self.staff.read(|index, roster| {
+            Approved::at(
+                index,
+                sha,
+                &Present {
+                    roster,
+                    limits: &self.limits,
+                    reached: &*reached,
+                },
+            )
+        });
+        let Approved(approved) = approved.map_err(|e| {
+            tracing::warn!(%repo, %sha, error = %e, "co watch.github: the releases approved were not read");
+            Untold
+        })?;
+        if approved.is_empty() {
+            return Ok(());
+        }
+        let runs = self.github.head_runs(repo.as_str(), &sha.to_string()).map_err(|e| {
+            tracing::warn!(%repo, %sha, error = %e, "co watch.github: a release's runs were not read");
+            Untold
+        })?;
+        for (release, linked) in &approved {
+            if let Some(ended) = Ended::of(release, &runs) {
+                self.log
+                    .once(&linked.to, &format!("{}: {ended}", linked.task), Wake::Now)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells `news` of `pr` to the member an open task names for it, after reading it again on GitHub. A PR no open
+    /// task links is read once where its state moved, for a review it requests of the owner, and costs no other GitHub
+    /// call. Untold when a read or a notice failed.
+    fn tell(&mut self, pr: &PullRequestRef, news: News) -> Result<(), Untold> {
+        let url = pr.to_string();
+        let linked = match self.linked(&url) {
+            Ok(linked) => linked,
+            Err(e) => {
+                tracing::warn!(%url, error = %e, "co watch.github: who hears of it was not read");
+                return Err(Untold);
+            }
+        };
+        if news == News::Moved {
+            self.moved(pr, linked.as_ref())?;
+        }
+        let Some(linked) = linked else {
+            tracing::debug!(%url, "co watch.github: no open task links it");
+            return match (&mut self.requests, news) {
+                (Some(requests), News::Moved) => requests.tell(&mut self.log, slice::from_ref(pr)),
+                _ => Ok(()),
+            };
+        };
+        let told = match news {
+            News::Moved => Ok(Vec::new()),
+            News::Review => self.reviewed(pr).map(Vec::from_iter),
+            News::Comment => self.commented(pr),
+            News::Ci => self.ci(pr).map(Vec::from_iter),
+        };
+        let told = match told {
+            Ok(told) => told,
+            Err(e) => {
+                tracing::warn!(%url, error = %e, "co watch.github: GitHub was not read");
+                return Err(Untold);
+            }
+        };
+        let mut untold = Ok(());
+        for told in told {
+            untold = self.say(&linked, &url, &told).and(untold);
+        }
+        untold
+    }
+
+    /// Logs what `told` tells of `url` to the member `linked` names, unless it was told.
+    fn say(&mut self, linked: &Linked, url: &str, told: &Told) -> Result<(), Untold> {
+        let key = told.key(linked, url);
+        if self.told.contains(&key) {
+            return Ok(());
+        }
+        self.log.once(&linked.to, &told.text(&linked.task, url), told.wake())?;
+        tracing::info!(%url, told = ?key.what, "co watch.github: told");
+        self.told.put(key, ());
+        Ok(())
+    }
+
+    /// Takes as moved each pull request that merged or closed while no webhook could say so, before this daemon
+    /// started, with an ask waiting on it or its open task holding it open: one read of GitHub for them all, none when
+    /// there is no such ask or task, and one more for each that did.
+    fn catch_up(&mut self) {
+        let open = self.staff.read(|index, _| {
+            let unsettled = |task: &Task| -> Vec<PullRequestRef> {
+                let urls = task.prs.keys().filter(|url| !task.settled.contains_key(*url));
+                urls.filter_map(|url| url.parse().ok()).collect()
+            };
+            index.open().flat_map(unsettled).collect::<Vec<_>>()
+        });
+        let open = open.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "co watch.github: the tasks were not read for their linked PRs");
+            Vec::new()
+        });
+        let prs: BTreeSet<PullRequestRef> = self.settles.waited().into_iter().chain(open).collect();
+        if prs.is_empty() {
+            return;
+        }
+        let read = match self.github.settlements(&Vec::from_iter(prs.iter().cloned())) {
+            Ok(read) => read,
+            Err(e) => {
+                tracing::warn!(prs = prs.len(), error = %e, "co watch.github: the PRs waited on or linked were not read");
+                return;
+            }
+        };
+        for pr in prs {
+            let settled = read.get(&pr);
+            if settled.is_some_and(|settled| settled.state != PrState::Open) {
+                self.heard(Item::Pr(pr, News::Moved));
+            }
+        }
+    }
+
+    /// Reads GitHub's state of `pr` once when an ask is parked until it or an open task links it, at no GitHub call
+    /// when neither: logs its merge or close for the parked asks, tells of it, then records its state in each linking
+    /// task whose record differs, and tells the reviewers a push to an open one left behind and its member of a
+    /// person's commit. Recording a task's last merge may close the task, so a merge or close left untold stays
+    /// unrecorded too, for the next event or start; one recorded here was told, and a later event on the PR tells it to
+    /// nobody. `linked` names who hears of `pr`.
+    fn moved(&mut self, pr: &PullRequestRef, linked: Option<&Linked>) -> Result<(), Untold> {
+        let parked = self.settles.waits_on(pr);
+        let linking = self.linking(&pr.to_string());
+        if !parked && linking.is_empty() {
+            return Ok(());
+        }
+        let read = match self.github.settlements(slice::from_ref(pr)) {
+            Ok(read) => read,
+            Err(e) => {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: a parked or linked PR was not read");
+                return Err(Untold);
+            }
+        };
+        let Some(settlement) = read.into_values().next() else {
+            return Ok(());
+        };
+        let mut answered = Vec::new();
+        if parked && settlement.state != PrState::Open {
+            let settled = self.settles.settled(pr, settlement.at, settlement.merge());
+            answered = settled.unwrap_or_else(|e| {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: a parked ask's PR settled unlogged");
+                Vec::new()
+            });
+        }
+        if settlement.state != PrState::Open && !recorded(&linking, settlement.state) {
+            self.settled(pr, &settlement, linked, &answered)?;
+        }
+        for (task, url) in &linking {
+            self.record(task, url, settlement.state);
+        }
+        if settlement.state == PrState::Open {
+            self.pushed(&settlement.head, &linking)?;
+            if let Some(linked) = linked {
+                self.committed(pr, linked)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells the member `linked` names of the newest commit a person of the repo made on `pr`, open and the company's.
+    fn committed(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
+        let read = self.github.activity(slice::from_ref(pr)).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the commits on it were not read");
+            Untold
+        })?;
+        let activity = read.into_values().next();
+        let Some(commit) = activity.as_ref().and_then(Activity::newest_commit) else {
+            return Ok(());
+        };
+        let told = Told::Committed {
+            author: commit.author.clone(),
+            link: commit.url.clone(),
+        };
+        self.say(linked, &pr.to_string(), &told)
+    }
+
+    /// Tells each reviewer of a PR open at `head`, whose verdicts in a task of `linking` were all at other heads and do
+    /// not count at this one, how to read what changed since. GitHub is read for what the head keeps of an earlier one
+    /// only while such a reviewer was not told of it.
+    fn pushed(&mut self, head: &str, linking: &[(Task, String)]) -> Result<(), Untold> {
+        let gone = self.staff.read(|_, roster| roster.gone(&self.limits)).map_err(|e| {
+            tracing::warn!(error = %e, "co watch.github: who was fired or is off was not read");
+            Untold
+        })?;
+        for (task, url) in linking {
+            let pushed = Pushed { task, url, head };
+            let text = pushed.text(&self.co);
+            let mut reviewers = BTreeSet::new();
+            for member in pushed.reviewers(&gone) {
+                if !self.log.holds(member, &text)? {
+                    reviewers.insert(member);
+                }
+            }
+            if reviewers.is_empty() {
+                continue;
+            }
+            let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+            for member in pushed.behind(reviewers, &mut carry) {
+                self.log.once(member, &text, Wake::Ride)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells that `pr` merged or closed, as `settlement` reads it: each member whose open PRs waited on it, naming
+    /// them, and of a merge the member `linked` names, unless it is one of those or its merge line's answer told it, as
+    /// `answered` lists.
+    fn settled(
+        &mut self,
+        pr: &PullRequestRef,
+        settlement: &Settlement,
+        linked: Option<&Linked>,
+        answered: &[String],
+    ) -> Result<(), Untold> {
+        let url = pr.to_string();
+        let merged = |freed| Told::Merged {
+            by: settlement.by.clone(),
+            freed,
+        };
+        let freed = self.freed(pr, settlement);
+        if settlement.state == PrState::Closed {
+            for (waited, freed) in freed? {
+                self.say(&waited, &url, &Told::Closed { freed })?;
+            }
+            return Ok(());
+        }
+        let wakes = |member: &str| freed.iter().flat_map(BTreeMap::keys).any(|waited| waited.to == member);
+        // The linker, and what it is told once: that the PR merged.
+        let linker = linked.map(|linked| (linked, merged(Vec::new()).key(linked, &url)));
+        if let Some((linked, once)) = &linker {
+            if answered.contains(&linked.to) {
+                self.told.put(once.clone(), ());
+            } else if !wakes(&linked.to) {
+                self.say(linked, &url, &merged(Vec::new()))?;
+            }
+        }
+        for (waited, freed) in freed? {
+            self.say(&waited, &url, &merged(freed))?;
+            if let Some((_, once)) = linker.as_ref().filter(|(linked, _)| linked.to == waited.to) {
+                self.told.put(once.clone(), ());
+            }
+        }
+        Ok(())
+    }
+
+    /// The open linked PRs that waited on `pr`, merged or closed as `settlement` reads it, by who hears of each: those
+    /// held until it, and those of its repo stacked on its branch. One read of GitHub, none when no open task links
+    /// such a PR.
+    fn freed(&self, pr: &PullRequestRef, settlement: &Settlement) -> Result<BTreeMap<Linked, Vec<Freed>>, Untold> {
+        let reached = self.reach.look();
+        let read = self.staff.read(|index, roster| {
+            let mut waiting = Vec::new();
+            for task in index.open() {
+                for (url, by) in task.prs.iter().filter(|(url, _)| !task.settled.contains_key(*url)) {
+                    let Ok(open) = url.parse::<PullRequestRef>() else {
+                        continue;
+                    };
+                    let until = task.holds.get(url).and_then(|until| until.parse().ok());
+                    let held = until.as_ref() == Some(pr);
+                    // A fork's branch is no base of the repo's PRs, whatever its name.
+                    let stackable = !settlement.fork && open.repo == pr.repo && open != *pr;
+                    if (held || stackable)
+                        && let Some(linked) = Linked::of(
+                            task,
+                            by,
+                            &Present {
+                                roster,
+                                limits: &self.limits,
+                                reached: &*reached,
+                            },
+                        )
+                    {
+                        waiting.push((open, held, linked));
+                    }
+                }
+            }
+            waiting
+        });
+        let waiting = read.map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the PRs waiting on a merge were not read");
+            Untold
+        })?;
+        let mut freed: BTreeMap<Linked, Vec<Freed>> = BTreeMap::new();
+        if waiting.is_empty() {
+            return Ok(freed);
+        }
+        let prs: Vec<PullRequestRef> = waiting.iter().map(|(open, ..)| open.clone()).collect();
+        let heads = self.github.heads(&prs).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: GitHub did not read the PRs waiting on a merge");
+            Untold
+        })?;
+        for (open, held, linked) in waiting {
+            let goes_on = heads.get(&open).is_some_and(|head| match held {
+                true => head.state == PrState::Open,
+                false => head.stacked_on(&settlement.branch),
+            });
+            if goes_on {
+                let url = open.to_string();
+                freed.entry(linked).or_default().push(Freed { url, held });
+            }
+        }
+        Ok(freed)
+    }
+
+    /// Records in `task` that its linked `url` is `state` when that differs from its record: a merge or close it lacks,
+    /// or a reopening of a PR it holds settled.
+    fn record(&self, task: &Task, url: &str, state: PrState) {
+        if task.settled.contains_key(url) == (state != PrState::Open) {
+            return;
+        }
+        if let Err(e) = self.records.settled(task, &[(url, state)]) {
+            tracing::warn!(task = %task.id, error = %e, "co watch.github: a linked PR's state was not recorded");
+        }
+    }
+
+    /// Each open task linking `url`, in any case, with its own spelling of the link; none when the tasks do not read.
+    fn linking(&self, url: &str) -> Vec<(Task, String)> {
+        let linking = |task: &Task| {
+            let linked = task.prs.keys().find(|linked| linked.eq_ignore_ascii_case(url))?;
+            Some((task.clone(), linked.clone()))
+        };
+        self.staff
+            .read(|index, _| index.open().filter_map(linking).collect())
+            .unwrap_or_else(|e| {
+                tracing::warn!(%url, error = %e, "co watch.github: the tasks linking it were not read");
+                Vec::new()
+            })
+    }
+
+    /// The open task linking `url` and who hears of it.
+    fn linked(&self, url: &str) -> Result<Option<Linked>, Refusal> {
+        let reached = self.reach.look();
+        self.staff.read(|index, roster| {
+            let (task, by) = Linked::find(index, url)?;
+            Linked::of(
+                task,
+                by,
+                &Present {
+                    roster,
+                    limits: &self.limits,
+                    reached: &*reached,
+                },
+            )
+        })
+    }
+
+    /// The newest review one of the repo's own people submitted, the company's agents aside.
+    fn reviewed(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
+        let reviews = self.github.reviews(pr)?;
+        Ok(reviews
+            .into_iter()
+            .filter(|review| review.by_member() && !review.from_agent())
+            .max_by_key(|review| review.id)
+            .map(|review| Told::Reviewed {
+                id: review.id,
+                author: review.author,
+                state: review.state,
+                commit: review.commit,
+            }))
+    }
+
+    /// Each comment on the PR's conversation still waiting on the company, oldest first: one of the repo's own people
+    /// wrote it, no bot, after the company's last comment and push. One the company answered stays untold after a
+    /// restart empties what was told.
+    fn commented(&self, pr: &PullRequestRef) -> Result<Vec<Told>, GitHubError> {
+        let Some(activity) = self.github.activity(slice::from_ref(pr))?.into_values().next() else {
+            tracing::debug!(url = %pr, "co watch.github: GitHub read no activity of it");
+            return Ok(Vec::new());
+        };
+        let conversation = Activity {
+            notes: self.github.conversation(pr)?,
+            ..activity
+        };
+        Ok(conversation
+            .waiting()
+            .into_iter()
+            .map(|note| Told::Commented {
+                author: note.author.clone(),
+                link: note.url.clone(),
+            })
+            .collect())
+    }
+
+    /// How CI ended on the head of a PR the company opened; none while it runs, or when every failing check is a run
+    /// GitHub refused for the account's billing.
+    fn ci(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
+        let ci = self.github.checks(slice::from_ref(pr))?.into_values().next();
+        Ok(ci.filter(Ci::ours).and_then(|ci| {
+            let outcome = ci.outcome().filter(|outcome| *outcome == Outcome::Passed || ci.red())?;
+            Some(Told::Ci {
+                outcome,
+                head: ci.head,
+                failing: ci.failing,
+                failed: ci.failed,
+            })
+        }))
+    }
+}
+
+/// The staff as one read found it, what its members never take, and whom a look at the machine finds a session for.
+pub(crate) struct Present<'p> {
+    pub(crate) roster: &'p Roster,
+    pub(crate) limits: &'p StaffLimits,
+    pub(crate) reached: &'p dyn Fn(&str) -> bool,
+}
+
+impl Present<'_> {
+    /// Whether a notice reaches `member`; one in another harness is its launcher's to run.
+    fn reaches(&self, member: &str) -> bool {
+        !self.roster.is_claude(member) || (self.reached)(member)
+    }
+}
+
+/// The open task linking a PR, and the member its notices go to.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Linked {
+    pub(crate) task: String,
+    pub(crate) to: String,
+}
+
+impl Linked {
+    /// The first open task linking `url`, in any case, and the member who linked it.
+    pub(crate) fn find<'i>(index: &'i Index, url: &str) -> Option<(&'i Task, &'i str)> {
+        index.open().find_map(|task| {
+            let (_, by) = task.prs.iter().find(|(linked, _)| linked.eq_ignore_ascii_case(url))?;
+            Some((task, by.as_str()))
+        })
+    }
+
+    /// Who hears of a PR `by` linked in `task`, or of a release it approved there: the first a notice reaches of `by`
+    /// while on the task, its team leads and its managers, those fired or off aside; the first of them when it reaches
+    /// none.
+    pub(crate) fn of(task: &Task, by: &str, present: &Present<'_>) -> Option<Linked> {
+        let linker = task.members.get_key_value(by).map(|(member, _)| member);
+        let holding = |role| {
+            task.members
+                .iter()
+                .filter(move |(_, held)| *held == role)
+                .map(|(member, _)| member)
+        };
+        let heirs = linker
+            .into_iter()
+            .chain([TEAM_LEAD, MANAGER].into_iter().flat_map(holding));
+        let gone = present.roster.gone(present.limits);
+        let mut staffed = heirs.filter(|member| !gone.contains(*member));
+        let first = staffed.next()?;
+        let to = iter::once(first)
+            .chain(staffed)
+            .find(|member| present.reaches(member))
+            .unwrap_or(first);
+        Some(Linked {
+            task: task.id.clone(),
+            to: to.to_owned(),
+        })
+    }
+}
+
+/// Whether the watcher recorded `state` in every task of `linking`, which it does once it told of it; false when no
+/// open task links the PR. A verdict records a merge too, and tells nobody.
+fn recorded(linking: &[(Task, String)], state: PrState) -> bool {
+    let held = |(task, url): &(Task, String)| {
+        let settled = task.settled.get(url);
+        settled.is_some_and(|settled| settled.session == WATCHER && settled.body.state == state.to_string())
+    };
+    !linking.is_empty() && linking.iter().all(held)
+}
+
+/// An open PR that waited on another's merge or close.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Freed {
+    /// Its link.
+    url: String,
+    /// Whether its team lead held it until that one settled; else it was stacked on its branch.
+    held: bool,
+}
+
+impl Freed {
+    /// `freed` as a notice names them.
+    fn list(freed: &[Freed]) -> String {
+        freed.iter().map(Freed::to_string).collect::<Vec<_>>().join("; ")
+    }
+}
+
+impl fmt::Display for Freed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let why = if self.held { "held until it" } else { "stacked on it" };
+        write!(f, "{}, {why}", self.url)
+    }
+}
+
+/// The words of a notice that name when what it tells of came; none for a time GitHub gave none of.
+pub(crate) fn since(at: Option<At>) -> String {
+    at.map(|at| format!(" since {at}")).unwrap_or_default()
+}
+
+/// What a notice is told once for: the member it reaches, the PR, and what of it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Once {
+    to: String,
+    url: String,
+    what: Topic,
+}
+
+/// What of a PR a notice is told once for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Topic {
+    /// Its merge, with the open PRs it frees.
+    Merged(Vec<Freed>),
+    /// Its close unmerged, with the open PRs it frees.
+    Closed(Vec<Freed>),
+    /// A review, by GitHub's id.
+    Review(u64),
+    /// A comment, by its link.
+    Comment(String),
+    /// A person's commit, by its link.
+    Commit(String),
+    /// Passed CI at a head.
+    Passed(String),
+    /// Red CI at a head, by when its first check failed: a rerun that fails again is told again.
+    Red { head: String, failed: Option<At> },
+}
+
+/// What a notice tells, as GitHub reads it now.
+enum Told {
+    /// The PR merged, by `by`, empty when GitHub names no one; and each of the member's own open PRs that goes on now.
+    Merged { by: String, freed: Vec<Freed> },
+    /// The PR closed unmerged, and each of the member's own open PRs that waited on it.
+    Closed { freed: Vec<Freed> },
+    /// A review: GitHub's id, its author, its state and the commit it was given at.
+    Reviewed {
+        id: u64,
+        author: String,
+        state: ReviewState,
+        commit: String,
+    },
+    /// A comment on the PR's conversation: its author and its link.
+    Commented { author: Login, link: String },
+    /// A person's commit on the company's PR: its author and its link.
+    Committed { author: Login, link: String },
+    /// How CI ended on `head`, each check that failed, and when the first of them did.
+    Ci {
+        head: String,
+        outcome: Outcome,
+        failing: Vec<String>,
+        failed: Option<At>,
+    },
+}
+
+impl Told {
+    /// When it reaches the member: passed CI, and a merge none of its own PRs waited on, ask nothing of it at once.
+    fn wake(&self) -> Wake {
+        match self {
+            Told::Merged { freed, .. } if freed.is_empty() => Wake::Ride,
+            Told::Ci {
+                outcome: Outcome::Passed,
+                ..
+            } => Wake::Ride,
+            Told::Merged { .. }
+            | Told::Closed { .. }
+            | Told::Reviewed { .. }
+            | Told::Commented { .. }
+            | Told::Committed { .. }
+            | Told::Ci { .. } => Wake::Now,
+        }
+    }
+
+    /// What it is told once for: the member `linked` names, `url`, and what of it.
+    fn key(&self, linked: &Linked, url: &str) -> Once {
+        let what = match self {
+            Told::Merged { freed, .. } => Topic::Merged(freed.clone()),
+            Told::Closed { freed } => Topic::Closed(freed.clone()),
+            Told::Reviewed { id, .. } => Topic::Review(*id),
+            Told::Commented { link, .. } => Topic::Comment(link.clone()),
+            Told::Committed { link, .. } => Topic::Commit(link.clone()),
+            Told::Ci {
+                head,
+                outcome: Outcome::Passed,
+                ..
+            } => Topic::Passed(head.clone()),
+            Told::Ci {
+                head,
+                outcome: Outcome::Failed,
+                failed,
+                ..
+            } => Topic::Red {
+                head: head.clone(),
+                failed: *failed,
+            },
+        };
+        Once {
+            to: linked.to.clone(),
+            url: url.to_owned(),
+            what,
+        }
+    }
+
+    /// The notice on `url` of `task`: a comment's names its author and links it, without the text it quotes; CI's
+    /// names the head and the failing checks.
+    fn text(&self, task: &str, url: &str) -> String {
+        let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_owned();
+        match self {
+            Told::Merged { by, freed } => {
+                let by = if by.is_empty() {
+                    String::new()
+                } else {
+                    format!(" by {by}")
+                };
+                let freed = match freed.as_slice() {
+                    [] => String::new(),
+                    freed => format!(" Yours can go on: {}.", Freed::list(freed)),
+                };
+                format!("{task}: {url} merged{by}.{freed}")
+            }
+            Told::Closed { freed } => {
+                format!(
+                    "{task}: {url} closed unmerged. Yours waited on it: {}.",
+                    Freed::list(freed)
+                )
+            }
+            Told::Reviewed {
+                id,
+                author,
+                state,
+                commit,
+            } => {
+                let at = if commit.is_empty() {
+                    String::new()
+                } else {
+                    format!(" at {}", short(commit))
+                };
+                format!("{task}: {author} reviewed {url}{at}: {state}: {url}#pullrequestreview-{id}")
+            }
+            Told::Commented { author, link } => format!("{task}: {author} wrote on {url}: {link}"),
+            Told::Committed { author, link } => {
+                format!("{task}: {author} committed to {url}: {link}. Build on it, never overwrite it.")
+            }
+            Told::Ci {
+                head,
+                outcome: Outcome::Failed,
+                failing,
+                failed,
+            } => {
+                let failing = if failing.is_empty() {
+                    "no check named".to_owned()
+                } else {
+                    failing.join(", ")
+                };
+                format!("{task}: {url}: CI red at {}{}: {failing}", short(head), since(*failed))
+            }
+            Told::Ci {
+                head,
+                outcome: Outcome::Passed,
+                ..
+            } => format!("{task}: {url}: CI passed at {}", short(head)),
+        }
+    }
+}

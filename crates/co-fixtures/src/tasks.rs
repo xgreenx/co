@@ -1,0 +1,235 @@
+//! A plain folder of tasks for the suites that act on one: the build's templates and routing, a clock stopped at
+//! [`AT`], and Python's `TaskCase`, a task staffed and in execution.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use co_core::{
+    Assigned, Body, Build, Clock, Config, Decision, PrLinked, RouteName, Routed, Routing, StepTaken, Verdict,
+};
+use co_store::roster::Session;
+use co_store::store::{Store, Writer};
+use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
+use indexmap::IndexMap;
+use jiff::Timestamp;
+
+use crate::Suite;
+
+/// The account of [`REPO`], as a literal `concat!` takes.
+#[macro_export]
+macro_rules! account {
+    () => {
+        "ada"
+    };
+}
+
+/// The name of [`REPO`], as a literal `concat!` takes.
+#[macro_export]
+macro_rules! name {
+    () => {
+        "company"
+    };
+}
+
+/// The link of a PR of [`REPO`] by its number: `pr!(9)`.
+#[macro_export]
+macro_rules! pr {
+    ($number:literal) => {
+        concat!(
+            "https://github.com/",
+            $crate::account!(),
+            "/",
+            $crate::name!(),
+            "/pull/",
+            $number
+        )
+    };
+}
+
+/// The repo every task here is opened on.
+pub const REPO: &str = concat!(account!(), "/", name!());
+/// The PR the staffed task's author linked.
+pub const URL: &str = pr!(9);
+/// The head [`verdict_of`] names.
+pub const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/// The moment every event here records.
+pub const AT: &str = "2026-12-17T10:00:00+00:00";
+
+/// A clock stopped at [`AT`].
+pub struct Stopped;
+
+impl Clock for Stopped {
+    fn now(&self) -> Timestamp {
+        AT.parse().expect("a moment")
+    }
+}
+
+/// A plain folder of tasks, the build's templates and routing, and the sessions that write.
+pub struct TaskFolder {
+    suite: Suite,
+    store: Arc<Store>,
+    build: Build,
+    routing: Routing,
+}
+
+impl TaskFolder {
+    /// A new empty folder under a temporary suite, its clock stopped at [`AT`].
+    pub fn open() -> TaskFolder {
+        let suite = Suite::open().expect("a temporary folder");
+        let store = Store::folder(suite.root().join("tasks")).with_clock(Stopped);
+        let build = Build::compiled();
+        let routing = Config::load(&build).expect("the build's config").routing;
+        TaskFolder {
+            suite,
+            store: Arc::new(store),
+            build,
+            routing,
+        }
+    }
+
+    /// The folder's own path.
+    pub fn root(&self) -> &Path {
+        self.store.root()
+    }
+
+    /// A new task `title` on the company's repo, opened by `session`.
+    pub fn create(&self, title: &str, session: &Session) -> Task {
+        let writer = Writer {
+            session,
+            routing: &self.routing,
+            carry: &mut NoCarry,
+        };
+        self.store
+            .create(title, &[REPO.into()], writer, &self.build)
+            .expect("a new task")
+    }
+
+    /// `body` appended to `task_id` by `session`, with `text` for its thread.
+    pub fn append(&self, task_id: &str, session: &Session, body: Body, text: Option<&str>) -> Result<Task, LoadError> {
+        let writer = Writer {
+            session,
+            routing: &self.routing,
+            carry: &mut NoCarry,
+        };
+        self.store.append(task_id, |_| Ok::<_, LoadError>(body), writer, text)
+    }
+
+    /// The store the folder is.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The store the folder is, as the company hands it to what keeps it: the staff, a command's desk.
+    pub fn shared(&self) -> &Arc<Store> {
+        &self.store
+    }
+
+    /// The build whose templates new tasks get.
+    pub fn build(&self) -> &Build {
+        &self.build
+    }
+
+    /// The build's routing, which every writer here carries.
+    pub fn routing(&self) -> &Routing {
+        &self.routing
+    }
+
+    /// The temporary suite the folder lives in.
+    pub fn suite(&self) -> &Suite {
+        &self.suite
+    }
+
+    /// Python's `TaskCase`: a task in execution with its manager, an author, a peer bound to it, a team lead, a
+    /// security auditor who agreed the route and an architect, each named `dry-` and its key; the author linked PR 9.
+    pub fn staffed(&self) -> Task {
+        let manager = session("local_manager");
+        let task = self.create("Gate dry run", &manager);
+        let positions = [
+            ("developer", "developer", ""),
+            ("peer", "developer", "local_developer"),
+            ("team-lead", "team-lead", ""),
+            ("security-auditor", "security-auditor", ""),
+            ("architect", "architect", ""),
+        ];
+        let assigned = positions.map(|(key, role, reviews)| Assigned {
+            role: role.into(),
+            member: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            repo: None,
+            reviews: reviews.into(),
+        });
+        let routed = Routed {
+            route: RouteName::Direct,
+            answers: IndexMap::from([("security".to_owned(), true)]),
+            agree: vec!["security-auditor".into()],
+            note: String::new(),
+        };
+        let route = Verdict {
+            subject: "route".into(),
+            sha: None,
+            ..verdict_of("security-auditor", Decision::Approve)
+        };
+        let mut bodies: Vec<(&str, Body)> = assigned.into_iter().map(|a| ("local_manager", a.into())).collect();
+        bodies.extend([
+            ("local_manager", step(Step::Triage, "")),
+            ("local_manager", routed.into()),
+            ("local_security-auditor", route.into()),
+            ("local_manager", step(Step::Execution, "")),
+            (
+                "local_developer",
+                PrLinked {
+                    url: URL.into(),
+                    author: String::new(),
+                }
+                .into(),
+            ),
+        ]);
+        for (writer, body) in bodies {
+            self.append(&task.id, &session(writer), body, None).expect("a write");
+        }
+        self.store.load(&task.id).expect("the task")
+    }
+
+    /// The text of `name` in `task_id`'s folder.
+    pub fn file(&self, task_id: &str, name: &str) -> String {
+        fs::read_to_string(self.root().join(task_id).join(name)).expect("the task's file")
+    }
+}
+
+/// A session named `id`, with no Claude transcript.
+pub fn session(id: &str) -> Session {
+    Session {
+        id: id.into(),
+        claude: None,
+    }
+}
+
+/// `step` taken, with `note`.
+pub fn step(step: Step, note: &str) -> Body {
+    StepTaken {
+        step: step.name().into(),
+        note: note.into(),
+    }
+    .into()
+}
+
+/// `role`'s `decision` on [`URL`] at [`HEAD`].
+pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
+    Verdict {
+        subject: URL.into(),
+        sha: Some(HEAD.into()),
+        role: role.into(),
+        decision,
+        checks: Vec::new(),
+        note: String::new(),
+        required: Vec::new(),
+        name: String::new(),
+        base_sha: None,
+        findings: Vec::new(),
+        read: None,
+        since_base: None,
+        since: None,
+        since_bytes: 0,
+    }
+}

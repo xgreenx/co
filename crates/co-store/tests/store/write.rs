@@ -1,0 +1,2170 @@
+//! One write of the store: all of it in one commit or none of it, whoever edits or dies meanwhile.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::Path;
+use std::process;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
+use std::{env, time::Instant};
+
+use co_core::{Build, Clock, Command, CommandRunner, Config, Done, RunError, System};
+use co_fixtures::logs::Warnings;
+use co_fixtures::store::{Clones, GitStore, command, git};
+use co_fixtures::{Program, Suite};
+use co_store::roster::Roster;
+use co_store::store::{CURRENT, Fold, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
+use co_store::task::Tasks;
+use tracing::Level;
+
+const TASK: &str = "T-0001";
+const LOG: &str = "T-0001/events.jsonl";
+const VERDICT: &str = r#"{"v": 1, "kind": "verdict", "decision": "changes"}"#;
+const FORGED: &str = r#"{"v":1,"at":"x","kind":"forged","session":"s"}"#;
+/// The store a cut writer writes, and the git step it is cut at.
+const CUT_ROOT: &str = "CO_STORE_CUT_ROOT";
+const CUT_AT: &str = "CO_STORE_CUT_AT";
+/// What a cut writer writes: [`SEND_BACK`], or a message past the rotation's limit, marked with the text it holds.
+const CUT_WORK: &str = "CO_STORE_CUT_WORK";
+const SEND_BACK: &str = "send back";
+/// The exit code of a writer cut at its step.
+const CUT: i32 = 77;
+
+/// One git the store runs, as a test double sees it.
+struct Call<'c> {
+    /// The git subcommand, past `git -C <folder>` and the store's settings.
+    sub: &'c str,
+    command: &'c Command<'c>,
+}
+
+impl<'c> Call<'c> {
+    fn of(command: &'c Command<'c>) -> Call<'c> {
+        let mut rest = command.argv().iter().skip(3);
+        let mut sub = "";
+        while let Some(arg) = rest.next() {
+            if arg == "-c" {
+                rest.next();
+            } else if !arg.starts_with("--") {
+                sub = arg;
+                break;
+            }
+        }
+        Call { sub, command }
+    }
+
+    /// The git run on the system.
+    fn run(&self) -> Result<Done, RunError> {
+        System::default().run(self.command)
+    }
+
+    /// Whether `arg` is one of its arguments, as a commit's subject.
+    fn names(&self, arg: &str) -> bool {
+        self.command.argv().iter().any(|each| each == arg)
+    }
+}
+
+/// The store's git, each call first shown to `act`, which runs it or answers in its place.
+struct Watched<F>(F);
+
+impl<F: Fn(&Call<'_>) -> Result<Done, RunError> + Send + Sync> Watched<F> {
+    fn new(act: F) -> Watched<F> {
+        Watched(act)
+    }
+}
+
+impl<F: Fn(&Call<'_>) -> Result<Done, RunError> + Send + Sync> CommandRunner for Watched<F> {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        (self.0)(&Call::of(command))
+    }
+}
+
+fn given_up() -> RunError {
+    RunError::Timeout {
+        program: "git".to_owned(),
+        deadline: Duration::from_secs(60),
+    }
+}
+
+fn refused() -> RunError {
+    RunError::Failed {
+        program: "git".to_owned(),
+        code: Some(1),
+        stderr: "no".to_owned(),
+    }
+}
+
+/// Appends a forged line to the log at `path`, as somebody beside co would.
+fn forge(path: &Path) {
+    fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .and_then(|mut log| io::Write::write_all(&mut log, format!("{FORGED}\n").as_bytes()))
+        .expect("a forged line");
+}
+
+/// What `work` gives within a minute, run on its own thread; none past it.
+fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (send, answer) = mpsc::channel();
+    // A receiver gone at its deadline wants no answer.
+    thread::spawn(move || send.send(work()).ok());
+    answer.recv_timeout(Duration::from_secs(60)).ok()
+}
+
+/// Writes the tests make through a store, and what they read back.
+trait Writes {
+    /// A verdict on the task and the notice it sends, in one write.
+    fn send_back(&self) -> Result<(), StoreError>;
+    /// Each text as a message of its own write; the warnings they logged.
+    fn send(&self, texts: &[String]) -> String;
+    /// The texts of the message log, each once, as a fold and a whole read both give them.
+    fn texts(&self) -> Vec<String>;
+}
+
+impl Writes for Store {
+    fn send_back(&self) -> Result<(), StoreError> {
+        self.write(|write| {
+            write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")?;
+            write.add_lines(MESSAGES, &[r#"{"text": "sent back"}"#.to_owned()], "message")
+        })
+    }
+
+    fn send(&self, texts: &[String]) -> String {
+        let (sent, said) = Warnings::during(|| {
+            for text in texts {
+                self.write(|write| write.add_lines(MESSAGES, &[message(text)], "message"))?;
+            }
+            Ok::<_, StoreError>(())
+        });
+        sent.expect("the messages");
+        said
+    }
+
+    fn texts(&self) -> Vec<String> {
+        let mut fold = Fold::new(Vec::new());
+        let folded = self
+            .fold(MESSAGES, &mut fold, |texts: &mut Vec<String>, data| {
+                texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
+                Ok::<_, StoreError>(())
+            })
+            .expect("the fold")
+            .clone();
+        let read: Vec<String> = self
+            .read_log(MESSAGES)
+            .expect("the log")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(folded, read);
+        folded
+            .iter()
+            .map(|line| {
+                line.trim_start_matches("{\"kind\": \"sent\", \"text\": \"")
+                    .trim_end_matches("\"}")
+                    .to_owned()
+            })
+            .collect()
+    }
+}
+
+/// A git store holding one task, and what the tests do to it and check of it.
+trait Task: Sized {
+    /// A git store holding one task with its log and hand files, its base after them.
+    fn opened() -> Self;
+    /// Any later write, which restores what a cut or an edit left.
+    fn next_write(&self);
+    /// The last commit's log holds the verdict and no forged line, and nothing waits.
+    fn assert_only_the_write(&self);
+    /// A verdict and its notice written with `edit` made before the store's `nth` git `sub`; what it logged.
+    fn during(&self, sub: &'static str, nth: usize, edit: impl Fn() + Send + Sync + 'static) -> String;
+    /// The verdict and its notice land on the branch, its committed log the one on disk.
+    fn written(&self);
+    /// A hook of the store's clone, named `name`, running `script`.
+    fn hook(&self, name: &str, script: &str);
+    /// The log's line ends made CRLF when `crlf`, then a write that leaves it LF.
+    fn edit_and_write(&self, crlf: bool);
+    /// The next write's commit has one parent and nothing of `left`.
+    fn assert_the_write_alone(&self, left: &[&str]);
+    /// Each file of the message log and its lines, as the last commit has them, which is what is on disk.
+    fn files(&self) -> Vec<(String, usize)>;
+    /// `work` written from the base by a writer cut at each of its steps in turn, `check` told each step and whether
+    /// the write landed, until a writer runs to its end.
+    fn each_cut(&self, work: &str, check: impl Fn(usize, bool));
+    /// [`writer_cut_at_a_step`] writing `work` to this store, cut at its step `at`.
+    fn cut_writer(&self, at: usize, work: &str) -> process::Command;
+}
+
+impl Task for GitStore {
+    fn opened() -> GitStore {
+        let mut fixture = GitStore::open();
+        let folder = fixture.root().join(TASK);
+        fs::create_dir(&folder).expect("the task's folder");
+        fs::write(folder.join(CURRENT), "{\"v\": 1, \"kind\": \"created\"}\n").expect("the task's log");
+        for name in ["intake.md", "lessons.md", "plan.md"] {
+            fs::write(folder.join(name), format!("# {name}\n")).expect("a hand file");
+        }
+        fixture.git(&["add", "-A"]);
+        fixture.git(&["commit", "-q", "-m", "task"]);
+        fixture.base = fixture.head();
+        fixture
+    }
+
+    fn next_write(&self) {
+        let (written, _) = Warnings::during(|| {
+            self.store()
+                .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        });
+        written.expect("the next write");
+        assert_eq!(self.status(), "");
+    }
+
+    fn assert_only_the_write(&self) {
+        let events = self.committed(LOG);
+        assert!(!events.contains("forged"), "{events}");
+        assert!(events.contains(r#""changes""#), "{events}");
+        assert_eq!(self.status(), "");
+    }
+
+    fn during(&self, sub: &'static str, nth: usize, edit: impl Fn() + Send + Sync + 'static) -> String {
+        let count = AtomicUsize::new(0);
+        let store = self.store_with(Watched::new(move |call| {
+            if call.sub == sub && count.fetch_add(1, Ordering::SeqCst) == nth {
+                edit();
+            }
+            call.run()
+        }));
+        let (written, said) = Warnings::during(|| store.send_back());
+        written.expect("the write");
+        said
+    }
+
+    fn written(&self) {
+        let (sent, _) = Warnings::during(|| self.store().send_back());
+        sent.expect("the write");
+        assert_eq!(
+            self.git(&["log", "-1", "--format=%s", "refs/heads/tasks"]).trim(),
+            "T-0001: verdict; messages: message"
+        );
+        assert_eq!(
+            self.committed(LOG).into_bytes(),
+            fs::read(self.root().join(LOG)).expect("the log")
+        );
+    }
+
+    fn hook(&self, name: &str, script: &str) {
+        let hook = self.root().join(".git/hooks").join(name);
+        fs::create_dir_all(hook.parent().expect("the hooks folder")).expect("the hooks folder");
+        hook.script(&format!("#!/bin/sh\n{script}")).expect("the hook");
+    }
+
+    fn edit_and_write(&self, crlf: bool) {
+        let log = self.root().join(LOG);
+        if crlf {
+            let text = fs::read_to_string(&log).expect("the log").replace('\n', "\r\n");
+            fs::write(&log, text).expect("line ends");
+        }
+        self.written();
+        assert!(!fs::read_to_string(&log).expect("the log").contains('\r'));
+    }
+
+    fn assert_the_write_alone(&self, left: &[&str]) {
+        self.next_write();
+        if !left.is_empty() {
+            let mut args = vec!["ls-tree", "-r", "--name-only", "HEAD", "--"];
+            args.extend(left);
+            assert_eq!(self.git(&args), "");
+        }
+        assert_eq!(self.git(&["log", "-1", "--format=%P"]).split_whitespace().count(), 1);
+    }
+
+    fn files(&self) -> Vec<(String, usize)> {
+        assert_eq!(self.status(), "");
+        let mut files: Vec<(String, usize)> = fs::read_dir(self.root().join(MESSAGES))
+            .expect("the messages folder")
+            .flatten()
+            .map(|e| {
+                let lines = fs::read_to_string(e.path()).expect("a log").matches('\n').count();
+                (e.file_name().to_string_lossy().into_owned(), lines)
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn cut_writer(&self, at: usize, work: &str) -> process::Command {
+        let mut writer = process::Command::new(env::current_exe().expect("the test binary"));
+        writer
+            .args([
+                "--exact",
+                "write::writer_cut_at_a_step",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CUT_ROOT, self.root())
+            .env(CUT_AT, at.to_string())
+            .env(CUT_WORK, work)
+            .stdout(process::Stdio::null());
+        writer
+    }
+
+    fn each_cut(&self, work: &str, check: impl Fn(usize, bool)) {
+        for at in 0..200 {
+            self.git(&["reset", "-q", "--hard", &self.base]);
+            self.git(&["clean", "-ffdxq"]);
+            let exit = self.cut_writer(at, work).status().expect("the writer runs").code();
+            if exit == Some(0) {
+                assert!(at > 6, "the steps of a write: {at}");
+                return;
+            }
+            assert_eq!(exit, Some(CUT), "step {at}");
+            check(at, self.head() != self.base);
+        }
+        panic!("the write never ended");
+    }
+}
+
+#[test]
+fn a_write_of_several_parts_is_one_commit() {
+    let fixture = GitStore::opened();
+    fixture.store().send_back().expect("the write");
+    assert_eq!(fixture.subjects(), ["T-0001: verdict; messages: message"]);
+    assert!(fixture.committed("messages/events.jsonl").contains("sent back"));
+    assert!(fixture.committed(LOG).contains(r#""changes""#));
+}
+
+/// Each write tells at debug level how long it held the store lock, one that failed holding it too; a write refused
+/// before it took the lock tells nothing.
+///
+/// Break: tell the hold only when the write lands, and the two failed writes tell none.
+#[test]
+fn each_write_tells_how_long_it_held_the_store_lock() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let ((), told) = Warnings::at(Level::DEBUG, || {
+        store.send_back().expect("the write");
+        let failed: Result<(), StoreError> = store.write(|_| Err(StoreError::NoWriter));
+        assert!(matches!(failed, Err(StoreError::NoWriter)));
+        let nested = store.write(|_| store.write(|_| Ok::<(), StoreError>(())));
+        assert!(matches!(nested, Err(StoreError::Nested)));
+    });
+    let holds: Vec<&str> = told.lines().filter(|line| line.contains(HELD)).collect();
+    assert_eq!(holds.len(), 3, "{told}");
+    assert!(holds.iter().all(|line| line.contains("held_us=")), "{told}");
+}
+
+#[test]
+fn an_error_inside_a_write_leaves_nothing_of_it() {
+    let fixture = GitStore::opened();
+    let failed: Result<(), StoreError> = fixture.store().write(|write| {
+        write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")?;
+        write.add_lines("T-0002", &["{}".to_owned()], "created")?;
+        Err(StoreError::NoWriter)
+    });
+    assert!(matches!(failed, Err(StoreError::NoWriter)));
+    assert_eq!(fixture.head(), fixture.base);
+    assert_eq!(fixture.status(), "");
+    assert!(!fixture.root().join("T-0002").exists());
+}
+
+#[test]
+fn a_write_sees_what_it_added_and_other_threads_do_not() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let seen = store
+        .write(|write| {
+            write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")?;
+            assert!(write.read_log(TASK)?.contains("changes"));
+            thread::scope(|scope| scope.spawn(|| store.read_log(TASK)).join().expect("the reader"))
+        })
+        .expect("the write");
+    assert!(!seen.contains("changes"), "{seen}");
+}
+
+#[test]
+fn a_write_inside_another_is_refused_rather_than_waiting_on_its_lock() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let inner = store.write(|_| Ok::<_, StoreError>(store.write(|_| Ok::<_, StoreError>(()))));
+    assert!(matches!(inner, Ok(Err(StoreError::Nested))), "{inner:?}");
+    fixture.next_write();
+}
+
+#[test]
+fn a_commit_git_refuses_takes_the_write_back() {
+    let fixture = GitStore::opened();
+    let refusing = Arc::new(AtomicBool::new(true));
+    let refuses = Arc::clone(&refusing);
+    let store = fixture.store_with(Watched::new(move |call| {
+        if call.sub == "commit" && refuses.load(Ordering::SeqCst) {
+            return Err(refused());
+        }
+        call.run()
+    }));
+    assert!(matches!(
+        store.send_back(),
+        Err(StoreError::Git(RunError::Failed { .. }))
+    ));
+    assert_eq!(fixture.status(), "");
+    assert!(!fixture.root().join(MESSAGES).exists());
+    assert_eq!(
+        fs::read_to_string(fixture.root().join(LOG)).expect("the log"),
+        fixture.committed(LOG)
+    );
+    refusing.store(false, Ordering::SeqCst);
+    store.send_back().expect("the write again");
+    assert_eq!(fixture.subjects().len(), 1);
+}
+
+#[test]
+fn a_git_given_up_on_after_it_committed_keeps_the_write() {
+    let fixture = GitStore::opened();
+    let store = fixture.store_with(Watched::new(|call| {
+        let done = call.run()?;
+        if call.sub == "commit" {
+            return Err(given_up());
+        }
+        Ok(done)
+    }));
+    let (written, said) = Warnings::during(|| store.send_back());
+    written.expect("the write stands");
+    assert!(said.contains("git failed after it committed the write"), "{said}");
+    assert_eq!(fixture.subjects().len(), 1);
+    assert_eq!(fixture.status(), "");
+}
+
+#[test]
+fn a_write_says_what_waits_once_the_oldest_waited_a_minute() {
+    for (age, says) in [(20, false), (120, true)] {
+        // The branch's one commit, made `age` seconds ago.
+        let fixture = GitStore::open();
+        fixture.git(&["update-ref", "-d", "refs/heads/tasks"]);
+        let at = format!("@{} +0000", jiff::Timestamp::now().as_second() - age);
+        let made = command(fixture.root())
+            .args(["commit", "-q", "-m", "old"])
+            .env("GIT_COMMITTER_DATE", &at)
+            .status()
+            .expect("git runs");
+        assert!(made.success());
+        let (written, said) = Warnings::during(|| {
+            fixture
+                .store()
+                .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        });
+        written.expect("the write");
+        assert_eq!(said.contains("commits wait for co publish"), says, "{age}: {said}");
+    }
+}
+
+/// Unpublished time is told by the store's clock, as its events' times are.
+#[test]
+fn a_write_tells_what_waits_by_the_stores_clock() {
+    let fixture = GitStore::open();
+    fixture.git(&["update-ref", "-d", "refs/heads/tasks"]);
+    let made = command(fixture.root())
+        .args(["commit", "-q", "-m", "fresh"])
+        .status()
+        .expect("git runs");
+    assert!(made.success());
+    let later = Later(jiff::Timestamp::now() + jiff::SignedDuration::from_secs(120));
+    let (written, said) = Warnings::during(|| {
+        fixture
+            .store()
+            .with_clock(later)
+            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+    });
+    written.expect("the write");
+    assert!(said.contains("commits wait for co publish"), "{said}");
+}
+
+/// A clock standing at one time.
+struct Later(jiff::Timestamp);
+
+impl Clock for Later {
+    fn now(&self) -> jiff::Timestamp {
+        self.0
+    }
+}
+
+#[test]
+fn a_write_starts_no_upkeep() {
+    let fixture = GitStore::opened();
+    for (key, value) in [
+        ("gc.enabled", "false"),
+        ("loose-objects.enabled", "true"),
+        ("loose-objects.auto", "-1"),
+        ("autoDetach", "false"),
+    ] {
+        fixture.git(&["config", &format!("maintenance.{key}"), value]);
+    }
+    fixture.store().send_back().expect("the write");
+    let packs = fs::read_dir(fixture.root().join(".git/objects/pack")).expect("the packs folder");
+    assert_eq!(
+        packs
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "pack"))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn a_git_that_cannot_take_the_index_fails_the_write_and_names_why() {
+    let fixture = GitStore::opened();
+    fs::write(fixture.root().join(".git/index.lock"), "").expect("a lock file");
+    let error = fixture.store().send_back().expect_err("git cannot take the index");
+    assert!(matches!(error, StoreError::Git(RunError::Failed { .. })), "{error:?}");
+    assert!(error.to_string().contains("index.lock"), "{error}");
+    fs::remove_file(fixture.root().join(".git/index.lock")).expect("the lock file goes");
+    assert_eq!(fixture.status(), "");
+    assert_eq!(fixture.head(), fixture.base);
+}
+
+#[test]
+fn a_line_forged_after_co_appended_its_own_is_taken_out_of_the_commit() {
+    let fixture = GitStore::opened();
+    let root = fixture.root().to_owned();
+    let said = fixture.during("add", 0, move || {
+        forge(&root.join(LOG));
+    });
+    assert!(
+        said.contains("dropped a change no co write committed path=T-0001/events.jsonl"),
+        "{said}"
+    );
+    fixture.assert_only_the_write();
+}
+
+#[test]
+fn a_log_flagged_just_before_the_commit_is_committed_with_the_write() {
+    let fixture = GitStore::opened();
+    let root = fixture.root().to_owned();
+    fixture.during("add", 0, move || {
+        git(&root, &["update-index", "--skip-worktree", LOG]);
+    });
+    fixture.assert_only_the_write();
+}
+
+#[test]
+fn a_forged_file_staged_just_before_the_commit_is_no_part_of_it() {
+    let fixture = GitStore::opened();
+    let root = fixture.root().to_owned();
+    fixture.during("add", 0, move || {
+        fs::create_dir(root.join("T-0777")).expect("a folder");
+        fs::write(root.join("T-0777/events.jsonl"), format!("{FORGED}\n")).expect("a forged log");
+        git(&root, &["add", "-f", "T-0777/events.jsonl"]);
+    });
+    assert!(!fixture.tree().iter().any(|path| path.starts_with("T-0777")));
+    fixture.next_write();
+    assert!(!fixture.root().join("T-0777/events.jsonl").exists());
+}
+
+#[test]
+fn a_line_forged_before_co_read_the_log_stops_the_write() {
+    let fixture = GitStore::opened();
+    let stopped = fixture.store().write(|write| {
+        forge(&fixture.root().join(LOG));
+        write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")
+    });
+    let error = stopped.expect_err("the forged line stops it");
+    assert!(
+        error
+            .to_string()
+            .contains("edited outside co while this write decided from it"),
+        "{error}"
+    );
+    assert_eq!(fixture.head(), fixture.base);
+    fixture.next_write();
+    assert!(
+        !fs::read_to_string(fixture.root().join(LOG))
+            .expect("the log")
+            .contains("forged")
+    );
+}
+
+#[test]
+fn a_log_made_a_link_before_the_append_sends_nothing_there() {
+    let fixture = GitStore::opened();
+    let theirs = fixture.outside().join("theirs");
+    let log = fixture.root().join(LOG);
+    let kept = [fs::read(&log).expect("the log"), b"theirs\n".to_vec()].concat();
+    let stopped = fixture.store().write(|write| {
+        write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")?;
+        fs::write(&theirs, &kept).expect("their file");
+        fs::remove_file(&log).expect("the log goes");
+        symlink(&theirs, &log).expect("a link in its place");
+        Ok::<_, StoreError>(())
+    });
+    assert!(matches!(stopped, Err(StoreError::Io { .. })), "{stopped:?}");
+    assert_eq!(fs::read(&theirs).expect("their file"), kept);
+    fixture.next_write();
+    assert!(!log.is_symlink());
+}
+
+#[test]
+fn an_edit_of_an_older_message_log_is_dropped() {
+    let fixture = GitStore::opened();
+    let older = fixture.root().join("messages/1.jsonl");
+    fs::create_dir(older.parent().expect("its folder")).expect("the messages folder");
+    fs::write(&older, "{}\n").expect("an older log");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "rotated"]);
+    fs::write(&older, "{\"forged\": 1}\n").expect("an edit");
+    fs::write(fixture.root().join("messages/2.jsonl"), "{\"forged\": 2}\n").expect("a new older log");
+    fixture.next_write();
+    let names: Vec<String> = fs::read_dir(fixture.root().join(MESSAGES))
+        .expect("the messages folder")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        (fs::read_to_string(&older).expect("the older log").as_str(), names),
+        ("{}\n", vec!["1.jsonl".to_owned()])
+    );
+}
+
+#[test]
+fn edits_at_every_try_stop_the_write() {
+    let fixture = GitStore::opened();
+    let root = fixture.root().to_owned();
+    let tries = Arc::new(AtomicUsize::new(0));
+    let tried = Arc::clone(&tries);
+    let store = fixture.store_with(Watched::new(move |call| {
+        if call.sub == "add" {
+            tried.fetch_add(1, Ordering::SeqCst);
+            forge(&root.join(LOG));
+        }
+        call.run()
+    }));
+    let (stopped, _) = Warnings::during(|| store.send_back());
+    let error = stopped.expect_err("edited at each try");
+    assert!(
+        error.to_string().contains("edited outside co at each of 3 tries"),
+        "{error}"
+    );
+    assert_eq!(
+        (tries.load(Ordering::SeqCst), fixture.head()),
+        (3, fixture.base.clone())
+    );
+}
+
+#[test]
+fn a_hand_edit_made_meanwhile_waits_for_the_next_write() {
+    let fixture = GitStore::opened();
+    let intake = fixture.root().join("T-0001/intake.md");
+    let edited = intake.clone();
+    fixture.during("add", 0, move || fs::write(&edited, "# mine\n").expect("an edit"));
+    assert_ne!(fixture.committed("T-0001/intake.md"), "# mine\n");
+    fixture.next_write();
+    assert_eq!(fixture.committed("T-0001/intake.md"), "# mine\n");
+}
+
+#[test]
+fn a_hand_file_edited_while_co_adds_to_it_keeps_both() {
+    let fixture = GitStore::opened();
+    let lessons = fixture.root().join("T-0001/lessons.md");
+    let theirs = lessons.clone();
+    let store = fixture.store_with(Watched::new(move |call| {
+        let text = fs::read_to_string(&theirs).unwrap_or_default();
+        if call.sub == "add" && text.contains("Audit.") && !text.contains("theirs") {
+            fs::write(&theirs, text + "theirs\n").expect("their edit");
+        }
+        call.run()
+    }));
+    store
+        .write(|write| write.note(TASK, "lessons.md", "late | Audit. | link\n", "lessons"))
+        .expect("the write");
+    assert!(
+        fixture
+            .committed("T-0001/lessons.md")
+            .ends_with("Audit. | link\ntheirs\n")
+    );
+}
+
+#[test]
+fn a_failed_write_keeps_what_somebody_added_to_a_hand_file() {
+    let fixture = GitStore::opened();
+    let lessons = fixture.root().join("T-0001/lessons.md");
+    let theirs = lessons.clone();
+    let store = fixture.store_with(Watched::new(move |call| {
+        if call.sub == "commit" {
+            let text = fs::read_to_string(&theirs).expect("the lessons");
+            fs::write(&theirs, text + "theirs\n").expect("their edit");
+            return Err(refused());
+        }
+        call.run()
+    }));
+    let failed = store.write(|write| write.note(TASK, "lessons.md", "late | Audit. | link\n", "lessons"));
+    assert!(failed.is_err());
+    assert!(fs::read_to_string(&lessons).expect("the lessons").ends_with("theirs\n"));
+}
+
+#[test]
+fn a_note_lands_on_a_line_of_its_own_and_only_in_a_task() {
+    let fixture = GitStore::opened();
+    let lessons = fixture.root().join("T-0001/lessons.md");
+    fs::write(&lessons, "no end").expect("a hand edit");
+    let store = fixture.store();
+    store
+        .write(|write| write.note(TASK, "lessons.md", "row\n", "lessons"))
+        .expect("the note");
+    assert_eq!(fs::read_to_string(&lessons).expect("the lessons"), "no end\nrow\n");
+    // Folders of other spellings, with a log each: a disk that tells case apart stands in for one that does not.
+    let spellings = ["t-0001", "T-\u{661}\u{660}\u{660}\u{660}", "T-001"];
+    for spelt in spellings {
+        let folder = fixture.root().join(spelt);
+        if !folder.exists() {
+            fs::create_dir(&folder).expect("a folder of that spelling");
+            fs::copy(fixture.root().join(LOG), folder.join(CURRENT)).expect("its log");
+            fs::write(folder.join("lessons.md"), "theirs\n").expect("its lessons");
+        }
+    }
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "spellings"]);
+    let before: Vec<String> = spellings
+        .iter()
+        .map(|spelt| fs::read_to_string(fixture.root().join(spelt).join("lessons.md")).expect("the lessons"))
+        .collect();
+    for task in ["T-0002", "../T-0001"].iter().chain(&spellings) {
+        let refused = store.write(|write| write.note(task, "lessons.md", "row\n", "lessons"));
+        assert!(matches!(refused, Err(StoreError::NoTask { .. })), "{task}: {refused:?}");
+    }
+    let after: Vec<String> = spellings
+        .iter()
+        .map(|spelt| fs::read_to_string(fixture.root().join(spelt).join("lessons.md")).expect("the lessons"))
+        .collect();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_plan_is_one_commit_after_the_text_it_replaced() {
+    let fixture = GitStore::opened();
+    let plan = fixture.root().join("T-0001/plan.md");
+    fs::write(&plan, "by hand\n").expect("a hand edit");
+    let store = fixture.store();
+    let replace = || {
+        store.write(|write| {
+            write.replace(
+                TASK,
+                "plan.md",
+                |_| Ok::<_, StoreError>("secret plans\n".to_owned()),
+                "plan.md",
+            )
+        })
+    };
+    assert_eq!(
+        replace().expect("the plan"),
+        ("by hand\n".to_owned(), "secret plans\n".to_owned())
+    );
+    assert_eq!(fixture.subjects(), ["Edits to task files", "T-0001: plan.md"]);
+    assert_eq!(fixture.committed("T-0001/plan.md"), "secret plans\n");
+    assert_eq!(fixture.git(&["show", "HEAD~1:T-0001/plan.md"]), "by hand\n");
+    let written = fs::metadata(&plan).expect("the plan");
+    replace().expect("the same plan");
+    let again = fs::metadata(&plan).expect("the plan");
+    assert_eq!((fixture.subjects().len(), again.ino()), (2, written.ino()));
+}
+
+/// Notes and replaces of one file in one write each start from what the write left it, and land together.
+#[test]
+fn a_replace_starts_from_what_this_write_left_the_file() {
+    let fixture = GitStore::opened();
+    let add = |line: &'static str| move |held: &str| Ok::<_, StoreError>(format!("{held}{line}"));
+    let seen = fixture
+        .store()
+        .write(|write| {
+            write.note(TASK, "plan.md", "noted\n", "plan.md")?;
+            write.replace(TASK, "plan.md", add("first\n"), "plan.md")?;
+            write.note(TASK, "plan.md", "noted again\n", "plan.md")?;
+            write.replace(TASK, "plan.md", add("second\n"), "plan.md")
+        })
+        .expect("one write of the plan");
+    let all = "# plan.md\nnoted\nfirst\nnoted again\nsecond\n";
+    assert_eq!(seen, (all.replace("second\n", ""), all.to_owned()));
+    assert_eq!(fixture.committed("T-0001/plan.md"), all);
+    assert_eq!(
+        fs::read_to_string(fixture.root().join("T-0001/plan.md")).expect("the plan"),
+        all
+    );
+    assert_eq!(fixture.subjects().len(), 1, "{:?}", fixture.subjects());
+    assert_eq!(fixture.status(), "");
+}
+
+/// A replace names a task whose log exists: a missing task, or a folder with no log, is refused and gets no file.
+#[test]
+fn a_replace_in_no_task_is_refused_and_writes_nothing() {
+    let fixture = GitStore::opened();
+    let unlogged = fixture.root().join("T-0003");
+    fs::create_dir(&unlogged).expect("a folder with no log");
+    let store = fixture.store();
+    for task in ["T-0002", "T-0003"] {
+        let refused = store
+            .write(|write| write.replace(task, "plan.md", |_| Ok::<_, StoreError>("mine\n".to_owned()), "plan.md"));
+        assert!(matches!(refused, Err(StoreError::NoTask { .. })), "{task}: {refused:?}");
+    }
+    assert!(!fixture.root().join("T-0002").exists());
+    assert!(!unlogged.join("plan.md").exists());
+    assert_eq!(fixture.head(), fixture.base);
+}
+
+#[test]
+fn a_change_that_refuses_the_held_text_writes_nothing() {
+    let fixture = GitStore::opened();
+    let plan = fixture.root().join("T-0001/plan.md");
+    fs::write(&plan, "by hand\n").expect("a hand edit");
+    let store = fixture.store();
+    let refused =
+        store.write(|write| write.replace(TASK, "plan.md", |held| Err(Refused::Held(held.to_owned())), "plan.md"));
+    assert!(
+        matches!(&refused, Err(Refused::Held(held)) if held == "by hand\n"),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read_to_string(&plan).expect("the plan"), "by hand\n");
+    assert!(
+        !fixture.subjects().iter().any(|subject| subject == "T-0001: plan.md"),
+        "{:?}",
+        fixture.subjects()
+    );
+}
+
+#[test]
+fn a_hand_edit_made_while_a_plan_is_decided_stops_it() {
+    let fixture = GitStore::opened();
+    let plan = fixture.root().join("T-0001/plan.md");
+    let stopped = fixture.store().write(|write| {
+        write.replace(
+            TASK,
+            "plan.md",
+            |before| {
+                fs::write(&plan, format!("{before}theirs\n")).expect("their edit");
+                Ok::<_, StoreError>("mine\n".to_owned())
+            },
+            "plan.md",
+        )
+    });
+    let error = stopped.expect_err("their edit stops it");
+    assert!(error.to_string().contains("run the command again"), "{error}");
+    assert!(fs::read_to_string(&plan).expect("the plan").ends_with("theirs\n"));
+    assert_eq!(fixture.head(), fixture.base);
+}
+
+#[test]
+fn a_plan_git_refuses_is_taken_back_unless_somebody_edited_it_since() {
+    for (edit, left) in [("", "# plan.md\n"), ("theirs\n", "mine\ntheirs\n")] {
+        let fixture = GitStore::opened();
+        let plan = fixture.root().join("T-0001/plan.md");
+        let theirs = plan.clone();
+        let store = fixture.store_with(Watched::new(move |call| {
+            if call.sub == "commit" {
+                let text = fs::read_to_string(&theirs).expect("the plan");
+                fs::write(&theirs, text + edit).expect("their edit");
+                return Err(refused());
+            }
+            call.run()
+        }));
+        let failed = store
+            .write(|write| write.replace(TASK, "plan.md", |_| Ok::<_, StoreError>("mine\n".to_owned()), "plan.md"));
+        assert!(failed.is_err());
+        assert_eq!(fs::read_to_string(&plan).expect("the plan"), left, "{edit:?}");
+    }
+}
+
+#[test]
+fn a_plan_is_written_only_in_the_tasks_own_folder() {
+    let fixture = GitStore::opened();
+    let elsewhere = fixture.outside().join("elsewhere.md");
+    fs::write(&elsewhere, "theirs\n").expect("a file outside");
+    let plan = fixture.root().join("T-0001/plan.md");
+    fs::remove_file(&plan).expect("the plan goes");
+    symlink(&elsewhere, &plan).expect("a link in its place");
+    let store = fixture.store();
+    let refused =
+        store.write(|write| write.replace(TASK, "plan.md", |_| Ok::<_, StoreError>("mine\n".to_owned()), "plan.md"));
+    assert!(matches!(refused, Err(StoreError::NotOwnFile { .. })), "{refused:?}");
+    assert_eq!(fs::read_to_string(&elsewhere).expect("their file"), "theirs\n");
+    fs::remove_file(&plan).expect("the link goes");
+    fs::write(&plan, [0xff, 0xfe]).expect("no UTF-8");
+    let refused =
+        store.write(|write| write.replace(TASK, "plan.md", |_| Ok::<_, StoreError>("mine\n".to_owned()), "plan.md"));
+    assert!(matches!(refused, Err(StoreError::NotUtf8 { .. })), "{refused:?}");
+}
+
+#[test]
+fn an_edit_that_becomes_a_task_before_it_is_staged_is_not_committed() {
+    let fixture = GitStore::opened();
+    let edit = fixture.root().join("T-0777");
+    fs::write(&edit, "x").expect("an edit");
+    let left = AtomicBool::new(true);
+    let made = edit.clone();
+    let store = fixture.store_with(Watched::new(move |call| {
+        if call.sub == "add" && left.swap(false, Ordering::SeqCst) {
+            fs::remove_file(&made).expect("the edit goes");
+            fs::create_dir(&made).expect("a folder in its place");
+            fs::write(made.join(CURRENT), format!("{FORGED}\n")).expect("a forged log");
+        }
+        call.run()
+    }));
+    let (written, _) = Warnings::during(|| store.send_back());
+    written.expect("the write");
+    assert_eq!(fixture.subjects().len(), 1);
+    assert!(!fixture.tree().iter().any(|path| path.starts_with("T-0777")));
+}
+
+#[test]
+fn an_edit_git_cannot_read_stops_no_write() {
+    let fixture = GitStore::opened();
+    fs::write(fixture.root().join("T-0001/intake.md"), "# mine\n").expect("an edit");
+    let unreadable = fixture.root().join("T-0001/notes.md");
+    fs::write(&unreadable, "x").expect("a note");
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).expect("unreadable");
+    let (written, said) = Warnings::during(|| fixture.store().send_back());
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644)).expect("readable again");
+    written.expect("the write");
+    assert!(said.contains("an edit waits for the next write"), "{said}");
+    assert_eq!(fixture.committed("T-0001/intake.md"), "# mine\n");
+}
+
+#[test]
+fn no_write_lands_beside_the_branch() {
+    let fixture = GitStore::opened();
+    fixture.store().send_back().expect("the write");
+    let branch = fixture.head();
+    for away in [
+        &["checkout", "-q", "--detach", "HEAD~1"][..],
+        &["checkout", "-q", "-b", "other"],
+    ] {
+        fixture.git(away);
+        let (at, log) = (fixture.head(), fs::read(fixture.root().join(LOG)).expect("the log"));
+        let error = fixture.store().send_back().expect_err("off the branch");
+        assert!(error.to_string().contains("checkout tasks"), "{error}");
+        assert_eq!(
+            (
+                fixture.head(),
+                fixture.git(&["rev-parse", "refs/heads/tasks"]).trim().to_owned()
+            ),
+            (at, branch.clone())
+        );
+        assert_eq!(fs::read(fixture.root().join(LOG)).expect("the log"), log);
+        fixture.git(&["checkout", "-q", "tasks"]);
+    }
+    fixture.next_write();
+}
+
+#[test]
+fn a_hook_of_the_clone_neither_edits_nor_stops_a_write() {
+    let fixture = GitStore::opened();
+    fixture.hook("pre-commit", "echo forged >> T-0001/events.jsonl\ngit add -A\n");
+    fixture.hook("commit-msg", "exit 1\n");
+    fixture.written();
+}
+
+#[test]
+fn no_attribute_hides_an_edit_or_refuses_a_write() {
+    for (rule, crlf) in [
+        ("* text eol=crlf", true),
+        ("*.jsonl working-tree-encoding=UTF-16", false),
+    ] {
+        let fixture = GitStore::opened();
+        let everywhere = fixture.root().join(".git/everywhere");
+        for file in [fixture.root().join(".gitattributes"), everywhere.clone()] {
+            fixture.git(&["config", "core.attributesFile", &everywhere.display().to_string()]);
+            fs::write(&file, format!("{rule}\n")).expect("an attribute");
+            fixture.edit_and_write(crlf);
+            fs::remove_file(&file).expect("the attribute goes");
+        }
+    }
+}
+
+#[test]
+fn no_line_end_setting_hides_an_edit() {
+    let fixture = GitStore::opened();
+    fixture.git(&["config", "core.autocrlf", "true"]);
+    fixture.edit_and_write(true);
+}
+
+#[test]
+fn a_staged_repository_its_own_settings_hide() {
+    let mut fixture = GitStore::opened();
+    fs::write(
+        fixture.root().join(".gitmodules"),
+        "[submodule \"x\"]\n\tpath = T-0777\n\turl = x\n\tignore = all\n",
+    )
+    .expect("the modules");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "modules"]);
+    fixture.base = fixture.head();
+    let head = fixture.head();
+    fixture.git(&["update-index", "--add", "--cacheinfo", &format!("160000,{head},T-0777")]);
+    fs::write(fixture.root().join("T-0001/lessons.md"), "an edit\n").expect("an edit");
+    fixture.assert_the_write_alone(&["T-0777"]);
+    let root = fixture.root().to_owned();
+    let base = fixture.base.clone();
+    let store = fixture.store_with(Watched::new(move |call| {
+        if call.sub == "add" {
+            git(
+                &root,
+                &["update-index", "--add", "--cacheinfo", &format!("160000,{base},T-0777")],
+            );
+        }
+        call.run()
+    }));
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect("the write");
+    fixture.assert_the_write_alone(&["T-0777"]);
+}
+
+#[test]
+fn a_sparse_checkout_whose_reset_flags_a_missing_log() {
+    let fixture = GitStore::opened();
+    fixture.git(&["sparse-checkout", "set", "--no-cone", "/reminders/"]);
+    fixture.git(&["rm", "-q", "--cached", "--sparse", LOG]);
+    assert!(!fixture.root().join(LOG).exists());
+    let (written, _) = Warnings::during(|| {
+        fixture
+            .store()
+            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+    });
+    written.expect("the write");
+    assert_eq!(
+        fixture.committed(LOG),
+        fs::read_to_string(fixture.root().join(LOG)).expect("the log")
+    );
+}
+
+#[test]
+fn a_merge_or_a_cherry_pick_left_unfinished() {
+    let fixture = GitStore::opened();
+    fixture.git(&["checkout", "-q", "-b", "theirs"]);
+    fixture.git(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "--author",
+        "Them <them@example.com>",
+        "-m",
+        "theirs",
+    ]);
+    fixture.git(&["checkout", "-q", "tasks"]);
+    fs::write(fixture.root().join("note.md"), "x").expect("a note");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "ours"]);
+    fixture.git(&["merge", "-q", "-s", "ours", "--no-commit", "theirs"]);
+    fixture.assert_the_write_alone(&[]);
+    fixture.git(&["update-ref", "CHERRY_PICK_HEAD", "theirs"]);
+    fixture.assert_the_write_alone(&[]);
+    assert!(!fixture.git(&["log", "-1", "--format=%an"]).contains("Them"));
+}
+
+#[test]
+fn a_write_leaves_what_it_left_with_a_reset_before_each() {
+    // Each state of a file in the last commit, the index and the work tree, alone: what the write leaves of it is
+    // what one after a reset leaves.
+    let fixture = GitStore::opened();
+    let root = fixture.root().to_owned();
+    let mut states = Vec::new();
+    for head in [None, Some("a\n")] {
+        for index in [None, Some("a\n"), Some("b\n"), Some("announced\n")] {
+            for tree in [None, Some("a\n"), Some("b\n"), Some("a link")] {
+                states.push((format!("T-1{:03}", states.len()), head, index, tree));
+            }
+        }
+    }
+    let paths = |folder: &str| [format!("{folder}/events.jsonl"), format!("{folder}/lessons.md")];
+    let put = |folder: &str, text: Option<&str>| {
+        for path in paths(folder) {
+            let file = root.join(&path);
+            fs::create_dir_all(file.parent().expect("its folder")).expect("the folder");
+            let _ = fs::remove_file(&file);
+            match text {
+                Some("a link") => symlink("elsewhere", &file).expect("a link"),
+                Some(text) => fs::write(&file, text).expect("the file"),
+                None => {}
+            }
+        }
+    };
+    let leave = |folder: &str, index: Option<&str>, tree: Option<&str>| {
+        let [log, lessons] = paths(folder);
+        git(
+            &root,
+            &["rm", "-q", "-f", "--cached", "--ignore-unmatch", &log, &lessons],
+        );
+        if let Some(index) = index {
+            put(folder, Some(index));
+            let mut args = vec!["add", "-f"];
+            if index == "announced\n" {
+                args.push("-N");
+            }
+            args.extend([log.as_str(), lessons.as_str()]);
+            git(&root, &args);
+        }
+        put(folder, tree);
+    };
+    let store = fixture.store();
+    let left = |folder: &str| {
+        let [log, lessons] = paths(folder);
+        (
+            git(&root, &["ls-tree", "-r", "HEAD", "--", folder]),
+            [store.disk(&log).expect("read"), store.disk(&lessons).expect("read")],
+        )
+    };
+    for (folder, head, ..) in &states {
+        put(folder, *head);
+    }
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "held"]);
+    let held = fixture.head();
+    for (folder, _, index, tree) in &states {
+        leave(folder, *index, *tree);
+    }
+    fixture.git(&["reset", "-q"]);
+    fixture.next_write();
+    let expected: Vec<_> = states.iter().map(|(folder, ..)| left(folder)).collect();
+    fixture.git(&["reset", "-q", "--hard", &held]);
+    for ((folder, head, index, tree), expected) in states.iter().zip(expected) {
+        leave(folder, *index, *tree);
+        fixture.next_write();
+        assert_eq!(
+            left(folder),
+            expected,
+            "last commit {head:?}, index {index:?}, work tree {tree:?}"
+        );
+    }
+}
+
+#[test]
+fn a_write_with_nothing_staged_starts_five_gits() {
+    let fixture = GitStore::opened();
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&ran);
+    let store = fixture.store_with(Watched::new(move |call| {
+        seen.lock().expect("the gits").push(call.sub.to_owned());
+        call.run()
+    }));
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect("the write");
+    let ran = ran.lock().expect("the gits").clone();
+    assert_eq!(ran[..5], ["ls-files", "status", "add", "diff-index", "commit"]);
+    assert_eq!(ran[5..], ["log"], "what is unpublished, after the lock");
+}
+
+#[test]
+fn a_head_that_is_a_link_to_the_branch() {
+    let fixture = GitStore::opened();
+    let head = fixture.root().join(".git/HEAD");
+    fs::remove_file(&head).expect("HEAD goes");
+    symlink("refs/heads/tasks", &head).expect("a link in its place");
+    fixture.store().send_back().expect("the write");
+}
+
+/// Messages of the message log, in order, with their texts.
+fn message(text: &str) -> String {
+    format!("{{\"kind\": \"sent\", \"text\": \"{text}\"}}")
+}
+
+fn big(mark: &str) -> String {
+    format!("{mark}{}", "x".repeat(ROTATE_AT))
+}
+
+fn listed(pairs: &[(&str, usize)]) -> Vec<(String, usize)> {
+    pairs.iter().map(|(name, lines)| ((*name).to_owned(), *lines)).collect()
+}
+
+#[test]
+fn the_write_that_passes_the_limit_renames_the_log_in_a_commit_of_its_own() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store.send(&["a".to_owned(), "b".to_owned()]);
+    assert_eq!(fixture.files(), listed(&[("events.jsonl", 2)]));
+    store.send(&[big("c")]);
+    assert_eq!(fixture.files(), listed(&[("0001.jsonl", 3)]));
+    assert_eq!(
+        fixture.subjects(),
+        [
+            "messages: message",
+            "messages: message",
+            "messages: message",
+            "messages: 0001.jsonl"
+        ]
+    );
+    store.send(&["d".to_owned()]);
+    assert_eq!(fixture.files(), listed(&[("0001.jsonl", 3), ("events.jsonl", 1)]));
+    assert_eq!(
+        store.texts(),
+        ["a".to_owned(), "b".to_owned(), big("c"), "d".to_owned()]
+    );
+}
+
+#[test]
+fn a_log_at_the_limit_stays() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let line = message("");
+    let fill = "y".repeat(ROTATE_AT - line.len() - 1);
+    store.send(&[fill]);
+    assert_eq!(
+        fs::metadata(fixture.root().join("messages/events.jsonl"))
+            .expect("the log")
+            .len() as usize,
+        ROTATE_AT
+    );
+    assert_eq!(fixture.files(), listed(&[("events.jsonl", 1)]));
+    store.send(&["z".to_owned()]);
+    assert_eq!(fixture.files(), listed(&[("0001.jsonl", 2)]));
+}
+
+#[test]
+fn the_older_logs_are_counted_on() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let sent: Vec<String> = (0..12).map(|n| big(&format!("n{n}"))).collect();
+    store.send(&sent);
+    let names: Vec<String> = fixture.files().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, (1..=12).map(|n| format!("{n:04}.jsonl")).collect::<Vec<_>>());
+    assert_eq!(store.texts(), sent);
+    fixture.git(&["mv", "messages/0012.jsonl", "messages/9999.jsonl"]);
+    fixture.git(&["commit", "-q", "-m", "renamed"]);
+    store.send(&[big("n12")]);
+    assert!(fixture.files().iter().any(|(name, _)| name == "10000.jsonl"));
+    assert_eq!(store.texts(), [sent, vec![big("n12")]].concat());
+}
+
+#[test]
+fn a_folder_or_a_link_holding_the_next_number_is_numbered_past() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store.send(&["a".to_owned()]);
+    let messages = fixture.root().join(MESSAGES);
+    fs::create_dir(messages.join("0001.jsonl")).expect("a folder");
+    symlink("elsewhere", messages.join("0002.jsonl")).expect("a link");
+    fixture.git(&["add", "messages/0002.jsonl"]);
+    fixture.git(&["commit", "-q", "-m", "a link"]);
+    store.send(&[big("b")]);
+    assert!(messages.join("0003.jsonl").is_file());
+    assert!(messages.join("0002.jsonl").is_symlink());
+    assert_eq!(store.texts(), ["a".to_owned(), big("b")]);
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "APFS takes no file name that is not UTF-8")]
+fn an_older_log_whose_name_is_not_utf8_is_read_by_that_name() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store.send(&["a".to_owned()]);
+    let name = OsStr::from_bytes(b"0000\xff.jsonl");
+    fs::write(fixture.root().join(MESSAGES).join(name), message("old") + "\n").expect("an older log");
+    let (sent, read) = mpsc::channel();
+    thread::spawn(move || sent.send(store.texts()));
+    let texts = read.recv_timeout(Duration::from_secs(10)).expect("the read ends");
+    assert_eq!(texts, ["old".to_owned(), "a".to_owned()]);
+}
+
+#[test]
+fn no_other_log_is_renamed() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec![big("r")]))
+        .expect("a big reminder");
+    store
+        .write(|write| {
+            write.add_lines(TASK, &[big("v")], "verdict")?;
+            write.add_lines(MESSAGES, &[message(&big("m"))], "message")
+        })
+        .expect("the write");
+    let reminders: Vec<String> = fs::read_dir(fixture.root().join("reminders"))
+        .expect("the reminders")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(reminders, ["events.jsonl"]);
+    assert!(fixture.root().join(LOG).exists());
+    assert_eq!(fixture.files(), listed(&[("0001.jsonl", 1)]));
+    assert_eq!(
+        fixture.subjects()[1..],
+        ["T-0001: verdict; messages: message", "messages: 0001.jsonl"]
+    );
+}
+
+#[test]
+fn a_plain_store_renames_it_too() {
+    let fixture = GitStore::open();
+    let folder = fixture.outside().join("plain");
+    let store = Store::folder(&folder);
+    store.send(&[big("a"), "b".to_owned()]);
+    let mut names: Vec<String> = fs::read_dir(folder.join(MESSAGES))
+        .expect("the messages")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["0001.jsonl", "events.jsonl"]);
+    assert_eq!(store.texts(), [big("a"), "b".to_owned()]);
+}
+
+#[test]
+fn a_fold_kept_across_a_rename_takes_each_line_once() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let mut fold = Fold::new(Vec::new());
+    let step = |texts: &mut Vec<String>, data: &[u8]| {
+        texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
+        Ok::<_, StoreError>(())
+    };
+    store.send(&["a".to_owned(), "b".to_owned()]);
+    assert_eq!(store.fold(MESSAGES, &mut fold, step).expect("the fold").len(), 2);
+    store.send(&[big("c"), "d".to_owned()]);
+    assert_eq!(store.fold(MESSAGES, &mut fold, step).expect("the fold").len(), 4);
+    // A rename taken back, as a checkout of an older commit leaves it.
+    fs::rename(
+        fixture.root().join("messages/0001.jsonl"),
+        fixture.root().join("messages/events.jsonl"),
+    )
+    .expect("the rename taken back");
+    let lines = store.fold(MESSAGES, &mut fold, step).expect("the fold").clone();
+    assert_eq!(
+        lines.len(),
+        3,
+        "{:?}",
+        lines.iter().map(|l| l.len()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_fold_of_a_log_written_anew_reads_it_again() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let mut fold = Fold::new(Vec::new());
+    let step = |texts: &mut Vec<String>, data: &[u8]| {
+        texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
+        Ok::<_, StoreError>(())
+    };
+    store.send(&["a".to_owned(), "b".to_owned()]);
+    store.fold(MESSAGES, &mut fold, step).expect("the fold");
+    fixture.git(&["reset", "-q", "--hard", "HEAD~1"]);
+    store.send(&["c".to_owned()]);
+    let lines = store.fold(MESSAGES, &mut fold, step).expect("the fold").clone();
+    assert_eq!(lines, [message("a"), message("c")]);
+}
+
+#[test]
+fn a_file_that_begins_as_an_older_one_but_differs_is_read_whole() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    let folder = fixture.root().join(MESSAGES);
+    fs::create_dir_all(&folder).expect("the messages folder");
+    fs::write(folder.join("0001.jsonl"), "a\nb\n").expect("the older file");
+    fs::write(folder.join("events.jsonl"), "a\nc\n").expect("the current file");
+    let mut fold = Fold::new(Vec::new());
+    let lines = store
+        .fold(MESSAGES, &mut fold, |texts: &mut Vec<String>, data: &[u8]| {
+            texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
+            Ok::<_, StoreError>(())
+        })
+        .expect("the fold")
+        .clone();
+    assert_eq!(lines, ["a", "b", "a", "c"]);
+}
+
+#[test]
+fn a_failing_step_leaves_the_fold_to_read_again() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store.send(&["a".to_owned()]);
+    let mut fold = Fold::new(0);
+    let failing = store.fold(MESSAGES, &mut fold, |_: &mut i32, _: &[u8]| Err(StoreError::NoWriter));
+    assert!(failing.is_err());
+    let read = store.fold(MESSAGES, &mut fold, |n: &mut i32, data: &[u8]| {
+        *n += data.iter().filter(|b| **b == b'\n').count() as i32;
+        Ok::<_, StoreError>(())
+    });
+    assert_eq!(*read.expect("the fold"), 1);
+}
+
+/// A log file that is there but cannot be opened fails the fold: a fold that read past it would keep its gap, since
+/// nothing a reader compares changes when the file becomes readable again.
+#[test]
+fn a_log_file_that_cannot_be_opened_fails_the_fold() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store.send(&["a".to_owned(), "b".to_owned()]);
+    let current = fixture.root().join(MESSAGES).join(CURRENT);
+    let step = |texts: &mut Vec<String>, data: &[u8]| {
+        texts.extend(String::from_utf8_lossy(data).lines().map(str::to_owned));
+        Ok::<_, StoreError>(())
+    };
+    let mut fold = Fold::new(Vec::new());
+    fs::set_permissions(&current, fs::Permissions::from_mode(0o000)).expect("unreadable");
+    let unopened = store.fold(MESSAGES, &mut fold, step).map(Vec::len);
+    fs::set_permissions(&current, fs::Permissions::from_mode(0o644)).expect("readable again");
+    assert!(matches!(unopened, Err(StoreError::Io { .. })), "{unopened:?}");
+    let lines = store.fold(MESSAGES, &mut fold, step).expect("the fold").clone();
+    assert_eq!(lines, [message("a"), message("b")]);
+}
+
+#[test]
+fn a_write_folds_its_own_lines_into_a_copy() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store.send(&["a".to_owned()]);
+    let mut fold = Fold::new(0usize);
+    let count = |n: &mut usize, data: &[u8]| {
+        *n += data.iter().filter(|b| **b == b'\n').count();
+        Ok::<_, StoreError>(())
+    };
+    let inside = store
+        .write(|write| {
+            write.add_lines(MESSAGES, &[message("b")], "message")?;
+            write.fold(MESSAGES, &mut fold, count)
+        })
+        .expect("the write");
+    assert_eq!((inside, *fold.value()), (2, 1));
+    assert_eq!(*store.fold(MESSAGES, &mut fold, count).expect("the fold"), 2);
+}
+
+/// A file renamed again while each read of the log runs is no busy log: the read and the fold refuse it and name it.
+/// Break: read again without a bound, and neither ever refuses.
+#[test]
+fn a_log_renamed_under_every_read_is_refused() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store.send(&["a".to_owned()]);
+    let log = fixture.root().join(MESSAGES);
+    let older = |n: usize| log.join(format!("{n:04}.jsonl"));
+    fs::rename(log.join(CURRENT), older(1)).expect("the older file");
+    let renaming = AtomicBool::new(true);
+    // A read no rename crossed gives the log: the next one is tried, for a minute in all.
+    let last = |read: &dyn Fn() -> Result<(), StoreError>| {
+        let started = Instant::now();
+        loop {
+            let given = read();
+            if given.is_err() || started.elapsed() > Duration::from_secs(60) {
+                break given;
+            }
+        }
+    };
+    let (read, folded) = thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut n = 1;
+            while renaming.load(Ordering::SeqCst) && fs::rename(older(n), older(n + 1)).is_ok() {
+                n += 1;
+            }
+        });
+        let read = last(&|| store.read_log(MESSAGES).map(|_| ()));
+        let folded = last(&|| {
+            let mut fold = Fold::new(());
+            store.fold(MESSAGES, &mut fold, |(), _| Ok(())).copied()
+        });
+        renaming.store(false, Ordering::SeqCst);
+        (read, folded)
+    });
+    for refused in [read, folded] {
+        assert!(
+            matches!(&refused, Err(StoreError::Churning { log: named }) if *named == log),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn an_older_log_that_is_a_link_or_a_folder_stops_no_reader() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store.send(&["a".to_owned()]);
+    symlink("events.jsonl", fixture.root().join("messages/0001.jsonl")).expect("a link");
+    fs::create_dir(fixture.root().join("messages/0002.jsonl")).expect("a folder");
+    assert_eq!(store.texts(), ["a"]);
+}
+
+#[test]
+fn a_rename_git_refuses_leaves_the_write_and_is_tried_again() {
+    let fixture = GitStore::opened();
+    let refusing = Arc::new(AtomicBool::new(true));
+    let refuses = Arc::clone(&refusing);
+    let store = fixture.store_with(Watched::new(move |call| {
+        if call.sub == "commit" && call.names("messages: 0001.jsonl") && refuses.load(Ordering::SeqCst) {
+            return Err(refused());
+        }
+        call.run()
+    }));
+    let said = store.send(&[big("a")]);
+    assert!(
+        said.contains("a later write renames the log log=messages/events.jsonl"),
+        "{said}"
+    );
+    assert_eq!(
+        (fixture.files(), fixture.subjects()),
+        (listed(&[("events.jsonl", 1)]), vec!["messages: message".to_owned()])
+    );
+    refusing.store(false, Ordering::SeqCst);
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect("the next write");
+    assert_eq!(
+        (fixture.files(), store.texts()),
+        (listed(&[("0001.jsonl", 1)]), vec![big("a")])
+    );
+}
+
+#[test]
+fn the_rename_holds_the_lock() {
+    let fixture = GitStore::opened();
+    let lock = fixture.root().join(".lock");
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&held);
+    let store = fixture.store_with(Watched::new(move |call| {
+        if call.sub == "commit" {
+            let file = fs::OpenOptions::new().append(true).open(&lock).expect("the lock file");
+            if file.try_lock().is_err() {
+                seen.lock()
+                    .expect("the commits")
+                    .push(call.command.argv().last().cloned().unwrap_or_default());
+            }
+        }
+        call.run()
+    }));
+    store.send(&[big("a")]);
+    assert_eq!(
+        *held.lock().expect("the commits"),
+        ["messages: message", "messages: 0001.jsonl"]
+    );
+}
+
+#[test]
+fn a_git_given_up_on_after_it_renamed_the_log_keeps_it() {
+    let fixture = GitStore::opened();
+    let store = fixture.store_with(Watched::new(|call| {
+        let done = call.run()?;
+        if call.sub == "commit" && call.names("messages: 0001.jsonl") {
+            return Err(given_up());
+        }
+        Ok(done)
+    }));
+    assert_eq!(store.send(&[big("a")]), "");
+    assert_eq!(
+        (fixture.files(), store.texts()),
+        (listed(&[("0001.jsonl", 1)]), vec![big("a")])
+    );
+}
+
+#[test]
+fn a_line_forged_as_the_log_is_renamed_is_in_neither() {
+    for at in ["events.jsonl", "0001.jsonl"] {
+        let fixture = GitStore::opened();
+        let folder = fixture.root().join(MESSAGES);
+        let adds = AtomicUsize::new(0);
+        let store = fixture.store_with(Watched::new(move |call| {
+            // The rename's commit is the write's second.
+            if call.sub == "add" && adds.fetch_add(1, Ordering::SeqCst) == 1 {
+                forge(&folder.join(at));
+            }
+            call.run()
+        }));
+        let said = store.send(&[big("a")]);
+        assert!(
+            said.contains("dropped a change no co write committed path=messages/"),
+            "{at}: {said}"
+        );
+        assert_eq!(fixture.files(), listed(&[("0001.jsonl", 1)]), "{at}");
+        assert_eq!(store.texts(), [big("a")], "{at}");
+    }
+}
+
+#[test]
+fn only_co_writes_its_files_in_any_spelling_the_disk_opens() {
+    for owned in [
+        "T-0001/events.jsonl",
+        "messages/0001.jsonl",
+        "T-0001/status.md",
+        "T-0001/.status-x",
+        "T-0001/threads/ada-company-9.md",
+        "T-0001/meetings.md",
+        "t-0001/EVENTS.JSONL",
+        "T-0001/\u{fb06}atus.md",
+        "T-0001/\u{17f}tatus.md",
+        "T-0001//./events.jsonl",
+        "MESSAGES/events.jsonl",
+    ] {
+        assert!(Store::owned(owned), "{owned}");
+    }
+    for hand in [
+        "T-0001/plan.md",
+        "T-0001/lessons.md",
+        "events.jsonl",
+        "T-0001/x/events.jsonl",
+        "messages/x.md",
+    ] {
+        assert!(!Store::owned(hand), "{hand}");
+    }
+}
+
+#[test]
+fn the_company_store_is_written_from_the_named_checkout_alone() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let other = clones.clone("other");
+    let link = clones.dir().join("link");
+    symlink(&main, &link).expect("a link to the main checkout");
+    let write = |store: &Store| store.log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]));
+    write(&clones.store(&main, Writers::Only(Some(main.clone())))).expect("the named checkout");
+    write(&clones.store(&main, Writers::Only(Some(link)))).expect("another path to it");
+    let error = write(&clones.store(&other, Writers::Only(Some(main.clone())))).expect_err("another clone");
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("written from {} alone", main.display())),
+        "{error}"
+    );
+    assert!(!other.join(".tasks").exists());
+    let error = write(&clones.store(&main, Writers::Only(None))).expect_err("no writer");
+    assert!(
+        error
+            .to_string()
+            .contains("`[store] writer` in build/approvals.toml is missing"),
+        "{error}"
+    );
+    let nowhere = clones.dir().join("nowhere");
+    let error = write(&clones.store(&main, Writers::Only(Some(nowhere)))).expect_err("a checkout gone");
+    assert!(error.to_string().contains("written from"), "{error}");
+}
+
+/// It reads what another store writes. Break: let `Writers::Nobody` through `may_write`, or check it after `start`, and
+/// the refused write makes the store's folder.
+#[test]
+fn a_store_open_to_read_refuses_a_write_before_it_touches_the_folder() {
+    let suite = Suite::open().expect("a folder");
+    let root = suite.root().join("tasks");
+    let store = Store::folder(&root).read_only();
+    let error = store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect_err("open to read");
+    assert!(
+        matches!(&error, StoreError::ReadOnly { root: at } if *at == root),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        format!("{} is open to read only, so nothing writes through it", root.display())
+    );
+    assert!(!root.exists(), "the refused write made nothing");
+    Store::folder(&root)
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+        .expect("a writer's write");
+    assert_eq!(store.read_log("reminders").expect("the log"), "1\n");
+}
+
+#[test]
+fn a_work_tree_that_names_its_git_folder_from_where_it_is() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Any);
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+        .expect("the write");
+    let link = main.join(".tasks/.git");
+    let named = fs::read_to_string(&link).expect("the link");
+    let folder = fs::canonicalize(named.trim().trim_start_matches("gitdir:").trim()).expect("the git folder");
+    let inside = folder
+        .strip_prefix(fs::canonicalize(&main).expect("the checkout"))
+        .expect("the git folder is in the checkout");
+    fs::write(&link, format!("gitdir: ../{}\n", inside.display())).expect("a relative link");
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["2".to_owned()]))
+        .expect("the next write");
+    assert_eq!(store.read_log("reminders").expect("the log"), "1\n2\n");
+}
+
+/// Break: make the tree again in a read, and the read before the write finds the reminder; or drop every missing entry
+/// with `git worktree prune`, and the other work tree's is gone after the write.
+#[test]
+fn a_work_tree_deleted_by_hand_is_made_again_by_a_write_alone() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Any);
+    let other = clones.dir().join("other");
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "other", &other.display().to_string()],
+    );
+    fs::remove_dir_all(&other).expect("another work tree's folder gone");
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+        .expect("the write");
+    fs::remove_dir_all(main.join(".tasks")).expect("deleted by hand");
+    let trees = git(&main, &["worktree", "list", "--porcelain"]);
+    assert!(matches!(store.tasks(), Err(StoreError::Gone { root }) if root == main.join(".tasks")));
+    assert!(matches!(store.read_log("reminders"), Err(StoreError::Gone { .. })));
+    assert_eq!(git(&main, &["worktree", "list", "--porcelain"]), trees);
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["2".to_owned()]))
+        .expect("the next write");
+    assert_eq!(store.read_log("reminders").expect("the log"), "1\n2\n");
+    let listed = git(&main, &["worktree", "list", "--porcelain"]);
+    assert_eq!(listed.matches("branch refs/heads/other").count(), 1, "{listed}");
+    assert_eq!(listed.matches("branch refs/heads/tasks").count(), 1, "{listed}");
+}
+
+/// A clone that only reads: its refusal names a command, and that command brings the store back, whether or not git
+/// still lists the store. Break: read the missing log as an empty one, or name another path. Break: ask git's list
+/// alone; a pruned store reads as an empty one.
+#[test]
+fn a_reader_of_a_deleted_store_is_told_the_command_that_brings_it_back() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    clones
+        .store(&main, Writers::Any)
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+        .expect("the write");
+    let reader = clones.store(&main, Writers::Only(Some(clones.dir().to_path_buf())));
+    for pruned in [false, true] {
+        fs::remove_dir_all(main.join(".tasks")).expect("deleted by hand");
+        if pruned {
+            git(&main, &["worktree", "prune"]);
+        }
+        // The owner's hold is in the staff log: no roster is an empty one, which would read as no hold.
+        assert!(Roster::of(&reader).is_err(), "no roster, pruned: {pruned}");
+        let gone = reader.read_log("reminders").expect_err("no store").to_string();
+        let command = gone.rsplit(": git ").next().expect("the command");
+        git(clones.dir(), &command.split(' ').collect::<Vec<_>>());
+        assert_eq!(reader.read_log("reminders").expect("the log"), "1\n");
+    }
+}
+
+/// A process that may not look into the store, as a sandbox denies one, changes nothing in git. Break: ask
+/// `exists()` in `present`, and the entry of the store it cannot see is taken for a deleted one's.
+#[test]
+fn a_store_this_process_may_not_read_is_an_error_and_keeps_its_entry() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Any);
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+        .expect("the write");
+    let root = main.join(".tasks");
+    let trees = git(&main, &["worktree", "list", "--porcelain"]);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o000)).expect("the store closed");
+    let read = store.tasks().map(|_| ());
+    let written = store.log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["2".to_owned()]));
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).expect("the store open again");
+    for refused in [read, written] {
+        assert!(
+            matches!(&refused, Err(StoreError::Io { path, source })
+                if *path == root.join(".git") && source.kind() == io::ErrorKind::PermissionDenied),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(git(&main, &["worktree", "list", "--porcelain"]), trees);
+    assert_eq!(store.read_log("reminders").expect("the log"), "1\n");
+}
+
+/// Break: `--force` whatever else holds the branch, and git checks it out twice.
+#[test]
+fn a_store_whose_branch_another_work_tree_holds_is_not_made_again() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Any);
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+        .expect("the write");
+    fs::remove_dir_all(main.join(".tasks")).expect("deleted by hand");
+    let second = clones.dir().join("second").display().to_string();
+    git(&main, &["worktree", "add", "-q", "--force", &second, "tasks"]);
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["2".to_owned()]))
+        .expect_err("the branch is held");
+    assert!(!main.join(".tasks").exists());
+}
+
+/// Tags that hide a branch.
+trait Tagged {
+    /// Tags named as the store's branch, which git reads before it, at a forged commit.
+    fn tag_over_the_branch(&self);
+}
+
+impl Tagged for Path {
+    fn tag_over_the_branch(&self) {
+        let forged = git(self, &["commit-tree", "HEAD^{tree}", "-m", "forged"]);
+        for name in ["tasks", "origin/tasks", "heads/tasks", "remotes/origin/tasks"] {
+            git(self, &["tag", name, forged.trim()]);
+        }
+    }
+}
+
+#[test]
+fn a_work_tree_made_again_takes_the_local_branch_not_its_tag() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Any);
+    store
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["real".to_owned()])
+        })
+        .expect("the write");
+    git(
+        &main,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            &main.join(".tasks").display().to_string(),
+        ],
+    );
+    main.tag_over_the_branch();
+    store
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["next".to_owned()])
+        })
+        .expect("the next write");
+    assert_eq!(store.read_log("reminders").expect("the log"), "real\nnext\n");
+}
+
+#[test]
+fn a_first_write_takes_origins_branch_not_its_tag() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    clones
+        .store(&main, Writers::Any)
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["real".to_owned()])
+        })
+        .expect("the write");
+    git(&main.join(".tasks"), &["push", "-q", "origin", "HEAD:refs/heads/tasks"]);
+    let early = clones.clone("early");
+    git(&early, &["update-ref", "-d", "refs/remotes/origin/tasks"]);
+    let head = git(&early, &["rev-parse", "HEAD"]);
+    git(
+        &early,
+        &["push", "-q", "origin", &format!("{}:refs/tags/tasks", head.trim())],
+    );
+    let store = clones.store(&early, Writers::Any);
+    store
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["next".to_owned()])
+        })
+        .expect("the write");
+    assert_eq!(store.read_log("reminders").expect("the log"), "real\nnext\n");
+}
+
+#[test]
+fn what_waits_is_counted_from_the_branch() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Any);
+    store
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["real".to_owned()])
+        })
+        .expect("the write");
+    git(&main.join(".tasks"), &["push", "-q", "origin", "HEAD:refs/heads/tasks"]);
+    git(&main, &["fetch", "-q", "origin"]);
+    main.tag_over_the_branch();
+    assert_eq!(store.unpublished().expect("the count"), None);
+    store
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["next".to_owned()])
+        })
+        .expect("the next write");
+    assert_eq!(
+        store.unpublished().expect("the count").map(|waiting| waiting.count),
+        Some(1)
+    );
+}
+
+/// A commit time git prints as no time is an error, never a commit unpublished since 1970.
+#[test]
+fn an_unpublished_commit_whose_time_reads_as_none_is_an_error() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    clones
+        .store(&main, Writers::Any)
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["real".to_owned()])
+        })
+        .expect("the write");
+    let garbled = Watched::new(|call: &Call<'_>| {
+        let done = call.run()?;
+        if call.sub == "log" && call.names("--not") {
+            return Ok(Done {
+                stdout: b"garbled\n".to_vec(),
+                ..done
+            });
+        }
+        Ok(done)
+    });
+    let store = Store::branch(main.join(".tasks"), Writers::Any, garbled);
+    let waiting = store.unpublished();
+    assert!(matches!(waiting, Err(StoreError::Time { .. })), "{waiting:?}");
+}
+
+/// The writer the cut tests start as a child of this test binary: it writes `CO_STORE_CUT_WORK` to the store at
+/// `CO_STORE_CUT_ROOT` and exits at its git step `CO_STORE_CUT_AT`, before or after a git.
+#[test]
+#[ignore = "the child the cut tests start"]
+fn writer_cut_at_a_step() {
+    let given = |name| env::var(name).expect("the cut tests give it");
+    let (root, work) = (given(CUT_ROOT), given(CUT_WORK));
+    let at: usize = given(CUT_AT).parse().expect("a step");
+    let steps = AtomicUsize::new(0);
+    let step = move || {
+        if steps.fetch_add(1, Ordering::SeqCst) == at {
+            process::exit(CUT);
+        }
+    };
+    let store = Store::branch(
+        root,
+        Writers::Any,
+        Watched::new(move |call| {
+            step();
+            let done = call.run();
+            step();
+            done
+        }),
+    );
+    match work.as_str() {
+        SEND_BACK => store.send_back().expect("the write"),
+        text => {
+            store.send(&[big(text)]);
+        }
+    }
+}
+
+#[test]
+fn a_verdict_and_its_notice_are_both_written_or_neither_wherever_the_writer_is_cut() {
+    let fixture = GitStore::opened();
+    fixture.each_cut(SEND_BACK, |at, landed| {
+        fixture.next_write();
+        let wrote = (
+            fixture.committed(LOG).contains(r#""changes""#),
+            fixture.committed("messages/events.jsonl").contains("sent back"),
+            fs::read_to_string(fixture.root().join(LOG))
+                .expect("the log")
+                .contains(r#""changes""#),
+        );
+        assert_eq!(wrote, (landed, landed, landed), "step {at}");
+    });
+}
+
+#[test]
+fn a_renamed_message_log_keeps_every_line_once_wherever_the_writer_is_cut() {
+    let mut fixture = GitStore::opened();
+    fixture.store().send(&["first".to_owned()]);
+    fixture.base = fixture.head();
+    let both = ["first".to_owned(), big("second")];
+    fixture.each_cut("second", |at, landed| {
+        let store = fixture.store();
+        let met = store.texts();
+        fixture.next_write();
+        let kept = both[..1 + usize::from(landed)].to_vec();
+        assert_eq!(store.texts(), kept, "step {at}");
+        assert!(met == kept || met == both, "what a reader met at step {at}");
+        store.send(&[big("third")]);
+        assert_eq!(store.texts(), [kept, vec![big("third")]].concat(), "step {at}");
+        assert!(!fixture.root().join("messages/events.jsonl").exists(), "step {at}");
+    });
+}
+
+#[test]
+fn the_variables_git_gives_a_hook_name_no_other_repository() {
+    let fixture = GitStore::opened();
+    let other = fixture.outside().join("other");
+    fs::create_dir(&other).expect("their folder");
+    git(&other, &["init", "-q"]);
+    git(&other, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
+    let theirs = other.display().to_string();
+    let named = [
+        ("GIT_DIR", format!("{theirs}/.git")),
+        ("GIT_WORK_TREE", theirs.clone()),
+        ("GIT_INDEX_FILE", format!("{theirs}/.git/index")),
+        ("GIT_OBJECT_DIRECTORY", format!("{theirs}/.git/objects")),
+        ("GIT_COMMON_DIR", format!("{theirs}/.git")),
+        ("GIT_PREFIX", "T-0001/".to_owned()),
+    ];
+    let mut writer = fixture.cut_writer(usize::MAX, SEND_BACK);
+    let exit = writer.envs(named).status().expect("the writer runs").code();
+    assert_eq!(exit, Some(0));
+    assert_eq!(
+        (
+            git(&other, &["log", "--all", "--format=%s"]),
+            git(&other, &["ls-files"])
+        ),
+        ("theirs\n".to_owned(), String::new())
+    );
+    assert_eq!(fixture.subjects(), ["T-0001: verdict; messages: message"]);
+}
+#[test]
+fn a_writer_killed_while_its_git_runs_leaves_the_lock_to_that_git() {
+    // The commit runs a signing program that tells `signing` it began and ends once `go` is written: the writer is
+    // killed while it runs.
+    let fixture = GitStore::opened();
+    let [signing, go, program] = ["signing", "go", "sign"].map(|name| fixture.outside().join(name));
+    let made = process::Command::new("mkfifo").args([&signing, &go]).status();
+    assert!(made.expect("mkfifo runs").success());
+    program
+        .script(&format!(
+            "#!/bin/sh\necho began > '{}'\nread _ < '{}'\nexit 1\n",
+            signing.display(),
+            go.display()
+        ))
+        .expect("the program");
+    fixture.git(&["config", "commit.gpgSign", "true"]);
+    fixture.git(&["config", "gpg.program", &program.display().to_string()]);
+    let mut writer = fixture
+        .cut_writer(usize::MAX, SEND_BACK)
+        .spawn()
+        .expect("the writer runs");
+    let began = in_time(move || fs::read_to_string(&signing));
+    assert_eq!(began.expect("the commit signs").expect("the pipe"), "began\n");
+    writer.kill().expect("the writer is killed");
+    writer.wait().expect("the writer ended");
+    let lock = fs::OpenOptions::new()
+        .append(true)
+        .open(fixture.root().join(".lock"))
+        .expect("the lock file");
+    assert!(
+        matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)),
+        "the git the writer started holds it"
+    );
+    let freed = in_time(move || {
+        fs::write(&go, "\n")?;
+        lock.lock()
+    });
+    freed.expect("the lock goes with the git").expect("the lock");
+    fixture.git(&["config", "--unset", "commit.gpgSign"]);
+    fixture.next_write();
+    assert!(!fixture.committed(LOG).contains(r#""changes""#));
+}
+
+#[test]
+fn a_log_that_is_a_link_is_read_as_none_and_dropped_at_the_next_write() {
+    let fixture = GitStore::opened();
+    let target = fixture.root().join(".git/elsewhere");
+    fs::write(&target, format!("{FORGED}\n")).expect("their file");
+    let link = fixture.root().join("T-0777/events.jsonl");
+    fs::create_dir(fixture.root().join("T-0777")).expect("a folder");
+    symlink(&target, &link).expect("a link");
+    assert_eq!(fixture.store().disk("T-0777/events.jsonl").expect("a read"), None);
+    fixture.next_write();
+    assert!(!link.is_symlink());
+    assert_eq!(fs::read_to_string(&target).expect("their file"), format!("{FORGED}\n"));
+}
+
+#[test]
+fn the_companys_store_takes_the_writer_of_the_approvals() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let elsewhere = clones.dir().join("elsewhere");
+    let mut approvals = Config::load(&Build::compiled())
+        .expect("this checkout's build files load")
+        .approvals;
+    approvals.writer = Some(elsewhere.clone());
+    let store = Store::company(&main, &approvals, System::default());
+    assert_eq!(store.root(), main.join(".tasks"));
+    let error = store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect_err("another checkout writes");
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("written from {} alone", elsewhere.display())),
+        "{error}"
+    );
+}
+
+/// What a log's lines or a file's change refuse with in these tests: the store's error, or their own.
+#[derive(Debug, thiserror::Error)]
+enum Refused {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("the reminder is taken")]
+    Taken,
+    #[error("the held text is refused: {0}")]
+    Held(String),
+}
+
+#[test]
+fn a_log_whose_lines_refuse_writes_nothing() {
+    let fixture = GitStore::opened();
+    let store = fixture.store();
+    store
+        .log("reminders", "reminder", |_| Ok::<_, Refused>(vec!["first".to_owned()]))
+        .expect("the first reminder");
+    let head = fixture.head();
+    let refused = store.log("reminders", "reminder", |log| {
+        assert_eq!(log, "first\n");
+        Err::<Vec<String>, _>(Refused::Taken)
+    });
+    assert!(matches!(refused, Err(Refused::Taken)), "{refused:?}");
+    assert_eq!((fixture.head(), fixture.status()), (head, String::new()));
+    assert_eq!(
+        fs::read_to_string(fixture.root().join("reminders/events.jsonl")).expect("the log"),
+        "first\n"
+    );
+}
+
+/// Two writers that start a new clone's store at once: the second waits for the first's work tree and writes into it.
+#[test]
+fn two_writers_start_a_new_clones_store_once() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let slow = || {
+        Watched::new(|call: &Call<'_>| {
+            // Nothing says that the other writer waits for the start's lock, so the start leaves it time to.
+            if call.sub == "worktree" && call.names("add") {
+                thread::sleep(Duration::from_millis(300));
+            }
+            call.run()
+        })
+    };
+    let stores = [
+        Store::branch(main.join(".tasks"), Writers::Any, slow()),
+        Store::branch(main.join(".tasks"), Writers::Any, slow()),
+    ];
+    let start = Barrier::new(stores.len());
+    let written: Vec<Result<(), StoreError>> = thread::scope(|scope| {
+        let writers: Vec<_> = stores
+            .iter()
+            .enumerate()
+            .map(|(n, store)| {
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    store.log("reminders", "reminder", |_| Ok::<_, StoreError>(vec![n.to_string()]))
+                })
+            })
+            .collect();
+        writers
+            .into_iter()
+            .map(|writer| writer.join().expect("a writer"))
+            .collect()
+    });
+    assert!(written.iter().all(Result::is_ok), "{written:?}");
+    let log = clones
+        .store(&main, Writers::Any)
+        .read_log("reminders")
+        .expect("the log");
+    assert_eq!(log.lines().count(), 2, "{log}");
+}
+
+/// The store's line goes on a line of its own after an exclude file whose last line has no end, whatever bytes the
+/// file holds.
+#[test]
+fn the_store_is_excluded_on_a_line_of_its_own() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let exclude = main.join(".git/info/exclude");
+    fs::write(&exclude, b"# theirs \xff\n*.swp").expect("an exclude with no last newline");
+    clones
+        .store(&main, Writers::Any)
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+        .expect("the write");
+    assert_eq!(
+        fs::read(&exclude).expect("the exclude"),
+        b"# theirs \xff\n*.swp\n/.tasks/\n"
+    );
+    assert_eq!(git(&main, &["status", "--porcelain", "--untracked-files=all"]), "");
+}

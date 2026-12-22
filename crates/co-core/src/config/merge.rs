@@ -1,0 +1,165 @@
+//! How each repository merges: approvals.toml's `[gate.merge]`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::Deserialize;
+use thiserror::Error;
+
+use super::approvals::{Gate, GateName, GateRow};
+use crate::company::OWNER_WORD;
+use crate::subject::{Repo, RepoError};
+
+/// The account that acts on a repo's PRs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum Account {
+    /// The company's GitHub App.
+    App,
+    /// The owner's.
+    Owner,
+}
+
+impl TryFrom<String> for Account {
+    type Error = UnknownWord;
+
+    fn try_from(word: String) -> Result<Account, UnknownWord> {
+        match word.as_str() {
+            "app" => Ok(Account::App),
+            OWNER_WORD => Ok(Account::Owner),
+            _ => Err(UnknownWord { word, other: "app" }),
+        }
+    }
+}
+
+/// Who merges a repo's PRs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum MergedBy {
+    /// The company, through the merge gate.
+    Company,
+    /// The owner.
+    Owner,
+}
+
+impl TryFrom<String> for MergedBy {
+    type Error = UnknownWord;
+
+    fn try_from(word: String) -> Result<MergedBy, UnknownWord> {
+        match word.as_str() {
+            "company" => Ok(MergedBy::Company),
+            OWNER_WORD => Ok(MergedBy::Owner),
+            _ => Err(UnknownWord { word, other: "company" }),
+        }
+    }
+}
+
+/// A word of `[gate.merge]` that names neither the owner nor the company's side.
+#[derive(Debug, Error)]
+#[error("{word:?} is neither {other:?} nor {OWNER_WORD:?}")]
+pub struct UnknownWord {
+    word: String,
+    other: &'static str,
+}
+
+/// The merge the company asks for in a repo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AskedMethod {
+    /// Each commit replayed on the base.
+    Rebase,
+    /// One commit of the whole change.
+    Squash,
+}
+
+impl fmt::Display for AskedMethod {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            AskedMethod::Rebase => "rebase",
+            AskedMethod::Squash => "squash",
+        })
+    }
+}
+
+/// A setting by repo: the repo's own row, else the `*` row.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(try_from = "BTreeMap<String, T>")]
+struct ByRepo<T> {
+    rows: BTreeMap<Repo, T>,
+    every: T,
+}
+
+/// Rows that name no setting for each repo.
+#[derive(Debug, Error)]
+enum ByRepoError {
+    /// No row for a repo with none of its own.
+    #[error("no \"*\" row, for each repo with none of its own")]
+    NoEvery,
+    /// A row's key names no repo.
+    #[error(transparent)]
+    Repo(#[from] RepoError),
+}
+
+impl<T: Copy> ByRepo<T> {
+    fn of(&self, repo: &Repo) -> T {
+        self.rows.get(repo).copied().unwrap_or(self.every)
+    }
+}
+
+impl<T> TryFrom<BTreeMap<String, T>> for ByRepo<T> {
+    type Error = ByRepoError;
+
+    fn try_from(mut rows: BTreeMap<String, T>) -> Result<ByRepo<T>, ByRepoError> {
+        let every = rows.remove("*").ok_or(ByRepoError::NoEvery)?;
+        let rows = rows
+            .into_iter()
+            .map(|(repo, set)| Ok((repo.parse()?, set)))
+            .collect::<Result<_, RepoError>>()?;
+        Ok(ByRepo { rows, every })
+    }
+}
+
+/// How each repository merges (`[gate.merge]`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct MergeTable {
+    opener: ByRepo<Account>,
+    merger: ByRepo<MergedBy>,
+    method: ByRepo<AskedMethod>,
+    retargeter: ByRepo<Account>,
+}
+
+impl MergeTable {
+    /// Whose account opens the repo's PRs: the owner's where a squash would make the App the author on main.
+    pub fn opener_of(&self, repo: &Repo) -> Account {
+        self.opener.of(repo)
+    }
+
+    /// Who merges the repo's PRs.
+    pub fn merger_of(&self, repo: &Repo) -> MergedBy {
+        self.merger.of(repo)
+    }
+
+    /// How the repo's PRs merge.
+    pub fn method_of(&self, repo: &Repo) -> AskedMethod {
+        self.method.of(repo)
+    }
+
+    /// Whose account moves the repo's PR bases: the App's, so the PR's author runs `gh pr edit --base`, or the owner's.
+    pub fn retargeter_of(&self, repo: &Repo) -> Account {
+        self.retargeter.of(repo)
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct MergeRow {
+    #[serde(flatten)]
+    gate: GateRow,
+    #[serde(flatten)]
+    table: MergeTable,
+}
+
+impl MergeRow {
+    pub(crate) fn split(self) -> (Gate, MergeTable) {
+        (self.gate.gate(GateName::Merge), self.table)
+    }
+}

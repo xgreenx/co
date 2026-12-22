@@ -1,0 +1,788 @@
+//! Verdicts carried over a merge of the base that leaves the PR's own lines as they were, and verdicts whose
+//! PR lines read as they are at a later commit.
+
+use std::cell::Cell;
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use co_core::{Decision, Home, Verdict};
+use co_fixtures::github::{Asked, FakeGitHub, REPO, Repo, TRUNK};
+use co_fixtures::tasks::URL;
+use co_github::carry::{FRESH, KEPT_COMPARES};
+use co_github::{Carry, Compare, FileDiff, GitHubError, Known, Lines};
+use tempfile::TempDir;
+
+const GATE_PY: &str = "build/co/gate.py";
+
+fn ten() -> Vec<String> {
+    (1..=10).map(|n| format!("line {n}")).collect()
+}
+
+/// A PR whose branch `feature` starts from the base `trunk` of a local repository GitHub's reads are answered from;
+/// every commit holds the test's name, so no two tests share one.
+struct Case {
+    repo: TempDir,
+    cache: TempDir,
+    fork: String,
+    github: FakeGitHub,
+}
+
+impl Case {
+    fn new(name: &str) -> Self {
+        let repo = TempDir::new().expect("a folder");
+        repo.path().init(TRUNK);
+        let mut case = Self {
+            github: FakeGitHub::cloned(repo.path()),
+            repo,
+            cache: TempDir::new().expect("a folder"),
+            fork: String::new(),
+        };
+        case.write(GATE_PY, &ten());
+        case.write("test", &[name.to_owned()]);
+        case.fork = case.commit("start");
+        case.git(&["checkout", "-q", "-b", "feature"]);
+        case
+    }
+
+    fn path(&self) -> &Path {
+        self.repo.path()
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        self.path().run(args)
+    }
+
+    fn write(&self, path: &str, lines: &[String]) {
+        let at = self.path().join(path);
+        fs::create_dir_all(at.parent().expect("a parent")).expect("a folder");
+        fs::write(at, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).expect("a file");
+    }
+
+    fn commit(&self, message: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", message]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn on(&self, branch: &str) {
+        self.git(&["checkout", "-q", branch]);
+    }
+
+    /// Commits `path` with line `at` (from 1) replaced.
+    fn change(&self, path: &str, at: usize, line: &str, message: &str) -> String {
+        let text = fs::read_to_string(self.path().join(path)).expect("a file");
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        lines[at - 1] = line.to_owned();
+        self.write(path, &lines);
+        self.commit(message)
+    }
+
+    /// Commits a README line on trunk.
+    fn main_moves(&self, line: &str) -> String {
+        self.on(TRUNK);
+        self.write("README.md", &[line.to_owned()]);
+        self.commit(line)
+    }
+
+    /// Merges trunk into feature; on a conflict, `gate.py` is resolved to ten lines with `resolve`'s put in.
+    fn merge_base(&self, resolve: &[(usize, &str)]) -> String {
+        if self.merges(TRUNK) {
+            return self.git(&["rev-parse", "HEAD"]);
+        }
+        let mut lines = ten();
+        for (at, line) in resolve {
+            lines[at - 1] = (*line).to_owned();
+        }
+        self.resolved(&lines)
+    }
+
+    /// Merges `branch` into feature; false on a conflict, left to resolve.
+    fn merges(&self, branch: &str) -> bool {
+        self.on("feature");
+        self.path().git(&["merge", "-q", "--no-edit", branch]).is_ok()
+    }
+
+    fn resolved(&self, lines: &[String]) -> String {
+        self.write(GATE_PY, lines);
+        self.git(&["add", "-A"]);
+        self.git(&["-c", "core.editor=true", "merge", "--continue"]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// The PR's head is `sha`, based on trunk.
+    fn head(&mut self, sha: &str) {
+        self.github.add(URL, sha, &[GATE_PY]);
+    }
+
+    /// The PR's head is `sha`, based on trunk at `tip`.
+    fn based(&mut self, sha: &str, tip: &str) {
+        self.head(sha);
+        self.github.prs.get_mut(URL).expect("the PR").base_sha = tip.to_owned();
+    }
+
+    fn known(&self) -> Known {
+        Known::new(self.cache.path())
+    }
+
+    fn carried(&self, sha: &str) -> Vec<String> {
+        Carry::new(&self.github, self.known(), Carry::monotonic()).heads(URL, sha)
+    }
+
+    fn kept(&self, sha: &str, verdict: &Verdict) -> bool {
+        Carry::new(&self.github, self.known(), Carry::monotonic()).kept(URL, sha, verdict)
+    }
+}
+
+fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
+    Verdict {
+        subject: URL.to_owned(),
+        sha: Some(sha.to_owned()),
+        role: "reviewer".to_owned(),
+        decision: Decision::Approve,
+        checks: Vec::new(),
+        note: String::new(),
+        required: Vec::new(),
+        name: "rev-1".to_owned(),
+        base_sha: base_sha.map(str::to_owned),
+        since: None,
+        since_bytes: 0,
+        since_base: None,
+        findings: Vec::new(),
+        read: None,
+    }
+}
+
+fn lines(text: &[&str]) -> Vec<String> {
+    text.iter().map(|l| (*l).to_owned()).collect()
+}
+
+mod carries {
+    use super::*;
+
+    fn case(name: &str) -> (Case, String) {
+        let case = Case::new(name);
+        let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
+        (case, a)
+    }
+
+    /// Break: `contains` false, or the chain carrying nothing.
+    #[test]
+    fn a_clean_merge_of_the_base_carries_every_verdict() {
+        let (mut case, a) = case("a_clean_merge_of_the_base_carries_every_verdict");
+        case.main_moves("main moved");
+        let b = case.merge_base(&[]);
+        case.head(&b);
+        assert_eq!(case.carried(&b), vec![a]);
+    }
+
+    /// Break: comparing context lines too.
+    #[test]
+    fn a_conflict_resolved_in_context_lines_carries() {
+        let (mut case, a) = case("a_conflict_resolved_in_context_lines_carries");
+        case.on(TRUNK);
+        case.change(GATE_PY, 4, "line 4 on main", "main edits the next line");
+        let b = case.merge_base(&[(3, "x = 1"), (4, "line 4 on main")]);
+        case.head(&b);
+        assert_eq!(case.carried(&b), vec![a]);
+    }
+
+    /// Break: `kept` true whatever the lines.
+    #[test]
+    fn one_changed_line_of_the_pr_voids() {
+        let (mut case, _) = case("one_changed_line_of_the_pr_voids");
+        case.on(TRUNK);
+        case.change(GATE_PY, 4, "line 4 on main", "main edits the next line");
+        let b = case.merge_base(&[(3, "x = 2"), (4, "line 4 on main")]);
+        case.head(&b);
+        assert_eq!(case.carried(&b), Vec::<String>::new());
+    }
+
+    /// Break: the `contains` check removed.
+    #[test]
+    fn a_merge_of_a_branch_outside_the_base_voids() {
+        let (mut case, _) = case("a_merge_of_a_branch_outside_the_base_voids");
+        case.git(&["checkout", "-q", "-b", "other", &case.fork]);
+        case.write("README.md", &lines(&["another branch"]));
+        case.commit("other");
+        case.on("feature");
+        case.git(&["merge", "-q", "--no-edit", "other"]);
+        let b = case.git(&["rev-parse", "HEAD"]);
+        case.head(&b);
+        assert_eq!(case.carried(&b), Vec::<String>::new());
+    }
+
+    /// Break: the chain walking a commit with one parent.
+    #[test]
+    fn a_commit_on_top_of_the_merge_voids() {
+        let (mut case, _) = case("a_commit_on_top_of_the_merge_voids");
+        case.main_moves("main moved");
+        case.merge_base(&[]);
+        let c = case.change("README.md", 1, "and an edit", "after the merge");
+        case.head(&c);
+        assert_eq!(case.carried(&c), Vec::<String>::new());
+    }
+
+    /// Two merges carry link by link, nearest first, so the latest verdict of a member reads first. Break: the chain
+    /// stopping after its first link.
+    #[test]
+    fn two_merges_carry_link_by_link() {
+        let (mut case, a) = case("two_merges_carry_link_by_link");
+        case.main_moves("main moved 1");
+        let b1 = case.merge_base(&[]);
+        case.main_moves("main moved 2");
+        let b2 = case.merge_base(&[]);
+        case.head(&b2);
+        assert_eq!(case.carried(&b2), vec![b1, a]);
+    }
+
+    /// The verdicts sit at the first merge, and a read for the second link fails. Break: the chain returning the heads
+    /// found before the failure.
+    #[test]
+    fn a_read_that_fails_voids_the_whole_chain() {
+        let (mut case, a) = case("a_read_that_fails_voids_the_whole_chain");
+        case.main_moves("main moved 1");
+        let b1 = case.merge_base(&[]);
+        case.main_moves("main moved 2");
+        let b2 = case.merge_base(&[]);
+        case.head(&b2);
+        assert_eq!(
+            case.carried(&b2),
+            vec![b1, a],
+            "with no failure the chain reaches past the verdicts at b1"
+        );
+        let (mut case, _) = self::case("a_read_that_fails_voids_the_whole_chain, failing");
+        case.main_moves("main moved 1");
+        case.merge_base(&[]);
+        case.main_moves("main moved 2");
+        let b2 = case.merge_base(&[]);
+        case.head(&b2);
+        case.github.fail_after = Some(7);
+        assert_eq!(case.carried(&b2), Vec::<String>::new());
+        assert!(case.github.reads() > 7);
+    }
+}
+
+/// The PR is approved at A on its stacked base `stack` (tip S). S lands on trunk by rebase, as a new commit; B merges
+/// trunk in, and the PR's base moves to trunk. A merge of the base cannot carry: `merge-base(trunk, A)..A` still holds
+/// S. The PR's own lines against trunk's tip at B are those against S at A.
+mod restacked {
+    use super::*;
+
+    struct Stacked {
+        case: Case,
+        a: String,
+        s: String,
+    }
+
+    fn stacked(name: &str) -> Stacked {
+        let case = Case::new(name);
+        case.git(&["checkout", "-q", "-b", "stack", &case.fork]);
+        case.write("stack.txt", &lines(&["the base PR's file"]));
+        let s = case.commit("the base PR");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", "stack"]);
+        let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
+        case.main_moves("main moved");
+        case.git(&["cherry-pick", &s]);
+        Stacked { case, a, s }
+    }
+
+    impl Stacked {
+        /// B is the PR's head, based on trunk at its tip now.
+        fn moved(&mut self, b: &str) {
+            let tip = self.case.git(&["rev-parse", TRUNK]);
+            self.case.based(b, &tip);
+        }
+
+        fn given(&self) -> Verdict {
+            verdict(&self.a, Some(&self.s))
+        }
+    }
+
+    /// Break: `kept` comparing against the head instead of the verdict's commit.
+    #[test]
+    fn the_prs_own_lines_unchanged_carry_every_verdict() {
+        let mut pr = stacked("the_prs_own_lines_unchanged_carry_every_verdict");
+        let b = pr.case.merge_base(&[]);
+        pr.moved(&b);
+        assert_eq!(pr.case.carried(&b), Vec::<String>::new());
+        assert!(pr.case.kept(&b, &pr.given()));
+    }
+
+    /// Break: `Carry::same` true whatever the lines.
+    #[test]
+    fn one_changed_line_of_the_pr_carries_nothing() {
+        let mut pr = stacked("one_changed_line_of_the_pr_carries_nothing");
+        pr.case.on("feature");
+        pr.case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
+        let mut changed = ten();
+        changed[2] = "x = 2".into();
+        pr.case.write(GATE_PY, &changed);
+        pr.case.git(&["add", "-A"]);
+        pr.case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
+        let b = pr.case.git(&["rev-parse", "HEAD"]);
+        pr.moved(&b);
+        assert!(!pr.case.kept(&b, &pr.given()));
+    }
+
+    /// Where the base changed the PR's file, a line's place is not comparable. Break: `Carry::same` skipping the
+    /// base's own compare.
+    #[test]
+    fn a_base_that_changed_a_file_of_the_pr_carries_nothing() {
+        let mut pr = stacked("a_base_that_changed_a_file_of_the_pr_carries_nothing");
+        pr.case.change(
+            GATE_PY,
+            9,
+            "line 9 on main",
+            "main edits the PR's file far from its line",
+        );
+        let b = pr.case.merge_base(&[]);
+        pr.moved(&b);
+        assert!(!pr.case.kept(&b, &pr.given()));
+    }
+
+    /// The oldest verdicts recorded no base tip, so nothing says what their reviewers read.
+    #[test]
+    fn a_verdict_with_no_recorded_base_tip_carries_nothing() {
+        let mut pr = stacked("a_verdict_with_no_recorded_base_tip_carries_nothing");
+        let b = pr.case.merge_base(&[]);
+        pr.moved(&b);
+        assert!(!pr.case.kept(&b, &verdict(&pr.a, None)));
+        assert!(
+            pr.case.kept(&b, &pr.given()),
+            "the same verdict with its base tip carries"
+        );
+    }
+}
+
+mod placed {
+    use super::*;
+
+    const STANZA: [&str; 6] = [
+        "  name: x",
+        "  image: y",
+        "  ports: 80",
+        "  env: z",
+        "  args: w",
+        "  tty: true",
+    ];
+
+    fn stanzas(first_set: bool, second_set: bool) -> Vec<String> {
+        let one = |set: bool| {
+            let mut lines = lines(&STANZA[..3]);
+            if set {
+                lines.push("  readOnly: true".into());
+            }
+            lines.extend(super::lines(&STANZA[3..]));
+            lines
+        };
+        [
+            vec!["first:".to_owned()],
+            one(first_set),
+            vec!["second:".to_owned()],
+            one(second_set),
+        ]
+        .concat()
+    }
+
+    /// The same added line in another place of the file has the same `+` lines. Break: `Carry::same`
+    /// comparing without context.
+    #[test]
+    fn a_push_that_puts_the_prs_line_elsewhere_carries_nothing() {
+        let mut case = Case::new("a_push_that_puts_the_prs_line_elsewhere_carries_nothing");
+        let with = |at: usize| [&ten()[..at], &["assert ok".to_owned()], &ten()[at..]].concat();
+        case.write(GATE_PY, &with(2));
+        let a = case.commit("the PR adds a line");
+        case.write(GATE_PY, &with(8));
+        let c = case.commit("the line moves");
+        let fork = case.fork.clone();
+        case.based(&c, &fork);
+        assert!(!case.kept(&c, &verdict(&a, Some(&fork))));
+        assert!(
+            case.kept(&a, &verdict(&a, Some(&fork))),
+            "the verdict's own commit keeps it"
+        );
+    }
+
+    /// Two stanzas with the same seven lines, so the context around the line is alike.
+    /// Break: `Lines::of` dropping hunk headers for `same`.
+    #[test]
+    fn a_push_that_moves_the_line_to_a_twin_stanza_carries_nothing() {
+        let mut case = Case::new("a_push_that_moves_the_line_to_a_twin_stanza_carries_nothing");
+        case.on(TRUNK);
+        case.write(GATE_PY, &stanzas(false, false));
+        let trunk = case.commit("two stanzas");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", TRUNK]);
+        case.write(GATE_PY, &stanzas(true, false));
+        let a = case.commit("the PR's setting");
+        case.write(GATE_PY, &stanzas(false, true));
+        let c = case.commit("the setting moves");
+        case.based(&c, &trunk);
+        assert!(!case.kept(&c, &verdict(&a, Some(&trunk))));
+    }
+
+    /// The move rides in a merge of main on the same base. Break: `Lines::of` dropping hunk headers for
+    /// `same`, with the merge's check alone left to refuse it.
+    #[test]
+    fn a_merge_of_main_that_moves_the_line_to_a_twin_stanza_carries_nothing() {
+        let mut case = Case::new("a_merge_of_main_that_moves_the_line_to_a_twin_stanza_carries_nothing");
+        case.on(TRUNK);
+        case.write(GATE_PY, &stanzas(false, false));
+        let trunk = case.commit("two stanzas");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", TRUNK]);
+        case.write(GATE_PY, &stanzas(true, false));
+        let a = case.commit("the PR's setting");
+        let tip = case.main_moves("main moved");
+        case.on("feature");
+        case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
+        case.write(GATE_PY, &stanzas(false, true));
+        case.git(&["add", "-A"]);
+        case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
+        let b = case.git(&["rev-parse", "HEAD"]);
+        case.based(&b, &tip);
+        assert_eq!(case.carried(&b), Vec::<String>::new());
+        assert!(!case.kept(&b, &verdict(&a, Some(&trunk))));
+    }
+}
+
+/// The PR only adds a line, and the resolution puts it in another place of the file, so the
+/// PR's own lines read alike while it does something else. Break: the second comparison dropped from `kept`.
+#[test]
+fn a_pr_line_the_resolution_moves_elsewhere_in_its_file_voids() {
+    let mut case = Case::new("a_pr_line_the_resolution_moves_elsewhere_in_its_file_voids");
+    case.write(GATE_PY, &[&ten()[..5], &["assert ok".to_owned()], &ten()[5..]].concat());
+    case.commit("the PR adds a line");
+    case.on(TRUNK);
+    case.change(GATE_PY, 5, "line 5 on main", "main edits next to it");
+    assert!(!case.merges(TRUNK));
+    let mut resolved = vec![ten()[0].clone(), "assert ok".into()];
+    resolved.extend(ten()[1..4].iter().cloned());
+    resolved.push("line 5 on main".into());
+    resolved.extend(ten()[5..].iter().cloned());
+    let b = case.resolved(&resolved);
+    case.head(&b);
+    assert_eq!(case.carried(&b), Vec::<String>::new());
+}
+
+/// GitHub resolves a short name to a tag first. Break: `contains` asked about the base's bare name.
+#[test]
+fn the_base_is_read_as_its_branch_never_a_tag_of_its_name() {
+    let mut case = Case::new("the_base_is_read_as_its_branch_never_a_tag_of_its_name");
+    let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
+    case.main_moves("main moved");
+    let b = case.merge_base(&[]);
+    case.git(&["tag", TRUNK, &case.fork]);
+    case.head(&b);
+    assert_eq!(case.carried(&b), vec![a]);
+}
+
+mod files {
+    use super::*;
+
+    fn compare(patch: &str, changes: u64) -> Compare {
+        Compare {
+            status: "ahead".into(),
+            files: vec![FileDiff {
+                filename: GATE_PY.into(),
+                status: "modified".into(),
+                previous_filename: None,
+                patch: Some(patch.into()),
+                changes,
+            }],
+            merge_base: String::new(),
+        }
+    }
+
+    /// Break: `Lines::of` skipping a file with no patch.
+    #[test]
+    fn a_rename_with_no_edit_has_no_patch_and_voids() {
+        let mut case = Case::new("a_rename_with_no_edit_has_no_patch_and_voids");
+        case.change(GATE_PY, 3, "x = 1", "the PR's line");
+        case.main_moves("main moved");
+        case.on("feature");
+        case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
+        case.git(&["mv", "test", "renamed"]);
+        case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
+        let b = case.git(&["rev-parse", "HEAD"]);
+        case.head(&b);
+        assert_eq!(case.carried(&b), Vec::<String>::new());
+    }
+
+    /// Break: `Lines::of` keeping only `+` and `-` lines.
+    #[test]
+    fn a_lost_last_newline_counts() {
+        let kept = Lines::of(&compare("@@ -10 +10 @@\n-line 10\n+x = 1", 2), false).expect("lines");
+        let lost = Lines::of(
+            &compare("@@ -10 +10 @@\n-line 10\n+x = 1\n\\ No newline at end of file", 2),
+            false,
+        )
+        .expect("lines");
+        assert_ne!(kept, lost);
+    }
+
+    /// GitHub cuts a long patch short and keeps its count. Break: `Lines::of` not counting.
+    #[test]
+    fn a_patch_with_fewer_lines_than_its_count_is_an_error() {
+        let cut = Lines::of(&compare("@@ -10 +10 @@\n-line 10\n+x = 1", 40), false);
+        assert!(matches!(cut, Err(GitHubError::CutPatch { files }) if files == GATE_PY));
+    }
+}
+
+/// Break: the `FRESH` checks removed, or a failed read kept.
+#[test]
+fn a_read_that_failed_is_asked_again_after_a_minute() {
+    let cache = TempDir::new().expect("a folder");
+    let mut github = FakeGitHub::new();
+    github.parents_fail = true;
+    let clock = Cell::new(Duration::ZERO);
+    let sha = "d".repeat(40);
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
+    carry.heads(URL, &sha);
+    carry.heads(URL, &sha);
+    assert_eq!(github.count(&Asked::Parents(sha.clone())), 1);
+    clock.set(FRESH);
+    carry.heads(URL, &sha);
+    assert_eq!(github.count(&Asked::Parents(sha)), 2);
+}
+
+/// A held carry reuses an answer older than `FRESH`, still reads one it never read, and reads again once let go.
+/// Break: `fresh` ignoring `held`.
+#[test]
+fn a_held_carry_reuses_an_answer_past_a_minute() {
+    let cache = TempDir::new().expect("a folder");
+    let mut github = FakeGitHub::new();
+    github.parents_fail = true;
+    let clock = Cell::new(Duration::ZERO);
+    let (sha, other) = ("d".repeat(40), "e".repeat(40));
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
+    carry.heads(URL, &sha);
+    carry.hold(true);
+    clock.set(FRESH * 2);
+    carry.heads(URL, &sha);
+    carry.heads(URL, &other);
+    assert_eq!(github.count(&Asked::Parents(sha.clone())), 1);
+    assert_eq!(github.count(&Asked::Parents(other)), 1);
+    carry.hold(false);
+    carry.heads(URL, &sha);
+    assert_eq!(github.count(&Asked::Parents(sha)), 2);
+}
+
+/// A held carry reuses the PR's base branch and tip read over a minute ago, and reads them again once let go. Break:
+/// `base` ignoring `held`.
+#[test]
+fn a_held_carry_reuses_the_pr_s_base_past_a_minute() {
+    let cache = TempDir::new().expect("a folder");
+    let (sha, given, tip) = ("d".repeat(40), "e".repeat(40), "f".repeat(40));
+    let mut github = FakeGitHub::new();
+    github.add(URL, &sha, &[GATE_PY]);
+    let given = verdict(&given, Some(&tip));
+    let clock = Cell::new(Duration::ZERO);
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
+    carry.kept(URL, &sha, &given);
+    carry.hold(true);
+    clock.set(FRESH * 2);
+    carry.kept(URL, &sha, &given);
+    assert_eq!(github.pulls(), 1);
+    carry.hold(false);
+    carry.kept(URL, &sha, &given);
+    assert_eq!(github.pulls(), 2);
+}
+
+mod compares {
+    use super::*;
+
+    fn github() -> FakeGitHub {
+        let mut github = FakeGitHub::new();
+        github.compare_any = Some(Compare {
+            status: "ahead".into(),
+            files: Vec::new(),
+            merge_base: String::new(),
+        });
+        github
+    }
+
+    /// A working set larger than `KEPT_COMPARES` keeps keys read again and evicts the oldest unread key. Break: FIFO
+    /// eviction, or an unbounded cache.
+    #[test]
+    fn the_compare_cache_evicts_the_least_recently_used_entry() {
+        let github = github();
+        let cache = TempDir::new().expect("a folder");
+        let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+        let kept = KEPT_COMPARES.get();
+        let tip = format!("{:040x}", 0);
+        let heads: Vec<String> = (1..=kept + 1).map(|n| format!("{n:040x}")).collect();
+        let mut read = |head: &str| {
+            assert!(
+                carry
+                    .same(REPO, &tip, head, &verdict(head, Some(&tip)))
+                    .expect("a compare")
+            );
+        };
+        for head in &heads[..kept] {
+            read(head);
+        }
+        read(&heads[0]);
+        read(&heads[kept]);
+        read(&heads[0]);
+        read(&heads[1]);
+        let asked = |head: &str| github.count(&Asked::Compare(REPO.into(), tip.clone(), head.into()));
+        assert_eq!(asked(&heads[0]), 1);
+        assert_eq!(asked(&heads[1]), 2);
+    }
+
+    /// Break: compares of refs that are not full commit shas cached.
+    #[test]
+    fn a_compare_naming_a_branch_is_never_cached() {
+        let github = github();
+        let cache = TempDir::new().expect("a folder");
+        let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+        let (head, branch) = (format!("{:040x}", 1), format!("refs/heads/{TRUNK}"));
+        assert!(
+            carry
+                .same(REPO, &branch, &head, &verdict(&head, Some(&branch)))
+                .expect("a compare")
+        );
+        assert_eq!(github.count(&Asked::Compare(REPO.into(), branch, head)), 2);
+    }
+}
+
+mod known {
+    use super::*;
+
+    fn merged(name: &str) -> (Case, String, String, String) {
+        let mut case = Case::new(name);
+        let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
+        let m = case.main_moves("main moved");
+        let b = case.merge_base(&[]);
+        case.head(&b);
+        (case, a, m, b)
+    }
+
+    /// Parents GitHub answers that are no shas reach no route and no cache, and the read fails. Break: `carried` taking
+    /// GitHub's words unchecked.
+    #[test]
+    fn parents_from_github_that_are_no_shas_carry_and_keep_nothing() {
+        let (mut case, a, _, b) = merged("parents_from_github_that_are_no_shas_carry_and_keep_nothing");
+        case.github.parents_of.insert(b.clone(), vec![a, "warning:".to_owned()]);
+        assert!(case.carried(&b).is_empty());
+        let asked = Asked::Contains(REPO.to_owned(), "warning:".to_owned(), format!("refs/heads/{TRUNK}"));
+        assert_eq!(case.github.count(&asked), 0);
+        assert!(!case.cache.path().join("parents").join(REPO).join(&b).exists());
+    }
+
+    /// Break: `keep_parents` writing nothing.
+    #[test]
+    fn another_process_reads_a_commits_parents_from_its_file() {
+        let (case, a, m, b) = merged("another_process_reads_a_commits_parents_from_its_file");
+        assert_eq!(case.carried(&b), vec![a.clone()]);
+        assert_eq!(case.known().parents(REPO, &b), Some(vec![a.clone(), m]));
+        assert_eq!(case.github.count(&Asked::Parents(b.clone())), 1);
+        assert_eq!(case.carried(&b), vec![a]);
+        assert_eq!(case.github.count(&Asked::Parents(b)), 1);
+    }
+
+    /// Any session can write the cache, and its words reach GitHub's routes. Break: `parents` returning every word.
+    #[test]
+    fn a_kept_entry_that_is_no_list_of_shas_reads_as_none() {
+        let home = TempDir::new().expect("a home");
+        let known = Known::home(&Home::at(home.path()));
+        let (sha, parent) = ("a".repeat(40), "b".repeat(40));
+        // Another session's writer, past `keep_parents`' own check.
+        let file = home.path().join(".cache/co-carry/parents").join(REPO).join(&sha);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+        fs::write(&file, format!("{parent}\n../../x")).expect("a forged entry");
+        assert_eq!(known.parents(REPO, &sha), None);
+        known.keep_parents(REPO, &sha, &[]);
+        assert_eq!(known.parents(REPO, &sha), Some(Vec::new()), "a root commit's entry");
+        known.keep_parents(REPO, &sha, std::slice::from_ref(&parent));
+        assert_eq!(known.parents(REPO, &sha), Some(vec![parent]));
+    }
+
+    /// The cache lives under the home the caller names, never under the folder `co` runs in. Break: `Known::home`
+    /// reading `$HOME` itself, empty when unset.
+    #[test]
+    fn the_home_cache_keeps_parents_under_that_home() {
+        let home = TempDir::new().expect("a home");
+        let (sha, parent) = ("a".repeat(40), "b".repeat(40));
+        Known::home(&Home::at(home.path())).keep_parents(REPO, &sha, std::slice::from_ref(&parent));
+        let kept = home.path().join(".cache/co-carry/parents").join(REPO).join(&sha);
+        assert_eq!(fs::read_to_string(kept).expect("kept under the home").trim(), parent);
+    }
+
+    /// A full disk or an unwritable `~/.cache` never stops a ballot read. Break: `Known` failing the read.
+    #[test]
+    fn a_cache_it_cannot_read_or_write_carries_as_before() {
+        let (case, a, _, b) = merged("a_cache_it_cannot_read_or_write_carries_as_before");
+        let blocked = case.cache.path().join("a file");
+        fs::write(&blocked, "").expect("a file");
+        let carried = Carry::new(&case.github, Known::new(&blocked), Carry::monotonic()).heads(URL, &b);
+        assert_eq!(carried, vec![a]);
+    }
+
+    /// Any session can write the folder, and the merge gate reads the carry: every comparison still comes from GitHub.
+    /// Break: `kept` true whatever the lines.
+    #[test]
+    fn a_forged_parents_entry_carries_nothing() {
+        let mut case = Case::new("a_forged_parents_entry_carries_nothing");
+        let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
+        let m = case.main_moves("main moved");
+        case.on("feature");
+        let c = case.change(GATE_PY, 5, "y = 2", "a second PR line, no merge");
+        case.head(&c);
+        case.known().keep_parents(REPO, &c, &[a, m]);
+        assert_eq!(case.carried(&c), Vec::<String>::new());
+    }
+
+    /// The PR's commit forged as a merge of the merge that carries it: each carries the other, and the chain carries
+    /// nothing. Break: the chain never checking what it visited.
+    #[test]
+    fn two_forged_entries_naming_each_other_end_the_chain() {
+        let (case, a, m, b) = merged("two_forged_entries_naming_each_other_end_the_chain");
+        case.known().keep_parents(REPO, &a, &[b.clone(), m]);
+        assert_eq!(case.carried(&b), Vec::<String>::new());
+    }
+}
+
+mod no_carry {
+    use co_github::{Carries, NoCarry};
+
+    use super::verdict;
+
+    #[test]
+    fn carries_no_head_and_keeps_no_verdict() {
+        let url = "https://github.com/acme/site/pull/1";
+        assert!(NoCarry.heads(url, "b").is_empty());
+        assert!(!NoCarry.kept(url, "b", &verdict("a", Some("m"))));
+    }
+}
+
+/// A sha or repo read from a reply names a path under the cache, never outside it. Break: `Known::path` joins them
+/// unchecked.
+#[test]
+fn a_malformed_sha_or_repo_keeps_and_reads_nothing() {
+    let cache = TempDir::new().expect("a folder");
+    let known = Known::new(cache.path().join("cache"));
+    let sha = "a".repeat(40);
+    let parent = "b".repeat(40);
+    for (repo, sha) in [("o/r", "../../../escaped"), ("../..", sha.as_str()), ("o/r", "abc")] {
+        known.keep_parents(repo, sha, std::slice::from_ref(&parent));
+        assert_eq!(known.parents(repo, sha), None, "{repo} {sha}");
+    }
+    // Nothing was written anywhere: an unchecked join lands inside the cache's folder or beside it.
+    assert!(!cache.path().join("cache").exists());
+    assert!(!cache.path().join("escaped").exists());
+    known.keep_parents("o/r", &sha, std::slice::from_ref(&parent));
+    assert_eq!(known.parents("o/r", &sha), Some(vec![parent]));
+}
+
+/// A writer's parents that are no shas are not kept. Break: `keep_parents` writing any words.
+#[test]
+fn keep_parents_keeps_no_words_that_are_no_shas() {
+    let cache = TempDir::new().expect("a folder");
+    let known = Known::new(cache.path());
+    known.keep_parents(REPO, &"a".repeat(40), &["../../x".to_owned()]);
+    assert!(!cache.path().join("parents").exists());
+}

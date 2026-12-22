@@ -1,0 +1,8 @@
+
+[role.reviewer]
+title = "Reviewer"
+card = "reviewer"
+model = "opus"
+tools = ["Read"]
+description = "Reviews PRs."
+read = [["each review", "roles/HABITS.md"]]

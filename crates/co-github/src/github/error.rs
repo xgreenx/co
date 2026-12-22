@@ -1,0 +1,106 @@
+//! How a read of GitHub or of the local checkout fails, one variant per remedy.
+
+use co_core::RunError;
+use thiserror::Error;
+
+/// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
+/// never judges on.
+#[derive(Debug, Error)]
+pub enum GitHubError {
+    /// The command ran and exited non-zero.
+    #[error("`{command}` failed: {stderr}")]
+    Failed {
+        /// The command line, as typed.
+        command: String,
+        /// What it printed on stderr, trimmed.
+        stderr: String,
+    },
+    /// The command gave no answer: it did not start, or ran past its deadline and was ended.
+    #[error("`{command}` failed: {source}")]
+    Run {
+        /// The command line, as typed.
+        command: String,
+        /// Why it gave no answer.
+        #[source]
+        source: RunError,
+    },
+    /// GitHub answered with a shape this crate does not read.
+    #[error("{what} read as {answer:?}")]
+    Shape {
+        /// What was read.
+        what: String,
+        /// The answer, or its first part.
+        answer: String,
+    },
+    /// A list at GitHub's cap, which may be cut short with no page to follow.
+    #[error("{what} lists {listed} files, and GitHub lists at most {cap}: the list may be cut short.")]
+    Capped {
+        /// The list.
+        what: String,
+        /// How many it listed.
+        listed: usize,
+        /// GitHub's cap.
+        cap: usize,
+    },
+    /// A merged PR's list whose length is not the count read with its head.
+    #[error("{url} at {head} changes {counted} files as GitHub counts them, and {source_list} lists {listed}.")]
+    Miscounted {
+        /// The PR's link.
+        url: String,
+        /// The head the count was read at.
+        head: String,
+        /// GitHub's count.
+        counted: u64,
+        /// The list read.
+        source_list: String,
+        /// Its length.
+        listed: usize,
+    },
+    /// The PR's head moved while its files or pages were read, so the list may be another head's.
+    #[error("{url} moved from {head} to {now} while its files were read")]
+    Moved {
+        /// The PR's link.
+        url: String,
+        /// The head asked for.
+        head: String,
+        /// The head GitHub holds now.
+        now: String,
+    },
+    /// Refs GitHub cannot resolve, or a repo it does not show.
+    #[error("{repo} has no {refs}")]
+    NoRef {
+        /// `owner/name`.
+        repo: String,
+        /// The refs, comma separated.
+        refs: String,
+    },
+    /// A repository GitHub does not show.
+    #[error("{repo} cannot be read")]
+    Unreadable {
+        /// `owner/name`.
+        repo: String,
+    },
+    /// A path whose text GitHub does not give: a folder, or a binary or too large file.
+    #[error("GitHub gives no text of {path} in {repo}")]
+    NoText {
+        /// `owner/name`.
+        repo: String,
+        /// The path.
+        path: String,
+    },
+    /// A compare that gives no patch for a file: binary, too large, a mode change or a rename with no edit.
+    #[error("GitHub's compare gives no patch for {files}")]
+    NoPatch {
+        /// Up to five of the files, comma separated.
+        files: String,
+    },
+    /// A compare whose patch has fewer `+` and `-` lines than its count: GitHub cut it short.
+    #[error("GitHub's compare cuts the patch of {files} short")]
+    CutPatch {
+        /// Up to five of the files, comma separated.
+        files: String,
+    },
+    /// A thing a test double does not hold.
+    #[error("no {0}")]
+    NotFound(String),
+}

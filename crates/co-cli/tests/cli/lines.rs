@@ -1,0 +1,641 @@
+//! The lines the trigger rules say in a running conversation: what fires each kind of condition and what does not,
+//! once per conversation, and the line a reply to the owner owes when it names a pull request without its link.
+
+use std::error::Error;
+use std::fs::OpenOptions;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use co_cli::cmd::hook::lines::Lines;
+use co_cli::cmd::hook::post::Conversation;
+use co_cli::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
+use co_cli::cmd::hook::shell::{Ran, Then};
+use co_cli::cmd::hook::triggers::Table;
+use co_core::{Build, Home, HookRoom, MANAGER};
+use tempfile::TempDir;
+
+/// The conversation the calls belong to.
+const CONVERSATION: &str = "5f1c-a7";
+
+/// A home and the marks in it.
+struct Desk {
+    home: TempDir,
+    table: Table,
+}
+
+impl Desk {
+    fn open(table: Table) -> Desk {
+        let home = tempfile::tempdir().expect("a home");
+        Desk { home, table }
+    }
+
+    fn lines(&self) -> Lines {
+        Lines::of(&Home::at(self.home.path()))
+    }
+
+    /// The line `call` adds to `conversation`.
+    fn take(&self, conversation: &str, call: &ToolCall) -> Vec<String> {
+        let conversation: Conversation = conversation.parse().expect("a conversation");
+        let line = self.lines().take(&self.table, &conversation, call, self.home.path());
+        line.into_iter().collect()
+    }
+
+    /// The line `reply` owes the conversation, as its next hook takes it.
+    fn owed(&self, reply: &str) -> Option<String> {
+        let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+        self.lines()
+            .replied(&self.table, &conversation, reply)
+            .expect("the reply reads");
+        self.lines().owed(&conversation)
+    }
+
+    /// What `co hook <hook>` prints for `input` in this home, whose store is a copy without a daemon.
+    fn hook(&self, hook: &str, input: &str) -> Result<String, Box<dyn Error>> {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["hook", hook])
+            .env("HOME", self.home.path())
+            .env("COMPANY_TASKS", self.home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .ok_or("no standard input")?
+            .write_all(input.as_bytes())?;
+        Ok(String::from_utf8(child.wait_with_output()?.stdout)?)
+    }
+}
+
+/// A Bash call running `command` and printing `stdout`.
+fn shell(command: &str, stdout: &str) -> ToolCall {
+    ToolCall {
+        tool_name: "Bash".to_owned(),
+        tool_input: ToolInput {
+            command: Some(command.to_owned()),
+            ..ToolInput::default()
+        },
+        tool_response: Some(ToolResponse {
+            stdout: Some(stdout.to_owned()),
+            ..ToolResponse::default()
+        }),
+        error: None,
+    }
+}
+
+/// The build's rules that `call` fires.
+fn fired(call: &ToolCall) -> Vec<String> {
+    let table = Table::of(&Build::compiled()).expect("the build's table");
+    table
+        .said_on(call, Path::new("/no/such/disk"))
+        .map(|(rule, _)| rule.to_owned())
+        .collect()
+}
+
+/// A table of one rule fired by `when`, live or not.
+fn table(when: &str, live: bool) -> Table {
+    format!("[[rule]]\nname = \"rule\"\nwhen = [{when}]\nsay = {{ live = {live}, line = \"Mind it.\" }}\n")
+        .parse()
+        .expect("a table")
+}
+
+/// Break: write no mark; the second call says the line again.
+#[test]
+fn a_rule_says_its_line_once_a_conversation_and_again_after_a_compaction() {
+    let desk = Desk::open(table(r#"{ sleep = "60" }"#, true));
+    let sleep = shell("sleep 90; cat out.txt", "");
+    assert_eq!(desk.take(CONVERSATION, &shell("ls", "")), Vec::<String>::new());
+    assert_eq!(desk.take(CONVERSATION, &sleep), ["Mind it."]);
+    assert_eq!(desk.take(CONVERSATION, &sleep), Vec::<String>::new(), "once");
+    assert_eq!(desk.take("other", &sleep), ["Mind it."], "each conversation");
+    desk.lines().renew(CONVERSATION, None).expect("renewed");
+    assert_eq!(
+        desk.take(CONVERSATION, &sleep),
+        ["Mind it."],
+        "again after a compaction"
+    );
+}
+
+/// Break: say every rule that has a line; the switched-off one speaks.
+#[test]
+fn a_rule_switched_off_says_nothing() {
+    let desk = Desk::open(table(r#"{ sleep = "60" }"#, false));
+    assert_eq!(desk.take(CONVERSATION, &shell("sleep 90", "")), Vec::<String>::new());
+}
+
+/// Break: look for the word `sleep` anywhere in the command; the quoted one and the heredoc's fire.
+#[test]
+fn a_sleep_that_holds_the_turn_for_a_minute_fires() {
+    for command in [
+        "sleep 60",
+        "cd /work && sleep 240; cat out.txt",
+        "ls\nsleep 1.5m\nls",
+        "until grep -q done out.txt; do /bin/sleep 90; done",
+        "cat > note.md <<'EOF'\nit doesn't sleep\nEOF\nsleep 100",
+    ] {
+        assert_eq!(fired(&shell(command, "")), ["long-sleep"], "{command}");
+    }
+    for command in [
+        "sleep 59",
+        "echo 'then sleep 90'",
+        "cat > wait.sh <<'EOF'\nsleep 90\nEOF",
+        "# sleep 90 isn't needed\nls",
+        "rg sleep 90",
+    ] {
+        assert_eq!(fired(&shell(command, "")), Vec::<String>::new(), "{command}");
+    }
+    let mut beside = shell("sleep 90", "");
+    beside.tool_input.run_in_background = true;
+    assert_eq!(fired(&beside), Vec::<String>::new(), "beside the turn");
+}
+
+/// Break: fire on any failure of a command with an unbraced variable; the missing file's fires.
+#[test]
+fn an_error_that_shows_a_cut_word_fires() {
+    let show = "git show $R:crates/core/src/db.rs";
+    let cut =
+        "fatal: ambiguous argument '5e1f0a7rates/core/src/db.rs': unknown revision or path not in the working tree.";
+    let whole = "fatal: path 'crates/core/src/db.rs' does not exist in '5e1f0a7'";
+    assert_eq!(fired(&shell(show, cut)), ["cut-variable"]);
+    assert_eq!(
+        fired(&shell("git show $R:src/a.tsx", "(eval):1: bad substitution")),
+        ["cut-variable"]
+    );
+    let mut failed = shell(show, "");
+    failed.tool_response = None;
+    failed.error = Some(format!("Exit code 128\n{cut}"));
+    assert_eq!(fired(&failed), ["cut-variable"], "a failed call's error");
+    for (command, printed) in [
+        (show, whole),
+        (show, "5e1f0a7rates/core/src/db.rs"),
+        ("git show ${R}:crates/core/src/db.rs", cut),
+        ("bash old.sh", "(eval):1: bad substitution"),
+    ] {
+        assert_eq!(
+            fired(&shell(command, printed)),
+            Vec::<String>::new(),
+            "{command}: {printed}"
+        );
+    }
+}
+
+/// Break: read a failed call's standard output alone; the merge that stopped fires nothing.
+#[test]
+fn an_output_pattern_finds_a_failed_call_s_text_without_its_exit_code() {
+    let rule = |pattern: &str| Desk::open(table(&format!("{{ output = '{pattern}' }}"), true));
+    let mut merge = shell("git merge origin/main", "");
+    merge.tool_response = None;
+    merge.error = Some("Exit code 1\nAutomatic merge failed; fix conflicts".to_owned());
+    assert_eq!(rule(r"\AAutomatic merge").take(CONVERSATION, &merge), ["Mind it."]);
+    assert_eq!(rule("Exit code").take(CONVERSATION, &merge), Vec::<String>::new());
+    let mut silent = merge.clone();
+    silent.error = Some("Exit code 1".to_owned());
+    assert_eq!(rule("Exit code").take(CONVERSATION, &silent), Vec::<String>::new());
+    let mut read = merge.clone();
+    read.error = Some("File does not exist.".to_owned());
+    assert_eq!(rule(r"\AFile does not").take(CONVERSATION, &read), ["Mind it."]);
+}
+
+/// A table of `rules`, each a name and what stands under it, saying that name.
+fn rules(rules: &[(&str, &str)]) -> Table {
+    let rule = |(name, rest): &(&str, &str)| {
+        format!("[[rule]]\nname = \"{name}\"\n{rest}\nsay = {{ live = true, line = \"{name}\" }}\n")
+    };
+    rules.iter().map(rule).collect::<String>().parse().expect("a table")
+}
+
+/// Break: say every line that fires; the first call brings both.
+#[test]
+fn one_result_brings_one_line_the_first_not_said_yet() {
+    let desk = Desk::open(rules(&[
+        ("narrow", r#"when = [{ output = "refused: sed" }]"#),
+        ("wide", r#"when = [{ output = "refused" }]"#),
+    ]));
+    let sed = shell("sed -n 1p a", "refused: sed");
+    assert_eq!(desk.take(CONVERSATION, &sed), ["narrow"]);
+    assert_eq!(desk.take(CONVERSATION, &sed), ["wide"], "the narrow one is said");
+    assert_eq!(desk.take(CONVERSATION, &sed), Vec::<String>::new());
+}
+
+/// Break: leave `also` or `unless` unread; the text without the second word, or the one with the barred word, fires.
+#[test]
+fn a_pattern_holds_with_all_it_needs_and_none_of_what_it_bars() {
+    let when = r#"when = [{ output = { find = "alpha", also = ["beta", "gamma"], unless = ["delta"] } }]"#;
+    let table = rules(&[("rule", when)]);
+    for (printed, fires) in [
+        ("gamma beta alpha", true),
+        ("alpha beta", false),
+        ("beta gamma", false),
+        ("alpha beta gamma delta", false),
+    ] {
+        let said = table.said_on(&shell("ls", printed), Path::new("/")).count();
+        assert_eq!(said == 1, fires, "{printed}");
+    }
+}
+
+/// Break: match the whole line; the message's text and the quoted words fire.
+#[test]
+fn a_command_pattern_reads_what_the_line_runs() {
+    let table = rules(&[("rule", r#"when = [{ command = "^git push .*--force" }]"#)]);
+    for (command, fires) in [
+        ("cd /w && /usr/bin/git push  origin --force", true),
+        ("git push origin 'x' \"--force\"", true),
+        ("git push origin main", false),
+        ("echo 'git push --force'", false),
+        ("co msg send dev-1 --body-file - <<'EOF'\ngit push --force\nEOF", false),
+    ] {
+        let said = table.said_on(&shell(command, ""), Path::new("/")).count();
+        assert_eq!(said == 1, fires, "{command}");
+    }
+}
+
+/// Break: leave `tool` unread; the Read of the file fires.
+#[test]
+fn a_rule_for_a_tool_leaves_the_others_alone() {
+    let table = rules(&[("rule", "tool = [\"Write\"]\nwhen = [{ call = \"/tests/\" }]")]);
+    let said = |tool: &str| {
+        let mut call = shell("", "");
+        call.tool_name = tool.to_owned();
+        call.tool_input.file_path = Some("/w/tests/a.rs".to_owned());
+        table.said_on(&call, Path::new("/")).count()
+    };
+    assert_eq!((said("Write"), said("Read")), (1, 0));
+}
+
+/// Break: let a rule for a role speak where the role is unknown.
+#[test]
+fn a_rule_for_a_role_speaks_to_it_alone() {
+    let said = |role: Option<&str>| {
+        let table = rules(&[
+            (
+                "developers",
+                "roles = [\"developer\", \"reviewer\"]\nwhen = [{ command = \"^ls\" }]",
+            ),
+            ("all", "when = [{ command = \"^ls\" }]"),
+        ])
+        .for_role(role);
+        let call = shell("ls", "");
+        let said = table.said_on(&call, Path::new("/"));
+        said.map(|(rule, _)| rule.to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(said(Some("developer")), ["developers", "all"]);
+    assert_eq!(said(Some("team-lead")), ["all"]);
+    assert_eq!(said(None), ["all"]);
+}
+
+/// Break: take a message's text without its header line, or leave the quote marks; one of the two patterns is lost.
+#[test]
+fn a_message_fires_wherever_it_reaches_the_conversation() {
+    let messages = "Company messages for you.\n\nM-7 from lead-2 to dev-13 (dev-13) at 2026-12-22T13:56:33+00:00\n\
+                    > Look at pull/35\n> now.\n\nM-8 from rev-1 to dev-13 (dev-13) at 2026-12-22T13:57:33+00:00\n> Yes.";
+    let from = |pattern: &str| rules(&[("rule", &format!("when = [{{ message = '{pattern}' }}]"))]);
+    for (pattern, fires) in [
+        (r"(?s)\AM-7 from lead-2 .*\nLook at pull/35\nnow", true),
+        (r"(?s)from lead-2.*Yes", false),
+        ("Company messages", false),
+    ] {
+        let table = from(pattern);
+        assert_eq!(table.said_of(messages).count() == 1, fires, "{pattern}");
+        let printed = shell("co msg inbox", messages);
+        let said = table.said_on(&printed, Path::new("/")).count();
+        assert_eq!(said == 1, fires, "printed: {pattern}");
+    }
+    assert_eq!(
+        from("pull/35").said_on(&shell("ls", "pull/35"), Path::new("/")).count(),
+        0
+    );
+}
+
+/// Break: say a line past the room left; it goes with the messages it would push into a file.
+#[test]
+fn a_message_s_line_waits_when_the_messages_fill_the_room() {
+    let desk = Desk::open(table(r#"{ sleep = "60" }"#, true));
+    let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+    let message = "M-7 from lead-2 to dev-13 (dev-13) at 2026-12-22T13:56:33+00:00\n\
+                   > https://github.com/acme/site/pull/35";
+    let mut full = HookRoom::hook();
+    assert!(full.take(&"x".repeat(HookRoom::KEPT - 20)));
+    let heard = |room| desk.lines().heard(&Build::compiled(), &conversation, message, room);
+    assert_eq!(heard(full), None);
+    assert!(heard(HookRoom::hook()).is_some_and(|line| line.contains("the manager alone")));
+    assert_eq!(heard(HookRoom::hook()), None, "once");
+}
+
+/// Break: fire on every command while the disk is low; the `ls` fires.
+#[test]
+fn a_build_or_a_look_at_a_low_disk_fires() {
+    let low = Desk::open(table("{ disk_under = 1048576 }", true));
+    let high = Desk::open(table("{ disk_under = 0 }", true));
+    for (n, command) in [
+        "cargo test -p co-cli",
+        "cd build/rust && CI=1 cargo +nightly clippy --all-targets",
+        "forge build",
+        "df -g / | tail -1",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let conversation = format!("c-{n}");
+        assert_eq!(low.take(&conversation, &shell(command, "")), ["Mind it."], "{command}");
+        assert_eq!(
+            high.take(&conversation, &shell(command, "")),
+            Vec::<String>::new(),
+            "{command}"
+        );
+    }
+    for command in ["ls", "cargo fmt --check", "cargo clean", "echo cargo build"] {
+        assert_eq!(
+            low.take(CONVERSATION, &shell(command, "")),
+            Vec::<String>::new(),
+            "{command}"
+        );
+    }
+}
+
+/// Break: read the output's length; the long one that stayed in the conversation fires.
+#[test]
+fn an_output_that_went_to_a_file_fires() {
+    let mut long = shell("cat big.log", "the first lines");
+    assert_eq!(fired(&long), Vec::<String>::new());
+    long.tool_response = Some(ToolResponse {
+        persisted_output_path: Some("/tool-results/b1.txt".to_owned()),
+        ..ToolResponse::default()
+    });
+    assert_eq!(fired(&long), ["long-output"]);
+}
+
+/// Break: count the pipe alone; the call that ends on it fires.
+#[test]
+fn a_pipe_that_takes_the_exit_code_of_a_check_fires_when_the_line_goes_on() {
+    for command in [
+        "cargo test -p co-cli 2>&1 | tail -3 && git push",
+        "cd /w && nice -n 15 cargo clippy | grep -E '^error' | head -5 && echo clean",
+        "/w/bin/co verdict T-1 link < /dev/null | tail -1 && \\\n  gh pr ready 5",
+        "git -C /w push origin HEAD |\n tail -1 && gh pr create",
+        "RUN=$(co task list | head -1) && echo $RUN",
+        "co msg send dev-1 --body-file - <<'EOF' | tail -1 && ls\nit's in\nEOF",
+        "PYTHONPATH=build python3 -m unittest test_entry 2>&1 | tail -1 && git add build",
+        "pnpm install --frozen-lockfile 2>&1 | tail -4 && pnpm check",
+    ] {
+        assert_eq!(fired(&shell(command, "")), ["hidden-exit"], "{command}");
+    }
+    for command in [
+        "cargo test && git push",
+        "cargo test 2>&1 | tail -3",
+        "cargo test | tail -3; git push",
+        "cargo test > out.txt 2>&1 && ls | wc -l && git push",
+        "cargo test | grep 'test result: ok' && git push",
+        "set -o pipefail; cargo test | tail -3 && git push",
+        "cargo test | tail -3 && [ ${pipestatus[1]} = 0 ]",
+        "git -C /w log --oneline | head -3 && git status",
+        "co msg send dev-1 --body-file - <<'EOF'\ncargo test | tail -1 && git push\nEOF",
+        "echo 'cargo test | tail -1 && git push'",
+        "python3 -I rows.py | head -3 && git status",
+    ] {
+        assert_eq!(fired(&shell(command, "")), Vec::<String>::new(), "{command}");
+    }
+}
+
+/// Break: count a linked number as bare; the reply that links it once owes a line.
+#[test]
+fn a_reply_to_the_owner_that_names_a_number_without_its_link_owes_a_line_once() {
+    let desk = Desk::open(Table::of(&Build::compiled()).expect("the build's table"));
+    let bare = "PR 70 is the website docs.";
+    assert_eq!(desk.owed(bare), None, "a conversation the owner does not read");
+    desk.lines().renew(CONVERSATION, Some(MANAGER)).expect("renewed");
+    for (reply, named) in [
+        (bare, "PR 70"),
+        ("Since #592 no upload passed.", "#592"),
+        ("The two (PRs 336/337) wait.", "PRs 336"),
+    ] {
+        let line = desk.owed(reply).unwrap_or_else(|| panic!("nothing owed for {reply}"));
+        assert!(line.ends_with(&format!(" It named: {named}.")), "{line}");
+        let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+        assert_eq!(desk.lines().owed(&conversation), None, "taken once");
+    }
+    for reply in [
+        "https://github.com/o/r/pull/70 is merged.",
+        "[PR 700](https://github.com/o/r/pull/700) is merged, so #700 is done.",
+        "Run `gh pr view #592`.",
+        "Case #12 is a tie.",
+    ] {
+        assert_eq!(desk.owed(reply), None, "{reply}");
+    }
+}
+
+/// `co hook post` and `co hook failed` print the line, and `co hook stop` keeps the reply's for the next of them.
+/// Break: leave the Stop input's words unread; the last call prints nothing.
+#[test]
+fn the_hooks_say_the_lines() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    let call = |event: &str, command: &str, answer: &str| {
+        format!(
+            r#"{{"session_id":"{CONVERSATION}","hook_event_name":"{event}","tool_name":"Bash","tool_input":{{"command":"{command}"}},{answer}}}"#
+        )
+    };
+    let slept = desk.hook(
+        "post",
+        &call("PostToolUse", "sleep 60", r#""tool_response":{"stdout":""}"#),
+    )?;
+    assert!(slept.contains("That sleep held your turn."), "{slept}");
+    let error = r#""error":"Exit code 128\nfatal: ambiguous argument 'v1rates/a.rs': unknown revision""#;
+    let cut = desk.hook("failed", &call("PostToolUseFailure", "git show $T:crates/a.rs", error))?;
+    assert!(cut.contains("Write `${VAR}:` with braces."), "{cut}");
+    let refused = call("PostToolUseFailure", "git push", r#""error":"Exit code 1\nrefused""#);
+    for _ in 0..2 {
+        assert_eq!(desk.hook("failed", &refused)?, "");
+    }
+    let pushed = desk.hook(
+        "post",
+        &call("PostToolUse", "git push", r#""tool_response":{"stdout":""}"#),
+    )?;
+    assert!(pushed.contains("`git push` kept failing"), "{pushed}");
+    desk.lines().renew(CONVERSATION, Some(MANAGER))?;
+    let stop = format!(r#"{{"session_id":"{CONVERSATION}","last_assistant_message":"PR 70 is merged."}}"#);
+    assert_eq!(desk.hook("stop", &stop)?, "", "the turn ends");
+    let next = call("PostToolUse", "ls", r#""tool_response":{"stdout":""}"#);
+    let told = desk.hook("post", &next)?;
+    assert!(told.contains("It named: PR 70."), "{told}");
+    assert_eq!(desk.hook("post", &next)?, "", "once");
+    Ok(())
+}
+
+/// Claude Code's transcript of one conversation, as its hooks name it.
+struct Recorded {
+    desk: Desk,
+    transcript: PathBuf,
+}
+
+impl Recorded {
+    /// A conversation whose transcript is not there yet.
+    fn open() -> Result<Recorded, Box<dyn Error>> {
+        let desk = Desk::open(Table::of(&Build::compiled())?);
+        let transcript = desk.home.path().join("5f1c-a7.jsonl");
+        Ok(Recorded { desk, transcript })
+    }
+
+    /// The line that answers a call with a refusal of `command`, or with another command's output that holds one.
+    fn answer(command: &str, error: bool) -> String {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"Permission to use Bash with command {command} has been denied.","is_error":{error},"tool_use_id":"toolu_01"}}]}}}}"#
+        ) + "\n"
+    }
+
+    /// Appends `text`.
+    fn write(&self, text: &str) -> io::Result<()> {
+        let mut transcript = OpenOptions::new().create(true).append(true).open(&self.transcript)?;
+        transcript.write_all(text.as_bytes())
+    }
+
+    /// What the hook adds to the next call's result.
+    fn next(&self) -> Result<String, Box<dyn Error>> {
+        self.desk.hook(
+            "post",
+            &format!(
+                r#"{{"session_id":"{CONVERSATION}","transcript_path":"{}","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{{"command":"ls"}},"tool_response":{{"stdout":""}}}}"#,
+                self.transcript.display()
+            ),
+        )
+    }
+}
+
+/// No hook runs after a refused call, so the next hook finds it in what the transcript gained, once a conversation: not
+/// a refusal from before the first hook, one another call's output quotes, or one half written. Break: keep no length
+/// after a read; the old refusal speaks. Break: take the half line; the whole one is lost.
+#[test]
+fn the_next_hook_says_the_line_of_a_refused_call() -> Result<(), Box<dyn Error>> {
+    let conversation = Recorded::open()?;
+    let sed = Recorded::answer("sed -n '/^## /p' .tasks/T-0071/plan.md | head", true);
+    conversation.write(&sed)?;
+    assert_eq!(conversation.next()?, "", "refused before the first hook");
+    conversation.write(&Recorded::answer("sed -n 5p .tasks/T-0071/plan.md", false))?;
+    assert_eq!(conversation.next()?, "", "quoted in an output");
+    let (half, rest) = sed.split_at(sed.len() / 2);
+    conversation.write(half)?;
+    assert_eq!(conversation.next()?, "", "half written");
+    conversation.write(rest)?;
+    let told = conversation.next()?;
+    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    conversation.write(&sed)?;
+    assert_eq!(conversation.next()?, "", "once");
+    conversation.write(&Recorded::answer("ls ~/.claude/skills; ls ~/.claude/plugins", true))?;
+    let told = conversation.next()?;
+    assert!(told.contains("run the others as plain commands"), "{told}");
+    Ok(())
+}
+
+/// A new conversation's first prompt comes before its transcript, and its first call may be the refused one. Break:
+/// leave the missing transcript an error; the refusal counts as one from before the first hook.
+#[test]
+fn a_refused_first_call_is_told() -> Result<(), Box<dyn Error>> {
+    let conversation = Recorded::open()?;
+    assert_eq!(conversation.next()?, "", "no transcript yet");
+    conversation.write(&Recorded::answer("sed -n 5p .tasks/T-0071/plan.md", true))?;
+    let told = conversation.next()?;
+    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    Ok(())
+}
+
+/// Breaks: ask at the first failure; keep the marks of a command that worked; ask each time; count a check.
+#[test]
+fn a_command_that_works_after_two_failures_asks_for_a_note_once() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+    let ran = |command: &str, passed: bool| {
+        let error = (!passed).then(|| "Exit code 1\nrefused".to_owned());
+        let call = ToolCall {
+            error,
+            ..shell(command, "")
+        };
+        desk.lines().tried(&desk.table, &conversation, &call)
+    };
+    let push = "git -C /a push origin x";
+    for passed in [false, true, false, true] {
+        assert_eq!(ran(push, passed)?, None, "one failure at a time");
+    }
+    for quiet in [
+        "cargo test",
+        "git push | tail -3",
+        "co msg inbox",
+        "./run.sh all",
+        "chmod 600 a",
+    ] {
+        for passed in [false, false, true] {
+            assert_eq!(ran(quiet, passed)?, None, "{quiet}");
+        }
+    }
+    ran(push, false)?;
+    ran("gh pr view 7", false)?;
+    ran("cd /a && git push", false)?;
+    let asked = ran(push, true)?.ok_or("no ask")?;
+    assert!(asked.starts_with("`git push` kept failing and now works."), "{asked}");
+    for passed in [false, false, true] {
+        assert_eq!(ran(push, passed)?, None, "once a conversation");
+    }
+    Ok(())
+}
+
+/// Claude Code drops what a hook adds to a mod's own call, so a call of the board's or of title-status's takes nothing
+/// that the model's next result owes. Break: take a mod's call for the model's; the line goes to it and is lost.
+#[test]
+fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    desk.lines().renew(CONVERSATION, Some(MANAGER))?;
+    let stop = format!(r#"{{"session_id":"{CONVERSATION}","last_assistant_message":"PR 70 is merged."}}"#);
+    assert_eq!(desk.hook("stop", &stop)?, "", "the turn ends");
+    let call = |tool: &str, id: &str| {
+        format!(
+            r#"{{"session_id":"{CONVERSATION}","hook_event_name":"PostToolUse","tool_name":"{tool}","tool_use_id":"{id}","tool_input":{{}},"tool_response":[{{"type":"text","text":"ok"}}]}}"#
+        )
+    };
+    for tool in [
+        "mcp__ccd_session_mgmt__list_sessions",
+        "mcp__ccd_session_mgmt__get_session",
+        "mcp__ccd_session_mgmt__set_session_title",
+    ] {
+        let printed = desk.hook("post", &call(tool, "toolu_plugin_521c58264afd4a47bde66fe9b38486a0"))?;
+        assert_eq!(printed, "", "{tool}");
+    }
+    let told = desk.hook("post", &call("Read", "toolu_01F3hFGEPy7XnqpbQGMJbksc"))?;
+    assert!(told.contains("It named: PR 70."), "{told}");
+    Ok(())
+}
+
+/// Break: keep a variable set before a program as the program; `cargo` is not seen.
+#[test]
+fn a_line_reads_as_the_commands_it_runs() {
+    let ran = |line: &str| -> Vec<String> {
+        Ran::all(line)
+            .into_iter()
+            .map(|ran| [vec![ran.program], ran.args].concat().join(" "))
+            .collect()
+    };
+    assert_eq!(
+        ran("A=1 B='x y' cargo test 'a; b' | tail -5"),
+        ["cargo test a; b", "tail -5"]
+    );
+    assert_eq!(ran("if true; then /usr/bin/df -g /; fi"), ["true", "df -g /", "fi"]);
+    assert_eq!(
+        ran("cat <<-EOF > x\n\tdon't\n\tEOF\nls && (pwd)"),
+        ["cat <<-EOF > x", "ls", "pwd"]
+    );
+    assert_eq!(
+        ran("nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i A=1 ls -a"),
+        ["cargo test --quiet", "ls -a"]
+    );
+}
+
+/// Break: read the operators with their parentheses; the first pipe's end reads as another end.
+#[test]
+fn a_command_knows_what_the_line_does_after_it() {
+    let then: Vec<Then> = Ran::all("(a | b) && c ||\n d |& e; f &")
+        .into_iter()
+        .map(|ran| ran.then)
+        .collect();
+    assert_eq!(
+        then,
+        [Then::Pipe, Then::And, Then::Other, Then::Pipe, Then::Other, Then::Other]
+    );
+}

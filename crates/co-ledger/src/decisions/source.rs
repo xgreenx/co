@@ -1,0 +1,120 @@
+//! The line that records a decision.
+
+use co_core::company::OWNER;
+use co_core::{PyLines, Refusal};
+use co_store::task::{Task, Tasks};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::num::NonZeroUsize;
+use std::str::FromStr;
+use thiserror::Error;
+
+use super::{CheckError, first};
+use crate::text::Words;
+
+/// The task store's folder, as a source cites a line in it.
+const STORE: &str = ".tasks/";
+
+/// The line that quotes a decision's words, `path:line`: a file of the task store, `.tasks/T-0001/intake.md:3`, or a
+/// place outside it, cited as given. Its line counts from 1, and only the form co writes reads, no `0` or `07`, so each
+/// source writes back as it was read.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Source {
+    path: String,
+    line: NonZeroUsize,
+}
+
+/// A text that is no `file:line`.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("--source {0:?} is no file:line")]
+pub struct SourceError(String);
+
+/// A file of the task store a source cites.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cited<'s> {
+    /// Its path in the store, `T-0001/intake.md`.
+    pub path: &'s str,
+    /// Its folder, `T-0001`.
+    pub folder: &'s str,
+    /// Its name in the folder, `intake.md` or `threads/x.md`.
+    pub name: &'s str,
+}
+
+impl Source {
+    /// The file of the task store it cites; none for a place outside the store. The gate reads the source in a git
+    /// tree, so a task folder is cited as task folders are spelt: `t-0001` is refused.
+    pub fn cited(&self) -> Result<Option<Cited<'_>>, Refusal> {
+        let Some(path) = self.path.strip_prefix(STORE) else {
+            return Ok(None);
+        };
+        let (folder, name) = path.split_once('/').unwrap_or((path, ""));
+        let upper = folder.to_uppercase();
+        if Task::is_id(&upper) && upper != folder {
+            return Err(Refusal::new(format!("{folder} is no task")));
+        }
+        Ok(Some(Cited { path, folder, name }))
+    }
+
+    /// Whether the line it cites in `text`, the cited file's whole text, holds the first line of `words`, compared
+    /// folded.
+    pub fn quotes(&self, text: &str, words: &str) -> bool {
+        let lines = text.py_lines();
+        let line = lines.get(self.line.get() - 1).copied().unwrap_or_default();
+        line.folded().contains(&first(words).folded())
+    }
+
+    /// Refused unless the store file it cites, spelt as `tasks` lists it, holds the first line of `words` on its line;
+    /// a place outside the store is taken as cited.
+    pub fn check(&self, tasks: &(impl Tasks + ?Sized), words: &str) -> Result<(), CheckError> {
+        let Some(cited) = self.cited()? else {
+            return Ok(());
+        };
+        if !tasks.listed(cited.path) {
+            let refusal = format!("{self}: the store holds no file spelt {}", cited.path);
+            return Err(Refusal::new(refusal).into());
+        }
+        if !self.quotes(&tasks.text(cited.folder, cited.name)?, words) {
+            let refusal = format!("{self} does not hold these words; cite the line that quotes {OWNER}");
+            return Err(Refusal::new(refusal).into());
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.path, self.line)
+    }
+}
+
+impl FromStr for Source {
+    type Err = SourceError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let error = || SourceError(text.to_owned());
+        let (path, number) = text.rsplit_once(':').ok_or_else(error)?;
+        let line: NonZeroUsize = number.parse().map_err(|_| error())?;
+        match !path.is_empty() && line.to_string() == number {
+            true => Ok(Source {
+                path: path.to_owned(),
+                line,
+            }),
+            false => Err(error()),
+        }
+    }
+}
+
+impl TryFrom<String> for Source {
+    type Error = SourceError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<Source> for String {
+    fn from(source: Source) -> Self {
+        source.to_string()
+    }
+}

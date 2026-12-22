@@ -1,0 +1,384 @@
+//! The processes as the kernel records them, those above this one and every one running, and the real gh and git
+//! behind the company's shims.
+//!
+//! A command can set any environment variable it likes for itself and its children, but not for the processes that
+//! started it. So the session running a command is read from the Claude Code process above it, and the programs co
+//! runs itself are found on a PATH without the shims.
+
+#[cfg(target_os = "macos")]
+mod darwin;
+mod launcher;
+#[cfg(target_os = "linux")]
+mod linux;
+mod own;
+mod run;
+mod sessions;
+mod start;
+mod unwound;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, Read};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::lenient::Lenient;
+
+pub use launcher::{LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
+pub use own::{HoldError, Own, Owned};
+pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
+pub use sessions::{Presence, Sessions, Wakes};
+pub use start::ProcessStart;
+pub use unwound::{Unwound, Waiting};
+
+use jiff::tz::TimeZone;
+
+/// The executable of Claude Code as installed: the desktop app's, the native build, or `claude`.
+static CLAUDE_EXE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"/\.claude/remote/ccd-cli/[^/]+$|/claude/versions/[^/]+$|/claude$").expect("a valid pattern")
+});
+
+/// The first bytes of bin/shims/gh and bin/shims/git carry this marker, so a PATH entry holding them is skipped.
+const SHIM_MARKER: &[u8] = b"co shim";
+
+/// What git calls a repository's own: the variables that point git at another repository, index, object store or
+/// ref namespace than the folder's. Git sets them for a hook and for all a hook starts.
+const REPOSITORY: [&str; 15] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+];
+
+/// A process id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Pid(pub i32);
+
+/// A process as this user may read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proc {
+    /// Its id.
+    pub pid: Pid,
+    /// Its parent's id.
+    pub ppid: Pid,
+    /// The executable the kernel names; empty where it hides it.
+    pub exe: String,
+    /// Its arguments.
+    pub argv: Vec<String>,
+    /// The environment it started with; none where the kernel hides it (macOS platform binaries such as /bin/zsh).
+    pub env: Option<BTreeMap<String, String>>,
+    /// When it started, in seconds since the epoch.
+    pub since: i64,
+}
+
+impl Pid {
+    /// This process.
+    pub fn own() -> Pid {
+        Pid(std::process::id() as i32)
+    }
+
+    /// This process and the ones above it, nearest first, up to but not including launchd or init.
+    pub fn ancestors(self) -> Vec<Proc> {
+        self.ancestors_by(Pid::read)
+    }
+
+    /// This process and the ones above it as `read` gives each, nearest first, up to but not including launchd or
+    /// init. The chain ends below a parent that started after its child: the parent exited and the system gave its
+    /// pid to another process. Start times count in seconds, so a pid reused within its child's start second passes.
+    pub fn ancestors_by(self, read: impl Fn(Pid) -> Option<Proc>) -> Vec<Proc> {
+        let mut chain: Vec<Proc> = Vec::new();
+        let mut pid = self;
+        while pid.0 > 1 && chain.len() < 64 {
+            let Some(proc) = read(pid) else { break };
+            if chain.last().is_some_and(|child| proc.since > child.since) {
+                break;
+            }
+            pid = proc.ppid;
+            chain.push(proc);
+        }
+        chain
+    }
+}
+
+impl Proc {
+    /// Its pid with when it started.
+    pub fn start(&self) -> ProcessStart {
+        ProcessStart {
+            pid: self.pid,
+            started: lstart(self.since),
+        }
+    }
+
+    /// The value of `--name=value` or `--name value` in its arguments.
+    pub fn flag(&self, name: &str) -> Option<&str> {
+        self.argv
+            .iter()
+            .enumerate()
+            .find_map(|(i, a)| match a.strip_prefix(name) {
+                Some(rest) if rest.starts_with('=') => Some(&rest[1..]),
+                Some("") => self.argv.get(i + 1).map(String::as_str),
+                _ => None,
+            })
+    }
+
+    /// Whether the executable the kernel names is Claude Code as installed, or node running the npm package.
+    pub fn is_claude(&self) -> bool {
+        CLAUDE_EXE.is_match(&self.exe)
+            || Path::new(&self.exe).file_name().is_some_and(|n| n == "node")
+                && self
+                    .argv
+                    .get(1)
+                    .is_some_and(|a| a.ends_with("@anthropic-ai/claude-code/cli.js"))
+    }
+}
+
+/// Claude Code's record of a running claude, `~/.claude/sessions/<pid>.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRecord {
+    /// The process it records.
+    pub pid: Option<i32>,
+    /// When that process started, as `ps -o lstart` prints it.
+    pub proc_start: Option<String>,
+    /// The Claude conversation it runs.
+    pub session_id: Option<String>,
+    /// The app's id of the member it runs for.
+    pub host_session_id: Option<String>,
+    /// When claude last wrote it, in milliseconds since 1970.
+    pub updated_at: Option<i64>,
+    /// `busy` while its claude runs a turn.
+    pub status: Option<String>,
+    /// The conversations it ran before, each left by a `/clear` or a resume; none where claude writes them in a shape
+    /// co does not read, so a change of theirs hides no session.
+    #[serde(
+        default,
+        deserialize_with = "FormerName::known",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub former_names: Vec<FormerName>,
+}
+
+/// A conversation a claude ran before the one it runs now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormerName {
+    /// Its id.
+    pub session_id: Option<String>,
+}
+
+impl FormerName {
+    /// The names a record lists, none for a list of another shape.
+    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<FormerName>, D::Error> {
+        Lenient::deserialize(deserializer).map(|names| names.into_option().unwrap_or_default())
+    }
+}
+
+/// The records Claude Code keeps of its running claudes, one `<pid>.json` each in one folder.
+#[derive(Clone, Debug)]
+pub struct SessionRecords(pub PathBuf);
+
+impl SessionRecords {
+    /// The record of `pid`, or none.
+    pub fn record(&self, pid: Pid) -> Option<SessionRecord> {
+        serde_json::from_slice(&fs::read(self.0.join(format!("{}.json", pid.0))).ok()?).ok()
+    }
+
+    /// The Claude conversations `member`'s processes ran: the one each runs, and those it ran before.
+    pub fn conversations_of(&self, member: &str) -> BTreeSet<String> {
+        let records = self.all().0;
+        let mine = records.iter().filter(|record| record.runs_for(member));
+        mine.flat_map(SessionRecord::conversations).map(str::to_owned).collect()
+    }
+
+    /// The outermost process in `chain` that runs the claude program and whose own record names its pid and the
+    /// start time the kernel gives, with that record.
+    fn outermost<'a>(&self, chain: &'a [Proc]) -> Option<(&'a Proc, SessionRecord)> {
+        chain.iter().rev().find_map(|p| {
+            let record = self.record(p.pid)?;
+            let own = p.is_claude() && record.pid == Some(p.pid.0) && record.started_at(p.since);
+            own.then_some((p, record))
+        })
+    }
+
+    /// The member id and Claude session id of the outermost Claude Code process in `chain`.
+    ///
+    /// A process is claude only when it runs the claude program and its own record names its pid and the start time
+    /// the kernel gives, so a command that outlives its shell names no session. The ids come from what the kernel
+    /// holds: the host id from the environment the desktop app started it with, the Claude session id from its
+    /// `--session-id`. Only a headless claude, which has neither, is named by its record, a file the user can write.
+    pub fn claude_session(&self, chain: &[Proc]) -> Option<(String, Option<String>)> {
+        let (p, record) = self.outermost(chain)?;
+        let claude = p.flag("--session-id").map(str::to_owned);
+        let given = |id: &String| !id.is_empty();
+        if let Some(host) = p
+            .env
+            .as_ref()
+            .and_then(|env| env.get("CLAUDE_CODE_HOST_SESSION_ID"))
+            .filter(|h| !h.is_empty())
+        {
+            return Some((host.clone(), claude));
+        }
+        // An empty id names nothing: the next one does.
+        let headless = claude.filter(given).or(record.session_id.filter(given))?;
+        Some((headless.clone(), Some(headless)))
+    }
+
+    /// These records with the harness members' launchers, which name the callers no Claude Code process runs above.
+    pub fn with_launchers(self, launchers: LauncherRoots) -> Callers {
+        Callers {
+            records: self,
+            launchers,
+        }
+    }
+
+    /// The Claude conversation the outermost Claude Code process in `chain` runs: the id its `--resume` or
+    /// `--session-id` names, else its own record's; none when the two name two conversations.
+    pub fn conversation(&self, chain: &[Proc]) -> Option<String> {
+        let (p, record) = self.outermost(chain)?;
+        let given = |a: &&str| !a.is_empty();
+        let argv = p
+            .flag("--resume")
+            .filter(given)
+            .or_else(|| p.flag("--session-id").filter(given));
+        let recorded = record.session_id.filter(|r| !r.is_empty());
+        match (argv, recorded) {
+            (Some(a), Some(r)) if a != r => None,
+            (Some(a), _) => Some(a.to_owned()),
+            (None, r) => r,
+        }
+    }
+}
+
+/// Who runs a process: the Claude Code session above it, else the harness member whose launcher it descends from.
+#[derive(Clone)]
+pub struct Callers {
+    /// The records Claude Code keeps of its running claudes.
+    pub records: SessionRecords,
+    /// The harness members' launchers.
+    pub launchers: LauncherRoots,
+}
+
+impl Callers {
+    /// The session id and Claude session id of `chain`'s caller: the outermost Claude Code process's
+    /// ([`SessionRecords::claude_session`]), else the session of the harness member whose launcher is an ancestor
+    /// ([`LauncherRoots::session`]), which runs no Claude conversation.
+    pub fn session(&self, chain: &[Proc]) -> Option<(String, Option<String>)> {
+        self.records
+            .claude_session(chain)
+            .or_else(|| self.launchers.session(chain).map(|id| (id, None)))
+    }
+}
+
+/// The variables whose token gh uses in place of its stored login.
+const GH_TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
+
+/// An environment for a child process, its names and values as the OS holds them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Env(pub BTreeMap<OsString, OsString>);
+
+impl Env {
+    /// This environment for a claude that attaches no files.
+    pub fn attaching_nothing(mut self) -> Env {
+        self.0.insert("CLAUDE_CODE_DISABLE_ATTACHMENTS".into(), "1".into());
+        self
+    }
+
+    /// This process's environment, a variable that is not UTF-8 included.
+    pub fn current() -> Env {
+        Env(env::vars_os().collect())
+    }
+
+    /// The environment for the gh and git co runs itself, which its shims would judge again: PATH without the
+    /// folders that hold a company shim.
+    pub fn real(mut self) -> Env {
+        let path = self
+            .0
+            .get(OsStr::new("PATH"))
+            .cloned()
+            .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
+        let mut kept = OsString::new();
+        let dirs = env::split_paths(&path).filter(|d| !["gh", "git"].iter().any(|t| d.join(t).is_shim()));
+        for (n, dir) in dirs.enumerate() {
+            if n > 0 {
+                kept.push(":");
+            }
+            kept.push(dir);
+        }
+        self.0.insert(OsString::from("PATH"), kept);
+        self
+    }
+
+    /// The environment for a git whose repository is the folder co names, whatever the caller's names.
+    pub fn for_repo(mut self) -> Env {
+        self.0.retain(|name, _| !REPOSITORY.iter().any(|r| name == r));
+        self
+    }
+
+    /// The environment for a gh that acts as its own stored login: without the tokens gh takes over it.
+    pub fn without_tokens(mut self) -> Env {
+        self.0.retain(|name, _| !GH_TOKENS.iter().any(|token| name == token));
+        self
+    }
+
+    /// The first `tool` on this PATH that is not a company shim, a relative entry read from `cwd`.
+    pub fn which_real(&self, tool: &str, cwd: &Path) -> Option<PathBuf> {
+        let path = self.0.get(OsStr::new("PATH"))?;
+        env::split_paths(path)
+            .map(|d| {
+                cwd.join(if d.as_os_str().is_empty() { Path::new(".") } else { &d })
+                    .join(tool)
+            })
+            .find(|candidate| {
+                fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                    && !candidate.is_shim()
+            })
+    }
+}
+
+/// A program's file.
+trait Program {
+    /// Its first bytes, 256 at most.
+    fn head(&self) -> io::Result<Vec<u8>>;
+
+    /// Whether it is a company shim; one this user cannot read is none.
+    fn is_shim(&self) -> bool {
+        let head = self.head().unwrap_or_default();
+        head.windows(SHIM_MARKER.len()).any(|bytes| bytes == SHIM_MARKER)
+    }
+}
+
+impl Program for Path {
+    fn head(&self) -> io::Result<Vec<u8>> {
+        let mut head = Vec::new();
+        fs::File::open(self)?.take(256).read_to_end(&mut head)?;
+        Ok(head)
+    }
+}
+
+/// A start as `ps -o lstart` prints it and claude records it, in this machine's time zone.
+fn lstart(since: i64) -> String {
+    match jiff::Timestamp::from_second(since) {
+        Ok(at) => at
+            .to_zoned(TimeZone::system())
+            .strftime("%a %b %e %H:%M:%S %Y")
+            .to_string(),
+        Err(_) => String::new(),
+    }
+}

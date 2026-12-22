@@ -1,0 +1,251 @@
+//! Task log lines: the bytes a log holds, and the versions a reader refuses.
+//!
+//! `fixtures/event/every-kind.jsonl` is one line of every kind as the live logs hold it: field order, defaults and
+//! escapes. A new kind adds its line; a line there never changes, since the logs keep it.
+
+use co_core::{Body, Decision, Event, EventError, Fix, Scope, Tags, Trigger, Verdict, json_lines};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Edge {
+    newer: String,
+    unversioned: String,
+    zero: String,
+    unknown_kind: String,
+    no_moment: String,
+    no_session: String,
+}
+
+fn edge() -> Edge {
+    toml::from_str(include_str!("../fixtures/event/edge.toml")).expect("the fixture parses")
+}
+
+fn verdict(line: &str) -> Verdict {
+    match Event::from_json(line).expect("a line").expect("a known kind").body {
+        Body::Verdict(v) => v,
+        other => panic!("not a verdict: {other:?}"),
+    }
+}
+
+/// Every kind reads and comes back byte for byte: field order, defaults and escapes.
+#[test]
+fn each_kind_comes_back_as_written() {
+    let text = include_str!("../fixtures/event/every-kind.jsonl");
+    let lines = json_lines(text);
+    assert_eq!(lines.len(), 32);
+    for line in lines {
+        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        assert_eq!(event.to_json().expect("writes"), line);
+    }
+}
+
+/// A line of a newer format is refused, not read as this version would misread it.
+#[test]
+fn a_newer_version_is_refused() {
+    match Event::from_json(&edge().newer) {
+        Err(EventError::Newer { found }) => assert_eq!(found, Event::VERSION + 1),
+        other => panic!("read a newer line: {other:?}"),
+    }
+}
+
+/// A line without a version, or with one no co wrote, is refused.
+#[test]
+fn a_line_without_a_version_is_refused() {
+    let edge = edge();
+    for line in [edge.unversioned, edge.zero] {
+        assert!(
+            matches!(Event::from_json(&line), Err(EventError::Unversioned { .. })),
+            "{line}"
+        );
+    }
+}
+
+/// A kind this version does not know is skipped: writers at newer commits share the log.
+#[test]
+fn an_unknown_kind_reads_as_none() {
+    assert_eq!(Event::from_json(&edge().unknown_kind).expect("a line"), None);
+}
+
+/// A known kind without its session is refused.
+#[test]
+fn a_known_kind_without_its_session_is_refused() {
+    assert!(matches!(
+        Event::from_json(&edge().no_session),
+        Err(EventError::Envelope { field: "session", .. })
+    ));
+}
+
+/// A line of a known kind whose `at` is no moment in co's form is refused, naming its kind.
+///
+/// Break: read `at` with jiff's own parser, which takes a time to the minute with a `Z`.
+#[test]
+fn a_known_kind_at_no_moment_is_refused() {
+    match Event::from_json(&edge().no_moment) {
+        Err(EventError::At { kind, .. }) => assert_eq!(kind, "pinned"),
+        other => panic!("read a line at no moment: {other:?}"),
+    }
+}
+
+/// `fixtures/event/unread-fields.jsonl`: verdicts as an older co wrote them, with the base branch, the pass, the run and
+/// the sha256 of a since-run's diff, which nothing reads. They read as before, an empty base tip as none.
+///
+/// Break: read `base_sha` without `none_when_empty`, and a verdict with no base tip holds an empty one.
+#[test]
+fn a_verdict_with_fields_nothing_reads_reads_without_them() {
+    let read: Vec<_> = json_lines(include_str!("../fixtures/event/unread-fields.jsonl"))
+        .into_iter()
+        .map(verdict)
+        .map(|v| (v.decision, v.base_sha, v.since, v.since_bytes))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (Decision::Approve, Some("def".to_owned()), None, 0),
+            (Decision::Changes, None, None, 0),
+            (Decision::Changes, None, Some("0123".to_owned()), 12),
+        ]
+    );
+}
+
+/// `Verdict.covers`: the one decision an approve names; none for two, and none on a changes verdict.
+#[test]
+fn an_approve_names_the_decision_that_covers_it() {
+    let mut v = verdict(json_lines(include_str!("../fixtures/event/unread-fields.jsonl"))[0]);
+    v.checks = vec!["build".into(), "covers:P-0027".into(), "covers:P-0027".into()];
+    assert_eq!(v.covers(), "P-0027".parse().ok());
+    v.checks.push("covers:P-0428".into());
+    assert_eq!(v.covers(), None);
+    assert!(v.claims_cover());
+    v.checks.pop();
+    v.decision = Decision::Changes;
+    assert_eq!(v.covers(), None);
+}
+
+/// A `covers:` check names one decision id in the form the ledger writes it; a check of another kind is not read.
+#[test]
+fn a_covers_check_names_one_decision_id() {
+    let named = ["covers:P-0027", "covers:P-12345"];
+    let misnamed = [
+        "covers:",
+        "covers:P-42",
+        "covers:P-00427",
+        "covers:P-0000",
+        "covers:the drop",
+        "covers:p-0427",
+        "covers:P-0427x",
+        "covers:P-٠١٢٣",
+        "covers: P-0027",
+        "covers:P-0027,P-0428",
+        "covers:P-0027\n",
+    ];
+    let checks: Vec<String> = ["build", "P-42", "cover:P-1"]
+        .into_iter()
+        .chain(named)
+        .chain(misnamed)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(Verdict::misnamed_covers(&checks), misnamed);
+}
+
+/// `fixtures/event/typed.jsonl`: two verdicts as the live logs hold them, a typed review of the whole change and a
+/// since-read. Every key reads, `findings` in the order the thread numbers them.
+#[test]
+fn a_typed_verdict_reads_its_findings_and_what_it_read() {
+    let lines = json_lines(include_str!("../fixtures/event/typed.jsonl"));
+    let [whole, since] = [lines[0], lines[1]].map(verdict);
+    assert_eq!(
+        whole.findings,
+        [
+            Tags {
+                place: "src/a.rs:12".into(),
+                trigger: Trigger::Realistic,
+                fix: Fix::Small,
+                rule: "D-122".into(),
+                text: "A finding.\nIts second line.".into(),
+            },
+            Tags {
+                place: "src/b.rs:3".into(),
+                trigger: Trigger::Crafted,
+                fix: Fix::Costly,
+                rule: "none".into(),
+                text: String::new(),
+            },
+        ]
+    );
+    assert_eq!((whole.read, whole.since_base), (Some(Scope::Whole), None));
+    assert_eq!(
+        (
+            since.findings.len(),
+            since.read,
+            since.since_base.as_deref(),
+            since.since_bytes
+        ),
+        (0, Some(Scope::Since), Some("abc"), 12)
+    );
+}
+
+/// The typed keys are written after `base_sha`, each only while it holds more than its default, so a verdict without them
+/// writes the line it wrote before (`each_kind_comes_back_as_written`).
+#[test]
+fn a_typed_verdict_writes_its_findings_and_reads_back_equal() {
+    let line = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","decision":"changes","checks":[],"note":"","required":[],"name":"","base_sha":"def","findings":[{"where":"src/a.rs:12","trigger":"realistic","fix":"small","rule":"D-122","text":"A finding."}],"read":"since","since_base":"abc","since_bytes":12}"#;
+    let event = Event::from_json(line).expect("reads").expect("a known kind");
+    assert_eq!(event.to_json().expect("writes"), line);
+}
+
+/// A finding is dropped only when only a crafted setup reaches it and its fix is costly.
+#[test]
+fn only_a_crafted_finding_with_a_costly_fix_is_dropped() {
+    let kept = |trigger, fix| {
+        Tags {
+            place: String::new(),
+            trigger,
+            fix,
+            rule: String::new(),
+            text: String::new(),
+        }
+        .kept()
+    };
+    assert_eq!(
+        [
+            kept(Trigger::Realistic, Fix::Small),
+            kept(Trigger::Realistic, Fix::Costly),
+            kept(Trigger::Crafted, Fix::Small),
+            kept(Trigger::Crafted, Fix::Costly),
+        ],
+        [true, true, true, false]
+    );
+    assert_eq!(
+        [
+            Trigger::Realistic.to_string(),
+            Trigger::Crafted.to_string(),
+            Fix::Small.to_string(),
+            Fix::Costly.to_string()
+        ],
+        ["realistic", "crafted", "small", "costly"]
+    );
+}
+
+/// A finding without `text` reads it empty.
+#[test]
+fn a_finding_without_its_text_reads_it_empty() {
+    let line = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","decision":"approve","findings":[{"where":"src/a.rs:12","trigger":"crafted","fix":"costly","rule":"none"}],"read":"whole"}"#;
+    assert_eq!(
+        verdict(line)
+            .findings
+            .iter()
+            .map(|f| f.text.as_str())
+            .collect::<Vec<_>>(),
+        [""]
+    );
+}
+
+/// A typed verdict's line comes back byte for byte: the key order and the sparse `findings`, `read`, `since_base` and
+/// `since_bytes`.
+#[test]
+fn a_typed_line_comes_back_as_written() {
+    for line in json_lines(include_str!("../fixtures/event/typed.jsonl")) {
+        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        assert_eq!(event.to_json().expect("writes"), line);
+    }
+}

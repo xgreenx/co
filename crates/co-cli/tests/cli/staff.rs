@@ -1,0 +1,462 @@
+//! `co staff card` over a task folder: the manager's whole text, kept in `tests/staff/` with `OWNER` for the owner's
+//! name, and the lines a member's card starts with.
+
+use co_cli::cmd::ledger::Office;
+use co_cli::cmd::ledger::decision::{Added, DecisionAdd, ReachFlags, Replaces};
+use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands};
+use co_core::company::{OWNER, OWNER_WORD};
+use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, MemberName, Refusal};
+use co_fixtures::tasks::{TaskFolder, session, step};
+use co_messages::messages::record::Wake;
+use co_messages::queue::Item;
+use co_store::roster::{Change, FOLDER, Session};
+use co_store::store::CURRENT;
+use co_store::task::Step;
+use std::cell::Cell;
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+/// The moment the card is read at.
+const NOW: &str = "2026-12-18T03:00:00+00:00";
+/// The main head a member's card pins.
+const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
+/// The `co` each card names.
+const CO: &str = "/opt/co/bin/co";
+
+/// The daemon's `msg.stands` and the session's open items as a test sets them, counting how often the card asks the
+/// first.
+struct Said {
+    answer: Result<Option<String>, String>,
+    items: Result<Vec<Item>, String>,
+    asked: Cell<u32>,
+}
+
+impl Stands for Said {
+    fn line(&self) -> Result<Option<String>, Refusal> {
+        self.asked.set(self.asked.get() + 1);
+        self.answer.clone().map_err(Refusal::new)
+    }
+
+    fn items(&self) -> Result<Vec<Item>, Refusal> {
+        self.items.clone().map_err(Refusal::new)
+    }
+}
+
+/// The staffed task folder, an empty home, which holds no live session and no transcript, and the daemon's word on a
+/// person's stop.
+struct Hall {
+    folder: TaskFolder,
+    task: String,
+    home: Home,
+    daemon: Said,
+}
+
+impl Hall {
+    fn open() -> Hall {
+        let folder = TaskFolder::open();
+        let task = folder.staffed().id;
+        let home = Home::at(folder.root().join("home"));
+        let daemon = Said {
+            answer: Ok(None),
+            items: Ok(Vec::new()),
+            asked: Cell::new(0),
+        };
+        Hall {
+            folder,
+            task,
+            home,
+            daemon,
+        }
+    }
+
+    /// The hall whose daemon answers `msg.stands` with `answer`.
+    fn saying(self, answer: Result<Option<&str>, &str>) -> Hall {
+        let daemon = Said {
+            answer: answer.map(|line| line.map(str::to_owned)).map_err(str::to_owned),
+            items: Ok(Vec::new()),
+            asked: Cell::new(0),
+        };
+        Hall { daemon, ..self }
+    }
+
+    /// The developer hired on the staff at `at`.
+    fn hire(&self, at: At) -> Outcome {
+        self.hire_as("dev-1", "developer", at)
+    }
+
+    /// The session `local_<role>` hired on the staff as `name` at `at`.
+    fn hire_as(&self, name: &str, role: &str, at: At) -> Outcome {
+        let hired = Change::Hired {
+            at,
+            session: format!("local_{role}"),
+            name: name.into(),
+            role: role.into(),
+            harness: "claude".into(),
+        };
+        self.staff(hired, "staff hire")
+    }
+
+    /// What `co staff card` prints for the session `key` and whether it is a standing member's, or its refusal.
+    fn card(&self, key: &str, hook: bool) -> Result<CardText, Refusal> {
+        self.card_of(&session(&format!("local_{key}")), hook)
+    }
+
+    /// What `co staff card` prints for `session` and whether it is a standing member's, or its refusal.
+    fn card_of(&self, session: &Session, hook: bool) -> Result<CardText, Refusal> {
+        let desk = Desk {
+            store: self.folder.shared(),
+            session,
+            build: self.folder.build(),
+            home: &self.home,
+            in_wake: false,
+            stands: &self.daemon,
+        };
+        let card = CardArgs { hook, co: None };
+        Ok(card.text(&desk, CO, || Ok(PIN.to_owned()))?)
+    }
+
+    /// A decision the owner took on `said`, recorded by the manager.
+    fn decide(&self, said: &str, words: &str) -> Outcome {
+        self.record(self.decision(said, words))
+    }
+
+    /// A decision of the task that the owner took on `said`, as the manager gives it.
+    fn decision(&self, said: &str, words: &str) -> DecisionAdd {
+        DecisionAdd {
+            said: said.to_owned(),
+            source: format!("chat:{}", said.replace('-', "")),
+            settles: format!("{said} settles it"),
+            task: self.task.parse().ok(),
+            reach: ReachFlags {
+                whom: Some("company".parse().expect("a level")),
+                rows: None,
+                ends: Some("replaced".parse().expect("an end")),
+            },
+            replaces: Some(Replaces::Nothing),
+            words: Some(words.to_owned()),
+            words_file: None,
+        }
+    }
+
+    /// `add` run by the manager.
+    fn record(&self, add: DecisionAdd) -> Outcome {
+        let manager = session("local_manager");
+        let office = Office {
+            store: self.folder.store(),
+            session: &manager,
+            home: &Home::of_env()?,
+            config: &Config::load(self.folder.build())?,
+            build: self.folder.build(),
+            decisions_md: self.folder.root().join("decisions.md"),
+            now: NOW.parse::<At>()?,
+        };
+        match add.run(&office).map_err(Refusal::from)? {
+            Added::Recorded(_) => Ok(()),
+            Added::Asked(asked) => Err(asked.to_string().into()),
+        }
+    }
+
+    /// The hall whose daemon answers the session's open items with `items`.
+    fn holding(mut self, items: Result<Vec<Item>, &str>) -> Hall {
+        self.daemon.items = items.map_err(str::to_owned);
+        self
+    }
+
+    /// A blocker `id` of the task, which waits on `to`.
+    fn block(&self, id: &str, to: &str, what: &str) -> Outcome {
+        let blocker = Blocker {
+            id: id.into(),
+            role: "developer".into(),
+            what: what.into(),
+            to: to.into(),
+            options: Vec::new(),
+            recommend: String::new(),
+        };
+        self.folder
+            .append(&self.task, &session("local_developer"), blocker.into(), None)?;
+        Ok(())
+    }
+
+    /// `change` written to the staff log.
+    fn staff(&self, change: Change, kind: &str) -> Outcome {
+        let line = change.line()?;
+        self.folder
+            .store()
+            .write(|write| write.add_lines(FOLDER, &[line], kind))?;
+        Ok(())
+    }
+}
+
+/// A manager off the staff reads the recall rule, its queue, the blocks it answers, what waits on the owner, and
+/// the owner's decisions in force on the open tasks, and is no standing member, so the Rust rules never reach it.
+/// Break: list the blocks of every role; the architect's shows.
+#[test]
+fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
+    let at: At = "2026-12-18T02:00:00+00:00".parse()?;
+    let from = MemberName("dev-4".to_owned());
+    let ask = Item::Ask {
+        id: "M-200007".parse()?,
+        from: from.clone(),
+        at,
+        review: None,
+    };
+    let unread = Item::Unread {
+        id: "M-200009".parse()?,
+        from,
+        at,
+        wake: Wake::Now,
+        landed: None,
+    };
+    let hall = Hall::open().holding(Ok(vec![ask, unread]));
+    hall.decide("2026-12-10", "keep the old list for two hours")?;
+    hall.decide("2026-11-01", "an old word still in force")?;
+    hall.block("B1", OWNER_WORD, "the mainnet key")?;
+    hall.block("B2", MANAGER, "which release\ntakes it")?;
+    hall.block("B3", "architect", "the shape of the index")?;
+    let card = CardText {
+        text: include_str!("../staff/manager.txt").replace("OWNER", OWNER),
+        standing: false,
+        role: Some(MANAGER.to_owned()),
+    };
+    assert_eq!(hall.card("manager", true)?, card);
+    assert_eq!(hall.card("manager", false)?, card, "by hand");
+    Ok(())
+}
+
+/// A decision a later one replaced, and one of a closed task, are in force no more: neither shows, by hook or by hand,
+/// and neither counts as left out.
+/// Break: list every recorded decision; "2026-12-08 settles it" shows.
+/// Break: list the closed tasks' decisions; "2026-12-12 settles it" shows.
+#[test]
+fn a_manager_s_card_leaves_out_what_is_no_longer_in_force() -> Outcome {
+    let hall = Hall::open();
+    let manager = session("local_manager");
+    let closed = hall.folder.create("Closed", &manager).id;
+    hall.decide("2026-12-08", "keep it for a day")?;
+    hall.record(DecisionAdd {
+        replaces: Some("P-0001".parse()?),
+        ..hall.decision("2026-12-09", "keep it for two days")
+    })?;
+    hall.record(DecisionAdd {
+        task: Some(closed.parse()?),
+        ..hall.decision("2026-12-12", "ship the old page")
+    })?;
+    hall.folder
+        .append(&closed, &manager, step(Step::Done, "stopped: not needed"), None)?;
+    let text = hall.card("manager", true)?.text;
+    assert!(
+        text.ends_with(&format!(
+            "{OWNER}'s decisions in force on the open tasks, newest first:\n  P-0002 2026-12-09 2026-12-09 settles it\n"
+        )),
+        "{text}"
+    );
+    assert_eq!(hall.card("manager", false)?.text, text, "by hand");
+    Ok(())
+}
+
+/// A manager whose queue does not read still reads the rest, and the command that prints its messages.
+#[test]
+fn a_manager_s_card_says_when_its_queue_did_not_read() -> Outcome {
+    let hall = Hall::open().holding(Err("cannot read your queue: no daemon"));
+    let text = hall.card("manager", true)?.text;
+    assert!(
+        text.ends_with("Open items:\n  cannot read your queue: no daemon; run `/opt/co/bin/co msg inbox`\n"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// The hook's card stays within the 10,000 characters Claude Code keeps, a stop's line included: whole lines, open
+/// items in half the room and the newest decisions in the rest, then how many were left out; by hand it prints every
+/// line.
+/// Break: print each section whole; the card passes the limit.
+/// Break: give open items all the room; decisions are left out.
+#[test]
+fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome {
+    const EACH: usize = 60;
+    let hall = Hall::open().saying(Ok(Some("a stop of yours stands")));
+    for n in 0..EACH {
+        hall.block(&format!("B{n}"), MANAGER, &format!("{} end-{n}", "word ".repeat(50)))?;
+        hall.decide(&format!("2026-12-{:02}", n % 17 + 1), &"said ".repeat(3))?;
+    }
+    let whole = hall.card("manager", false)?.text;
+    let hooked = hall.card("manager", true)?.text;
+    assert!(
+        whole.chars().count() > HookRoom::KEPT,
+        "{} characters",
+        whole.chars().count()
+    );
+    let length = hooked.chars().count();
+    assert!(
+        length <= HookRoom::KEPT && length > HookRoom::KEPT * 7 / 10,
+        "{length} characters"
+    );
+
+    let (shown, last) = hooked
+        .trim_end()
+        .rsplit_once('\n')
+        .ok_or("the card has more than one line")?;
+    for line in shown.lines() {
+        assert!(whole.lines().any(|every| every == line), "{line}");
+    }
+    let blocks = shown.lines().filter(|line| line.contains("(waits on you ")).count();
+    let decisions = shown.lines().filter(|line| line.starts_with("  P-")).count();
+    assert!(blocks > 0 && blocks < EACH, "{blocks} blocks");
+    assert_eq!(decisions, EACH, "every decision fits the half open items leave");
+    assert_eq!(
+        last,
+        format!(
+            "Left out: {} open items and {} decisions; `/opt/co/bin/co staff card` prints every one.",
+            EACH - blocks,
+            EACH - decisions
+        )
+    );
+    assert!(!whole.contains("Left out"), "{whole}");
+    Ok(())
+}
+
+/// The owner's hold is the first line a standing member reads, before its card. Break: take `standing` from the hook
+/// flag, and the manager above reads as standing.
+#[test]
+fn a_member_reads_the_owners_hold_before_its_card() -> Outcome {
+    let hall = Hall::open();
+    let at: At = "2026-12-17T10:00:00+00:00".parse()?;
+    hall.hire(at)?;
+    let card = hall.card("developer", true)?;
+    assert!(card.text.contains(PIN) && card.text.contains(CO), "{}", card.text);
+    let asked = hall.daemon.asked.get();
+    let held = Change::Held {
+        at,
+        entry: "u-1".into(),
+        words: "stop all".into(),
+    };
+    hall.staff(held, "staff hold")?;
+    let held = CardText {
+        text: format!("held by {OWNER} since 2026-12-17 10:00 UTC: wait\n{}", card.text),
+        standing: true,
+        role: Some("developer".to_owned()),
+    };
+    assert_eq!(hall.card("developer", true)?, held);
+    assert_eq!(hall.daemon.asked.get(), asked, "the hold is read from the store");
+    Ok(())
+}
+
+/// A person's stop of a member is the first line it reads, as the daemon's `msg.stands` judges it over the
+/// transcripts it has read, so a session's start reads no transcript itself. Break: the card judges the stop over the
+/// home's transcripts, which hold none.
+#[test]
+fn a_member_reads_the_daemons_stop_line_before_its_card() -> Outcome {
+    let stop = format!("a stop of yours at 2026-12-17 10:05 stands (alone): wait for {OWNER}");
+    let hall = Hall::open().saying(Ok(Some(&stop)));
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let card = hall.card("developer", true)?;
+    assert_eq!(card.text.lines().next(), Some(stop.as_str()));
+    assert_eq!(hall.daemon.asked.get(), 1);
+    Ok(())
+}
+
+/// A member whose daemon does not answer reads first that its stop cannot be told, and its card after it. Break: the
+/// card leaves the line out when the daemon does not answer.
+#[test]
+fn a_member_whose_daemon_does_not_answer_reads_that_a_stop_cannot_be_told() -> Outcome {
+    let hall = Hall::open().saying(Err("co daemon not answering"));
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let card = hall.card("developer", true)?;
+    assert_eq!(
+        card.text.lines().next().map(str::to_owned),
+        Some(format!(
+            "the daemon did not say whether a stop of yours stands: co daemon not answering; wait for {OWNER}"
+        ))
+    );
+    assert!(card.standing);
+    Ok(())
+}
+
+/// A member that keeps a list of its open work reads where it stands after its card, and one that keeps none, or
+/// an empty one, reads the card alone. Break: name the list without a look at the file.
+#[test]
+fn a_member_reads_where_its_own_open_work_stands() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let bare = hall.card("developer", true)?.text;
+    let list = hall.home.work().join("dev-1").join("open.md");
+    fs::create_dir_all(list.parent().ok_or("a folder")?)?;
+    fs::write(&list, "")?;
+    assert_eq!(hall.card("developer", true)?.text, bare, "an empty list");
+    fs::write(&list, "- a watch to start again\n")?;
+    let card = hall.card("developer", true)?.text;
+    let line = card.strip_prefix(&bare).ok_or("the card comes first")?;
+    assert!(line.contains(&format!("`{}`", list.display())), "{line}");
+    Ok(())
+}
+
+/// A member's card reads the roster and no task, so a task log that does not read leaves the member its card. Break:
+/// look the member up in the directory first.
+#[test]
+fn a_member_reads_its_card_while_a_task_log_does_not_read() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let card = hall.card("developer", true)?;
+    let log = hall.folder.root().join(&hall.task).join(CURRENT);
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o000))?;
+    assert_eq!(hall.card("developer", true)?, card);
+    assert!(card.standing);
+    assert!(
+        hall.card("peer", true).is_err(),
+        "a session off the staff is looked up in the tasks"
+    );
+    Ok(())
+}
+
+/// A manager on the staff reads a card and is told apart from the standing members, whose Rust rules it is not due.
+/// Break: take a manager on the staff for a standing member.
+#[test]
+fn a_manager_on_the_staff_manages_and_is_no_standing_member() -> Outcome {
+    let hall = Hall::open();
+    hall.hire_as("boss", MANAGER, "2026-12-17T10:00:00+00:00".parse()?)?;
+    let card = hall.card(MANAGER, true)?;
+    assert!(card.role.as_deref() == Some(MANAGER) && !card.standing, "{card:?}");
+    Ok(())
+}
+
+/// A Claude session that joined as a member, whose own id the roster does not name, reads the member's card. Break:
+/// look the session up by its id alone.
+#[test]
+fn a_session_that_joined_as_a_member_reads_the_members_card() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let joined = Joined {
+        claude_session: "claude-1".into(),
+    };
+    hall.folder
+        .append(&hall.task, &session("local_developer"), joined.into(), None)?;
+    let claude = Session {
+        claude: Some("claude-1".into()),
+        ..session("claude-1")
+    };
+    assert_eq!(hall.card_of(&claude, true)?, hall.card("developer", true)?);
+    Ok(())
+}
+
+/// A session off the staff that manages nothing reads nothing at start, and is refused without `--hook`.
+#[test]
+fn a_session_off_the_staff_reads_nothing_and_is_refused_without_the_hook() -> Outcome {
+    let hall = Hall::open();
+    let card = CardText {
+        text: String::new(),
+        standing: false,
+        role: None,
+    };
+    assert_eq!(hall.card("developer", true)?, card);
+    let refused = hall.card("developer", false).err().map(|r| r.reason().to_owned());
+    assert_eq!(
+        refused.as_deref(),
+        Some(
+            "this session is not on the staff, and co hires no one: the manager gives its work to a member on the staff"
+        )
+    );
+    Ok(())
+}

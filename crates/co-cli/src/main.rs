@@ -1,0 +1,30 @@
+//! The `co` binary: tracing on standard error, then the command line, run.
+
+#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+
+use co_cli::Cli;
+use std::io::{self, IsTerminal};
+use std::process::ExitCode;
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::LevelFilter;
+
+fn main() -> ExitCode {
+    // Hooks and mods read co's standard error, so it carries warnings and errors unless RUST_LOG asks for more, and
+    // colours only on a terminal.
+    let (filter, unread) = match EnvFilter::builder()
+        .with_default_directive(LevelFilter::WARN.into())
+        .from_env()
+    {
+        Ok(filter) => (filter, None),
+        Err(e) => (EnvFilter::new("warn"), Some(e)),
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(io::stderr)
+        .with_ansi(io::stderr().is_terminal())
+        .init();
+    if let Some(e) = unread {
+        tracing::warn!(error = %e, "RUST_LOG is no filter: logging warnings and errors");
+    }
+    Cli::parse_or_exit().run()
+}

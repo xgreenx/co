@@ -1,0 +1,135 @@
+//! [`GitDir`] against git's own answers: the main checkout from a folder of it and from a linked work tree, a shared ref
+//! from its own file and from `packed-refs`; and [`Build::main_checkout`], which starts no process where the files
+//! answer and asks git where they do not.
+
+use std::cell::RefCell;
+use std::error::Error;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use co_core::{Build, Command, CommandRunner, Done, GitDir, RunError};
+use co_fixtures::github::Repo;
+use co_fixtures::{Prepared, Suite};
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// The ref a card's pin reads.
+const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+
+/// A repository with one commit that origin's main names, and a linked work tree of it.
+struct Clone {
+    suite: Suite,
+    head: String,
+}
+
+impl Clone {
+    fn open() -> Outcome<Clone> {
+        static MAIN: Prepared = Prepared::new("company", |main| {
+            fs::create_dir_all(main.join("build/rust"))?;
+            fs::write(main.join("build/roles.toml"), "")?;
+            main.run(&["init", "-q", "-b", "main"]);
+            main.run(&["add", "."]);
+            main.run(&["commit", "-qm", "first"]);
+            main.run(&["update-ref", ORIGIN_MAIN, "HEAD"]);
+            Ok(())
+        });
+        let clone = Clone {
+            suite: Suite::open()?,
+            head: String::new(),
+        };
+        let main = clone.main();
+        MAIN.copy(&main)?;
+        let head = main.run(&["rev-parse", "HEAD"]);
+        let tree = clone.tree().display().to_string();
+        main.run(&["worktree", "add", "-q", "-b", "work", &tree]);
+        Ok(Clone { head, ..clone })
+    }
+
+    /// The main checkout.
+    fn main(&self) -> PathBuf {
+        self.suite.root().join("company")
+    }
+
+    /// The linked work tree.
+    fn tree(&self) -> PathBuf {
+        self.suite.root().join("work/tree")
+    }
+}
+
+/// A runner that starts nothing: it records each command and answers as if it ran past its deadline.
+#[derive(Default)]
+struct Started(RefCell<Vec<String>>);
+
+impl CommandRunner for Started {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        self.0.borrow_mut().push(command.argv().join(" "));
+        Err(RunError::Timeout {
+            program: command.argv()[0].clone(),
+            deadline: Duration::ZERO,
+        })
+    }
+}
+
+/// Y-h: the main checkout read from a folder of it and from a linked work tree is git's. Break: take the work tree's
+/// own git folder for the shared one, or stop at the first folder up instead of the nearest `.git`.
+#[test]
+fn the_main_checkout_is_gits_from_the_checkout_and_its_linked_work_tree() -> Outcome {
+    let clone = Clone::open()?;
+    let main = fs::canonicalize(clone.main())?;
+    for folder in [clone.main().join("build/rust"), clone.main(), clone.tree()] {
+        let read = GitDir::of(&folder).ok_or("git files that answer")?.main_checkout();
+        let common = PathBuf::from(folder.run(&["rev-parse", "--path-format=absolute", "--git-common-dir"]));
+        assert_eq!(Some(read.as_path()), common.parent(), "{}", folder.display());
+        assert_eq!(read, main, "{}", folder.display());
+    }
+    Ok(())
+}
+
+/// Y-h: a shared ref reads the same from its own file and, once git packed it, from `packed-refs`. Break: read only
+/// the ref's own file.
+#[test]
+fn a_shared_ref_is_read_from_its_file_and_from_packed_refs() -> Outcome {
+    let clone = Clone::open()?;
+    let tree = GitDir::of(&clone.tree()).ok_or("git files that answer")?;
+    assert_eq!(tree.commit(ORIGIN_MAIN), Some(clone.head.clone()));
+    clone.main().run(&["pack-refs", "--all"]);
+    assert!(!clone.main().join(".git").join(ORIGIN_MAIN).exists());
+    assert_eq!(tree.commit(ORIGIN_MAIN), Some(clone.head.clone()));
+    Ok(())
+}
+
+/// Y-h: a ref no file holds as a commit id is left to git: one never made, and a symbolic one. Break: answer a
+/// symbolic ref's text as its commit.
+#[test]
+fn a_ref_no_file_holds_as_a_commit_is_left_to_git() -> Outcome {
+    let clone = Clone::open()?;
+    let main = clone.main();
+    main.run(&["symbolic-ref", "refs/remotes/origin/HEAD", ORIGIN_MAIN]);
+    let git = GitDir::of(&main).ok_or("git files that answer")?;
+    assert_eq!(git.commit("refs/remotes/origin/HEAD"), None);
+    assert_eq!(git.commit("refs/remotes/origin/gone"), None);
+    Ok(())
+}
+
+/// Y-h: the build's main checkout starts no process where the checkout's files answer, and asks git where they do
+/// not. Break: ask git first.
+#[test]
+fn the_builds_main_checkout_starts_no_process_where_the_files_answer() -> Outcome {
+    let clone = Clone::open()?;
+    let started = Started::default();
+    let main = Build::at(clone.tree().join("build")).main_checkout(&started)?;
+    assert_eq!(main, fs::canonicalize(clone.main())?);
+    assert_eq!(started.0.borrow().as_slice(), &[] as &[String]);
+    let odd = clone.suite.root().join("odd");
+    fs::create_dir_all(odd.join("build"))?;
+    fs::write(odd.join(".git"), "gitdir: nowhere\n")?;
+    assert!(GitDir::of(&odd).is_none());
+    assert!(Build::at(odd.join("build")).main_checkout(&started).is_err());
+    let asked = started.0.borrow();
+    assert_eq!(
+        asked.as_slice(),
+        ["git rev-parse --path-format=absolute --git-common-dir"]
+    );
+    Ok(())
+}

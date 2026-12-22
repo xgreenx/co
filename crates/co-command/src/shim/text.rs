@@ -1,0 +1,247 @@
+//! The text a gh call writes to a PR, an issue or a release, and what the shim tells its writer: a number that is no
+//! link, and an `@name` that notifies a stranger.
+
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, Write};
+use std::path::Path;
+
+use super::{Expanded, GhCall, Prose, Shim, ShimEnv};
+use crate::args::GhArgs;
+
+/// Where a gh call's text stands on GitHub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A pull request's description, where a number of its own repository stands bare.
+    PullRequest,
+    /// An issue's description.
+    Issue,
+    /// A comment, one given with a close or a reopen included.
+    Comment,
+    /// A review.
+    Review,
+    /// A release's notes.
+    Release,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Place::PullRequest => "PR body",
+            Place::Issue => "issue",
+            Place::Comment => "comment",
+            Place::Review => "review",
+            Place::Release => "release notes",
+        })
+    }
+}
+
+/// The flags one gh command takes its text with.
+#[derive(Clone, Copy, Debug)]
+struct TextFlags {
+    /// The flags whose value is the text.
+    text: [&'static str; 2],
+    /// The flags whose value names the file that holds it, `-` for standard input.
+    file: &'static [&'static str],
+}
+
+/// The flags of every command that takes a body.
+const BODY: TextFlags = TextFlags {
+    text: ["--body", "-b"],
+    file: &["--body-file", "-F"],
+};
+
+/// The flags of a close and a reopen.
+const COMMENT: TextFlags = TextFlags {
+    text: ["--comment", "-c"],
+    file: &[],
+};
+
+/// The flags of a release.
+const NOTES: TextFlags = TextFlags {
+    text: ["--notes", "-n"],
+    file: &["--notes-file", "-F"],
+};
+
+/// gh's commands at 2.87 that write a text, by command and subcommands.
+const WRITES: [(&str, &[&str], Place, TextFlags); 8] = [
+    ("pr", &["create", "new", "edit"], Place::PullRequest, BODY),
+    ("pr", &["comment"], Place::Comment, BODY),
+    ("pr", &["review"], Place::Review, BODY),
+    ("pr", &["close", "reopen"], Place::Comment, COMMENT),
+    ("issue", &["create", "new", "edit"], Place::Issue, BODY),
+    ("issue", &["comment"], Place::Comment, BODY),
+    ("issue", &["close", "reopen"], Place::Comment, COMMENT),
+    ("release", &["create", "new", "edit"], Place::Release, NOTES),
+];
+
+/// Where a gh call takes its text from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The argument itself.
+    Argument(String),
+    /// The file of this name.
+    File(String),
+    /// Standard input.
+    Input,
+}
+
+/// The text a gh call writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// Where it stands on GitHub.
+    pub place: Place,
+    /// Where gh takes it from.
+    pub source: Source,
+}
+
+impl Source {
+    /// The file `name`, `-` for standard input.
+    pub(super) fn named(name: String) -> Source {
+        if name == "-" { Source::Input } else { Source::File(name) }
+    }
+}
+
+impl TextFlags {
+    /// The text the last of these flags among `args` gives, as gh reads them: `--body x`, `--body=x`, `-b x`, `-bx`
+    /// or `-b=x`.
+    fn source(self, args: &[String]) -> Option<Source> {
+        let mut found = None;
+        let mut rest = args.iter();
+        while let Some(arg) = rest.next() {
+            let mut value = |flags: &[&str]| {
+                let (flag, attached) = flags
+                    .iter()
+                    .filter_map(|flag| Some((*flag, arg.strip_prefix(flag)?)))
+                    .find(|(flag, attached)| {
+                        !flag.starts_with("--") || attached.is_empty() || attached.starts_with('=')
+                    })?;
+                match attached {
+                    "" => rest.next().cloned(),
+                    _ if flag.starts_with("--") => attached.strip_prefix('=').map(str::to_owned),
+                    _ => Some(attached.strip_prefix('=').unwrap_or(attached).to_owned()),
+                }
+            };
+            if let Some(text) = value(&self.text) {
+                found = Some(Source::Argument(text));
+            } else if let Some(file) = value(self.file) {
+                found = Some(Source::named(file));
+            }
+        }
+        found
+    }
+}
+
+impl GhCall<'_> {
+    /// The text the call writes to a PR, an issue or a release; None for a call that names none.
+    pub fn written(self) -> Option<Written> {
+        let GhArgs { rest: args, .. } = GhArgs::of(self.0);
+        let mut words = args.iter().filter(|a| !a.starts_with('-'));
+        let (command, verb) = (words.next()?, words.next()?);
+        let (_, _, place, flags) = WRITES
+            .iter()
+            .find(|(name, verbs, ..)| name == command && verbs.contains(&verb.as_str()))?;
+        Some(Written {
+            place: *place,
+            source: flags.source(&args)?,
+        })
+    }
+}
+
+/// What the shim tells the writer of a text, and the standard input it read.
+#[derive(Debug, Default)]
+pub struct Advice {
+    /// One line for each kind of fault.
+    pub lines: Vec<String>,
+    /// The standard input the shim read, from its start, for gh to read; None when it read none.
+    pub input: Option<File>,
+}
+
+impl Shim<'_> {
+    /// What is wrong with the text the gh call `args` writes. Where the shim itself fails, on a file it cannot read or
+    /// a GitHub that does not answer, it says nothing. The one error is standard input it read and could not keep: gh
+    /// would write a cut text.
+    pub fn advice(&self, args: &[String], input: &mut impl Read) -> io::Result<Advice> {
+        let Ok(Expanded::Args(args)) = self.expand_gh(args) else {
+            return Ok(Advice::default());
+        };
+        let call = GhCall(&args);
+        let Some(Written { place, source }) = call.written() else {
+            return Ok(Advice::default());
+        };
+        let mut kept = None;
+        let text = match source {
+            Source::Argument(text) => text,
+            Source::File(name) => match self.body_file(&name) {
+                Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                None => return Ok(Advice::default()),
+            },
+            Source::Input => {
+                let Ok(file) = tempfile::tempfile() else {
+                    return Ok(Advice::default());
+                };
+                let (file, bytes) = Shim::keep(file, input)?;
+                kept = Some(file);
+                String::from_utf8_lossy(&bytes).into_owned()
+            }
+        };
+        let prose = Prose::from(text.as_str());
+        let mut lines = Vec::new();
+        let numbers = prose.numbers();
+        if place != Place::PullRequest && !numbers.is_empty() {
+            lines.push(format!(
+                "write each number in the {place} as its full link, https://github.com/<owner>/<repo>/pull/<n>: {}",
+                numbers.join(", ")
+            ));
+        }
+        lines.extend(self.strangers(call, place, &prose.logins()));
+        Ok(Advice { lines, input: kept })
+    }
+
+    /// All of `input`, and `file` with it, read from its start.
+    pub(super) fn keep(mut file: File, input: &mut impl Read) -> io::Result<(File, Vec<u8>)> {
+        let mut bytes = Vec::new();
+        input.read_to_end(&mut bytes)?;
+        file.write_all(&bytes)?;
+        file.rewind()?;
+        Ok((file, bytes))
+    }
+
+    /// The bytes of the body file `name`: a regular file outside `/dev`, as gh would find any other read to its end.
+    /// macOS calls `/dev/stdin` regular when it is a heredoc.
+    pub(super) fn body_file(&self, name: &str) -> Option<Vec<u8>> {
+        let path = fs::canonicalize(Path::new(self.cwd).join(name)).ok()?;
+        if path.starts_with("/dev") || !path.is_file() {
+            return None;
+        }
+        fs::read(path).ok()
+    }
+
+    /// The line on those of `logins` who do not work on the call's repository, as GitHub answers on the owner's login:
+    /// it can assign them nothing there.
+    fn strangers(&self, call: GhCall<'_>, place: Place, logins: &[&str]) -> Option<String> {
+        if logins.is_empty() {
+            return None;
+        }
+        let repo = call.repo(self.env).or_else(|| self.folder_repo().ok())?;
+        let owner = self.env.clone().for_gh(None);
+        let shim = Shim { env: &owner, ..*self };
+        let strangers: Vec<String> = logins
+            .iter()
+            .filter(|login| {
+                let route = format!("repos/{repo}/assignees/{login}");
+                let argv = [self.real, "api", "--silent", route.as_str()].map(str::to_owned);
+                shim.run(argv, Some(self.cwd))
+                    .is_ok_and(|done| String::from_utf8_lossy(&done.stderr).contains("(HTTP 404)"))
+            })
+            .map(|login| format!("@{login}"))
+            .collect();
+        (!strangers.is_empty()).then(|| {
+            format!(
+                "nobody on {repo} has the login the {place} names, and GitHub notifies whoever owns it; put a role, a \
+                 placeholder or a package in backticks: {}",
+                strangers.join(", ")
+            )
+        })
+    }
+}

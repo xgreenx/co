@@ -1,0 +1,30 @@
+//! co-watch's suite: the watcher's loop, its deadlines, the kernel's file and process events, log tails, the state
+//! file and the ringer's, the alert watch and its quotes, the run watch, the daemon's timed duties, the safeguard stops
+//! duty, the store link duty, the drill duty, the disk space and power duties, the plans' due rows, the reminders, the
+//! weekly runs, the company's own checks, the approved PRs still open, the board's PRs, and the webhook listener, driven
+//! through the crate's public types.
+
+mod alerts;
+mod approved;
+mod checks;
+mod deadline;
+mod diskspace;
+mod drillwatch;
+mod duerows;
+mod duties;
+mod hook;
+mod kernel;
+mod notesources;
+mod notices;
+mod power;
+mod prs;
+mod quote;
+mod reminders;
+mod ring;
+mod ringer;
+mod runs;
+mod safeguards;
+mod state;
+mod storelink;
+mod watcher;
+mod weekly;

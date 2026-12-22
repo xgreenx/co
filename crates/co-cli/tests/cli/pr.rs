@@ -1,0 +1,474 @@
+//! `co pr link`, `merge`, `hold`, `tag`, `untag` and `diff` as `co` takes them on its command line: what each prints and
+//! writes.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use co_core::company::APP_LOGIN;
+use co_core::daemon::{Reply, Request, Route as _, StoreId};
+use co_core::{Assigned, Home, PrLinked};
+use co_fixtures::github::Repo;
+use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
+use co_fixtures::{Program, account, name};
+use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
+use co_messages::queue::Item;
+use co_store::task::{Task, Tasks};
+use serde_json::json;
+use tempfile::TempDir;
+
+/// A PR no task links yet.
+const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
+/// Another PR the staffed task links, which the fixture's PR 9 can wait on.
+const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/30");
+/// A PR from the same branch, linked after PR 31.
+const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/32");
+/// The branch the checkout and PR 31 share.
+const BRANCH: &str = "t-link";
+
+/// What one `co` run ended in.
+struct Ran {
+    code: Option<i32>,
+    out: String,
+    err: String,
+}
+
+/// co-fixtures' staffed task, a home short enough for the daemon's socket under it, a folder for stand-in tools, and
+/// the messages its daemon took.
+struct Case {
+    folder: TaskFolder,
+    home: TempDir,
+    task: String,
+    tools: TempDir,
+    /// Each message the daemon took, in order.
+    sent: Arc<Mutex<Vec<Outgoing>>>,
+}
+
+impl Case {
+    fn new() -> Case {
+        let folder = TaskFolder::open();
+        let task = folder.staffed().id;
+        let home = tempfile::Builder::new()
+            .prefix("co")
+            .tempdir_in("/tmp")
+            .expect("a short home");
+        let case = Case {
+            folder,
+            home,
+            task,
+            tools: TempDir::new().expect("a tools folder"),
+            sent: Arc::default(),
+        };
+        case.daemon();
+        case
+    }
+
+    /// A daemon at the store's socket that takes each message and names an empty queue to every other ask, for as long
+    /// as the test runs.
+    fn daemon(&self) {
+        let id = StoreId::of(self.folder.root()).expect("the store's id");
+        let path = Home::at(self.home.path()).daemon_socket(&id);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
+        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let sent = Arc::clone(&self.sent);
+        thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    continue;
+                }
+                let asked: Request<Option<Outgoing>> = serde_json::from_str(&line).expect("a request");
+                let reply = match asked.ask.filter(|_| asked.route == SendRoute::NAME) {
+                    Some(outgoing) => {
+                        sent.lock().expect("the messages").push(outgoing);
+                        serde_json::to_string(&Reply::Answer(SentTo {
+                            id: "M-0001".parse().expect("an id"),
+                            to: Vec::new(),
+                            unopened: Vec::new(),
+                            passed_over: Vec::new(),
+                        }))
+                    }
+                    None => serde_json::to_string(&Reply::Answer(Vec::<Item>::new())),
+                };
+                let reply = reply.expect("a reply");
+                (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
+            }
+        });
+    }
+
+    /// The texts the daemon took for `local_<key>`.
+    fn inbox(&self, key: &str) -> Vec<String> {
+        let address = format!("local_{key}");
+        let sent = self.sent.lock().expect("the messages");
+        let mine = sent.iter().filter(|outgoing| outgoing.address == address);
+        mine.map(|outgoing| outgoing.text.clone()).collect()
+    }
+
+    /// A task the manager opened and staffed with a developer and a team lead, which no manager routed.
+    fn unrouted(&self) -> String {
+        let manager = session("local_manager");
+        let task = self.folder.create("Unrouted", &manager).id;
+        for key in ["developer", "team-lead"] {
+            let assigned = Assigned {
+                role: key.to_owned(),
+                member: format!("local_{key}"),
+                name: format!("dry-{key}"),
+                repo: None,
+                reviews: String::new(),
+            };
+            self.folder
+                .append(&task, &manager, assigned.into(), None)
+                .expect("an assignment");
+        }
+        task
+    }
+
+    /// `co <args>` run by the member `local_<key>` from the folder `cwd`, with the stand-in tools first on PATH.
+    fn co(&self, key: &str, args: &[&str], cwd: &Path) -> Ran {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![self.tools.path().to_path_buf()];
+        paths.extend(std::env::split_paths(&path));
+        let done = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", std::env::join_paths(paths).expect("a PATH"))
+            .env("HOME", self.home.path())
+            .env("COMPANY_TASKS", self.folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
+            .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
+            .output()
+            .expect("co runs");
+        Ran {
+            code: done.status.code(),
+            out: String::from_utf8_lossy(&done.stdout).into_owned(),
+            err: String::from_utf8_lossy(&done.stderr).into_owned(),
+        }
+    }
+
+    /// The staffed task as the store holds it now.
+    fn task(&self) -> Task {
+        self.folder.store().load(&self.task).expect("the task")
+    }
+
+    /// `url` linked to the staffed task by its author.
+    fn linked(&self, url: &str) {
+        let linked = PrLinked {
+            url: url.into(),
+            author: String::new(),
+        };
+        self.folder
+            .append(&self.task, &session("local_developer"), linked.into(), None)
+            .expect("the link");
+    }
+
+    /// A stand-in `gh` that answers `pr view` with `head` on `base`, the compare and the default branch for PRs 31 and
+    /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
+    fn gh(&self, head: &str, base: &str) {
+        let viewed = |url: &str| {
+            json!({
+                "url": url,
+                "headRefOid": head,
+                "baseRefName": "main",
+                "baseRefOid": base,
+                "author": {"login": APP_LOGIN},
+                "changedFiles": 1,
+                "state": "OPEN",
+                "headRefName": BRANCH,
+                "isCrossRepository": false,
+                "isDraft": false,
+                "maintainerCanModify": false,
+            })
+        };
+        let compared = json!(["ahead", [["docs/flow.md", "modified", null, "@@ -1 +1 @@", 2]], "base"]);
+        let script = [
+            "#!/bin/sh".to_owned(),
+            format!("echo \"$*\" >> '{}'", self.calls().display()),
+            "case \"$*\" in".to_owned(),
+            format!("\"pr view {NEW} \"*) echo '{}' ;;", viewed(NEW)),
+            format!("\"pr view {LATER} \"*) echo '{}' ;;", viewed(LATER)),
+            format!("\"api repos/{REPO}/compare/\"*) echo '{compared}' ;;"),
+            format!("\"api repos/{REPO} --jq .default_branch\") echo main ;;"),
+            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
+            "esac\n".to_owned(),
+        ]
+        .join("\n");
+        let path = self.tools.path().join("gh");
+        path.script(&script).expect("the stand-in gh");
+    }
+}
+
+impl Case {
+    /// The file the stand-in `gh` writes each call to.
+    fn calls(&self) -> PathBuf {
+        self.tools.path().join("gh.calls")
+    }
+
+    /// Each call the stand-in `gh` took, in order.
+    fn gh_calls(&self) -> Vec<String> {
+        fs::read_to_string(self.calls())
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// A git checkout on `branch`.
+struct Checkout {
+    folder: TempDir,
+}
+
+impl Checkout {
+    fn on(branch: &str) -> Checkout {
+        let folder = TempDir::new().expect("a checkout");
+        folder.path().init(branch);
+        Checkout { folder }
+    }
+
+    /// What `git <args>` prints in the checkout.
+    fn git(&self, args: &[&str]) -> String {
+        let done = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(self.folder.path())
+            .output()
+            .expect("git runs");
+        assert!(
+            done.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        String::from_utf8_lossy(&done.stdout).trim().to_owned()
+    }
+
+    /// `text` committed as `file`: the new head.
+    fn commit(&self, file: &str, text: &str) -> String {
+        fs::write(self.folder.path().join(file), text).expect("the file");
+        self.git(&["add", file]);
+        self.git(&["commit", "-q", "-m", file]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn path(&self) -> PathBuf {
+        self.folder.path().to_path_buf()
+    }
+}
+
+/// Break: drop the `Pr` arm's link (no write), or read the checkout from somewhere other than the working folder.
+#[test]
+fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert_eq!(case.task().prs.get(NEW).map(String::as_str), Some("local_developer"));
+    assert!(
+        case.sent.lock().expect("the messages").is_empty(),
+        "a first link replaces nobody"
+    );
+}
+
+/// The first link of a task no manager routed prints
+/// the route co gave it and tells its team lead once, with the command that sets another; the next link tells
+/// nobody. Break: send the notice on every link, or to the linker.
+#[test]
+fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
+    let case = Case::new();
+    let task = case.unrouted();
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let ran = case.co("developer", &["pr", "link", &task, NEW], &checkout.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let told = format!(
+        "{task}: linking {NEW} routed it as direct, every triage answer no, as no manager routed it; its manager sets \
+         its own route before learning with `co route {task} --yes <keys>` (multi-repo, parallel, unknown, research, \
+         interface, core, security, performance)."
+    );
+    assert!(ran.out.starts_with(&format!("{told}\n")), "{}", ran.out);
+    assert_eq!(case.inbox("team-lead"), std::slice::from_ref(&told));
+    assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
+    let ran = case.co("developer", &["pr", "link", &task, LATER], &checkout.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(!ran.out.contains("routed it"), "{}", ran.out);
+    assert_eq!(case.inbox("team-lead"), [told]);
+}
+
+/// A refusal the store decides reads nothing from GitHub. Break: read the PR before the store's checks.
+#[test]
+fn a_link_the_store_refuses_makes_no_github_call() {
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let ran = case.co("peer", &["pr", "link", &case.task, NEW], &checkout.path());
+    let refused = format!(
+        "co: {NEW} is already linked to {} by dry-developer, and you review it, so you are not its author.\n",
+        case.task
+    );
+    assert_eq!((ran.code, ran.err.as_str()), (Some(1), refused.as_str()));
+    assert_eq!(case.gh_calls(), Vec::<String>::new());
+}
+
+/// Names: the member who linked a PR to the task links it there again: co says so, exits 0 and reads nothing from
+/// GitHub. Break: refuse it as already linked.
+#[test]
+fn a_member_linking_its_own_pr_again_is_told_it_is_linked() {
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
+    let told = format!("{NEW} is linked to {} already, by you.\n", case.task);
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (Some(0), told.as_str(), "")
+    );
+    assert_eq!(case.gh_calls(), Vec::<String>::new());
+}
+
+/// A PR's author links it on the task that names another member as its author: co says whose verdicts no longer count,
+/// and tells that member who is the author now. Break: say it to the caller alone, and a member replaced by mistake
+/// reviews its own change.
+#[test]
+fn a_pr_taken_from_a_member_is_told_to_both() {
+    let case = Case::new();
+    case.linked(NEW);
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let ran = case.co("architect", &["pr", "link", &case.task, NEW], &checkout.path());
+    let told = format!(
+        "{NEW} is linked to {} by you now, no longer by dry-developer: a verdict dry-developer gave there does not \
+         count; it records its review again.\n",
+        case.task
+    );
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(ran.out.starts_with(&told), "{}", ran.out);
+    assert_eq!(case.task().prs.get(NEW).map(String::as_str), Some("local_architect"));
+    let sent = case.sent.lock().expect("the messages");
+    let sent: Vec<(&str, Kind, &str)> = sent
+        .iter()
+        .map(|message| (message.address.as_str(), message.kind, message.text.as_str()))
+        .collect();
+    let replaced = format!(
+        "{task}: dry-architect is the author of {NEW} now, in your place, and a verdict you gave there does not count. \
+         If you review it, record your review again. If you wrote it, give no verdict: run `co pr link {task} {NEW}` \
+         from the checkout of its branch before dry-architect self-reviews it.",
+        task = case.task
+    );
+    assert_eq!(sent, [("local_developer", Kind::Notice, replaced.as_str())]);
+}
+
+/// Python's check: --branch alone names no commit. Break: accept --branch without --head.
+#[test]
+fn a_branch_without_a_head_is_refused() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let ran = case.co(
+        "developer",
+        &["pr", "link", &case.task, NEW, "--branch", BRANCH],
+        &checkout.path(),
+    );
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (Some(1), "co: --branch goes with --head\n")
+    );
+    assert!(!case.task().prs.contains_key(NEW));
+}
+
+/// A harness member's client names the checkout itself: --head and --branch stand in for the working folder's.
+/// Break: read the working folder even when --head is given.
+#[test]
+fn a_link_takes_the_checkout_a_harness_member_names() {
+    let case = Case::new();
+    let head = "c".repeat(40);
+    case.gh(&head, &"b".repeat(40));
+    let elsewhere = TempDir::new().expect("a folder that is no checkout");
+    let ran = case.co(
+        "developer",
+        &["pr", "link", &case.task, NEW, "--head", &head, "--branch", BRANCH],
+        elsewhere.path(),
+    );
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(case.task().prs.contains_key(NEW));
+}
+
+/// Break: print nothing, or write no hold.
+#[test]
+fn a_hold_prints_what_the_pr_waits_on() {
+    let case = Case::new();
+    case.linked(FIRST);
+    let ran = case.co(
+        "team-lead",
+        &["pr", "hold", &case.task, URL, "--until", FIRST],
+        case.home.path(),
+    );
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(ran.out, format!("{URL} waits on {FIRST}\n"));
+    assert_eq!(case.task().holds.get(URL).map(String::as_str), Some(FIRST));
+}
+
+/// Each prints every tag the PR carries after its write, in order. Break: print the importance named rather than the
+/// PR's tags, or print no tags as "".
+#[test]
+fn a_tag_and_an_untag_print_the_tags_the_pr_carries_after() {
+    let case = Case::new();
+    for (verb, importance, carried) in [
+        ("tag", "security", "security"),
+        ("tag", "design", "security, design"),
+        ("untag", "security", "design"),
+        ("untag", "design", "none"),
+    ] {
+        let ran = case.co("team-lead", &["pr", verb, URL, importance], case.home.path());
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{verb} {importance}");
+        assert_eq!(ran.out, format!("{URL} tagged: {carried}\n"), "{verb} {importance}");
+    }
+    assert_eq!(case.task().tags.get(URL).map(Vec::len).unwrap_or_default(), 0);
+}
+
+/// `diff` runs through the same `pr` arm: the PR's change read from its clone. Break: print nothing for `diff`.
+#[test]
+fn a_diff_prints_the_prs_change_from_its_clone() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    let clone = checkout.path().display().to_string();
+    let ran = case.co("developer", &["pr", "diff", NEW, "--clone", &clone], case.home.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let read = format!("base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\n\n");
+    assert!(ran.out.starts_with(&read), "{}", ran.out);
+    assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+}
+
+/// The stand-in `gh` writes each call it gets, and a refused merge makes none.
+#[test]
+fn a_merge_from_a_copy_of_the_store_asks_github_nothing() {
+    let case = Case::new();
+    case.gh(&"a".repeat(40), &"b".repeat(40));
+    let head = "a".repeat(40);
+    let ran = case.co("manager", &["pr", "merge", URL, "--at", &head], case.tools.path());
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(ran.err.contains("the company's own store"), "{}", ran.err);
+    assert!(!case.tools.path().join("gh.calls").exists());
+}

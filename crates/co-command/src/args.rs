@@ -1,0 +1,148 @@
+//! gh's arguments as gh reads them: the `-R` it names, and whether a `gh api` call writes.
+
+/// `gh api`'s options that take a value.
+pub(crate) const API_VALUED: [&str; 17] = [
+    "-X",
+    "--method",
+    "-f",
+    "--raw-field",
+    "-F",
+    "--field",
+    "--input",
+    "-H",
+    "--header",
+    "-q",
+    "--jq",
+    "-t",
+    "--template",
+    "--hostname",
+    "--cache",
+    "-p",
+    "--preview",
+];
+
+/// gh's arguments after `gh`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GhArgs {
+    /// The repo `-R`/`--repo` names, the last one given.
+    pub repo: Option<String>,
+    /// The other arguments, in order.
+    pub rest: Vec<String>,
+}
+
+impl GhArgs {
+    /// `args` without `-R`/`--repo`, which gh accepts anywhere after `pr` or `release`: `-R o/r`, `-Ro/r`,
+    /// `--repo=o/r`.
+    pub fn of(args: &[String]) -> GhArgs {
+        let mut repo = None;
+        let mut rest = Vec::new();
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            if a == "-R" || a == "--repo" {
+                repo = it.next().cloned();
+            } else if let Some(value) = a.strip_prefix("--repo=") {
+                repo = Some(value.to_owned());
+            } else if let Some(value) = a.strip_prefix("-R") {
+                repo = Some(value.strip_prefix('=').unwrap_or(value).to_owned());
+            } else {
+                rest.push(a.clone());
+            }
+        }
+        GhArgs { repo, rest }
+    }
+}
+
+/// `gh api`'s arguments after `api`.
+#[derive(Clone, Copy, Debug)]
+pub struct ApiArgs<'a>(pub &'a [String]);
+
+impl ApiArgs<'_> {
+    /// The route: the first word that is neither a flag nor a valued flag's value.
+    pub fn route(self) -> Option<String> {
+        let mut it = self.0.iter();
+        while let Some(a) = it.next() {
+            if !a.starts_with('-') || a == "-" {
+                return Some(a.clone());
+            }
+            let flag = Flag::of(a);
+            if API_VALUED.contains(&flag.name.as_str()) && flag.value.is_none() {
+                it.next();
+            }
+        }
+        None
+    }
+
+    /// Whether the call writes: gh sends POST when fields or input are given without a method, and a route sent
+    /// with any method but GET writes.
+    pub fn writes(self) -> bool {
+        let mut route = false;
+        let mut method: Option<String> = None;
+        let mut sends = false;
+        let mut it = self.0.iter();
+        while let Some(a) = it.next() {
+            let flag = if a.starts_with('-') {
+                Flag::of(a)
+            } else {
+                Flag {
+                    name: a.clone(),
+                    value: None,
+                }
+            };
+            if API_VALUED.contains(&flag.name.as_str()) {
+                let value = flag.value.unwrap_or_else(|| it.next().cloned().unwrap_or_default());
+                match flag.name.as_str() {
+                    "-X" | "--method" => method = Some(value.to_uppercase()),
+                    "-f" | "--raw-field" | "-F" | "--field" | "--input" => sends = true,
+                    _ => {}
+                }
+            } else if !a.starts_with('-') {
+                route = true;
+            }
+        }
+        let method = method.filter(|m| !m.is_empty());
+        route && method.map_or(sends, |method| method != "GET")
+    }
+}
+
+/// A `gh api` flag that takes a value, and the value attached to it: `--method=PUT`, `-XPUT`, `-X=PUT`,
+/// `-fbase=main`, and combined short flags such as `-iXPUT`, where flags without a value come first and the first
+/// one that takes a value takes the rest.
+pub(crate) struct Flag {
+    /// The flag's name.
+    pub(crate) name: String,
+    /// Its attached value, None when it takes the next word.
+    pub(crate) value: Option<String>,
+}
+
+impl Flag {
+    /// The flag `arg` gives.
+    pub(crate) fn of(arg: &str) -> Flag {
+        if arg.starts_with("--") {
+            return match arg.split_once('=') {
+                Some((name, value)) => Flag {
+                    name: name.to_owned(),
+                    value: Some(value.to_owned()),
+                },
+                None => Flag {
+                    name: arg.to_owned(),
+                    value: None,
+                },
+            };
+        }
+        for (at, c) in arg.char_indices().skip(1) {
+            let name = format!("-{c}");
+            if API_VALUED.contains(&name.as_str()) {
+                let rest = &arg[at + c.len_utf8()..];
+                let rest = rest.strip_prefix('=').unwrap_or(rest);
+                return Flag {
+                    name,
+                    value: (!rest.is_empty()).then(|| rest.to_owned()),
+                };
+            }
+        }
+        Flag {
+            name: arg.to_owned(),
+            value: None,
+        }
+    }
+}

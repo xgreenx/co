@@ -1,0 +1,717 @@
+//! The `co` command.
+
+#![deny(dead_code)]
+#![deny(missing_docs)]
+#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+
+/// Each area's commands, one clap enum per area. Each top-level name belongs to one area; `msg`'s
+/// `watch` subcommand carries the arguments `cmd::watch` declares as a `clap::Args` (`MsgWatch`), which run the
+/// watcher.
+pub mod cmd {
+    pub mod agent;
+    pub mod check;
+    pub mod company;
+    pub mod daemon;
+    pub mod env_file;
+    pub mod fidelity;
+    pub mod hook;
+    pub mod knowledge;
+    pub mod ledger;
+    pub mod limits;
+    pub mod live;
+    pub mod memory;
+    pub mod msg;
+    pub mod note;
+    pub mod prs;
+    pub mod roles;
+    pub mod shims;
+    pub mod staff;
+    pub mod task;
+    pub mod timeout;
+    pub mod update;
+    pub mod usage;
+    pub mod watch;
+}
+
+// The crates a company's own tests of its tables use, so its package depends on this one alone.
+pub use {co_adapters, co_check, co_command, co_core, co_fidelity, co_memory, co_reader, co_roles, co_watch};
+
+mod landing;
+pub mod main_head;
+pub mod retired;
+pub mod wake;
+
+use std::cell::OnceCell;
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::fmt;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand};
+use cmd::daemon::hearing::StoreHearing;
+use cmd::{
+    agent::AgentArgs, check::CheckArgs, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
+    hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, live::LiveArgs,
+    memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, shims::ShimsArgs, staff::StaffArgs,
+    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+};
+use co_core::company::SAMPLE;
+use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
+use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
+use co_memory::HeldRoles;
+use co_messages::members::KeptStaff;
+use co_messages::queue::{Item, OpenRoute, QueueCheck};
+use co_store::publish::{LOG, Spawn};
+use co_store::roster::{Directory, Session};
+use co_store::store::{LiveStore, Store};
+use jiff::Timestamp;
+use landing::Landing;
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+/// The variable naming a plain folder of tasks to run against, for tests and dry runs.
+const COMPANY_TASKS: &str = "COMPANY_TASKS";
+
+/// The copy of the store `COMPANY_TASKS` names, and the company's own store beside it, which the copy's writes keep
+/// out of; none where the build is in no checkout.
+struct Copied<'a> {
+    folder: &'a Path,
+    live: Option<LiveStore>,
+}
+
+/// How long a forward step waits for the daemon to name its caller's open items.
+const QUEUE_DEADLINE: Duration = Duration::from_secs(10);
+
+/// A `co` command: how it meets its caller's queue, and what it does.
+///
+/// Each body runs on its own command's check, so a stop's or a resolution's body never runs a forward step's: a type
+/// whose variants differ in level hands each one a check of its own ([`Checked::hand`]). A read may share a type with
+/// forward steps, since its store refuses every write ([`Company::store`]). A verdict is the one command whose
+/// arguments choose its level, approve a forward step and changes a stop, over one body.
+pub trait Command: Sized {
+    /// How the command meets its caller's queue: [`Context::run`] refuses a `Forward` while the caller has an open
+    /// item, and a `Read` gets a store open to read only.
+    fn queue(&self) -> QueueCheck;
+
+    /// Whether running this forward step settles `item`, an open item of its caller's, so that it does not wait on it.
+    fn settles(&self, _item: &Item, _company: &Company<'_>) -> bool {
+        false
+    }
+
+    /// Runs the command, to the exit code it ends with. `checked` is [`Context::run`]'s proof that the caller's queue
+    /// allows this command at the level it declares.
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal>;
+}
+
+/// What a command reads and where it prints. Two fields, so a command holds the store while it writes its output.
+pub struct Context<'a> {
+    /// The company the command runs in: its store, session and config, each read on first use, and the clock.
+    pub company: Company<'a>,
+    /// Standard output, or the buffer of a caller that runs the command in-process.
+    pub out: &'a mut dyn Write,
+}
+
+/// The company's clock, which its store tells its events' times by.
+struct Shared(Arc<dyn Clock + Send + Sync>);
+
+impl Clock for Shared {
+    fn now(&self) -> Timestamp {
+        self.0.now()
+    }
+}
+
+pub use gate::Checked;
+
+/// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run`] makes a
+/// [`Checked`], and only a check that is no read opens the company's store to write.
+mod gate {
+    use super::{Command, Company, Context, Copied, ExitCode, Landing, Open, QueueCheck, Refusal, Shared};
+    use co_core::System;
+    use co_messages::queue::Item;
+    use co_store::store::Store;
+    use std::cell::OnceCell;
+    use std::marker::PhantomData;
+    use std::sync::Arc;
+
+    /// Proof that [`Context::run`] checked the command `C` against its caller's queue, at the level `C` declared,
+    /// and let it run. Only `Context::run` makes one, and [`Checked::hand`] passes it on only at the same level.
+    ///
+    /// No other code makes one:
+    ///
+    /// ```compile_fail,E0451
+    /// fn forge<C>() -> co_cli::Checked<C> {
+    ///     co_cli::Checked { level: todo!(), command: std::marker::PhantomData }
+    /// }
+    /// ```
+    ///
+    /// nor copies one:
+    ///
+    /// ```compile_fail,E0599
+    /// fn twice<C>(checked: co_cli::Checked<C>) -> (co_cli::Checked<C>, co_cli::Checked<C>) {
+    ///     (checked.clone(), checked)
+    /// }
+    /// ```
+    ///
+    /// and a stop's check runs no forward step's body:
+    ///
+    /// ```compile_fail,E0308
+    /// use co_cli::cmd::company::{BlockArgs, ForwardArgs};
+    /// use co_cli::{Checked, Command, Context};
+    ///
+    /// fn reuse(ctx: &mut Context<'_>, checked: Checked<BlockArgs>, step: ForwardArgs) {
+    ///     step.run(ctx, checked).ok();
+    /// }
+    /// ```
+    pub struct Checked<C> {
+        level: QueueCheck,
+        command: PhantomData<fn() -> C>,
+    }
+
+    impl<C> Checked<C> {
+        /// Runs `part` on this check, when `part` declares the level it passed at: how a command whose variants are
+        /// commands of their own runs one without a second check. A part of another level is refused, so no stop's
+        /// or resolution's check runs a forward step, and no read's runs a write.
+        pub fn hand<P: Command>(self, ctx: &mut Context<'_>, part: P) -> Result<ExitCode, Refusal> {
+            let level = part.queue();
+            if level != self.level {
+                return Err(Refusal::new(format!(
+                    "a command checked as {:?} cannot run one that declares {level:?}",
+                    self.level
+                )));
+            }
+            part.run(ctx, Checked::at(level))
+        }
+
+        /// The proof of a check passed at `level`.
+        fn at(level: QueueCheck) -> Checked<C> {
+            Checked {
+                level,
+                command: PhantomData,
+            }
+        }
+    }
+
+    impl Context<'_> {
+        /// Runs `command` as its caller's queue allows: a forward step only while the daemon names no open item of
+        /// the caller's but those the step settles, and refused when the daemon cannot say; a stop, a resolution or a
+        /// read at once. While only messages its transcript holds are open, the step waits for the model's line there.
+        pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
+            let level = command.queue();
+            if level == QueueCheck::Forward {
+                let look = || -> Result<Vec<Item>, Refusal> {
+                    let mut open = self.company.queue()?;
+                    open.retain(|item| !command.settles(item, &self.company));
+                    Ok(open)
+                };
+                let mut open = look()?;
+                if let Some(landing) = Landing::of(&open) {
+                    open = landing.wait(look)?;
+                }
+                if !open.is_empty() {
+                    return Err(Refusal::new(Open(&open).to_string()));
+                }
+            }
+            command.run(self, Checked::at(level))
+        }
+    }
+
+    /// The company's store, opened on first use in each of its two modes, which stay apart: a read run inside a
+    /// writing command, or after one, still gets the store open to read.
+    #[derive(Default)]
+    pub(crate) struct Stores {
+        writer: OnceCell<Arc<Store>>,
+        reader: OnceCell<Arc<Store>>,
+    }
+
+    impl Company<'_> {
+        /// The company's store as `checked`'s command may use it: open to read only for a command that declares
+        /// `Read`, so a write behind a read is refused; writable for a forward step, a stop or a resolution.
+        pub fn store<C>(&self, checked: &Checked<C>) -> Result<&Arc<Store>, Refusal> {
+            match checked.level {
+                QueueCheck::Read => self.reader(),
+                QueueCheck::Forward | QueueCheck::Stop(_) | QueueCheck::Resolve => self.writer(),
+            }
+        }
+
+        /// The company's store open to read only, which any code may read.
+        pub fn reader(&self) -> Result<&Arc<Store>, Refusal> {
+            if let Some(store) = self.stores.reader.get() {
+                return Ok(store);
+            }
+            let store = Arc::new(self.open()?.read_only());
+            Ok(self.stores.reader.get_or_init(|| store))
+        }
+
+        /// The company's store, writable.
+        fn writer(&self) -> Result<&Arc<Store>, Refusal> {
+            if let Some(store) = self.stores.writer.get() {
+                return Ok(store);
+            }
+            let store = Arc::new(self.open()?);
+            Ok(self.stores.writer.get_or_init(|| store))
+        }
+
+        /// The plain folder `COMPANY_TASKS` names, else the company's store in the main checkout, its events stamped
+        /// by the company's clock, starting `co publish` after each write that leaves commits unpublished.
+        fn open(&self) -> Result<Store, Refusal> {
+            let store = match self.copy()? {
+                Some(Copied {
+                    folder,
+                    live: Some(live),
+                }) => Store::folder(folder).beside(live),
+                Some(Copied { folder, live: None }) => Store::folder(folder),
+                None => {
+                    let main = self.main_checkout()?;
+                    Company::serves_one()?;
+                    let store = Store::company(&main, &self.config()?.approvals, System::default());
+                    match self.publish(store.root()) {
+                        Some(publish) => store.publishing(publish),
+                        None => store,
+                    }
+                }
+            };
+            Ok(store.with_clock(Shared(Arc::clone(&self.clock))))
+        }
+    }
+}
+
+/// A caller's open items, as the refusal of its forward step names them.
+struct Open<'a>(&'a [Item]);
+
+impl fmt::Display for Open<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "your queue has {} open item(s); resolve them first:", self.0.len())?;
+        for item in self.0 {
+            match item {
+                Item::Ask { id, from, at, .. } => write!(
+                    f,
+                    "\n- ask {id} from {from} at {at}: answer it (co msg send {from} --re {id}, with --notice for an \
+                     acknowledgement), hand it on (co msg hand {id} <member>) or park it (co msg park {id} --until \
+                     <event> --reason <why>)",
+                    from = from.0
+                )?,
+                Item::Unread { id, from, at, .. } => write!(
+                    f,
+                    "\n- unread {id} from {from} at {at}: read it (co msg show {id})",
+                    from = from.0
+                )?,
+                Item::Lessons { task } => write!(
+                    f,
+                    "\n- lessons {task}: write yours (co lessons {task} --body-file -, rows or none)"
+                )?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The company a command runs in. Each part is read on first use and once per call, so a command that needs no
+/// store loads none.
+pub struct Company<'a> {
+    env: &'a Env,
+    build: Build,
+    clock: Arc<dyn Clock + Send + Sync>,
+    home: OnceCell<Home>,
+    main: OnceCell<PathBuf>,
+    stores: gate::Stores,
+    session: OnceCell<Session>,
+    config: OnceCell<Config>,
+    daemon: OnceCell<Socket>,
+}
+
+impl<'a> Company<'a> {
+    /// The company `env` names, its build folder `build`, its time and its store's told by `clock`.
+    pub fn new(env: &'a Env, build: Build, clock: impl Clock + Send + Sync + 'static) -> Company<'a> {
+        Company {
+            env,
+            build,
+            clock: Arc::new(clock),
+            home: OnceCell::new(),
+            main: OnceCell::new(),
+            stores: gate::Stores::default(),
+            session: OnceCell::new(),
+            config: OnceCell::new(),
+            daemon: OnceCell::new(),
+        }
+    }
+
+    /// The environment the command started with.
+    pub fn env(&self) -> &Env {
+        self.env
+    }
+
+    /// The build folder.
+    pub fn build(&self) -> &Build {
+        &self.build
+    }
+
+    /// Now.
+    pub fn now(&self) -> Timestamp {
+        self.clock.now()
+    }
+
+    /// The home `HOME` names, else the user database's.
+    pub fn home(&self) -> Result<&Home, Refusal> {
+        if let Some(home) = self.home.get() {
+            return Ok(home);
+        }
+        let home = match self.var("HOME") {
+            Some(home) => Home::at(home),
+            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?,
+        };
+        Ok(self.home.get_or_init(|| home))
+    }
+
+    /// The main checkout, whose `.tasks` is the company's store: found once per call.
+    pub fn main_checkout(&self) -> Result<PathBuf, Refusal> {
+        if let Some(main) = self.main.get() {
+            return Ok(main.clone());
+        }
+        let main = self
+            .build
+            .main_checkout(&System::default())
+            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
+        Ok(self.main.get_or_init(|| main).clone())
+    }
+
+    /// Whether this binary may open a company's own store. One of the sample's settings is refused: its owner is no word
+    /// of that store, so it would read the company's rows wrongly and write wrong ones.
+    pub fn serves_one() -> Result<(), Refusal> {
+        match SAMPLE {
+            true => Err(Refusal::new(
+                "this co is built with the sample's settings and opens no company's store: name a copy in COMPANY_TASKS, \
+                 or run the co that `co update` installed",
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// This binary's `publish`, its log in the daemon's folder of the store at `tasks`; none, with a warning, when
+    /// either is unknown, and then the writes wait for the next publisher.
+    fn publish(&self, tasks: &Path) -> Option<Spawn> {
+        let program = env::current_exe()
+            .inspect_err(|e| tracing::warn!("co: no publisher starts, as this binary's path is unknown: {e}"))
+            .ok()?;
+        let id = StoreId::of(tasks)
+            .inspect_err(|e| tracing::warn!("co: no publisher starts: {e}"))
+            .ok()?;
+        let home = self
+            .records_home()
+            .inspect_err(|e| tracing::warn!("co: no publisher starts: {e}"))
+            .ok()?;
+        Some(Spawn::new(program, home.state_dir(&id).join(LOG)))
+    }
+
+    /// The session running the command: the one the environment names beside a `COMPANY_TASKS` folder, else the
+    /// Claude Code process above, which a command cannot pose as by setting its variables. Its record is read under
+    /// the home the user database names, never `HOME`: a headless claude is named by its record, so a home the
+    /// command chose would name any session.
+    pub fn session(&self) -> Result<&Session, Refusal> {
+        if let Some(session) = self.session.get() {
+            return Ok(session);
+        }
+        let session = match self.copy()? {
+            Some(_) => Session::from_env(self.env, None),
+            None => {
+                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+                Session::of_process(&user)
+            }
+        }
+        .map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(self.session.get_or_init(|| session))
+    }
+
+    /// The Claude conversation the command runs in: the one the environment names beside a `COMPANY_TASKS` folder, else
+    /// the one the Claude Code process above runs, started or resumed; none outside one.
+    pub fn conversation(&self) -> Result<Option<String>, Refusal> {
+        if self.copy()?.is_some() {
+            return Ok(self.session()?.claude.clone());
+        }
+        let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+        Ok(SessionRecords(user.claude_sessions()).conversation(&Pid::own().ancestors()))
+    }
+
+    /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
+    pub fn caller(&self, store: &Store) -> Result<String, Refusal> {
+        let session = self.session()?;
+        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(directory
+            .member(session)
+            .map_or(session.id.as_str(), |member| directory.label(member))
+            .to_owned())
+    }
+
+    /// The fact roles the caller holds, as the company's directory in `store` gives its member's roles; none when it
+    /// is no member.
+    pub fn held_roles(&self, store: &Store) -> Result<HeldRoles, Refusal> {
+        let session = self.session()?;
+        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(directory
+            .member(session)
+            .map_or_else(HeldRoles::default, |member| HeldRoles::of(directory.held_by(member))))
+    }
+
+    /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation, as
+    /// Python's `process.RECORDS` reads them: `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a
+    /// command cannot redirect by setting `HOME`.
+    pub fn records_home(&self) -> Result<Home, Refusal> {
+        match self.copy()? {
+            Some(_) => Ok(self.home()?.clone()),
+            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}"))),
+        }
+    }
+
+    /// The folder the store's daemon keeps its own files in, under [`Company::records_home`].
+    pub fn state_dir(&self) -> Result<PathBuf, Refusal> {
+        let id = StoreId::of(self.reader()?.root())?;
+        Ok(self.records_home()?.state_dir(&id))
+    }
+
+    /// The hearing over `store`'s members and the transcripts under [`Company::records_home`]: what a person typed
+    /// into a member's conversation, and a person's stop of it.
+    pub fn hearing(&self, store: &Arc<Store>) -> Result<StoreHearing, Refusal> {
+        Ok(StoreHearing::of(
+            &self.records_home()?,
+            Arc::new(KeptStaff::of(Arc::clone(store))),
+            Arc::clone(&self.clock),
+        ))
+    }
+
+    /// The copy of the store `COMPANY_TASKS` names, on which the environment names the session; none without it.
+    /// Refused when it is the company's own store, the main checkout's `.tasks`, or a folder inside it, whose writes
+    /// the store's next commit could take ([`LiveStore::holds`]), or when it climbs by `..`. The copy keeps its own
+    /// writes out of the company's store too, through a link inside it ([`Store::beside`]). A build in no checkout
+    /// has no company store, which a command without the variable refuses.
+    fn copy(&self) -> Result<Option<Copied<'_>>, Refusal> {
+        let Some(folder) = self.var(COMPANY_TASKS).map(Path::new) else {
+            return Ok(None);
+        };
+        if folder.components().any(|part| part == Component::ParentDir) {
+            return Err(Refusal::new(format!(
+                "COMPANY_TASKS {}: name the folder without `..`",
+                folder.display()
+            )));
+        }
+        let Ok(main) = self.main_checkout() else {
+            return Ok(Some(Copied { folder, live: None }));
+        };
+        let store = Store::company_folder(&main);
+        let live = LiveStore::at(&store);
+        match live.is_some_and(|live| live.holds(folder)) {
+            true => Err(Refusal::new(format!(
+                "COMPANY_TASKS names the company's store, {}, or a folder in it: it takes a copy",
+                store.display()
+            ))),
+            false => Ok(Some(Copied { folder, live })),
+        }
+    }
+
+    /// The company's config, from the build folder.
+    pub fn config(&self) -> Result<&Config, Refusal> {
+        if let Some(config) = self.config.get() {
+            return Ok(config);
+        }
+        let config = Config::load(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(self.config.get_or_init(|| config))
+    }
+
+    /// The co daemon serving the store.
+    pub fn daemon(&self) -> Result<&dyn Daemon, Refusal> {
+        Ok(self.socket()?)
+    }
+
+    /// The socket of the daemon serving the store, where [`Socket::of`] names it: a `COMPANY_TASKS` copy's under the
+    /// home `HOME` names, the company's under the user database's.
+    pub fn socket(&self) -> Result<&Socket, Refusal> {
+        if let Some(socket) = self.daemon.get() {
+            return Ok(socket);
+        }
+        let id = StoreId::of(self.reader()?.root())?;
+        let kind = match self.copy()? {
+            Some(_) => StoreKind::Copy(self.home()?),
+            None => StoreKind::Company,
+        };
+        let socket = Socket::of(&id, kind)?;
+        Ok(self.daemon.get_or_init(|| socket))
+    }
+
+    /// The caller's open items, as the daemon names them.
+    pub fn queue(&self) -> Result<Vec<Item>, Refusal> {
+        daemon::ask::<OpenRoute>(self.daemon()?, &(), QUEUE_DEADLINE)
+            .map_err(|e| Refusal::new(format!("cannot read your queue: {e}")))
+    }
+
+    /// A variable of the environment as the OS holds it, none when unset or empty.
+    fn var(&self, key: &str) -> Option<&OsStr> {
+        self.env
+            .0
+            .get(OsStr::new(key))
+            .map(OsString::as_os_str)
+            .filter(|value| !value.is_empty())
+    }
+}
+
+/// The `co` command line.
+#[derive(Debug, Parser)]
+#[command(
+    name = "co",
+    about = "The company's tool: tasks, reviews, messages, the gate and the watcher."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    command: Area,
+}
+
+impl Cli {
+    /// Runs the command: the exit code it ended with (`co wait` exits 2 on a timeout, `fenced run` its child's
+    /// code), or 1 with `co: <why>` on standard error when co refused it.
+    pub fn run(self) -> ExitCode {
+        let env = Env::current();
+        let mut out = io::stdout();
+        let mut ctx = Context {
+            company: Company::new(&env, Build::compiled(), SystemClock),
+            out: &mut out,
+        };
+        match ctx.run(self.command) {
+            Ok(code) => code,
+            Err(refusal) => {
+                // Standard error may be closed; the exit code still says co refused.
+                writeln!(io::stderr(), "co: {refusal}").ok();
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+/// Every `co` command, each from the area that owns it.
+#[derive(Debug, Subcommand)]
+pub enum Area {
+    /// `task`, `queue` and `publish`: the task store's commands.
+    #[command(flatten)]
+    Task(TaskArgs),
+    /// `decision`, `needs`, `remind`, `recall`, `lessons` and `curate`.
+    #[command(flatten)]
+    Ledger(LedgerArgs),
+    /// `cut`: the staff-cut judge over sessions' usage stops.
+    #[command(flatten)]
+    Limits(LimitsArgs),
+    /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
+    #[command(flatten)]
+    Shims(ShimsArgs),
+    /// Runs a command and stops it, with every process of its group, once it ran too long: exit 124 then, the
+    /// command's own code otherwise. `bin/shims/timeout` hands its arguments over.
+    Timeout(TimeoutArgs),
+    /// `hook`: Claude Code's hooks into co.
+    #[command(flatten)]
+    Hook(HookArgs),
+    /// `msg` and `meet`: messages and meetings.
+    #[command(flatten)]
+    Msg(MsgArgs),
+    /// `clean`, `next` and `hook-listen`; `msg watch`'s arguments and the watcher they run, which `msg` carries.
+    #[command(flatten)]
+    Watch(WatchArgs),
+    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`, `thread`, `verdict`, `block`, `resolve` and `run`: task actions.
+    #[command(flatten)]
+    Company(CompanyArgs),
+    /// The server that answers co's requests on the company store's socket.
+    Daemon(DaemonArgs),
+    /// Runs rustfmt, clippy and the tests over the changed crates: what failed, then one line.
+    Check(CheckArgs),
+    /// Builds the co that main names into bin/co-current; it takes no arguments.
+    Update(UpdateArgs),
+    /// Every command this binary serves, one a line, which `co update` asks a new binary for.
+    #[command(hide = true)]
+    Commands(CommandsArgs),
+    /// `staff`, `harness` and `join`: members and their sessions.
+    #[command(flatten)]
+    Staff(StaffArgs),
+    /// `roles`: role cards and their exports.
+    #[command(flatten)]
+    Roles(RolesArgs),
+    /// `knowledge`: product repositories' playbooks.
+    #[command(flatten)]
+    Knowledge(KnowledgeArgs),
+    /// `fidelity`: whether members work by the owner's rules.
+    #[command(flatten)]
+    Fidelity(FidelityArgs),
+    /// The tokens each task used and what for, per UTC day, and each member's live state, for the tasks and staff on
+    /// standard input.
+    Usage(UsageArgs),
+    /// Where each pull request whose link is on standard input stands: its state, its head's checks, and how old an
+    /// answer GitHub did not renew is.
+    Prs(PrsArgs),
+    /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
+    /// the agent's answer.
+    Agent(AgentArgs),
+    /// `memory`: company memory, and the queue of memories flagged wrong or out of date.
+    #[command(flatten)]
+    Memory(MemoryArgs),
+    /// A check of a live system: one line per value read, and exit 1 when one differs or could not be read.
+    #[command(subcommand)]
+    Live(LiveArgs),
+}
+
+impl Command for Area {
+    fn queue(&self) -> QueueCheck {
+        match self {
+            Area::Task(args) => args.queue(),
+            Area::Ledger(args) => args.queue(),
+            Area::Limits(args) => args.queue(),
+            Area::Shims(args) => args.queue(),
+            Area::Timeout(args) => args.queue(),
+            Area::Hook(args) => args.queue(),
+            Area::Msg(args) => args.queue(),
+            Area::Watch(args) => args.queue(),
+            Area::Company(args) => args.queue(),
+            Area::Daemon(args) => args.queue(),
+            Area::Check(args) => args.queue(),
+            Area::Update(args) => args.queue(),
+            Area::Commands(args) => args.queue(),
+            Area::Staff(args) => args.queue(),
+            Area::Roles(args) => args.queue(),
+            Area::Knowledge(args) => args.queue(),
+            Area::Fidelity(args) => args.queue(),
+            Area::Usage(args) => args.queue(),
+            Area::Prs(args) => args.queue(),
+            Area::Agent(args) => args.queue(),
+            Area::Memory(args) => args.queue(),
+            Area::Live(args) => args.queue(),
+        }
+    }
+
+    fn settles(&self, item: &Item, company: &Company<'_>) -> bool {
+        match self {
+            Area::Company(args) => args.settles(item, company),
+            _ => false,
+        }
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        match self {
+            Area::Task(args) => checked.hand(ctx, args),
+            Area::Ledger(args) => checked.hand(ctx, args),
+            Area::Limits(args) => checked.hand(ctx, args),
+            Area::Shims(args) => checked.hand(ctx, args),
+            Area::Timeout(args) => checked.hand(ctx, args),
+            Area::Hook(args) => checked.hand(ctx, args),
+            Area::Msg(args) => checked.hand(ctx, args),
+            Area::Watch(args) => checked.hand(ctx, args),
+            Area::Company(args) => checked.hand(ctx, args),
+            Area::Daemon(args) => checked.hand(ctx, args),
+            Area::Check(args) => checked.hand(ctx, args),
+            Area::Update(args) => checked.hand(ctx, args),
+            Area::Commands(args) => checked.hand(ctx, args),
+            Area::Staff(args) => checked.hand(ctx, args),
+            Area::Roles(args) => checked.hand(ctx, args),
+            Area::Knowledge(args) => checked.hand(ctx, args),
+            Area::Fidelity(args) => checked.hand(ctx, args),
+            Area::Usage(args) => checked.hand(ctx, args),
+            Area::Prs(args) => checked.hand(ctx, args),
+            Area::Agent(args) => checked.hand(ctx, args),
+            Area::Memory(args) => checked.hand(ctx, args),
+            Area::Live(args) => checked.hand(ctx, args),
+        }
+    }
+}

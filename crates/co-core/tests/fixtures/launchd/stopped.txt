@@ -1,0 +1,10 @@
+gui/503/com.acme.msg-watch = {
+	active count = 0
+	path = /Users/member/Library/LaunchAgents/com.acme.msg-watch.plist
+	type = LaunchAgent
+	state = not running
+
+	domain = gui/503 [100004]
+	runs = 228
+	last exit code = 0
+}

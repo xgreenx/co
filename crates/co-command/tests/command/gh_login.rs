@@ -1,0 +1,338 @@
+//! The login the gh shim runs a call on: the owner's for a read, a merge or a shell alias, and the App's
+//! token for the repository of every other call, with a fake gh and the App as a double.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
+
+use tempfile::TempDir;
+
+use co_command::ghapp::{AppError, Mint};
+use co_command::shim::{MOST_NESTED, NESTED, Shim, ShimError};
+use co_core::Env;
+use co_core::company::OWNER;
+use co_fixtures::Program;
+
+const URL: &str = "https://github.com/ada/company/pull/9";
+
+/// The App as a double: a token named after each repository it is asked for, each ask kept in order.
+#[derive(Default)]
+struct App {
+    asked: RefCell<Vec<String>>,
+}
+
+impl Mint for App {
+    fn token(&self, repo: &str) -> Result<String, AppError> {
+        self.asked.borrow_mut().push(repo.to_owned());
+        Ok(format!("app-token-for-{repo}"))
+    }
+}
+
+/// The App with no installation on any account.
+struct NoInstallation;
+
+impl Mint for NoInstallation {
+    fn token(&self, repo: &str) -> Result<String, AppError> {
+        Err(AppError::NotInstalled {
+            owner: repo.split('/').next().unwrap_or(repo).to_owned(),
+            installed: Vec::new(),
+        })
+    }
+}
+
+/// A folder with a fake gh: the aliases `pc: pr comment`, `v: pr view` and the shell alias `sh`, and `gh repo view`
+/// answering the folder's repository, or failing where it has none.
+struct GhFolder {
+    dir: TempDir,
+    gh: PathBuf,
+}
+
+impl GhFolder {
+    fn new(repo: Option<&str>) -> GhFolder {
+        let dir = tempfile::tempdir().expect("a folder");
+        let gh = dir.path().join("gh");
+        let view = match repo {
+            Some(repo) => format!("echo {repo}"),
+            None => "echo 'no git remotes found' >&2; exit 1".to_owned(),
+        };
+        let script = format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n'alias list') printf '%s\\n' 'pc: pr comment' 'v: pr view' \
+             \"sh: '!gh pr merge 9'\" ;;\n'repo view') {view} ;;\nesac\n"
+        );
+        gh.script(&script).expect("the fake gh");
+        GhFolder { dir, gh }
+    }
+
+    /// The environment the real gh gets for `gh args`, the member's own GH_TOKEN and GH_REPO in `given`.
+    fn env(&self, args: &[&str], given: &[(&str, &str)], app: &impl Mint) -> Result<Env, ShimError> {
+        let cwd = self.dir.path().display().to_string();
+        let real = self.gh.display().to_string();
+        let env = Env(given
+            .iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+            .collect::<BTreeMap<_, _>>());
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        Shim {
+            real: &real,
+            env: &env,
+            cwd: &cwd,
+            public: None,
+        }
+        .gh_env(&args, app)
+    }
+}
+
+/// A gh call that writes, the member's own variables, and the repository whose App token it runs with.
+struct Write<'a> {
+    args: &'a [&'a str],
+    given: &'a [(&'a str, &'a str)],
+    repo: &'a str,
+}
+
+impl<'a> Write<'a> {
+    fn new(args: &'a [&'a str], given: &'a [(&'a str, &'a str)], repo: &'a str) -> Write<'a> {
+        Write { args, given, repo }
+    }
+}
+
+/// The token gh runs with, if any.
+fn token(env: &Env) -> Option<&OsStr> {
+    env.0.get(OsStr::new("GH_TOKEN")).map(OsString::as_os_str)
+}
+
+#[test]
+fn reads_merges_and_shell_aliases_run_on_the_owners_login() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let app = App::default();
+    let calls: [&[&str]; 7] = [
+        &["pr", "view", "9"],
+        &["v", "9"],
+        &["api", "repos/o/r/pulls/9"],
+        &["pr", "merge", URL, "--rebase"],
+        &["-R", "o/r", "pr", "merge", "9"],
+        &["sh"],
+        &["--version"],
+    ];
+    for args in calls {
+        let env = folder.env(args, &[("GH_TOKEN", "mine")], &app).expect("an environment");
+        assert_eq!(
+            token(&env),
+            None,
+            "{args:?} runs on the owner's login, without the member's token"
+        );
+    }
+    assert_eq!(
+        app.asked.borrow().as_slice(),
+        [] as [String; 0],
+        "no App token was minted"
+    );
+}
+
+#[test]
+fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_the_folders() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let app = App::default();
+    let calls = [
+        Write::new(
+            &["pr", "comment", "9", "-R", "Owner/Named", "-b", "x"],
+            &[],
+            "owner/named",
+        ),
+        Write::new(&["pr", "comment", URL, "-b", "x"], &[], "ada/company"),
+        Write::new(
+            &["api", "-X", "POST", "repos/o/r2/issues/9/comments", "-f", "body=x"],
+            &[],
+            "o/r2",
+        ),
+        Write::new(
+            &["issue", "create", "-t", "x", "-b", "y"],
+            &[("GH_REPO", "o/r3")],
+            "o/r3",
+        ),
+        Write::new(&["pc", "9", "-b", "x"], &[], "owner/folder"),
+        Write::new(
+            &["pr", "review", "9", "--approve"],
+            &[("GH_TOKEN", "mine")],
+            "owner/folder",
+        ),
+    ];
+    for call in calls {
+        let env = folder.env(call.args, call.given, &app).expect("an environment");
+        let expected = format!("app-token-for-{}", call.repo);
+        assert_eq!(token(&env), Some(OsStr::new(&expected)), "{:?}", call.args);
+    }
+    let asked = [
+        "owner/named",
+        "ada/company",
+        "o/r2",
+        "o/r3",
+        "owner/folder",
+        "owner/folder",
+    ];
+    assert_eq!(app.asked.borrow().as_slice(), asked);
+}
+
+#[test]
+fn a_write_in_a_folder_gh_names_no_repository_for_gets_no_token() {
+    let folder = GhFolder::new(None);
+    let app = App::default();
+    let refused = folder.env(&["issue", "create", "-t", "x", "-b", "y"], &[], &app);
+    assert!(matches!(refused, Err(ShimError::Run(_))), "{refused:?}");
+    assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0]);
+}
+
+#[test]
+fn a_repository_the_app_cannot_write_fails_the_call() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let refused = folder.env(
+        &["pr", "comment", "9", "-R", "else/where", "-b", "x"],
+        &[],
+        &NoInstallation,
+    );
+    assert!(matches!(refused, Err(ShimError::App(_))), "{refused:?}");
+}
+
+#[test]
+fn gh_auth_runs_only_as_status_without_a_token_flag() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let app = App::default();
+    let forms: [&[&str]; 13] = [
+        &["auth", "token"],
+        &["auth", "token", "-h", "github.com"],
+        &["auth", "status", "-t"],
+        &["auth", "status", "--show-token"],
+        &["auth", "status", "--show-token=true"],
+        &["auth", "status", "-at"],
+        &["auth", "status", "-h", "github.com", "-t"],
+        &["auth", "login", "--with-token"],
+        &["auth", "refresh", "-s", "repo"],
+        &["auth", "setup-git"],
+        &["auth", "logout"],
+        &["auth", "switch"],
+        &["auth"],
+    ];
+    let refused: Vec<String> = forms
+        .iter()
+        .filter(|args| matches!(folder.env(args, &[], &app), Err(ShimError::Credential(_))))
+        .map(|args| args.join(" "))
+        .collect();
+    assert_eq!(refused, forms.map(|args| args.join(" ")));
+    let why = |args: &[&str]| folder.env(args, &[], &app).map(|_| ()).map_err(|e| e.to_string());
+    let reason =
+        format!("prints, writes or drops {OWNER}'s GitHub credential, so the shim refuses it; `gh auth status` runs");
+    assert_eq!(why(&["auth", "token"]), Err(format!("gh auth token {reason}")));
+    assert_eq!(
+        why(&["auth", "status", "-at"]),
+        Err(format!("gh auth status with a token flag {reason}"))
+    );
+    let statuses: [&[&str]; 4] = [
+        &["auth", "status"],
+        &["auth", "status", "-a"],
+        &["auth", "status", "-h", "github.com"],
+        &["auth", "status", "--hostname", "github.com"],
+    ];
+    for args in statuses {
+        let env = folder
+            .env(args, &[("GH_TOKEN", "mine")], &app)
+            .expect("gh auth status runs");
+        assert_eq!(token(&env), None, "{args:?} runs on the owner's login");
+    }
+    assert_eq!(
+        app.asked.borrow().as_slice(),
+        [] as [String; 0],
+        "no App token was minted"
+    );
+}
+
+#[test]
+fn gh_config_runs_only_list_and_get_of_the_keys_gh_documents() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let app = App::default();
+    let forms: [&[&str]; 19] = [
+        &["config", "get", "oauth_token"],
+        &["config", "--host", "github.com", "get", "oauth_token"],
+        &["config", "-h", "github.com", "get", "oauth_token"],
+        &["config", "-h", "github.com", "get", "user"],
+        &["config", "--host", "github.com", "set", "oauth_token", "x"],
+        &["config", "get", "--", "oauth_token"],
+        &["config", "get"],
+        &["config", "get", "-h", "github.com", "oauth_token"],
+        &["config", "get", "oauth_token", "-h", "github.com"],
+        &["config", "get", "--host", "github.com", "oauth_token"],
+        &["config", "get", "--host=github.com", "oauth_token"],
+        &["config", "get", "-hgithub.com", "oauth_token"],
+        &["config", "get", "-h", "github.com", "user"],
+        &["config", "get", "-h", "github.com", "users"],
+        &["config", "set", "-h", "github.com", "oauth_token", "x"],
+        &["config", "set", "oauth_token", "x"],
+        &["config", "set", "http_unix_socket", "x"],
+        &["config", "set", "-h", "github.com", "http_unix_socket", "x"],
+        &["config", "set", "editor", "vim"],
+    ];
+    let refused: Vec<String> = forms
+        .iter()
+        .filter(|args| matches!(folder.env(args, &[], &app), Err(ShimError::Credential(_))))
+        .map(|args| args.join(" "))
+        .collect();
+    assert_eq!(refused, forms.map(|args| args.join(" ")));
+    let why = folder
+        .env(&["config", "get", "-h", "github.com", "oauth_token"], &[], &app)
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    assert_eq!(
+        why,
+        Err(format!(
+            "gh config get oauth_token prints, writes or drops {OWNER}'s GitHub credential, so the shim refuses it; \
+             `gh config list`, or `gh config get` of a key `gh config --help` names, runs"
+        ))
+    );
+    let reads: [&[&str]; 4] = [
+        &["config", "get", "git_protocol"],
+        &["config", "get", "-h", "github.com", "git_protocol"],
+        &["config", "list"],
+        &["config", "list", "-h", "github.com"],
+    ];
+    for args in reads {
+        let env = folder
+            .env(args, &[("GH_TOKEN", "mine")], &app)
+            .expect("a documented key's read runs");
+        assert_eq!(token(&env), None, "{args:?} runs on the owner's login");
+    }
+    assert!(
+        folder
+            .env(&["config", "--host", "github.com", "get", "git_protocol"], &[], &app)
+            .is_ok(),
+        "a documented key runs with the host before the verb"
+    );
+}
+
+/// A gh wrapper the shim takes for the real gh, which calls gh back, runs the shim inside itself without end. Each gh
+/// the shim runs sees one more nesting; a shell alias still runs under it, and at [`MOST_NESTED`] the shim stops.
+#[test]
+fn the_shim_counts_its_nesting_and_stops_at_its_bound() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let app = App::default();
+    let nested = |env: &Env| env.0.get(OsStr::new(NESTED)).cloned();
+    let first = folder.env(&["pr", "view", "9"], &[], &app).expect("a first call runs");
+    assert_eq!(nested(&first), Some(OsString::from("1")));
+    let below = (MOST_NESTED - 1).to_string();
+    for args in [&["pr", "comment", "9"][..], &["sh"][..]] {
+        let env = folder
+            .env(args, &[(NESTED, below.as_str())], &app)
+            .expect("a call under the bound runs");
+        assert_eq!(nested(&env), Some(OsString::from(MOST_NESTED.to_string())), "{args:?}");
+    }
+    let at = MOST_NESTED.to_string();
+    for args in [&["pr", "view", "9"][..], &["sh"][..]] {
+        let refused = folder.env(args, &[(NESTED, at.as_str())], &app);
+        assert!(
+            matches!(&refused, Err(ShimError::Nested { nested, .. }) if *nested == MOST_NESTED),
+            "{args:?}: {refused:?}"
+        );
+    }
+    let refused = folder
+        .env(&["pr", "view"], &[(NESTED, at.as_str())], &app)
+        .expect_err("refused");
+    assert!(refused.to_string().contains("calls gh back"), "{refused}");
+}

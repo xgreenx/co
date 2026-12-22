@@ -1,0 +1,27 @@
+# The workflow runs a role is told of.
+[[watch]]
+repo = "acme-labs/browser-tests"
+workflows = ["live.yml", "live-nightly.yml"]
+event = "schedule"
+to = "release-operator"
+
+[[watch]]
+repo = "acme/site"
+workflows = ["telemetry.yml"]
+event = "schedule"
+to = "team-lead"
+held = true
+
+[[watch]]
+repo = "acme/site"
+workflows = ["publish.yml"]
+event = "workflow_run"
+to = "team-lead"
+
+[[watch]]
+repo = "acme/site"
+workflows = ["site.yml"]
+event = "push"
+branch = "main"
+to = "team-lead"
+held = true

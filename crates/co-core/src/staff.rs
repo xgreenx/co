@@ -1,0 +1,88 @@
+//! `co staff list`: each standing member's state and queue, whose JSON the board reads.
+
+use serde::{Deserialize, Serialize};
+
+use crate::PythonJson;
+use crate::daemon::Route;
+
+/// `staff.list`: the staff list, which the board and each session's title read, so it names no caller.
+pub struct StaffRoute;
+
+impl Route for StaffRoute {
+    const NAME: &'static str = "staff.list";
+    type Ask = ();
+    type Answer = StaffList;
+    const WRITES: bool = false;
+}
+
+/// The staff list: each standing member, by role then name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaffList {
+    /// [`StaffList::VERSION`].
+    pub v: u32,
+    /// The members.
+    pub staff: Vec<StaffRow>,
+}
+
+/// A standing member now: working or idle by its Claude Code process; with none, headless when the watcher's wakes
+/// run it, else down; how many messages wait for it, and when its last wake ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaffRow {
+    /// Its app session id.
+    pub session: String,
+    /// Its name.
+    pub name: String,
+    /// Its role.
+    pub role: String,
+    /// When it was hired.
+    pub hired: String,
+    /// `working`, `idle`, `headless`, `down`, `paused until …`, or its launcher's state in another harness.
+    pub state: String,
+    /// The messages waiting for it.
+    pub unread: usize,
+    /// Its pause.
+    pub paused: Option<Paused>,
+    /// When its last wake ended.
+    pub woke: Option<String>,
+    /// What it never takes and why, a limit each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<String>,
+}
+
+/// A standing member's pause: when its plan's window refreshes, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paused {
+    /// When the window refreshes.
+    pub until: String,
+    /// Why it paused.
+    pub reason: String,
+}
+
+impl StaffList {
+    /// The version of the staff list's JSON.
+    pub const VERSION: u32 = 1;
+
+    /// The list as `co staff list` prints it: a member a line, with its name, role, state and unread count, when
+    /// its last wake ended while the watcher's wakes run it, and what it never takes.
+    pub fn table(&self) -> String {
+        self.staff
+            .iter()
+            .map(|m| {
+                let woke = match (m.state.as_str(), &m.woke) {
+                    ("headless", Some(woke)) => format!(", woke {woke}"),
+                    _ => String::new(),
+                };
+                let limits: String = m.limits.iter().map(|limit| format!(", {limit}")).collect();
+                format!(
+                    "{:<20} {:<22} {:<8} {} unread{woke}{limits}\n",
+                    m.name, m.role, m.state, m.unread
+                )
+            })
+            .collect()
+    }
+
+    /// The list as `co staff list --json` prints it.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        PythonJson { ascii: false }.write(self)
+    }
+}

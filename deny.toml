@@ -1,0 +1,16 @@
+# What `cargo deny check advisories sources` fails on in the workspace's crates.
+
+[graph]
+# The platforms the company builds co on.
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+# Any RustSec advisory fails: a vulnerability, an unmaintained or unsound crate, and a yanked version.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

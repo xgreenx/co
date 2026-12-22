@@ -1,0 +1,1 @@
+{"type": "object", "required": ["ask", "for_call", "for_situation"], "properties": {"ask": {"type": "string"}, "for_call": {"type": "array", "maxItems": 5, "items": {"type": "string"}}, "for_situation": {"type": "array", "maxItems": 5, "items": {"type": "string"}}}}

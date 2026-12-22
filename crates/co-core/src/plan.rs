@@ -1,0 +1,624 @@
+//! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::sync::LazyLock;
+
+use jiff::civil::Date;
+use regex::Regex;
+
+use crate::text::{PyLines, word};
+
+/// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
+const CLOSED: [&str; 2] = [DONE, DROPPED];
+/// The `state` of a plan row whose work is in.
+const DONE: &str = "done";
+/// The `state` of a plan row nobody does.
+const DROPPED: &str = "dropped";
+
+/// A markdown table row, and the separator under its header.
+static ROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\|.*\|\s*$").expect("a valid pattern"));
+static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\|[\s:|]*-[\s:|-]*\|\s*$").expect("a valid pattern"));
+/// A fenced code block's opening or closing line: its run of three or more backticks or tildes, which a closing line
+/// matches in character and at least in length.
+static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s{0,3}(`{3,}|~{3,})").expect("a valid pattern"));
+/// A markdown link with its text, or a bare URL: it points at a repository without saying the row works in it.
+static LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?").expect("a valid pattern"));
+/// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
+static PATHS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*").expect("a valid pattern"));
+/// The owner cell of a row no member works on yet, for the role it names: `free (developer)`.
+static FREE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^free \(([\w-]+)\)$").expect("a valid pattern"));
+/// Parenthesised text in an owner cell, a note beside its owners.
+static PARENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^()]*\)").expect("a valid pattern"));
+/// The owner cell `co take` writes: the taker's name and the free cell it replaced, which an unassign puts back.
+static TOOK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([\w-]+) \(took; was (free \([\w-]+\))\)$").expect("a valid pattern"));
+/// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
+/// written short or wrong in its place, such as `due 12-24`.
+static DUE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b").expect("a valid pattern"));
+static ANY_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w").expect("a valid pattern"));
+
+fn name_char(c: char) -> bool {
+    word(c) || c == '-'
+}
+
+fn path_char(c: char) -> bool {
+    word(c) || matches!(c, '.' | '/' | '-')
+}
+
+/// Where `text` first holds `name` with no character of the kind `beside` on either side of it.
+fn whole(text: &str, name: &str, beside: fn(char) -> bool) -> Option<usize> {
+    text.match_indices(name)
+        .find(|(at, _)| !text[..*at].ends_with(beside) && !text[at + name.len()..].starts_with(beside))
+        .map(|(at, _)| at)
+}
+
+/// How many characters of a row's label a list of rows shows.
+const LISTED: usize = 100;
+
+/// A row of a plan table with an `owner` column, as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// The whole line, trimmed.
+    pub line: String,
+    /// The first cell.
+    pub label: String,
+    /// The owner cell.
+    pub owner: String,
+    /// The state cell; none in a table with no `state` column.
+    pub state: Option<String>,
+    /// The `files it owns` or `files` cell, empty in a table with neither.
+    pub files: String,
+}
+
+impl Row {
+    /// A row's id as a label's first word or a take names it: without the bold or italic marks and the `.` or `:` at
+    /// its edges, so `**F12.**` and `F12.` name row `F12`, and `A_1` stays `A_1`.
+    pub fn id_of(word: &str) -> &str {
+        word.trim_start_matches(['*', '_'])
+            .trim_end_matches(['*', '_', '.', ':'])
+    }
+
+    /// The row's short name, the first word of its label (`A`, `C1`, `F-parser`).
+    pub fn id(&self) -> &str {
+        Row::id_of(self.label.split_whitespace().next().unwrap_or("—"))
+    }
+
+    /// Whether the label starts with `words`, each read as [`Row::id_of`] reads a word, so `alert: the` names
+    /// `**alert: the fee page**`.
+    pub fn called(&self, words: &[&str]) -> bool {
+        let label: Vec<&str> = self.label.split_whitespace().map(Row::id_of).collect();
+        !words.is_empty() && label.starts_with(&words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>())
+    }
+
+    /// The part of the owner cell that gives its owners: the text before its first `;`, or its first `:` that ends a
+    /// word, with parenthesised text left out as notes.
+    pub fn own_part(&self) -> String {
+        let mut cell = self.owner.clone();
+        loop {
+            let bare = PARENS.replace_all(&cell, "").into_owned();
+            if bare == cell {
+                break;
+            }
+            cell = bare;
+        }
+        let end = cell
+            .char_indices()
+            .find(|&(at, c)| c == ';' || c == ':' && cell[at + 1..].chars().next().is_none_or(char::is_whitespace))
+            .map_or(cell.len(), |(at, _)| at);
+        cell.truncate(end);
+        cell
+    }
+
+    /// Whether the owner cell gives the member, by its session name, as one of its owners; a member with no name owns
+    /// nothing.
+    pub fn owned_by(&self, name: &str) -> bool {
+        !name.is_empty() && whole(&self.own_part(), name, name_char).is_some()
+    }
+
+    /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
+    pub fn names(&self, name: &str) -> bool {
+        !name.is_empty() && whole(&self.owner, name, name_char).is_some()
+    }
+
+    /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as
+    /// a folder of a path; a link names none.
+    pub fn names_repo(&self, repo: &str) -> bool {
+        let repo = repo.to_lowercase();
+        let name = repo.rsplit('/').next().unwrap_or(&repo);
+        let files = LINK.replace_all(&self.files, "").to_lowercase();
+        [&repo, name]
+            .iter()
+            .any(|name| whole(&files, name, path_char).is_some())
+    }
+
+    /// The repositories of a task's `repos` this row works in: the one repo of a single-repo task, else those its
+    /// files cell names.
+    pub fn repos_in(&self, repos: &[String]) -> Vec<String> {
+        if repos.len() == 1 {
+            return repos.to_vec();
+        }
+        repos.iter().filter(|r| self.names_repo(r)).cloned().collect()
+    }
+
+    /// The name of the member whose take wrote the owner cell, while it reads as a take.
+    pub fn taker(&self) -> Option<&str> {
+        TOOK.captures(&self.owner).and_then(|c| c.get(1)).map(|m| m.as_str())
+    }
+
+    /// The file paths and globs the files cell names, links left out, as review rules match them.
+    pub fn paths(&self) -> Vec<String> {
+        let files = LINK.replace_all(&self.files, "");
+        PATHS.find_iter(&files).map(|m| m.as_str().to_owned()).collect()
+    }
+
+    /// Whether the row names the branch whole, as its owner cell or a stacked-on note does.
+    pub fn names_branch(&self, branch: &str) -> bool {
+        whole(&self.line, branch, path_char).is_some()
+    }
+
+    /// Of `names`, the one the owner cell names first: the row's author, ahead of its peers and reviewers.
+    pub fn first_owner<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+        names
+            .into_iter()
+            .filter(|n| !n.is_empty())
+            .filter_map(|n| whole(&self.owner, n, name_char).map(|at| (at, n)))
+            .min_by_key(|&(at, _)| at)
+            .map(|(_, n)| n)
+    }
+
+    /// The role an open row is free for, from an owner cell that reads `free (<role>)` and nothing else.
+    pub fn free_for(&self) -> Option<&str> {
+        if !self.open() {
+            return None;
+        }
+        FREE.captures(&self.owner).and_then(|c| c.get(1)).map(|m| m.as_str())
+    }
+
+    /// The free cell the member, by name, replaced when it took this open row, which an unassign writes back.
+    pub fn took(&self, name: &str) -> Option<&str> {
+        let found = TOOK.captures(&self.owner).filter(|_| self.open())?;
+        (found.get(1)?.as_str() == name)
+            .then(|| found.get(2).map(|m| m.as_str()))
+            .flatten()
+    }
+
+    /// The state cell in lower case; empty for none.
+    fn standing(&self) -> String {
+        self.state.as_deref().unwrap_or_default().to_lowercase()
+    }
+
+    /// A row that names an owner is open until its state is one of the closed states.
+    pub fn open(&self) -> bool {
+        ANY_WORD.is_match(&self.owner) && !self.closed()
+    }
+
+    /// Whether its state is one of the closed states, done or dropped.
+    pub fn closed(&self) -> bool {
+        CLOSED.contains(&self.standing().as_str())
+    }
+
+    /// Whether it is closed as done.
+    pub fn done(&self) -> bool {
+        self.standing() == DONE
+    }
+
+    /// Each day its text says it is due, as written, and the day it names; none for a day with no year or in no
+    /// calendar. A done row's too, since what is left of its work may wait for a day; a dropped row's none.
+    fn dues(&self) -> impl Iterator<Item = (&str, Option<Date>)> {
+        DUE.captures_iter(&self.line)
+            .filter(|_| self.standing() != DROPPED)
+            .filter_map(|found| found.get(1))
+            .map(|day| (day.as_str(), day.as_str().parse().ok()))
+    }
+
+    /// The days its text says it is due, each `due 2026-12-24` in any of its cells, unless the row is dropped.
+    pub fn due(&self) -> BTreeSet<Date> {
+        self.dues().filter_map(|(_, day)| day).collect()
+    }
+
+    /// Each day after a `due` in its text that names none, as written: `12-24`, which has no year.
+    pub fn undated(&self) -> BTreeSet<&str> {
+        self.dues()
+            .filter(|(_, day)| day.is_none())
+            .map(|(text, _)| text)
+            .collect()
+    }
+
+    /// A label as one line of a list: its first [`LISTED`] characters, `…` where more were cut.
+    pub fn cut(label: &str) -> String {
+        match label.char_indices().nth(LISTED) {
+            Some((at, _)) => format!("{}…", &label[..at]),
+            None => label.to_owned(),
+        }
+    }
+
+    /// The owner cell a take of this free row by `name` writes.
+    pub fn taken_by(&self, name: &str) -> String {
+        format!("{name} (took; was {})", self.owner)
+    }
+}
+
+impl fmt::Display for Row {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.id(), self.owner)
+    }
+}
+
+/// A table as markdown renders one: its header's cells lowercased, and its body lines with their index among the
+/// text's lines.
+#[derive(Clone, Debug)]
+struct Table {
+    /// The heading it stands under, as written; none above the first.
+    under: Option<String>,
+    /// The index of its `|---|` line.
+    rule: usize,
+    header: Vec<String>,
+    body: Vec<(usize, String)>,
+}
+
+/// A plan's text, its tables read.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    text: String,
+    tables: Vec<Table>,
+    /// Every other `|` line, which renders as text.
+    loose: Vec<String>,
+}
+
+impl From<&str> for Plan {
+    /// A table is a `|` line with its `|---|` rule on the next line, and runs to the first line that is not a `|`
+    /// line; lines inside a fenced code block are text.
+    fn from(text: &str) -> Plan {
+        let lines: Vec<&str> = text.lines().collect();
+        let (mut tables, mut loose, mut fence): (Vec<Table>, Vec<String>, Option<String>) = (vec![], vec![], None);
+        let mut i = 0;
+        while i < lines.len() {
+            let line = lines[i];
+            let mark = FENCE.captures(line);
+            let run = mark.as_ref().and_then(|m| m.get(1));
+            match (&fence, run) {
+                (None, Some(run)) => fence = Some(run.as_str().to_owned()),
+                (Some(open), Some(run))
+                    if run.as_str().starts_with(&open[..1])
+                        && run.len() >= open.len()
+                        && line[run.end()..].trim().is_empty() =>
+                {
+                    fence = None
+                }
+                (None, None) if ROW.is_match(line) && lines.get(i + 1).is_some_and(|next| RULE.is_match(next)) => {
+                    let header = cells(line).into_iter().map(|c| c.to_lowercase()).collect();
+                    let (mut body, rule) = (Vec::new(), i + 1);
+                    let heading = lines[..i].iter().rev().find(|line| line.starts_with('#'));
+                    let under = heading.map(|line| line.trim_end().to_owned());
+                    i += 2;
+                    while i < lines.len() && ROW.is_match(lines[i]) {
+                        body.push((i, lines[i].to_owned()));
+                        i += 1;
+                    }
+                    tables.push(Table {
+                        under,
+                        rule,
+                        header,
+                        body,
+                    });
+                    continue;
+                }
+                _ if ROW.is_match(line) => loose.push(line.to_owned()),
+                _ => {}
+            }
+            i += 1;
+        }
+        Plan {
+            text: text.to_owned(),
+            tables,
+            loose,
+        }
+    }
+}
+
+impl Plan {
+    /// Every row of its tables that have an `owner` column.
+    pub fn rows(&self) -> Vec<Row> {
+        let mut found = Vec::new();
+        for table in self.tables.iter().filter(|t| t.header.iter().any(|h| h == "owner")) {
+            for (_, line) in &table.body {
+                let cells = cells(line);
+                let cell: HashMap<&str, &str> = table
+                    .header
+                    .iter()
+                    .map(String::as_str)
+                    .zip(cells.iter().map(String::as_str))
+                    .collect();
+                let get = |name: &str| cell.get(name).map(|c| (*c).to_owned());
+                found.push(Row {
+                    line: line.trim().to_owned(),
+                    label: cells.first().cloned().unwrap_or_default(),
+                    owner: get("owner").unwrap_or_default(),
+                    state: table
+                        .header
+                        .iter()
+                        .any(|h| h == "state")
+                        .then(|| get("state").unwrap_or_default()),
+                    files: get("files it owns").or_else(|| get("files")).unwrap_or_default(),
+                });
+            }
+        }
+        found
+    }
+
+    /// The rows a take names by the first words of their label: every such row when one or none is, else the open
+    /// ones among them, since only an open row can be taken; all of them again when none is open.
+    pub fn named(&self, words: &[&str]) -> Vec<Row> {
+        let all: Vec<Row> = self.rows().into_iter().filter(|row| row.called(words)).collect();
+        if all.len() < 2 {
+            return all;
+        }
+        let open: Vec<Row> = all.iter().filter(|row| row.open()).cloned().collect();
+        if open.is_empty() { all } else { open }
+    }
+
+    /// The rows that are open.
+    pub fn open_rows(&self) -> Vec<Row> {
+        self.rows().into_iter().filter(Row::open).collect()
+    }
+
+    /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.
+    pub fn differing(&self, planned: &Plan) -> Vec<String> {
+        let (mine, theirs) = (self.rows(), planned.rows());
+        let count = |rows: &[Row]| {
+            let mut counts: HashMap<String, usize> = HashMap::new();
+            for r in rows {
+                *counts.entry(r.line.clone()).or_default() += 1;
+            }
+            counts
+        };
+        let (ours, its) = (count(&mine), count(&theirs));
+        let ids: BTreeSet<String> = mine
+            .iter()
+            .chain(&theirs)
+            .filter(|r| ours.get(&r.line) != its.get(&r.line))
+            .map(|r| r.id().to_owned())
+            .collect();
+        ids.into_iter().collect()
+    }
+
+    /// The text with the owner cell of each table row whose line, as [`Row::line`] holds it, is a key replaced by
+    /// its value; every other character stays as written.
+    pub fn with_owners(&self, owners: &HashMap<String, String>) -> String {
+        let mut lines: Vec<String> = self.text.split_inclusive('\n').map(str::to_owned).collect();
+        for table in &self.tables {
+            let Some(column) = table.header.iter().position(|h| h == "owner") else {
+                continue;
+            };
+            for (i, line) in &table.body {
+                let Some(owner) = owners.get(line.trim()) else {
+                    continue;
+                };
+                let edges: Vec<usize> = pipes(line).collect();
+                let (Some(&start), Some(&end)) = (edges.get(column), edges.get(column + 1)) else {
+                    continue;
+                };
+                let ending = &lines[*i][line.len()..];
+                lines[*i] = format!("{} {owner} {}{ending}", &line[..start + 1], &line[end..]);
+            }
+        }
+        lines.concat()
+    }
+
+    /// The text with `cells` as the last row of the first table under `heading`, whose columns are `header`; that
+    /// table and its heading are added at the end where the plan has none. Every other line stays as written.
+    pub fn with_row(&self, heading: &str, header: &[&str], cells: &[&str]) -> String {
+        let row = |cells: &[&str]| {
+            let cells: Vec<String> = cells
+                .iter()
+                .map(|cell| {
+                    cell.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .replace('|', "\\|")
+                })
+                .collect();
+            format!("| {} |\n", cells.join(" | "))
+        };
+        let same = |table: &&Table| table.under.as_deref() == Some(heading) && table.header == header;
+        let Some(table) = self.tables.iter().find(same) else {
+            let rule = format!("|{}\n", "---|".repeat(header.len()));
+            return format!(
+                "{}\n\n{heading}\n\n{}{rule}{}",
+                self.text.trim_end(),
+                row(header),
+                row(cells)
+            );
+        };
+        let last = table.body.last().map_or(table.rule, |(at, _)| *at);
+        let mut text = String::new();
+        for (at, (line, end)) in self.text.lines_with_ends().into_iter().enumerate() {
+            text += line;
+            text += end;
+            if at == last {
+                if end.is_empty() {
+                    text.push('\n');
+                }
+                text += &row(cells);
+            }
+        }
+        text
+    }
+
+    /// The text with the first table row whose line, as [`Row::line`] holds it, is `line` replaced by `with`.
+    pub fn with_line(&self, line: &str, with: &str) -> String {
+        let mut left = Some(with);
+        let lines = self.text.lines_with_ends().into_iter();
+        lines
+            .map(|(held, end)| match left.take_if(|_| held.trim() == line) {
+                Some(with) => format!("{with}{end}"),
+                None => format!("{held}{end}"),
+            })
+            .collect()
+    }
+
+    /// Each table row whose cell count differs from its header's, by its first words and both counts: a `|` left
+    /// unescaped inside a cell splits it, so every cell after it reads from the wrong column.
+    pub fn misshapen(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for table in &self.tables {
+            for (_, line) in &table.body {
+                let cells = cells(line);
+                if cells.len() != table.header.len() {
+                    found.push(format!(
+                        "\"{}\" has {} cells and its header {}",
+                        first_words(&cells),
+                        cells.len(),
+                        table.header.len()
+                    ));
+                }
+            }
+        }
+        found
+    }
+
+    /// Each open row whose owner cell starts `free (` but holds more than `free (<role>)`: neither `co take` nor the
+    /// offer of a freed row reaches it.
+    pub fn unbare_free(&self) -> Vec<Row> {
+        self.rows()
+            .into_iter()
+            .filter(|r| r.open() && r.owner.starts_with("free (") && r.free_for().is_none())
+            .collect()
+    }
+
+    /// The first words of each `|` line with an `owner` cell that renders as text, with no `|---|` rule under it or
+    /// inside a code fence: its table's rows are never read.
+    pub fn unread_tables(&self) -> Vec<String> {
+        self.loose
+            .iter()
+            .map(|line| cells(line).into_iter().map(|c| c.to_lowercase()).collect::<Vec<_>>())
+            .filter(|cells| cells.iter().any(|c| c == "owner"))
+            .map(|cells| format!("\"{}\"", first_words(&cells)))
+            .collect()
+    }
+
+    /// The rows whose `owner` cell names a member by its session name, as written.
+    pub fn rows_naming(&self, name: &str) -> Vec<String> {
+        self.rows()
+            .into_iter()
+            .filter(|r| r.names(name))
+            .map(|r| r.line)
+            .collect()
+    }
+
+    /// The rows here closed as done where `before` held one of the same id open.
+    pub fn ended_since(&self, before: &Plan) -> Vec<Row> {
+        let old = before.open_rows();
+        let mut rows = self.rows();
+        rows.retain(|row| row.done() && old.iter().any(|held| held.id() == row.id()));
+        rows
+    }
+
+    /// The open rows here that read `free (<role>)` where the same row in `before` was not free for that role. A row
+    /// is matched by its id, so editing a free row's text frees nothing, and by its label where `before` holds its id
+    /// twice. A row whose id another row here shares is left out, as `co take` refuses it.
+    pub fn freed_since(&self, before: &Plan) -> Vec<Row> {
+        let old = before.rows();
+        let twice = Ids::from(old.as_slice()).twice();
+        let by_id: HashMap<&str, Option<&str>> = old
+            .iter()
+            .filter(|r| !twice.contains(r.id()))
+            .map(|r| (r.id(), r.free_for()))
+            .collect();
+        let by_label: HashMap<&str, Option<&str>> = old.iter().map(|r| (r.label.as_str(), r.free_for())).collect();
+        let Ids(ids) = Ids::from(self.rows().as_slice());
+        self.open_rows()
+            .into_iter()
+            .filter(|r| {
+                let Some(role) = r.free_for() else {
+                    return false;
+                };
+                let was = if twice.contains(r.id()) {
+                    by_label.get(r.label.as_str())
+                } else {
+                    by_id.get(r.id())
+                };
+                ids.get(r.id()) == Some(&1) && was.copied().flatten() != Some(role)
+            })
+            .collect()
+    }
+
+    /// Whether an open row of `changed`, rows of this plan, names `name` in its owner cell where no open row of
+    /// `before` did, or gives it as an owner where none did. A row is matched by its id, and by its label where
+    /// either plan holds its id twice; a closed row is new to nobody, and an id a closed row held is new work.
+    pub fn new_to(&self, before: &Plan, changed: &[Row], name: &str) -> bool {
+        let old = before.rows();
+        let mut twice = Ids::from(old.as_slice()).twice();
+        twice.extend(Ids::from(self.rows().as_slice()).twice());
+        let key = |r: &Row| {
+            if twice.contains(r.id()) {
+                r.label.clone()
+            } else {
+                r.id().to_owned()
+            }
+        };
+        let named: BTreeSet<String> = old.iter().filter(|r| r.open() && r.names(name)).map(key).collect();
+        let owned: BTreeSet<String> = old.iter().filter(|r| r.open() && r.owned_by(name)).map(key).collect();
+        changed
+            .iter()
+            .filter(|r| r.open() && r.names(name))
+            .any(|r| !named.contains(&key(r)) || r.owned_by(name) && !owned.contains(&key(r)))
+    }
+}
+
+/// How many rows carry each id.
+struct Ids(BTreeMap<String, usize>);
+
+impl Ids {
+    /// The ids more than one row carries.
+    fn twice(self) -> BTreeSet<String> {
+        self.0.into_iter().filter(|&(_, n)| n > 1).map(|(id, _)| id).collect()
+    }
+}
+
+impl From<&[Row]> for Ids {
+    fn from(rows: &[Row]) -> Ids {
+        let mut counts = BTreeMap::new();
+        for r in rows {
+            *counts.entry(r.id().to_owned()).or_default() += 1;
+        }
+        Ids(counts)
+    }
+}
+
+/// Where each pipe markdown does not escape as `\|` stands in `line`.
+fn pipes(line: &str) -> impl Iterator<Item = usize> + '_ {
+    line.char_indices()
+        .filter(|&(at, c)| c == '|' && !line[..at].ends_with('\\'))
+        .map(|(at, _)| at)
+}
+
+/// A row's cells, split at each unescaped pipe; one edge pipe on each side opens and closes the row, so `| a ||`
+/// holds an empty last cell.
+fn cells(row: &str) -> Vec<String> {
+    let mut line = row.trim();
+    line = line.strip_prefix('|').unwrap_or(line);
+    if line.ends_with('|') && !line.ends_with("\\|") {
+        line = &line[..line.len() - 1];
+    }
+    let mut found = Vec::new();
+    let mut start = 0;
+    for at in pipes(line) {
+        found.push(line[start..at].trim().to_owned());
+        start = at + 1;
+    }
+    found.push(line[start..].trim().to_owned());
+    found
+}
+
+/// A row's first six words, which name it in a refusal.
+fn first_words(cells: &[String]) -> String {
+    cells
+        .first()
+        .map(|c| c.split_whitespace().take(6).collect::<Vec<_>>().join(" "))
+        .unwrap_or_default()
+}

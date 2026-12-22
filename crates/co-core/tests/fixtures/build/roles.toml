@@ -1,0 +1,10 @@
+# A manager, a role on a card, and a role on a company brief that runs each Monday.
+[role.manager]
+card = "project-manager"
+
+[role.developer]
+card = "developer"
+
+[role.auditor]
+brief = "Reads the week's changes."
+every = "Monday 09:30"

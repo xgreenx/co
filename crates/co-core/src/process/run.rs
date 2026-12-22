@@ -1,0 +1,361 @@
+//! Running a command with a deadline: one given up on is told to end before it is killed, so git removes its lock
+//! files, which would stop every later git.
+
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, ChildStdout, Command as Spawn, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use command_fds::{CommandFdExt, FdMapping};
+use rustix::io::Errno;
+use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
+
+use super::Env;
+
+/// How long a command given up on has to end once told.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// A command to run: its argv, folder, environment, standard input and deadline. It borrows a held lock's
+/// descriptor, so it cannot outlive the descriptor the lock was taken on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command<'lock> {
+    argv: Vec<String>,
+    cwd: Option<PathBuf>,
+    env: Option<Env>,
+    input: Option<Vec<u8>>,
+    held: Option<Held<'lock>>,
+    deadline: Duration,
+}
+
+/// A descriptor a command's child holds open, at the same number, for as long as it runs: the store lock, so a
+/// writer killed while its git runs leaves the lock held until that git ends.
+#[derive(Clone, Copy, Debug)]
+struct Held<'lock>(BorrowedFd<'lock>);
+
+impl PartialEq for Held<'_> {
+    fn eq(&self, other: &Held<'_>) -> bool {
+        self.0.as_raw_fd() == other.0.as_raw_fd()
+    }
+}
+
+impl Eq for Held<'_> {}
+
+impl<'lock> Command<'lock> {
+    /// `argv`, given up on past `deadline`.
+    pub fn new(argv: impl IntoIterator<Item = String>, deadline: Duration) -> Command<'lock> {
+        Command {
+            argv: argv.into_iter().collect(),
+            cwd: None,
+            env: None,
+            input: None,
+            held: None,
+            deadline,
+        }
+    }
+
+    /// Run in `cwd`.
+    pub fn cwd(mut self, cwd: impl AsRef<Path>) -> Command<'lock> {
+        self.cwd = Some(cwd.as_ref().to_path_buf());
+        self
+    }
+
+    /// Run with `env` alone.
+    pub fn env(mut self, env: Env) -> Command<'lock> {
+        self.env = Some(env);
+        self
+    }
+
+    /// Run with `input` on its standard input; without, its standard input is empty.
+    pub fn input(mut self, input: impl Into<Vec<u8>>) -> Command<'lock> {
+        self.input = Some(input.into());
+        self
+    }
+
+    /// Run with `lock` open in the child, at the same number, and in no other child. The child
+    /// shares the lock's open file, so a `flock` on it stays held while the child runs, whatever becomes of this
+    /// process; the command itself keeps no copy, so the lock frees once the child ends and the caller closes it.
+    pub fn hold(mut self, lock: BorrowedFd<'lock>) -> Command<'lock> {
+        self.held = Some(Held(lock));
+        self
+    }
+
+    /// Its arguments.
+    pub fn argv(&self) -> &[String] {
+        &self.argv
+    }
+
+    /// How long it may run before it is ended.
+    pub fn deadline(&self) -> Duration {
+        self.deadline
+    }
+
+    fn program(&self) -> String {
+        self.argv.first().cloned().unwrap_or_default()
+    }
+}
+
+/// A command that ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Done {
+    /// Its program.
+    pub program: String,
+    /// Its exit code; none when a signal ended it.
+    pub code: Option<i32>,
+    /// The signal that ended it.
+    pub signal: Option<i32>,
+    /// What it wrote to standard output.
+    pub stdout: Vec<u8>,
+    /// What it wrote to standard error.
+    pub stderr: Vec<u8>,
+}
+
+impl Done {
+    /// Whether it exited 0.
+    pub fn succeeded(&self) -> bool {
+        self.code == Some(0)
+    }
+
+    /// Itself when it exited 0, else the failure.
+    pub fn checked(self) -> Result<Done, RunError> {
+        if self.succeeded() {
+            return Ok(self);
+        }
+        Err(RunError::Failed {
+            program: self.program,
+            code: self.code,
+            stderr: String::from_utf8_lossy(&self.stderr).trim().to_owned(),
+        })
+    }
+}
+
+/// Why a command gave no answer.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// It did not start.
+    #[error("{program} did not start: {source}")]
+    Spawn {
+        /// The program.
+        program: String,
+        /// Why.
+        source: io::Error,
+    },
+    /// It ran past its deadline and was ended.
+    #[error("{program} ran past {deadline:?} and was ended")]
+    Timeout {
+        /// The program.
+        program: String,
+        /// Its deadline.
+        deadline: Duration,
+    },
+    /// It exited other than 0.
+    #[error("{program} exited {code:?}: {stderr}")]
+    Failed {
+        /// The program.
+        program: String,
+        /// Its exit code; none for a signal.
+        code: Option<i32>,
+        /// What it wrote to standard error.
+        stderr: String,
+    },
+    /// Waiting on it failed.
+    #[error("waiting on {program} failed: {source}")]
+    Wait {
+        /// The program.
+        program: String,
+        /// Why.
+        source: io::Error,
+    },
+}
+
+/// What runs commands: the system, or a double in a test.
+pub trait CommandRunner {
+    /// Runs `command` to its end, or ends it past its deadline.
+    fn run(&self, command: &Command) -> Result<Done, RunError>;
+}
+
+/// The system's processes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct System {
+    /// How long a command given up on has to end once told, before it is killed.
+    pub grace: Duration,
+}
+
+impl Default for System {
+    fn default() -> System {
+        System { grace: GRACE }
+    }
+}
+
+impl CommandRunner for System {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let program = command.program();
+        let mut child = self.spawn(command).map_err(|source| RunError::Spawn {
+            program: program.clone(),
+            source,
+        })?;
+        let until = Instant::now() + command.deadline;
+        let writer = Background::start(command.input.clone().zip(child.stdin.take()).map(|(input, mut stdin)| {
+            // A child that exits without reading its input closes the pipe: the write's error says nothing more.
+            move || drop(stdin.write_all(&input))
+        }));
+        let stdout = Background::start(child.stdout.take().map(Pipe::drain));
+        let stderr = Background::start(child.stderr.take().map(Pipe::drain));
+        let exited = Exited::watch(&child);
+        let ended = match exited.exit_within(command.deadline) {
+            Some(ended) => ended,
+            None => {
+                self.end(&mut child, &exited);
+                return Err(RunError::Timeout {
+                    program,
+                    deadline: command.deadline,
+                });
+            }
+        };
+        ended.map_err(|source| RunError::Wait {
+            program: program.clone(),
+            source,
+        })?;
+        let status = child.wait().map_err(|source| RunError::Wait {
+            program: program.clone(),
+            source,
+        })?;
+        // A process the command left behind can hold its pipes open past its exit, so the deadline bounds them too.
+        let timeout = || RunError::Timeout {
+            program: program.clone(),
+            deadline: command.deadline,
+        };
+        writer.within(until).ok_or_else(timeout)?;
+        let stdout = stdout.within(until).ok_or_else(timeout)?;
+        let stderr = stderr.within(until).ok_or_else(timeout)?;
+        Ok(Done {
+            program,
+            code: status.code(),
+            signal: status.signal(),
+            stdout: stdout.unwrap_or_default(),
+            stderr: stderr.unwrap_or_default(),
+        })
+    }
+}
+
+impl System {
+    fn spawn(&self, command: &Command) -> io::Result<Child> {
+        let (program, args) = command
+            .argv
+            .split_first()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "an empty argv"))?;
+        let mut child = Spawn::new(program);
+        child.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        child.stdin(if command.input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+        if let Some(cwd) = &command.cwd {
+            child.current_dir(cwd);
+        }
+        if let Some(env) = &command.env {
+            child.env_clear().envs(&env.0);
+        }
+        if let Some(held) = &command.held {
+            let mapping = FdMapping {
+                parent_fd: held.0.try_clone_to_owned()?,
+                child_fd: held.0.as_raw_fd(),
+            };
+            child.fd_mappings(vec![mapping]).map_err(io::Error::other)?;
+        }
+        child.spawn()
+    }
+
+    /// Tells the child to end, and kills it once the grace passed; then reaps it.
+    fn end(&self, child: &mut Child, exited: &Exited) {
+        // The pid is still the child's, since nothing has reaped it; a kill that fails finds it gone.
+        kill_process(RawPid::from_child(child), Signal::TERM).ok();
+        if exited.exit_within(self.grace).is_none() {
+            // The child is unreaped, so the pid is still its own; kill fails only once it exited.
+            drop(child.kill());
+        }
+        // Reaps it: it has exited or was killed.
+        drop(child.wait());
+    }
+}
+
+/// A watch on a child's exit that leaves the child unreaped, so its pid stays its own until its parent waits on it.
+pub struct Exited(mpsc::Receiver<io::Result<()>>);
+
+impl Exited {
+    /// Watches `child`'s exit without reaping it.
+    pub fn watch(child: &Child) -> Exited {
+        let pid = RawPid::from_child(child);
+        let (send, exit) = mpsc::channel();
+        thread::spawn(move || drop(send.send(Exited::unreaped(pid))));
+        Exited(exit)
+    }
+
+    /// Waits until `pid` exits, leaving it for `Child::wait` to reap.
+    fn unreaped(pid: RawPid) -> io::Result<()> {
+        loop {
+            match waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT) {
+                Ok(_) => return Ok(()),
+                Err(Errno::INTR) => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// The child's exit when it comes within `time`, else the watch, to wait on or to end the child by. The exit is
+    /// answered once: the watch is spent on it.
+    pub fn within(self, time: Duration) -> Result<io::Result<()>, Exited> {
+        match self.exit_within(time) {
+            Some(ended) => Ok(ended),
+            None => Err(self),
+        }
+    }
+
+    /// The exit, when it comes within `time`.
+    fn exit_within(&self, time: Duration) -> Option<io::Result<()>> {
+        self.0.recv_timeout(time).ok()
+    }
+}
+
+/// An output pipe of a child.
+trait Pipe: Read + Send + Sized + 'static {
+    /// Reads the pipe to its end; a read error ends the output where it stopped.
+    fn drain(mut self) -> impl FnOnce() -> Vec<u8> + Send + 'static {
+        move || {
+            let mut out = Vec::new();
+            drop(self.read_to_end(&mut out));
+            out
+        }
+    }
+}
+impl Pipe for ChildStdout {}
+impl Pipe for ChildStderr {}
+
+/// Work on its own thread, so a child filling one pipe never blocks on another. Its answer is awaited up to a
+/// deadline; a thread given up on ends once its pipe closes.
+struct Background<T>(Option<mpsc::Receiver<T>>);
+
+impl<T: Send + 'static> Background<T> {
+    fn start(work: Option<impl FnOnce() -> T + Send + 'static>) -> Background<T> {
+        Background(work.map(|work| {
+            let (send, answer) = mpsc::channel();
+            thread::spawn(move || drop(send.send(work())));
+            answer
+        }))
+    }
+
+    /// The answer by `until`: `Some(None)` with no work, `None` past the deadline.
+    fn within(self, until: Instant) -> Option<Option<T>> {
+        match self.0 {
+            None => Some(None),
+            Some(answer) => answer
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .ok()
+                .map(Some),
+        }
+    }
+}

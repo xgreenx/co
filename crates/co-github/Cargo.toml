@@ -1,0 +1,32 @@
+[package]
+name = "co-github"
+description = "GitHub reads and writes through `gh`, each with a deadline, and the verdict carries they feed."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 1
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+indexmap.workspace = true
+jiff.workspace = true
+lru.workspace = true
+percent-encoding.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

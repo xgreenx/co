@@ -1,0 +1,4 @@
+# `co update` sets both itself, and a variable already set wins over its line here.
+[env]
+CO_SETTINGS = { value = "crates/co-fixtures/build/company.toml", relative = true }
+CO_BUILD = { value = "crates/co-fixtures/build", relative = true }

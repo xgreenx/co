@@ -1,0 +1,149 @@
+//! The pull requests that request the owner's review and no open task links. The standing review task's team lead is
+//! told of each request at each head no task reviewed since, once: at a webhook event naming it, and from one search of
+//! GitHub as the daemon starts, for what no webhook said while none ran. The watcher's own log, read once, says what
+//! was told, so a restart repeats nothing.
+
+use crate::hook::logged::Logged;
+use crate::hook::notices::{Linked, Untold, since};
+use co_core::company::OWNER;
+use co_core::{At, PullRequestRef, StaffLimits};
+use co_github::{Asked, GitHub, Head, SearchKind};
+use co_ledger::needs::REVIEW_REQUESTED;
+use co_messages::members::KeptStaff;
+use co_messages::messages::record::Wake;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// Who reviews the pull requests that request the owner's review, and on whose repositories.
+pub struct Reviews {
+    /// The standing task, whose team lead is told.
+    pub task: String,
+    /// The accounts whose repositories are read.
+    pub owners: Vec<String>,
+}
+
+impl Reviews {
+    /// Whether `pr` is on one of the accounts.
+    fn covers(&self, pr: &PullRequestRef) -> bool {
+        let owner = pr.repo.as_str().split('/').next();
+        owner.is_some_and(|owner| self.owners.iter().any(|account| account.eq_ignore_ascii_case(owner)))
+    }
+
+    /// How the notice of the request `asked` of `pr` at `sha` opens, whatever the rest says: one of that opening
+    /// told the request.
+    fn opening(&self, pr: &PullRequestRef, sha: &str, asked: &Asked) -> String {
+        let since = since(asked.at);
+        format!("{}: {pr} requests {OWNER}'s review at {sha}{since}, ", self.task)
+    }
+
+    /// The notice that opens with `opening`, of a PR GitHub reads as `head`.
+    fn text(&self, opening: &str, head: &Head) -> String {
+        let Head {
+            author,
+            additions,
+            deletions,
+            files,
+            ..
+        } = head;
+        let task = &self.task;
+        format!(
+            "{opening}by {author} (+{additions}/-{deletions}, files: {files}).\n\
+             Hand it to an idle member, who links it to {task} and reviews that head."
+        )
+    }
+}
+
+/// The review requests' reads: the tasks and the roster, GitHub, and whether the start's search ended.
+pub(crate) struct Requests<G> {
+    reviews: Reviews,
+    staff: Arc<KeptStaff>,
+    limits: StaffLimits,
+    github: Arc<G>,
+    searched: bool,
+}
+
+impl<G: GitHub> Requests<G> {
+    /// The requests `reviews` names, read through `staff` and `github`, for a lead `limits` do not keep off; none
+    /// searched yet.
+    pub(crate) fn of(reviews: Reviews, staff: Arc<KeptStaff>, limits: StaffLimits, github: Arc<G>) -> Requests<G> {
+        Requests {
+            reviews,
+            staff,
+            limits,
+            github,
+            searched: false,
+        }
+    }
+
+    /// Searches GitHub for the open PRs that request the owner's review, and tells through `log` each no open task
+    /// links. Once it ended it searches no more; one whose search, read or notice failed runs again at the next event.
+    pub(crate) fn search(&mut self, log: &mut Logged) {
+        if self.searched {
+            return;
+        }
+        let owners: Vec<&str> = self.reviews.owners.iter().map(String::as_str).collect();
+        let hits = match self.github.search(SearchKind::Prs, &owners, &[&REVIEW_REQUESTED]) {
+            Ok(hits) => hits,
+            Err(e) => {
+                tracing::warn!(error = %e, "co watch.github: the PRs requesting the owner's review were not searched");
+                return;
+            }
+        };
+        let prs: Vec<PullRequestRef> = hits.iter().filter_map(|hit| hit.url.parse().ok()).collect();
+        self.searched = self.tell(log, &prs).is_ok();
+    }
+
+    /// Tells the review task's team lead through `log` of each of `prs` that requests the owner's review, unless an
+    /// open task links it, a task, a closed one too, holds a verdict at its head later than the request, or the request
+    /// was told at that head: one read of GitHub for them all, none when every one is linked. Untold when a read or a
+    /// notice failed.
+    pub(crate) fn tell(&self, log: &mut Logged, prs: &[PullRequestRef]) -> Result<(), Untold> {
+        let task = &self.reviews.task;
+        let read = self.staff.read(|index, roster| {
+            let unlinked = |pr: &&PullRequestRef| Linked::find(index, &pr.to_string()).is_none();
+            let covered = prs.iter().filter(|pr| self.reviews.covers(pr));
+            let unlinked: Vec<PullRequestRef> = covered.filter(unlinked).cloned().collect();
+            let asked: HashSet<&PullRequestRef> = unlinked.iter().collect();
+            let verdicts = index.tasks().flat_map(|task| &task.verdicts);
+            let judged = verdicts.filter_map(|verdict| {
+                let pr: PullRequestRef = verdict.body.subject.parse().ok()?;
+                let sha = verdict.body.sha.clone()?;
+                asked.contains(&pr).then_some((pr, sha, verdict.at))
+            });
+            let judged: Vec<(PullRequestRef, String, At)> = judged.collect();
+            let review = index.open().find(|open| open.id == *task);
+            let lead = review.and_then(|review| review.lead(&roster.gone(&self.limits)));
+            (unlinked, judged, lead.map(str::to_owned))
+        });
+        let (unlinked, judged, lead) = read.map_err(|e| {
+            tracing::warn!(error = %e, "co watch.github: the tasks linking a review request were not read");
+            Untold
+        })?;
+        if unlinked.is_empty() {
+            return Ok(());
+        }
+        let Some(lead) = lead else {
+            tracing::warn!(%task, "co watch.github: no open review task has a team lead to tell of a review request");
+            return Ok(());
+        };
+        let heads = self.github.heads(&unlinked).map_err(|e| {
+            tracing::warn!(prs = unlinked.len(), error = %e, "co watch.github: unlinked PRs were not read");
+            Untold
+        })?;
+        // A request GitHub gives no time for counts as older than any verdict.
+        let reviewed = |pr: &PullRequestRef, sha: &str, asked: &Asked| {
+            let mut verdicts = judged.iter().filter(|(judged, _, _)| judged == pr);
+            verdicts.any(|(_, head, at)| head == sha && Some(*at) > asked.at)
+        };
+        for (pr, head) in &heads {
+            let Some(asked) = head.asks_owner().filter(|asked| !reviewed(pr, &head.sha, asked)) else {
+                continue;
+            };
+            let opening = self.reviews.opening(pr, &head.sha, asked);
+            if !log.opened(&opening)? {
+                log.once(&lead, &self.reviews.text(&opening, head), Wake::Now)?;
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,60 @@
+# The sample company's trigger rules: when each fires, and the line it says or the fact it delivers.
+
+# The commands whose failure is no news.
+tried = ["co", "cargo", "grep", "ls", "git diff", "git merge"]
+
+[[rule]]
+name = "long-sleep"
+when = [{ sleep = "60" }]
+say = { live = true, line = "That sleep held your turn. Start the slow command beside it." }
+
+[[rule]]
+name = "cut-variable"
+when = ["cut_variable"]
+say = { live = true, line = "zsh cut the word after `$VAR:`. Write `${VAR}:` with braces." }
+
+[[rule]]
+name = "long-output"
+when = ["long_output"]
+say = { live = true, line = "That output was too long. Read the part you need from its file." }
+
+[[rule]]
+name = "hidden-exit"
+when = [{ hidden_exit = [
+    "co", "co-current", "cargo", "git push", "git merge", "git rebase", "git worktree",
+    "pnpm", "npm", "npx", "python3 unittest", "python3 pytest",
+] }]
+say = { live = true, line = "The pipe hid that command's exit code. Read that it passed before you go on." }
+
+[[rule]]
+name = "bare-number"
+when = ["bare_number"]
+say = { live = true, line = "Write each pull request as its full link." }
+
+[[rule]]
+name = "refused-sed"
+when = [{ output = '(?s)^Permission to use Bash with command .*\bsed\s+-n\b.* has been denied\.' }]
+say = { live = true, line = "A rule refused the whole line. Read the file with Read, `cat` or `tail`." }
+
+[[rule]]
+name = "refused-plugins"
+when = [{ output = '(?s)^Permission to use Bash with command .*\.claude/plugins\b.* has been denied\.' }]
+say = { live = true, line = "That folder is closed. Leave it out and run the others as plain commands." }
+
+[[rule]]
+name = "manager-alone"
+when = [{ message = '/acme/site/pull/\d' }]
+say = { live = true, line = "A pull request of the site is reviewed by the manager alone." }
+
+[[rule]]
+name = "rust"
+when = ["rust"]
+deliver = [{ fact = "Read the Rust rules before you write Rust." }]
+
+[[rule]]
+name = "task-finished"
+when = [
+    { call = "\\b(gh|co) pr merge\\b|\\bco task close\\b" },
+    { output = "/pull/\\d+ merged at [0-9a-f]{40}\\b" },
+]
+deliver = [{ fact = "A finished task leaves no build folder behind." }]

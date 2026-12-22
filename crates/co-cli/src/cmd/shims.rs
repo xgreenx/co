@@ -1,0 +1,180 @@
+//! `shims` and `gh-app`: the gh and git shims and the GitHub App token.
+
+use std::env;
+use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::Subcommand;
+use co_command::ghapp::{App, AppConfig, GhApp, Operation};
+use co_command::git::GitSettings;
+use co_command::shim::{Advice, Public, Shim};
+use co_core::{Build, Env, Refusal};
+use co_messages::queue::QueueCheck;
+
+use crate::cmd::env_file::EnvFile;
+use crate::{Checked, Command, Context};
+
+/// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
+#[derive(Debug, Subcommand)]
+pub enum ShimsArgs {
+    /// SessionStart: puts the checkout's bin/shims first on PATH for every Bash command of the session, and says
+    /// which git variable the session was given otherwise than co's git settings.
+    Shims,
+    /// The GitHub App's installation tokens: GH_TOKEN for gh, and git's credential helper.
+    #[command(subcommand)]
+    GhApp(GhAppArgs),
+}
+
+impl Command for ShimsArgs {
+    fn queue(&self) -> QueueCheck {
+        match self {
+            // git and gh run it on every call, and they run with no gate or refusal; a session's start runs
+            // `shims` before it reads anything.
+            ShimsArgs::Shims | ShimsArgs::GhApp(_) => QueueCheck::Read,
+        }
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        match self {
+            ShimsArgs::Shims => {
+                // Claude Code sets the session's variables from `.claude/settings.json` before SessionStart runs.
+                let env = Env::current();
+                if let Some(differs) = GitSettings::SESSION.first_difference(&env) {
+                    writeln!(
+                        ctx.out,
+                        "co shims: the session's git settings differ from co's at {differs}"
+                    )
+                    .map_err(|e| Refusal::new(format!("shims: {e}")))?;
+                }
+                let checkout = Checkout::of_binary().map_err(|e| Refusal::new(format!("shims: {e}")))?;
+                if let Some(env_file) = EnvFile::of(&env) {
+                    env_file
+                        .append(&checkout.export())
+                        .map_err(|e| Refusal::new(format!("shims: {}: {e}", env_file.0.display())))?;
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+            ShimsArgs::GhApp(call) => Ok(call.run()),
+        }
+    }
+}
+
+/// The checkout this binary lives in, as `bin/co` finds its own: the folder above its `bin`, its links resolved.
+pub struct Checkout(PathBuf);
+
+impl Checkout {
+    /// The checkout of the running binary.
+    pub fn of_binary() -> io::Result<Checkout> {
+        let binary = env::current_exe()?.canonicalize()?;
+        binary
+            .parent()
+            .and_then(Path::parent)
+            .map(|checkout| Checkout(checkout.to_owned()))
+            .ok_or_else(|| io::Error::other(format!("{} lies in no checkout's bin", binary.display())))
+    }
+
+    /// The line that puts this checkout's `bin/shims` first on PATH, single-quoted for the shell.
+    pub fn export(&self) -> Vec<u8> {
+        let shims = self.0.join("bin").join("shims");
+        let mut line = b"export PATH='".to_vec();
+        for &byte in shims.as_os_str().as_bytes() {
+            match byte {
+                b'\'' => line.extend_from_slice(b"'\\''"),
+                byte => line.push(byte),
+            }
+        }
+        line.extend_from_slice(b"':\"$PATH\"\n");
+        line
+    }
+}
+
+/// A call of `gh-app`, as `bin/gh-app` takes it.
+#[derive(Debug, Subcommand)]
+pub enum GhAppArgs {
+    /// Print an installation token for one repository: GH_TOKEN for gh.
+    Token {
+        /// owner/name
+        repo: String,
+    },
+    /// git's credential helper; git runs it, with get, store or erase.
+    GitCredential {
+        /// get, store or erase; any other is ignored, as gitcredentials(7) asks of a helper.
+        operation: Operation,
+    },
+    /// The real gh, as `bin/shims/gh` runs it: a read or `gh pr merge` on the owner's login, every other call with the
+    /// App's token for its repository.
+    #[command(disable_help_flag = true)]
+    Gh {
+        /// gh's arguments.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+impl GhAppArgs {
+    /// Answers the call with the App this build's `app.toml` names, git's request read from standard input: exit 0,
+    /// or 1 with `gh-app: <why>` on standard error, as `bin/gh-app` answers.
+    fn run(self) -> ExitCode {
+        let call = match self {
+            GhAppArgs::Token { repo } => GhApp::Token(repo),
+            GhAppArgs::GitCredential { operation } => GhApp::Credential(operation),
+            GhAppArgs::Gh { args } => return gh(&args),
+        };
+        let answered = AppConfig::load(&Build::compiled()).and_then(|config| {
+            let app = App::new(config);
+            call.answer(&app, &app.cache, &mut io::stdin(), &mut io::stdout())
+        });
+        match answered {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                // Standard error may be closed; the exit code still says the call failed.
+                writeln!(io::stderr(), "gh-app: {e}").ok();
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+/// Runs the real gh with `args` in place of this process, from this folder with this process's environment, once what
+/// is wrong with the text it writes stands on standard error; returns only when it could not, with `gh-app: <why>`
+/// there.
+fn gh(args: &[String]) -> ExitCode {
+    let env = Env::current();
+    let why = match env::current_dir() {
+        Err(e) => format!("this process's folder cannot be read: {e}"),
+        Ok(cwd) => match (env.which_real("gh", &cwd), cwd.to_str()) {
+            (None, _) => "no gh on PATH besides its shim".to_owned(),
+            (_, None) => format!("{} is no UTF-8 path", cwd.display()),
+            (Some(real), Some(folder)) => run_gh(&real.display().to_string(), &env, folder, args),
+        },
+    };
+    // Standard error may be closed; the exit code still says the call failed.
+    writeln!(io::stderr(), "gh-app: {why}").ok();
+    ExitCode::FAILURE
+}
+
+/// Runs `real` with `args` in place of this process, as [`gh`] says; returns only why it could not.
+fn run_gh(real: &str, env: &Env, cwd: &str, args: &[String]) -> String {
+    let build = Build::compiled();
+    let public = match Public::of(&build) {
+        Ok(public) => public,
+        Err(e) => return format!("the repository of co's own code, in build/company.toml: {e}"),
+    };
+    let shim = Shim {
+        real,
+        env,
+        cwd,
+        public: public.as_ref(),
+    };
+    let Advice { lines, input } = match shim.advice(args, &mut io::stdin()) {
+        Ok(advice) => advice,
+        Err(e) => return format!("standard input could not be kept for gh: {e}"),
+    };
+    for line in lines {
+        // Standard error may be closed; gh still runs.
+        writeln!(io::stderr(), "gh-app: {line}").ok();
+    }
+    shim.exec_gh(args, input, &mut io::stdin(), &build).to_string()
+}

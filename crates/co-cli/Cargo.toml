@@ -1,0 +1,69 @@
+[package]
+name = "co-cli"
+description = "The `co` command."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 6
+
+[lib]
+test = false
+
+[[bin]]
+name = "co"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+# cargo_metadata: the compiler-artifact lines of `co update`'s build, which name the built `co`.
+cargo_metadata.workspace = true
+clap.workspace = true
+co-adapters.workspace = true
+co-check.workspace = true
+co-command.workspace = true
+co-core.workspace = true
+co-fidelity.workspace = true
+co-github.workspace = true
+co-ledger.workspace = true
+# co-memory: the queue of memories flagged wrong or out of date, the fact store, and the search of `co recall`.
+co-memory.workspace = true
+co-messages.workspace = true
+co-reader.workspace = true
+co-review.workspace = true
+co-roles.workspace = true
+co-session.workspace = true
+co-staff.workspace = true
+co-store.workspace = true
+# co-sys: the file a running `co msg wait` runs, which it compares with `bin/co-current` after `co update`.
+co-sys.workspace = true
+co-usage.workspace = true
+co-watch.workspace = true
+hex.workspace = true
+jiff.workspace = true
+# regex and toml: `build/triggers.toml`, the hook's plain trigger rules.
+regex.workspace = true
+rustix.workspace = true
+serde.workspace = true
+# serde_json: Claude Code's transcripts, whose first `cwd` msg ring reads.
+serde_json.workspace = true
+# shlex: the call `co decision add` asks to send again, quoted for the shell.
+shlex.workspace = true
+# sha2: the name of a binary, from its sources and settings.
+sha2.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing-subscriber.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+co-messages = { workspace = true, features = ["test-helpers"] }
+# nix: the named pipes that hold a transcript read open in the hearing tests.
+nix.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

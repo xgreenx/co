@@ -1,0 +1,585 @@
+//! A task: its log of events, its turns and who moves next.
+
+mod judged;
+mod owners;
+mod read;
+mod status;
+mod turn;
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::str::FromStr;
+
+use co_core::{
+    At, Blocker, Body, Decision, Event, Group, MANAGER, PrSettled, Resolved, Route, Row, TEAM_LEAD, Verdict,
+};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::roster::Session;
+
+pub use co_github::{Carries, MergeState, NoCarry, PrState};
+pub(crate) use judged::Judged;
+pub use owners::{Merger, Merges, Moves, Owners, Staffing};
+pub use read::{Listing, LoadError, Tasks};
+pub use turn::{Cast, Entry, Round, Seat, Seated, SeatedError, SinceSize, Turn, Turns, Who};
+
+/// A task's step in the company's flow (docs/flow.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Step {
+    /// Its intake.
+    Intake,
+    /// Its triage.
+    Triage,
+    /// Its discovery.
+    Discovery,
+    /// Its clarifications.
+    Clarification,
+    /// Its plan.
+    Planning,
+    /// Its execution.
+    Execution,
+    /// Its knowledge step.
+    Knowledge,
+    /// Its lessons.
+    Learning,
+    /// Done.
+    Done,
+}
+
+impl Step {
+    /// Every step, in the flow's order.
+    pub const ALL: [Step; 9] = [
+        Step::Intake,
+        Step::Triage,
+        Step::Discovery,
+        Step::Clarification,
+        Step::Planning,
+        Step::Execution,
+        Step::Knowledge,
+        Step::Learning,
+        Step::Done,
+    ];
+
+    /// The step as a `step` event names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Step::Intake => "intake",
+            Step::Triage => "triage",
+            Step::Discovery => "discovery",
+            Step::Clarification => "clarification",
+            Step::Planning => "planning",
+            Step::Execution => "execution",
+            Step::Knowledge => "knowledge",
+            Step::Learning => "learning",
+            Step::Done => "done",
+        }
+    }
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A text that names no step.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("no step {0:?}")]
+pub struct StepError(String);
+
+impl FromStr for Step {
+    type Err = StepError;
+
+    fn from_str(text: &str) -> Result<Step, StepError> {
+        Step::ALL
+            .into_iter()
+            .find(|step| step.name() == text)
+            .ok_or_else(|| StepError(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for Step {
+    type Error = StepError;
+
+    fn try_from(text: String) -> Result<Step, StepError> {
+        text.parse()
+    }
+}
+
+impl From<Step> for String {
+    fn from(step: Step) -> String {
+        step.name().to_owned()
+    }
+}
+
+/// A step the task took: when, by which session, to which step, and the note it was taken with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stepped {
+    /// When.
+    pub at: At,
+    /// The session that took it.
+    pub session: String,
+    /// The step.
+    pub step: Step,
+    /// Its note.
+    pub note: String,
+}
+
+/// An event of one kind as its line recorded it: when, by which session, and its body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recorded<B> {
+    /// When.
+    pub at: At,
+    /// The session that wrote it.
+    pub session: String,
+    /// What it records.
+    pub body: B,
+}
+
+impl<B: Clone> Recorded<B> {
+    fn of(event: &Event, body: &B) -> Recorded<B> {
+        Recorded {
+            at: event.at,
+            session: event.session.clone(),
+            body: body.clone(),
+        }
+    }
+}
+
+/// A log that folds to no task.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TaskError {
+    /// The log does not open with the task's creation.
+    #[error("the first event must be `created`")]
+    Uncreated,
+    /// A `step` event names no step.
+    #[error("event {number}: {source}")]
+    Step {
+        /// The event's number in the log, from 1.
+        number: usize,
+        /// Why.
+        source: StepError,
+    },
+}
+
+/// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
+/// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
+/// order its keys were first written in, as the log has them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Task {
+    /// Its id, `T-0001`.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// The repos it works in.
+    pub repos: Vec<String>,
+    /// Each member's role, by session.
+    pub members: IndexMap<String, String>,
+    /// Each member's name, by session; empty for none.
+    pub names: IndexMap<String, String>,
+    /// The repos each member works in, when its assignment or take names them; a member with none works in every
+    /// repo.
+    pub scopes: IndexMap<String, Vec<String>>,
+    /// Each plan row's last take, by row id: the taker's name and the repos it recorded.
+    pub row_takes: IndexMap<String, (String, Vec<String>)>,
+    /// The member each joined Claude session runs as, by that session.
+    pub aliases: IndexMap<String, String>,
+    /// Each bound peer reviewer, with the author whose PRs it reviews.
+    pub binds: IndexMap<String, String>,
+    /// The commit of the owner's material it is pinned to.
+    pub pin: Option<String>,
+    /// Closed only by the manager's `co step <id> done --note "finished: …"`; nothing automatic moves it past
+    /// execution.
+    pub standing: bool,
+    /// Its route, once triaged.
+    pub route: Option<Route>,
+    /// The note of its route.
+    pub route_note: String,
+    /// Each step it took, its intake at its creation first.
+    pub steps: Vec<Stepped>,
+    /// The members its close left owing a lessons row, by session, as its last `lessons-owed` record names them; none
+    /// before one, and again once it steps anywhere but done.
+    pub lessons_owed: Option<Vec<String>>,
+    /// Each linked PR, with the member that linked it.
+    pub prs: IndexMap<String, String>,
+    /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
+    pub outside: IndexMap<String, String>,
+    /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
+    pub settled: IndexMap<String, Recorded<PrSettled>>,
+    /// Each linked PR the team lead holds back until another PR, named by URL, settles: a landing order across repos
+    /// or bases that stacking cannot express.
+    pub holds: IndexMap<String, String>,
+    /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
+    pub tags: IndexMap<String, Vec<String>>,
+    /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
+    /// tags standing, since a write records the groups without them.
+    pub tagged: IndexMap<String, IndexMap<String, Vec<Group>>>,
+    /// Every verdict.
+    pub verdicts: Vec<Recorded<Verdict>>,
+    /// Each blocker, by its id.
+    pub blockers: IndexMap<String, Recorded<Blocker>>,
+    /// Each resolution, by the id of the blocker it resolves.
+    pub resolutions: IndexMap<String, Recorded<Resolved>>,
+    /// Every event, in order.
+    pub events: Vec<Event>,
+}
+
+impl Task {
+    /// Whether `name` is spelt as a task's id and folder are: `T-` and four digits or more.
+    pub fn is_id(name: &str) -> bool {
+        name.strip_prefix("T-")
+            .is_some_and(|digits| digits.len() >= 4 && digits.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    /// The task `events` write, the first of them its creation.
+    pub fn fold(id: &str, events: Vec<Event>) -> Result<Task, TaskError> {
+        let Some(Event {
+            body: Body::Created(_), ..
+        }) = events.first()
+        else {
+            return Err(TaskError::Uncreated);
+        };
+        let mut task = Task {
+            id: id.to_owned(),
+            ..Task::default()
+        };
+        for (number, event) in (1..).zip(events) {
+            task.apply(event).map_err(|source| TaskError::Step { number, source })?;
+        }
+        Ok(task)
+    }
+
+    pub(crate) fn apply(&mut self, event: Event) -> Result<(), StepError> {
+        let session = event.session.clone();
+        match &event.body {
+            Body::Created(created) => {
+                self.title.clone_from(&created.title);
+                self.repos.clone_from(&created.repos);
+                self.members.insert(session.clone(), MANAGER.to_owned());
+                self.steps.push(Stepped {
+                    at: event.at,
+                    session,
+                    step: Step::Intake,
+                    note: String::new(),
+                });
+            }
+            Body::Assigned(assigned) => {
+                let member = assigned.member.clone();
+                self.members.insert(member.clone(), assigned.role.clone());
+                self.names.insert(member.clone(), assigned.name.clone());
+                match &assigned.repo {
+                    Some(repo) if !repo.is_empty() => {
+                        self.scopes.insert(member.clone(), vec![repo.clone()]);
+                    }
+                    _ => {
+                        self.scopes.shift_remove(&member);
+                    }
+                }
+                if !assigned.reviews.is_empty() {
+                    self.binds.insert(member, assigned.reviews.clone());
+                }
+            }
+            Body::Taken(taken) => {
+                let member = taken.member.clone();
+                if self.members.get(&member) == Some(&taken.role) {
+                    // A further row of the role it holds widens its repos; a member with no scope already has every
+                    // repo.
+                    if let Some(scope) = self.scopes.get_mut(&member) {
+                        for repo in &taken.repos {
+                            if !scope.contains(repo) {
+                                scope.push(repo.clone());
+                            }
+                        }
+                    }
+                } else {
+                    self.members.insert(member.clone(), taken.role.clone());
+                    self.names.insert(member.clone(), taken.name.clone());
+                    self.scopes.insert(member.clone(), taken.repos.clone());
+                    self.binds.shift_remove(&member);
+                }
+                let take = (taken.name.clone(), taken.repos.clone());
+                self.row_takes.insert(Row::id_of(&taken.row).to_owned(), take);
+            }
+            Body::Unassigned(unassigned) => {
+                let member = &unassigned.member;
+                self.members.shift_remove(member);
+                self.names.shift_remove(member);
+                self.scopes.shift_remove(member);
+                self.binds.shift_remove(member);
+            }
+            Body::Joined(joined) => {
+                self.aliases.insert(joined.claude_session.clone(), session);
+            }
+            Body::Routed(routed) => {
+                self.route = Some(Route {
+                    name: routed.route,
+                    answers: routed.answers.clone(),
+                    agree: routed.agree.clone(),
+                });
+                self.route_note.clone_from(&routed.note);
+            }
+            Body::StepTaken(taken) => {
+                let step = taken.step.parse()?;
+                if step != Step::Done {
+                    self.lessons_owed = None;
+                }
+                self.steps.push(Stepped {
+                    at: event.at,
+                    session,
+                    step,
+                    note: taken.note.clone(),
+                });
+            }
+            Body::LessonsOwed(owed) => self.lessons_owed = Some(owed.members.clone()),
+            Body::PrLinked(linked) => {
+                self.prs.insert(linked.url.clone(), self.member_id(&session).to_owned());
+                if !linked.author.is_empty() {
+                    self.outside.insert(linked.url.clone(), linked.author.clone());
+                }
+            }
+            Body::PrOutside(outside) => {
+                self.outside.insert(outside.url.clone(), outside.author.clone());
+            }
+            Body::PrSettled(settled) if settled.state == "open" => {
+                self.settled.shift_remove(&settled.url);
+            }
+            Body::PrSettled(settled) => {
+                self.settled.insert(settled.url.clone(), Recorded::of(&event, settled));
+            }
+            Body::PrHeld(held) => {
+                self.holds.insert(held.url.clone(), held.until.clone());
+            }
+            Body::PrTagged(tagged) => {
+                let tags = self.tags.entry(tagged.url.clone()).or_default();
+                if !tags.contains(&tagged.importance) {
+                    tags.push(tagged.importance.clone());
+                }
+                let groups = self.tagged.entry(tagged.url.clone()).or_default();
+                groups.insert(tagged.importance.clone(), tagged.groups.clone());
+            }
+            Body::PrUntagged(untagged) => {
+                let kept = self.tags.get(&untagged.url).into_iter().flatten();
+                let kept = kept.filter(|t| **t != untagged.importance).cloned().collect();
+                self.tags.insert(untagged.url.clone(), kept);
+                if let Some(groups) = self.tagged.get_mut(&untagged.url) {
+                    groups.shift_remove(&untagged.importance);
+                }
+            }
+            Body::Verdict(verdict) => self.verdicts.push(Recorded::of(&event, verdict)),
+            Body::Blocker(blocker) => {
+                self.blockers.insert(blocker.id.clone(), Recorded::of(&event, blocker));
+            }
+            Body::Resolved(resolved) => {
+                self.resolutions
+                    .insert(resolved.blocker.clone(), Recorded::of(&event, resolved));
+            }
+            Body::Pinned(pinned) => {
+                self.pin.get_or_insert_with(|| pinned.commit.clone());
+            }
+            Body::Standing(_) => self.standing = true,
+            Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
+            Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
+            // A grant, a window and what they ran stay in `events`; the task's state does not turn on them.
+            Body::Granted(_)
+            | Body::Dispatched(_)
+            | Body::Merged(_)
+            | Body::RunGranted(_)
+            | Body::Ran(_)
+            | Body::WindowGranted(_)
+            | Body::DispatchStarted(_)
+            | Body::ActGranted(_)
+            | Body::Message(_) => {}
+        }
+        self.events.push(event);
+        Ok(())
+    }
+
+    /// The step it is at; a task with no step yet is at its intake.
+    pub fn step(&self) -> Step {
+        self.steps.last().map_or(Step::Intake, |s| s.step)
+    }
+
+    /// Whether it is not done.
+    pub fn open(&self) -> bool {
+        self.step() != Step::Done
+    }
+
+    /// Whether its close left the member with session `member` owing a lessons row, written or not since.
+    pub fn left_owing(&self, member: &str) -> bool {
+        !self.open() && self.lessons_owed.iter().flatten().any(|owed| owed == member)
+    }
+
+    /// Whether co's sync recorded the PR at `url` merged: a state GitHub never changes, so no one need ask it again.
+    pub fn merged(&self, url: &str) -> bool {
+        self.settled
+            .get(url)
+            .is_some_and(|settled| settled.body.state.parse() == Ok(PrState::Merged))
+    }
+
+    /// The PRs linked after its last step.
+    pub fn linked_since_step(&self) -> Vec<&str> {
+        let last = self
+            .events
+            .iter()
+            .rposition(|e| matches!(e.body, Body::StepTaken(_)))
+            .map_or(0, |at| at + 1);
+        self.events[last..]
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::PrLinked(linked) => Some(linked.url.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The assigned member behind a session id that may be a joined Claude session.
+    pub fn member_id<'a>(&'a self, session_id: &'a str) -> &'a str {
+        if self.members.contains_key(session_id) {
+            return session_id;
+        }
+        self.aliases.get(session_id).map_or(session_id, String::as_str)
+    }
+
+    /// The assigned session id `session` runs as.
+    pub fn member_of(&self, session: &Session) -> Option<&str> {
+        if let Some((member, _)) = self.members.get_key_value(&session.id) {
+            return Some(member);
+        }
+        let member = self.aliases.get(session.claude.as_deref()?)?;
+        self.members.get_key_value(member).map(|(member, _)| member.as_str())
+    }
+
+    /// The task's managers, in the order assigned.
+    pub fn managers(&self) -> Vec<&str> {
+        let managers = self.members.iter().filter(|(_, role)| *role == MANAGER);
+        managers.map(|(member, _)| member.as_str()).collect()
+    }
+
+    /// The role `session` holds.
+    pub fn role_of(&self, session: &Session) -> Option<&str> {
+        self.members.get(self.member_of(session)?).map(String::as_str)
+    }
+
+    /// The repos `session` works in on this task: every repo of the task when its assignment names none, else those
+    /// its assignment or takes name that the task still has.
+    pub fn repos_of(&self, session: &Session) -> Vec<&str> {
+        let scope = self.member_of(session).and_then(|member| self.scopes.get(member));
+        self.repos
+            .iter()
+            .filter(|repo| scope.is_none_or(|scope| scope.contains(repo)))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// The task's repos an open plan row works in: for a row a take wrote, those that take recorded, so neither a
+    /// later `co repos` change nor the taker's other rows move it; for any other row, a took cell naming another
+    /// member included, those its files cell names.
+    pub fn row_repos(&self, row: &Row) -> Vec<&str> {
+        let taken = self
+            .row_takes
+            .get(row.id())
+            .filter(|(name, _)| row.taker() == Some(name.as_str()));
+        self.repos
+            .iter()
+            .filter(|repo| match taken {
+                Some((_, repos)) => repos.contains(repo),
+                None => row.names_repo(repo),
+            })
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// The open rows whose owners author a push of `branch` to `repo`, of those a named member owns: the rows working
+    /// in it ([`Task::row_repos`]), else the rows whose files cell names only paths, narrowed to those naming the
+    /// branch when any do; and whether they are the paths-only ones, which name no push of their own and so are read
+    /// by their first owner alone.
+    pub fn author_rows<'r>(&self, rows: &'r [Row], repo: &str, branch: &str) -> (Vec<&'r Row>, bool) {
+        let names: Vec<&str> = self
+            .names
+            .values()
+            .map(String::as_str)
+            .filter(|n| !n.is_empty())
+            .collect();
+        let owned: Vec<&Row> = rows
+            .iter()
+            .filter(|row| row.first_owner(names.iter().copied()).is_some())
+            .collect();
+        let mut found: Vec<&Row> = owned
+            .iter()
+            .copied()
+            .filter(|row| self.row_repos(row).contains(&repo))
+            .collect();
+        let paths_only = found.is_empty();
+        if paths_only {
+            found = owned
+                .into_iter()
+                .filter(|row| !row.paths().is_empty() && self.row_repos(row).is_empty())
+                .collect();
+        }
+        let named: Vec<&Row> = found.iter().copied().filter(|row| row.names_branch(branch)).collect();
+        (if named.is_empty() { found } else { named }, paths_only)
+    }
+
+    /// Who fixes a PR's findings: its author, else, when the author is among `gone`, the task's lead; none for a PR
+    /// the task does not link.
+    pub fn developer(&self, url: &str, gone: &BTreeSet<String>) -> Option<&str> {
+        let author = self.prs.get(url)?;
+        if gone.contains(author) {
+            self.lead(gone)
+        } else {
+            Some(author)
+        }
+    }
+
+    /// The members, not among `gone`, whose role is one of `roles`.
+    fn holding(&self, roles: &[&str], gone: &BTreeSet<String>) -> Vec<&str> {
+        self.members
+            .iter()
+            .filter(|(member, role)| roles.contains(&role.as_str()) && !gone.contains(*member))
+            .map(|(member, _)| member.as_str())
+            .collect()
+    }
+
+    /// Who runs the task: its first team lead not among `gone`, else its manager.
+    pub fn lead(&self, gone: &BTreeSet<String>) -> Option<&str> {
+        [TEAM_LEAD, MANAGER].into_iter().find_map(|role| {
+            self.members
+                .iter()
+                .find(|(member, held)| *held == role && !gone.contains(*member))
+                .map(|(member, _)| member.as_str())
+        })
+    }
+
+    /// The member whose verdicts on a PR are its self-review: the one that linked it, none when someone outside the
+    /// company opened it.
+    pub fn self_reviewer(&self, url: &str) -> Option<&str> {
+        if self.outside.contains_key(url) {
+            return None;
+        }
+        self.prs.get(url).map(String::as_str)
+    }
+
+    /// Whether a PR is linked, no verdict was `changes` and nobody was blocked.
+    pub fn quiet(&self) -> bool {
+        let changes = self.verdicts.iter().any(|v| v.body.decision == Decision::Changes);
+        !self.prs.is_empty() && self.blockers.is_empty() && !changes
+    }
+
+    /// The blockers no resolution answered.
+    pub fn open_blockers(&self) -> Vec<&Blocker> {
+        self.blockers
+            .iter()
+            .filter(|(id, _)| !self.resolutions.contains_key(*id))
+            .map(|(_, blocker)| &blocker.body)
+            .collect()
+    }
+
+    /// Every subject the task links or holds a verdict on.
+    pub fn subjects(&self) -> BTreeSet<&str> {
+        let verdicts = self.verdicts.iter().map(|v| v.body.subject.as_str());
+        self.prs.keys().map(String::as_str).chain(verdicts).collect()
+    }
+}

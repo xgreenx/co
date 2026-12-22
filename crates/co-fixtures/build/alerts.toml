@@ -1,0 +1,12 @@
+# The alerts read from each cluster, and who is told.
+names = ["SiteFailureShare", "SiteDown"]
+to = "team-lead"
+daily = "07:00"
+
+[[cluster]]
+context = "acme-testnet"
+deployment = "testnet"
+
+[[cluster]]
+context = "acme-mainnet"
+deployment = "mainnet"

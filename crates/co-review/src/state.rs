@@ -1,0 +1,231 @@
+//! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now, its checks,
+//! each reviewer's last verdict with the head it judged, and what people wrote since the last push.
+
+use std::fmt;
+
+use co_core::{At, Decision, PullRequestRef, Refusal};
+use co_github::{Activity, Ci, GitHub, GitHubError, MergeState, MergeStatus, Note, PrState, RollupState};
+use co_ledger::needs::Blocked;
+use co_store::task::{Task, Tasks};
+use indexmap::IndexMap;
+
+use crate::company::{Company, CompanyError};
+
+/// A PR as GitHub has it: its checks, its merge state, and its pushes and notes.
+#[derive(Clone, Debug)]
+pub struct Standing {
+    /// Its link.
+    pub pr: PullRequestRef,
+    /// Its head, whether it is a draft, its base and its checks.
+    pub ci: Ci,
+    /// Whether its merge button works now.
+    pub merge: MergeState,
+    /// Its last push and its notes.
+    pub activity: Activity,
+}
+
+/// A reviewer's last verdict on a PR.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastVerdict {
+    /// The position it was given in.
+    pub role: String,
+    /// Who gave it.
+    pub by: String,
+    /// The decision.
+    pub decision: Decision,
+    /// The head it judged.
+    pub sha: String,
+    /// When it was given.
+    pub at: At,
+}
+
+/// What `co pr state` prints.
+#[derive(Clone, Debug)]
+pub struct State {
+    /// The PR as GitHub has it.
+    pub standing: Standing,
+    /// The task that links it, and each reviewer's last verdict there; none when no task does.
+    pub reviews: Option<(String, Vec<LastVerdict>)>,
+}
+
+impl Standing {
+    /// How many characters of a sha a line names.
+    const SHORT: usize = 12;
+    /// The most characters of a note's first line a line quotes; its link holds the rest.
+    const QUOTED: usize = 200;
+
+    /// `pr` as `github` answers it now.
+    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<Standing, Refusal> {
+        let failed = |e: GitHubError| Refusal::new(e.to_string());
+        let unread = || Refusal::new(format!("GitHub shows no {pr}."));
+        let asked = [pr.clone()];
+        Ok(Standing {
+            pr: pr.clone(),
+            ci: github.checks(&asked).map_err(failed)?.remove(pr).ok_or_else(unread)?,
+            merge: github
+                .merge_states(&asked)
+                .map_err(failed)?
+                .remove(pr)
+                .ok_or_else(unread)?,
+            activity: github.activity(&asked).map_err(failed)?.remove(pr).ok_or_else(unread)?,
+        })
+    }
+
+    /// What people of the repo said since the last push, oldest first; all of it where the newest commits hold no push.
+    pub fn said(&self) -> impl Iterator<Item = &Note> {
+        let pushed = self.activity.pushed;
+        self.activity
+            .notes
+            .iter()
+            .filter(move |note| note.asks() && pushed.is_none_or(|pushed| note.at > pushed))
+    }
+
+    /// Whether the PR merges now, in words, with GitHub's own word.
+    fn mergeable(&self) -> String {
+        let status = self.merge.status;
+        match (status, Blocked::of(Some(&self.merge))) {
+            (MergeStatus::Unknown, _) => "not known yet, GitHub is working it out: ask again".to_owned(),
+            (MergeStatus::Unstable, _) => "yes, with a check failing or running".to_owned(),
+            (_, Some(blocked)) => format!("no, {blocked} ({status})"),
+            (_, None) => format!("yes ({status})"),
+        }
+    }
+
+    /// The head's checks: the ones that failed by name, the ones billing kept from starting apart.
+    fn checks(&self) -> String {
+        let (refused, failed): (Vec<_>, Vec<_>) =
+            self.ci.failing.iter().partition(|name| self.ci.refused.contains(name));
+        let named = |what: &str, names: Vec<&String>| {
+            let names: Vec<&str> = names.into_iter().map(String::as_str).collect();
+            (!names.is_empty()).then(|| format!("{what}: {}", names.join(", ")))
+        };
+        let parts: Vec<String> = [named("failed", failed), named("never started, billing", refused)]
+            .into_iter()
+            .flatten()
+            .collect();
+        match (parts.is_empty(), self.ci.state) {
+            (false, _) => parts.join("; "),
+            (true, None) => "none".to_owned(),
+            (true, Some(RollupState::Success)) => format!("{} passed", self.ci.passed.len()),
+            (true, Some(state)) => state.to_string(),
+        }
+    }
+
+    /// The start of a sha.
+    fn short(sha: &str) -> String {
+        sha.chars().take(Self::SHORT).collect()
+    }
+
+    /// The first line of `text` that says something, without control characters and cut at [`Self::QUOTED`].
+    fn opening(text: &str) -> String {
+        let line = text
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
+        let mut shown: String = line.chars().filter(|c| !c.is_control()).take(Self::QUOTED).collect();
+        if line.chars().count() > Self::QUOTED {
+            shown.push('…');
+        }
+        shown
+    }
+}
+
+/// A note as a line names it: who, when and where, then the start of its text.
+pub(crate) struct Quoted<'n>(pub(crate) &'n Note);
+
+impl fmt::Display for Quoted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Quoted(note) = self;
+        writeln!(f, "- {} at {}, {}", note.author, note.at, note.url)?;
+        match Standing::opening(&note.text) {
+            opening if opening.is_empty() => Ok(()),
+            opening => writeln!(f, "  > {opening}"),
+        }
+    }
+}
+
+impl LastVerdict {
+    /// Each reviewer's last verdict on the PR `url` in `task`, by member and position, in the order they first spoke.
+    fn all(task: &Task, url: &str) -> Vec<LastVerdict> {
+        let mut last: IndexMap<(&str, &str), LastVerdict> = IndexMap::new();
+        for entry in task.thread(url) {
+            let Some(verdict) = entry.verdict() else { continue };
+            let member = task.member_id(&entry.event.session);
+            let by = match verdict.name.as_str() {
+                "" => task.names.get(member).map_or(member, String::as_str),
+                name => name,
+            };
+            last.insert(
+                (member, verdict.role.as_str()),
+                LastVerdict {
+                    role: verdict.role.clone(),
+                    by: by.to_owned(),
+                    decision: verdict.decision,
+                    sha: verdict.sha.clone().unwrap_or_default(),
+                    at: entry.event.at,
+                },
+            );
+        }
+        last.into_values().collect()
+    }
+}
+
+impl Company<'_> {
+    /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
+    pub fn state(&self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+        let url = pr.to_string();
+        let listing = self.store.tasks()?;
+        let reviews = listing
+            .task_of(&url)
+            .map(|task| (task.id.clone(), LastVerdict::all(task, &url)));
+        Ok(State {
+            standing: Standing::read(github, pr)?,
+            reviews,
+        })
+    }
+}
+
+impl fmt::Display for State {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let standing = &self.standing;
+        let (ci, merge) = (&standing.ci, &standing.merge);
+        let draft = if ci.draft { ", draft" } else { "" };
+        writeln!(f, "{}: {}{draft}", standing.pr, merge.state)?;
+        writeln!(f, "head: {} into {}", ci.head, ci.base)?;
+        if merge.state == PrState::Open {
+            writeln!(f, "mergeable: {}", standing.mergeable())?;
+        }
+        writeln!(f, "checks: {}", standing.checks())?;
+        match &self.reviews {
+            None => writeln!(f, "verdicts: no task links it")?,
+            Some((task, last)) if last.is_empty() => writeln!(f, "verdicts in {task}: none")?,
+            Some((task, last)) => {
+                writeln!(f, "verdicts in {task}:")?;
+                for verdict in last {
+                    let LastVerdict {
+                        role,
+                        by,
+                        decision,
+                        sha,
+                        ..
+                    } = verdict;
+                    match sha == &ci.head {
+                        true => writeln!(f, "- {role} {by}: {decision} at this head")?,
+                        false => writeln!(
+                            f,
+                            "- {role} {by}: {decision} at {}, not this head",
+                            Standing::short(sha)
+                        )?,
+                    }
+                }
+            }
+        }
+        let said: Vec<&Note> = standing.said().collect();
+        if said.is_empty() {
+            return writeln!(f, "people since the last push: nothing");
+        }
+        writeln!(f, "people since the last push:")?;
+        said.into_iter().try_for_each(|note| write!(f, "{}", Quoted(note)))
+    }
+}

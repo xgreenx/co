@@ -1,0 +1,92 @@
+//! A repository's name parses only as `owner/name` and prints lowercase; a text links one pull request, or none that
+//! can be told; a subject is a PR, a release, a push or the route.
+
+use co_core::{PullRequestRef, Repo, Subject};
+
+/// `owner/name` in any case reads, and prints lowercase.
+#[test]
+fn a_repo_reads_lowercase() {
+    let repo: Repo = "Acme/Site".parse().expect("a repo");
+    assert_eq!(repo.to_string(), "acme/site");
+    assert_eq!(repo, "acme/site".parse().expect("a repo"));
+}
+
+/// Any other spelling gh or GitHub may read as some repo is refused.
+#[test]
+fn another_spelling_of_a_repo_is_refused() {
+    for text in [
+        "https://github.com/o/r",
+        "github.com/o/r",
+        "git@github.com:o/r",
+        "o/r.git",
+        "o/r.GIT",
+        "{owner}/{repo}",
+        "../r",
+        "o/..",
+        "./r",
+        "o/.",
+        "o",
+        "o/r/x",
+        "",
+    ] {
+        assert!(text.parse::<Repo>().is_err(), "{text:?}");
+    }
+}
+
+/// Break: take the first link of a text that links two, and an ask about both reads as one about the first.
+#[test]
+fn a_text_that_links_one_pull_request_names_it() {
+    let one = "https://github.com/acme/site/pull/12";
+    for text in [
+        one.to_owned(),
+        format!("Review {one}, please."),
+        format!("{one} is ready: see {one}/files"),
+        format!("{one} (https://github.com/Acme/Site/pull/12)"),
+        format!("{one}, for https://github.com/acme/site/issues/7"),
+    ] {
+        let named = PullRequestRef::sole_link(&text).map(|pr| pr.to_string());
+        assert_eq!(named.as_deref(), Some(one), "{text:?}");
+    }
+    for text in [
+        String::new(),
+        "PR 12 is ready".to_owned(),
+        format!("{one} and https://github.com/acme/site/pull/123"),
+        format!("{one} and https://github.com/acme/infra/pull/12"),
+    ] {
+        assert_eq!(PullRequestRef::sole_link(&text), None, "{text:?}");
+    }
+}
+
+#[test]
+fn each_subject_reads_and_prints_as_written() {
+    for text in [
+        "https://github.com/acme/site/pull/12",
+        "release:acme/site@v1.2.0",
+        "push:acme/site@dev-1/fix",
+        "route",
+    ] {
+        let subject: Subject = text.parse().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(subject.to_string(), text);
+    }
+}
+
+/// Break: name the PR link alone, and a release without its tag is told to be a PR's link.
+#[test]
+fn a_text_that_is_no_subject_is_refused_with_each_form() {
+    for text in ["release:acme/site", "push:acme/site.git@x", "12", ""] {
+        let refused = text.parse::<Subject>().expect_err(text).to_string();
+        for form in [
+            "/pull/<n>",
+            "release:<owner>/<repo>@<tag>",
+            "push:<owner>/<repo>@<branch>",
+            "route",
+        ] {
+            assert!(refused.contains(form), "{refused}");
+        }
+    }
+    let refused = "release:o/r@v1"
+        .parse::<PullRequestRef>()
+        .expect_err("no PR")
+        .to_string();
+    assert!(!refused.contains("<tag>"), "{refused}");
+}

@@ -1,0 +1,186 @@
+//! The checks duty: when each check runs, what is told of it, and which rows `checks.toml` may hold.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::time::Duration;
+
+use co_core::{Env, MANAGER, System};
+use co_fixtures::Program as _;
+use co_messages::messages::record::Wake;
+use co_watch::checks::{Check, Checks, ChecksTold};
+use co_watch::duty::{Duty, RETRY, Tell};
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+/// Two checks: one told once a day, one looked at every ten minutes.
+const ROWS: &str = r#"
+[[check]]
+name = "disk"
+run = "disk"
+every = "1d"
+to = "manager"
+
+[[check]]
+name = "queue"
+run = "queue"
+every = "10m"
+to = "team-lead"
+"#;
+const NOON: &str = "2026-12-08T12:00:00Z";
+
+/// A main checkout with a `checks.toml` and its programs.
+struct Checkout(TempDir);
+
+impl Checkout {
+    fn new() -> Checkout {
+        let root = tempfile::tempdir().expect("a checkout");
+        fs::create_dir_all(root.path().join("build/checks")).expect("its folders");
+        Checkout(root)
+    }
+
+    fn program(&self, name: &str, text: &str) {
+        let path = self.root().join("build/checks").join(name);
+        path.script(&format!("#!/bin/sh\n{text}\n")).expect("a program");
+    }
+
+    fn load(&self, rows: &str) -> Result<Vec<Check>, String> {
+        let path = self.0.path().join("build/checks.toml");
+        fs::write(&path, rows).expect("the rows");
+        Check::load(&path).map_err(|e| e.to_string().replace(&path.display().to_string(), "checks.toml"))
+    }
+
+    fn duty(&self) -> Checks<System> {
+        Checks::new(
+            self.load(ROWS).expect("the checks"),
+            self.0.path().to_owned(),
+            System::default(),
+            Env::current(),
+        )
+    }
+
+    fn root(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+fn at(time: &str) -> Timestamp {
+    time.parse().expect("a time")
+}
+
+/// Break: run each check at every pass, forget the times with the daemon, or wait for the longest pace.
+#[test]
+fn each_check_runs_at_its_pace_across_a_restart_and_what_it_prints_is_told() {
+    let checkout = Checkout::new();
+    checkout.program("disk", "echo ran >> disk.log; echo 'The disk is full.'");
+    checkout.program("queue", "echo ran >> queue.log");
+    let mut told = ChecksTold::default();
+    let mut duty = checkout.duty();
+
+    let first = duty.pass(&mut told, at(NOON)).expect("a pass");
+    assert_eq!(first, [Tell::notice(MANAGER, "The disk is full.", Wake::Now)]);
+    assert_eq!(duty.every(at(NOON)), Duration::from_secs(600));
+
+    let mut restarted = checkout.duty();
+    let later = at("2026-12-08T12:04:00Z");
+    assert!(restarted.pass(&mut told, later).expect("a pass").is_empty());
+    assert_eq!(restarted.every(later), Duration::from_secs(360));
+    restarted.pass(&mut told, at("2026-12-08T12:10:00Z")).expect("a pass");
+    let runs = |log: &str| {
+        fs::read_to_string(checkout.root().join(log))
+            .expect("a log")
+            .lines()
+            .count()
+    };
+    assert_eq!((runs("disk.log"), runs("queue.log")), (1, 2));
+
+    assert_eq!(
+        restarted.pass(&mut told, at("2026-12-09T12:00:00Z")).expect("a pass"),
+        first
+    );
+}
+
+/// Break: record a failed run, and the check is quiet for a day; or let it end the pass, and the next check waits.
+#[test]
+fn a_failed_check_is_told_nobody_stays_due_and_holds_up_no_other() {
+    let checkout = Checkout::new();
+    checkout.program("disk", "echo half; exit 3");
+    checkout.program("queue", "echo 'Four wait.'");
+    let mut told = ChecksTold::default();
+    let mut duty = checkout.duty();
+
+    let told_first = duty.pass(&mut told, at(NOON)).expect("a pass");
+    assert_eq!(told_first, [Tell::notice("team-lead", "Four wait.", Wake::Now)]);
+    assert_eq!(duty.every(at(NOON)), RETRY);
+
+    checkout.program("disk", "echo whole");
+    let told_next = duty.pass(&mut told, at("2026-12-08T12:05:00Z")).expect("a pass");
+    assert_eq!(told_next, [Tell::notice(MANAGER, "whole", Wake::Now)]);
+}
+
+/// Break: hand the daemon's environment on, follow a link, or send all that is printed.
+#[test]
+fn a_check_gets_a_small_environment_and_is_a_file_of_the_folder_and_its_text_is_cut() {
+    let checkout = Checkout::new();
+    checkout.program(
+        "disk",
+        "/usr/bin/env | /usr/bin/cut -d= -f1 | /usr/bin/sort | /usr/bin/tr '\\n' ' '",
+    );
+    checkout.program("queue", "/usr/bin/head -c 5000 /dev/zero | /usr/bin/tr '\\0' x");
+    let given = ["HOME", "PATH", "LANG", "GH_TOKEN", "HTTPS_PROXY"].map(|name| (name.into(), "/x".into()));
+    let mut duty = Checks::new(
+        checkout.load(ROWS).expect("the checks"),
+        checkout.root().to_owned(),
+        System::default(),
+        Env(BTreeMap::from(given)),
+    );
+    let tells = duty.pass(&mut ChecksTold::default(), at(NOON)).expect("a pass");
+    let names: Vec<&str> = tells[0].text.split(' ').collect();
+    assert!(
+        names.contains(&"HOME") && names.contains(&"LANG") && names.contains(&"PATH"),
+        "{names:?}"
+    );
+    assert!(
+        !names.contains(&"GH_TOKEN") && !names.contains(&"HTTPS_PROXY"),
+        "{names:?}"
+    );
+    assert!(tells[1].text.ends_with("\n… cut at 4000 characters"));
+    assert!(tells[1].text.chars().count() < 4_100);
+
+    let queue = checkout.root().join("build/checks/queue");
+    fs::remove_file(&queue).expect("the program goes");
+    symlink("/bin/echo", &queue).expect("a link");
+    let tells = checkout
+        .duty()
+        .pass(&mut ChecksTold::default(), at(NOON))
+        .expect("a pass");
+    assert_eq!(tells.len(), 1, "the link is not followed");
+}
+
+/// Break: join the name unchecked, and a row starts any program of the machine.
+#[test]
+fn a_row_names_a_file_of_the_folder_a_pace_and_a_name_of_its_own() {
+    let checkout = Checkout::new();
+    let row = |run: &str, every: &str| {
+        let row = format!("[[check]]\nname = \"a\"\nrun = \"{run}\"\nevery = \"{every}\"\nto = \"manager\"\n");
+        checkout.load(&row).map(|checks| checks.len())
+    };
+    assert_eq!(row("a", "1d"), Ok(1));
+    for outside in ["/bin/sh", "../a", "..", ".", "a/b", "a/", "./a", ""] {
+        let refused = row(outside, "1d").expect_err(outside);
+        assert!(
+            refused.contains(&format!("{outside:?} is no name of a file in build/checks")),
+            "{refused}"
+        );
+    }
+    for short in ["59s", "0s", "-1h"] {
+        let refused = row("a", short).expect_err(short);
+        assert!(refused.contains("a check runs once a minute at most"), "{refused}");
+    }
+    assert!(row("a", "daily").is_err());
+
+    let twice = checkout.load(&format!("{ROWS}{ROWS}")).expect_err("two of a name");
+    assert_eq!(twice, "checks.toml: two checks are named disk");
+    assert_eq!(checkout.load("# None.\n").map(|checks| checks.len()), Ok(0));
+}

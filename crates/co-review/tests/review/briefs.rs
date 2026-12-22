@@ -1,0 +1,237 @@
+//! test_flow.py's Briefs: what `co plan` tells the members a written row names, and to whom a row it frees goes.
+
+use std::collections::BTreeSet;
+use std::fs;
+
+use co_core::{DecisionId, Limit, MemberName, Never, StaffLimits};
+use co_review::plan::{HandFile, Planned};
+use co_review::take::Takes;
+use co_store::roster::{Roster, Session};
+use co_store::task::{Task, Tasks};
+
+use crate::fixture::{Desk, Outcome};
+
+/// A plan whose row A the developer owns.
+const OWNED: &str = "| task | owner | files it owns |\n|---|---|---|\n\
+| A. `next_owners` | dry-developer | `build/co/task.py` |\n";
+
+/// `after` as a write of the plan that held `before`.
+fn planned(before: &str, after: &str) -> Planned {
+    Planned {
+        file: HandFile::Plan,
+        before: before.to_owned(),
+        after: after.to_owned(),
+    }
+}
+
+/// test_an_assignment_briefs_the_member_with_its_plan_rows and test_an_assignment_before_the_plan_says_the_part_comes
+/// _in_it. Breaks: read no rows from plan.md, and an assigned member hears nothing of its row; name another member's
+/// rows, and it reads the developer's.
+#[test]
+fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome {
+    let desk = Desk::open()?;
+    let co = desk.co("manager");
+    let folder = desk.store().root().join(&desk.task);
+    let brief = |part: &str| {
+        format!(
+            "{} Gate dry run: you are its developer. Intake: {}.\n{part}Answer in a line once you have started, or \
+             say what blocks it.",
+            desk.task,
+            folder.join("intake.md").display()
+        )
+    };
+    assert_eq!(
+        co.brief(&desk.task, "local_peer", None)?,
+        brief("Your part comes in the plan.\n")
+    );
+    fs::write(desk.path("plan.md"), OWNED)?;
+    let rows = format!(
+        "Your rows of {}:\n| A. `next_owners` | dry-developer | `build/co/task.py` |\n",
+        folder.join("plan.md").display()
+    );
+    assert_eq!(co.brief(&desk.task, "local_developer", None)?, brief(&rows));
+    assert_eq!(
+        co.brief(&desk.task, "local_peer", None)?,
+        brief("Your part comes in the plan.\n")
+    );
+    Ok(())
+}
+
+/// test_a_freed_row_naming_no_repo_of_a_multi_repo_task_is_offered_to_nobody_and_said. Break: drop `row_refusal`, and
+/// a row `co take` refuses to everyone is offered.
+#[test]
+fn a_freed_row_naming_no_repo_of_a_multi_repo_task_goes_to_nobody_with_its_reason() -> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    desk.hire("dev-9", "developer", "claude")?;
+    let task = desk.store().load(&desk.task)?;
+    let roster = Roster::of(desk.store())?;
+    let row = "| C. ring | free (developer) | `build/co/cli.py` |";
+    let freed =
+        planned(OWNED, &format!("{OWNED}{row}\n")).freed(&task, &roster, BTreeSet::new, &[], &StaffLimits::default());
+    let [one] = freed.as_slice() else {
+        return Err(format!("{} rows freed, not one", freed.len()).into());
+    };
+    let why = one.takers.as_ref().err().map(ToString::to_string).unwrap_or_default();
+    assert!(why.starts_with("row C of "), "{why}");
+    assert!(why.contains(" names none of its repos "), "{why}");
+    Ok(())
+}
+
+/// test_a_freed_row_is_offered_only_to_members_co_take_accepts. Breaks: leave `skip` out, and the writer is offered
+/// its own row; drop `take_refusal`, and an architect and a member of another harness are offered a developer's row;
+/// read the recent asks on a write that frees nothing, and each such write reads the ledger.
+#[test]
+fn a_freed_row_goes_to_the_members_co_take_accepts_but_those_skipped() -> Outcome {
+    let desk = Desk::open()?;
+    for (key, role, harness) in [
+        ("dev-a", "developer", "claude"),
+        ("dev-b", "developer", "claude"),
+        ("arch-a", "architect", "claude"),
+        ("neon-a", "developer", "kimi"),
+    ] {
+        desk.hire(key, role, harness)?;
+    }
+    let task = desk.store().load(&desk.task)?;
+    let roster = Roster::of(desk.store())?;
+    let row = "| C. ring | free (developer) | `build/co/cli.py` |";
+    let asked = || BTreeSet::from(["P-0007".parse::<DecisionId>().unwrap_or_else(|e| panic!("{e}"))]);
+    let freed = planned(OWNED, &format!("{OWNED}{row}\n")).freed(
+        &task,
+        &roster,
+        asked,
+        &["local_dev-b"],
+        &StaffLimits::default(),
+    );
+    let [one] = freed.as_slice() else {
+        return Err(format!("{} rows freed, not one", freed.len()).into());
+    };
+    let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
+    assert_eq!(takers, ["dev-a"]);
+    assert!(one.asks.is_empty(), "the row cites no decision");
+    let none = planned(OWNED, OWNED).freed(
+        &task,
+        &roster,
+        || panic!("read with no row freed"),
+        &[],
+        &StaffLimits::default(),
+    );
+    assert!(none.is_empty());
+    Ok(())
+}
+
+/// Breaks: ask of a row that was done before the write, and an edit asks again; leave the takers' check out, and an
+/// owner is sent to a row `co take` refuses it.
+#[test]
+fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-a", "developer", "claude")?;
+    desk.hire("arch-a", "architect", "claude")?;
+    let task = desk.store().load(&desk.task)?;
+    let roster = Roster::of(desk.store())?;
+    let head = "| Part | Owner | State |\n|---|---|---|\n";
+    let free = "| C. ring | free (developer) | open |\n";
+    let plan = |a: &str, b: &str| format!("{head}| A. lock | dev-a | {a} |\n| B. shape | arch-a | {b} |\n{free}");
+    let ended = |before: &str, after: &str| planned(before, after).ended(&task, &roster, &StaffLimits::default());
+    let texts: Vec<String> = ended(&plan("open", "open"), &plan("done", "done"))
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let asked = |row: &str| {
+        format!(
+            "row {row} done. Did you learn what the next one needs? `co memory propose`; nothing is a good answer. Clean \
+             up: remove its worktrees, `cargo clean` each clone and each `--target-dir`."
+        )
+    };
+    assert_eq!(texts, [format!("{} Free for you: C.", asked("A")), asked("B")]);
+    for state in ["done", "dropped", "open, PR up"] {
+        let (before, after) = (plan("done", "open"), plan("done", state).replace("lock", "the lock"));
+        assert_eq!(ended(&before, &after).len(), usize::from(state == "done"), "{state}");
+    }
+    Ok(())
+}
+
+/// A freed row of a repository a member never works on is offered to the others of its role, the member named with its
+/// limit, and a take of it is refused with the same words.
+///
+/// Break: leave the limits out of `take_refusal`, and the row is offered to the limited member.
+#[test]
+fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-a", "developer", "claude")?;
+    desk.hire("dev-b", "developer", "claude")?;
+    let task = desk.store().load(&desk.task)?;
+    let roster = Roster::of(desk.store())?;
+    let limits = StaffLimits {
+        limits: vec![Limit {
+            member: MemberName("dev-b".into()),
+            never: Never::Repos(vec![task.repos[0].parse()?]),
+            reason: "a test".into(),
+        }],
+    };
+    let line = "| C. ring | free (developer) | `build/co/cli.py` |";
+    let freed = planned(OWNED, &format!("{OWNED}{line}\n")).freed(&task, &roster, BTreeSet::new, &[], &limits);
+    let [one] = freed.as_slice() else {
+        return Err(format!("{} rows freed, not one", freed.len()).into());
+    };
+    let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
+    let words = format!("dev-b takes nothing on {} (a test)", task.repos[0]);
+    assert_eq!(takers, ["dev-a"]);
+    assert_eq!(
+        one.passed_over.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [words.as_str()]
+    );
+    let member = roster.member("dev-b").ok_or("dev-b is hired")?;
+    let session = Session {
+        id: member.session.clone(),
+        claude: None,
+    };
+    let refused = task
+        .take_refusal(member, &session, &one.row, &limits)
+        .ok_or("a refusal")?;
+    assert!(refused.to_string().contains(&words), "{refused}");
+    Ok(())
+}
+
+/// A freed row is not offered to a member that is off, nor named as passed over, and its take is refused, whether or
+/// not the row names a repository.
+///
+/// Break: read the limits after the row's own refusal, and a row that names no repository says nothing of the limit.
+#[test]
+fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-a", "developer", "claude")?;
+    desk.hire("dev-b", "developer", "claude")?;
+    let task = desk.store().load(&desk.task)?;
+    let roster = Roster::of(desk.store())?;
+    let limits = StaffLimits {
+        limits: vec![Limit {
+            member: MemberName("dev-b".into()),
+            never: Never::Anything,
+            reason: "a test".into(),
+        }],
+    };
+    let line = "| C. ring | free (developer) | `build/co/cli.py` |";
+    let freed = planned(OWNED, &format!("{OWNED}{line}\n")).freed(&task, &roster, BTreeSet::new, &[], &limits);
+    let [one] = freed.as_slice() else {
+        return Err(format!("{} rows freed, not one", freed.len()).into());
+    };
+    let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
+    assert_eq!((takers, one.passed_over.len()), (vec!["dev-a"], 0));
+    let member = roster.member("dev-b").ok_or("dev-b is hired")?;
+    let session = Session {
+        id: member.session.clone(),
+        claude: None,
+    };
+    let bare = Task {
+        repos: Vec::new(),
+        ..task
+    };
+    let refused = bare
+        .take_refusal(member, &session, &one.row, &limits)
+        .ok_or("a refusal")?;
+    assert!(
+        refused.to_string().contains("dev-b takes nothing (a test)"),
+        "{refused}"
+    );
+    Ok(())
+}

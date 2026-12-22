@@ -1,0 +1,56 @@
+[package]
+name = "co-adapters"
+description = "Runs the Kimi, Codex and Antigravity CLIs as company members."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 1
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+# httparse: the head of `kimi web`'s answer to the usage read.
+httparse.workspace = true
+# jiff: the time a usage limit lifts.
+jiff.workspace = true
+# regex: the words of agy's error when the plan's usage limit refused a turn.
+regex.workspace = true
+serde.workspace = true
+# serde_json: the JSON lines the vendor CLIs print and read.
+serde_json.workspace = true
+thiserror.workspace = true
+# toml: build/harness.toml, the models Kimi's sign-in lists, and the values of Codex's `-c` settings.
+toml.workspace = true
+# tracing: a usage read's process that would not end.
+tracing.workspace = true
+# yaml-rust2: the front matter of antigravity's agent file.
+yaml-rust2.workspace = true
+
+[features]
+# test-helpers: `fake-codex` and `fake-kimi-web`, the CLIs the tests run in place of the real ones.
+test-helpers = []
+
+[[bin]]
+name = "fake-codex"
+path = "tests/codex/fake.rs"
+test = false
+required-features = ["test-helpers"]
+
+[[bin]]
+name = "fake-kimi-web"
+path = "tests/kimi/fake_web.rs"
+test = false
+required-features = ["test-helpers"]
+
+[dev-dependencies]
+co-adapters = { path = ".", features = ["test-helpers"] }
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

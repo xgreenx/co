@@ -1,0 +1,11 @@
+{
+ "type": "object",
+ "properties": {
+  "label": {"type": "string", "enum": ["agrees", "contradicts", "none"]},
+  "rule": {"type": "string", "description": "the rule id that decides it: AB-01, TH§1.1, D-002; empty for none"},
+  "quote": {"type": "string", "description": "at most two lines of the decision that show the label"},
+  "why": {"type": "string", "description": "one sentence: what the rule asks and what the decision did"}
+ },
+ "required": ["label", "rule", "quote", "why"],
+ "additionalProperties": false
+}

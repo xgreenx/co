@@ -1,0 +1,2 @@
+{"type": "entity", "id": 1, "name": "parser", "kind": "repo", "aliases": [], "note": "a repository"}
+{"type": "fact", "id": 5, "kind": "bug", "text": "A post read every session's environment.", "at": "2026-12-19", "cites": [{"source": "pr.md:2", "line": "each post read every session record's process twice"}]}

@@ -1,0 +1,984 @@
+//! `queue.resolve` and `queue.gate` through their served routes: while a manager's gate stands, each ask
+//! logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a park
+//! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::{At, Clock, Limit, MemberName, Never, PullRequestRef, Refusal, StaffLimits, TaskId};
+use co_messages::answer::{Answer, Asking, Identify, Served};
+use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
+use co_messages::members::{Reach, Staff};
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Until, Wake};
+use co_messages::messages::room::Room;
+use co_messages::msg::delivered::Deliveries;
+use co_messages::msg::reads::Reading;
+use co_messages::msg::wait::{Heard, Hearing};
+use co_messages::queue::{
+    Gate, GateRoute, Gating, Item, Listed, OpenRoute, Owing, Resolve, ResolveRoute, Resolved, ReviewAsk,
+};
+use co_messages::send::{Secrets, Sending, Settlements};
+use co_store::roster::Directory;
+use jiff::{SignedDuration, Timestamp};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::value::to_raw_value;
+use tempfile::TempDir;
+
+const ME: &str = "local_me";
+const LEAD: &str = "local_lead";
+const OTHER: &str = "local_other";
+const BOSS: &str = "local_boss";
+/// The session that was `other` before `local_other`, off the staff.
+const BEFORE: &str = "local_before";
+/// The session that was `gone` on the staff, a name no member has now.
+const GONE: &str = "local_gone";
+/// A task's member, never on the staff, whose session name is `other` too.
+const NAMESAKE: &str = "local_namesake";
+const CALLER: Caller = Caller {
+    pid: 4242,
+    pid_version: 7,
+};
+const PR: &str = "https://github.com/ada/company/pull/12";
+
+/// Two developers, their lead and the manager, each standing; two sessions that left the staff; and a task's member with
+/// a standing one's name.
+fn directory() -> Directory {
+    let names = [
+        (ME, "me"),
+        (LEAD, "lead-1"),
+        (OTHER, "other"),
+        (BOSS, "boss"),
+        (NAMESAKE, "other"),
+    ];
+    Directory {
+        names: names
+            .iter()
+            .map(|(id, name)| (id.to_string(), name.to_string()))
+            .collect(),
+        roles: [
+            ("developer".to_owned(), [ME, OTHER].map(str::to_owned).into()),
+            ("manager".to_owned(), [BOSS].map(str::to_owned).into()),
+        ]
+        .into(),
+        aliases: Default::default(),
+        former: [(BEFORE, "other"), (GONE, "gone")]
+            .map(|(id, name)| (id.to_owned(), name.to_owned()))
+            .into(),
+        staff: [ME, LEAD, OTHER, BOSS]
+            .map(str::to_owned)
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+    }
+}
+
+struct Fixed(Reach);
+
+impl Staff for Fixed {
+    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+/// No test here parks a wait, so no send asks what keeps one.
+struct Unasked;
+
+impl Hearing for Unasked {
+    fn look(&self) -> Box<dyn Heard + '_> {
+        panic!("a send asked for a look with no wait parked")
+    }
+}
+
+/// No member owes a lessons row.
+struct OwesNone;
+
+impl Owing for OwesNone {
+    fn lessons(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
+        Ok(Vec::new())
+    }
+}
+
+/// Every caller runs as one member's session.
+struct As(&'static str);
+
+impl Identify for As {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        Ok(Asking {
+            name: MemberName(directory().label(self.0).to_owned()),
+            member: self.0.parse().expect("a session"),
+            session: self.0.parse().expect("a session"),
+        })
+    }
+}
+
+/// No text holds a credential.
+struct Clean;
+
+impl Secrets for Clean {
+    fn secret(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// GitHub as a park reads it: PR 13 merged, PR 14 unread, PR 15 open at its first read and merged at every later one,
+/// every other open.
+#[derive(Default)]
+struct Prs {
+    reads_of_15: AtomicUsize,
+}
+
+impl Settlements for Prs {
+    fn settled(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+        match pr.number {
+            13 => Ok(true),
+            14 => Err(Refusal::new("gh: HTTP 502")),
+            15 => Ok(self.reads_of_15.fetch_add(1, Ordering::SeqCst) > 0),
+            _ => Ok(false),
+        }
+    }
+}
+
+/// A clock the test moves.
+struct Hands(Mutex<Timestamp>);
+
+impl Clock for Hands {
+    fn now(&self) -> Timestamp {
+        *self.0.lock().expect("the clock")
+    }
+}
+
+fn start() -> Timestamp {
+    "2026-12-18T12:00:00Z".parse().expect("a moment")
+}
+
+/// A mailroom past its genesis line, and the routes that send, read and resolve in it.
+struct Desk {
+    _folder: TempDir,
+    room: Arc<Room>,
+    clock: Arc<Hands>,
+    sending: Sending,
+    reading: Reading,
+}
+
+impl Desk {
+    fn new() -> Desk {
+        Desk::limited(StaffLimits::default())
+    }
+
+    /// The desk whose members never take what `limits` lists.
+    fn limited(limits: StaffLimits) -> Desk {
+        let folder = tempfile::tempdir().expect("a folder");
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, start().into()).expect("a start");
+        let room = Arc::new(Room::of(mailroom));
+        let staff: Arc<dyn Staff> = Arc::new(Fixed(Reach {
+            directory: Arc::new(directory()),
+            paused: BTreeMap::new(),
+        }));
+        let clock = Arc::new(Hands(Mutex::new(start())));
+        let deliveries = Deliveries::open(folder.path().join(Deliveries::FILE), folder.path().join("projects"));
+        Desk {
+            _folder: folder,
+            sending: Sending {
+                room: Arc::clone(&room),
+                staff: Arc::clone(&staff),
+                secrets: Arc::new(Clean),
+                settlements: Arc::new(Prs::default()),
+                hearing: Arc::new(Unasked),
+                clock: clock.clone(),
+                limits: Arc::new(limits),
+            },
+            reading: Reading {
+                room: Arc::clone(&room),
+                staff,
+                owing: Arc::new(OwesNone),
+                deliveries: Arc::new(deliveries),
+                clock: clock.clone(),
+            },
+            room,
+            clock,
+        }
+    }
+
+    /// `who`'s ask on route `R`, answered by `answer` as the wire carries it.
+    fn ask<R: Route, A: Answer<R> + 'static>(answer: A, who: &'static str, ask: &R::Ask) -> Result<R::Answer, String>
+    where
+        R::Ask: Serialize,
+        R::Answer: DeserializeOwned,
+    {
+        let served = Served::<R, _>::of(answer, Arc::new(As(who)));
+        let ask = to_raw_value(ask).expect("an ask");
+        match served.handle(&CALLER, R::NAME, &ask) {
+            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
+            Reply::Refused(reason) => Err(reason),
+        }
+    }
+
+    /// `from`'s ask to `to`, its id.
+    fn send(&self, from: &'static str, to: &str, text: &str) -> MessageId {
+        let outgoing = Outgoing {
+            address: to.to_owned(),
+            text: text.to_owned(),
+            kind: Kind::Ask,
+            no_deadline: false,
+            merge: None,
+        };
+        Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
+            .expect("a send")
+            .id
+    }
+
+    /// `from`'s notice to `to`, its id.
+    fn notice(&self, from: &'static str, to: &str, text: &str) -> MessageId {
+        let outgoing = Outgoing {
+            address: to.to_owned(),
+            text: text.to_owned(),
+            kind: Kind::Notice,
+            no_deadline: false,
+            merge: None,
+        };
+        Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
+            .expect("a notice")
+            .id
+    }
+
+    fn resolve(&self, who: &'static str, resolve: Resolve) -> Result<Resolved, String> {
+        Desk::ask::<ResolveRoute, _>(self.sending.clone(), who, &resolve)
+    }
+
+    /// The message `who`'s `resolve` sent, which resolved the ask it names.
+    fn resolved(&self, who: &'static str, resolve: Resolve) -> SentTo {
+        match self.resolve(who, resolve) {
+            Ok(Resolved::Sent(sent)) => sent,
+            other => panic!("no message sent: {other:?}"),
+        }
+    }
+
+    fn gate(&self, who: &'static str, gate: Gate) -> Result<Gating, String> {
+        Desk::ask::<GateRoute, _>(self.sending.clone(), who, &gate)
+    }
+
+    /// `who`'s open items once it read every message to it.
+    fn open(&self, who: &'static str) -> Vec<Item> {
+        let unread: Vec<MessageId> = self
+            .room
+            .read(|mailroom| mailroom.inbox(who).unread().map(|sent| sent.id).collect());
+        if !unread.is_empty() {
+            Desk::ask::<ReadRoute, _>(self.reading.clone(), who, &unread).expect("a read");
+        }
+        Desk::ask::<OpenRoute, _>(self.reading.clone(), who, &()).expect("the queue")
+    }
+
+    fn at(&self) -> At {
+        self.clock.now().into()
+    }
+
+    fn wind(&self, by: SignedDuration) {
+        let mut now = self.clock.0.lock().expect("the clock");
+        *now = now.checked_add(by).expect("a later moment");
+    }
+}
+
+/// `id`, asked by the lead at `at`, as `queue.open` names it.
+fn lead_s(id: MessageId, at: At) -> Item {
+    Item::Ask {
+        id,
+        from: MemberName("lead-1".to_owned()),
+        at,
+        review: None,
+    }
+}
+
+/// Break: filter `queue.open`'s asks on nothing, and the three asks older than the gate hold every forward step.
+#[test]
+fn asks_older_than_the_gate_hold_no_step_and_their_member_is_told_them_once_by_id_and_sender() {
+    let desk = Desk::new();
+    let older: Vec<MessageId> = ["the first secret plan", "the second", "the third"]
+        .iter()
+        .map(|text| desk.send(LEAD, "me", text))
+        .collect();
+    assert_eq!(desk.open(ME), [], "no gate: an ask read holds nothing");
+
+    let gating = desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    assert_eq!(
+        gating.told,
+        [Listed {
+            member: MemberName("me".to_owned()),
+            asks: 3,
+        }]
+    );
+    let notice = desk.room.read(|mailroom| {
+        let unread: Vec<_> = mailroom.inbox(ME).unread().cloned().collect();
+        assert_eq!(unread.len(), 1, "{unread:?}");
+        unread[0].clone()
+    });
+    assert_eq!(notice.sender, "co-watch");
+    for id in &older {
+        assert!(notice.text.contains(&format!("- {id} from lead-1")), "{}", notice.text);
+    }
+    assert!(
+        !notice.text.contains("secret plan"),
+        "the notice carries no ask's text: {}",
+        notice.text
+    );
+    assert_eq!(
+        desk.open(ME),
+        [],
+        "read, the notice holds nothing, nor the three older asks"
+    );
+
+    let new = desk.send(LEAD, "me", "a new one");
+    assert_eq!(desk.open(ME), [lead_s(new, desk.at())]);
+}
+
+/// An ask that links one pull request names it with its sender, for a review of it to answer; the merge of that pull
+/// request answers a merge line. Break: name the review of a merge line, and a verdict answers it.
+#[test]
+fn an_open_ask_names_the_review_that_answers_it() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
+    desk.send(LEAD, "me", &format!("Please review {PR} at 1a2b3c4."));
+    desk.send(
+        LEAD,
+        "me",
+        &format!("{PR} waits on https://github.com/ada/company/pull/13"),
+    );
+    desk.send(LEAD, "me", "Which row do you take?");
+    let line = Outgoing {
+        address: "me".to_owned(),
+        text: format!("Merge {PR}."),
+        kind: Kind::Ask,
+        no_deadline: false,
+        merge: Some(MergeAsk {
+            pr: pr.clone(),
+            sha: "1".repeat(40),
+            tested_on: "2".repeat(40),
+        }),
+    };
+    Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line).expect("a merge line");
+
+    let reviews: Vec<Option<ReviewAsk>> = desk
+        .open(ME)
+        .into_iter()
+        .map(|item| match item {
+            Item::Ask { review, .. } => review,
+            other => panic!("no ask: {other:?}"),
+        })
+        .collect();
+    let asked = ReviewAsk {
+        pr,
+        sender: LEAD.to_owned(),
+    };
+    assert_eq!(reviews, [Some(asked), None, None, None]);
+}
+
+/// Break: gate by the ask's moment, and an ask logged in the gate's own second, before it, holds steps.
+#[test]
+fn an_ask_in_the_gate_s_own_second_but_logged_before_it_holds_nothing() {
+    let desk = Desk::new();
+    desk.send(LEAD, "me", "same second");
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    assert_eq!(desk.open(ME), []);
+}
+
+/// Break: drop the reply from the answer, and the ask stays in the queue.
+#[test]
+fn an_answer_to_the_ask_s_sender_clears_it_and_another_address_is_refused() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())]);
+
+    let refused = desk.resolve(ME, re(ask, "other")).expect_err("not its sender");
+    assert_eq!(
+        refused,
+        format!("{ask} came from lead-1, not other: answer it to its sender")
+    );
+
+    let sent = desk.resolved(ME, re(ask, "lead-1"));
+    assert_eq!(desk.open(ME), []);
+    assert_eq!(
+        sent.to.iter().map(|r| r.name.0.as_str()).collect::<Vec<_>>(),
+        ["lead-1"]
+    );
+    assert!(desk.room.read(|mailroom| mailroom.answered(ask)));
+    assert_eq!(desk.open(LEAD), [], "an answer asks its recipient nothing");
+}
+
+/// An answer to an ask goes to its sender though that member is off, so the ask closes for the one who answers.
+///
+/// Break: refuse an answer like any other message, and the ask holds its answerer's steps for good.
+#[test]
+fn an_answer_to_a_member_that_is_off_closes_its_ask() {
+    let desk = Desk::limited(StaffLimits {
+        limits: vec![Limit {
+            member: MemberName("lead-1".to_owned()),
+            never: Never::Anything,
+            reason: "a test".to_owned(),
+        }],
+    });
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    assert!(matches!(desk.resolve(ME, re(ask, "lead-1")), Ok(Resolved::Sent(_))));
+    assert_eq!(desk.open(ME), []);
+}
+
+/// The answer "main" to `item`, addressed to `to`.
+fn re(item: MessageId, to: &str) -> Resolve {
+    Resolve::Re {
+        item,
+        to: to.to_owned(),
+        text: "main".to_owned(),
+        notice: false,
+    }
+}
+
+/// An ask of a session that left the staff is answered to the member that has its name now, by that name or by the old
+/// id. Break: answer to the ask's sender alone, and both addresses are refused.
+#[test]
+fn an_answer_to_a_session_that_left_reaches_the_member_with_its_name() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    for to in ["other", BEFORE] {
+        // Each ask has its own words: the same words again would be the earlier ask, sent twice.
+        let ask = desk.send(BEFORE, "me", &format!("which base? ({to})"));
+        let refused = desk.resolve(ME, re(ask, "lead-1")).expect_err("not its sender");
+        assert_eq!(
+            refused,
+            format!("{ask} came from other, not lead-1: answer it to its sender")
+        );
+        let sent = desk.resolved(ME, re(ask, to));
+        let reached: Vec<&str> = sent.to.iter().map(|r| r.session.as_str()).collect();
+        assert_eq!(reached, [OTHER], "to {to}");
+        assert_eq!(desk.open(ME), [], "to {to}");
+    }
+}
+
+/// With no member of the sender's name but the one that answers, the answer is logged to the sender, and says that no
+/// member reads it. Break: resolve the sender as an address, and the ask can never be closed; or send it to the
+/// answering member, whose own words then wait in its inbox.
+#[test]
+fn an_answer_no_other_member_can_get_is_logged_to_its_sender_and_closes_the_ask() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    for (from, who, name) in [(GONE, ME, "gone"), (BEFORE, OTHER, "other")] {
+        let ask = desk.send(from, who, "which base?");
+        let sent = desk.resolved(who, re(ask, name));
+        let [to] = sent.to.as_slice() else {
+            panic!("one recipient: {sent:?}");
+        };
+        assert_eq!((to.session.as_str(), to.rang), (from, false));
+        assert_eq!(to.deaf.as_deref(), Some("off the staff: no member reads it"));
+        assert_eq!(desk.open(who), [], "{name}");
+        assert!(desk.room.read(|mailroom| mailroom.answered(ask)));
+    }
+}
+
+/// Break: compare the taker with the ask's sender alone, and the member with the sender's name is handed its own ask.
+#[test]
+fn an_ask_of_a_session_that_left_is_not_handed_to_the_member_with_its_name() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(BEFORE, "me", "which base?");
+    let hand = Resolve::Hand {
+        item: ask,
+        to: MemberName("other".to_owned()),
+        text: "yours".to_owned(),
+    };
+    let refused = desk.resolve(ME, hand).expect_err("its sender's heir");
+    assert!(
+        refused.starts_with(&format!("other sent {ask}: answer it instead")),
+        "{refused}"
+    );
+}
+
+/// Break: name both by name alone, and the refusal reads "came from other, not other".
+#[test]
+fn a_refused_answer_tells_two_sessions_of_one_name_apart_by_their_ids() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(NAMESAKE, "me", "which base?");
+    let refused = desk.resolve(ME, re(ask, "other")).expect_err("its sender's namesake");
+    assert_eq!(
+        refused,
+        format!("{ask} came from other, session {NAMESAKE}, not session {OTHER}: answer it to its sender's session")
+    );
+    let sent = desk.resolved(ME, re(ask, NAMESAKE));
+    assert_eq!(sent.to[0].session.as_str(), NAMESAKE);
+}
+
+/// An acknowledgement, `--re` with `--notice`, closes its ask and rides with the asker's next wake, where an answer
+/// without it prompts. Break: send the acknowledgement as an ask, and it prompts the asker.
+#[test]
+fn an_acknowledgement_closes_its_ask_and_rides_and_a_plain_answer_prompts() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let noted = |item, notice| Resolve::Re {
+        item,
+        to: "lead-1".to_owned(),
+        text: "noted".to_owned(),
+        notice,
+    };
+    let logged = |id| {
+        desk.room
+            .read(|mailroom| mailroom.line(id))
+            .expect("the answer is logged")
+            .message()
+            .expect("the log reads")
+    };
+
+    let first = desk.send(LEAD, "me", "FYI: 754 merged");
+    let acknowledged = desk.resolved(ME, noted(first, true));
+    assert_eq!(desk.open(ME), [], "the acknowledgement closes the ask");
+    assert!(desk.room.read(|mailroom| mailroom.answered(first)));
+    let acknowledgement = logged(acknowledged.id);
+    assert_eq!(acknowledgement.wakes(), Wake::Ride);
+    assert!(!acknowledgement.prompts() && acknowledgement.answer && acknowledgement.notice);
+
+    let second = desk.send(LEAD, "me", "which base?");
+    let answer = logged(desk.resolved(ME, noted(second, false)).id);
+    assert_eq!(answer.wakes(), Wake::Now);
+    assert!(answer.prompts());
+}
+
+/// Break: send the hand as an answer, and the ask leaves no trace in the taker's queue.
+#[test]
+fn a_hand_moves_the_ask_to_the_member_who_takes_it() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "review 9");
+    let hand = |to: &str| Resolve::Hand {
+        item: ask,
+        to: MemberName(to.to_owned()),
+        text: "yours: you own the file".to_owned(),
+    };
+    let refusals = ["developer", "me", "lead-1", "nobody"].map(|to| desk.resolve(ME, hand(to)).expect_err(to));
+    assert!(
+        refusals[0].contains("names no one member of the staff"),
+        "{}",
+        refusals[0]
+    );
+    assert_eq!(refusals[1], format!("{ask} is your own ask already"));
+    assert!(
+        refusals[2].starts_with(&format!("lead-1 sent {ask}: answer it instead")),
+        "{}",
+        refusals[2]
+    );
+    assert!(
+        refusals[3].contains("no member, session name or role"),
+        "{}",
+        refusals[3]
+    );
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())], "a refused hand leaves the ask");
+
+    let handed = desk.resolved(ME, hand("other"));
+    assert_eq!(desk.open(ME), []);
+    let taken = Item::Ask {
+        id: handed.id,
+        from: MemberName("me".to_owned()),
+        at: desk.at(),
+        review: None,
+    };
+    assert_eq!(desk.open(OTHER), [taken]);
+    assert_eq!(desk.open(LEAD), [], "the lead's ask is not answered by a hand");
+    assert!(!desk.room.read(|mailroom| mailroom.answered(ask)));
+}
+
+/// Break: drop `came` for a park's event, and each parked ask stays out for good.
+#[test]
+fn a_park_returns_the_ask_at_its_moment_its_awaited_answer_or_its_pr_s_settle() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let [timed, waits, settles] =
+        ["at noon", "after other answers", "after 12"].map(|text| desk.send(LEAD, "me", text));
+    let question = desk.send(ME, "other", "which file?");
+    let pr: PullRequestRef = PR.parse().expect("a PR");
+    let moment: At = start()
+        .checked_add(SignedDuration::from_hours(1))
+        .expect("a moment")
+        .into();
+    for (item, until) in [
+        (timed, Until::Time(moment)),
+        (waits, Until::Answer(question)),
+        (settles, Until::Settled(pr.clone())),
+    ] {
+        let park = Resolve::Park {
+            item,
+            until: until.clone(),
+            reason: "it waits".to_owned(),
+        };
+        assert_eq!(desk.resolve(ME, park), Ok(Resolved::Parked(until)));
+    }
+    assert_eq!(desk.open(ME), []);
+
+    let re = Resolve::Re {
+        item: question,
+        to: "me".to_owned(),
+        text: "inbox.rs".to_owned(),
+        notice: false,
+    };
+    desk.resolved(OTHER, re);
+    assert_eq!(desk.open(ME), [lead_s(waits, desk.at())]);
+
+    assert!(desk.room.settle(&pr, desk.at(), None).expect("a settle"));
+    assert_eq!(desk.open(ME), [lead_s(waits, desk.at()), lead_s(settles, desk.at())]);
+
+    desk.wind(SignedDuration::from_hours(1));
+    let asked: At = start().into();
+    assert_eq!(
+        desk.open(ME),
+        [lead_s(timed, asked), lead_s(waits, asked), lead_s(settles, asked)]
+    );
+}
+
+/// Break: drop the checks before the park's line, and an ask parks for no reason, until a past moment or an answer
+/// that came.
+#[test]
+fn a_park_with_no_reason_a_past_moment_or_an_answer_that_came_is_refused() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    let question = desk.send(ME, "other", "which file?");
+    let re = Resolve::Re {
+        item: question,
+        to: "me".to_owned(),
+        text: "inbox.rs".to_owned(),
+        notice: false,
+    };
+    desk.resolved(OTHER, re);
+    let park = |until: Until, reason: &str| Resolve::Park {
+        item: ask,
+        until,
+        reason: reason.to_owned(),
+    };
+    let later = Until::Time(
+        start()
+            .checked_add(SignedDuration::from_hours(1))
+            .expect("a moment")
+            .into(),
+    );
+    let refused = [
+        park(later, " "),
+        park(Until::Time(start().into()), "it waits"),
+        park(Until::Answer(question), "it waits"),
+    ]
+    .map(|park| desk.resolve(ME, park).expect_err("refused"));
+    assert_eq!(refused[0], "a park needs its reason: why the ask waits");
+    assert_eq!(
+        refused[1],
+        format!("{} has passed: park {ask} until a later moment", At::from(start()))
+    );
+    assert_eq!(
+        refused[2],
+        format!("{question} is answered already: {ask} would wait for nothing")
+    );
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())]);
+}
+
+/// Break: drop the read before the park's line, and an ask parks until a PR that merged already or one GitHub did not
+/// read, which may never return it; drop the log's check, and one parks until the answer to a message never sent.
+#[test]
+fn a_park_until_a_settled_or_unread_pr_or_an_unsent_message_is_refused() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    let park = |until: Until| Resolve::Park {
+        item: ask,
+        until,
+        reason: "it waits".to_owned(),
+    };
+    let pr = |number: u64| PullRequestRef {
+        repo: "ada/company".parse().expect("a repo"),
+        number,
+    };
+    let unsent: MessageId = "M-299999".parse().expect("an id");
+    let refused = [
+        park(Until::Settled(pr(13))),
+        park(Until::Settled(pr(14))),
+        park(Until::Answer(unsent)),
+    ]
+    .map(|park| desk.resolve(ME, park).expect_err("refused"));
+    assert_eq!(
+        refused[0],
+        format!("{} is merged or closed already: {ask} would wait for nothing", pr(13))
+    );
+    assert_eq!(
+        refused[1],
+        format!(
+            "{} did not read on GitHub, so a park until it might never return: gh: HTTP 502; park {ask} until a \
+             moment instead",
+            pr(14)
+        )
+    );
+    assert_eq!(
+        refused[2],
+        format!("{unsent} is in no message of the log: park {ask} until the answer to a message sent")
+    );
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())]);
+}
+
+/// Break: fold a hand as before, and a park until the handed ask's answer stays out for good; follow no hand at the
+/// park's line, and one logged after the hand waits for an answer that never comes.
+#[test]
+fn a_park_until_an_ask_handed_on_returns_with_the_answer_to_its_hand() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let [before, after] = ["ship 9?", "ship 10?"].map(|text| desk.send(LEAD, "me", text));
+    let question = desk.send(ME, "other", "does 9 pass?");
+    let park = |item: MessageId| Resolve::Park {
+        item,
+        until: Until::Answer(question),
+        reason: "it waits".to_owned(),
+    };
+    assert_eq!(
+        desk.resolve(ME, park(before)),
+        Ok(Resolved::Parked(Until::Answer(question)))
+    );
+    let hand = Resolve::Hand {
+        item: question,
+        to: MemberName("lead-1".to_owned()),
+        text: "yours: you ran it".to_owned(),
+    };
+    let handed = desk.resolved(OTHER, hand);
+    assert_eq!(
+        desk.resolve(ME, park(after)),
+        Ok(Resolved::Parked(Until::Answer(question)))
+    );
+    assert_eq!(desk.open(ME), []);
+
+    let re = Resolve::Re {
+        item: handed.id,
+        to: "other".to_owned(),
+        text: "yes".to_owned(),
+
+        notice: false,
+    };
+    desk.resolved(LEAD, re);
+    assert_eq!(desk.open(ME), [lead_s(before, desk.at()), lead_s(after, desk.at())]);
+    assert!(desk.room.read(|mailroom| mailroom.answered(question)));
+}
+
+/// Break: drop the check that the awaited message asks an answer, and a park until a notice or an answer never
+/// returns; drop the check of the ask itself, and an ask waits for its own answer.
+#[test]
+fn a_park_until_a_message_that_asks_no_answer_or_the_ask_itself_is_refused() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    let notice = desk.notice(LEAD, "other", "main moved");
+    let question = desk.send(ME, "other", "which file?");
+    let re = Resolve::Re {
+        item: question,
+        to: "me".to_owned(),
+        text: "inbox.rs".to_owned(),
+
+        notice: false,
+    };
+    let answer = desk.resolved(OTHER, re).id;
+    let park = |answered: MessageId| Resolve::Park {
+        item: ask,
+        until: Until::Answer(answered),
+        reason: "it waits".to_owned(),
+    };
+    let refused = [ask, notice, answer].map(|id| desk.resolve(ME, park(id)).expect_err("refused"));
+    assert_eq!(
+        refused[0],
+        format!("{ask} would wait for its own answer: park it until another ask's answer, a PR or a moment")
+    );
+    for (id, refusal) in [(notice, &refused[1]), (answer, &refused[2])] {
+        assert_eq!(
+            *refusal,
+            format!("{id} asks no answer, so none may come: park {ask} until the answer to an ask")
+        );
+    }
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())]);
+}
+
+/// Break: drop the read after the park's line, and a PR that merged between the park's check and its line leaves the
+/// ask parked until the daemon's next start.
+#[test]
+fn a_pr_that_settles_while_its_park_logs_returns_the_ask_at_once() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "after 15");
+    let pr = PullRequestRef {
+        repo: "ada/company".parse().expect("a repo"),
+        number: 15,
+    };
+    let park = Resolve::Park {
+        item: ask,
+        until: Until::Settled(pr.clone()),
+        reason: "it waits".to_owned(),
+    };
+    assert_eq!(desk.resolve(ME, park), Ok(Resolved::Parked(Until::Settled(pr.clone()))));
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())]);
+    assert!(!desk.room.read(|mailroom| mailroom.waits_on(&pr)));
+}
+
+/// Break: look the ask up in any inbox, and another developer clears mine.
+#[test]
+fn no_member_resolves_another_member_s_ask() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    let tries = [
+        Resolve::Hand {
+            item: ask,
+            to: MemberName("lead-1".to_owned()),
+            text: "yours".to_owned(),
+        },
+        Resolve::Park {
+            item: ask,
+            until: Until::Settled(PR.parse().expect("a PR")),
+            reason: "it waits".to_owned(),
+        },
+    ];
+    for resolve in tries {
+        assert_eq!(
+            desk.resolve(OTHER, resolve),
+            Err(format!("{ask} is no open ask of yours"))
+        );
+    }
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())]);
+}
+
+/// Break: take the manager from the ask, or switch to the same state, and a developer turns the gate off or a manager's
+/// second switch logs a line that changes nothing.
+#[test]
+fn only_a_manager_switches_the_gate_and_a_switch_that_changes_nothing_is_refused() {
+    let desk = Desk::new();
+    assert_eq!(
+        desk.gate(ME, Gate::On),
+        Err("the ask gate is a manager's to switch".to_owned())
+    );
+    let on = desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    assert_eq!(on.at, desk.at());
+    let again = desk.gate(BOSS, Gate::On).expect_err("it stands");
+    assert_eq!(
+        again,
+        format!(
+            "the ask gate did not switch: the ask gate stands since {} already",
+            on.at
+        )
+    );
+    let ask = desk.send(LEAD, "me", "which base?");
+    assert_eq!(
+        desk.gate(ME, Gate::Off),
+        Err("the ask gate is a manager's to switch".to_owned())
+    );
+
+    assert_eq!(desk.gate(BOSS, Gate::Off).map(|off| off.told), Ok(Vec::new()));
+    assert_eq!(desk.open(ME), [], "off, the ask holds nothing");
+    assert_eq!(
+        desk.gate(BOSS, Gate::Off),
+        Err("the ask gate did not switch: the ask gate does not stand".to_owned())
+    );
+
+    desk.wind(SignedDuration::from_mins(5));
+    let later = desk.gate(BOSS, Gate::On).expect("a new gate");
+    assert_eq!(later.at, desk.at());
+    assert_eq!(
+        later.told,
+        [Listed {
+            member: MemberName("me".to_owned()),
+            asks: 1,
+        }],
+        "the ask from the first gate is older than this one"
+    );
+    let notice = desk.room.read(|mailroom| {
+        mailroom
+            .inbox(ME)
+            .unread()
+            .map(|sent| sent.text.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(notice.concat().contains(&format!("- {ask} from lead-1")), "{notice:?}");
+    assert_eq!(desk.open(ME), []);
+}
+
+/// 676 answers in 48 h named a message that was no open ask of the sender's, and were refused. Break: refuse it, or
+/// record it as an answer, and another member's ask closes.
+#[test]
+fn an_answer_to_no_open_ask_of_yours_goes_as_a_plain_message() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    let re = Resolve::Re {
+        item: ask,
+        to: "lead-1".to_owned(),
+        text: "main, I think".to_owned(),
+        notice: true,
+    };
+    let sent = match desk.resolve(OTHER, re) {
+        Ok(Resolved::Plain(sent)) => sent,
+        other => panic!("no plain message: {other:?}"),
+    };
+    let logged = desk
+        .room
+        .read(|mailroom| {
+            mailroom
+                .inbox(LEAD)
+                .unread()
+                .find(|logged| logged.id == sent.id)
+                .cloned()
+        })
+        .expect("the message");
+    assert_eq!(
+        (logged.text.as_str(), logged.notice, logged.answer),
+        ("main, I think", true, false)
+    );
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())], "the ask stays its owner's");
+}
+
+/// An answer sent twice, as after a call that timed out, is one message. Break: send the second plainly without a look
+/// for the first, and the lead gets it again as an open ask.
+#[test]
+fn the_same_answer_sent_again_is_the_first_one() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    let re = || Resolve::Re {
+        item: ask,
+        to: "lead-1".to_owned(),
+        text: "main".to_owned(),
+        notice: false,
+    };
+    let first = desk.resolved(ME, re());
+    desk.wind(SignedDuration::from_secs(60));
+    let again = desk.resolved(ME, re());
+    assert_eq!(again.id, first.id);
+    assert_eq!(desk.open(LEAD), [], "an answer asks nothing");
+}
+
+/// Break: keep the link on an answer to an ask answered already, and the lead is asked nothing.
+#[test]
+fn another_answer_to_an_answered_ask_goes_as_a_plain_message() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(LEAD, "me", "which base?");
+    let re = |text: &str| Resolve::Re {
+        item: ask,
+        to: "lead-1".to_owned(),
+        text: text.to_owned(),
+        notice: false,
+    };
+    desk.resolved(ME, re("main"));
+    let sent = match desk.resolve(ME, re("no, the release branch")) {
+        Ok(Resolved::Plain(sent)) => sent,
+        other => panic!("no plain message: {other:?}"),
+    };
+    let mine = Item::Ask {
+        id: sent.id,
+        from: MemberName("me".to_owned()),
+        at: desk.at(),
+        review: None,
+    };
+    assert_eq!(desk.open(LEAD), [mine]);
+}

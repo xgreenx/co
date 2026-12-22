@@ -1,0 +1,8 @@
+# Where the live systems stand that `co live` checks.
+[session-browser]
+context = "acme-testnet"
+namespace = "e2e-sessions"
+images = "session-browser"
+profile = "acme-testnet"
+region = "eu-central-1"
+repository = "acme-labs/browser-tests"

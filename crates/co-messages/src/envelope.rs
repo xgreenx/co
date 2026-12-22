@@ -1,0 +1,676 @@
+//! What travels between co and its daemon about messages: a message and its envelope, and the routes that send and read
+//! them. The log's own lines are [`Record`](crate::messages::record::Record)'s.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::time::Duration;
+
+use co_core::daemon::Route;
+use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, WATCHER};
+use co_session::session::SessionId;
+use co_store::publish::Stall;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+pub use crate::messages::record::MessageId;
+use crate::messages::record::{MeetingId, Sent};
+use crate::msg::shown::Shown;
+
+/// Who sends a message. On the wire it is the log's text: the member's session, `co-watch` or [`PANEL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Sender {
+    /// A member, by its session.
+    Member(CompanySession),
+    /// The watcher, as which no session sends.
+    Watcher,
+    /// The owner's members panel, through a member's launcher.
+    Panel,
+}
+
+/// A text that is no sender: neither a member's session, the watcher's name nor the panel's.
+#[derive(Debug, Error)]
+#[error("{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}")]
+pub struct SenderError(String);
+
+impl FromStr for Sender {
+    type Err = SenderError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            WATCHER => Ok(Sender::Watcher),
+            PANEL => Ok(Sender::Panel),
+            session => session
+                .parse()
+                .map(Sender::Member)
+                .map_err(|_| SenderError(text.to_owned())),
+        }
+    }
+}
+
+impl TryFrom<String> for Sender {
+    type Error = SenderError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl fmt::Display for Sender {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Sender::Member(session) => session.fmt(f),
+            Sender::Watcher => f.write_str(WATCHER),
+            Sender::Panel => f.write_str(PANEL),
+        }
+    }
+}
+
+impl From<Sender> for String {
+    fn from(sender: Sender) -> String {
+        sender.to_string()
+    }
+}
+
+/// Who a message is from and to, and what it answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Envelope {
+    /// Its id.
+    pub id: MessageId,
+    /// Who sent it: a member's session, which the daemon read from the socket's peer, or the watcher or the panel.
+    pub sender: Sender,
+    /// The sender's name on the staff.
+    pub name: MemberName,
+    /// The sessions it went to.
+    pub to: Vec<CompanySession>,
+    /// The address the sender wrote: a name, a role or a session.
+    pub address: String,
+    /// What it asks of its recipients.
+    pub kind: Kind,
+    /// `--no-deadline`: a review for `reviewer` may go to a free performance engineer when no reviewer is free.
+    pub no_deadline: bool,
+    /// The message it replies to.
+    pub re: Option<MessageId>,
+    /// Whether it answers `re`, which resolves that ask, rather than handing it on.
+    pub answer: bool,
+    /// The meeting it belongs to, from co's earlier meetings; its sender is answered with `co msg send`.
+    pub meeting: Option<MeetingId>,
+}
+
+/// What a message asks of its recipients.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// It wakes each recipient and waits in its queue until answered, handed on or parked.
+    Ask,
+    /// It needs no answer and enters no queue. A member's notice rides with the recipient's next prompt, an answer
+    /// sent as one (an acknowledgement) included. The watcher's reaches its recipient as its producer says.
+    Notice,
+    /// A notice that prompts each recipient, whose next step it is: the changes a round of reviews asks of a PR's
+    /// author. It is logged and read as a notice.
+    Prompt,
+    /// A free plan row offered to its recipient: it wakes the recipient, needs no answer and enters no queue, so
+    /// the recipient's `co take` goes through.
+    Offer,
+}
+
+/// A message: its envelope and its text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    /// Who it is from and to.
+    #[serde(flatten)]
+    pub envelope: Envelope,
+    /// What it says.
+    pub text: String,
+}
+
+/// A message as a session receives it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Received {
+    /// When it was sent.
+    pub at: At,
+    /// The message.
+    pub message: Message,
+    /// Each of its recipients as the staff names it now, in `to`'s order: a member's name, else its session.
+    pub labels: Vec<String>,
+}
+
+impl Received {
+    /// `sent` as a session receives it, each recipient labelled by `label`. A recipient the log names by no session, an
+    /// old task row keyed by a name, is left out of `to` and the labels, with a warning naming it.
+    pub fn of(sent: &Sent, label: impl Fn(&str) -> String) -> Result<Received, SenderError> {
+        let sender: Sender = sent.sender.parse()?;
+        let (to, labels) = sent
+            .to
+            .iter()
+            .filter_map(|member| match member.parse::<CompanySession>() {
+                Ok(session) => Some((session, label(member))),
+                Err(e) => {
+                    tracing::warn!(
+                        id = %sent.id,
+                        member,
+                        error = %e,
+                        "co daemon: a message names a recipient by no session"
+                    );
+                    None
+                }
+            })
+            .unzip();
+        let kind = if sent.notice {
+            Kind::Notice
+        } else if sent.offer {
+            Kind::Offer
+        } else {
+            Kind::Ask
+        };
+        let name = sent.sender_name();
+        Ok(Received {
+            at: sent.at,
+            message: Message {
+                envelope: Envelope {
+                    id: sent.id,
+                    sender,
+                    name: MemberName(name.to_owned()),
+                    to,
+                    address: sent.address.clone(),
+                    kind,
+                    no_deadline: sent.no_deadline,
+                    re: sent.reply,
+                    answer: sent.answer,
+                    meeting: sent.meeting,
+                },
+                text: sent.text.clone(),
+            },
+            labels,
+        })
+    }
+}
+
+/// `co msg send`: a new message. An answer to an ask goes through `queue.resolve`'s `Re`, the one path that
+/// resolves it. It is always the asking member's: an ask that names another sender is refused, never sent under the
+/// asker's name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Outgoing {
+    /// A name, a role or a session.
+    pub address: String,
+    /// What it says.
+    pub text: String,
+    /// What it asks of its recipients: `--notice` sends a notice.
+    pub kind: Kind,
+    /// `--no-deadline`: a review for `reviewer` may go to a free performance engineer when no reviewer is free.
+    pub no_deadline: bool,
+    /// `--merge` with `--sha`: the ask is a merge line, which that pull request's merge answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MergeAsk>,
+}
+
+/// What a merge line asks: the pull request to merge, the head its author names and the main commit that head was
+/// tested on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergeAsk {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The head to merge.
+    pub sha: String,
+    /// The main commit the head last merged in, where its author's checks ran: the merge base of the head and the
+    /// repository's main when the line was sent.
+    pub tested_on: String,
+}
+
+/// One recipient of a sent message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recipient {
+    /// Its name on the staff.
+    pub name: MemberName,
+    /// Its session.
+    pub session: CompanySession,
+    /// Whether its session had a `co msg wait` parked in the daemon as the send was answered. That wait looks at the
+    /// message then and ends once it is due, a quiet window later. Only a message that prompts now counts, not one that
+    /// rides with the session's next wake, and from `msg.send` none that the owner's hold, a person's stop or a watcher's
+    /// wake keeps from the wait; `co msg send` prints these as `rang the session of …`.
+    pub rang: bool,
+    /// What the sender reads for a recipient that hears nothing yet, printed as `<name> was <this>`: co-session's
+    /// `Stopped::deaf` for a person's stop, its usage pause's `deaf` text (`paused until … usage limit`), never the
+    /// pause's `held: …` line, or that it left the staff.
+    pub deaf: Option<String>,
+}
+
+/// What `co msg send` answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentTo {
+    /// The new message's id.
+    pub id: MessageId,
+    /// Who it went to.
+    pub to: Vec<Recipient>,
+    /// The messages its text cites by id that its sender or one it went to cannot open: sent neither by nor to that
+    /// member, or none at all. The sender alone reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unopened: Vec<MessageId>,
+    /// The members of the role it was sent to whose limits kept it from them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_over: Vec<PassedOver>,
+}
+
+/// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Arrived {
+    /// The messages that arrived.
+    pub ids: Vec<MessageId>,
+    /// Their senders.
+    pub senders: Vec<MemberName>,
+    /// The caller's unread count after them.
+    pub unread: u32,
+}
+
+/// One member's unread count.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unread {
+    /// The member.
+    pub name: MemberName,
+    /// Its unread messages.
+    pub count: u32,
+}
+
+/// One member's messages a ring is due for, by id alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Due {
+    /// The member, as the daemon's directory labels it: its session name, else its session.
+    pub name: MemberName,
+    /// The member's session, which its messages are kept under: the one a ring of them reaches, whichever session
+    /// `name` names by then.
+    pub session: CompanySession,
+    /// Its unread messages in the daemon's range that prompt, as the Python co's `Sent.prompts` decides: an ask, an
+    /// offer, an answer to its own ask, the watcher's notice.
+    pub ids: Vec<Prompting>,
+}
+
+/// An unread message that prompts its member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prompting {
+    /// The message.
+    pub id: MessageId,
+    /// Whether it also rings the member's launcher, as the Python co's `Sent.summons` decides; a Claude member is
+    /// woken for every prompting message.
+    pub summons: bool,
+}
+
+/// `msg.send`: send one message from the caller.
+pub struct SendRoute;
+
+impl Route for SendRoute {
+    const NAME: &'static str = "msg.send";
+    type Ask = Outgoing;
+    type Answer = SentTo;
+}
+
+/// `msg.inbox`: the caller's messages with their bodies, oldest first. Reading them marks nothing read: a message
+/// stays unread until `msg.read` names it.
+pub struct InboxRoute;
+
+impl Route for InboxRoute {
+    const NAME: &'static str = "msg.inbox";
+    type Ask = InboxAsk;
+    type Answer = Vec<Received>;
+}
+
+/// Which of the caller's messages `msg.inbox` answers; the default, and each field an ask leaves out, is every unread
+/// one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InboxAsk {
+    /// Every message to or from the caller's session, read or not.
+    pub all: bool,
+    /// Only messages numbered above this one, so a caller that saw up to it reads only what came after.
+    pub after: Option<MessageId>,
+}
+
+/// `msg.whoami`: the member the daemon takes the caller for, and the session it asks in.
+pub struct WhoamiRoute;
+
+impl Route for WhoamiRoute {
+    const NAME: &'static str = "msg.whoami";
+    type Ask = ();
+    type Answer = Asking;
+    const WRITES: bool = false;
+}
+
+/// The member a request comes from, and the session it asks in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asking {
+    /// The member's name on the staff.
+    pub name: MemberName,
+    /// The member's id on the roster: its inbox's key, the sender its messages log, and the recipient a message to
+    /// it names.
+    pub member: CompanySession,
+    /// The session the request comes from; a Claude session that joined as the member differs from `member`.
+    pub session: CompanySession,
+}
+
+/// `msg.read`: mark the caller's messages read.
+pub struct ReadRoute;
+
+impl Route for ReadRoute {
+    const NAME: &'static str = "msg.read";
+    type Ask = Vec<MessageId>;
+    /// The ones it marked: those of the asked that were the caller's and unread, which `co msg read` names.
+    type Answer = Vec<MessageId>;
+}
+
+/// `msg.show`: one message the caller sent or received; another member's id refuses like a missing one.
+pub struct ShowRoute;
+
+impl Route for ShowRoute {
+    const NAME: &'static str = "msg.show";
+    type Ask = MessageId;
+    type Answer = Received;
+    const WRITES: bool = false;
+}
+
+/// `msg.wait`: the caller's messages once some are due, or none once the ask's time passes. One ask is one poll, at
+/// most [`WaitRoute::POLL`] long; a member waiting longer asks again.
+pub struct WaitRoute;
+
+impl WaitRoute {
+    /// The longest one ask waits, so a caller that went away holds the daemon's thread no longer.
+    pub const POLL: Duration = Duration::from_secs(60);
+}
+
+impl Route for WaitRoute {
+    const NAME: &'static str = "msg.wait";
+    type Ask = WaitAsk;
+    type Answer = Option<Arrived>;
+    const WRITES: bool = false;
+}
+
+/// One `msg.wait` poll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitAsk {
+    /// How long it may wait, at most [`WaitRoute::POLL`].
+    pub poll: Duration,
+    /// Whether the wait starts with it: its first look answers every unread message at once.
+    pub first: bool,
+}
+
+/// `msg.prompt`: whether the inbox-push mod prompts the caller's session now and with which messages, or what a harness
+/// launcher hands its member. It writes nothing: the prompt's own hook posts the messages, [`PostRoute`].
+pub struct PromptRoute;
+
+impl Route for PromptRoute {
+    const NAME: &'static str = "msg.prompt";
+    type Ask = ();
+    type Answer = Delivery;
+    const WRITES: bool = false;
+}
+
+/// What `msg.prompt` delivers now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Delivery {
+    /// Nothing: none unread prompts, or the owner's hold or a person's stop keeps the member from its mail.
+    Nothing,
+    /// Ask again after this: the quiet window the first message that prompts opened, or a wake of the session, runs
+    /// on.
+    Wait(Duration),
+    /// Every unread message the member hears, oldest first, notices included.
+    Carries(Vec<Received>),
+}
+
+/// `msg.post`: the member's unread messages that the calling conversation holds no delivery of, oldest first, at once,
+/// past the quiet window, as many as fit the caller's text whole, each recorded as posted to it. `co hook post` adds
+/// them to a prompt or to the tool result a working session reads next, `co hook stop` to its block. None while the
+/// owner's hold or a person's stop keeps the member from its mail, or while a watcher's wake of it runs: the wake
+/// carries them. A message posted before counts as read once the conversation's transcript holds it, and is posted
+/// again when the model answered without it.
+pub struct PostRoute;
+
+impl Route for PostRoute {
+    const NAME: &'static str = "msg.post";
+    type Ask = PostAsk;
+    type Answer = Posted;
+    const WRITES: bool = false;
+}
+
+/// What `msg.post` is asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostAsk {
+    /// The Claude conversation that takes the messages; none when its hook's input names none.
+    pub conversation: Option<SessionId>,
+    /// The room left for them in the hook's text.
+    pub room: HookRoom,
+}
+
+/// What `msg.post` answers: the messages it posted, and how far into its log the daemon read them, so a caller that
+/// finds the log no longer knows nothing came since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Posted {
+    /// The messages posted; none when nothing is new.
+    pub shown: Shown,
+    /// Whether to ask again though the log stands: a delivery the transcript has not shown yet, a message that did not
+    /// fit, or one a stop, a wake or a hold keeps back.
+    pub pending: bool,
+    /// The file the daemon appends to.
+    pub log: PathBuf,
+    /// How much of it the answer read.
+    pub end: u64,
+}
+
+/// `msg.unread`: the named members' unread counts.
+pub struct UnreadRoute;
+
+impl Route for UnreadRoute {
+    const NAME: &'static str = "msg.unread";
+    type Ask = Vec<MemberName>;
+    type Answer = Vec<Unread>;
+    const WRITES: bool = false;
+}
+
+/// How many records the daemon's mailroom has appended: it rises on every append, a read mark and a delivery too, so
+/// it moves whenever the due set can change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Seq(pub u64);
+
+/// A `msg.due` ask: the due set once the mailroom has appended past `after` or a normal turn end counted past
+/// `served`, else at `until`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DueAsk {
+    /// The append the asker's last answer was as of; a log past it answers at once.
+    pub after: Seq,
+    /// The count of normal turn ends the asker's last answer was as of; a count past it answers at once.
+    #[serde(default)]
+    pub served: u64,
+    /// When to answer with no append; the daemon waits no longer than [`WaitRoute::POLL`].
+    pub until: Timestamp,
+}
+
+/// Every member's messages a ring is due for, as of one append.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DueSet {
+    /// The append this set is as of, the next ask's `after`.
+    pub seq: Seq,
+    /// How many normal turn ends members' Stop hooks counted (`msg.ended`): a rise says the plan
+    /// answers again. The next ask's `served`.
+    #[serde(default)]
+    pub served: u64,
+    /// Each member with messages due, all of them, not a change since `after`.
+    pub due: Vec<Due>,
+    /// When the next member's quiet window ends with no append: the ringer asks again then. None while no member waits
+    /// on a window.
+    #[serde(default)]
+    pub opens: Option<Timestamp>,
+}
+
+/// `msg.due`: every member's messages a ring is due for, ids only, so the ringer reads no text or sender. The ask
+/// waits for the mailroom's next append, as `msg.wait` does, so the ringer asks again only when something happened.
+pub struct DueRoute;
+
+impl Route for DueRoute {
+    const NAME: &'static str = "msg.due";
+    type Ask = DueAsk;
+    type Answer = DueSet;
+}
+
+/// `msg.ended`: the caller's turn ended without an API error, which its Stop hook says at each normal turn end: the
+/// plan answers again, so the ringer rings again each session a usage limit stopped, and the model read each message
+/// the turn took.
+pub struct EndedRoute;
+
+impl Route for EndedRoute {
+    const NAME: &'static str = "msg.ended";
+    type Ask = ();
+    type Answer = ();
+}
+
+/// The most messages one `msg.handover` names as its wake's, so one call stays bounded.
+pub const WOKEN_LIMIT: usize = 200;
+
+/// The context in tokens past which a wake's last call was not compacted, and the manager hears of it (Python's
+/// `CONTEXT_NOTICE`).
+pub const CONTEXT_NOTICE: u64 = 120_000;
+
+/// A `msg.handover` ask: `member`'s wake for `woken`, started at `since`, has ended while a session of the member ran
+/// beside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoverAsk {
+    /// The member whose wake ended.
+    pub member: CompanySession,
+    /// The messages the wake was woken for, as the ringer recorded them: one to [`WOKEN_LIMIT`] messages to `member`,
+    /// each once.
+    pub woken: Vec<MessageId>,
+    /// When the wake's claude started: no later than now, and no earlier than the first message naming `member`.
+    pub since: At,
+}
+
+/// What `msg.handover` told the member.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedOver {
+    /// The notice, and the member it reached.
+    pub notice: SentTo,
+    /// The messages the member sent at `since` or later, the wake's among them.
+    pub sent: Vec<MessageId>,
+}
+
+/// `msg.handover`: tells a member that its wake has ended, which messages it was woken for and which it sent, in a
+/// notice from `co-watch` (Python's `hand_over`), which prompts the member as Python's ring of it did. Served to any
+/// peer, as `msg.due` is: the ringer runs as no member. The daemon checks the woken messages against its mailroom,
+/// reads what the member sent from it, and writes the text itself.
+pub struct HandoverRoute;
+
+impl Route for HandoverRoute {
+    const NAME: &'static str = "msg.handover";
+    type Ask = HandoverAsk;
+    type Answer = HandedOver;
+}
+
+/// A `msg.unpublished` ask: the task store's publisher stopped as `stall` says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnpublishedAsk {
+    /// Why nothing is published.
+    pub stall: Stall,
+}
+
+/// `msg.unpublished`: tells the managers that the task store is not published, in a notice from `co-watch` (Python's
+/// publisher's tells). Served to any peer, as `msg.due` is: the publisher runs as no member. The daemon reads what
+/// origin's branch lacks from the store itself, refuses a failing publish younger than co-store's `LATE`, tells each
+/// stall of one backlog once, and writes the text itself.
+pub struct UnpublishedRoute;
+
+impl Route for UnpublishedRoute {
+    const NAME: &'static str = "msg.unpublished";
+    type Ask = UnpublishedAsk;
+    type Answer = SentTo;
+}
+
+/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than [`CONTEXT_NOTICE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SizedAsk {
+    /// The member whose wake read it.
+    pub member: CompanySession,
+    /// The context its last call read, in tokens.
+    pub tokens: u64,
+}
+
+/// `msg.sized`: tells the managers that a member's wake read more context than a compacted wake does, in a notice from
+/// `co-watch` (Python's `sized`). Served to any peer, as `msg.due` is; the ringer asks once per crossing.
+pub struct SizedRoute;
+
+impl Route for SizedRoute {
+    const NAME: &'static str = "msg.sized";
+    type Ask = SizedAsk;
+    type Answer = SentTo;
+}
+
+/// A `msg.limited` ask: `member`'s live session sits idle after a turn its plan's usage limit ended, and the plan
+/// answers again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LimitedAsk {
+    /// The member whose turn the limit ended.
+    pub member: CompanySession,
+}
+
+/// `msg.limited`: tells that member to go on, in a notice from `co-watch`, which rings its session. Served to any
+/// peer, as `msg.due` is; the ringer asks once per stop.
+pub struct LimitedRoute;
+
+impl Route for LimitedRoute {
+    const NAME: &'static str = "msg.limited";
+    type Ask = LimitedAsk;
+    type Answer = SentTo;
+}
+
+/// A `msg.unheard` ask: `member`'s live session was rung twice for `ids` and sits idle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnheardAsk {
+    /// The member that was rung.
+    pub member: CompanySession,
+    /// The messages it was rung for.
+    pub ids: Vec<MessageId>,
+}
+
+/// `msg.unheard`: tells the sender of each message the member still has not read, one notice from `co-watch` a
+/// sender, and answers those notices. Served to any peer, as `msg.due` is.
+pub struct UnheardRoute;
+
+impl Route for UnheardRoute {
+    const NAME: &'static str = "msg.unheard";
+    type Ask = UnheardAsk;
+    type Answer = Vec<SentTo>;
+}
+
+/// `msg.held`: tells the members of the owner's hold, or of its lift, in a notice from `co-watch` (Python's `co staff
+/// hold` and `co staff lift`). The ask carries nothing: the daemon reads the roster for which word is due, posts each
+/// hold's and each lift's once, and answers what it posted, none when it was posted already or reaches no one. A
+/// manager alone asks.
+pub struct HeldRoute;
+
+impl Route for HeldRoute {
+    const NAME: &'static str = "msg.held";
+    type Ask = ();
+    type Answer = Option<Told>;
+}
+
+/// What `msg.held` answers: the notice it posted, as `co msg send` answers a message, and the address it went to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    /// The address, as the log keeps it: the one member's session, or `every live member`.
+    pub address: String,
+    /// The notice and who got it.
+    pub sent: SentTo,
+}
+
+/// `msg.stands`: the line the caller reads first while something keeps it from its work, which `co msg inbox` and
+/// `co msg wait` print before their own output: the owner's hold of the staff, else co-session's `Stopped::line` for a
+/// person's stop of the caller, with the staff's names.
+pub struct StandsRoute;
+
+impl Route for StandsRoute {
+    const NAME: &'static str = "msg.stands";
+    type Ask = ();
+    type Answer = Option<String>;
+    const WRITES: bool = false;
+}

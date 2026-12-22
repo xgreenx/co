@@ -1,0 +1,55 @@
+# A small company's routing: three questions, three importances, and the paths of its two repositories.
+[[triage.question]]
+key = "unknown"
+ask = "Is the root cause still unknown?"
+discovery = true
+
+[[triage.question]]
+key = "interface"
+ask = "Does it change a public interface?"
+discovery = true
+agree = "architect"
+
+[[triage.question]]
+key = "security"
+ask = "Does it touch keys?"
+agree = "security-auditor"
+
+[review]
+always = [["developer"]]
+
+[review.importance]
+design = [["architect"]]
+security = [["security-auditor"]]
+gate = [["security-auditor"], ["architect"]]
+
+[[review.path]]
+repo = "*"
+globs = [".github/workflows/**"]
+importance = "security"
+
+[[review.path]]
+repo = "Acme/App"
+globs = ["src/keys/**", "src/login.rs"]
+importance = "gate"
+
+[[review.path]]
+repo = "acme/app"
+globs = ["docs/design.md", "!odd/**"]
+importance = "design"
+
+[[review.path]]
+repo = "acme/infra"
+globs = ["**"]
+importance = "security"
+
+[escalation]
+rounds = 3
+
+[escalation.next]
+developer = "team-lead"
+team-lead = "manager"
+
+[escalation.topic]
+design = "architect"
+product = "ada"

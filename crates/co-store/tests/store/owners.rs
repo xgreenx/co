@@ -1,0 +1,930 @@
+//! Whose move a task waits on: at intake, at triage after its PR merged, at planning, at execution with no PR, and with
+//! a PR that waits on the manager alone.
+
+use std::collections::BTreeSet;
+
+use co_core::company::{OWNER, OWNER_WORD};
+use co_core::{
+    Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, Plan, PrHeld, PrLinked, PrOutside,
+    PrSettled, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
+};
+use co_github::{MergeStatus, ReviewDecision};
+use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, PrState, Staffing, Step, Task};
+use indexmap::IndexMap;
+
+const REPO: &str = "ada/company";
+const URL: &str = "https://github.com/ada/company/pull/9";
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const AT: &str = "2026-12-03T21:50:00+00:00";
+const LEAD: &str = "local_lead";
+const ARCH: &str = "local_arch";
+const AUDIT: &str = "local_audit";
+const DEV: &str = "local_dev";
+const MGR: &str = "local_mgr";
+
+/// The PR `URL` numbered `number` instead.
+fn pr(number: u32) -> String {
+    URL.replace("/pull/9", &format!("/pull/{number}"))
+}
+
+fn groups(names: &[&[&str]]) -> Vec<Group> {
+    names
+        .iter()
+        .map(|g| g.iter().map(|n| (*n).to_owned()).collect())
+        .collect()
+}
+
+/// The auditor's and the team lead's groups, as the developer's self-review records them.
+fn required() -> Vec<Group> {
+    groups(&[&["security-auditor"], &["team-lead"]])
+}
+
+/// `role`'s verdict on `url` at HEAD, with nothing else recorded.
+fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
+    Verdict {
+        subject: url.into(),
+        sha: Some(HEAD.into()),
+        role: role.into(),
+        decision,
+        checks: Vec::new(),
+        note: String::new(),
+        required: Vec::new(),
+        name: String::new(),
+        base_sha: None,
+        findings: Vec::new(),
+        read: None,
+        since_base: None,
+        since: None,
+        since_bytes: 0,
+    }
+}
+
+fn assigned(role: &str, member: &str, name: &str) -> Body {
+    Assigned {
+        role: role.into(),
+        member: member.into(),
+        name: name.into(),
+        repo: None,
+        reviews: String::new(),
+    }
+    .into()
+}
+
+fn steps(steps: &[Step]) -> Vec<(&'static str, Body)> {
+    steps
+        .iter()
+        .map(|step| {
+            let taken = StepTaken {
+                step: step.name().to_owned(),
+                note: String::new(),
+            };
+            (MGR, taken.into())
+        })
+        .collect()
+}
+
+fn linked(url: &str, author: &str) -> Body {
+    PrLinked {
+        url: url.to_owned(),
+        author: author.to_owned(),
+    }
+    .into()
+}
+
+/// PR 9 linked by the developer, self-reviewed at HEAD, then approved by each (member, position).
+fn reviewed(roles: &[(&'static str, &str)]) -> Vec<(&'static str, Body)> {
+    let own = Verdict {
+        required: required(),
+        ..verdict(URL, "developer", Decision::Approve)
+    };
+    let mut bodies = vec![(DEV, linked(URL, "")), (DEV, own.into())];
+    bodies.extend(
+        roles
+            .iter()
+            .map(|(member, role)| (*member, verdict(URL, role, Decision::Approve).into())),
+    );
+    bodies
+}
+
+/// A task staffed with a team lead, an architect, an auditor and a developer, then `bodies`.
+fn task(bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Task {
+    let created = Created {
+        title: "T-0196".into(),
+        repos: vec![REPO.into()],
+    };
+    let mut head = vec![(MGR, Body::from(created))];
+    for (role, member, name) in [
+        ("team-lead", LEAD, "lead-1"),
+        ("architect", ARCH, "arch-1"),
+        ("security-auditor", AUDIT, "aud-1"),
+        ("developer", DEV, "dev-3"),
+    ] {
+        head.push((MGR, assigned(role, member, name)));
+    }
+    let events = head
+        .into_iter()
+        .chain(bodies)
+        .map(|(session, body)| Event {
+            at: AT.parse().expect("a moment"),
+            session: session.into(),
+            body,
+        })
+        .collect();
+    Task::fold("T-0196", events).expect("a task")
+}
+
+/// The gate's and GitHub's answers: who merges, the merge state of every PR, and the PRs that settled.
+struct AtMerge {
+    owner: fn(&str, Option<&MergeState>) -> Merger,
+    state: Option<MergeState>,
+    settled: BTreeSet<String>,
+}
+
+impl AtMerge {
+    fn by(owner: fn(&str, Option<&MergeState>) -> Merger) -> AtMerge {
+        AtMerge {
+            owner,
+            state: None,
+            settled: BTreeSet::new(),
+        }
+    }
+
+    fn lead() -> AtMerge {
+        AtMerge::by(|_, _| Merger::TeamLead)
+    }
+
+    fn owner() -> AtMerge {
+        AtMerge::by(|_, _| Merger::Owner)
+    }
+
+    fn at(self, state: MergeState) -> AtMerge {
+        AtMerge {
+            state: Some(state),
+            ..self
+        }
+    }
+}
+
+impl Merges for AtMerge {
+    fn owner(&self, url: &str, state: Option<&MergeState>) -> Merger {
+        (self.owner)(url, state)
+    }
+
+    fn state(&self, _: &str) -> Option<MergeState> {
+        self.state.clone()
+    }
+
+    fn pending(&self, until: &str) -> bool {
+        !self.settled.contains(until)
+    }
+}
+
+fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
+    MergeState {
+        status,
+        decision,
+        rebaseable: true,
+        state: PrState::Open,
+        stacked_on: None,
+        into_default: true,
+    }
+}
+
+/// What the task's owners read besides its events.
+struct Around {
+    gone: BTreeSet<String>,
+    owe: Vec<String>,
+    rows: Vec<Row>,
+    merges: AtMerge,
+}
+
+impl Around {
+    fn new() -> Around {
+        Around {
+            gone: BTreeSet::new(),
+            owe: Vec::new(),
+            rows: Vec::new(),
+            merges: AtMerge::lead(),
+        }
+    }
+
+    /// Nobody gone or owing, and `merges` answering for the gate and GitHub.
+    fn merging(merges: AtMerge) -> Around {
+        Around {
+            merges,
+            ..Around::new()
+        }
+    }
+
+    fn owners(&self, task: &Task) -> Owners {
+        let staffing = Staffing { gone: &self.gone };
+        let moves = Moves {
+            staffing: &staffing,
+            owe: &self.owe,
+            rows: &self.rows,
+            merges: &self.merges,
+        };
+        task.turns(&mut NoCarry).next_owners(&moves)
+    }
+}
+
+/// What a test expects of a task's owners.
+trait Expected {
+    /// They name `by` and rest as `held`, in any order, as two owners compare.
+    fn is(&self, by: &[(&str, &str)], held: &str);
+}
+
+impl Expected for Owners {
+    #[track_caller]
+    fn is(&self, by: &[(&str, &str)], held: &str) {
+        let by: IndexMap<String, String> = by.iter().map(|(m, w)| ((*m).to_owned(), (*w).to_owned())).collect();
+        assert_eq!((&self.by, self.held.as_str()), (&by, held));
+    }
+}
+
+fn approved(more: impl IntoIterator<Item = (&'static str, Body)>) -> Task {
+    let mut bodies = steps(&[Step::Execution]);
+    bodies.extend(reviewed(&[
+        (AUDIT, "security-auditor"),
+        (LEAD, "team-lead"),
+        (MGR, "manager"),
+    ]));
+    bodies.extend(more);
+    task(bodies)
+}
+
+#[test]
+fn intake_is_the_managers_to_route() {
+    Around::new().owners(&task([])).is(&[(MGR, "route it")], "");
+}
+
+fn routed(agree: &[&str]) -> Vec<(&'static str, Body)> {
+    let mut bodies = steps(&[Step::Triage]);
+    let routed = Routed {
+        route: if agree.is_empty() {
+            RouteName::Direct
+        } else {
+            RouteName::Discovery
+        },
+        answers: IndexMap::new(),
+        agree: agree.iter().map(|a| (*a).to_owned()).collect(),
+        note: String::new(),
+    };
+    bodies.push((MGR, routed.into()));
+    bodies
+}
+
+#[test]
+fn triage_waits_on_each_member_whose_route_agreement_is_missing() {
+    let routed = routed(&["architect", "security-auditor"]);
+    Around::new()
+        .owners(&task(routed.clone()))
+        .is(&[(ARCH, "agree the route"), (AUDIT, "agree the route")], "");
+    let agreed = Verdict {
+        sha: None,
+        ..verdict("route", "architect", Decision::Approve)
+    };
+    let mut bodies = routed;
+    bodies.push((ARCH, agreed.into()));
+    Around::new()
+        .owners(&task(bodies))
+        .is(&[(AUDIT, "agree the route")], "");
+}
+
+#[test]
+fn triage_with_every_agreement_in_is_the_managers() {
+    Around::new().owners(&task(routed(&[]))).is(&[(MGR, "route it")], "");
+}
+
+#[test]
+fn planning_is_the_team_leads() {
+    let mut bodies = steps(&[Step::Triage, Step::Discovery, Step::Clarification, Step::Planning]);
+    let dispatched = Dispatched {
+        subject: "https://github.com/acme-labs/browser-tests".into(),
+        entry: String::new(),
+        window: String::new(),
+    };
+    bodies.push((MGR, dispatched.into()));
+    Around::new()
+        .owners(&task(bodies))
+        .is(&[(LEAD, "move planning on")], "");
+}
+
+#[test]
+fn discovery_and_knowledge_are_the_team_leads() {
+    for step in [Step::Discovery, Step::Knowledge] {
+        Around::new()
+            .owners(&task(steps(&[step])))
+            .is(&[(LEAD, &format!("move {step} on"))], "");
+    }
+}
+
+#[test]
+fn a_step_of_a_task_with_no_team_lead_falls_to_the_managers() {
+    let around = Around {
+        gone: BTreeSet::from([LEAD.to_owned()]),
+        ..Around::new()
+    };
+    around
+        .owners(&task(steps(&[Step::Planning])))
+        .is(&[(MGR, "move planning on")], "");
+}
+
+fn merged() -> Vec<(&'static str, Body)> {
+    let settled = PrSettled {
+        url: URL.into(),
+        state: "merged".into(),
+    };
+    vec![(MGR, settled.into())]
+}
+
+#[test]
+fn execution_with_no_open_pr_is_the_team_leads() {
+    let task_ = task(steps(&[Step::Triage, Step::Execution]));
+    Around::new()
+        .owners(&task_)
+        .is(&[(LEAD, "name the next PR or step on")], "");
+    let merged = task(
+        steps(&[Step::Execution])
+            .into_iter()
+            .chain(reviewed(&[]))
+            .chain(merged()),
+    );
+    Around::new()
+        .owners(&merged)
+        .is(&[(LEAD, "name the next PR or step on")], "");
+}
+
+#[test]
+fn a_standing_task_with_nothing_open_rests() {
+    let standing = (MGR, Body::from(Standing {}));
+    let bodies = steps(&[Step::Execution])
+        .into_iter()
+        .chain([standing])
+        .chain(reviewed(&[]))
+        .chain(merged());
+    let merged = task(bodies);
+    Around::new()
+        .owners(&merged)
+        .is(&[], "standing: waits on the next alert");
+    let around = Around {
+        rows: Plan::from("| task | owner | state |\n|---|---|---|\n| B. Applies | rel-1 | open |").open_rows(),
+        ..Around::new()
+    };
+    around
+        .owners(&merged)
+        .is(&[(LEAD, "close or move on plan rows B (rel-1)")], "");
+}
+
+#[test]
+fn a_standing_task_with_an_idle_open_pr_names_its_author() {
+    let bodies = steps(&[Step::Execution])
+        .into_iter()
+        .chain([(MGR, Standing {}.into()), (DEV, linked(URL, ""))]);
+    Around::new()
+        .owners(&task(bodies))
+        .is(&[(DEV, &format!("{URL}: its author"))], "");
+}
+
+#[test]
+fn execution_held_by_open_plan_rows_names_each_row_to_the_team_lead() {
+    let merged = task(
+        steps(&[Step::Execution])
+            .into_iter()
+            .chain(reviewed(&[]))
+            .chain(merged()),
+    );
+    let plan = "| task | owner | state |\n|---|---|---|\n| B. Applies | rel-1 | open |\n| C. Check | rel-1 |  |";
+    let around = Around {
+        rows: Plan::from(plan).open_rows(),
+        ..Around::new()
+    };
+    around
+        .owners(&merged)
+        .is(&[(LEAD, "close or move on plan rows B (rel-1); C (rel-1)")], "");
+}
+
+#[test]
+fn an_open_pr_is_its_turns() {
+    let linked_ = task(steps(&[Step::Execution]).into_iter().chain([(DEV, linked(URL, ""))]));
+    Around::new()
+        .owners(&linked_)
+        .is(&[(DEV, &format!("{URL}: its author"))], "");
+    let reviewed_ = task(steps(&[Step::Execution]).into_iter().chain(reviewed(&[])));
+    let why = format!("{URL}: your verdict (security-auditor, team-lead missing)");
+    Around::new().owners(&reviewed_).is(&[(AUDIT, &why)], "");
+}
+
+/// With no developer bound to a PR's author, its turn names the author.
+#[test]
+fn an_author_whose_reviewers_hold_no_task_seat_is_told_to_ask_them() {
+    let own = Verdict {
+        required: groups(&[&["code-owner"], &["team-lead"]]),
+        ..verdict(URL, "developer", Decision::Approve)
+    };
+    let bodies = steps(&[Step::Execution])
+        .into_iter()
+        .chain([(DEV, linked(URL, "")), (DEV, own.into())]);
+    let why = format!("{URL}: ask code-owner, team-lead for a verdict");
+    Around::new().owners(&task(bodies)).is(&[(DEV, &why)], "");
+}
+
+#[test]
+fn a_pr_waiting_on_its_author_keeps_its_owner_beside_one_waiting_on_the_owner() {
+    let other = pr(10);
+    let bodies = steps(&[Step::Execution])
+        .into_iter()
+        .chain(reviewed(&[
+            (AUDIT, "security-auditor"),
+            (LEAD, "team-lead"),
+            (MGR, "manager"),
+        ]))
+        .chain([(DEV, linked(&other, ""))]);
+    let around = Around {
+        merges: AtMerge::by(|url, _| if url == URL { Merger::Owner } else { Merger::TeamLead }),
+        ..Around::new()
+    };
+    around
+        .owners(&task(bodies))
+        .is(&[(DEV, &format!("{other}: its author"))], "");
+}
+
+#[test]
+fn a_member_whose_position_is_not_required_objects_with_no_position_missing() {
+    let objected = (ARCH, Body::from(verdict(URL, "architect", Decision::Changes)));
+    let mut approvals = reviewed(&[(AUDIT, "security-auditor"), (LEAD, "team-lead"), (MGR, "manager")]);
+    let own = approvals.remove(1);
+    approvals.remove(0);
+    let bodies = steps(&[Step::Execution])
+        .into_iter()
+        .chain([(DEV, linked(URL, "")), own, objected])
+        .chain(approvals);
+    // The lead approved over it: the architect approves or escalates.
+    Around::new()
+        .owners(&task(bodies))
+        .is(&[(ARCH, &format!("{URL}: your verdict"))], "");
+}
+
+/// The line that asks the team lead to decide a round on the architect's changes.
+fn decide() -> String {
+    format!(
+        "{URL}: decide the round on the architect changes: keep it with `changes`, or approve again to hand it back to \
+         its objector"
+    )
+}
+
+#[test]
+fn a_changes_after_the_leads_approve_is_the_leads_round_to_decide() {
+    let task_ = approved([(ARCH, verdict(URL, "architect", Decision::Changes).into())]);
+    Around::new().owners(&task_).is(&[(LEAD, &decide())], "");
+}
+
+/// Two members object, on either side of the lead's approve. Break: give every name the turn holds the
+/// decide line.
+#[test]
+fn an_objector_the_lead_approved_over_answers_while_the_lead_decides_a_newer_one() {
+    let own = reviewed(&[]).remove(1);
+    let bodies = steps(&[Step::Execution]).into_iter().chain([
+        (DEV, linked(URL, "")),
+        own,
+        (AUDIT, verdict(URL, "security-auditor", Decision::Changes).into()),
+        (LEAD, verdict(URL, "team-lead", Decision::Approve).into()),
+        (ARCH, verdict(URL, "architect", Decision::Changes).into()),
+    ]);
+    let answer = format!("{URL}: your verdict");
+    Around::new()
+        .owners(&task(bodies))
+        .is(&[(LEAD, &decide()), (AUDIT, &answer)], "");
+}
+
+/// A move only fired members held falls to the managers, who staff it again; it is never a task
+/// nobody owns.
+#[test]
+fn a_fired_reviewers_verdict_falls_to_the_managers() {
+    let around = Around {
+        gone: BTreeSet::from([AUDIT.to_owned()]),
+        ..Around::new()
+    };
+    let owners = around.owners(&task(steps(&[Step::Execution]).into_iter().chain(reviewed(&[]))));
+    assert!(!owners.by.contains_key(AUDIT), "{owners:?}");
+    assert_eq!(owners.by.keys().collect::<Vec<_>>(), [MGR], "{owners:?}");
+    assert!(
+        owners.by[MGR].starts_with(&format!("{URL}: your verdict")),
+        "{owners:?}"
+    );
+}
+
+#[test]
+fn a_blocker_to_a_fired_role_falls_to_the_managers() {
+    let around = Around {
+        gone: BTreeSet::from([ARCH.to_owned()]),
+        ..Around::new()
+    };
+    let open = [(DEV, blocker("B1", "developer", "which store?", "architect"))];
+    around
+        .owners(&task(steps(&[Step::Execution]).into_iter().chain(open)))
+        .is(&[(MGR, "answer blocker B1")], "");
+}
+
+/// A PR that recorded `manager` as a group rings no manager: no merge takes that approve. Break: keep recorded manager groups in `Task::required_at`, and the manager is rung.
+#[test]
+fn a_pr_that_recorded_a_manager_group_is_its_leads_merge() {
+    let own = Verdict {
+        required: groups(&[&["security-auditor"], &["team-lead"], &[MANAGER]]),
+        ..verdict(URL, "developer", Decision::Approve)
+    };
+    let bodies = steps(&[Step::Execution]).into_iter().chain([
+        (DEV, linked(URL, "")),
+        (DEV, own.into()),
+        (AUDIT, verdict(URL, "security-auditor", Decision::Approve).into()),
+        (LEAD, verdict(URL, "team-lead", Decision::Approve).into()),
+    ]);
+    Around::new()
+        .owners(&task(bodies))
+        .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+}
+
+#[test]
+fn a_pr_at_merge_is_its_leads_unless_the_owner_merges_it() {
+    let task_ = approved([]);
+    Around::new()
+        .owners(&task_)
+        .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+    let owned = Around {
+        merges: AtMerge::owner(),
+        ..Around::new()
+    };
+    owned.owners(&task_).is(&[], &format!("{URL} waits on {OWNER}'s merge"));
+}
+
+/// A PR the architect's and the auditor's approves say a decision covers waits on the manager's covers approve, which
+/// the gate needs, and not on the owner's merge. Break:
+/// drop the `cover_waits_on_manager` branch from the PR owners.
+#[test]
+fn a_covered_pr_the_owner_merges_asks_the_manager_for_its_covers_approve() {
+    let covered = Verdict {
+        checks: vec!["covers:P-0123".into()],
+        ..verdict(URL, "security-auditor", Decision::Approve)
+    };
+    let reviewed_ = || reviewed(&[(AUDIT, "security-auditor"), (LEAD, "team-lead")]);
+    let owned = Around {
+        merges: AtMerge::owner(),
+        ..Around::new()
+    };
+    let bodies = steps(&[Step::Execution])
+        .into_iter()
+        .chain(reviewed_())
+        .chain([(AUDIT, covered.clone().into())]);
+    let owners = owned.owners(&task(bodies));
+    let asked: Vec<(&String, &String)> = owners.by.iter().collect();
+    assert_eq!(asked.len(), 1, "{owners:?}");
+    assert_eq!(asked[0].0, MGR);
+    assert!(
+        asked[0].1.contains("your approve with `--checks covers:P-…`"),
+        "{}",
+        asked[0].1
+    );
+    let mine = Verdict {
+        checks: vec!["covers:P-0123".into()],
+        ..verdict(URL, "manager", Decision::Approve)
+    };
+    let bodies = steps(&[Step::Execution])
+        .into_iter()
+        .chain(reviewed_())
+        .chain([(AUDIT, covered.into()), (MGR, mine.into())]);
+    owned
+        .owners(&task(bodies))
+        .is(&[], &format!("{URL} waits on {OWNER}'s merge"));
+}
+
+#[test]
+fn an_approved_pr_that_conflicts_or_is_behind_is_its_authors_to_merge_main() {
+    for status in [MergeStatus::Dirty, MergeStatus::Behind] {
+        let around = Around::merging(AtMerge::owner().at(state(status, Some(ReviewDecision::Approved))));
+        around
+            .owners(&approved([]))
+            .is(&[(DEV, &format!("{URL}: merge main"))], "");
+    }
+}
+
+#[test]
+fn an_approved_draft_is_its_authors_to_mark_ready_unless_held() {
+    let around = Around::merging(AtMerge::owner().at(state(MergeStatus::Draft, Some(ReviewDecision::Approved))));
+    let ready = format!("{URL}: mark it ready (gh pr ready {URL})");
+    around.owners(&approved([])).is(&[(DEV, &ready)], "");
+    let first = pr(7);
+    let held = PrHeld {
+        url: URL.into(),
+        until: first.clone(),
+    };
+    let task_ = approved([(LEAD, held.into())]);
+    around.owners(&task_).is(&[], &format!("{URL} waits on {first}"));
+}
+
+#[test]
+fn an_approved_pr_a_person_asked_to_change_is_its_authors() {
+    let around =
+        Around::merging(AtMerge::lead().at(state(MergeStatus::Blocked, Some(ReviewDecision::ChangesRequested))));
+    let answer = format!("{URL}: answer the changes requested on GitHub");
+    around.owners(&approved([])).is(&[(DEV, &answer)], "");
+}
+
+/// A PR GitHub holds for a review waits on the owner, whose own PR waits on a grant. The merge owner judges the merge
+/// state it is handed. Break: ask the merge owner with no state, or keep the REVIEW_REQUIRED rest in the merge stop.
+#[test]
+fn an_approved_pr_github_holds_for_an_approval_rests_on_the_owner_unless_a_word_covers_it() {
+    let blocked = state(MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired));
+    let uncovered = AtMerge::by(|_, state| match state {
+        Some(state)
+            if state.status == MergeStatus::Blocked && state.decision == Some(ReviewDecision::ReviewRequired) =>
+        {
+            Merger::Owner
+        }
+        _ => Merger::TeamLead,
+    });
+    let around = Around::merging(uncovered.at(blocked.clone()));
+    around
+        .owners(&approved([]))
+        .is(&[], &format!("{URL} waits on {OWNER}'s merge"));
+    let around = Around::merging(AtMerge::lead().at(blocked));
+    around
+        .owners(&approved([]))
+        .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+}
+
+/// The owner's own PR under a window: only the window owners' `--admin` merge reads it, so a ring to its lead is
+/// one it cannot act on. Break: drop the manager arm of the PR owners.
+#[test]
+fn the_owners_own_pr_only_a_window_covers_is_the_managers_merge() {
+    let around = Around::merging(
+        AtMerge::by(|_, _| Merger::Manager).at(state(MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired))),
+    );
+    let merge = format!("{URL}: your merge, under {OWNER}'s window");
+    around.owners(&approved([])).is(&[(MGR, &merge)], "");
+}
+
+/// A stacked PR's base is another PR's branch, which needs no review, so GitHub says CLEAN; merged then, it would land
+/// in that branch. Break: drop the `stacked_on` case in the merge stop.
+#[test]
+fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
+    let base = pr(7);
+    let stacked = MergeState {
+        stacked_on: Some(base.parse().expect("a PR link")),
+        into_default: false,
+        ..state(MergeStatus::Clean, None)
+    };
+    for merges in [AtMerge::lead(), AtMerge::owner()] {
+        let around = Around::merging(merges.at(stacked.clone()));
+        let rests = format!("{URL} waits on {base}, its base, to merge first");
+        around.owners(&approved([])).is(&[], &rests);
+    }
+    let around = Around::merging(AtMerge::lead().at(state(MergeStatus::Clean, None)));
+    around
+        .owners(&approved([]))
+        .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+}
+
+#[test]
+fn an_approved_pr_github_cannot_rebase_is_its_authors() {
+    let unrebaseable = MergeState {
+        rebaseable: false,
+        ..state(MergeStatus::Clean, Some(ReviewDecision::Approved))
+    };
+    let around = Around::merging(AtMerge::lead().at(unrebaseable));
+    let again = format!("{URL}: open it again from main with its own commits: GitHub cannot rebase it");
+    around.owners(&approved([])).is(&[(DEV, &again)], "");
+}
+
+#[test]
+fn an_approved_pr_github_gives_no_state_for_stays_the_merge_owners() {
+    let unknown = MergeState {
+        rebaseable: false,
+        ..state(MergeStatus::Unknown, Some(ReviewDecision::Approved))
+    };
+    for merges in [
+        AtMerge::lead(),
+        AtMerge::lead().at(state(MergeStatus::Unknown, None)),
+        AtMerge::lead().at(unknown),
+    ] {
+        Around::merging(merges)
+            .owners(&approved([]))
+            .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+    }
+}
+
+#[test]
+fn a_held_pr_rests_until_the_pr_it_waits_on_settles() {
+    let first = pr(7);
+    let held = PrHeld {
+        url: URL.into(),
+        until: first.clone(),
+    };
+    let task_ = approved([(LEAD, held.into())]);
+    let around = Around::merging(AtMerge::lead().at(state(MergeStatus::Clean, Some(ReviewDecision::Approved))));
+    around.owners(&task_).is(&[], &format!("{URL} waits on {first}"));
+    let settled = AtMerge {
+        settled: BTreeSet::from([first]),
+        ..AtMerge::lead().at(state(MergeStatus::Clean, Some(ReviewDecision::Approved)))
+    };
+    Around::merging(settled)
+        .owners(&task_)
+        .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+}
+
+#[test]
+fn an_outside_authors_pr_rests_on_its_author_once_reviewed() {
+    let linked_ = || {
+        steps(&[Step::Execution])
+            .into_iter()
+            .chain([(DEV, linked(URL, "outsider"))])
+    };
+    Around::new()
+        .owners(&task(linked_()))
+        .is(&[(DEV, &format!("{URL}: its author"))], "");
+    let back = Verdict {
+        required: required(),
+        ..verdict(URL, "team-lead", Decision::Changes)
+    };
+    let audit = Verdict {
+        required: required(),
+        ..verdict(URL, "security-auditor", Decision::Approve)
+    };
+    let bodies = linked_().chain([(LEAD, back.into()), (AUDIT, audit.into())]);
+    Around::new()
+        .owners(&task(bodies))
+        .is(&[], &format!("{URL} waits on its outside author"));
+}
+
+/// An author pushes once every seat has answered the head. Break: hand the lead's changes to the author before
+/// the silent seats in the turn, and the author is rung while the auditor has not read it.
+#[test]
+fn the_team_leads_changes_wait_for_every_seat_at_the_head() {
+    let own = Verdict {
+        required: required(),
+        ..verdict(URL, "developer", Decision::Approve)
+    };
+    let back = Verdict {
+        required: required(),
+        ..verdict(URL, "team-lead", Decision::Changes)
+    };
+    let linked_ = || {
+        steps(&[Step::Execution]).into_iter().chain([
+            (DEV, linked(URL, "")),
+            (DEV, own.clone().into()),
+            (LEAD, back.clone().into()),
+        ])
+    };
+    let why = format!("{URL}: your verdict (security-auditor, team-lead missing)");
+    Around::new().owners(&task(linked_())).is(&[(AUDIT, &why)], "");
+    let audit = Verdict {
+        required: required(),
+        ..verdict(URL, "security-auditor", Decision::Approve)
+    };
+    let answered = task(linked_().chain([(AUDIT, audit.into())]));
+    Around::new()
+        .owners(&answered)
+        .is(&[(DEV, &format!("{URL}: its author"))], "");
+}
+
+/// A review-only task's PRs, by an author outside the company: with every position's approve, the lead is not rung to
+/// merge them.
+#[test]
+fn an_outside_authors_pr_approved_by_every_position_rests_on_its_author() {
+    let approvals = [
+        (DEV, "developer"),
+        (AUDIT, "security-auditor"),
+        (LEAD, "team-lead"),
+        (MGR, "manager"),
+    ];
+    let approvals = approvals.map(|(member, role)| {
+        let approve = Verdict {
+            required: required(),
+            ..verdict(URL, role, Decision::Approve)
+        };
+        (member, Body::from(approve))
+    });
+    let outside = PrOutside {
+        url: URL.into(),
+        author: "outsider".into(),
+    };
+    let links = [
+        vec![(DEV, linked(URL, "outsider"))],
+        vec![(DEV, linked(URL, "")), (MGR, outside.into())],
+    ];
+    for linked_ in links {
+        let task_ = task(
+            steps(&[Step::Execution])
+                .into_iter()
+                .chain(linked_)
+                .chain(approvals.clone()),
+        );
+        Around::new()
+            .owners(&task_)
+            .is(&[], &format!("{URL} waits on its outside author's merge"));
+    }
+}
+
+#[test]
+fn a_fired_authors_pr_is_the_team_leads() {
+    let around = Around {
+        gone: BTreeSet::from([DEV.to_owned()]),
+        ..Around::new()
+    };
+    let task_ = task(steps(&[Step::Execution]).into_iter().chain([(DEV, linked(URL, ""))]));
+    around.owners(&task_).is(&[(LEAD, &format!("{URL}: its author"))], "");
+}
+
+fn blocker(id: &str, role: &str, what: &str, to: &str) -> Body {
+    Blocker {
+        id: id.into(),
+        role: role.into(),
+        what: what.into(),
+        to: to.into(),
+        options: Vec::new(),
+        recommend: String::new(),
+    }
+    .into()
+}
+
+#[test]
+fn an_open_blocker_is_its_addressees() {
+    let open = [(DEV, blocker("B1", "developer", "which chain?", "team-lead"))];
+    Around::new()
+        .owners(&task(steps(&[Step::Execution]).into_iter().chain(open)))
+        .is(&[(LEAD, "answer blocker B1")], "");
+    let resolved = Resolved {
+        blocker: "B1".into(),
+        decision: "sepolia".into(),
+    };
+    let bodies = [
+        (DEV, blocker("B1", "developer", "?", "team-lead")),
+        (LEAD, resolved.into()),
+    ];
+    let task_ = task(steps(&[Step::Execution]).into_iter().chain(bodies));
+    Around::new()
+        .owners(&task_)
+        .is(&[(LEAD, "name the next PR or step on")], "");
+}
+
+#[test]
+fn a_blocker_to_the_owner_holds_the_task() {
+    let bodies = [
+        (MGR, blocker("B1", "manager", "merge 306?", OWNER_WORD)),
+        (DEV, blocker("B2", "developer", "?", "team-lead")),
+    ];
+    let task_ = task(steps(&[Step::Execution]).into_iter().chain(bodies));
+    Around::new().owners(&task_).is(&[], &format!("blocker B1 to {OWNER}"));
+}
+
+#[test]
+fn learning_is_each_member_owing_a_lessons_row_else_the_managers() {
+    let task_ = task(steps(&[Step::Execution, Step::Knowledge, Step::Learning]));
+    let owing = Around {
+        owe: vec![DEV.into(), ARCH.into()],
+        ..Around::new()
+    };
+    owing
+        .owners(&task_)
+        .is(&[(DEV, "your lessons row"), (ARCH, "your lessons row")], "");
+    Around::new().owners(&task_).is(&[(MGR, "close it")], "");
+    let left = Around {
+        owe: vec!["local_left".into()],
+        ..Around::new()
+    };
+    left.owners(&task_).is(&[(MGR, "close it")], "");
+    let fired = Around {
+        owe: vec![DEV.into(), ARCH.into()],
+        gone: BTreeSet::from([ARCH.to_owned()]),
+        ..Around::new()
+    };
+    fired.owners(&task_).is(&[(DEV, "your lessons row")], "");
+}
+
+/// At clarification with a question to the owner open and a PR that waits on the manager's approval alone, the
+/// questions hold the task's own move, not its PRs'. Break: return held at clarification before reading PRs.
+#[test]
+fn at_clarification_an_open_prs_turn_still_rings() {
+    let bodies = steps(&[Step::Triage, Step::Discovery, Step::Clarification])
+        .into_iter()
+        .chain(reviewed(&[(AUDIT, "security-auditor")]));
+    let why = format!("{URL}: your verdict (team-lead missing)");
+    Around::new().owners(&task(bodies)).is(&[(LEAD, &why)], "");
+    let bodies = steps(&[Step::Clarification])
+        .into_iter()
+        .chain(reviewed(&[(AUDIT, "security-auditor"), (LEAD, "team-lead")]))
+        .chain([(MGR, verdict(URL, "manager", Decision::Approve).into())]);
+    let owned = Around::merging(AtMerge::owner());
+    // A PR waiting on the owner's merge rests.
+    owned
+        .owners(&task(bodies))
+        .is(&[], &format!("{URL} waits on {OWNER}'s merge"));
+}
+
+#[test]
+fn clarification_and_done_rest() {
+    let held = format!("clarification: its questions wait on {OWNER}");
+    Around::new()
+        .owners(&task(steps(&[Step::Clarification])))
+        .is(&[], &held);
+    Around::new().owners(&task(steps(&[Step::Done]))).is(&[], "done");
+}

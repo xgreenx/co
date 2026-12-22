@@ -1,0 +1,352 @@
+//! The look-ups as the reader's session asks for them: a line in, a line out.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use co_core::company::OWNER;
+use co_core::{Approvals, At, Build, Config, DecisionId, Env, System};
+use co_fixtures::github::{FakeGitHub, Repo as _};
+use co_fixtures::{Program as _, Suite};
+use co_github::github::pull_request::Account;
+use co_github::{Head, Login, PrState, SearchHit, SearchKind};
+use co_ledger::decisions::{Draft, Ledger};
+use co_reader::{Server, World};
+use co_store::store::{CURRENT, Store};
+use serde::Deserialize;
+
+const PR: &str = "https://github.com/o/tool/pull/7";
+
+/// An open pull request by one of the repository's own people, or by somebody else.
+fn opened(member: bool) -> Head {
+    Head {
+        sha: "c".repeat(40),
+        additions: 1,
+        deletions: 0,
+        files: 1,
+        state: PrState::Open,
+        draft: false,
+        author: Login::from("someone"),
+        member,
+        base: "main".to_owned(),
+        deleted_base: None,
+        asked: Vec::new(),
+    }
+}
+
+/// A company with one repository, `o/tool`, whose origin/main holds `src/run.rs`, and a store with two decisions.
+struct Desk {
+    suite: Suite,
+    store: Store,
+    github: FakeGitHub,
+    approvals: Approvals,
+}
+
+#[derive(Deserialize)]
+struct Response {
+    result: Outcome,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Outcome {
+    content: Vec<Part>,
+    is_error: bool,
+}
+
+#[derive(Deserialize)]
+struct Part {
+    text: String,
+}
+
+impl Desk {
+    fn open() -> Desk {
+        let suite = Suite::open().expect("a folder");
+        let clone = suite.root().join("tool");
+        fs::create_dir_all(clone.join("src")).expect("a clone");
+        clone.run(&["init", "-q", "-b", "main"]);
+        fs::write(clone.join("src/run.rs"), "fn run() {\n    wait(30);\n}\n").expect("a file");
+        let long: String = (1..=300)
+            .map(|at| format!("line {at} {} end-{at}\n", "x".repeat(400)))
+            .collect();
+        fs::write(clone.join("long.txt"), long).expect("a long file");
+        clone.run(&["add", "."]);
+        clone.run(&["commit", "-q", "-m", "run waits half a minute"]);
+        clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        // The working tree is not what a member reads as main.
+        fs::write(clone.join("src/run.rs"), "fn run() { wait(99) }\n").expect("an edit");
+        clone.run(&["commit", "-q", "-am", "not on main"]);
+        let config = Config::load(&Build::compiled()).expect("the build files");
+        let mut github = FakeGitHub::new();
+        github.head_states.insert(PR.to_owned(), opened(true));
+        github.files.insert(PR.to_owned(), vec!["src/run.rs".to_owned()]);
+        let desk = Desk {
+            store: Store::folder(suite.root().join("tasks")),
+            suite,
+            github,
+            approvals: config.approvals,
+        };
+        desk.decide();
+        desk
+    }
+
+    /// P-0001, then P-0002 in its place.
+    fn decide(&self) {
+        let task = self.suite.root().join("tasks/T-0001");
+        fs::create_dir_all(&task).expect("a task");
+        fs::write(task.join(CURRENT), "").expect("its log");
+        fs::write(task.join("intake.md"), "wait half a minute\nwait a whole minute\n").expect("its intake");
+        let now: At = "2026-12-17T10:00:00+00:00".parse().expect("a time");
+        let log = self.suite.root().join("tasks/decisions/events.jsonl");
+        fs::create_dir_all(log.parent().expect("a folder")).expect("the ledger's folder");
+        let mut lines = String::new();
+        let rows = [
+            ("wait half a minute", 1, None),
+            ("wait a whole minute", 2, Some("P-0001")),
+        ];
+        for (words, line, before) in rows {
+            let draft = Draft {
+                said: "2026-12-17".parse().expect("a day"),
+                words: words.to_owned(),
+                settles: format!("run: {words}"),
+                task: Some("T-0001".to_owned()),
+                source: format!("T-0001/intake.md:{line}").parse().expect("a source"),
+                supersedes: before.map(|id| id.parse::<DecisionId>().expect("an id")),
+                reach: None,
+            };
+            let checked = draft.checked(&self.approvals, &self.store).expect("a sound draft");
+            let ledger = lines.parse::<Ledger>().expect("a ledger");
+            let (_, line) = ledger.add(checked, now).expect("a decision");
+            lines.push_str(&line);
+            lines.push('\n');
+            fs::write(&log, &lines).expect("the ledger");
+        }
+    }
+
+    /// A `co` that prints its arguments.
+    fn co(&self) -> PathBuf {
+        let co = self.suite.root().join("co");
+        if !co.exists() {
+            co.script("#!/bin/sh\necho \"help of $*\"\n").expect("a co");
+        }
+        co
+    }
+
+    fn at(&self, path: impl AsRef<Path>) -> PathBuf {
+        self.suite.root().join(path)
+    }
+
+    /// What the server prints for `request`.
+    fn serve(&self, request: &str) -> Vec<u8> {
+        let runner = System::default();
+        let clones = BTreeMap::from([("o/tool".to_owned(), self.at("tool"))]);
+        let world = World {
+            clones,
+            store: &self.store,
+            github: &self.github,
+            approvals: &self.approvals,
+            runner: &runner,
+            co: self.co(),
+            env: Env::current(),
+        };
+        let mut out = Vec::new();
+        Server::new(&world)
+            .serve(request.as_bytes(), &mut out)
+            .expect("an answer");
+        out
+    }
+
+    /// What `call`, a tool call's parameters, is answered, and whether it is an error.
+    fn asks(&self, call: &str) -> (String, bool) {
+        let out = self.serve(&format!(
+            r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
+        ));
+        let mut answered: Response = serde_json::from_slice(&out).expect("one line");
+        (answered.result.content.remove(0).text, answered.result.is_error)
+    }
+
+    fn answer(&self, call: &str) -> String {
+        let (text, is_error) = self.asks(call);
+        assert!(!is_error, "{call} was refused: {text}");
+        text
+    }
+
+    fn refusal(&self, call: &str) -> String {
+        let (text, is_error) = self.asks(call);
+        assert!(is_error, "{call} was answered: {text}");
+        assert!(text.contains("proves nothing"), "{text}");
+        text
+    }
+}
+
+#[test]
+fn the_list_of_look_ups_is_one_line() {
+    let out = Desk::open().serve(r#"{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}"#);
+    let out = String::from_utf8(out).expect("text");
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.contains(r#""name": "decisions""#), "{out}");
+    assert!(out.contains(&format!("The owner {OWNER}'s decisions")), "{out}");
+}
+
+#[test]
+fn a_search_and_a_read_show_main_and_not_the_clone_s_working_tree() {
+    let desk = Desk::open();
+
+    let found = desk.answer(r#"{"name": "search", "arguments": {"text": "wait("}}"#);
+    assert_eq!(found, "#1\no/tool:src/run.rs:2:    wait(30);\n");
+    let read =
+        desk.answer(r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/run.rs", "start": 2}}"#);
+    assert!(read.contains("3 lines in all\n2:     wait(30);\n3: }\n"), "{read}");
+    let folder = desk.answer(r#"{"name": "read", "arguments": {"repository": "o/tool", "path": ""}}"#);
+    assert_eq!(folder, "#1\nlong.txt\nsrc\n");
+    let history = desk.answer(r#"{"name": "history", "arguments": {"repository": "tool", "changed": "wait(30)"}}"#);
+    assert!(history.contains("run waits half a minute"), "{history}");
+    assert!(!history.contains("not on main"), "{history}");
+}
+
+#[test]
+fn what_is_not_there_is_said_and_is_an_answer() {
+    let desk = Desk::open();
+
+    let found = desk.answer(r#"{"name": "search", "arguments": {"text": "sleep("}}"#);
+    assert_eq!(found, "#1\nnone: no lines found");
+    let read = desk.answer(r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/gone.rs"}}"#);
+    assert_eq!(read, "#1\nnone: o/tool has no src/gone.rs on main");
+}
+
+#[test]
+fn a_decision_replaced_since_is_answered_with_the_one_that_holds() {
+    let desk = Desk::open();
+
+    let old = desk.answer(r#"{"name": "decisions", "arguments": {"id": "P-0001"}}"#);
+    assert!(old.contains("P-0002 (holds, in place of P-0001)"), "{old}");
+    let words = desk.answer(r#"{"name": "decisions", "arguments": {"words": "Minute WAIT"}}"#);
+    assert!(
+        words.contains("wait a whole minute") && !words.contains("half"),
+        "{words}"
+    );
+    desk.refusal(r#"{"name": "decisions", "arguments": {}}"#);
+}
+
+#[test]
+fn a_pull_request_shows_its_state_and_a_file_s_change() {
+    let desk = Desk::open();
+
+    let pull = desk.answer(&format!(r#"{{"name": "pull", "arguments": {{"link": "{PR}"}}}}"#));
+    assert_eq!(pull, format!("#1\n{PR} is open\nchanges src/run.rs\n"));
+    desk.refusal(r#"{"name": "pull", "arguments": {"link": "https://github.com/else/where/pull/7"}}"#);
+}
+
+#[test]
+fn a_command_s_help_is_read_and_no_other_word_reaches_a_program() {
+    let desk = Desk::open();
+
+    let help = desk.answer(r#"{"name": "help", "arguments": {"command": "co pr link"}}"#);
+    assert_eq!(help, "#1\nhelp of help pr link\n");
+    for command in [
+        "co pr --sha",
+        "co pr;id",
+        "python3 x",
+        "sh",
+        "",
+        // git and docker would hand these words on to a program of their own.
+        "git bisect run reboot",
+        "docker run alpine reboot",
+    ] {
+        desk.refusal(&format!(
+            r#"{{"name": "help", "arguments": {{"command": "{command}"}}}}"#
+        ));
+    }
+}
+
+#[test]
+fn a_place_outside_and_an_answer_with_a_credential_are_refused() {
+    let desk = Desk::open();
+
+    for path in ["../tasks", ":(top)src", "--output=x"] {
+        desk.refusal(&format!(
+            r#"{{"name": "read", "arguments": {{"repository": "tool", "path": "{path}"}}}}"#
+        ));
+    }
+    desk.refusal(r#"{"name": "read", "arguments": {"repository": "o/other", "path": ""}}"#);
+    desk.refusal(r#"{"name": "write", "arguments": {"path": "x"}}"#);
+
+    let token = format!("ghp_{}", "a".repeat(36));
+    let clone = desk.at("tool");
+    fs::write(clone.join("key"), format!("{token}\n")).expect("a file");
+    clone.run(&["add", "."]);
+    clone.run(&["commit", "-q", "-m", "a key"]);
+    clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let said = desk.refusal(r#"{"name": "read", "arguments": {"repository": "tool", "path": "key"}}"#);
+    assert!(!said.contains(&token), "{said}");
+}
+
+#[test]
+fn a_long_answer_is_cut_and_says_how_much_is_left() {
+    let read = Desk::open().answer(r#"{"name": "read", "arguments": {"repository": "tool", "path": "long.txt"}}"#);
+    let shown = read.lines().skip(2).filter(|line| line.contains("line ")).count();
+    assert!(read.len() < 6_000 && shown > 5, "{} bytes, {shown} lines", read.len());
+    assert!(
+        read.ends_with(&format!("… {} more lines: ask more narrowly", 300 - shown)),
+        "{read}"
+    );
+}
+
+#[test]
+fn a_wide_search_shows_its_first_hits_only() {
+    let found = Desk::open().answer(r#"{"name": "search", "arguments": {"text": "line "}}"#);
+    let shown = found.lines().filter(|line| line.contains("long.txt:")).count();
+    assert!(found.len() < 2_100 && shown > 2, "{} bytes, {shown} lines", found.len());
+    assert!(found.contains("more lines: ask more narrowly"), "{found}");
+}
+
+#[test]
+fn a_hit_far_into_a_long_line_shows_the_words_around_it() {
+    let desk = Desk::open();
+
+    let found = desk.answer(r#"{"name": "search", "arguments": {"text": "End-77", "any_case": true}}"#);
+    assert!(
+        found.contains("long.txt:77:… xxx") && found.contains("xxx end-77"),
+        "{found}"
+    );
+    let start = desk.answer(r#"{"name": "search", "arguments": {"text": "line 77 "}}"#);
+    assert!(start.contains("long.txt:77:line 77 xxx"), "{start}");
+}
+
+/// Break: ask nobody who opened it, and a stranger's title and diff reach the reader.
+#[test]
+fn a_pull_request_from_outside_is_not_shown() {
+    let mut desk = Desk::open();
+    let theirs = PR.replace("/7", "/8");
+    let ours = PR.replace("/7", "/9");
+    desk.github.head_states.insert(theirs.clone(), opened(false));
+    let app = Head {
+        author: Login::app(),
+        ..opened(false)
+    };
+    desk.github.head_states.insert(ours.clone(), app);
+    let at: At = "2026-12-22T15:00:00+00:00".parse().expect("a moment");
+    let hit = |url: &str| SearchHit {
+        url: url.to_owned(),
+        title: format!("title of {url}"),
+        author: Account {
+            login: Login::from("someone"),
+        },
+        created_at: at,
+        updated_at: at,
+        labels: Vec::new(),
+        assignees: Vec::new(),
+        is_draft: false,
+    };
+    let found = [PR, &theirs, &ours].map(hit).to_vec();
+    let asked = (SearchKind::Prs, "--repo=o/tool waits".to_owned());
+    desk.github.found.insert(asked, found);
+
+    let listed = desk.answer(r#"{"name": "pulls", "arguments": {"repository": "o/tool", "words": "waits"}}"#);
+    assert!(
+        listed.contains(PR) && listed.contains(&ours) && !listed.contains(&theirs),
+        "{listed}"
+    );
+    assert!(listed.contains("left out: 1,"), "{listed}");
+    desk.refusal(&format!(r#"{{"name": "pull", "arguments": {{"link": "{theirs}"}}}}"#));
+}

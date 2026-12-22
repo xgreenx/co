@@ -1,0 +1,86 @@
+//! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
+//! other field is skipped unread, so no title, body, branch name or login leaves the listener.
+
+use crate::event::GitHubEvent;
+use crate::hook::delivery::{Delivery, Kind, Sha};
+use co_core::Repo;
+use serde::Deserialize;
+
+/// The fields of a delivery's JSON body the listener reads.
+#[derive(Deserialize)]
+pub(crate) struct Payload {
+    repository: Option<Repository>,
+    pull_request: Option<PullRequest>,
+    issue: Option<Numbered>,
+    check_suite: Option<Suite>,
+    check_run: Option<Suite>,
+    workflow_run: Option<Suite>,
+    /// A push's new head.
+    after: Option<Sha>,
+}
+
+#[derive(Deserialize)]
+struct Repository {
+    full_name: Repo,
+}
+
+#[derive(Deserialize)]
+struct PullRequest {
+    number: u64,
+    head: Commit,
+}
+
+#[derive(Deserialize)]
+struct Commit {
+    sha: Sha,
+}
+
+#[derive(Deserialize)]
+struct Numbered {
+    number: u64,
+}
+
+/// A check suite, a check run or a workflow run: the commit it ran on, and the pull requests of the same repository
+/// whose head that commit is.
+#[derive(Deserialize)]
+struct Suite {
+    head_sha: Sha,
+    #[serde(default)]
+    pull_requests: Vec<Numbered>,
+}
+
+impl Suite {
+    /// The run's commit, and its pull request's number when exactly one names it.
+    fn named(self) -> (Option<u64>, Option<Sha>) {
+        let number = match self.pull_requests.as_slice() {
+            [one] => Some(one.number),
+            _ => None,
+        };
+        (number, Some(self.head_sha))
+    }
+}
+
+impl Payload {
+    /// The event this delivery names for the daemon, or none when the body lacks the repository or the object its
+    /// kind carries.
+    pub(crate) fn event(self, delivery: Delivery, kind: Kind) -> Option<GitHubEvent> {
+        let repo = self.repository?.full_name;
+        let (number, head) = match kind {
+            Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
+                self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
+            }
+            Kind::IssueComment | Kind::Issues => self.issue.map(|issue| (Some(issue.number), None))?,
+            Kind::CheckSuite => self.check_suite.map(Suite::named)?,
+            Kind::CheckRun => self.check_run.map(Suite::named)?,
+            Kind::WorkflowRun => self.workflow_run.map(Suite::named)?,
+            Kind::Push => (None, Some(self.after?)),
+        };
+        Some(GitHubEvent {
+            delivery,
+            kind,
+            repo,
+            number,
+            head,
+        })
+    }
+}

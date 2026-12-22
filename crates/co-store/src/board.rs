@@ -1,0 +1,448 @@
+//! The task store as one JSON document for the company board: each task's steps, members, PRs with whose turn it
+//! is, the review groups each requires and the rounds each took, and its open blockers.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use co_core::daemon::{Route, Serves};
+use co_core::{At, Body, Group, PullRequestRef, PythonJson, RouteName, StaffLimits};
+use co_github::github::pull_request::PrState;
+use co_github::github::{ByPr, GitHub};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+
+use crate::rank::{Rank, RankError, Ranks};
+use crate::roster::{Roster, RosterError, Seating};
+use crate::store::{Store, StoreError};
+use crate::task::{NoCarry, Round, Seat, Seated, Step, Stepped, Task, Tasks, Turn};
+
+/// The version of the board's document.
+const VERSION: u32 = 1;
+
+/// `store.board`: `co task list` in either form; the company board reads it, so it names no caller.
+pub struct BoardRoute;
+
+impl Route for BoardRoute {
+    const NAME: &'static str = "store.board";
+    type Ask = Form;
+    type Answer = Printed;
+    const WRITES: bool = false;
+}
+
+/// Which form of `co task list` to print.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Form {
+    /// The board's JSON document, [`Board`].
+    Json,
+    /// The table a member reads, [`Table`].
+    Table,
+}
+
+/// `co task list` as it prints: the daemon answers the text, as the board reads its field order and spacing, and the
+/// members its columns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Printed(pub String);
+
+/// How many of the owner's decisions hold in each open task of a store that has one, which co-store cannot read itself.
+pub type DecisionCounts = dyn Fn(&Store) -> BTreeMap<String, usize> + Send + Sync;
+
+/// The daemon's answer to [`BoardRoute`]: its store folded from every task's log at each ask, and for the table, each
+/// open task's PR states from GitHub.
+pub struct Boards {
+    /// The store.
+    pub store: Arc<Store>,
+    /// Where the table reads PR states.
+    pub github: Arc<dyn GitHub + Send + Sync>,
+    /// The log `co publish` writes, which the table names while commits wait.
+    pub publish_log: PathBuf,
+    /// What the standing members never take.
+    pub limits: StaffLimits,
+    /// The decisions' counts, read at each ask.
+    pub decisions: Box<DecisionCounts>,
+}
+
+impl Boards {
+    /// `co task list` in `form`.
+    pub fn printed(&self, form: Form) -> Result<Printed, BoardError> {
+        let decisions = (self.decisions)(&self.store);
+        Ok(Printed(match form {
+            Form::Json => Board::of(&self.store, &self.limits)?
+                .with_decisions(&decisions)
+                .to_json()?,
+            Form::Table => Table::of(&self.store, self.github.as_ref(), &self.publish_log, &decisions)?.to_string(),
+        }))
+    }
+}
+
+impl Serves for Boards {
+    type Route = BoardRoute;
+    type Error = BoardError;
+
+    fn serve(&self, form: Form) -> Result<Printed, BoardError> {
+        self.printed(form)
+    }
+}
+
+/// An assigned session, its role and name, the repos it works in, and the Claude session ids that joined as it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    /// Its session id.
+    pub session: String,
+    /// Its role on the task.
+    pub role: String,
+    /// Its name; empty for none.
+    pub name: String,
+    /// The repos it works in, joined by `, `; none when it works in every repo.
+    pub repo: Option<String>,
+    /// The Claude sessions that joined as it.
+    pub claude: Vec<String>,
+}
+
+/// A linked PR: who linked it and when, whose turn it is, how each review group it requires stands, the heads
+/// reviewers sent back, and the PR its merge waits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pr {
+    /// Its link.
+    pub url: String,
+    /// The member that linked it.
+    pub author: String,
+    /// When it was last linked.
+    pub linked: At,
+    /// Whose move it waits on.
+    pub turn: Turn,
+    /// Each review group it requires at its head.
+    pub seats: Vec<ListedSeat>,
+    /// Each head reviewers sent back.
+    pub rounds: Vec<Round>,
+    /// The PR its merge waits on, `co pr hold`'s `--until`; none when not held.
+    pub held_until: Option<String>,
+}
+
+/// A blocker no resolution answered yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenBlocker {
+    /// Its id, `B1`.
+    pub id: String,
+    /// The asker's role.
+    pub role: String,
+    /// What blocks.
+    pub what: String,
+    /// Whom it goes to.
+    pub to: String,
+    /// When it was raised.
+    pub at: At,
+}
+
+/// A task as the board shows it, and as `co task list --json` writes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    /// Its id.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// The step it is at.
+    pub step: Step,
+    /// Its route's name, once triaged.
+    pub route: Option<RouteName>,
+    /// Each step it took.
+    pub steps: Vec<ListedStep>,
+    /// Its members, in the order assigned.
+    pub members: Vec<Member>,
+    /// Its linked PRs, in the order linked.
+    pub prs: Vec<Pr>,
+    /// Its open blockers.
+    pub blockers: Vec<OpenBlocker>,
+    /// Its rank in the company's list; none when unranked or closed.
+    pub rank: Option<Rank>,
+    /// How many of the owner's decisions hold in it, by [`Board::with_decisions`]; none on a closed one.
+    #[serde(default)]
+    pub decisions: usize,
+}
+
+impl Listed {
+    /// `task` as the board shows it, its seats held by the standing members in `standing`.
+    pub fn of(task: &Task, standing: &Seating, rank: Option<Rank>) -> Listed {
+        let mut linked: IndexMap<&str, At> = IndexMap::new();
+        for event in &task.events {
+            if let Body::PrLinked(link) = &event.body {
+                linked.insert(&link.url, event.at);
+            }
+        }
+        let member = |(session, role): (&String, &String)| Member {
+            session: session.clone(),
+            role: role.clone(),
+            name: task.names.get(session).cloned().unwrap_or_default(),
+            repo: task.scopes.get(session).map(|repos| repos.join(", ")),
+            claude: task
+                .aliases
+                .iter()
+                .filter(|(_, member)| *member == session)
+                .map(|(claude, _)| claude.clone())
+                .collect(),
+        };
+        let mut carry = NoCarry;
+        let mut turns = task.turns(&mut carry);
+        let prs = task
+            .prs
+            .iter()
+            .filter_map(|(url, author)| {
+                Some(Pr {
+                    url: url.clone(),
+                    author: author.clone(),
+                    linked: *linked.get(url.as_str())?,
+                    turn: turns.turn(url)?,
+                    seats: turns.seats(url, standing).into_iter().map(ListedSeat::from).collect(),
+                    rounds: task.rounds(url),
+                    held_until: task.holds.get(url).cloned(),
+                })
+            })
+            .collect();
+        let blockers = task
+            .blockers
+            .iter()
+            .filter(|(id, _)| !task.resolutions.contains_key(*id))
+            .map(|(_, raised)| OpenBlocker {
+                id: raised.body.id.clone(),
+                role: raised.body.role.clone(),
+                what: raised.body.what.clone(),
+                to: raised.body.to.clone(),
+                at: raised.at,
+            })
+            .collect();
+        Listed {
+            id: task.id.clone(),
+            title: task.title.clone(),
+            step: task.step(),
+            route: task.route.as_ref().map(|route| route.name),
+            steps: task.steps.iter().map(ListedStep::from).collect(),
+            members: task.members.iter().map(member).collect(),
+            prs,
+            blockers,
+            rank,
+            decisions: 0,
+        }
+    }
+}
+
+/// Every task that loads, the open ones in rank order and the rest by id, and each task that does not load with why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Board {
+    /// The tasks.
+    pub tasks: Vec<Listed>,
+    /// Each task whose log does not load, with why.
+    pub unreadable: BTreeMap<String, String>,
+}
+
+/// Why the board could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum BoardError {
+    /// The staff log reads as no roster.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// The ranks log reads as no order, or the tasks could not be listed.
+    #[error(transparent)]
+    Rank(#[from] RankError),
+    /// The store's git did not say what is unpublished.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The board does not write as JSON.
+    #[error("the board writes as no JSON: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// The store's tasks in the order `co task list` prints them: the open ones by rank, then the closed ones by id.
+struct Lineup {
+    /// Each task that loads, with its rank; none for a task with no rank, or closed.
+    tasks: Vec<(Task, Option<Rank>)>,
+    /// Each task whose log does not load, with why.
+    broken: BTreeMap<String, String>,
+}
+
+impl Lineup {
+    /// The tasks of `store`, read without its lock.
+    fn of(store: &Store) -> Result<Lineup, BoardError> {
+        let listing = store.tasks().map_err(RankError::from)?;
+        let ranks = Ranks::of(store)?;
+        let open = listing.open();
+        let shown = ranks.shown(&open);
+        let ids = listing.tasks.iter().map(|task| task.id.as_str());
+        let ordered: Vec<String> = ranks.ordered(&open, ids).into_iter().map(str::to_owned).collect();
+        let mut by_id: BTreeMap<String, Task> = listing.tasks.into_iter().map(|task| (task.id.clone(), task)).collect();
+        let tasks = ordered
+            .iter()
+            .filter_map(|id| Some((by_id.remove(id)?, shown.get(id).copied())))
+            .collect();
+        Ok(Lineup {
+            tasks,
+            broken: listing.broken,
+        })
+    }
+}
+
+impl Board {
+    /// The board of `store`, read without its lock; `limits` keep a standing member from the seats it never takes.
+    pub fn of(store: &Store, limits: &StaffLimits) -> Result<Board, BoardError> {
+        let standing = Roster::of(store)?.seating(limits);
+        let lineup = Lineup::of(store)?;
+        let tasks = lineup
+            .tasks
+            .iter()
+            .map(|(task, rank)| Listed::of(task, &standing, *rank))
+            .collect();
+        Ok(Board {
+            tasks,
+            unreadable: lineup.broken,
+        })
+    }
+
+    /// The board with how many decisions hold in each task `counts` names.
+    pub fn with_decisions(mut self, counts: &BTreeMap<String, usize>) -> Board {
+        for task in &mut self.tasks {
+            task.decisions = counts.get(&task.id).copied().unwrap_or_default();
+        }
+        self
+    }
+
+    /// The board's document, one line of JSON.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        PythonJson { ascii: false }.write(&Document {
+            v: VERSION,
+            tasks: &self.tasks,
+            unreadable: &self.unreadable,
+        })
+    }
+}
+
+/// The board as its document carries it: the version first.
+#[derive(Serialize)]
+struct Document<'b> {
+    v: u32,
+    tasks: &'b [Listed],
+    unreadable: &'b BTreeMap<String, String>,
+}
+
+/// `co task list`'s table: each task's rank, id, step and title, the open ones in rank order, then the closed ones;
+/// under an open task how many of the owner's decisions hold, with their page, and each PR merged or closed, else whose
+/// move it waits on; each task whose log does not load; and the store's commits origin does not have yet, with the log of the `co publish` that pushes them.
+pub struct Table(String);
+
+impl Table {
+    /// The table of `store`: a PR co's sync recorded merged prints so, and each other PR of an open task has its state
+    /// read from `github` in one question; with no answer, those PRs print their move. A line for unpublished commits
+    /// names `publish_log`, and `decisions` counts those that hold in a task.
+    pub fn of(
+        store: &Store,
+        github: &dyn GitHub,
+        publish_log: &Path,
+        decisions: &BTreeMap<String, usize>,
+    ) -> Result<Table, BoardError> {
+        let lineup = Lineup::of(store)?;
+        let open = lineup.tasks.iter().map(|(task, _)| task).filter(|task| task.open());
+        let prs: Vec<PullRequestRef> = open
+            .flat_map(|task| task.prs.keys().filter(|url| !task.merged(url)))
+            .filter_map(|url| url.parse().ok())
+            .collect();
+        let states = github.links(&prs).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co-store: the table shows each PR by its turn, without GitHub's state");
+            ByPr::default()
+        });
+        let mut table = String::new();
+        for (task, rank) in &lineup.tasks {
+            let rank = rank.map_or_else(|| "-".to_owned(), |rank| rank.to_string());
+            let step = task.step().to_string();
+            table += &format!("{rank:<5}  {}  {step:<13}  {}\n", task.id, task.title);
+            if !task.open() {
+                continue;
+            }
+            if let Some(count) = decisions.get(&task.id) {
+                table += &format!("  decisions that hold: {count}, .tasks/{}/decisions.md\n", task.id);
+            }
+            let mut carry = NoCarry;
+            let mut turns = task.turns(&mut carry);
+            for url in task.prs.keys() {
+                let state = match task.merged(url) {
+                    true => Some(PrState::Merged),
+                    false => url
+                        .parse()
+                        .ok()
+                        .and_then(|pr: PullRequestRef| states.get(&pr))
+                        .map(|link| link.state),
+                };
+                match state {
+                    Some(state @ (PrState::Merged | PrState::Closed)) => table += &format!("  {url}  {state}\n"),
+                    _ => {
+                        let Some(turn) = turns.turn(url) else { continue };
+                        let held = task
+                            .holds
+                            .get(url)
+                            .map_or_else(String::new, |until| format!(", held until {until}"));
+                        table += &format!("  {url}  waiting on {} since {}{held}\n", turn.who, turn.since);
+                    }
+                }
+            }
+        }
+        for (task, error) in &lineup.broken {
+            table += &format!("{task}  unreadable     {error}\n");
+        }
+        if let Some(waiting) = store.unpublished()? {
+            table += &format!(
+                "{waiting} in {}; `co publish` logs why in {}\n",
+                store.root().display(),
+                publish_log.display()
+            );
+        }
+        Ok(Table(table))
+    }
+}
+
+impl fmt::Display for Table {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A step a task took, as the board lists it: to which step, when, and its note.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedStep {
+    /// The step.
+    pub step: Step,
+    /// When.
+    pub at: At,
+    /// Its note.
+    pub note: String,
+}
+
+impl From<&Stepped> for ListedStep {
+    fn from(stepped: &Stepped) -> ListedStep {
+        ListedStep {
+            step: stepped.step,
+            at: stepped.at,
+            note: stepped.note.clone(),
+        }
+    }
+}
+
+/// A review group a PR requires at its latest head, as the board lists it: how it stands and who holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedSeat {
+    /// The group.
+    pub group: Group,
+    /// How it stands.
+    pub state: Seated,
+    /// Who holds it.
+    pub holders: Vec<String>,
+}
+
+impl From<Seat> for ListedSeat {
+    fn from(seat: Seat) -> ListedSeat {
+        ListedSeat {
+            group: seat.group,
+            state: seat.state,
+            holders: seat.holders,
+        }
+    }
+}

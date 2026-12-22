@@ -1,0 +1,214 @@
+//! `co cut` on the binary: a member whose turn was cut learns whether the staff was cut with it (exit 0: go on) or a
+//! person stopped it alone (exit 1: wait for the owner), over a test store and a home of Claude Code's records and
+//! transcripts.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use co_core::company::OWNER;
+use co_store::roster::FOLDER;
+use tempfile::TempDir;
+
+/// A cut marker's day, after co began reading transcripts for cuts and long settled.
+const DAY: &str = "2026-12-17";
+/// What a member that goes on reads last.
+const LOOK: &str = "Look first at what the cut calls left behind, then go on.";
+/// The owner's hold of all work, as `co hold` appends it.
+const HELD: &str =
+    r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+
+/// A test store of standing developers and the home their Claude Code records and transcripts are under.
+struct Staff {
+    tasks: TempDir,
+    home: TempDir,
+    members: Vec<String>,
+}
+
+impl Staff {
+    /// `members` hired, each running its own conversation, which starts with a peer's prompt.
+    fn hired(members: &[&str]) -> Staff {
+        let staff = Staff {
+            tasks: tempfile::tempdir().expect("a store"),
+            home: tempfile::tempdir().expect("a home"),
+            members: members.iter().map(|member| (*member).to_owned()).collect(),
+        };
+        let hires: Vec<String> = members
+            .iter()
+            .map(|member| {
+                format!(
+                    r#"{{"v": 1, "kind": "hired", "at": "{DAY}T09:00:00+00:00", "session": "local_{member}", "name": "{member}", "role": "developer"}}"#
+                )
+            })
+            .collect();
+        staff.log(&hires);
+        let records = staff.home.path().join(".claude").join("sessions");
+        fs::create_dir_all(&records).expect("the records folder");
+        for (n, member) in members.iter().enumerate() {
+            let record = format!(
+                r#"{{"hostSessionId": "local_{member}", "sessionId": "{}", "updatedAt": {n}}}"#,
+                Self::conversation(n)
+            );
+            fs::write(records.join(format!("{n}.json")), record).expect("a record");
+            let first = format!(
+                r#"{{"type":"user","uuid":"{}","timestamp":"{DAY}T09:00:00.000Z","isSidechain":false,"origin":{{"kind":"peer"}},"message":{{"content":"start"}}}}"#,
+                Self::uuid(n, 0)
+            );
+            staff.say(member, &first);
+        }
+        staff
+    }
+
+    /// Writes the staff log's lines.
+    fn log(&self, lines: &[String]) {
+        let folder = self.tasks.path().join(FOLDER);
+        fs::create_dir_all(&folder).expect("the staff folder");
+        fs::write(folder.join("events.jsonl"), lines.join("\n") + "\n").expect("the staff log");
+    }
+
+    /// Appends the owner's hold to the staff log.
+    fn hold(&self) {
+        let path = self.tasks.path().join(FOLDER).join("events.jsonl");
+        let log = fs::read_to_string(&path).expect("the staff log");
+        fs::write(path, format!("{log}{HELD}\n")).expect("the staff log");
+    }
+
+    /// The `n`th member's conversation.
+    fn conversation(n: usize) -> String {
+        format!("0f6d3a52-8a5e-4c39-9a11-{n:012}")
+    }
+
+    /// The `line`th entry of the `n`th member's conversation.
+    fn uuid(n: usize, line: usize) -> String {
+        format!("{line:08}-8a5e-4c39-9a11-{n:012}")
+    }
+
+    /// The member's transcript, in a project folder of its own.
+    fn transcript(&self, member: &str) -> PathBuf {
+        let n = self.index(member);
+        let folder = self
+            .home
+            .path()
+            .join(".claude")
+            .join("projects")
+            .join(format!("-work-{member}"));
+        fs::create_dir_all(&folder).expect("a project folder");
+        folder.join(format!("{}.jsonl", Self::conversation(n)))
+    }
+
+    /// The member's place among the hired, which numbers its record and conversation.
+    fn index(&self, member: &str) -> usize {
+        self.members
+            .iter()
+            .position(|hired| hired == member)
+            .expect("a hired member")
+    }
+
+    /// Appends a line to the member's transcript.
+    fn say(&self, member: &str, line: &str) {
+        let path = self.transcript(member);
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        fs::write(path, format!("{text}{line}\n")).expect("a transcript");
+    }
+
+    /// The marker Claude Code writes when a member's turn is cut, at `time` on [`DAY`].
+    fn cut(&self, member: &str, time: &str) {
+        let n = self.index(member);
+        self.say(
+            member,
+            &format!(
+                r#"{{"type":"user","uuid":"{}","timestamp":"{DAY}T{time}Z","isSidechain":false,"message":{{"content":[{{"type":"text","text":"[Request interrupted by user]"}}]}}}}"#,
+                Self::uuid(n, 1)
+            ),
+        );
+    }
+
+    /// `co cut` as `member`'s session: its exit code and the line it printed.
+    fn judged(&self, member: &str) -> (i32, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_co"))
+            .arg("cut")
+            .env_clear()
+            .env("COMPANY_TASKS", self.tasks.path())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{member}"))
+            .env("HOME", self.home.path())
+            .output()
+            .expect("co cut runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.is_empty(), "co cut wrote to standard error: {stderr}");
+        let line = String::from_utf8(output.stdout).expect("a line");
+        (output.status.code().expect("an exit code"), line)
+    }
+}
+
+/// Three members cut within a second is a cut of the staff: an app restart, on which each goes on. Break: judge with
+/// `counted` empty (each cut reads as a person's stop).
+#[test]
+fn a_cut_of_the_staff_goes_on() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    staff.cut("dev-1", "10:00:00.000");
+    staff.cut("dev-2", "10:00:00.010");
+    staff.cut("dev-3", "10:00:00.020");
+    assert_eq!(
+        staff.judged("dev-1"),
+        (
+            0,
+            format!("cut at 10:00:00 UTC with dev-2, dev-3 (3 within 0.02 s). {LOOK}\n")
+        )
+    );
+}
+
+/// A member cut alone was stopped by a person: it waits for the owner, though other members' cuts came at other times.
+/// Break: print the verdict and exit 0 whatever it says.
+#[test]
+fn a_persons_stop_of_this_member_alone_waits_for_the_owner() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    staff.cut("dev-1", "10:00:00.000");
+    staff.cut("dev-2", "11:00:00.000");
+    staff.cut("dev-3", "12:00:00.000");
+    assert_eq!(
+        staff.judged("dev-1"),
+        (
+            1,
+            format!("a stop of yours at 2026-12-17 10:00 UTC stands (alone): wait for {OWNER}\n")
+        )
+    );
+}
+
+/// The owner's hold of all work comes before any cut. Break: judge the cut first.
+#[test]
+fn the_owners_hold_waits_before_any_cut() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    staff.cut("dev-1", "10:00:00.000");
+    staff.cut("dev-2", "10:00:00.010");
+    staff.cut("dev-3", "10:00:00.020");
+    staff.hold();
+    assert_eq!(
+        staff.judged("dev-1"),
+        (1, format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait\n"))
+    );
+}
+
+/// A staff log that does not read tells nothing, so the member waits: fail closed. Break: refuse with `co:` on
+/// standard error, which says nothing to wait for.
+#[test]
+fn an_unreadable_staff_log_waits_for_the_owner() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    staff.cut("dev-1", "10:00:00.000");
+    staff.log(&["not a change".to_owned()]);
+    let (code, line) = staff.judged("dev-1");
+    assert_eq!(code, 1, "{line}");
+    assert!(
+        line.starts_with("cannot tell: ") && line.ends_with(&format!("; wait for {OWNER}\n")),
+        "{line}"
+    );
+}
+
+/// A session no member runs as cannot tell whose cut it is. Break: judge it as the first member.
+#[test]
+fn a_session_that_is_no_member_waits_for_the_owner() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    assert_eq!(
+        staff.judged("stranger"),
+        (1, format!("cannot tell: this session is no member; wait for {OWNER}\n"))
+    );
+}

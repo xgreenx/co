@@ -1,0 +1,1256 @@
+//! The messages log as the daemon keeps it: a folder it alone appends to, and what it folded from it, each member's
+//! inbox and the last messages sent. The history it started from sits in `0001.jsonl` as the tasks branch held it; its
+//! own file starts with the genesis line, and each of its lines carries a hash chained to the line before, so a line
+//! edited, added or removed outside the daemon stops the next start at that line. The chain has no key: a writer that
+//! recomputes it from the edited line on passes, and keeping other writers out of the folder is what stops one.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read as _, Write as _};
+use std::os::unix::fs::{DirBuilderExt, FileExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use co_core::{At, PullRequestRef, WATCHER};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+use super::inbox::Inbox;
+use super::recent::Recent;
+use super::record::{
+    Genesis, Imported, Merge, MergeLine, Merged, MessageId, Parked, Read, Record, Sent, Settled, Switch, Until,
+};
+use super::traffic::Traffic;
+use crate::envelope::{Prompting, Seq};
+use crate::queue::ReviewAsk;
+
+/// The file the daemon appends to.
+const CURRENT: &str = "events.jsonl";
+/// The genesis line, written whole before it becomes the daemon's file.
+const GENESIS: &str = "genesis.jsonl";
+/// The history the daemon started from, as the tasks branch held it.
+const HISTORY: &str = "0001.jsonl";
+/// The file two starts at once take turns on, so the second finds the first's log and is refused.
+const START_LOCK: &str = "start.lock";
+/// What ends each line of the daemon's own file before its closing brace: the chain's key, then its value in hex.
+const CHAIN_KEY: &str = ", \"chain\": \"";
+/// How long a chain's value is in hex.
+const CHAIN_HEX: usize = 64;
+/// How long the chain's part of a line is, from its key to the line's closing brace.
+const CHAIN_PART: usize = CHAIN_KEY.len() + CHAIN_HEX + "\"}".len();
+
+/// The messages log and every member's part of it.
+#[derive(Debug)]
+pub struct Mailroom {
+    /// The daemon's own file.
+    own: LogFile,
+    /// How much of that file is folded in: whole lines, each synced.
+    end: u64,
+    /// Where an append writes, under the writers' lock.
+    tail: Arc<Mutex<Tail>>,
+    index: Index,
+    /// The inbox of a member the log never named.
+    empty: Inbox,
+}
+
+/// The log the daemon starts from: the messages of the company's store, read in order, at one commit of its tasks
+/// branch.
+#[derive(Clone, Debug)]
+pub struct History {
+    /// The commit of the tasks branch they were read at.
+    pub tasks: String,
+    /// The log, as the store reads it: older files first, each line once.
+    pub log: Vec<u8>,
+}
+
+/// A log the daemon cannot serve from.
+#[derive(Debug, Error)]
+pub enum MailroomError {
+    /// Another process holds the mailroom's writer lock: a second daemon of the store.
+    #[error("{path}: another co daemon writes this mailroom")]
+    Held {
+        /// The lock file.
+        path: PathBuf,
+    },
+    /// A file of the log could not be read or written.
+    #[error("{path}: {source}")]
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// A line is no record this co reads.
+    #[error("{path} line {line}: {source}")]
+    Line {
+        /// The file.
+        path: PathBuf,
+        /// Its number, from 1.
+        line: usize,
+        /// Why.
+        source: serde_json::Error,
+    },
+    /// A message's line is not the one the daemon read: some hand edited it or cut the file short since.
+    #[error("{path} line {line}: not the line the daemon read; a line was edited or cut outside the daemon")]
+    Rewritten {
+        /// The file.
+        path: PathBuf,
+        /// Its number, from 1.
+        line: usize,
+    },
+    /// A line's chain is not the hash of the line before it and itself: some hand edited, added or removed a line.
+    #[error("{path} line {line}: the hash chain breaks here; a line was edited, added or removed outside the daemon")]
+    Broken {
+        /// The file.
+        path: PathBuf,
+        /// Its number, from 1.
+        line: usize,
+    },
+    /// The daemon's file is not the length this mailroom wrote: a failed write it could not cut off, or another
+    /// writer. A line appended now would join the torn one, so nothing is until a start moves the tail aside.
+    #[error("{path}: holds {found} bytes, not the {wrote} this daemon wrote; restart it to move the torn tail aside")]
+    Length {
+        /// The file.
+        path: PathBuf,
+        /// The bytes this mailroom wrote.
+        wrote: u64,
+        /// The bytes the file holds.
+        found: u64,
+    },
+    /// The daemon's file starts with no genesis line.
+    #[error("{path}: the first line is no genesis line")]
+    NoGenesis {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The history differs from the one the genesis line names.
+    #[error("{path}: the history differs from the one its genesis line names")]
+    History {
+        /// The history's file.
+        path: PathBuf,
+    },
+    /// The daemon's folder already holds a log, which a start would overwrite.
+    #[error("{path}: a log is already there")]
+    Started {
+        /// The folder.
+        path: PathBuf,
+    },
+    /// A record could not be written as a line.
+    #[error("a record is no line: {0}")]
+    Json(#[from] serde_json::Error),
+    /// A message the daemon appends under an id below [`MessageId::DAEMON`], Python's range.
+    #[error("message {id} is below {}, the daemon's first message id", MessageId::DAEMON)]
+    BelowFloor {
+        /// The id.
+        id: MessageId,
+    },
+    /// A message the daemon appends under an id the mailroom holds already.
+    #[error("message {id} is taken")]
+    Taken {
+        /// The id.
+        id: MessageId,
+    },
+    /// A switch on of the ask gate while it stands.
+    #[error("the ask gate stands since {since} already")]
+    Gated {
+        /// Since when.
+        since: At,
+    },
+    /// A switch off of the ask gate while it does not stand.
+    #[error("the ask gate does not stand")]
+    Ungated,
+    /// A record of a kind no append adds: a start writes the genesis line, and an earlier co the imported lines and
+    /// the meetings.
+    #[error("a {kind} record is not appended: only a start or an earlier co writes one")]
+    NoAppend {
+        /// The record's kind.
+        kind: &'static str,
+    },
+    /// A line of the store's log is a kind only the daemon's own file holds.
+    #[error("the store's log holds a {kind} line, which only the daemon writes")]
+    ImportKind {
+        /// The line's kind.
+        kind: &'static str,
+    },
+}
+
+impl Mailroom {
+    /// Starts the log in `folder` from `history`: the history's file, then the daemon's own file with its genesis line
+    /// at `at`. Refused where a log is already. Each file is on disk before the next is written, and the daemon's
+    /// file appears with its genesis line whole, so a start that stops anywhere leaves no log, or a log that opens.
+    /// Starts take turns on the folder's lock, so two at once never mix their files.
+    pub fn start(folder: &Path, history: &History, at: At) -> Result<Mailroom, MailroomError> {
+        let started = || MailroomError::Started {
+            path: folder.to_owned(),
+        };
+        let in_folder = |source| MailroomError::Io {
+            path: folder.to_owned(),
+            source,
+        };
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)
+            .map_err(in_folder)?;
+        let turn = File::create(folder.join(START_LOCK)).map_err(in_folder)?;
+        turn.lock().map_err(in_folder)?;
+        let own = LogFile::of(folder, CURRENT);
+        if own.path.exists() {
+            return Err(started());
+        }
+        LogFile::of(folder, HISTORY).create(&history.log)?;
+        let genesis = Record::Genesis(Genesis {
+            at,
+            tasks: history.tasks.clone(),
+            history: hex::encode(Sha256::digest(&history.log)),
+        });
+        let (line, _) = Chain::START.seal(&genesis)?;
+        let first = LogFile::of(folder, GENESIS);
+        first.create(line.as_bytes())?;
+        // A link, unlike a rename, refuses to replace a log another start put there meanwhile.
+        match fs::hard_link(&first.path, &own.path) {
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => return Err(started()),
+            linked => linked.map_err(own.error())?,
+        }
+        fs::remove_file(&first.path).map_err(first.error())?;
+        File::open(folder).and_then(|dir| dir.sync_all()).map_err(in_folder)?;
+        let room = Mailroom::open(folder);
+        drop(turn);
+        room
+    }
+
+    /// Whether a start in `folder` finished: its log is there to open. A start cut before then left files the next
+    /// start writes anew.
+    pub fn started(folder: &Path) -> bool {
+        LogFile::of(folder, CURRENT).path.exists()
+    }
+
+    /// The file the daemon appends to: it grows with every record, a message or a read mark.
+    pub fn file(&self) -> &Path {
+        &self.own.path
+    }
+
+    /// How much of [`Mailroom::file`] is folded in.
+    pub fn end(&self) -> u64 {
+        self.end
+    }
+
+    /// The log in `folder`, its chain checked line by line from the genesis line. A last line without its end, which
+    /// the daemon was writing when it stopped and never acknowledged, is moved to a `torn-<length>.txt` file beside the
+    /// log, named in a warning, and cut off.
+    pub fn open(folder: &Path) -> Result<Mailroom, MailroomError> {
+        let mut index = Index::default();
+        let history = index.history(&LogFile::of(folder, HISTORY))?;
+        let own = LogFile::of(folder, CURRENT);
+        let (mut chain, mut lines, mut start) = (Chain::START, 0, 0);
+        let end = own.lines(|line, number| {
+            chain = chain.follow(line).ok_or_else(|| own.broken(number))?;
+            // A record reads no key it does not know, the chain's among them.
+            let record = own.record(line, number)?;
+            let at = LineAt::of(Part::Own, start, number, line);
+            (lines, start) = (number, start + line.len() as u64 + 1);
+            if number == 1 {
+                match &record {
+                    Record::Genesis(genesis) if genesis.history == history => {}
+                    Record::Genesis(_) => {
+                        return Err(MailroomError::History {
+                            path: folder.join(HISTORY),
+                        });
+                    }
+                    _ => return Err(own.no_genesis()),
+                }
+            }
+            match &record {
+                Record::Imported(imported) => index.add(&own.imported(imported, number)?, at),
+                _ => index.add(&record, at),
+            }
+            Ok(())
+        })?;
+        if end == 0 {
+            return Err(own.no_genesis());
+        }
+        let file = OpenOptions::new().append(true).open(&own.path).map_err(own.error())?;
+        Ok(Mailroom {
+            tail: Arc::new(Mutex::new(Tail {
+                own: own.clone(),
+                file,
+                end,
+                lines,
+                chain,
+                #[cfg(feature = "test-helpers")]
+                held: None,
+            })),
+            own,
+            end,
+            index,
+            empty: Inbox::default(),
+        })
+    }
+
+    /// The mailroom with `sync` in place of the file's, for a test that holds an append there.
+    #[cfg(feature = "test-helpers")]
+    pub fn syncing(self, sync: impl Fn(&File) -> io::Result<()> + Send + Sync + 'static) -> Mailroom {
+        let mut tail = self.tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        tail.held = Some(HeldSync(Box::new(sync)));
+        drop(tail);
+        self
+    }
+
+    /// Refuses `records` an append may not add: a kind only a start or an earlier co wrote, or an id below the
+    /// daemon's range or taken.
+    pub(crate) fn allows(&self, records: &[Record]) -> Result<(), MailroomError> {
+        let mut ids = HashSet::new();
+        for record in records {
+            match record {
+                Record::Genesis(_) => return Err(MailroomError::NoAppend { kind: "genesis" }),
+                Record::Imported(_) => return Err(MailroomError::NoAppend { kind: "imported" }),
+                Record::Meeting(_) => return Err(MailroomError::NoAppend { kind: "meeting" }),
+                Record::Decided(_) => return Err(MailroomError::NoAppend { kind: "decided" }),
+                Record::Sent(sent) if sent.id < MessageId::DAEMON => {
+                    return Err(MailroomError::BelowFloor { id: sent.id });
+                }
+                Record::Sent(sent) if self.index.sent.contains_key(&sent.id) || !ids.insert(sent.id) => {
+                    return Err(MailroomError::Taken { id: sent.id });
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Folds in `records`, which an append wrote and synced where `wrote` says.
+    pub(crate) fn fold(&mut self, records: &[Record], wrote: Wrote) {
+        for (record, at) in records.iter().zip(wrote.lines) {
+            self.index.add(record, at);
+        }
+        self.end = wrote.end;
+    }
+
+    /// The lock one append writes under at a time, taken before the mailroom's.
+    pub(crate) fn tail(&self) -> Arc<Mutex<Tail>> {
+        Arc::clone(&self.tail)
+    }
+
+    /// The id the next message takes: after the highest logged, and never below [`MessageId::DAEMON`], so a log of
+    /// Python's messages alone starts there.
+    pub fn next_id(&self) -> MessageId {
+        self.index
+            .highest
+            .map_or(MessageId::DAEMON, MessageId::next)
+            .max(MessageId::DAEMON)
+    }
+
+    /// The message `draft` repeats, which a send of it answers with in its place: its sender's latest one to the same
+    /// address within [`RESENT`](super::RESENT) before it, as [`Sent::repeats`] tells one.
+    pub fn repeated(&self, draft: &Sent) -> Option<&Sent> {
+        self.index.recent.repeated(draft)
+    }
+
+    /// Every message's moment and id by its sender and its recipients, folded with the log.
+    pub fn traffic(&self) -> &Traffic {
+        &self.index.traffic
+    }
+
+    /// How many records the log holds: it rises with every record folded, whoever wrote it.
+    pub fn seq(&self) -> Seq {
+        Seq(self.index.records)
+    }
+
+    /// Each recipient with unread messages that prompt it, by its key in the log, in the keys' order; each message
+    /// with whether it also summons a harness member's launcher.
+    pub fn due(&self) -> Vec<(String, Vec<Prompting>)> {
+        let mut due: Vec<(String, Vec<Prompting>)> = self
+            .index
+            .inboxes
+            .iter()
+            .map(|(member, inbox)| (member.clone(), inbox.prompting().collect::<Vec<Prompting>>()))
+            .filter(|(_, prompting)| !prompting.is_empty())
+            .collect();
+        due.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        due
+    }
+
+    /// A member's part of the log.
+    pub fn inbox(&self, member: &str) -> &Inbox {
+        self.index.inboxes.get(member).unwrap_or(&self.empty)
+    }
+
+    /// What [`Room::mark_read`](super::room::Room::mark_read) appends: a read for each of `reader`'s unread messages
+    /// that `ids` names, and those messages in the order logged. An id of another member's message, of one read already
+    /// or of none marks nothing.
+    pub(crate) fn marking_read(&self, reader: &str, ids: &[MessageId], at: At) -> (Vec<Record>, Vec<MessageId>) {
+        let asked: HashSet<MessageId> = ids.iter().copied().collect();
+        let marked: Vec<MessageId> = self
+            .inbox(reader)
+            .unread()
+            .map(|sent| sent.id)
+            .filter(|id| asked.contains(id))
+            .collect();
+        let reads: Vec<Record> = marked
+            .iter()
+            .map(|&id| {
+                Record::Read(Read {
+                    id,
+                    reader: reader.to_owned(),
+                    at,
+                })
+            })
+            .collect();
+        (reads, marked)
+    }
+
+    /// The log as written so far: what [`Written::messages`] and [`Written::told`] read once the mailroom's lock is
+    /// let go. No write changes a byte before this end, so the read needs no lock.
+    pub fn written(&self) -> Written {
+        Written {
+            history: LogFile {
+                path: self.own.path.with_file_name(HISTORY),
+            },
+            own: LogFile {
+                path: self.own.path.clone(),
+            },
+            end: self.end,
+        }
+    }
+
+    /// Message `id`'s line, where the log holds it, read once the mailroom's lock is let go: what `co msg show`
+    /// shows. No write changes a byte of it, so the read needs no lock.
+    pub fn line(&self, id: MessageId) -> Option<Line> {
+        let at = *self.index.sent.get(&id)?;
+        let path = match at.part {
+            Part::History => self.own.path.with_file_name(HISTORY),
+            Part::Own => self.own.path.clone(),
+        };
+        Some(Line {
+            file: LogFile { path },
+            at,
+            id,
+        })
+    }
+
+    /// Whether an answer to `id` is logged, or to the ask a hand passed it on as: a park until one would wait for
+    /// nothing.
+    pub fn answered(&self, id: MessageId) -> bool {
+        self.index.answered.contains(&self.index.latest(id))
+    }
+
+    /// Whether the message `id` asks one of its recipients for an answer: only then can a park wait for its
+    /// answer. A notice, an offer, an answer and a message from before the genesis line ask none.
+    pub fn asks_answer(&self, id: MessageId) -> bool {
+        self.index.asked.contains(&id)
+    }
+
+    /// The ask whose answer settles `id`: `id` itself, or the last ask a chain of hands passed it on as.
+    pub fn awaited(&self, id: MessageId) -> MessageId {
+        self.index.latest(id)
+    }
+
+    /// Whether the log holds the message `id`.
+    pub fn holds(&self, id: MessageId) -> bool {
+        self.index.sent.contains_key(&id)
+    }
+
+    /// Whether an ask waits for `pr` to merge or close: one parked until then, or an open merge line naming it.
+    pub fn waits_on(&self, pr: &PullRequestRef) -> bool {
+        self.index.waiting.contains_key(&Until::Settled(pr.clone())) || self.merge_lines(pr).next().is_some()
+    }
+
+    /// Each pull request an ask waits on to merge or close, in order, once each.
+    pub fn waited(&self) -> Vec<PullRequestRef> {
+        let parked = self.index.waiting.keys().filter_map(|until| match until {
+            Until::Settled(pr) => Some(pr),
+            Until::Answer(_) | Until::Time(_) => None,
+        });
+        let merging = self
+            .index
+            .merging
+            .keys()
+            .filter(|pr| self.merge_lines(pr).next().is_some());
+        let prs: BTreeSet<&PullRequestRef> = parked.chain(merging).collect();
+        prs.into_iter().cloned().collect()
+    }
+
+    /// The open merge lines naming `pr`, in the order sent.
+    pub fn merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
+        let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
+        lines.iter().filter(|line| !self.answered(line.id))
+    }
+
+    /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
+    /// pull request's merge answers.
+    pub fn review_ask(&self, ask: &Sent) -> Option<ReviewAsk> {
+        let pr = PullRequestRef::sole_link(&ask.text)?;
+        if self.merge_lines(&pr).any(|line| line.id == ask.id) {
+            return None;
+        }
+        Some(ReviewAsk {
+            pr,
+            sender: ask.sender.clone(),
+        })
+    }
+
+    /// What [`Room::settle`](super::room::Room::settle) appends as GitHub read `pr` merged or closed at `at`: the
+    /// settle when an ask is parked until `pr`, which returns it to its member's queue, and for a merge, `merge`, which
+    /// answers each open merge line naming `pr`, with the notice that tells the line's author; nothing when no ask
+    /// waits on `pr`.
+    pub(crate) fn settling(&self, pr: &PullRequestRef, at: At, merge: Option<Merge>) -> Vec<Record> {
+        let mut records = Vec::new();
+        if self.index.waiting.contains_key(&Until::Settled(pr.clone())) {
+            records.push(Record::Settled(Settled { pr: pr.clone(), at }));
+        }
+        let Some(merge) = merge else {
+            return records;
+        };
+        let lines: Vec<&MergeLine> = self.merge_lines(pr).collect();
+        if lines.is_empty() {
+            return records;
+        }
+        let mut id = self.next_id();
+        let mut notices = Vec::new();
+        for line in lines {
+            notices.push(Record::Sent(line.merged(&merge, at).sent(id)));
+            id = id.next();
+        }
+        records.push(Record::Merged(Merged {
+            pr: pr.clone(),
+            at,
+            head: merge.head,
+            commit: merge.commit,
+        }));
+        records.extend(notices);
+        records
+    }
+
+    /// Each member with asks in its queue at `now`, and those asks in the order logged, by member.
+    pub fn queues(&self, now: At) -> Vec<(&str, Vec<&Sent>)> {
+        let mut queues: Vec<(&str, Vec<&Sent>)> = self
+            .index
+            .inboxes
+            .iter()
+            .map(|(member, inbox)| (member.as_str(), inbox.queue(now).collect::<Vec<&Sent>>()))
+            .filter(|(_, asks)| !asks.is_empty())
+            .collect();
+        queues.sort_by_key(|(member, _)| *member);
+        queues
+    }
+
+    /// Since when the ask gate stands, while it does.
+    pub fn gated(&self) -> Option<At> {
+        self.index.gate.as_ref().map(|gate| gate.since)
+    }
+
+    /// Whether the ask `id` holds its member's forward steps: logged while the ask gate stands.
+    pub fn gates(&self, id: MessageId) -> bool {
+        self.index.gate.as_ref().is_some_and(|gate| gate.asks.contains(&id))
+    }
+
+    /// What turns the ask gate on from `at`, by the manager `by`: the switch, then `notices`, its list of each member's
+    /// older asks; refused while it stands.
+    pub(crate) fn gating(&self, by: &str, at: At, notices: Vec<Sent>) -> Result<Vec<Record>, MailroomError> {
+        if let Some(since) = self.gated() {
+            return Err(MailroomError::Gated { since });
+        }
+        let switch = Record::Gated(Switch { by: by.to_owned(), at });
+        Ok(std::iter::once(switch)
+            .chain(notices.into_iter().map(Record::Sent))
+            .collect())
+    }
+
+    /// What turns the ask gate off at `at`, by the manager `by`: the switch; refused while it does not stand.
+    pub(crate) fn ungating(&self, by: &str, at: At) -> Result<Vec<Record>, MailroomError> {
+        if self.index.gate.is_none() {
+            return Err(MailroomError::Ungated);
+        }
+        Ok(vec![Record::Ungated(Switch { by: by.to_owned(), at })])
+    }
+
+    /// The member of a role a new message goes to at `now`: a free one (nothing unread that prompts, nothing read in
+    /// its queue) first, else the least loaded, ties to the one whose last message was logged first, by its place in
+    /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. A free `spare`
+    /// member stands in when none of `members` is free. None with no members.
+    pub fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str], now: At) -> Option<&'a str> {
+        let load = |member: &'a str| {
+            let inbox = self.inbox(member);
+            (member, (inbox.load(now), inbox.place()))
+        };
+        let free = |(_, (work, _)): &(&str, (usize, Option<u64>))| *work == 0;
+        let mut pool: Vec<_> = members.iter().map(|m| load(m)).collect();
+        if !pool.iter().any(free) {
+            let spares: Vec<_> = spare.iter().map(|m| load(m)).filter(free).collect();
+            if !spares.is_empty() {
+                pool = spares;
+            }
+        }
+        pool.into_iter().min_by_key(|(_, load)| *load).map(|(m, _)| m)
+    }
+}
+
+/// The lock one process holds while it writes a mailroom, so the daemon's log has one writer: taken before the
+/// mailroom opens, let go when dropped or when the process ends.
+#[derive(Debug)]
+pub struct Writer {
+    _lock: File,
+}
+
+impl Writer {
+    /// The name of the lock file in the mailroom's folder.
+    const LOCK: &str = "writer.lock";
+
+    /// The writer lock of the mailroom in `folder`, or [`MailroomError::Held`] while another process holds it.
+    pub fn hold(folder: &Path) -> Result<Writer, MailroomError> {
+        let path = folder.join(Self::LOCK);
+        let io = |source| MailroomError::Io {
+            path: path.clone(),
+            source,
+        };
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)
+            .map_err(io)?;
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(io)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Writer { _lock: lock }),
+            Err(fs::TryLockError::WouldBlock) => Err(MailroomError::Held { path }),
+            Err(fs::TryLockError::Error(source)) => Err(io(source)),
+        }
+    }
+}
+
+/// The log's files up to the end the mailroom had written when it was taken, read with no lock held.
+#[derive(Debug)]
+pub struct Written {
+    history: LogFile,
+    own: LogFile,
+    end: u64,
+}
+
+impl Written {
+    /// Every message to or from `member`, oldest first: what `co msg inbox --all` shows. Read from the log's files,
+    /// since the fold keeps only each member's unread messages.
+    pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
+        let mut found = Vec::new();
+        self.sent(|sent| {
+            if sent.sender == member || sent.to.iter().any(|to| to == member) {
+                found.push(sent);
+            }
+            true
+        })?;
+        Ok(found)
+    }
+
+    /// Who heard each of the watcher's texts at `since` or later: whether the owner's hold or its lift was told, and to
+    /// whom.
+    pub fn told(&self, since: At) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
+        let mut told: HashMap<String, HashSet<String>> = HashMap::new();
+        self.sent(|sent| {
+            if sent.sender == WATCHER && sent.at >= since {
+                told.entry(sent.text).or_default().extend(sent.to);
+            }
+            true
+        })?;
+        Ok(told)
+    }
+
+    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`, until it returns false.
+    /// Both files are checked as a start checks them before any message is read: the own file's chain line by line,
+    /// and the history against the hash its genesis line names, so a line rewritten in place refuses the read. Each
+    /// file is read a line at a time, once to check it and once for its messages.
+    fn sent(&self, mut each: impl FnMut(Sent) -> bool) -> Result<(), MailroomError> {
+        self.check()?;
+        for (file, end) in [(&self.history, None), (&self.own, Some(self.end))] {
+            let mut number = 0;
+            let mut more = true;
+            file.scan(end, |line| {
+                number += 1;
+                let line = line.strip_suffix(b"\n").unwrap_or(line);
+                if !line.trim_ascii().is_empty()
+                    && let Record::Sent(sent) = file.logged(line, number)?
+                {
+                    more = each(sent);
+                }
+                Ok(more)
+            })?;
+            if !more {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses the daemon's file up to `end` where it holds fewer bytes, where its chain breaks, or where its genesis
+    /// line names another history than the history file's hash.
+    fn check(&self) -> Result<(), MailroomError> {
+        let mut chain = Chain::START;
+        let mut number = 0;
+        let mut named = None;
+        let found = self.own.scan(Some(self.end), |line| {
+            let line = line.strip_suffix(b"\n").unwrap_or(line);
+            if line.is_empty() {
+                return Ok(true);
+            }
+            number += 1;
+            chain = chain.follow(line).ok_or_else(|| self.own.broken(number))?;
+            if number == 1 {
+                match self.own.record(line, number)? {
+                    Record::Genesis(genesis) => named = Some(genesis.history),
+                    _ => return Err(self.own.no_genesis()),
+                }
+            }
+            Ok(true)
+        })?;
+        if found < self.end {
+            return Err(MailroomError::Length {
+                path: self.own.path.clone(),
+                wrote: self.end,
+                found,
+            });
+        }
+        let Some(named) = named else {
+            return Ok(());
+        };
+        let mut hash = Sha256::new();
+        self.history.scan(None, |line| {
+            hash.update(line);
+            Ok(true)
+        })?;
+        if named == hex::encode(hash.finalize()) {
+            Ok(())
+        } else {
+            Err(MailroomError::History {
+                path: self.history.path.clone(),
+            })
+        }
+    }
+}
+
+/// A message's line in the log, read alone: one read of its bytes, checked against the digest the fold took of them.
+#[derive(Debug)]
+pub struct Line {
+    file: LogFile,
+    at: LineAt,
+    id: MessageId,
+}
+
+impl Line {
+    /// The message the line holds. A line no longer as the fold read it, edited or cut short since, refuses the read.
+    pub fn message(&self) -> Result<Sent, MailroomError> {
+        let rewritten = || MailroomError::Rewritten {
+            path: self.file.path.clone(),
+            line: self.at.number,
+        };
+        let mut line = vec![0; self.at.len];
+        match File::open(&self.file.path).and_then(|file| file.read_exact_at(&mut line, self.at.start)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Err(rewritten()),
+            Err(error) => return Err(self.file.error()(error)),
+        }
+        if Sha256::digest(&line)[..] != self.at.digest {
+            return Err(rewritten());
+        }
+        match self.file.logged(&line, self.at.number)? {
+            Record::Sent(sent) if sent.id == self.id => Ok(sent),
+            _ => Err(rewritten()),
+        }
+    }
+}
+
+/// Which file of the log a line is in.
+#[derive(Clone, Copy, Debug)]
+enum Part {
+    /// The history the daemon started from.
+    History,
+    /// The daemon's own file.
+    Own,
+}
+
+/// Where a message's line sits in the log, and the SHA-256 of its bytes as the fold read them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LineAt {
+    part: Part,
+    /// Its first byte.
+    start: u64,
+    /// How many bytes it holds, without its end.
+    len: usize,
+    /// Its number in its file, from 1.
+    number: usize,
+    digest: [u8; 32],
+}
+
+impl LineAt {
+    fn of(part: Part, start: u64, number: usize, line: &[u8]) -> LineAt {
+        LineAt {
+            part,
+            start,
+            len: line.len(),
+            number,
+            digest: Sha256::digest(line).into(),
+        }
+    }
+}
+
+/// The ask gate as the fold keeps it: since when it stands, and the asks logged after it, which alone hold forward
+/// steps. Log order decides, never the moment, so an ask in the gate's own second still stays out when logged before.
+#[derive(Debug)]
+struct AskGate {
+    since: At,
+    asks: HashSet<MessageId>,
+}
+
+/// What the log folds to: the last messages sent, and the inbox of each member it names.
+#[derive(Debug, Default)]
+struct Index {
+    recent: Recent,
+    inboxes: HashMap<String, Inbox>,
+    /// Whether the fold is past the genesis line, from where messages ask.
+    asking: bool,
+    /// The messages answered.
+    answered: HashSet<MessageId>,
+    /// The messages that ask one of their recipients for an answer.
+    asked: HashSet<MessageId>,
+    /// Each ask handed on, and the ask its hand logged: an answer to that one settles both.
+    handed: HashMap<MessageId, MessageId>,
+    /// The members with asks parked until an event that has not come, by the event: an answer or a pull request's
+    /// end. A park until a time waits for no line.
+    waiting: HashMap<Until, Vec<String>>,
+    /// The merge lines not yet answered by their pull request's merge, by that pull request.
+    merging: HashMap<PullRequestRef, Vec<MergeLine>>,
+    /// The ask gate, while it stands.
+    gate: Option<AskGate>,
+    /// How many messages are folded: the place in the log of the last one.
+    places: u64,
+    /// How many records are folded, of every kind: each append and each read mark moves it.
+    records: u64,
+    /// Every message's id, and where its line sits in the log.
+    sent: HashMap<MessageId, LineAt>,
+    /// The highest message id logged.
+    highest: Option<MessageId>,
+    /// Every message's moment and id by its sender and its recipients.
+    traffic: Traffic,
+}
+
+impl Index {
+    /// Folds a record, its line `at` there in the log, into the inbox of each member it names.
+    fn add(&mut self, record: &Record, at: LineAt) {
+        self.records += 1;
+        match record {
+            Record::Sent(sent) => {
+                self.highest = self.highest.max(Some(sent.id));
+                self.recent.add(sent.clone());
+                self.places += 1;
+                let place = self.places;
+                self.sent.insert(sent.id, at);
+                self.traffic.add(sent);
+                let own = self.inbox(&sent.sender);
+                if let Some(reply) = sent.reply {
+                    own.resolved(reply);
+                }
+                if sent.reaches(&sent.sender) {
+                    own.got(sent, place);
+                }
+                for (n, to) in sent.to.iter().enumerate() {
+                    // A line folds once into each member it names, however often it names it.
+                    if *to != sent.sender && !sent.to[..n].contains(to) {
+                        let asks = self.asking && sent.asks(to);
+                        if asks {
+                            self.asked.insert(sent.id);
+                        }
+                        let inbox = self.inbox(to);
+                        inbox.got(sent, place);
+                        if asks {
+                            inbox.add_ask(sent);
+                            if let Some(gate) = &mut self.gate {
+                                gate.asks.insert(sent.id);
+                            }
+                        }
+                    }
+                }
+                match sent.reply {
+                    Some(reply) if sent.answer => {
+                        self.answered.insert(reply);
+                        self.came(&Until::Answer(reply));
+                    }
+                    // A hand: the handed ask is answered when the ask it logged is, so a park waits for that one.
+                    Some(reply) if self.asking => {
+                        self.handed.insert(reply, sent.id);
+                        self.passed(&Until::Answer(reply), Until::Answer(sent.id));
+                    }
+                    Some(_) | None => {}
+                }
+            }
+            Record::Read(Read { id, reader, .. }) => self.inbox(reader).read(*id),
+            Record::Parked(Parked { id, by, until, .. }) => {
+                let until = match until {
+                    Until::Answer(answered) => Until::Answer(self.latest(*answered)),
+                    Until::Settled(_) | Until::Time(_) => until.clone(),
+                };
+                self.inbox(by).park(*id, &until);
+                match &until {
+                    Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until),
+                    Until::Answer(_) | Until::Settled(_) => {
+                        self.waiting.entry(until).or_default().push(by.clone());
+                    }
+                    Until::Time(_) => {}
+                }
+            }
+            Record::Settled(Settled { pr, .. }) => self.came(&Until::Settled(pr.clone())),
+            Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
+            Record::Merged(Merged { pr, .. }) => {
+                for line in self.merging.remove(pr).unwrap_or_default() {
+                    self.merged(line.id);
+                }
+            }
+            Record::Gated(Switch { at, .. }) => {
+                self.gate = Some(AskGate {
+                    since: *at,
+                    asks: HashSet::new(),
+                })
+            }
+            Record::Ungated(_) => self.gate = None,
+            Record::Genesis(_) => self.asking = true,
+            // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
+            Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) => {}
+        }
+    }
+
+    fn inbox(&mut self, member: &str) -> &mut Inbox {
+        self.inboxes.entry(member.to_owned()).or_default()
+    }
+
+    /// Answers the merge line `id` by its pull request's merge: it leaves the queue of whoever holds it, the last
+    /// member it was handed to, and each ask parked until its answer returns.
+    fn merged(&mut self, id: MessageId) {
+        let held = self.latest(id);
+        if !self.answered.insert(held) {
+            return;
+        }
+        for inbox in self.inboxes.values_mut() {
+            inbox.resolved(held);
+        }
+        self.came(&Until::Answer(held));
+    }
+
+    /// Returns each ask parked until `event` to its member's queue.
+    fn came(&mut self, event: &Until) {
+        for member in self.waiting.remove(event).unwrap_or_default() {
+            self.inbox(&member).returned(event);
+        }
+    }
+
+    /// Parks each ask parked until `event` until `instead`: the event will not come, and `instead` stands for it.
+    fn passed(&mut self, event: &Until, instead: Until) {
+        for member in self.waiting.remove(event).unwrap_or_default() {
+            self.inbox(&member).reparked(event, &instead);
+            self.waiting.entry(instead.clone()).or_default().push(member);
+        }
+    }
+
+    /// The ask whose answer settles `id`: the last of the chain of hands from it. Each hand logs a newer id than the
+    /// ask it hands, so the chain ends; the bound keeps a log written otherwise from looping.
+    fn latest(&self, id: MessageId) -> MessageId {
+        let mut latest = id;
+        for _ in 0..=self.handed.len() {
+            match self.handed.get(&latest) {
+                Some(next) => latest = *next,
+                None => break,
+            }
+        }
+        latest
+    }
+
+    /// Folds the history in, a line at a time, each that is not blank; its hash. It is read as it is: a start never
+    /// changes it.
+    fn history(&mut self, file: &LogFile) -> Result<String, MailroomError> {
+        let mut hash = Sha256::new();
+        let (mut number, mut start) = (0, 0);
+        file.scan(None, |whole| {
+            hash.update(whole);
+            number += 1;
+            let at = start;
+            start += whole.len() as u64;
+            let line = whole.strip_suffix(b"\n").unwrap_or(whole);
+            if !line.trim_ascii().is_empty() {
+                let record = file.record(line, number)?;
+                self.add(&record, LineAt::of(Part::History, at, number, line));
+            }
+            Ok(true)
+        })?;
+        Ok(hex::encode(hash.finalize()))
+    }
+}
+
+/// The end of the daemon's own file an append writes at: the file open to append, how long it is, always whole lines,
+/// and the last line's chain. One append writes at a time, under the lock around it, which it takes before the
+/// mailroom's: a write and its sync hold no answer that reads the mailroom.
+#[derive(Debug)]
+pub(crate) struct Tail {
+    own: LogFile,
+    file: File,
+    end: u64,
+    /// How many lines the file holds.
+    lines: usize,
+    chain: Chain,
+    /// What a test runs in place of the file's sync.
+    #[cfg(feature = "test-helpers")]
+    held: Option<HeldSync>,
+}
+
+/// What an append wrote: how long the file is after it, and where the line of each record sits, in their order.
+pub(crate) struct Wrote {
+    end: u64,
+    lines: Vec<LineAt>,
+}
+
+/// What a test runs for the log's sync.
+#[cfg(feature = "test-helpers")]
+type Syncs = dyn Fn(&File) -> io::Result<()> + Send + Sync;
+
+/// A sync a test holds.
+#[cfg(feature = "test-helpers")]
+struct HeldSync(Box<Syncs>);
+
+#[cfg(feature = "test-helpers")]
+impl std::fmt::Debug for HeldSync {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HeldSync")
+    }
+}
+
+impl Tail {
+    /// Writes `records`, each a line chained to the one before, synced before it returns; how long the file is after
+    /// them, and where each line sits. A write that fails is cut off again.
+    pub(crate) fn write(&mut self, records: &[Record]) -> Result<Wrote, MailroomError> {
+        if records.is_empty() {
+            return Ok(Wrote {
+                end: self.end,
+                lines: Vec::new(),
+            });
+        }
+        let mut text = String::new();
+        let mut chain = self.chain;
+        let mut lines = Vec::with_capacity(records.len());
+        for (n, record) in records.iter().enumerate() {
+            let (line, next) = chain.seal(record)?;
+            let body = line.strip_suffix('\n').unwrap_or(&line);
+            lines.push(LineAt::of(
+                Part::Own,
+                self.end + text.len() as u64,
+                self.lines + n + 1,
+                body.as_bytes(),
+            ));
+            text.push_str(&line);
+            chain = next;
+        }
+        let found = self.file.metadata().map_err(self.own.error())?.len();
+        if found != self.end {
+            return Err(MailroomError::Length {
+                path: self.own.path.clone(),
+                wrote: self.end,
+                found,
+            });
+        }
+        let written = self.file.write_all(text.as_bytes()).and_then(|()| self.sync());
+        if let Err(source) = written {
+            // Whole lines only. A cut that fails leaves the file longer than `end`, which the next append refuses.
+            if let Err(cut) = self.file.set_len(self.end) {
+                tracing::warn!(
+                    file = %self.own.path.display(),
+                    error = %cut,
+                    "co daemon: a failed write could not be cut off"
+                );
+            }
+            return Err(self.own.error()(source));
+        }
+        self.end += text.len() as u64;
+        self.lines += records.len();
+        self.chain = chain;
+        Ok(Wrote { end: self.end, lines })
+    }
+
+    /// Puts what was written on disk.
+    fn sync(&self) -> io::Result<()> {
+        #[cfg(feature = "test-helpers")]
+        if let Some(HeldSync(sync)) = &self.held {
+            return sync(&self.file);
+        }
+        self.file.sync_data()
+    }
+}
+
+/// A file of the log, named by its path in what goes wrong with it.
+#[derive(Clone, Debug)]
+struct LogFile {
+    path: PathBuf,
+}
+
+impl LogFile {
+    /// The file `name` in `folder`.
+    fn of(folder: &Path, name: &str) -> LogFile {
+        LogFile {
+            path: folder.join(name),
+        }
+    }
+
+    /// Writes `bytes` as the whole file, new or emptied, on disk before it returns.
+    fn create(&self, bytes: &[u8]) -> Result<(), MailroomError> {
+        File::create(&self.path)
+            .and_then(|mut file| {
+                file.write_all(bytes)?;
+                file.sync_all()
+            })
+            .map_err(self.error())
+    }
+
+    /// Runs `each` on every whole line, without its end, with its number from 1; how long the file is in whole lines.
+    /// A last line without its end is moved aside and cut off.
+    fn lines(&self, mut each: impl FnMut(&[u8], usize) -> Result<(), MailroomError>) -> Result<u64, MailroomError> {
+        let mut reader = BufReader::new(File::open(&self.path).map_err(self.error())?);
+        let mut line = Vec::new();
+        let (mut end, mut number) = (0, 0);
+        loop {
+            line.clear();
+            let read = reader.read_until(b'\n', &mut line).map_err(self.error())?;
+            if read == 0 {
+                return Ok(end);
+            }
+            let Some(whole) = line.strip_suffix(b"\n") else {
+                self.cut(end, &line)?;
+                return Ok(end);
+            };
+            number += 1;
+            each(whole, number)?;
+            end += read as u64;
+        }
+    }
+
+    /// Runs `each` on every line of the file's first `end` bytes, or of all of it with no end, a line at a time: each
+    /// with its end, the last one without where the file does not end in one. It stops where `each` returns false.
+    /// How many bytes it read.
+    fn scan(
+        &self,
+        end: Option<u64>,
+        mut each: impl FnMut(&[u8]) -> Result<bool, MailroomError>,
+    ) -> Result<u64, MailroomError> {
+        let file = File::open(&self.path).map_err(self.error())?;
+        let mut reader = BufReader::new(file.take(end.unwrap_or(u64::MAX)));
+        let mut line = Vec::new();
+        let mut found = 0;
+        loop {
+            line.clear();
+            let read = reader.read_until(b'\n', &mut line).map_err(self.error())?;
+            if read == 0 {
+                return Ok(found);
+            }
+            found += read as u64;
+            if !each(&line)? {
+                return Ok(found);
+            }
+        }
+    }
+
+    /// Moves `tail`, a last line without its end, aside beside the file, and cuts the file back to `end`.
+    fn cut(&self, end: u64, tail: &[u8]) -> Result<(), MailroomError> {
+        let aside = LogFile {
+            path: self.path.with_file_name(format!("torn-{end}.txt")),
+        };
+        aside.create(tail)?;
+        OpenOptions::new()
+            .write(true)
+            .open(&self.path)
+            .and_then(|file| file.set_len(end))
+            .map_err(self.error())?;
+        tracing::warn!(
+            file = %self.path.display(),
+            bytes = tail.len(),
+            aside = %aside.path.display(),
+            "co daemon: the log ended in a line cut short, now moved aside"
+        );
+        Ok(())
+    }
+
+    /// The record line `number` holds.
+    fn record(&self, line: &[u8], number: usize) -> Result<Record, MailroomError> {
+        serde_json::from_slice(line).map_err(|source| MailroomError::Line {
+            path: self.path.clone(),
+            line: number,
+            source,
+        })
+    }
+
+    /// The record line `number` holds; for an imported line, the one Python's co logged that it keeps.
+    fn logged(&self, line: &[u8], number: usize) -> Result<Record, MailroomError> {
+        match self.record(line, number)? {
+            Record::Imported(imported) => self.imported(&imported, number),
+            record => Ok(record),
+        }
+    }
+
+    /// The record Python's co logged that `imported`, line `number`, keeps: refused when it is a genesis or another
+    /// import, kinds only the daemon writes.
+    fn imported(&self, imported: &Imported, number: usize) -> Result<Record, MailroomError> {
+        match self.record(imported.line.as_bytes(), number)? {
+            Record::Genesis(_) => Err(MailroomError::ImportKind { kind: "genesis" }),
+            Record::Imported(_) => Err(MailroomError::ImportKind { kind: "imported" }),
+            inner => Ok(inner),
+        }
+    }
+
+    fn error(&self) -> impl Fn(io::Error) -> MailroomError + '_ {
+        |source| MailroomError::Io {
+            path: self.path.clone(),
+            source,
+        }
+    }
+
+    fn broken(&self, line: usize) -> MailroomError {
+        MailroomError::Broken {
+            path: self.path.clone(),
+            line,
+        }
+    }
+
+    fn no_genesis(&self) -> MailroomError {
+        MailroomError::NoGenesis {
+            path: self.path.clone(),
+        }
+    }
+}
+
+/// The hash that chains a line of the daemon's file to the lines before it: the SHA-256 of the line before's chain
+/// and the line without its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Chain([u8; 32]);
+
+impl Chain {
+    /// What the genesis line chains to.
+    const START: Chain = Chain([0; 32]);
+
+    /// `record`'s line, ended, chained to the line before, whose chain is `self`; and its own chain.
+    fn seal(self, record: &Record) -> Result<(String, Chain), serde_json::Error> {
+        let chain = self.next(&[record.line()?.as_bytes()]);
+        let line = record.chained(&hex::encode(chain.0))?;
+        Ok((line + "\n", chain))
+    }
+
+    /// The chain `line`, without its end, carries where the daemon writes it, when it is the one that follows `self`.
+    fn follow(self, line: &[u8]) -> Option<Chain> {
+        let (open, part) = line.split_at(line.len().checked_sub(CHAIN_PART)?);
+        let hex = part.strip_prefix(CHAIN_KEY.as_bytes())?.strip_suffix(b"\"}")?;
+        let mut carried = [0; 32];
+        hex::decode_to_slice(hex, &mut carried).ok()?;
+        let next = self.next(&[open, b"}"]);
+        (next.0 == carried).then_some(next)
+    }
+
+    /// The chain of the line that `parts` make up, without its own chain.
+    fn next(self, parts: &[&[u8]]) -> Chain {
+        let before = Sha256::new().chain_update(self.0);
+        let hash = parts.iter().fold(before, |hash, part| hash.chain_update(part));
+        Chain(hash.finalize().into())
+    }
+}

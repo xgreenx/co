@@ -1,0 +1,370 @@
+//! test_process.py: a session stops only a process it started, recorded by pid and start time; a command given up
+//! on is told to end before it is killed.
+//!
+//! A child these tests start is this test binary again, running one of the ignored entry points below by name.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
+use std::process::{Child, ChildStdout, Command as Spawn, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use co_core::{Command, CommandRunner, Exited, HoldError, Own, Pid, Proc, ProcessStart, RunError, System};
+use rustix::fs::{FlockOperation, flock};
+use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, waitid};
+
+/// The environment variable that tells a child entry point what to do.
+const ARGUMENT: &str = "CO_CORE_TEST_ARGUMENT";
+
+/// A child running the ignored test `entry` with `argument`, its standard output read up to `ready:`.
+struct Helper {
+    child: Child,
+    out: BufReader<ChildStdout>,
+}
+
+impl Helper {
+    fn start(entry: &str, argument: &str) -> Helper {
+        let mut child = Spawn::new(std::env::current_exe().expect("this test binary"))
+            .args(["--ignored", "--exact", "--nocapture", "--test-threads=1", entry])
+            .env(ARGUMENT, argument)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the child starts");
+        let out = BufReader::new(child.stdout.take().expect("its output"));
+        Helper { child, out }
+    }
+
+    /// What follows `ready:` in the child's output; the test harness writes the test's name before it on its line.
+    fn ready(&mut self) -> String {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert_ne!(
+                self.out.read_line(&mut line).expect("its output reads"),
+                0,
+                "the child ended first"
+            );
+            if let Some((_, rest)) = line.split_once("ready:") {
+                return rest.trim().to_owned();
+            }
+        }
+    }
+
+    fn pid(&self) -> Pid {
+        Pid(self.child.id() as i32)
+    }
+
+    /// The signal that ended it, waiting at most ten seconds; none when it ran on.
+    fn ended_by(&mut self) -> Option<i32> {
+        let pid = RawPid::from_child(&self.child);
+        let (send, exited) = mpsc::channel();
+        std::thread::spawn(move || {
+            // NOWAIT leaves the child for `wait` below; a receiver gone at its deadline wants no answer.
+            send.send(exited_unreaped(pid)).ok();
+        });
+        exited.recv_timeout(Duration::from_secs(10)).ok()?;
+        self.child.wait().expect("the child is ours").signal()
+    }
+
+    fn runs(&mut self) -> bool {
+        self.child.try_wait().expect("the child is ours").is_none()
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        if self.runs() {
+            drop(self.child.kill());
+        }
+        drop(self.child.wait());
+    }
+}
+
+/// Waits until the child exits, leaving it for its parent to reap; whether it exited.
+fn exited_unreaped(pid: RawPid) -> bool {
+    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).is_ok()
+}
+
+fn argument() -> String {
+    std::env::var(ARGUMENT).expect("started by a test of this file")
+}
+
+/// The child of the `Own` cases: records itself at the path it is given and sleeps until it is stopped.
+#[test]
+#[ignore = "the child the Own cases start"]
+fn held_child() {
+    let own = Own::new(argument());
+    let held = own.hold().expect("the record is written");
+    writeln!(std::io::stdout(), "ready:").expect("the parent reads");
+    std::thread::sleep(Duration::from_secs(60));
+    drop(held);
+}
+
+/// The child of the lock case: takes the lock on the file it is given, then runs a command holding it that writes to
+/// the pipe beside it and sleeps; it is killed while that command runs.
+#[test]
+#[ignore = "the child the lock case starts"]
+fn locking_child() {
+    let lock = File::open(argument()).expect("the lock file");
+    flock(&lock, FlockOperation::LockExclusive).expect("the lock");
+    let started = format!("{}.started", argument());
+    let argv = ["sh", "-c", "echo started > \"$1\"; exec sleep 3", "sh", &started].map(String::from);
+    let command = Command::new(argv, Duration::from_secs(30)).hold(lock.as_fd());
+    writeln!(std::io::stdout(), "ready:").expect("the parent reads");
+    System::default().run(&command).expect("it runs");
+}
+
+fn held(path: &Path) -> Helper {
+    let mut child = Helper::start("held_child", &path.display().to_string());
+    child.ready();
+    child
+}
+
+/// A command that ignores the signal to end is killed. Break: signalling once.
+#[test]
+fn a_command_that_does_not_end_when_told_is_killed() {
+    let began = Instant::now();
+    let system = System {
+        grace: Duration::from_millis(200),
+    };
+    let argv = ["sh", "-c", "trap '' TERM; exec sleep 60"].map(String::from);
+    let ran = system.run(&Command::new(argv, Duration::from_secs(1)));
+    assert!(matches!(ran, Err(RunError::Timeout { .. })), "{ran:?}");
+    assert!(began.elapsed() < Duration::from_secs(30));
+}
+
+/// A process the command leaves behind holding its output open does not keep `run` past the deadline. Break: reading
+/// the pipes without the deadline, so `run` waits as long as the left-behind `sleep` holds them.
+#[test]
+fn output_held_open_past_the_exit_ends_at_the_deadline() {
+    let began = Instant::now();
+    let argv = ["sh", "-c", "sleep 30 & echo out"].map(String::from);
+    let ran = System::default().run(&Command::new(argv, Duration::from_secs(1)));
+    assert!(matches!(ran, Err(RunError::Timeout { .. })), "{ran:?}");
+    assert!(began.elapsed() < Duration::from_secs(25), "{:?}", began.elapsed());
+}
+
+/// A command that ends within its deadline gives its output and exit code.
+#[test]
+fn a_command_that_ends_gives_its_output() {
+    let argv = ["sh", "-c", "cat; echo err >&2; exit 3"].map(String::from);
+    let done = System::default()
+        .run(&Command::new(argv, Duration::from_secs(10)).input("in"))
+        .expect("it runs");
+    assert_eq!(
+        (done.code, done.stdout.as_slice(), done.stderr.as_slice()),
+        (Some(3), &b"in"[..], &b"err\n"[..])
+    );
+    assert!(done.checked().is_err());
+}
+
+/// Stopping by a record ends its process and no other. Break: ending each child of the caller.
+#[test]
+fn stop_ends_the_recorded_process_and_no_other() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (mine, theirs) = (dir.path().join("mine.json"), dir.path().join("theirs.json"));
+    let (mut held, mut other) = (held(&mine), held(&theirs));
+    assert_eq!(Own::new(&mine).stop().expect("it stops"), Some(held.pid()));
+    assert_eq!(held.ended_by(), Some(Signal::TERM.as_raw()), "ended by SIGTERM");
+    assert!(other.runs(), "another session's wait runs on");
+    assert!(!mine.exists());
+    assert_eq!(
+        Own::new(&mine).stop().expect("nothing to stop"),
+        None,
+        "nothing recorded"
+    );
+}
+
+/// A record whose pid now names a later process signals nobody and goes. Break: comparing the pid alone.
+#[test]
+fn a_pid_the_kernel_gave_to_a_later_process_is_never_signalled() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let mut later = held(&dir.path().join("later.json"));
+    let stale = dir.path().join("stale.json");
+    let record = ProcessStart {
+        pid: later.pid(),
+        started: "Thu Jan  1 00:00:00 1970".to_owned(),
+    };
+    std::fs::write(&stale, serde_json::to_vec(&record).expect("a record")).expect("the record is written");
+    assert_eq!(Own::new(&stale).stop().expect("it reads"), None);
+    assert!(later.runs(), "the later process runs on");
+    assert!(!stale.exists(), "the stale record goes");
+}
+
+/// A held record's file goes when the hold is dropped. Break: no `Drop`.
+#[test]
+fn hold_removes_its_record_when_the_block_ends() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("w.json");
+    let held = Own::new(&path).hold().expect("the record is written");
+    let record: ProcessStart = serde_json::from_slice(&std::fs::read(&path).expect("the record")).expect("a record");
+    assert_eq!(record.pid, Pid::own());
+    drop(held);
+    assert!(!path.exists());
+}
+
+/// A second wait in a session whose first still runs is refused, so the one `--stop` ends is the only one. Break:
+/// `Own::hold` writes over the record of a running process.
+#[test]
+fn a_second_hold_is_refused_while_the_first_runs_and_stop_ends_the_first() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("w.json");
+    let mut first = held(&path);
+    match Own::new(&path).hold() {
+        Err(HoldError::Held(pid)) => assert_eq!(pid, first.pid()),
+        other => panic!("the second hold should be refused, got {other:?}"),
+    }
+    assert_eq!(Own::new(&path).stop().expect("it stops"), Some(first.pid()));
+    assert_eq!(first.ended_by(), Some(Signal::TERM.as_raw()), "the first wait ended");
+    let again = Own::new(&path).hold().expect("a wait starts once none runs");
+    drop(again);
+}
+
+/// A process that holds the record already holds it again, as a wait the rebuilt binary runs by exec under the same
+/// pid. Break: the refusal compares records instead of pids.
+#[test]
+fn the_recorded_process_holds_again() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("w.json");
+    let first = Own::new(&path).hold().expect("the record is written");
+    let again = Own::new(&path).hold().expect("the same process holds again");
+    drop(again);
+    drop(first);
+}
+
+/// A process that exited is gone before its parent waits on it. Break: counting a zombie as running.
+#[test]
+fn a_process_that_exited_is_gone_before_its_parent_waits_on_it() {
+    let mut child = Spawn::new("/bin/sh").args(["-c", "exit 0"]).spawn().expect("it starts");
+    let pid = RawPid::from_child(&child);
+    assert!(exited_unreaped(pid));
+    assert_eq!(Pid(pid.as_raw_nonzero().get()).read(), None);
+    assert!(Pid::own().read().is_some());
+    child.wait().expect("reaped");
+}
+
+/// task.py `pass_fds`: a command run holding the store lock keeps it locked after the process that took it is
+/// killed, until the command ends, and no other command inherits it. Break: drop `.hold(&lock)` in `locking_child`,
+/// and the lock is free the moment the parent dies.
+#[test]
+fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("lock");
+    std::fs::write(&path, "").expect("the lock file");
+    let started = dir.path().join("lock.started");
+    let made = Spawn::new("mkfifo").arg(&started).status().expect("mkfifo runs");
+    assert!(made.success(), "the pipe is made");
+    let mut taker = Helper::start("locking_child", &path.display().to_string());
+    taker.ready();
+    let heard = within(Duration::from_secs(10), move || {
+        std::fs::read_to_string(started).expect("the pipe reads")
+    });
+    assert_eq!(heard.as_deref(), Some("started\n"), "the command never started");
+    taker.child.kill().expect("the taker is ours");
+    taker.child.wait().expect("reaped");
+    let other = File::open(&path).expect("the lock file");
+    assert!(
+        flock(&other, FlockOperation::NonBlockingLockExclusive).is_err(),
+        "the lock went with its taker"
+    );
+    // The command sleeps 3 s from its start; the lock is free once it ends.
+    let freed = within(Duration::from_secs(10), move || {
+        flock(&other, FlockOperation::LockExclusive).is_ok()
+    });
+    assert_eq!(freed, Some(true), "the lock outlived the command");
+}
+
+/// What `work` answers within `time`, run on its own thread; none past it.
+fn within<T: Send + 'static>(time: Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (send, answer) = mpsc::channel();
+    std::thread::spawn(move || {
+        // A receiver gone at its deadline wants no answer.
+        send.send(work()).ok();
+    });
+    answer.recv_timeout(time).ok()
+}
+
+/// The store lock reaches only the command run holding it: another command started while it runs does not inherit
+/// the descriptor. Break: clear `FD_CLOEXEC` on the lock in the parent, and the second command sees
+/// it open.
+#[test]
+fn a_command_run_beside_the_held_one_does_not_inherit_the_lock() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let lock = File::create(dir.path().join("lock")).expect("the lock file");
+    flock(&lock, FlockOperation::LockExclusive).expect("the lock");
+    let fd = lock.as_raw_fd().to_string();
+    let probe = |command: Command| -> String {
+        let done = System::default().run(&command).expect("it runs");
+        String::from_utf8_lossy(&done.stdout).trim().to_owned()
+    };
+    let check = [
+        "sh",
+        "-c",
+        "if [ -e /dev/fd/$1 ]; then echo open; else echo closed; fi; sleep 1",
+        "sh",
+        &fd,
+    ]
+    .map(String::from);
+    let held = std::thread::scope(|scope| {
+        let held = scope.spawn(|| probe(Command::new(check.clone(), Duration::from_secs(10)).hold(lock.as_fd())));
+        let beside = probe(Command::new(check.clone(), Duration::from_secs(10)));
+        assert_eq!(beside, "closed", "a command run beside the held one inherited the lock");
+        held.join().expect("the held command ran")
+    });
+    assert_eq!(held, "open", "the held command has the lock");
+}
+
+#[test]
+fn an_exit_watch_waits_for_the_childs_exit_and_leaves_it_for_its_parent_to_reap() {
+    let mut child = Spawn::new("sleep").arg("30").spawn().expect("sleep starts");
+    let Err(exited) = Exited::watch(&child).within(Duration::from_millis(200)) else {
+        panic!("the child runs, so the watch comes back");
+    };
+    let Err(exited) = exited.within(Duration::from_millis(200)) else {
+        panic!("the watch that came back sees the child still run");
+    };
+    child.kill().expect("the child is killed");
+    let Ok(ended) = exited.within(Duration::from_secs(10)) else {
+        panic!("the watch sees the exit");
+    };
+    ended.expect("the wait read its exit");
+    let status = child
+        .try_wait()
+        .expect("the parent waits")
+        .expect("its exit, unreaped until now");
+    assert_eq!(status.signal(), Some(9));
+}
+
+/// A process `pid` under `ppid`, started at `since`.
+fn started(pid: i32, ppid: i32, since: i64) -> Proc {
+    Proc {
+        pid: Pid(pid),
+        ppid: Pid(ppid),
+        exe: String::new(),
+        argv: Vec::new(),
+        env: None,
+        since,
+    }
+}
+
+/// Break: follow a parent whatever its start.
+#[test]
+fn an_ancestor_chain_ends_below_a_parent_started_after_its_child() {
+    let table: BTreeMap<Pid, Proc> = [
+        started(30, 20, 300),
+        started(20, 10, 200),
+        started(10, 5, 400),
+        started(5, 1, 100),
+    ]
+    .into_iter()
+    .map(|proc| (proc.pid, proc))
+    .collect();
+    let chain = Pid(30).ancestors_by(|pid| table.get(&pid).cloned());
+    let pids: Vec<Pid> = chain.iter().map(|proc| proc.pid).collect();
+    assert_eq!(pids, [Pid(30), Pid(20)]);
+}

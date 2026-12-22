@@ -1,0 +1,917 @@
+//! `update`: builds the commit of co's own repository that the main checkout pins, or its committed `build/rust` where
+//! it pins none, into `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every
+//! command it lists, and restarts the launchd jobs that run it; `commands`, that list; and the ask by which the daemon
+//! tells the managers what stopped an update.
+
+use std::convert::Infallible;
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::str::FromStr;
+use std::time::Duration;
+
+use cargo_metadata::Message;
+use clap::{Args, CommandFactory};
+use co_core::company::LAUNCHD_PREFIX;
+use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
+use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
+use co_github::GitHub;
+use co_messages::queue::QueueCheck;
+use co_store::store::Store;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{Checked, Cli, Command as CliCommand, Context};
+use pin::{FOLDER, PIN, Pin, PinError};
+
+mod pin;
+
+/// The symlink that names the binary serving now.
+pub(crate) const CURRENT: &str = "co-current";
+/// The workspace of a checkout that pins no commit.
+const WORKSPACE: &str = "build/rust";
+/// The folder of the work folder where a pinned commit is built.
+const BUILDS: &str = "co-update";
+/// The company's settings, compiled into its binary.
+const SETTINGS: &str = "build/company.toml";
+/// The file updates take turns on with a `flock`.
+const LOCK: &str = ".co-update.lock";
+/// 40 GiB, as `df -g` counts it: under it the current binary keeps serving.
+const MIN_FREE: u64 = 40 << 30;
+/// How long a git read may take.
+const GIT: Duration = Duration::from_secs(30);
+/// How long the release build may take.
+const BUILD: Duration = Duration::from_secs(60 * 60);
+/// How long each of the new binary's `--help` and its `commands`, and each `launchctl`, may take.
+const START: Duration = Duration::from_secs(30);
+/// How long the daemon has to answer `update.failed`.
+const ANSWER: Duration = Duration::from_secs(30);
+
+/// `co update`: builds the co that main names into `bin/co-current`; it takes no arguments.
+#[derive(Debug, Args)]
+pub struct UpdateArgs {}
+
+impl CliCommand for UpdateArgs {
+    /// The post-merge hook runs it for whoever merged, so it never waits on a queue.
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    /// Updates the binary of the main checkout of the context's build folder, telling the managers through that
+    /// checkout's daemon what stops it.
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let main = ctx
+            .company
+            .build()
+            .main_checkout(&System::default())
+            .map_err(|e| Refusal::new(format!("co update: no main checkout: {e}")))?;
+        let tell = CompanyDaemon {
+            tasks: Store::company_folder(&main),
+        };
+        let github = ctx.company.github()?;
+        let builds = ctx.company.home()?.work().join(BUILDS);
+        let update = Update {
+            checkout: main,
+            builds,
+            github: &github,
+            env: ctx.company.env(),
+            tell: &tell,
+            min_free: MIN_FREE,
+        };
+        Ok(match update.run(ctx.out, &mut io::stderr()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        })
+    }
+}
+
+/// `co commands`: every command this binary serves below the root, one a line, as `co update` asks a new binary.
+#[derive(Debug, Args)]
+pub struct CommandsArgs {}
+
+impl CliCommand for CommandsArgs {
+    /// It reads only the binary's own command line, so it never waits on a queue.
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    /// Prints each command's words; a list cut short fails, so an update never checks only part of it.
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let listed: String = CommandPath::every().iter().map(|path| format!("{path}\n")).collect();
+        ctx.out
+            .write_all(listed.as_bytes())
+            .map_err(|e| Refusal::new(format!("co commands: {e}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// A command's words below `co`, as `co commands` prints them, one line each: `msg send`; the root has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CommandPath(Vec<String>);
+
+impl CommandPath {
+    /// Every command of this binary's command line below the root whose `--help` prints its help, in order of their
+    /// words. A command that takes `--help` as its own argument, as `gh-app gh` hands it to gh, is left out, so asking
+    /// each for its help runs none.
+    pub fn every() -> Vec<CommandPath> {
+        let cli = Cli::command();
+        let mut every = Vec::new();
+        let mut open = vec![(CommandPath::default(), &cli)];
+        while let Some((path, command)) = open.pop() {
+            for sub in command.get_subcommands().filter(|sub| !sub.is_disable_help_flag_set()) {
+                let mut words = path.0.clone();
+                words.push(sub.get_name().to_owned());
+                open.push((CommandPath(words.clone()), sub));
+                every.push(CommandPath(words));
+            }
+        }
+        every.sort();
+        every
+    }
+
+    /// The arguments that ask this command for its help: its words, then `--help`.
+    fn help(&self) -> Vec<String> {
+        let mut argv = self.0.clone();
+        argv.push("--help".to_owned());
+        argv
+    }
+}
+
+impl FromStr for CommandPath {
+    type Err = Infallible;
+
+    fn from_str(line: &str) -> Result<CommandPath, Infallible> {
+        Ok(CommandPath(line.split_whitespace().map(str::to_owned).collect()))
+    }
+}
+
+impl fmt::Display for CommandPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0.join(" "))
+    }
+}
+
+/// The digest of the pinned commit, or of `build/rust`'s git id, and of the git id of [`SETTINGS`], which names the
+/// binary built from both: `bin/co-<tree>`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Tree(String);
+
+impl Tree {
+    /// The binary built from it, a file of `bin`.
+    fn binary(&self) -> String {
+        format!("co-{}", self.0)
+    }
+
+    /// Its staging copy in `bin`, renamed to [`Tree::binary`] once whole.
+    fn staged(&self) -> String {
+        format!(".co-{}", self.0)
+    }
+}
+
+impl FromStr for Tree {
+    type Err = Refusal;
+
+    fn from_str(id: &str) -> Result<Tree, Refusal> {
+        let hex = id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if hex && (40..=64).contains(&id.len()) {
+            Ok(Tree(id.to_owned()))
+        } else {
+            Err(Refusal::new(format!("{id:?} names no build")))
+        }
+    }
+}
+
+impl TryFrom<String> for Tree {
+    type Error = Refusal;
+
+    fn try_from(id: String) -> Result<Tree, Refusal> {
+        id.parse()
+    }
+}
+
+impl From<Tree> for String {
+    fn from(tree: Tree) -> String {
+        tree.0
+    }
+}
+
+impl fmt::Display for Tree {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A file of `bin` an update writes: a binary, or the staging copy a killed update leaves.
+enum Built {
+    /// `co-<tree>`.
+    Binary,
+    /// `.co-<tree>`.
+    Staged,
+}
+
+impl Built {
+    /// What the file `name` of `bin` is; none for any other file, the symlink, the lock and the markers included.
+    fn of(name: &str) -> Option<Built> {
+        let (built, rest) = match name.strip_prefix('.') {
+            Some(rest) => (Built::Staged, rest),
+            None => (Built::Binary, name),
+        };
+        rest.strip_prefix("co-")?.parse::<Tree>().ok().map(|_| built)
+    }
+}
+
+/// A launchd job that runs `bin/co-current`, restarted once the symlink moves so it serves the new binary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Job {
+    /// `co hook-listen`, which hands GitHub's deliveries to the daemon.
+    HookListen,
+    /// `co msg ring`, which rings members who are down.
+    Ring,
+    /// `co daemon`.
+    Daemon,
+}
+
+impl Job {
+    /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
+    /// managers hear of another job's failed restart through the daemon the update started with.
+    const ALL: [Job; 3] = [Job::HookListen, Job::Ring, Job::Daemon];
+
+    /// Its launchd label.
+    fn label(self) -> String {
+        let job = match self {
+            Job::HookListen => "hook-listen",
+            Job::Ring => "ring",
+            Job::Daemon => "daemon",
+        };
+        format!("{LAUNCHD_PREFIX}.{job}")
+    }
+
+    /// Its restart marker in `bin`: written before the symlink moves and removed once the job restarted or launchd
+    /// has it unloaded, so a restart that a kill or a failed kickstart cut is tried by the next update.
+    fn marker(self) -> &'static str {
+        match self {
+            Job::HookListen => ".co-restart-hook-listen",
+            Job::Ring => ".co-restart-ring",
+            Job::Daemon => ".co-restart-daemon",
+        }
+    }
+
+    /// This user's GUI domain, where launchd loads the job.
+    fn domain() -> String {
+        format!("gui/{}", rustix::process::getuid().as_raw())
+    }
+
+    /// The job in this user's GUI domain, as `launchctl` names it.
+    fn target(self) -> String {
+        format!("{}/{}", Job::domain(), self.label())
+    }
+}
+
+impl fmt::Display for Job {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label())
+    }
+}
+
+/// What `launchctl print` says of a loaded job that decides its restart.
+#[derive(Debug, PartialEq, Eq)]
+struct Printed {
+    /// launchd pinned a code requirement for the job's program that the binary now at its path no longer meets
+    /// (`needs LWCR update` among its properties).
+    stale: bool,
+    /// The plist launchd loaded the job from.
+    plist: Option<String>,
+}
+
+impl Printed {
+    /// The print's text read for the job's own properties and path, its first of each.
+    fn of(text: &str) -> Printed {
+        let field = |name: &str| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(" = "))
+                .map(str::to_owned)
+        };
+        Printed {
+            stale: field("properties")
+                .is_some_and(|properties| properties.split(" | ").any(|property| property == "needs LWCR update")),
+            plist: field("path"),
+        }
+    }
+}
+
+/// The step of an update that stopped it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Step {
+    /// The main checkout is on a branch other than `main`, or on none.
+    OffMain,
+    /// The sources, the pin or the settings have uncommitted changes in the main checkout.
+    Uncommitted,
+    /// The pin names no commit, or one GitHub did not say is on its repository's main with its checks passed.
+    Unproven,
+    /// The disk has under the free space a build needs.
+    Disk,
+    /// cargo built no `co`.
+    Build,
+    /// The built binary does not answer `commands`, or the `--help` of a command it lists.
+    Serve,
+    /// A launchd job did not restart onto the new binary.
+    Restart(Job),
+    /// Anything else: a git read, a file of `bin`, the disk's free space unread.
+    Other,
+}
+
+/// What stopped an update, the `update.failed` ask. It holds no words, so no caller writes the managers' message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Failed {
+    /// The tree it tried; none when the main checkout's could not be read.
+    pub tree: Option<Tree>,
+    /// The step that stopped it.
+    pub step: Step,
+}
+
+impl fmt::Display for Failed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let tree = match &self.tree {
+            Some(tree) => format!("co at {tree}"),
+            None => "co".to_owned(),
+        };
+        match self.step {
+            Step::OffMain => write!(
+                f,
+                "co update: the main checkout is not on main, so {tree} was not built"
+            ),
+            Step::Uncommitted => write!(
+                f,
+                "co update: the sources, pin or settings of co have uncommitted changes in the main checkout, so no \
+                 binary names them"
+            ),
+            Step::Unproven => write!(
+                f,
+                "co update: {PIN} pins no commit that GitHub says is on main with its checks passed, so {tree} was \
+                 not built"
+            ),
+            Step::Disk => write!(
+                f,
+                "co update: the disk has under the free space a build of {tree} needs"
+            ),
+            Step::Build => write!(f, "co update: the build of {tree} failed"),
+            Step::Serve => write!(
+                f,
+                "co update: the binary built from {tree} does not serve every command it lists"
+            ),
+            Step::Restart(job) => {
+                return write!(
+                    f,
+                    "co update: {job} did not restart, so it serves the binary it started on; the next update tries \
+                     again"
+                );
+            }
+            Step::Other => write!(f, "co update: an update of {tree} failed"),
+        }?;
+        write!(f, "; {CURRENT} still serves")
+    }
+}
+
+/// Where an update tells the managers what stopped it.
+pub trait Tell {
+    /// Tells them of `failed`.
+    fn tell(&self, failed: &Failed) -> Result<Told, Refusal>;
+}
+
+/// The daemon of the main checkout's store, which tells them through [`FailedRoute`].
+struct CompanyDaemon {
+    /// The store's folder.
+    tasks: PathBuf,
+}
+
+impl Tell for CompanyDaemon {
+    fn tell(&self, failed: &Failed) -> Result<Told, Refusal> {
+        let id = StoreId::of(&self.tasks).map_err(|e| Refusal::new(e.to_string()))?;
+        let socket = Socket::of(&id, StoreKind::Company).map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(ask::<FailedRoute>(&socket, failed, ANSWER)?)
+    }
+}
+
+/// What stopped an update, and the line it writes for it.
+struct Stop {
+    /// What the managers are told.
+    failed: Failed,
+    /// The line, after `co update: `.
+    reason: String,
+}
+
+impl Stop {
+    /// `step` stopped the update of `tree` for `reason`.
+    fn new(tree: Option<&Tree>, step: Step, reason: impl Into<String>) -> Stop {
+        Stop {
+            failed: Failed {
+                tree: tree.cloned(),
+                step,
+            },
+            reason: reason.into(),
+        }
+    }
+}
+
+/// What a main checkout's HEAD says to build.
+#[derive(PartialEq, Eq)]
+struct Sources {
+    /// The name of its binary.
+    tree: Tree,
+    /// The commit of co's own repository; none builds the checkout's [`WORKSPACE`].
+    pin: Option<Pin>,
+}
+
+/// An update of a main checkout's binary.
+pub struct Update<'a> {
+    /// The main checkout: it names what is built, and its `bin` holds the binaries.
+    pub checkout: PathBuf,
+    /// The folder a pinned commit is built in.
+    pub builds: PathBuf,
+    /// Where a pinned commit's checks are read.
+    pub github: &'a dyn GitHub,
+    /// The environment git, cargo, the binary and launchctl run with.
+    pub env: &'a Env,
+    /// Where it tells the managers what stopped it.
+    pub tell: &'a dyn Tell,
+    /// The free space, in bytes, a build needs on the checkout's disk: 40 GiB for `co update`.
+    pub min_free: u64,
+}
+
+impl Update<'_> {
+    /// Waits for the update before it, then builds the main checkout's tree when no binary names it, turns
+    /// `bin/co-current` to that binary once it serves every command it lists, restarts each job whose marker stands, and removes staging
+    /// copies and, when the link moved, binaries other than the current and the one before. What it did goes to
+    /// `out`. What stopped it goes to `err`, then to the managers, and is answered; a job that did not restart is
+    /// told of too, while the update stands.
+    pub fn run(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Failed> {
+        self.locked(out, err).map_err(|stop| {
+            // The log line comes first, so the managers' message, which carries the log's last lines, holds it.
+            writeln!(err, "co update: {}", stop.reason).ok();
+            self.told(&stop.failed, err);
+            stop.failed
+        })
+    }
+
+    /// The update, under the lock.
+    fn locked(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Stop> {
+        let bin = self.checkout.join("bin");
+        let path = bin.join(LOCK);
+        let unlocked = |e: io::Error| Stop::new(None, Step::Other, format!("{}: {e}", path.display()));
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(unlocked)?;
+        lock.lock().map_err(unlocked)?;
+        let mut sources = self.sources()?;
+        let mut tree = sources.tree.clone();
+        let mut binary = bin.join(tree.binary());
+        let mut fresh = !binary.exists();
+        while !binary.exists() {
+            if let Some(pin) = &sources.pin {
+                pin.prove(self.github)
+                    .map_err(|e| Stop::new(Some(&tree), Step::Unproven, format!("{e}; {CURRENT} still serves")))?;
+            }
+            self.floor(&tree, err)?;
+            let built = self.build(&sources, err)?;
+            let now = self.sources()?;
+            if now != sources {
+                sources = now;
+                tree = sources.tree.clone();
+                binary = bin.join(tree.binary());
+                fresh = !binary.exists();
+                continue;
+            }
+            let staged = bin.join(tree.staged());
+            let unwritten = |e: io::Error| Stop::new(Some(&tree), Step::Other, format!("{}: {e}", binary.display()));
+            fs::copy(&built, &staged).map_err(unwritten)?;
+            fs::rename(&staged, &binary).map_err(unwritten)?;
+        }
+        let previous = fs::read_link(bin.join(CURRENT)).ok();
+        let moved = previous.as_deref() != Some(Path::new(&tree.binary()));
+        if moved {
+            self.serves(&binary, &tree, fresh, err)?;
+            Update::swap(&bin, &tree)?;
+            writeln!(out, "co update: {CURRENT} -> {}", tree.binary()).ok();
+        }
+        self.restart(&bin, &tree, out, err);
+        Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
+        drop(lock);
+        Ok(())
+    }
+
+    /// Runs git with `args` in the main checkout.
+    fn git(&self, args: &[&str]) -> Result<Done, Stop> {
+        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
+        let command = Command::new(argv, GIT)
+            .cwd(&self.checkout)
+            .env(self.env.clone().real().for_repo());
+        System::default()
+            .run(&command)
+            .map_err(|e| Stop::new(None, Step::Other, format!("git {} does not run: {e}", args.join(" "))))
+    }
+
+    /// What git prints for `args`; refused when it fails.
+    fn printed(&self, args: &[&str]) -> Result<Vec<u8>, Stop> {
+        let done = self.git(args)?;
+        if done.succeeded() {
+            return Ok(done.stdout);
+        }
+        let stderr = String::from_utf8_lossy(&done.stderr);
+        Err(Stop::new(
+            None,
+            Step::Other,
+            format!("git {} failed: {}", args.join(" "), stderr.trim()),
+        ))
+    }
+
+    /// The commit HEAD's [`PIN`] names; none without that file, or where it names a folder of the checkout.
+    fn pin(&self) -> Result<Option<Pin>, Stop> {
+        if self.printed(&["ls-tree", "HEAD", "--", PIN])?.is_empty() {
+            return Ok(None);
+        }
+        let manifest = self.printed(&["show", &format!("HEAD:{PIN}")])?;
+        Pin::of(&String::from_utf8_lossy(&manifest))
+            .map_err(|e: PinError| Stop::new(None, Step::Unproven, format!("{e}; {CURRENT} still serves")))
+    }
+
+    /// What the main checkout's HEAD builds: the commit it pins or its `build/rust`, with its [`SETTINGS`]; refused on
+    /// another branch, at a commit origin's main does not hold, or with uncommitted changes to either. `git status`
+    /// takes no optional lock, so a member's git in the main checkout never meets this one's index lock.
+    fn sources(&self) -> Result<Sources, Stop> {
+        let pin = self.pin()?;
+        let settings = format!("HEAD:{SETTINGS}");
+        let (folder, named) = match &pin {
+            Some(pin) => {
+                let settings = self.printed(&["rev-parse", &settings])?;
+                (FOLDER, [format!("{}\n", pin.rev()).as_bytes(), &settings].concat())
+            }
+            None => {
+                let sources = format!("HEAD:{WORKSPACE}");
+                (WORKSPACE, self.printed(&["rev-parse", &sources, &settings])?)
+            }
+        };
+        let tree = Tree(hex::encode(Sha256::digest(&named)));
+        let branch = self.git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
+        let branch = String::from_utf8_lossy(&branch.stdout);
+        match branch.trim() {
+            "main" => {}
+            "" => {
+                return Err(Stop::new(
+                    Some(&tree),
+                    Step::OffMain,
+                    "the main checkout is on a detached HEAD, not main",
+                ));
+            }
+            other => {
+                return Err(Stop::new(
+                    Some(&tree),
+                    Step::OffMain,
+                    format!("the main checkout is on {other}, not main"),
+                ));
+            }
+        }
+        if !self
+            .printed(&["--no-optional-locks", "status", "--porcelain", "--", folder, SETTINGS])?
+            .is_empty()
+        {
+            return Err(Stop::new(
+                Some(&tree),
+                Step::Uncommitted,
+                format!("{folder} or {SETTINGS} has uncommitted changes, so no binary names them"),
+            ));
+        }
+        // Merged: what a member committed to main here alone is no reviewed code, nor are its settings.
+        if !self
+            .git(&["merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"])?
+            .succeeded()
+        {
+            return Err(Stop::new(
+                Some(&tree),
+                Step::OffMain,
+                "the main checkout's HEAD is not in origin/main",
+            ));
+        }
+        Ok(Sources { tree, pin })
+    }
+
+    /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
+    fn floor(&self, tree: &Tree, err: &mut dyn Write) -> Result<(), Stop> {
+        let need = self.min_free;
+        let disk = rustix::fs::statvfs(&self.checkout).map_err(|e| {
+            Stop::new(
+                Some(tree),
+                Step::Other,
+                format!("the free space of {} was not read: {e}", self.checkout.display()),
+            )
+        })?;
+        let free = disk.f_bavail.saturating_mul(disk.f_frsize);
+        if free >= need {
+            return Ok(());
+        }
+        let gib = |bytes: u64| bytes as f64 / f64::from(1 << 30);
+        writeln!(err, "co update: {:.1} GiB free", gib(free)).ok();
+        Err(Stop::new(
+            Some(tree),
+            Step::Disk,
+            format!(
+                "the disk has under the {:.1} GiB a build needs; {CURRENT} still serves",
+                gib(need)
+            ),
+        ))
+    }
+
+    /// Builds `sources` with the settings and tables of the main checkout and answers the path of its `co`: the
+    /// checkout's own workspace in its `target`, a pinned commit in [`Update::builds`], whatever the environment's
+    /// target folder. cargo's diagnostics go to `err`.
+    fn build(&self, sources: &Sources, err: &mut dyn Write) -> Result<PathBuf, Stop> {
+        let tree = &sources.tree;
+        let rust = self.checkout.join(WORKSPACE);
+        let target = match sources.pin {
+            Some(_) => self.builds.join("target"),
+            None => rust.join("target"),
+        };
+        // From the commit, not from the checkout's file, which may change during the build.
+        let settings = target.join("company.toml");
+        let committed = self.printed(&["show", &format!("HEAD:{SETTINGS}")])?;
+        fs::create_dir_all(&target)
+            .and_then(|()| fs::write(&settings, committed))
+            .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", settings.display())))?;
+        let mut env = self.env.clone();
+        for (name, value) in [
+            ("CO_SETTINGS", settings.into_os_string()),
+            ("CO_BUILD", self.checkout.join("build").into_os_string()),
+            ("CO_TREE", OsString::from(tree.to_string())),
+            ("CARGO_TARGET_DIR", target.into_os_string()),
+            ("CARGO_INSTALL_ROOT", self.installed().into_os_string()),
+        ] {
+            env.0.insert(OsString::from(name), value);
+        }
+        let (argv, folder, what) = match &sources.pin {
+            Some(pin) => (Update::install(pin), self.checkout.join(FOLDER), pin.to_string()),
+            None => (Update::compile(), rust, WORKSPACE.to_owned()),
+        };
+        let failed = |why: String| Stop::new(Some(tree), Step::Build, why);
+        let done = System::default()
+            .run(&Command::new(argv, BUILD).cwd(&folder).env(env))
+            .map_err(|e| failed(format!("cargo does not run ({e}); {CURRENT} still serves")))?;
+        err.write_all(&done.stderr).ok();
+        let built = match sources.pin {
+            Some(_) => Some(self.installed().join("bin").join("co")),
+            None => Update::compiled(&done.stdout),
+        };
+        match built {
+            Some(co) if done.succeeded() => Ok(co),
+            _ => Err(failed(format!(
+                "the build of {what} at {tree} failed; {CURRENT} still serves"
+            ))),
+        }
+    }
+
+    /// The folder cargo installs a pinned commit's `co` into.
+    fn installed(&self) -> PathBuf {
+        self.builds.join("out")
+    }
+
+    /// cargo's build of the workspace it runs in.
+    fn compile() -> Vec<String> {
+        [
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "co-cli",
+            "--message-format=json-render-diagnostics",
+        ]
+        .map(str::to_owned)
+        .into()
+    }
+
+    /// cargo's build of `pin` into [`Update::installed`], with the lock file of its commit.
+    fn install(pin: &Pin) -> Vec<String> {
+        let url = pin.url();
+        [
+            "cargo",
+            "install",
+            "--git",
+            &url,
+            "--rev",
+            pin.rev(),
+            "--locked",
+            "--force",
+            "co-cli",
+        ]
+        .map(str::to_owned)
+        .into()
+    }
+
+    /// The last `co` cargo's messages name, under a target triple when one is configured.
+    fn compiled(messages: &[u8]) -> Option<PathBuf> {
+        Message::parse_stream(messages)
+            .filter_map(Result::ok)
+            .filter_map(|message| match message {
+                Message::CompilerArtifact(artifact) => artifact.executable,
+                _ => None,
+            })
+            .filter(|executable| executable.file_name() == Some("co"))
+            .last()
+            .map(Into::into)
+    }
+
+    /// Refused unless `binary` answers `--help`, `commands` and the `--help` of each command `commands` lists; a
+    /// binary this update built is then removed, one an earlier update left stays for the next try.
+    fn serves(&self, binary: &Path, tree: &Tree, fresh: bool, err: &mut dyn Write) -> Result<(), Stop> {
+        let Err(fault) = self.answers(binary) else {
+            return Ok(());
+        };
+        if fresh && let Err(e) = fs::remove_file(binary) {
+            writeln!(err, "co update: {}: {e}", binary.display()).ok();
+        }
+        Err(Stop::new(
+            Some(tree),
+            Step::Serve,
+            format!("{} {fault}; {CURRENT} still serves", tree.binary()),
+        ))
+    }
+
+    /// The first of `binary`'s `--help`, `commands` and each listed command's `--help` that it does not answer, as
+    /// "does not serve `co msg send --help` (exit 2)".
+    fn answers(&self, binary: &Path) -> Result<(), String> {
+        let ask = |args: Vec<String>| -> Result<Done, String> {
+            let asked = format!("`co {}`", args.join(" "));
+            let argv = [binary.display().to_string()].into_iter().chain(args);
+            let fault = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
+                Ok(done) if done.succeeded() => return Ok(done),
+                Ok(done) => {
+                    let stderr = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+                    match (stderr.is_empty(), done.code) {
+                        (false, _) => stderr,
+                        (true, Some(code)) => format!("exit {code}"),
+                        (true, None) => format!("signal {}", done.signal.unwrap_or_default()),
+                    }
+                }
+                Err(e) => e.to_string(),
+            };
+            Err(format!("does not serve {asked} ({fault})"))
+        };
+        ask(CommandPath::default().help())?;
+        let listed = ask(vec!["commands".to_owned()])?;
+        for line in String::from_utf8_lossy(&listed.stdout).lines() {
+            let Ok(path) = line.parse::<CommandPath>();
+            ask(path.help())?;
+        }
+        Ok(())
+    }
+
+    /// Turns `bin/co-current` to `tree`'s binary with a rename, so no served binary is ever written over (macOS
+    /// kills a signed executable rewritten in place), after writing every job's restart marker.
+    fn swap(bin: &Path, tree: &Tree) -> Result<(), Stop> {
+        let link = bin.join(format!(".{CURRENT}"));
+        let unwritten = |path: &Path| {
+            let path = path.display().to_string();
+            move |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{path}: {e}"))
+        };
+        match fs::remove_file(&link) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(unwritten(&link)(e)),
+            _ => {}
+        }
+        symlink(tree.binary(), &link).map_err(unwritten(&link))?;
+        for job in Job::ALL {
+            let marker = bin.join(job.marker());
+            File::create(&marker).map_err(unwritten(&marker))?;
+        }
+        let current = bin.join(CURRENT);
+        fs::rename(&link, &current).map_err(unwritten(&current))
+    }
+
+    /// Restarts each job whose marker stands and launchd has loaded, and removes the marker of each job restarted
+    /// or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
+    fn restart(&self, bin: &Path, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) {
+        for job in Job::ALL {
+            let marker = bin.join(job.marker());
+            if !marker.exists() {
+                continue;
+            }
+            let target = job.target();
+            match self.kick(job) {
+                Ok(restarted) => {
+                    if let Err(e) = fs::remove_file(&marker) {
+                        writeln!(
+                            err,
+                            "co update: {}: {e}; the next update restarts {job} again",
+                            marker.display()
+                        )
+                        .ok();
+                    }
+                    if restarted {
+                        writeln!(out, "co update: restarted {target}").ok();
+                    }
+                }
+                Err(e) => {
+                    writeln!(
+                        err,
+                        "co update: {target} did not restart ({e}); the next update tries again"
+                    )
+                    .ok();
+                    let failed = Failed {
+                        tree: Some(tree.clone()),
+                        step: Step::Restart(job),
+                    };
+                    self.told(&failed, err);
+                }
+            }
+        }
+    }
+
+    /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
+    /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
+    /// launchd would refuse it with EX_CONFIG on every respawn.
+    fn kick(&self, job: Job) -> Result<bool, RunError> {
+        let launchctl = |args: &[&str]| {
+            let argv = ["launchctl"].iter().chain(args).map(|arg| (*arg).to_owned());
+            System::default().run(&Command::new(argv, START).env(self.env.clone()))
+        };
+        let target = job.target();
+        let printed = launchctl(&["print", &target])?;
+        if !printed.succeeded() {
+            return Ok(false);
+        }
+        match Printed::of(&String::from_utf8_lossy(&printed.stdout)) {
+            Printed {
+                stale: true,
+                plist: Some(plist),
+            } => {
+                launchctl(&["bootout", &target])?.checked()?;
+                launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+            }
+            Printed { .. } => {
+                launchctl(&["kickstart", "-k", &target])?.checked()?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
+    /// `previous`.
+    fn prune(bin: &Path, tree: &Tree, moved: Option<Option<&Path>>, err: &mut dyn Write) {
+        let entries = match fs::read_dir(bin) {
+            Ok(entries) => entries,
+            Err(e) => {
+                writeln!(err, "co update: {}: {e}", bin.display()).ok();
+                return;
+            }
+        };
+        let current = tree.binary();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let stale = match (Built::of(name), moved) {
+                (Some(Built::Staged), _) => true,
+                (Some(Built::Binary), Some(previous)) => name != current && previous != Some(Path::new(name)),
+                (Some(Built::Binary), None) | (None, _) => false,
+            };
+            if stale && let Err(e) = fs::remove_file(entry.path()) {
+                writeln!(err, "co update: {}: {e}", entry.path().display()).ok();
+            }
+        }
+    }
+
+    /// Tells the managers of `failed`; when that fails, says so on `err`, and the log keeps the failure alone.
+    fn told(&self, failed: &Failed, err: &mut dyn Write) {
+        if let Err(e) = self.tell.tell(failed) {
+            writeln!(err, "co update: the managers were not told ({e})").ok();
+        }
+    }
+}
+
+/// `update.failed`: what stopped an update, from which the daemon words its message to the managers.
+pub struct FailedRoute;
+
+impl Route for FailedRoute {
+    const NAME: &'static str = "update.failed";
+    type Ask = Failed;
+    type Answer = Told;
+}
+
+/// What `update.failed` did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Told {
+    /// The managers were told now.
+    Now,
+    /// They were told of this failure last, so nothing was sent.
+    Before,
+}

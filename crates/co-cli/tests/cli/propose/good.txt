@@ -1,0 +1,15 @@
+text: The App can't push a change to a workflow file. Commit it apart; your lead asks the manager to push it.
+on: answer
+has: refusing to allow a GitHub App
+or: refusing to allow an OAuth App
+has: workflow
+lacks: dry run
+command: git push
+seen: [remote rejected] … (refusing to allow a GitHub App
+program: no
+without: [remote rejected] … (refusing to allow a GitHub App
+source: D-001
+quote:
+touches: none
+roles: developer, team-lead
+repositories: all

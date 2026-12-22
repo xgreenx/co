@@ -1,0 +1,104 @@
+# The sample company's roles: the material each prompt is composed from, and one table per role.
+[personality]
+repo = "ada/personality"
+commit = "ada0ada0ada0ada0ada0ada0ada0ada0ada0ada0"
+paths = ["*.md", "agents", "roles", "rules"]
+
+[[personality.start]]
+file = "roles/THINKING.md"
+heading = "## The kitchen, on one page"
+
+[common]
+read = [["a dish no recipe covers", "roles/THINKING.md"]]
+
+[role.manager]
+card = "project-manager"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Takes a task in, routes it and merges."
+read = [["the full playbook", "roles/project-manager.md"]]
+layer = "**Your layer.** You route and merge."
+
+[role.team-lead]
+card = "feature-lead"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Owns one feature from the plan to its last merge."
+read = [["the full playbook", "roles/feature-lead.md"]]
+layer = "**Your layer.** You plan, split, review and merge."
+
+[role.architect]
+card = "architect"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Designs the core part and the public interfaces."
+read = [["the full playbook", "roles/architect.md"]]
+
+[role.developer]
+card = "developer"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Writes code and opens pull requests."
+read = [["the full playbook", "roles/developer.md"]]
+
+[role.reviewer]
+title = "Reviewer"
+card = "reviewer"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Reviews a change in a fresh context."
+read = [["the full playbook", "roles/reviewer.md"]]
+
+[role.code-owner]
+card = "code-owner"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Owns one repository and what merges into it."
+read = [["the full playbook", "roles/code-owner.md"]]
+
+[role.security-auditor]
+card = "security-auditor"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Attacks a change before it ships."
+read = [["the full playbook", "roles/security-auditor.md"]]
+
+[role.performance-engineer]
+card = "performance-engineer"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Measures a hot path and makes it fast."
+read = [["the full playbook", "roles/performance-engineer.md"]]
+
+[role.release-operator]
+card = "release-operator"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Cuts a release and rolls it out."
+read = [["the full playbook", "roles/release-operator.md"]]
+
+[role.on-call]
+card = "infra-oncall"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Turns a firing alert into its cause."
+read = [["the full playbook", "roles/infra-oncall.md"]]
+
+[role.red-team]
+brief = "build/briefs/red-team.md"
+model = "inherit"
+tools = ["Bash", "Read", "Write", "Edit"]
+description = "Attacks one pinned commit on a local fork."
+
+[role.assistant]
+brief = "build/briefs/assistant.md"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Answers the manager's questions."
+
+[role.process-contractor]
+brief = "build/briefs/process-contractor.md"
+every = "tuesday 06:45"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Watches how the company works and proposes changes."

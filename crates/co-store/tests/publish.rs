@@ -1,0 +1,524 @@
+//! The publisher: what it pushes to origin's `tasks` branch, when it stops, and the App login it refuses without.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use co_core::company::OWNER;
+use co_fixtures::Program;
+use co_fixtures::github::FakeGitHub;
+use co_fixtures::store::{Clones, command, git};
+use co_store::board::Table;
+use co_store::publish::{AT_ONCE, AppLogin, LOG, LoginError, Pause, Publisher, Push, Spawn, Stall};
+use co_store::store::{Store, StoreError, Writers};
+use serde::Deserialize;
+
+/// The App's helper as `.claude/settings.json` names it: a program the shell runs, under the home.
+const HELPER: &str = "bin/gh-app";
+
+/// A main checkout whose store publishes to the origin of `clones`, with the App's git settings in its
+/// `.claude/settings.json` and the helper they name in `home`.
+struct Main {
+    clones: Clones,
+    checkout: PathBuf,
+    home: PathBuf,
+}
+
+impl Main {
+    fn open() -> Main {
+        let clones = Clones::open();
+        let checkout = clones.clone("main");
+        let home = clones.dir().join("home");
+        fs::create_dir_all(home.join("bin")).expect("the home's bin");
+        fs::write(home.join(HELPER), "#!/bin/sh\n").expect("the helper");
+        Main::settings(&checkout, &app_settings(""));
+        Main { clones, checkout, home }
+    }
+
+    fn settings(checkout: &Path, text: &str) {
+        fs::create_dir_all(checkout.join(".claude")).expect("the settings folder");
+        fs::write(checkout.join(".claude").join("settings.json"), text).expect("the settings");
+    }
+
+    fn store(&self) -> Store {
+        self.clones.store(&self.checkout, Writers::Any)
+    }
+
+    fn login(&self) -> AppLogin {
+        AppLogin::of(&self.checkout, &self.home).expect("the App's settings")
+    }
+
+    /// One write: one commit on the store's branch.
+    fn write(store: &Store, line: &str) {
+        store
+            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec![line.to_owned()]))
+            .expect("the write");
+    }
+
+    /// Origin's `tasks` branch; empty when it has none.
+    fn origin(&self) -> String {
+        let shown = command(&self.clones.dir().join("origin.git"))
+            .args(["rev-parse", "--verify", "-q", "refs/heads/tasks"])
+            .output()
+            .expect("git runs");
+        String::from_utf8_lossy(&shown.stdout).trim().to_owned()
+    }
+
+    /// The store's branch.
+    fn heads(&self) -> String {
+        git(&self.checkout, &["rev-parse", "refs/heads/tasks"])
+            .trim()
+            .to_owned()
+    }
+
+    /// How many commits origin's `tasks` branch holds.
+    fn origin_count(&self) -> usize {
+        git(
+            &self.clones.dir().join("origin.git"),
+            &["rev-list", "--count", "refs/heads/tasks"],
+        )
+        .trim()
+        .parse()
+        .expect("a count")
+    }
+
+    /// `count` empty commits on the store's branch, by fast-import, as a backlog of writes leaves them.
+    fn write_behind(&self, count: usize) {
+        let mut stream = String::new();
+        for n in 0..count {
+            let parent = if n == 0 {
+                format!("from {}\n", self.heads())
+            } else {
+                String::new()
+            };
+            stream.push_str(&format!(
+                "commit refs/heads/tasks\ncommitter t <t@t> {} +0000\ndata 2\n{}\n{parent}\n",
+                1_700_000_000 + n,
+                n % 10
+            ));
+        }
+        let mut import = command(&self.checkout)
+            .args(["fast-import", "--quiet", "--force"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("fast-import runs");
+        import
+            .stdin
+            .take()
+            .expect("its input")
+            .write_all(stream.as_bytes())
+            .expect("the stream");
+        assert!(import.wait().expect("fast-import ends").success());
+    }
+}
+
+/// The App's settings as the live `.claude/settings.json` gives them: the helpers reset, then the App's, then
+/// `extra` settings counted after them.
+fn app_settings(extra: &str) -> String {
+    let count = 2 + extra.matches("GIT_CONFIG_KEY_").count();
+    format!(
+        r#"{{"env": {{"GIT_CONFIG_COUNT": "{count}", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+           "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+           "GIT_CONFIG_VALUE_1": "!\"$HOME/{HELPER}\" git-credential", "GIT_TERMINAL_PROMPT": "0"{extra}}}}}"#
+    )
+}
+
+/// What git's trace says of a path-limited log's changed-path filters: how many commits it walked had none, and how
+/// many a filter showed left the path alone.
+#[derive(Debug, Deserialize)]
+struct Filters {
+    filter_not_present: u64,
+    definitely_not: u64,
+}
+
+impl Filters {
+    /// The filters `git log -- <path>` read in `store`, from the statistics its trace prints; None when it read none.
+    fn of(store: &Store, trace: &Path, path: &str) -> Option<Filters> {
+        let logged = command(store.root())
+            .env("GIT_TRACE2_PERF", trace)
+            .args(["log", "--format=%H", "--", path])
+            .output()
+            .expect("git runs");
+        assert!(logged.status.success(), "{}", String::from_utf8_lossy(&logged.stderr));
+        let traced = fs::read_to_string(trace).unwrap_or_default();
+        let statistics = traced.lines().find_map(|line| line.split_once("statistics:"))?.1;
+        Some(serde_json::from_str(statistics).expect("the filters' statistics"))
+    }
+}
+
+/// A pause the test never expects: every push it drives lands or stops without one.
+struct Never;
+
+impl Pause for Never {
+    fn until_change(&mut self, _until: Option<Instant>) -> io::Result<()> {
+        panic!("the publisher paused")
+    }
+}
+
+/// A pause that ends the run: what it was asked for, and the branches as they stood then.
+struct Stop {
+    asked: Vec<Option<Instant>>,
+}
+
+impl Pause for Stop {
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<()> {
+        self.asked.push(until);
+        Err(io::Error::other("the test stops the run here"))
+    }
+}
+
+#[test]
+fn a_commit_is_pushed_once() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    let mut publisher = Publisher::new(&store, main.login());
+    let mut told = Vec::new();
+
+    publisher
+        .run(&mut Never, &mut |stall| told.push(stall))
+        .expect("the run");
+
+    assert_eq!(main.origin(), main.heads());
+    assert!(told.is_empty(), "{told:?}");
+    let held = publisher.lock().expect("the lock").expect("free");
+    assert_eq!(publisher.turn(&held).expect("a turn"), Push::Clean);
+}
+
+/// A push leaves the store's commit-graph holding every commit with its changed-path filters, so a path-limited log
+/// opens no commit that left the path alone.
+/// Break: drop the commit-graph write from the upkeep; the log reads no filter.
+#[test]
+fn a_push_writes_the_commit_graph_with_its_changed_path_filters() {
+    let main = Main::open();
+    let store = main.store();
+    for n in 0..3 {
+        Main::write(&store, &format!("{{\"n\": {n}}}"));
+    }
+
+    Publisher::new(&store, main.login())
+        .run(&mut Never, &mut |stall| panic!("{stall:?}"))
+        .expect("the run");
+
+    let trace = main.clones.dir().join("trace.txt");
+    let filters = Filters::of(&store, &trace, ".gitignore").expect("the log read the graph's filters");
+    assert_eq!(filters.filter_not_present, 0, "{filters:?}");
+    assert!(
+        filters.definitely_not >= 3,
+        "the three writes left .gitignore alone: {filters:?}"
+    );
+}
+
+/// A publisher started from a session with another home, as a harness member's sandbox is, pushes with the home it
+/// found the App's helper in, where git's shell reads the helper's `$HOME` and `co gh-app` the App key's `~`. A
+/// file:// origin asks no helper, so here origin's URL resolves only through that home's `.gitconfig`; this test's
+/// own HOME is the other home.
+/// Break: the push's git takes the caller's HOME, and the push finds no origin.
+#[test]
+fn a_push_runs_under_the_home_the_apps_helper_was_found_in() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    let moved = "file:///the-helpers-home-names-origin.git";
+    git(&main.checkout, &["remote", "set-url", "origin", moved]);
+    let origin = main.clones.dir().join("origin.git");
+    fs::write(
+        main.home.join(".gitconfig"),
+        format!("[url \"file://{}\"]\n\tinsteadOf = {moved}\n", origin.display()),
+    )
+    .expect("the home's git settings");
+    let mut publisher = Publisher::new(&store, main.login());
+    let held = publisher.lock().expect("the lock").expect("free");
+
+    assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);
+    assert_eq!(main.origin(), main.heads());
+}
+
+#[test]
+fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    Publisher::new(&store, main.login())
+        .run(&mut Never, &mut |_| {})
+        .expect("the first publish");
+    let other = main.clones.clone("other");
+    git(&other, &["fetch", "-q", "origin", "tasks:tasks"]);
+    git(&other, &["switch", "-q", "tasks"]);
+    git(&other, &["commit", "-q", "--allow-empty", "-m", "foreign"]);
+    git(&other, &["push", "-q", "origin", "tasks"]);
+    let foreign = main.origin();
+    Main::write(&store, "{\"n\": 2}");
+    let local = main.heads();
+    let mut publisher = Publisher::new(&store, main.login());
+    let mut told = Vec::new();
+    let mut stop = Stop { asked: Vec::new() };
+
+    let stopped = publisher.run(&mut stop, &mut |stall| told.push(stall));
+
+    assert!(stopped.is_err(), "the run ended at the test's pause");
+    assert_eq!(told, [Stall::Refused]);
+    assert_eq!(
+        stop.asked,
+        [None],
+        "a refused push waits for a hand merge, with no deadline"
+    );
+    assert_eq!(main.origin(), foreign);
+    assert_eq!(main.heads(), local);
+    let held = publisher.lock().expect("the lock").expect("free");
+    assert_eq!(
+        publisher.turn(&held).expect("a turn"),
+        Push::Refused { first: false },
+        "nothing is pushed, and nobody is told again, before the merge"
+    );
+    drop(held);
+
+    let tasks = main.checkout.join(".tasks");
+    git(&tasks, &["fetch", "-q", "origin"]);
+    git(
+        &tasks,
+        &["merge", "-q", "--no-edit", "-s", "ours", "refs/remotes/origin/tasks"],
+    );
+    let mut told = Vec::new();
+    publisher
+        .run(&mut Never, &mut |stall| told.push(stall))
+        .expect("the run after the merge");
+
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(main.origin(), main.heads());
+}
+
+#[test]
+fn a_long_backlog_goes_in_parts() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    Publisher::new(&store, main.login())
+        .run(&mut Never, &mut |_| {})
+        .expect("the first publish");
+    let published = main.origin_count();
+    let backlog = 2 * AT_ONCE + 100;
+    main.write_behind(backlog);
+    let mut publisher = Publisher::new(&store, main.login());
+    let held = publisher.lock().expect("the lock").expect("free");
+
+    let mut counts = Vec::new();
+    while publisher.turn(&held).expect("a turn") == Push::Pushed {
+        counts.push(main.origin_count() - published);
+    }
+
+    assert_eq!(counts, [AT_ONCE, 2 * AT_ONCE, backlog]);
+    assert_eq!(main.origin(), main.heads());
+}
+
+#[test]
+fn a_write_while_the_publisher_lets_go_is_pushed_by_it() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    let publisher = Publisher::new(&store, main.login());
+    let mut publisher = publisher;
+    let held = publisher.lock().expect("the lock").expect("free");
+    while publisher.turn(&held).expect("a turn") == Push::Pushed {}
+
+    // The publisher found origin clean; a write lands before it lets go, and the write's own publisher finds the
+    // lock held and leaves.
+    Main::write(&store, "{\"n\": 2}");
+    let theirs = Publisher::new(&store, main.login());
+    assert!(theirs.lock().expect("the lock").is_none());
+    let again = publisher.release(held).expect("the release").expect("taken again");
+
+    assert_eq!(publisher.turn(&again).expect("a turn"), Push::Pushed);
+    assert_eq!(main.origin(), main.heads());
+    publisher.release(again).expect("the release");
+    assert!(
+        theirs.lock().expect("the lock").is_some(),
+        "the lock is free once nothing waits"
+    );
+}
+
+#[test]
+fn without_the_apps_git_settings_nothing_is_pushed() {
+    let main = Main::open();
+    Main::settings(&main.checkout, r#"{"env": {"GIT_TERMINAL_PROMPT": "0"}}"#);
+
+    let refused = AppLogin::of(&main.checkout, &main.home).expect_err("no git settings");
+
+    assert!(matches!(refused, LoginError::NoSettings { .. }), "{refused}");
+    assert!(
+        refused.to_string().contains(&format!("a push would go as {OWNER}")),
+        "{refused}"
+    );
+}
+
+#[test]
+fn without_the_apps_helper_nothing_is_pushed() {
+    let main = Main::open();
+    fs::remove_file(main.home.join(HELPER)).expect("the helper gone");
+
+    let refused = AppLogin::of(&main.checkout, &main.home).expect_err("no helper");
+
+    assert!(
+        matches!(refused, LoginError::NoProgram { ref program } if program == &main.home.join(HELPER)),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_helper_git_finds_by_name_is_no_login() {
+    let main = Main::open();
+    Main::settings(
+        &main.checkout,
+        r#"{"env": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "osxkeychain"}}"#,
+    );
+
+    let refused = AppLogin::of(&main.checkout, &main.home).expect_err("no program of the App's");
+
+    assert!(matches!(refused, LoginError::NoHelper { .. }), "{refused}");
+}
+
+/// Without an empty helper before the App's, git asks the system's and the user's helpers first. Break: the reset
+/// check dropped.
+#[test]
+fn without_a_reset_before_the_apps_helper_nothing_is_pushed() {
+    let main = Main::open();
+    Main::settings(
+        &main.checkout,
+        &format!(
+            r#"{{"env": {{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.https://github.com.helper",
+               "GIT_CONFIG_VALUE_0": "!\"$HOME/{HELPER}\" git-credential"}}}}"#
+        ),
+    );
+
+    let refused = AppLogin::of(&main.checkout, &main.home).expect_err("no reset");
+
+    assert!(matches!(refused, LoginError::NoReset { .. }), "{refused}");
+}
+
+/// A setting past the count, which git ignores, is refused: the settings would not say what they seem to. Break: the
+/// count check dropped.
+#[test]
+fn a_setting_past_the_count_is_refused() {
+    let main = Main::open();
+    Main::settings(
+        &main.checkout,
+        &app_settings("").replace(r#""GIT_CONFIG_COUNT": "2""#, r#""GIT_CONFIG_COUNT": "1""#),
+    );
+
+    let refused = AppLogin::of(&main.checkout, &main.home).expect_err("past the count");
+
+    assert!(
+        matches!(refused, LoginError::PastCount { ref name, .. } if name.ends_with("_1")),
+        "{refused}"
+    );
+}
+
+/// git reads a key's section and variable in any case, so an upper-case helper after the App's is asked too. Break:
+/// keys compared as written.
+#[test]
+fn a_helper_in_upper_case_after_the_apps_is_refused() {
+    let main = Main::open();
+    Main::settings(
+        &main.checkout,
+        &app_settings(r#", "GIT_CONFIG_KEY_2": "CREDENTIAL.HELPER", "GIT_CONFIG_VALUE_2": "osxkeychain""#),
+    );
+
+    let refused = AppLogin::of(&main.checkout, &main.home).expect_err("an upper-case helper");
+
+    assert!(
+        matches!(refused, LoginError::OtherHelper { ref key, .. } if key == "credential.helper"),
+        "{refused}"
+    );
+}
+
+/// git reads `GIT_CONFIG_PARAMETERS` after the counted settings, so a helper there would escape the checks. Break: the
+/// other variables let through.
+#[test]
+fn a_git_variable_besides_the_counted_settings_is_refused() {
+    let main = Main::open();
+    Main::settings(
+        &main.checkout,
+        &app_settings(r#", "GIT_CONFIG_PARAMETERS": "'credential.helper'='osxkeychain'""#),
+    );
+
+    let refused = AppLogin::of(&main.checkout, &main.home).expect_err("another git variable");
+
+    assert!(
+        matches!(refused, LoginError::Unchecked { ref name, .. } if name == "GIT_CONFIG_PARAMETERS"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn the_login_prints_no_value() {
+    let main = Main::open();
+
+    let shown = format!("{:?}", main.login());
+
+    assert!(shown.contains("GIT_CONFIG_VALUE_0"), "{shown}");
+    assert!(!shown.contains(HELPER), "{shown}");
+}
+
+/// The publisher a write starts runs detached: the write returns while it runs, and it leads a session of its own
+/// with an empty standard input and its output in the log, so nothing of the writer's caller waits on it. Break:
+/// `.new_session()` dropped (its group is the test's), or stdout left inherited (the log stays empty).
+#[test]
+fn a_started_publisher_is_detached_and_logs_to_its_file() {
+    let main = Main::open();
+    let dir = main.clones.dir();
+    let done = dir.join("done");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&done)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let program = dir.join("co");
+    program.script(
+        &format!(
+            "#!/bin/sh\necho \"args $*\"\necho \"group $(ps -o pgid= -p $$ | tr -d ' ') $$\"\necho \"stdin $(cat)\"\nsleep 2\necho done > '{}'\n",
+            done.display()
+        ),
+    )
+    .expect("the program");
+    let log = dir.join("state").join("publish.log");
+
+    let started = Instant::now();
+    Spawn::new(program, log.clone()).start();
+    let returned = started.elapsed();
+    let ended = fs::read_to_string(&done).expect("the publisher's end");
+
+    assert!(returned < Duration::from_secs(1), "the write waited {returned:?}");
+    assert_eq!(ended, "done\n");
+    let logged = fs::read_to_string(&log).expect("the log");
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines[0], "args publish");
+    let group: Vec<&str> = lines[1].split_whitespace().collect();
+    assert_eq!(
+        group[1], group[2],
+        "the publisher leads its own group and session: {logged}"
+    );
+    assert_eq!(lines[2], "stdin ", "its standard input is empty");
+}
+
+/// `co task list`'s line for commits origin lacks names `co publish` and the log it writes.
+#[test]
+fn the_table_names_co_publish_and_its_log_while_commits_wait() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    let log = main.home.join(LOG);
+
+    let table = Table::of(&store, &FakeGitHub::new(), &log, &BTreeMap::new())
+        .expect("the table")
+        .to_string();
+
+    let last = table.lines().last().expect("a line");
+    assert!(last.contains(" unpublished since "), "{table}");
+    assert!(
+        last.ends_with(&format!("; `co publish` logs why in {}", log.display())),
+        "{table}"
+    );
+}

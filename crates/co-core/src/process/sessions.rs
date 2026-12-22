@@ -1,0 +1,166 @@
+//! What the session records say of the members: which Claude conversations are a member's, which one a wake
+//! continues, and whether a member's session works, idles or runs only in the watcher's wakes.
+
+use std::fs;
+use std::iter;
+use std::path::PathBuf;
+
+use jiff::Timestamp;
+use serde::Deserialize;
+
+use super::{Pid, SessionRecord, SessionRecords, lstart};
+use crate::At;
+
+/// The session records read at one moment, live or not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sessions(pub Vec<SessionRecord>);
+
+/// A Claude Code member's state by its session records and the watcher's wakes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    /// A live session of the member runs a turn.
+    Working,
+    /// A live session of the member waits for input.
+    Idle,
+    /// No live session, but the watcher's wakes run the member.
+    Headless,
+    /// No live session and no wake.
+    Down,
+}
+
+/// The result file a wake's claude prints, read for whether it failed.
+#[derive(Debug, Default, Deserialize)]
+struct WakeResult {
+    #[serde(default)]
+    is_error: bool,
+}
+
+/// The folder the watcher's wakes print their results into, one `<member>.json` each.
+#[derive(Clone, Debug)]
+pub struct Wakes(pub PathBuf);
+
+impl SessionRecord {
+    /// Whether the process it names still runs: the same pid, with the start time the kernel gives.
+    pub fn alive(&self) -> bool {
+        let Some(pid) = self.pid else {
+            return false;
+        };
+        Pid(pid).read().is_some_and(|proc| self.started_at(proc.since))
+    }
+
+    /// Whether its process is the one that started at `since`, seconds since the epoch: claude records the start as
+    /// `ps -o lstart` prints it.
+    pub fn started_at(&self, since: i64) -> bool {
+        let started = lstart(since);
+        !started.is_empty() && self.proc_start.as_deref() == Some(started.as_str())
+    }
+
+    /// Whether its claude runs a turn.
+    pub fn busy(&self) -> bool {
+        self.status.as_deref() == Some("busy")
+    }
+
+    /// Whether its process runs for `member`: the app started it with the member's host session id, or the member is a
+    /// headless session, whose id is the conversation it runs.
+    pub fn runs_for(&self, member: &str) -> bool {
+        [&self.host_session_id, &self.session_id]
+            .iter()
+            .any(|id| id.as_deref() == Some(member))
+    }
+
+    /// The Claude conversations its process ran: the one it runs, then those it ran before.
+    pub fn conversations(&self) -> impl Iterator<Item = &str> {
+        iter::once(&self.session_id)
+            .chain(self.former_names.iter().map(|name| &name.session_id))
+            .filter_map(|id| id.as_deref())
+            .filter(|id| !id.is_empty())
+    }
+}
+
+impl SessionRecords {
+    /// Every record in the folder, live or not; one that does not read is skipped.
+    pub fn all(&self) -> Sessions {
+        let Ok(entries) = fs::read_dir(&self.0) else {
+            return Sessions::default();
+        };
+        Sessions(
+            entries
+                .filter_map(|entry| {
+                    let path = entry.ok()?.path();
+                    if path.extension()? != "json" {
+                        return None;
+                    }
+                    serde_json::from_slice(&fs::read(path).ok()?).ok()
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Sessions {
+    /// A member's records, oldest first, and its current Claude conversation, which a wake continues: `resumed`,
+    /// where its last wake or its live process last ran, else the newest record's, else `joined`, the one it joined
+    /// with.
+    pub fn of(
+        &self,
+        member: &str,
+        resumed: Option<&str>,
+        joined: Option<&str>,
+    ) -> (Vec<&SessionRecord>, Option<String>) {
+        let last = resumed.filter(|last| !last.is_empty());
+        let mut mine: Vec<&SessionRecord> = self
+            .0
+            .iter()
+            .filter(|r| r.runs_for(member) || last.is_some_and(|last| r.session_id.as_deref() == Some(last)))
+            .collect();
+        mine.sort_by_key(|r| r.updated_at.unwrap_or(0));
+        let claude = match (last, mine.last()) {
+            (Some(last), _) => Some(last.to_owned()),
+            (None, Some(newest)) => newest.session_id.clone(),
+            (None, None) => joined.map(str::to_owned),
+        };
+        (mine, claude)
+    }
+
+    /// The state of the member whose app session id is `host`: working or idle by its live records, which `alive`
+    /// tells, else headless when it `woke`, else down.
+    pub fn presence(&self, host: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Presence {
+        let live: Vec<&SessionRecord> = self
+            .0
+            .iter()
+            .filter(|r| r.host_session_id.as_deref() == Some(host) && alive(r))
+            .collect();
+        match live.as_slice() {
+            [] if woke => Presence::Headless,
+            [] => Presence::Down,
+            _ if live.iter().any(|record| record.busy()) => Presence::Working,
+            _ => Presence::Idle,
+        }
+    }
+}
+
+impl Presence {
+    /// The state as `co staff list` writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Presence::Working => "working",
+            Presence::Idle => "idle",
+            Presence::Headless => "headless",
+            Presence::Down => "down",
+        }
+    }
+}
+
+impl Wakes {
+    /// When the member's last wake ended, by its result file's time; none for one never woken or whose last wake
+    /// failed, which answered none of its messages. An empty result is a wake still running.
+    pub fn woken_at(&self, member: &str) -> Option<At> {
+        let path = self.0.join(format!("{member}.json"));
+        let ended = Timestamp::try_from(fs::metadata(&path).ok()?.modified().ok()?).ok()?;
+        let result: WakeResult = fs::read(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
+        (!result.is_error).then(|| At::from(ended))
+    }
+}

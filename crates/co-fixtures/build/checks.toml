@@ -1,0 +1,10 @@
+# The company's own checks. The co daemon runs each `run`, the name of a program in `build/checks/`, in the main
+# checkout, at its pace `every` ("10m", "1d"), with HOME, PATH and the locale for its environment. What a check prints,
+# up to 4,000 characters, goes to `to` as one notice, as `co msg send` addresses it; one that prints nothing sends
+# nothing. One that fails or takes over two minutes is written to the daemon's log and tried again after five.
+#
+# [[check]]
+# name = "backups"
+# run = "backups"
+# every = "1d"
+# to = "manager"

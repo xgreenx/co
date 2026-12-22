@@ -1,0 +1,219 @@
+//! A member's queue: the messages it has not read, the asks it owes an answer and the closed tasks it owes a
+//! lessons row, which it resolves before a forward step, and how it resolves an ask.
+
+use std::path::PathBuf;
+
+use co_core::daemon::Route;
+use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
+use serde::{Deserialize, Serialize};
+
+use crate::envelope::{MessageId, SentTo};
+use crate::messages::record::{Until, Wake};
+
+/// One open item in a member's queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Item {
+    /// A message to the member that owes its answer: answering it, handing it on or parking it clears the item.
+    Ask {
+        /// The message.
+        id: MessageId,
+        /// Its sender, by name.
+        from: MemberName,
+        /// When it was sent.
+        at: At,
+        /// The review that answers it, when one pull request's does.
+        review: Option<ReviewAsk>,
+    },
+    /// A message to the member that it has not read: reading it clears the item.
+    Unread {
+        /// The message.
+        id: MessageId,
+        /// Its sender, by name, as `co msg inbox` names it: a member, the watcher or the owner's panel.
+        from: MemberName,
+        /// When it was sent.
+        at: At,
+        /// When it reaches the member's session: at once, or with its next wake.
+        wake: Wake,
+        /// The transcript that holds it, in a request whose answer is not written there yet; none for a message that
+        /// has not landed.
+        landed: Option<PathBuf>,
+    },
+    /// A closed task whose close left the member owing a row of its `lessons.md`: `co lessons`, with its lessons or
+    /// `none`, clears the item.
+    Lessons {
+        /// The task.
+        task: TaskId,
+    },
+}
+
+impl Item {
+    /// Whether it keeps the member's turn from ending: an ask or a lessons row it owes, or an unread message that
+    /// prompts. A line that rides waits for the session's next wake.
+    pub fn holds_a_turn(&self) -> bool {
+        match self {
+            Item::Ask { .. } | Item::Lessons { .. } => true,
+            Item::Unread { wake, .. } => *wake == Wake::Now,
+        }
+    }
+}
+
+/// An ask that names one pull request, whose review answers it when its sender is that pull request's author.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewAsk {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The asker's member id.
+    pub sender: String,
+}
+
+/// Where the daemon reads which closed tasks a member owes a lessons row.
+pub trait Owing: Send + Sync {
+    /// The closed tasks whose close left the member with session `member` owing a lessons row it has not written.
+    fn lessons(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
+}
+
+/// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the
+/// caller's, and sends an answer to one as a plain message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resolve {
+    /// Answer the ask to its sender, as a message that answers it.
+    Re {
+        /// The ask.
+        item: MessageId,
+        /// Its sender, as the caller addresses it: a name or a session.
+        to: String,
+        /// The answer.
+        text: String,
+        /// An acknowledgement: it closes the ask and rides with the asker's next wake instead of prompting it.
+        #[serde(default)]
+        notice: bool,
+    },
+    /// Hand the ask on to another member of the staff, as a new ask in that member's queue.
+    Hand {
+        /// The ask.
+        item: MessageId,
+        /// The member it goes to.
+        to: MemberName,
+        /// What the caller adds.
+        text: String,
+    },
+    /// Park the ask until an event: a message's answer, a pull request's merge or close, or a moment.
+    Park {
+        /// The ask.
+        item: MessageId,
+        /// When it returns.
+        until: Until,
+        /// Why it waits.
+        reason: String,
+    },
+}
+
+/// What resolving an ask did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resolved {
+    /// The answer or the handed ask was sent.
+    Sent(SentTo),
+    /// The answer was sent as a plain message: what it names is no open ask of the caller's.
+    Plain(SentTo),
+    /// The ask is parked until the event.
+    Parked(Until),
+}
+
+/// A step that stops or holds work. It never waits on the queue, so a full queue never weakens a veto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stop {
+    /// `co hold`.
+    Hold,
+    /// A `changes` verdict.
+    Changes,
+    /// `co block`.
+    Block,
+    /// Withdrawing a ready line.
+    WithdrawReady,
+    /// A manager's switch of the ask gate, so a gate that holds too much can always be turned off.
+    Gate,
+}
+
+/// How a co command meets its caller's queue. Each command declares one; the dispatcher refuses a `Forward` while
+/// the caller has an open item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueCheck {
+    /// A forward step: refused while the caller's queue has an open item.
+    Forward,
+    /// A stop: never waits on the queue.
+    Stop(Stop),
+    /// Resolves a queue item, or asks the caller's lead.
+    Resolve,
+    /// Never waits on the queue, and gets the company's store open to read only: a read, or a server launchd starts.
+    Read,
+}
+
+/// `queue.open`: the caller's open items.
+pub struct OpenRoute;
+
+impl Route for OpenRoute {
+    const NAME: &'static str = "queue.open";
+    type Ask = ();
+    type Answer = Vec<Item>;
+    const WRITES: bool = false;
+}
+
+/// `queue.resolve`: resolve one of the caller's asks.
+pub struct ResolveRoute;
+
+impl Route for ResolveRoute {
+    const NAME: &'static str = "queue.resolve";
+    type Ask = Resolve;
+    type Answer = Resolved;
+}
+
+impl Resolved {
+    /// The message it sent; the park it logged instead.
+    pub fn sent(self) -> Result<SentTo, Until> {
+        match self {
+            Resolved::Sent(sent) | Resolved::Plain(sent) => Ok(sent),
+            Resolved::Parked(until) => Err(until),
+        }
+    }
+}
+
+/// A manager's switch of the ask gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gate {
+    /// From now on, each new ask waits in its member's queue until resolved.
+    On,
+    /// Asks no longer hold forward steps.
+    Off,
+}
+
+/// What a switch of the ask gate did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gating {
+    /// When it switched.
+    pub at: At,
+    /// Each member told of its older asks, which stay out of its queue: none when it turned off.
+    pub told: Vec<Listed>,
+}
+
+/// A member the gate's notice listed older asks to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    /// The member, by name.
+    pub member: MemberName,
+    /// How many of its asks the notice listed.
+    pub asks: usize,
+}
+
+/// `queue.gate`: a manager turns the ask gate on or off; the daemon refuses anyone else.
+pub struct GateRoute;
+
+impl Route for GateRoute {
+    const NAME: &'static str = "queue.gate";
+    type Ask = Gate;
+    type Answer = Gating;
+}

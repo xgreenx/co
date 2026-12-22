@@ -1,0 +1,133 @@
+//! The calls a permission rule of the settings refused. Claude Code runs no hook after such a call, so the
+//! conversation's next hook reads them from the lines its transcript gained since the last one.
+
+use std::fs::{self, File};
+use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+
+use crate::cmd::hook::post::Kept;
+use crate::cmd::hook::rules::ToolCall;
+
+/// How the answer of a refused call opens; its command follows.
+const OPENING: &str = "Permission to use ";
+/// How it ends.
+const END: &str = " has been denied.";
+
+/// A conversation's transcript and the file that holds how far the hooks read it.
+pub struct Refusals {
+    /// The transcript, which Claude Code appends to.
+    transcript: PathBuf,
+    /// The file with the length read, in bytes.
+    read: PathBuf,
+}
+
+impl Refusals {
+    /// Those of `transcript`, read as far as the file `read` says.
+    pub fn of(transcript: PathBuf, read: PathBuf) -> Refusals {
+        Refusals { transcript, read }
+    }
+
+    /// The calls refused since the last read, oldest first, each with its answer as its error. The first read finds
+    /// none and keeps the transcript's length, and so does one of a transcript that is shorter than what was read. A new
+    /// conversation's first prompt comes before its transcript: nothing is read of it yet.
+    pub fn take(&self) -> io::Result<Vec<ToolCall>> {
+        let mut file = match File::open(&self.transcript) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Kept(&self.read).replace(b"0")?;
+                return Ok(Vec::new());
+            }
+            file => file?,
+        };
+        let length = file.metadata()?.len();
+        let Some(from) = self.from().filter(|from| *from <= length) else {
+            Kept(&self.read).replace(length.to_string().as_bytes())?;
+            return Ok(Vec::new());
+        };
+        file.seek(SeekFrom::Start(from))?;
+        let (mut reader, mut line, mut end) = (BufReader::new(file), Vec::new(), from);
+        let mut refused = Vec::new();
+        // The last line may be half written; the next read takes it whole.
+        while reader.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
+            end += u64::try_from(line.len()).map_err(io::Error::other)?;
+            if str::from_utf8(&line).is_ok_and(|line| line.contains(OPENING)) {
+                refused.extend(Entry::refused(&line));
+            }
+            line.clear();
+        }
+        if end != from {
+            Kept(&self.read).replace(end.to_string().as_bytes())?;
+        }
+        Ok(refused)
+    }
+
+    /// The length read last; none before the first read.
+    fn from(&self) -> Option<u64> {
+        fs::read_to_string(&self.read).ok()?.parse().ok()
+    }
+}
+
+/// A transcript's line, the fields that hold a refused call's answer.
+#[derive(Deserialize)]
+struct Entry {
+    message: Message,
+}
+
+/// What a line's speaker said.
+#[derive(Deserialize)]
+struct Message {
+    content: Vec<Block>,
+}
+
+/// A part of what was said.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Block {
+    /// What a tool call answered.
+    ToolResult {
+        /// The answer; a refusal's is plain text.
+        #[serde(default)]
+        content: Option<Answer>,
+        /// Whether the call failed.
+        #[serde(default)]
+        is_error: bool,
+    },
+    /// Anything else.
+    #[serde(other)]
+    Other,
+}
+
+/// A tool's answer.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Answer {
+    /// Plain text.
+    Text(String),
+    /// Blocks, such as an image's.
+    Other(IgnoredAny),
+}
+
+impl Entry {
+    /// The refused calls whose answers `line` holds; none for a line that quotes one.
+    fn refused(line: &[u8]) -> Vec<ToolCall> {
+        let Ok(entry) = serde_json::from_slice::<Entry>(line) else {
+            return Vec::new();
+        };
+        let answers = entry.message.content.into_iter().filter_map(|block| match block {
+            Block::ToolResult {
+                content: Some(Answer::Text(text)),
+                is_error: true,
+            } => Some(text),
+            _ => None,
+        });
+        answers
+            .filter(|text| text.starts_with(OPENING) && text.contains(END))
+            .map(|text| ToolCall {
+                error: Some(text),
+                ..ToolCall::default()
+            })
+            .collect()
+    }
+}

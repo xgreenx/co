@@ -1,0 +1,480 @@
+//! `msg.held` through its served route: the watcher's word of the owner's hold, and of its lift, told once each to the
+//! members that run, and asked by a manager alone.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use co_core::company::OWNER;
+use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::{At, Clock, MemberName, Refusal};
+use co_messages::answer::{Asking, Identify, Served};
+use co_messages::envelope::{HeldRoute, MessageId, Told};
+use co_messages::members::{Reach, Staff};
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::Sent;
+use co_messages::messages::room::Room;
+use co_messages::messages::{HELD, LIFTED, WATCHER};
+use co_messages::msg::held::{HoldNotices, Present};
+use co_store::roster::Directory;
+use co_store::store::Store;
+use jiff::Timestamp;
+use serde_json::value::RawValue;
+use tempfile::TempDir;
+
+const MANAGER: &str = "local_mgr";
+const DEV: &str = "local_dev";
+const LEAD: &str = "local_lead";
+/// A developer whose session is down.
+const AWAY: &str = "local_away";
+const CALLER: Caller = Caller {
+    pid: 4242,
+    pid_version: 7,
+};
+const HIRED: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:00:00+00:00", "session": "local_dev", "name": "dev-1", "role": "developer"}"#;
+const HOLD: &str =
+    r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01.482113+00:00", "entry": "u-1", "words": "stop all"}"#;
+const LIFT: &str =
+    r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:10:00.000001+00:00", "entry": "u-2", "words": "go on"}"#;
+const HOLD_AGAIN: &str =
+    r#"{"v": 1, "kind": "held", "at": "2026-12-17T12:00:00.500000+00:00", "entry": "u-3", "words": "stop again"}"#;
+
+/// The daemon's now, past the hold and the lift.
+fn now() -> At {
+    "2026-12-17T12:30:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A manager, a team lead and two developers.
+fn directory() -> Directory {
+    let names = [(MANAGER, "manager"), (LEAD, "lead-1"), (DEV, "dev-1"), (AWAY, "dev-2")];
+    Directory {
+        names: names
+            .iter()
+            .map(|(id, name)| (id.to_string(), name.to_string()))
+            .collect(),
+        roles: [
+            ("manager", vec![MANAGER]),
+            ("team-lead", vec![LEAD]),
+            ("developer", vec![DEV, AWAY]),
+        ]
+        .into_iter()
+        .map(|(role, members)| (role.to_owned(), members.into_iter().map(str::to_owned).collect()))
+        .collect(),
+        aliases: Default::default(),
+        former: Default::default(),
+        staff: BTreeSet::new(),
+    }
+}
+
+struct Fixed;
+
+impl Staff for Fixed {
+    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+        Ok(Reach {
+            directory: Arc::new(directory()),
+            paused: Default::default(),
+        })
+    }
+}
+
+/// A clock stopped at one moment.
+struct Stopped(At);
+
+impl Clock for Stopped {
+    fn now(&self) -> Timestamp {
+        self.0.into()
+    }
+}
+
+/// Who runs: the live sessions and the watcher's wakes.
+struct Running {
+    live: &'static [&'static str],
+    waking: &'static [&'static str],
+}
+
+impl Present for Running {
+    fn live(&self, members: &BTreeSet<String>) -> Result<BTreeSet<String>, Refusal> {
+        Ok(members
+            .iter()
+            .filter(|m| self.live.contains(&m.as_str()))
+            .cloned()
+            .collect())
+    }
+
+    fn wakes(&self) -> Result<BTreeSet<String>, Refusal> {
+        Ok(self.waking.iter().map(|m| (*m).to_owned()).collect())
+    }
+}
+
+/// Every member runs, and an ask that reaches [`Present::live`] waits there, for at most [`Together::WAIT`], until
+/// `asks` asks have: those that met there each read the log before any of them posted.
+struct Together {
+    asks: usize,
+    reached: Mutex<usize>,
+    met: Condvar,
+}
+
+impl Together {
+    const WAIT: Duration = Duration::from_secs(1);
+
+    fn of(asks: usize) -> Together {
+        Together {
+            asks,
+            reached: Mutex::new(0),
+            met: Condvar::new(),
+        }
+    }
+}
+
+impl Present for Together {
+    fn live(&self, members: &BTreeSet<String>) -> Result<BTreeSet<String>, Refusal> {
+        let mut reached = self.reached.lock().unwrap_or_else(PoisonError::into_inner);
+        *reached += 1;
+        self.met.notify_all();
+        let (met, _) = self
+            .met
+            .wait_timeout_while(reached, Together::WAIT, |reached| *reached < self.asks)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(met);
+        Ok(members.clone())
+    }
+
+    fn wakes(&self) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
+}
+
+/// The member a peer asks as.
+struct As(&'static str);
+
+impl Identify for As {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        let member = self.0.parse().unwrap_or_else(|e| panic!("{e}"));
+        Ok(Asking {
+            name: MemberName(directory().label(self.0).to_owned()),
+            session: self.0.parse().unwrap_or_else(|e| panic!("{e}")),
+            member,
+        })
+    }
+}
+
+/// A store whose roster the test writes, and a mailroom beside it.
+struct Desk {
+    folder: TempDir,
+    room: Arc<Room>,
+}
+
+impl Desk {
+    fn new() -> Desk {
+        let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let start = now() - Duration::from_secs(6 * 3600);
+        let mailroom =
+            Mailroom::start(&folder.path().join("messages"), &history, start).unwrap_or_else(|e| panic!("{e}"));
+        Desk {
+            folder,
+            room: Arc::new(Room::of(mailroom)),
+        }
+    }
+
+    /// The roster's log, holding `lines`.
+    fn roster(&self, lines: &[&str]) {
+        let staff = self.folder.path().join("store/staff");
+        fs::create_dir_all(&staff).unwrap_or_else(|e| panic!("{e}"));
+        let log: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(staff.join("events.jsonl"), log).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// `msg.held` asked by `member` at [`now`] while `running` runs.
+    fn ask(&self, member: &'static str, running: Running) -> Result<Option<Told>, String> {
+        self.ask_at(member, running, now())
+    }
+
+    /// `msg.held` asked by `member` at `at` while `running` runs.
+    fn ask_at(&self, member: &'static str, running: Running, at: At) -> Result<Option<Told>, String> {
+        Desk::answer(&self.route(member, Arc::new(running), at))
+    }
+
+    /// The daemon's `msg.held` over this desk, asked by `member` at `at` while `present` runs.
+    fn route(&self, member: &'static str, present: Arc<dyn Present>, at: At) -> Served<HeldRoute, HoldNotices> {
+        let notices = HoldNotices {
+            room: Arc::clone(&self.room),
+            staff: Arc::new(Fixed),
+            store: Arc::new(Store::folder(self.folder.path().join("store"))),
+            present,
+            clock: Arc::new(Stopped(at)),
+            turn: Mutex::new(()),
+        };
+        Served::<HeldRoute, _>::of(notices, Arc::new(As(member)))
+    }
+
+    /// One ask of `route`.
+    fn answer(route: &Served<HeldRoute, HoldNotices>) -> Result<Option<Told>, String> {
+        match route.handle(&CALLER, HeldRoute::NAME, RawValue::NULL) {
+            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))),
+            Reply::Refused(reason) => Err(reason),
+        }
+    }
+
+    /// The message logged as `id`.
+    fn logged(&self, id: MessageId) -> Sent {
+        self.room
+            .read(|mailroom| mailroom.line(id))
+            .unwrap_or_else(|| panic!("{id} is not logged"))
+            .message()
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Every watcher's notice in the log, oldest first, as (text, recipients).
+    fn notices(&self) -> Vec<(String, Vec<String>)> {
+        let written = self.room.read(Mailroom::written);
+        let mut seen: Vec<(MessageId, String, Vec<String>)> = [MANAGER, LEAD, DEV, AWAY]
+            .iter()
+            .flat_map(|member| written.messages(member).unwrap_or_else(|e| panic!("{e}")))
+            .filter(|sent| sent.sender == WATCHER)
+            .map(|sent| (sent.id, sent.text, sent.to))
+            .collect();
+        seen.sort();
+        seen.dedup();
+        seen.into_iter().map(|(_, text, to)| (text, to)).collect()
+    }
+}
+
+/// A hold posts HELD once to each live member and each member a wake runs for, never to the manager
+/// who asks, as one notice to every live member.
+#[test]
+fn a_hold_posts_held_once_to_each_live_member_and_each_woken_one() {
+    let desk = Desk::new();
+    desk.roster(&[HIRED, HOLD]);
+    let running = Running {
+        live: &[MANAGER, DEV],
+        waking: &[LEAD],
+    };
+    let told = desk.ask(MANAGER, running).unwrap_or_else(|e| panic!("{e}"));
+    let told = told.unwrap_or_else(|| panic!("no notice posted"));
+    assert_eq!(told.address, "every live member");
+    let to: Vec<&str> = told.sent.to.iter().map(|r| r.session.as_str()).collect();
+    assert_eq!(to, [DEV, LEAD]);
+    let names: Vec<&str> = told.sent.to.iter().map(|r| r.name.0.as_str()).collect();
+    assert_eq!(names, ["dev-1", "lead-1"]);
+    let sent = desk.logged(told.sent.id);
+    assert_eq!((sent.text.as_str(), sent.notice, sent.at), (HELD.as_str(), true, now()));
+    assert_eq!(sent.address, "every live member");
+}
+
+/// A repeat ask under the same hold posts nothing, whoever runs by then.
+#[test]
+fn a_repeat_ask_posts_nothing() {
+    let desk = Desk::new();
+    desk.roster(&[HIRED, HOLD]);
+    let first = desk.ask(
+        MANAGER,
+        Running {
+            live: &[DEV],
+            waking: &[],
+        },
+    );
+    assert!(first.is_ok_and(|told| told.is_some()));
+    let again = desk.ask(
+        MANAGER,
+        Running {
+            live: &[DEV, LEAD],
+            waking: &[AWAY],
+        },
+    );
+    assert_eq!(again, Ok(None));
+    assert_eq!(desk.notices(), [(HELD.to_owned(), vec![DEV.to_owned()])]);
+}
+
+/// Asks that come at once, as the manager's retries may, post one notice between them: the second reads the log only
+/// once the first has posted.
+#[test]
+fn asks_at_once_post_one_notice() {
+    const ASKS: usize = 2;
+    let desk = Desk::new();
+    desk.roster(&[HIRED, HOLD]);
+    let route = desk.route(MANAGER, Arc::new(Together::of(ASKS)), now());
+    let posted = thread::scope(|scope| {
+        let asks: Vec<_> = (0..ASKS).map(|_| scope.spawn(|| Desk::answer(&route))).collect();
+        asks.into_iter()
+            .map(|ask| ask.join().unwrap_or_else(|_| panic!("an ask panicked")))
+            .filter(|told| matches!(told, Ok(Some(_))))
+            .count()
+    });
+    assert_eq!(posted, 1);
+    assert_eq!(
+        desk.notices(),
+        [(HELD.to_owned(), vec![AWAY.to_owned(), DEV.to_owned(), LEAD.to_owned()])]
+    );
+}
+
+/// A developer's ask is refused and posts nothing.
+#[test]
+fn a_developer_s_ask_is_refused() {
+    let desk = Desk::new();
+    desk.roster(&[HIRED, HOLD]);
+    let refused = desk.ask(
+        DEV,
+        Running {
+            live: &[DEV, LEAD],
+            waking: &[],
+        },
+    );
+    assert_eq!(
+        refused,
+        Err(format!("the word of {OWNER}'s hold belongs to the manager"))
+    );
+    assert_eq!(desk.notices(), []);
+}
+
+/// A lift posts LIFTED to the live members and to each one told of the hold, whose session may have ended since: one
+/// member alone is the address.
+#[test]
+fn a_lift_posts_lifted_to_those_told() {
+    let desk = Desk::new();
+    desk.roster(&[HIRED, HOLD]);
+    let held = desk.ask(
+        MANAGER,
+        Running {
+            live: &[AWAY],
+            waking: &[],
+        },
+    );
+    assert!(held.is_ok_and(|told| told.is_some_and(|told| told.address == AWAY)));
+    desk.roster(&[HIRED, HOLD, LIFT]);
+    let lifted = desk.ask(
+        MANAGER,
+        Running {
+            live: &[DEV],
+            waking: &[LEAD],
+        },
+    );
+    let lifted = lifted
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("no lift posted"));
+    let to: Vec<&str> = lifted.sent.to.iter().map(|r| r.session.as_str()).collect();
+    assert_eq!(
+        to,
+        [AWAY, DEV],
+        "the told one and the live one; a wake hears a lift only if told"
+    );
+    assert_eq!(
+        desk.ask(
+            MANAGER,
+            Running {
+                live: &[DEV],
+                waking: &[]
+            }
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        desk.notices(),
+        [
+            (HELD.to_owned(), vec![AWAY.to_owned()]),
+            (LIFTED.to_owned(), vec![AWAY.to_owned(), DEV.to_owned()])
+        ]
+    );
+}
+
+/// The next hold is told again, though the last one's word went out: each hold is told once.
+#[test]
+fn the_next_hold_is_told_again() {
+    let desk = Desk::new();
+    desk.roster(&[HIRED, HOLD]);
+    let during = "2026-12-17T10:45:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"));
+    let first = desk.ask_at(
+        MANAGER,
+        Running {
+            live: &[DEV],
+            waking: &[],
+        },
+        during,
+    );
+    assert!(first.is_ok_and(|told| told.is_some()));
+    desk.roster(&[HIRED, HOLD, LIFT, HOLD_AGAIN]);
+    let again = desk.ask(
+        MANAGER,
+        Running {
+            live: &[DEV],
+            waking: &[],
+        },
+    );
+    assert!(again.is_ok_and(|told| told.is_some_and(|told| told.address == DEV)));
+    assert_eq!(
+        desk.notices(),
+        [
+            (HELD.to_owned(), vec![DEV.to_owned()]),
+            (HELD.to_owned(), vec![DEV.to_owned()])
+        ]
+    );
+}
+
+/// The ask right after `co staff hold` wrote the hold falls in the hold's own second, which the notice's `at` keeps
+/// to the second: a repeat ask still finds it told.
+#[test]
+fn a_word_told_in_the_hold_s_own_second_counts_as_told() {
+    let desk = Desk::new();
+    desk.roster(&[HIRED, HOLD]);
+    let same = "2026-12-17T10:40:01+00:00".parse().unwrap_or_else(|e| panic!("{e}"));
+    let first = desk.ask_at(
+        MANAGER,
+        Running {
+            live: &[DEV],
+            waking: &[],
+        },
+        same,
+    );
+    assert!(first.is_ok_and(|told| told.is_some()));
+    assert_eq!(
+        desk.ask_at(
+            MANAGER,
+            Running {
+                live: &[DEV],
+                waking: &[]
+            },
+            same
+        ),
+        Ok(None)
+    );
+    desk.roster(&[HIRED, HOLD, LIFT]);
+    let lifted = desk.ask(MANAGER, Running { live: &[], waking: &[] });
+    let to = lifted.map(|told| told.map(|told| told.sent.to.into_iter().map(|r| r.session.to_string()).collect()));
+    assert_eq!(
+        to,
+        Ok(Some(vec![DEV.to_owned()])),
+        "the lift reaches the one told in that second"
+    );
+}
+
+/// A roster that never held refuses, and a hold no one but the manager runs under posts nothing.
+#[test]
+fn nothing_to_tell_posts_nothing() {
+    let desk = Desk::new();
+    desk.roster(&[HIRED]);
+    let never = desk.ask(
+        MANAGER,
+        Running {
+            live: &[DEV],
+            waking: &[],
+        },
+    );
+    assert_eq!(never, Err(format!("{OWNER} has held no work to tell of")));
+    desk.roster(&[HIRED, HOLD]);
+    assert_eq!(
+        desk.ask(
+            MANAGER,
+            Running {
+                live: &[MANAGER],
+                waking: &[]
+            }
+        ),
+        Ok(None)
+    );
+    assert_eq!(desk.notices(), []);
+}

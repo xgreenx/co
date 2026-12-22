@@ -1,0 +1,15 @@
+//! The daemon's answers to `co msg` and to the queue, one route each.
+
+pub mod delivered;
+pub mod due;
+pub mod gate;
+pub mod held;
+pub mod notices;
+pub mod prompt;
+pub mod reads;
+pub mod resolve;
+pub mod shown;
+pub mod stands;
+pub mod wait;
+pub mod whoami;
+pub mod window;

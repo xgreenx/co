@@ -1,0 +1,95 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# A crate's `[package.metadata.co] layer` is its place in the layer table: it and its tests depend only on crates of a
+# lower layer, and its tests also on a crate marked `harness` (`co-cli/tests/cli/layers.rs`). Every crate takes the
+# workspace's lints but the one marked `unsafe_allowed`.
+[workspace.dependencies]
+co-adapters = { path = "crates/co-adapters" }
+co-check = { path = "crates/co-check" }
+co-command = { path = "crates/co-command" }
+co-core = { path = "crates/co-core" }
+co-fidelity = { path = "crates/co-fidelity" }
+co-fixtures = { path = "crates/co-fixtures" }
+co-github = { path = "crates/co-github" }
+co-ledger = { path = "crates/co-ledger" }
+co-memory = { path = "crates/co-memory" }
+co-messages = { path = "crates/co-messages" }
+co-reader = { path = "crates/co-reader" }
+co-review = { path = "crates/co-review" }
+co-roles = { path = "crates/co-roles" }
+co-session = { path = "crates/co-session" }
+co-staff = { path = "crates/co-staff" }
+co-store = { path = "crates/co-store" }
+co-sys = { path = "crates/co-sys" }
+co-usage = { path = "crates/co-usage" }
+co-watch = { path = "crates/co-watch" }
+
+base64 = "0.23.1"
+cargo_metadata = "0.23.1"
+caseless = "0.2.2"
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+candle-transformers = "0.11.1"
+clap = { version = "4.6.7", features = ["derive"] }
+command-fds = "0.3.4"
+globset = "0.4.22"
+hex = "0.4.3"
+hmac = "0.13.0"
+httparse = "1.10.1"
+indexmap = { version = "2.15.0", features = ["serde"] }
+jiff = "0.2.46"
+kqueue = "1.2.1"
+libc = "0.2.191"
+lru = "0.18.5"
+memchr = "2.8.4"
+memmap2 = "0.9.12"
+# nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
+# close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
+nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
+percent-encoding = "2.3.2"
+rand = "0.10.3"
+regex = "1.13.2"
+rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+serde_path_to_error = "0.1.20"
+sha1 = "0.11.0"
+sha2 = "0.11.1"
+shlex = "2.0.1"
+signal-hook = "0.4.6"
+similar = { version = "3.3.0", default-features = false, features = ["std", "text"] }
+sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+# preserve_order: a table reads in file order, as Python's tomllib reads it, so routing.toml's maps and roles.toml's
+# roles keep the order they are written in.
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
+toml = { version = "0.9.12", features = ["preserve_order"] }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+yaml-rust2 = { version = "0.13.2", default-features = false }
+
+# Each crate lists the lower crates and the common crates its port calls, before its code calls them.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+[workspace.lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# The gate's hook catches a panic and answers it with a deny; `abort` would end the process before it answers.
+[profile.release]
+panic = "unwind"

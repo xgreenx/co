@@ -1,0 +1,370 @@
+//! `msg.due` through its handler: every member's due set by id, an ask that waits for the mailroom's next record with
+//! its lock let go, and an ask whose time passed answering at once.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::{At, Clock, MemberName, Refusal, SystemClock};
+use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, MessageId, Prompting, Seq};
+use co_messages::members::{Reach, Staff};
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Record, Sent};
+use co_messages::messages::room::Room;
+use co_messages::msg::due::Ringing;
+use co_store::roster::Directory;
+use jiff::Timestamp;
+use serde_json::value::{RawValue, to_raw_value};
+use tempfile::TempDir;
+
+const ME: &str = "local_me";
+const LEAD: &str = "local_lead";
+const GONE: &str = "local_gone";
+/// A recipient key from before members had ids.
+const LEGACY: &str = "dev-1";
+const CALLER: Caller = Caller {
+    pid: 4242,
+    pid_version: 7,
+};
+/// Far enough ahead that only a record, never the ask's time, answers it.
+const LONG: Duration = Duration::from_secs(10);
+/// How soon a record answers an ask waiting for it.
+const WOKEN: Duration = Duration::from_millis(100);
+
+/// A developer and its lead, standing; `local_gone` left the staff.
+fn directory() -> Directory {
+    let names = [(ME, "me"), (LEAD, "lead-1")];
+    Directory {
+        names: names
+            .iter()
+            .map(|(id, name)| (id.to_string(), name.to_string()))
+            .collect(),
+        roles: [("developer".to_owned(), [ME].map(str::to_owned).into())].into(),
+        aliases: Default::default(),
+        former: Default::default(),
+        staff: [ME, LEAD].map(str::to_owned).into_iter().collect::<BTreeSet<_>>(),
+    }
+}
+
+struct Fixed(Reach);
+
+impl Staff for Fixed {
+    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+/// The system's clock, which says when an ask first reads it.
+struct Told(Mutex<Option<Sender<()>>>);
+
+impl Clock for Told {
+    fn now(&self) -> Timestamp {
+        if let Some(told) = self.0.lock().unwrap_or_else(|e| panic!("{e}")).take() {
+            let _ = told.send(());
+        }
+        SystemClock.now()
+    }
+}
+
+fn at() -> At {
+    "2026-12-17T20:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn id(n: u32) -> MessageId {
+    format!("M-{n:04}").parse().unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn sent(n: u32, sender: &str, to: &str) -> Sent {
+    Sent {
+        id: id(n),
+        at: at(),
+        sender: sender.to_owned(),
+        name: String::new(),
+        to: vec![to.to_owned()],
+        address: "developer".to_owned(),
+        text: format!("message {n}"),
+        meeting: None,
+        notice: false,
+        no_deadline: false,
+        answer: false,
+        reply: None,
+        offer: false,
+        wake: None,
+    }
+}
+
+fn prompting(n: u32, summons: bool) -> Prompting {
+    Prompting { id: id(n), summons }
+}
+
+/// The lead's ask and answer to me, my notice to the lead, and messages to a member gone and to a legacy key.
+fn history() -> Vec<Sent> {
+    let ask = sent(1, LEAD, ME);
+    let notice = Sent {
+        notice: true,
+        ..sent(2, ME, LEAD)
+    };
+    let answer = Sent {
+        answer: true,
+        reply: Some(id(9)),
+        ..sent(3, LEAD, ME)
+    };
+    vec![ask, notice, answer, sent(4, LEAD, GONE), sent(5, LEAD, LEGACY)]
+}
+
+/// An ask as its peer sends it.
+trait Ask {
+    /// The handler's answer to `ask`, through JSON as the socket carries it.
+    fn served(&self, ask: &DueAsk) -> DueSet;
+}
+
+impl Ask for Ringing {
+    fn served(&self, ask: &DueAsk) -> DueSet {
+        let ask = to_raw_value(ask).unwrap_or_else(|e| panic!("{e}"));
+        match self.handle(&CALLER, DueRoute::NAME, &ask) {
+            Reply::Answer(answer) => serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}")),
+            Reply::Refused(reason) => panic!("refused: {reason}"),
+        }
+    }
+}
+
+/// A mailroom whose history holds [`history`], and the `msg.due` handler over it.
+struct Desk {
+    _folder: TempDir,
+    room: Arc<Room>,
+    ringing: Arc<Ringing>,
+    asked: Receiver<()>,
+}
+
+impl Desk {
+    fn new() -> Desk {
+        Desk::of(history())
+    }
+
+    /// A mailroom whose history holds `lines`.
+    fn of(lines: Vec<Sent>) -> Desk {
+        let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let log: String = lines
+            .into_iter()
+            .map(|sent| Record::Sent(sent).line().unwrap_or_else(|e| panic!("{e}")) + "\n")
+            .collect();
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: log.into_bytes(),
+        };
+        let mailroom =
+            Mailroom::start(&folder.path().join("messages"), &history, at()).unwrap_or_else(|e| panic!("{e}"));
+        let room = Arc::new(Room::of(mailroom));
+        let (told, asked) = mpsc::channel();
+        let ringing = Arc::new(Ringing {
+            room: Arc::clone(&room),
+            staff: Arc::new(Fixed(Reach {
+                directory: Arc::new(directory()),
+                paused: BTreeMap::new(),
+            })),
+            clock: Arc::new(Told(Mutex::new(Some(told)))),
+        });
+        Desk {
+            _folder: folder,
+            room,
+            ringing,
+            asked,
+        }
+    }
+
+    fn seq(&self) -> Seq {
+        self.room.read(Mailroom::seq)
+    }
+
+    /// `ask` as the wire carries it, on a thread, once the handler read its clock.
+    fn aside(&self, ask: DueAsk) -> Receiver<DueSet> {
+        let (answered, answer) = mpsc::channel();
+        let ringing = Arc::clone(&self.ringing);
+        thread::spawn(move || {
+            let _ = answered.send(ringing.served(&ask));
+        });
+        self.asked.recv_timeout(LONG).unwrap_or_else(|e| panic!("{e}"));
+        answer
+    }
+}
+
+/// The messages kept under `session` that a ring is due for, the session labelled `name`.
+fn due(session: &str, name: &str, ids: Vec<Prompting>) -> Due {
+    Due {
+        name: MemberName(name.to_owned()),
+        session: session.parse().unwrap_or_else(|e| panic!("{e}")),
+        ids,
+    }
+}
+
+#[test]
+fn an_ask_behind_the_log_answers_every_member_s_due_set_by_name_at_once() {
+    let desk = Desk::new();
+    let started = Instant::now();
+    let answer = desk.ringing.served(&DueAsk {
+        after: Seq::default(),
+        served: 0,
+        until: SystemClock.now() + LONG,
+    });
+    assert!(started.elapsed() < WOKEN, "{:?}", started.elapsed());
+    assert_eq!(
+        answer,
+        DueSet {
+            seq: desk.seq(),
+            served: 0,
+            due: vec![
+                due(GONE, GONE, vec![prompting(4, true)]),
+                due(ME, "me", vec![prompting(1, true), prompting(3, false)]),
+            ],
+            opens: None,
+        }
+    );
+}
+
+#[test]
+fn a_record_wakes_an_ask_waiting_for_it_within_100_ms() {
+    let desk = Desk::new();
+    let seq = desk.seq();
+    let answer = desk.aside(DueAsk {
+        after: seq,
+        served: 0,
+        until: SystemClock.now() + LONG,
+    });
+    let appended = Instant::now();
+    desk.room
+        .add(vec![Record::Sent(sent(200_000, ME, LEAD))])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let answer = answer.recv_timeout(LONG).unwrap_or_else(|e| panic!("{e}"));
+    assert!(appended.elapsed() < WOKEN, "{:?}", appended.elapsed());
+    assert_eq!(answer.seq, Seq(seq.0 + 1));
+    assert_eq!(
+        answer.due,
+        vec![
+            due(GONE, GONE, vec![prompting(4, true)]),
+            due(LEAD, "lead-1", vec![prompting(200_000, true)]),
+            due(ME, "me", vec![prompting(1, true), prompting(3, false)]),
+        ]
+    );
+}
+
+#[test]
+fn a_read_mark_alone_wakes_an_ask_and_leaves_the_message_due_no_more() {
+    let desk = Desk::new();
+    let seq = desk.seq();
+    let answer = desk.aside(DueAsk {
+        after: seq,
+        served: 0,
+        until: SystemClock.now() + LONG,
+    });
+    let marked = Instant::now();
+    desk.room
+        .mark_read(ME, &[id(1), id(3)], at())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let answer = answer.recv_timeout(LONG).unwrap_or_else(|e| panic!("{e}"));
+    assert!(marked.elapsed() < WOKEN, "{:?}", marked.elapsed());
+    assert!(answer.seq > seq);
+    assert_eq!(answer.due, vec![due(GONE, GONE, vec![prompting(4, true)])]);
+}
+
+/// A member's normal turn end, as its Stop hook counts it, wakes a waiting ask with the mailroom unchanged: the ringer
+/// learns that the plan answers again.
+#[test]
+fn a_turn_end_alone_wakes_an_ask_with_the_count_of_turn_ends() {
+    let desk = Desk::new();
+    let seq = desk.seq();
+    let before = desk.room.served();
+    let answer = desk.aside(DueAsk {
+        after: seq,
+        served: before,
+        until: SystemClock.now() + LONG,
+    });
+    let asked = Instant::now();
+    desk.room.serve();
+    let answer = answer.recv_timeout(LONG).unwrap_or_else(|e| panic!("{e}"));
+    assert!(asked.elapsed() < WOKEN, "{:?}", asked.elapsed());
+    assert_eq!((answer.seq, answer.served), (seq, before + 1));
+}
+
+#[test]
+fn an_ask_whose_time_passed_answers_at_once_however_far_its_after() {
+    let desk = Desk::new();
+    let started = Instant::now();
+    let answer = desk.ringing.served(&DueAsk {
+        after: Seq(desk.seq().0 + 100),
+        served: 0,
+        until: SystemClock.now() - Duration::from_millis(1),
+    });
+    assert!(started.elapsed() < WOKEN, "{:?}", started.elapsed());
+    assert_eq!(answer.seq, desk.seq());
+    assert_eq!(answer.due.len(), 2);
+}
+
+#[test]
+fn with_nothing_new_an_ask_answers_at_its_time_and_not_before() {
+    let desk = Desk::new();
+    let seq = desk.seq();
+    let wait = Duration::from_millis(300);
+    let asked = Instant::now();
+    let answer = desk.aside(DueAsk {
+        after: seq,
+        served: 0,
+        until: SystemClock.now() + wait,
+    });
+    let answer = answer.recv_timeout(LONG).unwrap_or_else(|e| panic!("{e}"));
+    let took = asked.elapsed();
+    assert!(
+        took >= wait - Duration::from_millis(20) && took < wait + WOKEN,
+        "{took:?}"
+    );
+    assert_eq!(answer.seq, seq);
+}
+
+/// A member's lines are due once the first one's quiet window ends; until then the answer says when it does.
+#[test]
+fn a_member_is_due_only_once_its_window_ends() {
+    let window = Duration::from_secs(60);
+    let lines = |first: At| {
+        vec![
+            Sent {
+                at: first,
+                ..sent(1, LEAD, ME)
+            },
+            Sent {
+                at: first + Duration::from_secs(10),
+                ..sent(2, LEAD, ME)
+            },
+        ]
+    };
+    let now = || At::exact(Timestamp::from_second(SystemClock.now().as_second()).unwrap_or_else(|e| panic!("{e}")));
+    let ask = |desk: &Desk| {
+        desk.ringing.served(&DueAsk {
+            after: desk.seq(),
+            served: 0,
+            until: SystemClock.now(),
+        })
+    };
+
+    let first = now() - Duration::from_secs(20);
+    let open = Desk::of(lines(first));
+    let answer = ask(&open);
+    assert_eq!(answer.due, []);
+    assert_eq!(answer.opens, Some(Timestamp::from(first + window)));
+
+    let closed = Desk::of(lines(now() - window - Duration::from_secs(1)));
+    let answer = ask(&closed);
+    assert_eq!(
+        answer.due,
+        [due(ME, "me", vec![prompting(1, true), prompting(2, true)])]
+    );
+    assert_eq!(answer.opens, None);
+}
+
+#[test]
+fn an_ask_that_is_no_due_ask_is_refused() {
+    let desk = Desk::new();
+    let reply = desk.ringing.handle(&CALLER, DueRoute::NAME, RawValue::NULL);
+    assert!(matches!(reply, Reply::Refused(reason) if reason.starts_with("no msg.due ask")));
+}

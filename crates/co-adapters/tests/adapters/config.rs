@@ -1,0 +1,101 @@
+//! `build/harness.toml` as a launcher reads it: a member's row, a vendor's CLI under the home, the skills.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use co_adapters::config::{ConfigError, HarnessToml};
+use co_adapters::{Install, Vendor};
+use co_core::{Build, MemberName};
+
+const HARNESS: &str = r#"
+[member.ruby-1]
+work = "acme/work/ruby-1"
+ports = [47216, 47231]
+postgres = true
+
+[member.amber-1]
+work = "acme/work/amber-1"
+
+[launcher]
+skills = ["no-water", "rust-code-quality"]
+
+[launcher.adapter.kimi]
+executable = ".local/bin/kimi"
+model = "kimi-k2"
+"#;
+
+fn build(text: &str) -> (tempfile::TempDir, Build) {
+    let root = tempfile::tempdir().expect("a temp folder");
+    fs::write(root.path().join("harness.toml"), text).expect("harness.toml written");
+    let build = Build::at(root.path());
+    (root, build)
+}
+
+fn name(name: &str) -> MemberName {
+    MemberName(name.to_owned())
+}
+
+#[test]
+fn a_member_reads_its_row_and_its_cli_under_the_home() {
+    let (_root, build) = build(HARNESS);
+    let config = HarnessToml::of(&build).expect("harness.toml parses");
+
+    let red = config.member(&name("ruby-1")).expect("ruby-1 has a row");
+    assert_eq!(red.work, PathBuf::from("acme/work/ruby-1"));
+    assert!(red.postgres);
+    assert!(!config.member(&name("amber-1")).expect("amber-1 has a row").postgres);
+    assert_eq!(config.skills(), ["no-water", "rust-code-quality"]);
+
+    let install = config
+        .install(
+            Vendor::Kimi,
+            Path::new("/Users/x"),
+            PathBuf::from("/Users/x/.cache/co-harness/ruby-1"),
+        )
+        .expect("kimi has a table");
+    assert_eq!(
+        install,
+        Install {
+            executable: PathBuf::from("/Users/x/.local/bin/kimi"),
+            model: "kimi-k2".to_owned(),
+            folder: PathBuf::from("/Users/x/.cache/co-harness/ruby-1"),
+        }
+    );
+}
+
+#[test]
+fn a_member_or_cli_with_no_table_is_refused() {
+    let (_root, build) = build(HARNESS);
+    let config = HarnessToml::of(&build).expect("harness.toml parses");
+
+    let member = config.member(&name("moss-1")).expect_err("moss-1 has no row");
+    assert!(
+        matches!(member, ConfigError::NoMember(ref missing) if *missing == name("moss-1")),
+        "{member:?}"
+    );
+    let cli = config
+        .install(Vendor::Codex, Path::new("/Users/x"), PathBuf::new())
+        .expect_err("codex has no table");
+    assert!(matches!(cli, ConfigError::NoAdapter(Vendor::Codex)), "{cli:?}");
+}
+
+#[test]
+fn a_row_without_its_work_folder_does_not_parse() {
+    let (_root, build) = build("[member.ruby-1]\npostgres = true\n");
+    let refused = HarnessToml::of(&build).expect_err("a row needs work");
+    assert!(
+        matches!(refused, ConfigError::Build(co_core::ConfigError::Toml { .. })),
+        "{refused:?}"
+    );
+}
+
+/// Break: key the adapter table by any string.
+#[test]
+fn a_misspelt_vendor_table_does_not_parse() {
+    let (_root, build) = build("[launcher.adapter.kodex]\nexecutable = \".local/bin/codex\"\nmodel = \"gpt\"\n");
+    let refused = HarnessToml::of(&build).expect_err("kodex is no vendor");
+    assert!(
+        matches!(refused, ConfigError::Build(co_core::ConfigError::Toml { .. })),
+        "{refused:?}"
+    );
+}

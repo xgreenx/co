@@ -1,0 +1,4 @@
+# The personality repository the approvals table guards.
+[personality]
+repo = "ada/personality"
+commit = "cccccccccccccccccccccccccccccccccccccccc"

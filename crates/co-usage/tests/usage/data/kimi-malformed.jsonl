@@ -1,0 +1,28 @@
+{"type": "metadata", "time": 1793534400000, "agentId": "main"}
+{"type": "turn.prompt", "time": 1793534400000, "agentId": "main", "input": [{"type": "text", "text": "1 unread (M-0010)"}], "origin": {"kind": "user"}, "turnId": 1}
+{"type": "context.append_loop_event", "time": 1793534400000, "agentId": "main", "event": {"type": "tool.call", "name": "Bash", "toolCallId": "c1", "args": {"command": "co msg inbox"}}}
+{"type": "context.append_loop_event", "time": 1793534400000, "agentId": "main", "event": {"type": "tool.result", "toolCallId": "c1", "result": {"output": "M-0010 from lead-1 to rev-1 (rev-1) at 2026-11-01T12:00:00+00:00\nAttack T-0003.\n"}}}
+{"type": "usage.record", "time": 1793534460000, "agentId": "main", "usageScope": "turn", "model": "kimi-code/k3.1-pro", "usage": {"inputOther": 100, "output": 90, "inputCacheRead": 300000, "inputCacheCreation": 0}}
+{"type": "context.append_loop_event", "time": 1793534460000, "agentId": "main", "event": {"type": "step.end", "usage": {"inputOther": 100, "output": 90, "inputCacheRead": 300000, "inputCacheCreation": 0}}}
+{"type": "usage.record", "time": 1793534520000, "agentId": "main", "model": "kimi-code/k3.1-pro", "usage": {"inputOther": "9", "output": 1}}
+{"type": "usage.record", "time": 1793534520000, "agentId": "main", "model": "kimi-code/k3.1-pro", "usage": {"inputOther": -5}}
+{"type": "usage.record", "time": 1793534520000, "agentId": "main", "model": "kimi-code/k3.1-pro", "usage": {"inputOther": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}}
+{"type": "usage.record", "time": 1793534520000, "agentId": "main", "model": "kimi-code/k3.1-pro", "usage": {"output": 10000001}}
+{"type": "turn.prompt", "time": 1793534520000, "agentId": "main", "input": "T-0001 as a string"}
+{"type": "turn.prompt", "time": 1793534520000, "agentId": "main", "input": [{"type": "text", "text": ["T-0001"]}]}
+{"type": "context.append_loop_event", "time": 1793534520000, "agentId": "main", "event": {"type": "tool.call", "name": ["Bash"], "toolCallId": "c2", "args": {}}}
+{"type": "context.append_loop_event", "time": 1793534520000, "agentId": "main", "event": {"type": "tool.call", "name": "Bash", "toolCallId": "c3", "args": "co msg inbox"}}
+{"type": "context.append_loop_event", "time": 1793534520000, "agentId": "main", "event": {"type": "tool.result", "toolCallId": "c1", "result": "M-0011 from x"}}
+{"type": "context.append_loop_event", "time": 1793534520000, "agentId": "main", "event": "tool.call"}
+["not", "an", "object"]
+{"type": "usage.record", "time": 1e+20, "agentId": "main"}
+{"type": "turn.prompt", "time": NaN, "agentId": "main"}
+{"type": "turn.prompt", "time": Infinity, "agentId": "main"}
+{"type": "turn.prompt", "time": -1e+18, "agentId": "main"}
+{"type": "usage.record", "time": 1793534520000, "agentId": "main", "usageScope": "turn", "model": "kimi-code/k3.1-pro", "usage": {"inputOther": 400, "output": 150, "inputCacheRead": 300100, "inputCacheCreation": 0}}
+{"type": "context.append_loop_event", "time": 1793534520000, "agentId": "main", "event": {"type": "step.end", "usage": {"inputOther": 400, "output": 150, "inputCacheRead": 300100, "inputCacheCreation": 0}}}
+{"type": "usage.record", "time": 1793534580000, "agentId": "main", "usageScope": "turn", "model": "kimi-code/k3.1-pro", "usage": {"inputOther": 200, "output": 100, "inputCacheRead": 300500, "inputCacheCreation": 0}}
+{"type": "context.append_loop_event", "time": 1793534580000, "agentId": "main", "event": {"type": "step.end", "usage": {"inputOther": 200, "output": 100, "inputCacheRead": 300500, "inputCacheCreation": 0}}}
+{"type": "usage.record", "time": 1793534640000, "agentId": "main", "usageScope": "turn", "model": "kimi-code/k3.1-pro", "usage": {"inputOther": 200, "output": 60, "inputCacheRead": 300700, "inputCacheCreation": 0}}
+{"type": "context.append_loop_event", "time": 1793534640000, "agentId": "main", "event": {"type": "step.end", "usage": {"inputOther": 200, "output": 60, "inputCacheRead": 300700, "inputCacheCreation": 0}}}
+{"type": "turn.ended", "time": 1793534700000, "agentId": "main", "turnId": 1, "reason": "completed"}

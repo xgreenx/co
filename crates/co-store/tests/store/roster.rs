@@ -1,0 +1,707 @@
+//! The roster as its log writes it: members by hire and fire, their personas and pauses, the owner's holds, lifts and
+//! revokes, and the watcher's revoke mark.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use co_core::company::{OWNER, WORK};
+use co_core::{At, Env, Home};
+use co_fixtures::Suite;
+use co_fixtures::store::GitStore;
+use co_session::place::Place;
+use co_session::prompt::Prompted;
+use co_store::roster::{
+    CLAUDE, Change, FOLDER, Hold, Mark, Member, Pause, RevokesMark, Roster, RosterError, Session, SessionError, Stops,
+};
+use co_store::store::StoreError;
+use jiff::Timestamp;
+
+/// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words and a pause's reason as
+/// said.
+const WRITTEN: [&str; 10] = [
+    r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
+    r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "moss-9", "role": "developer", "harness": "codex"}"#,
+    r#"{"v": 1, "kind": "persona", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "manager", "reason": "hired", "text": "You test first, caf\u00e9 \u2028 \u2713."}"#,
+    r#"{"v": 1, "kind": "paused", "at": "2026-12-17T10:33:00+00:00", "name": "moss-9", "until": "2026-12-17T15:00:00+00:00", "reason": "limit: café ✓", "asking": ["M-1", "M-2"]}"#,
+    r#"{"v": 1, "kind": "resumed", "at": "2026-12-17T10:33:00+00:00", "name": "moss-9"}"#,
+    r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01.482113+00:00", "entry": "u-1", "words": "stop all, café ✓"}"#,
+    r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:00:00.000001+00:00", "entry": "u-2", "words": "go on"}"#,
+    r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T10:33:00+00:00", "entry": "u-3", "words": "dev-9 go on", "said": "2026-12-17T11:05:00.250000+00:00", "members": ["local_a1"]}"#,
+    r#"{"v": 1, "kind": "revoked", "at": "2026-12-17T09:33:20.500000+00:00", "entry": "u-4", "words": "revoke that ✓"}"#,
+    r#"{"v": 1, "kind": "fired", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9"}"#,
+];
+
+/// When each change in these tests was made, but where a test needs its own.
+const AT: &str = "2026-12-17T10:33:00+00:00";
+
+fn at(text: &str) -> At {
+    text.parse().expect("a moment")
+}
+
+fn hired(name: &str, role: &str, harness: &str) -> Change {
+    Change::Hired {
+        at: at(AT),
+        session: format!("local_{name}"),
+        name: name.to_owned(),
+        role: role.to_owned(),
+        harness: harness.to_owned(),
+    }
+}
+
+/// `session` hired as `name`.
+fn sat(session: &str, name: &str) -> Change {
+    Change::Hired {
+        at: at(AT),
+        session: session.to_owned(),
+        name: name.to_owned(),
+        role: "developer".to_owned(),
+        harness: CLAUDE.to_owned(),
+    }
+}
+
+fn persona(name: &str, text: &str) -> Change {
+    Change::Persona {
+        at: at(AT),
+        name: name.to_owned(),
+        by: "manager".to_owned(),
+        reason: "hired".to_owned(),
+        text: text.to_owned(),
+    }
+}
+
+fn fired(name: &str) -> Change {
+    Change::Fired {
+        at: at(AT),
+        name: name.to_owned(),
+    }
+}
+
+fn paused(name: &str, until: &str, asking: &[&str]) -> Change {
+    Change::Paused {
+        at: at(AT),
+        name: name.to_owned(),
+        until: at(until),
+        reason: "its limit".to_owned(),
+        asking: asking.iter().map(|id| (*id).to_owned()).collect(),
+    }
+}
+
+fn resumed(name: &str, when: &str) -> Change {
+    Change::Resumed {
+        at: at(when),
+        name: name.to_owned(),
+    }
+}
+
+fn held(when: &str, entry: &str) -> Change {
+    Change::Held {
+        at: at(when),
+        entry: entry.to_owned(),
+        words: "stop".to_owned(),
+    }
+}
+
+fn lifted(entry: &str, stops: Option<Stops>) -> Change {
+    Change::Lifted {
+        at: at(AT),
+        entry: entry.to_owned(),
+        words: "go on".to_owned(),
+        stops,
+    }
+}
+
+/// A roster log made of changes.
+trait Log {
+    /// The log's text, a line each.
+    fn text(&self) -> String;
+    /// The roster it writes.
+    fn roster(&self) -> Roster;
+}
+
+impl Log for [Change] {
+    fn text(&self) -> String {
+        self.iter()
+            .map(|change| change.line().expect("a line") + "\n")
+            .collect()
+    }
+
+    fn roster(&self) -> Roster {
+        self.text().parse().expect("a roster")
+    }
+}
+
+#[test]
+fn every_kind_writes_back_byte_for_byte() {
+    for line in WRITTEN {
+        let change: Change = serde_json::from_str(line).expect(line);
+        assert_ne!(change, Change::Other, "{line}");
+        assert_eq!(change.line().expect("a line"), line);
+    }
+}
+
+#[test]
+fn a_hire_and_its_persona_make_a_member_in_its_harness() {
+    let roster = [
+        hired("dev-9", "developer", CLAUDE),
+        persona("dev-9", "You test first."),
+        hired("moss-9", "developer", "codex"),
+        persona("gone-1", "Nobody's."),
+    ]
+    .roster();
+    let member = |name: &str, harness: &str, persona: &str| Member {
+        session: format!("local_{name}"),
+        name: name.to_owned(),
+        role: "developer".to_owned(),
+        hired: at(AT),
+        persona: persona.to_owned(),
+        harness: harness.to_owned(),
+    };
+    assert_eq!(
+        roster.members(),
+        [
+            member("dev-9", CLAUDE, "You test first."),
+            member("moss-9", "codex", "")
+        ]
+    );
+    let line = hired("dev-9", "developer", CLAUDE).line().expect("a line");
+    assert!(!line.contains("harness"), "{line}");
+}
+
+#[test]
+fn a_fire_takes_the_member_and_its_pause_and_a_hire_again_comes_last_unpaused() {
+    let mut log = vec![
+        hired("moss-9", "developer", "codex"),
+        hired("dev-9", "developer", CLAUDE),
+        paused("moss-9", "2026-12-17T15:00:00+00:00", &[]),
+        fired("moss-9"),
+        fired("nobody"),
+    ];
+    let roster = log.roster();
+    assert_eq!(roster.member("moss-9"), None);
+    assert_eq!(roster.paused, BTreeMap::new());
+    assert_eq!(roster.fired, BTreeSet::from(["local_moss-9".to_owned()]));
+    log.push(hired("moss-9", "developer", "codex"));
+    let roster = log.roster();
+    let names: Vec<&str> = roster.members().iter().map(|m| m.name.as_str()).collect();
+    assert_eq!((names, &roster.fired), (vec!["dev-9", "moss-9"], &BTreeSet::new()));
+}
+
+#[test]
+fn a_name_hired_twice_is_one_member_in_its_first_place() {
+    let roster = [
+        hired("dev-9", "developer", CLAUDE),
+        hired("arch-9", "architect", CLAUDE),
+        hired("dev-9", "reviewer", CLAUDE),
+    ]
+    .roster();
+    let held: Vec<(&str, &str)> = roster
+        .members()
+        .iter()
+        .map(|m| (m.name.as_str(), m.role.as_str()))
+        .collect();
+    assert_eq!(held, [("dev-9", "reviewer"), ("arch-9", "architect")]);
+}
+
+/// Break: a hire that only overwrites the member, and the session it replaced is in no list of the roster.
+#[test]
+fn a_hire_over_a_name_takes_the_session_that_had_it_off_the_staff() {
+    let roster = [sat("local_old", "dev-9"), sat("local_new", "dev-9")].roster();
+    let standing: Vec<&str> = roster.members().iter().map(|m| m.session.as_str()).collect();
+    assert_eq!(standing, ["local_new"]);
+    assert_eq!(roster.former().collect::<Vec<_>>(), [("local_old", "dev-9")]);
+}
+
+/// Break: a hire that fires whoever had the name, the hired session included.
+#[test]
+fn a_session_hired_again_under_its_name_stays_on_the_staff() {
+    let roster = [hired("dev-9", "developer", CLAUDE), hired("dev-9", "reviewer", CLAUDE)].roster();
+    assert_eq!(roster.fired, BTreeSet::new());
+}
+
+/// A session that stands under two names leaves the staff with the last of them. Break: fire a session whatever other
+/// name it stands under.
+#[test]
+fn a_session_that_lost_one_of_its_names_is_off_the_staff_only_with_the_other() {
+    let mut log = vec![
+        sat("local_two", "dev-9"),
+        sat("local_two", "lead-9"),
+        sat("local_new", "dev-9"),
+    ];
+    assert_eq!(log.roster().fired, BTreeSet::new());
+    log.push(fired("lead-9"));
+    assert_eq!(log.roster().former().collect::<Vec<_>>(), [("local_two", "lead-9")]);
+}
+
+#[test]
+fn a_pause_stands_for_a_member_on_the_staff_until_it_resumes() {
+    let mut log = vec![
+        hired("moss-9", "developer", "codex"),
+        paused("nobody", "2026-12-17T15:00:00+00:00", &[]),
+        paused("moss-9", "2026-12-17T15:00:00+00:00", &["M-1"]),
+        paused("moss-9", "2026-12-17T16:00:00+00:00", &["M-1", "M-2"]),
+    ];
+    let pause = Pause {
+        name: "moss-9".to_owned(),
+        harness: "codex".to_owned(),
+        until: at("2026-12-17T16:00:00+00:00"),
+        reason: "its limit".to_owned(),
+        asking: vec!["M-1".to_owned(), "M-2".to_owned()],
+    };
+    assert_eq!(
+        log.roster().paused,
+        BTreeMap::from([("moss-9".to_owned(), pause.clone())])
+    );
+    assert_eq!(
+        pause.to_string(),
+        "held: moss-9 paused until 2026-12-17 16:00 UTC: its codex usage limit"
+    );
+    log.push(resumed("moss-9", "2026-12-17T16:00:05+00:00"));
+    let roster = log.roster();
+    assert_eq!(
+        (roster.paused, roster.resumed),
+        (
+            BTreeMap::new(),
+            BTreeMap::from([("moss-9".to_owned(), at("2026-12-17T16:00:05+00:00"))])
+        )
+    );
+}
+
+#[test]
+fn a_pause_past_its_refresh_stops_no_sender() {
+    let roster = [
+        hired("moss-9", "developer", "codex"),
+        paused("moss-9", "2026-12-17T15:00:00+00:00", &[]),
+    ]
+    .roster();
+    let before: Timestamp = "2026-12-17T14:59:59Z".parse().expect("a moment");
+    let stands: Vec<(&str, &str)> = roster
+        .pauses(before)
+        .into_iter()
+        .map(|(s, p)| (s, p.name.as_str()))
+        .collect();
+    assert_eq!(stands, [("local_moss-9", "moss-9")]);
+    let refreshed: Timestamp = "2026-12-17T15:00:00Z".parse().expect("a moment");
+    assert!(roster.pauses(refreshed).is_empty());
+}
+
+#[test]
+fn a_hold_stands_until_a_lift_and_a_lift_of_stops_leaves_it() {
+    let said = at("2026-12-17T11:05:00.250000+00:00");
+    let stops = Stops {
+        said,
+        members: vec!["local_dev-9".to_owned(), "local_arch-9".to_owned()],
+    };
+    let mut log = vec![
+        held("2026-12-17T10:40:01.482113+00:00", "u-1"),
+        lifted("u-2", Some(stops)),
+    ];
+    let hold = Hold {
+        at: at("2026-12-17T10:40:01.482113+00:00"),
+        entry: "u-1".to_owned(),
+        words: "stop".to_owned(),
+    };
+    let roster = log.roster();
+    assert_eq!(roster.hold, Some(hold.clone()));
+    assert_eq!(hold.to_string(), standing());
+    assert_eq!(
+        roster.lifted,
+        BTreeMap::from([("local_arch-9".to_owned(), said), ("local_dev-9".to_owned(), said)])
+    );
+    log.push(lifted("u-3", None));
+    let roster = log.roster();
+    assert_eq!(roster.hold, None);
+    assert_eq!(roster.lifts, BTreeSet::from(["u-2".to_owned(), "u-3".to_owned()]));
+    assert_eq!(roster.last_held(), Some(hold.at));
+}
+
+#[test]
+fn a_revoke_read_twice_is_one_prompt_in_its_first_place() {
+    let revoked = |when: &str, entry: &str, words: &str| Change::Revoked {
+        at: at(when),
+        entry: entry.to_owned(),
+        words: words.to_owned(),
+    };
+    let roster = [
+        revoked("2026-12-17T09:33:20.500000+00:00", "u-4", "revoke that"),
+        revoked("2026-12-17T09:40:00+00:00", "u-5", "and that"),
+        revoked("2026-12-17T09:33:20.500000+00:00", "u-4", "revoke that, again"),
+    ]
+    .roster();
+    let when = |text: &str| SystemTime::from(text.parse::<Timestamp>().expect("a moment"));
+    let read: Vec<(&str, SystemTime, bool, &str, &str)> = roster
+        .revokes
+        .iter()
+        .map(|p| (p.uuid.as_str(), p.at, p.person, p.words.as_str(), p.cwd.as_str()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("u-4", when("2026-12-17T09:33:20.5Z"), true, "revoke that, again", ""),
+            ("u-5", when("2026-12-17T09:40:00Z"), true, "and that", ""),
+        ]
+    );
+}
+
+#[test]
+fn a_kind_a_field_or_a_blank_line_this_version_does_not_know_is_passed_over() {
+    let text = [
+        r#"{"v": 1, "kind": "poll", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9"}"#,
+        "",
+        r#"{"v": 2, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_dev-9", "name": "dev-9", "role": "developer", "seat": "x"}"#,
+        r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T10:33:00+00:00", "entry": "u-1", "words": "go", "said": "2026-12-17T10:33:00+00:00"}"#,
+    ]
+    .join("\n");
+    let roster: Roster = text.parse().expect("a roster");
+    assert_eq!(
+        roster.members(),
+        [hired("dev-9", "developer", CLAUDE)].roster().members()
+    );
+    assert_eq!(roster.lifted, BTreeMap::new());
+}
+
+#[test]
+fn a_line_that_is_no_change_names_its_number() {
+    let text = [
+        hired("dev-9", "developer", CLAUDE).line().expect("a line"),
+        "{\"v\": 1, \"kind\"".to_owned(),
+    ]
+    .join("\n");
+    let error = text.parse::<Roster>().err().expect("a refusal");
+    assert!(matches!(error, RosterError::Line { line: 2, .. }), "{error}");
+    let held = r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:33:00Z", "entry": "u-1", "words": "stop"}"#;
+    assert!(matches!(held.parse::<Roster>(), Err(RosterError::Line { line: 1, .. })));
+}
+
+/// A lifted line that names members lifts only their stops; one whose `said` is missing or does not read is refused,
+/// so it never lifts the owner's hold as a line with no members does.
+#[test]
+fn a_lift_of_stops_that_does_not_read_is_refused_and_lifts_no_hold() {
+    let held = held("2026-12-17T10:40:01.482113+00:00", "u-1").line().expect("a line");
+    let line =
+        |stops: &str| format!(r#"{{"v": 1, "kind": "lifted", "at": "{AT}", "entry": "u-2", "words": "go on"{stops}}}"#);
+    for stops in [
+        r#", "members": ["local_dev-9"]"#,
+        r#", "members": ["local_dev-9"], "said": "soon""#,
+        r#", "members": ["local_dev-9"], "said": null"#,
+        r#", "members": ["local_dev-9"], "said": "2026-12-17T10:00:00Z""#,
+        r#", "members": null, "said": "2026-12-17T11:05:00.250000+00:00""#,
+        r#", "members": null"#,
+        r#", "members": "local_dev-9", "said": "2026-12-17T11:05:00.250000+00:00""#,
+    ] {
+        let text = [held.clone(), line(stops)].join("\n");
+        let refused = text.parse::<Roster>().err();
+        assert!(
+            matches!(refused, Some(RosterError::Line { line: 2, .. })),
+            "{stops}: {refused:?}"
+        );
+    }
+    let text = [
+        held,
+        line(r#", "members": ["local_dev-9"], "said": "2026-12-17T11:05:00.250000+00:00""#),
+    ]
+    .join("\n");
+    let roster: Roster = text.parse().expect("a roster");
+    assert!(roster.hold.is_some(), "a lift of stops leaves the hold");
+    assert_eq!(roster.lifted.keys().collect::<Vec<_>>(), ["local_dev-9"]);
+}
+
+#[test]
+fn the_harness_of_each_member_answers_who_runs_in_claude_code() {
+    let roster = [
+        hired("dev-9", "developer", CLAUDE),
+        hired("arch-9", "architect", CLAUDE),
+        hired("moss-9", "developer", "codex"),
+        hired("arch-8", "architect", "kimi"),
+    ]
+    .roster();
+    let claude = ["local_dev-9", "local_moss-9", "local_arch-8", "local_unknown"].map(|s| roster.is_claude(s));
+    assert_eq!(claude, [true, false, false, true]);
+    assert_eq!(
+        roster.by_session("local_moss-9").map(|m| m.name.as_str()),
+        Some("moss-9")
+    );
+}
+
+#[test]
+fn a_reviewer_counts_for_the_developer_position() {
+    let positions = ["reviewer", "developer", "architect", "team-lead"].map(Roster::position_of);
+    assert_eq!(positions, ["developer", "developer", "architect", "team-lead"]);
+}
+
+#[test]
+fn the_roster_of_a_store_is_its_staff_log() {
+    let fixture = GitStore::open();
+    let store = fixture.store();
+    assert!(Roster::of(&store).expect("an empty roster").members().is_empty());
+    let lines = [hired("dev-9", "developer", CLAUDE), persona("dev-9", "You test first.")]
+        .map(|change| change.line().expect("a line"));
+    store
+        .log(FOLDER, "hire", |_| Ok::<_, StoreError>(lines.to_vec()))
+        .expect("the hire");
+    assert_eq!(fixture.committed("staff/events.jsonl"), lines.join("\n") + "\n");
+    let roster = Roster::of(&store).expect("a roster");
+    assert_eq!(
+        roster.member("dev-9").map(|m| m.persona.as_str()),
+        Some("You test first.")
+    );
+}
+
+#[test]
+fn no_mark_is_read_before_the_first_pass_or_from_a_file_that_is_none() {
+    let suite = Suite::open().expect("a folder");
+    let mark = RevokesMark::of(&Home::at(suite.root()));
+    assert_eq!(mark.path(), suite.root().join(WORK).join("watcher/revokes-read"));
+    assert!(mark.load().is_none());
+    fs::create_dir_all(mark.path().parent().expect("its folder")).expect("the watcher's folder");
+    for text in [
+        "yesterday",
+        r#"{"at": "2026-12-17T10:00:00+00:00"}"#,
+        r#"{"at": "2026-12-17T10:00:00+00:00", "places": [], "more": 1}"#,
+        r#"{"at": "2026-12-17T10:00:00+00:00", "places": [{"path": "/a", "ino": 1, "offset": 2, "seal": "zz"}]}"#,
+    ] {
+        fs::write(mark.path(), text).expect("the mark");
+        assert!(mark.load().is_none(), "{text}");
+    }
+}
+
+#[test]
+fn a_mark_reads_back_as_it_was_written() {
+    let suite = Suite::open().expect("a folder");
+    let mark = RevokesMark::of(&Home::at(suite.root()));
+    let bare = Mark {
+        at: at("2026-12-17T10:00:00.250000+00:00"),
+        places: None,
+    };
+    mark.mark(&bare).expect("the mark");
+    assert_eq!(
+        fs::read_to_string(mark.path()).expect("the file"),
+        "2026-12-17T10:00:00.250000+00:00"
+    );
+    assert!(mark.load() == Some(bare));
+    let place = |ino: u64, offset: u64, seal: &[u8]| Place {
+        ino,
+        offset,
+        seal: seal.to_vec(),
+    };
+    let placed = Mark {
+        at: at("2026-12-17T10:00:00.250000+00:00"),
+        places: Some(BTreeMap::from([
+            (PathBuf::from("/h/bé.jsonl"), place(8, 0, b"")),
+            (PathBuf::from("/h/a.jsonl"), place(7, 120, b"hi")),
+        ])),
+    };
+    mark.mark(&placed).expect("the mark");
+    assert_eq!(
+        fs::read_to_string(mark.path()).expect("the file"),
+        r#"{"at": "2026-12-17T10:00:00.250000+00:00", "places": [{"path": "/h/a.jsonl", "ino": 7, "offset": 120, "seal": "6869"}, {"path": "/h/b\u00e9.jsonl", "ino": 8, "offset": 0, "seal": ""}]}"#
+    );
+    assert!(mark.load() == Some(placed));
+}
+
+#[test]
+fn a_session_id_is_a_desktop_id_or_a_headless_claudes_uuid() {
+    let ids = [
+        "local_m",
+        "local_0a-1",
+        "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+        "local_",
+        "local_-a",
+        "local_A",
+        "local_a_b",
+        "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0",
+        "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0x",
+        "dev-8",
+    ];
+    let taken = ids.map(Session::is_id);
+    assert_eq!(
+        taken,
+        [true, true, true, false, false, false, false, false, false, false]
+    );
+}
+
+#[test]
+fn the_environment_names_the_host_session_else_the_conversation() {
+    let env = |pairs: &[(&str, &str)]| Env(pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect());
+    let session = |id: &str, claude: Option<&str>| Session {
+        id: id.to_owned(),
+        claude: claude.map(str::to_owned),
+    };
+    let both = env(&[
+        ("CLAUDE_CODE_HOST_SESSION_ID", "local_m"),
+        ("CLAUDE_CODE_SESSION_ID", "c-1"),
+    ]);
+    let conversation = env(&[("CLAUDE_CODE_HOST_SESSION_ID", ""), ("CLAUDE_CODE_SESSION_ID", "c-1")]);
+    let found = [
+        Session::from_env(&both, Some("c-2")),
+        Session::from_env(&conversation, Some("c-2")),
+        Session::from_env(&env(&[("CLAUDE_CODE_SESSION_ID", "")]), Some("c-2")),
+        Session::from_env(&env(&[]), None),
+        Session::from_env(&env(&[]), Some("")),
+    ];
+    assert_eq!(
+        found,
+        [
+            Ok(session("local_m", Some("c-1"))),
+            Ok(session("c-1", Some("c-1"))),
+            Ok(session("c-2", Some("c-2"))),
+            Err(SessionError::Unnamed),
+            Err(SessionError::Unnamed),
+        ]
+    );
+}
+
+#[test]
+fn no_session_runs_a_process_with_no_claude_recorded_above_it() {
+    let suite = Suite::open().expect("a folder");
+    assert_eq!(
+        Session::of_process(&Home::at(suite.root())),
+        Err(SessionError::NoClaude)
+    );
+}
+
+/// The line of a hold given at 10:40.
+fn standing() -> String {
+    format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait")
+}
+
+/// The refusal of words no prompt holds, `which` naming the prompts it looked at.
+fn untyped(which: &str) -> String {
+    format!(
+        "no prompt a person typed into your session{which} holds exactly these words: give the whole of {OWNER}'s \
+         message, without what the app put around it"
+    )
+}
+
+/// A prompt `uuid` a person typed at `when`, as co-session reads it: its words folded.
+fn typed(uuid: &str, when: &str, words: &str) -> Prompted {
+    Prompted {
+        uuid: uuid.to_owned(),
+        at: SystemTime::from(Timestamp::from(at(when))),
+        person: true,
+        words: words.to_owned(),
+        cwd: String::new(),
+    }
+}
+
+/// The moment a change is made at, to the microsecond.
+fn moment(text: &str) -> Timestamp {
+    text.parse().expect("a moment")
+}
+
+/// The owner's words held all work: the newest prompt holding the whole of them, however their spaces fall, is the
+/// hold's, and its line holds the words with one space between them.
+#[test]
+fn a_hold_on_words_typed_in_the_session_stands() {
+    let said = [
+        typed("u-1", "2026-12-17T10:38:00+00:00", "stop all work"),
+        typed("u-2", "2026-12-17T10:39:00+00:00", "stop all work"),
+        typed("u-3", "2026-12-17T10:39:30+00:00", "something else"),
+    ];
+    let hold = Roster::default()
+        .hold("  stop all\nwork ", &said, moment("2026-12-17T10:40:01.482113Z"))
+        .expect("a hold");
+    assert_eq!(
+        Change::from(hold.clone()).line().expect("a line"),
+        r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01.482113+00:00", "entry": "u-2", "words": "stop all work"}"#
+    );
+    let roster = [Change::from(hold)].roster();
+    assert_eq!(roster.hold.map(|hold| hold.to_string()), Some(standing()));
+}
+
+/// Words no person typed whole into the session are refused, part of a prompt and a prompt no person typed too.
+#[test]
+fn a_hold_on_words_not_typed_is_refused() {
+    let passed = Prompted {
+        person: false,
+        ..typed("u-9", "2026-12-17T10:39:00+00:00", "stop all work")
+    };
+    let said = [
+        typed("u-1", "2026-12-17T10:38:00+00:00", "please stop all work now"),
+        passed,
+    ];
+    let now = moment("2026-12-17T10:40:00Z");
+    let refused = Roster::default().hold("stop all work", &said, now);
+    assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(untyped("")));
+}
+
+#[test]
+fn a_second_hold_is_refused_with_the_line_of_the_one_that_stands() {
+    let roster = [held("2026-12-17T10:40:01.482113+00:00", "u-1")].roster();
+    let said = [typed("u-2", "2026-12-17T10:41:00+00:00", "stop")];
+    let refused = roster.hold("stop", &said, moment("2026-12-17T10:42:00Z"));
+    assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(standing()));
+}
+
+/// A lift takes words typed after the hold began, each prompt once, so a prompt that lifted a member's stop lifts no
+/// hold; it clears the hold.
+#[test]
+fn a_lift_on_words_typed_after_the_hold_clears_it() {
+    let hold = held("2026-12-17T10:40:01.482113+00:00", "u-1");
+    let before = [typed("u-0", "2026-12-17T10:40:01+00:00", "go on")];
+    let refused = [hold.clone()]
+        .roster()
+        .lift("go on", &before, moment("2026-12-17T11:00:00Z"));
+    assert_eq!(
+        refused.map_err(|r| r.reason().to_owned()),
+        Err(untyped(" after 2026-12-17 10:40:01 UTC that lifted no hold"))
+    );
+    let said = [typed("u-2", "2026-12-17T10:59:00+00:00", "go on")];
+    let lift = [hold.clone()]
+        .roster()
+        .lift("go on", &said, moment("2026-12-17T11:00:00.000001Z"))
+        .expect("a lift");
+    assert_eq!(
+        lift.line().expect("a line"),
+        r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:00:00.000001+00:00", "entry": "u-2", "words": "go on"}"#
+    );
+    let stopped = BTreeMap::from([("local_a1".to_owned(), moment("2026-12-17T10:50:00Z"))]);
+    let stop_lift = [hold.clone()]
+        .roster()
+        .lift_stops("go on", &said, &stopped, moment("2026-12-17T11:00:00Z"))
+        .expect("a stop lift");
+    let roster = [hold.clone(), stop_lift].roster();
+    assert!(roster.hold.is_some());
+    let again = roster.lift("go on", &said, moment("2026-12-17T11:01:00Z"));
+    assert_eq!(
+        again.map_err(|r| r.reason().to_owned()),
+        Err(untyped(" after 2026-12-17 10:40:01 UTC that lifted no hold"))
+    );
+    let cleared = [held("2026-12-17T10:40:01.482113+00:00", "u-1"), lift].roster();
+    assert_eq!(cleared.hold, None);
+}
+
+#[test]
+fn a_lift_with_no_hold_is_refused() {
+    let said = [typed("u-2", "2026-12-17T10:59:00+00:00", "go on")];
+    let refused = Roster::default().lift("go on", &said, moment("2026-12-17T11:00:00Z"));
+    assert_eq!(
+        refused.map_err(|r| r.reason().to_owned()),
+        Err("no hold stands".to_owned())
+    );
+}
+
+/// A lift of members' stops takes words typed after the newest stop, and names the members and when the owner said it.
+/// Break: write its time to the second, as a hire's is, and `at` drops its fraction.
+#[test]
+fn a_stop_lift_names_its_members_and_when_the_owner_said_it() {
+    let stops = BTreeMap::from([
+        ("local_b".to_owned(), moment("2026-12-17T11:02:00Z")),
+        ("local_a1".to_owned(), moment("2026-12-17T11:00:00Z")),
+    ]);
+    let early = [typed("u-1", "2026-12-17T11:01:00+00:00", "dev-9 go on")];
+    let refused = Roster::default().lift_stops("dev-9 go on", &early, &stops, moment("2026-12-17T11:06:00Z"));
+    assert_eq!(
+        refused.map_err(|r| r.reason().to_owned()),
+        Err(untyped(" after 2026-12-17 11:02:00 UTC that lifted no hold or stop"))
+    );
+    let said = [typed("u-3", "2026-12-17T11:05:00.250000+00:00", "dev-9 go on")];
+    let lift = Roster::default()
+        .lift_stops("dev-9 go on", &said, &stops, moment("2026-12-17T11:06:00.75Z"))
+        .expect("a lift");
+    assert_eq!(
+        lift.line().expect("a line"),
+        r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:06:00.750000+00:00", "entry": "u-3", "words": "dev-9 go on", "said": "2026-12-17T11:05:00.250000+00:00", "members": ["local_a1", "local_b"]}"#
+    );
+}

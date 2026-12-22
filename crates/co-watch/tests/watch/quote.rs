@@ -1,0 +1,27 @@
+//! A quote of someone else's text, as Python's `prwatch.quote` writes it; the alert watch's quoted cases are in
+//! `alerts.rs`.
+
+use co_watch::quote::Quote;
+
+/// The first three lines, each marked; the text's own surrounding whitespace dropped.
+#[test]
+fn a_quote_keeps_the_first_three_lines() {
+    assert_eq!(
+        Quote::of("\n  one\ntwo\r\nthree\rfour\n").to_string(),
+        "> one\n> two\n> three"
+    );
+}
+
+/// A quote over 300 characters keeps 299 and marks the cut.
+#[test]
+fn a_long_quote_is_cut_and_marked() {
+    let quoted = Quote::of(&"é".repeat(400)).to_string();
+    assert_eq!(quoted, format!("> {}…", "é".repeat(299)));
+}
+
+/// A text of only whitespace, Python's file and record separators included, quotes as nothing.
+#[test]
+fn a_blank_text_quotes_as_nothing() {
+    assert!(Quote::of(" \t\u{1c}\u{1f}\n").is_empty());
+    assert_eq!(Quote::of("").to_string(), "");
+}

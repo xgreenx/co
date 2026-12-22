@@ -1,0 +1,346 @@
+//! One write of a store: what it adds stays in memory, where its own reads see it, until the write ends; then all of
+//! it lands in one commit, or none of it does.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::fs;
+
+use indexmap::IndexMap;
+
+use super::files::OnDisk;
+use super::fold::Fold;
+use super::{CURRENT, MESSAGES, STATUS, Store, StoreError};
+use crate::task::{Task, Tasks};
+
+/// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
+/// outside a write, and reads through it see what it added.
+pub struct Write<'s> {
+    pub(super) store: &'s Store,
+    /// Each file only co writes, as the write first read it; none when it was missing.
+    base: RefCell<Vec<(String, Option<Vec<u8>>)>>,
+    /// What the write appends to each file, in the order it first added to it.
+    added: Vec<(String, Vec<u8>)>,
+    /// Each hand file written whole: its content as the write read it, and the new one.
+    replaced: Vec<(String, Option<Vec<u8>>, Vec<u8>)>,
+    /// Each task's `status.md` as the write leaves it, by task id.
+    pub(super) status: IndexMap<String, Vec<u8>>,
+    /// What each part of the write did, for its commit's subject.
+    pub(super) kinds: Vec<String>,
+}
+
+/// What a write changes in a file: its content before and after, none when missing.
+pub(super) type Change = (String, Option<Vec<u8>>, Option<Vec<u8>>);
+
+impl<'s> Write<'s> {
+    pub(super) fn new(store: &'s Store) -> Write<'s> {
+        Write {
+            store,
+            base: RefCell::default(),
+            added: Vec::new(),
+            replaced: Vec::new(),
+            status: IndexMap::new(),
+            kinds: Vec::new(),
+        }
+    }
+
+    /// A file as this write has it: as it first read it, with what it added.
+    pub fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        if let Some((_, _, new)) = self.replaced.iter().find(|(p, ..)| p == path) {
+            return Ok(Some(new.clone()));
+        }
+        let before = self.before(path)?;
+        Ok(match (before, self.added(path)) {
+            (before, None) => before,
+            (before, Some(added)) => Some([before.unwrap_or_default().as_slice(), added].concat()),
+        })
+    }
+
+    /// `folder`'s log as this write has it, after the message log's older files.
+    pub fn read_log(&self, folder: &str) -> Result<String, StoreError> {
+        self.store.read_log_through(folder, |path| self.read(path))
+    }
+
+    /// `fold` moved past the lines written to `folder`'s log since it last read it, then this write's own lines
+    /// folded into a copy, which `fold` does not keep: the write may yet be taken back.
+    pub fn fold<T: Clone, E: From<StoreError>>(
+        &self,
+        folder: &str,
+        fold: &mut Fold<T>,
+        mut step: impl FnMut(&mut T, &[u8]) -> Result<(), E>,
+    ) -> Result<T, E> {
+        let mut value = self.store.fold(folder, fold, &mut step)?.clone();
+        if let Some(adding) = self.added(&format!("{folder}/{CURRENT}")) {
+            step(&mut value, adding)?;
+        }
+        Ok(value)
+    }
+
+    /// Appends `lines` to `folder`'s log outside every task, each line ended; `kind` names the part in the commit.
+    /// No line, no part.
+    pub fn add_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        self.add(&format!("{folder}/{CURRENT}"), &text)?;
+        self.kinds.push(format!("{folder}: {kind}"));
+        Ok(())
+    }
+
+    /// Appends `text` to a hand-written file of a task, on a line of its own; `kind` names the part in the commit.
+    pub fn note(&mut self, task_id: &str, name: &str, text: &str, kind: &str) -> Result<(), StoreError> {
+        self.annotate(task_id, name, text)?;
+        self.kinds.push(format!("{task_id}: {kind}"));
+        Ok(())
+    }
+
+    /// Appends `text` to a hand-written file of a task, as part of another part of the write.
+    pub fn annotate(&mut self, task_id: &str, name: &str, text: &str) -> Result<(), StoreError> {
+        self.task_exists(task_id)?;
+        let before = self.text(task_id, name)?;
+        let parted = if before.is_empty() || before.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        self.add(&format!("{task_id}/{name}"), &format!("{parted}{text}"))
+    }
+
+    /// Writes a hand-written file of a task whole, as `change` makes it from its text as this write left it; both
+    /// texts. The task's log must exist. A link at the file or at its folder is refused, so the write lands in the
+    /// task's own folder, and so is a file that is no UTF-8. An equal text writes nothing, and so does a change that
+    /// refuses the text it was given.
+    pub fn replace<E: From<StoreError>>(
+        &mut self,
+        task_id: &str,
+        name: &str,
+        change: impl FnOnce(&str) -> Result<String, E>,
+        kind: &str,
+    ) -> Result<(String, String), E> {
+        self.task_exists(task_id)?;
+        let path = format!("{task_id}/{name}");
+        let file = self.store.root.join(&path);
+        let folder = file.parent().unwrap_or(&self.store.root);
+        if folder.is_symlink() || file.is_symlink() || file.exists() && !file.is_file() {
+            return Err(StoreError::NotOwnFile { path: file }.into());
+        }
+        // The file as on disk before the change runs, which landing checks, and as this write left it.
+        let (old, held) = match self.replaced.iter().find(|(p, ..)| *p == path) {
+            Some((_, old, new)) => (old.clone(), new.clone()),
+            None => {
+                let old = self.store.disk(&path)?;
+                let held = [
+                    old.as_deref().unwrap_or_default(),
+                    self.added(&path).unwrap_or_default(),
+                ]
+                .concat();
+                (old, held)
+            }
+        };
+        let before = String::from_utf8(held).map_err(|e| StoreError::NotUtf8 {
+            path: file.clone(),
+            source: e.utf8_error(),
+        })?;
+        let after = change(&before)?;
+        if after != before {
+            // The text this write appended is part of `after` now.
+            self.added.retain(|(p, _)| *p != path);
+            self.replaced.retain(|(p, ..)| *p != path);
+            self.replaced.push((path, old, after.clone().into_bytes()));
+            self.kinds.push(format!("{task_id}: {kind}"));
+        }
+        Ok((before, after))
+    }
+
+    /// Adds `text` to the end of `path`, after what this write added to it before, or to the text that replaces it.
+    pub(super) fn add(&mut self, path: &str, text: &str) -> Result<(), StoreError> {
+        if let Some((.., new)) = self.replaced.iter_mut().find(|(p, ..)| p == path) {
+            new.extend_from_slice(text.as_bytes());
+            return Ok(());
+        }
+        self.before(path)?;
+        match self.added.iter_mut().find(|(p, _)| p == path) {
+            Some((_, added)) => added.extend_from_slice(text.as_bytes()),
+            None => self.added.push((path.to_owned(), text.as_bytes().to_vec())),
+        }
+        Ok(())
+    }
+
+    /// Refuses `task_id` unless it is spelt as a task's id and its log exists, on disk or in this write.
+    fn task_exists(&self, task_id: &str) -> Result<(), StoreError> {
+        if self
+            .read(&format!("{}/{CURRENT}", self.store.spelt(task_id)?))?
+            .is_none()
+        {
+            return Err(StoreError::NoTask {
+                task: task_id.to_owned(),
+                root: self.store.root.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Each file this write appends to, in the order it first added to it.
+    pub(super) fn added_paths(&self) -> impl Iterator<Item = &str> {
+        self.added.iter().map(|(path, _)| path.as_str())
+    }
+
+    /// What this write added to `path`.
+    pub(super) fn added(&self, path: &str) -> Option<&[u8]> {
+        self.added
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, data)| data.as_slice())
+    }
+
+    /// A file as the write first read it, for one only co writes; else as it is on disk now.
+    fn before(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        if !Store::owned(path) {
+            return self.store.disk(path);
+        }
+        if let Some((_, data)) = self.base.borrow().iter().find(|(p, _)| p == path) {
+            return Ok(data.clone());
+        }
+        let data = self.store.disk(path)?;
+        self.base.borrow_mut().push((path.to_owned(), data.clone()));
+        Ok(data)
+    }
+
+    /// The tasks whose logs the write appends to, by id.
+    pub(crate) fn task_logs(&self) -> BTreeSet<String> {
+        self.added
+            .iter()
+            .filter_map(|(path, _)| path.strip_suffix(CURRENT)?.strip_suffix('/'))
+            .filter(|folder| Task::is_id(folder))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The message log's current file as this write has it, which the rotation after the write reads.
+    pub(super) fn message_log(&self) -> Result<Option<Vec<u8>>, StoreError> {
+        self.read(&format!("{MESSAGES}/{CURRENT}"))
+    }
+
+    /// Checks that no hand file replaced whole changed since the write read it, then appends the files only co writes,
+    /// writes each `status.md`, then the hand files, then the hand files replaced whole, and commits them. A cut before
+    /// the commit leaves nothing of the first, which the next write restores; what was written to a hand file stays
+    /// there. On an error all of it is taken back, unless git committed it before it failed.
+    pub(super) fn land(self) -> Result<(), StoreError> {
+        let store = self.store;
+        for (path, old, _) in &self.replaced {
+            if store.disk(path)? != *old {
+                return Err(StoreError::EditedWhileDeciding {
+                    path: store.root.join(path),
+                });
+            }
+        }
+        let mut before: Vec<(String, Option<Vec<u8>>)> = Vec::new();
+        let mut after: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut owned: Vec<(String, Vec<u8>)> = Vec::new();
+        let landed = (|| {
+            for (path, data) in &self.added {
+                if Store::owned(path) {
+                    let base = self.before(path)?;
+                    after.push((
+                        path.clone(),
+                        [base.clone().unwrap_or_default().as_slice(), data].concat(),
+                    ));
+                    before.push((path.clone(), base));
+                    store.append_bytes(path, data)?;
+                }
+            }
+            for (task_id, text) in &self.status {
+                let path = format!("{task_id}/{STATUS}");
+                let old = store.disk(&path)?;
+                if old.as_ref() != Some(text) {
+                    before.push((path.clone(), old));
+                    after.push((path.clone(), text.clone()));
+                    store.replace(&path, text)?;
+                }
+            }
+            owned.clone_from(&after);
+            let hand: Vec<String> = self
+                .added
+                .iter()
+                .map(|(path, _)| path.clone())
+                .filter(|path| !owned.iter().any(|(p, _)| p == path))
+                .collect();
+            for path in &hand {
+                let old = store.disk(path)?;
+                let data = self.added(path).unwrap_or_default();
+                after.push((
+                    path.clone(),
+                    [old.clone().unwrap_or_default().as_slice(), data].concat(),
+                ));
+                before.push((path.clone(), old));
+                store.append_bytes(path, data)?;
+            }
+            for (path, old, new) in &self.replaced {
+                if store.disk(path)? != *old {
+                    return Err(StoreError::EditedWhileDeciding {
+                        path: store.root.join(path),
+                    });
+                }
+                before.push((path.clone(), old.clone()));
+                after.push((path.clone(), new.clone()));
+                store.replace(path, new)?;
+            }
+            if after.is_empty() {
+                return Ok(());
+            }
+            let changes: Vec<Change> = owned
+                .iter()
+                .map(|(path, data)| {
+                    let old = before.iter().find(|(p, _)| p == path).and_then(|(_, old)| old.clone());
+                    (path.clone(), old, Some(data.clone()))
+                })
+                .collect();
+            let hand: Vec<String> = hand
+                .into_iter()
+                .chain(self.replaced.iter().map(|(path, ..)| path.clone()))
+                .collect();
+            store.commit(&changes, &hand, &self.kinds.join("; "))
+        })();
+        let Err(error) = landed else {
+            return Ok(());
+        };
+        // git may fail, or be given up on, after it moved the branch.
+        if store.committed(if owned.is_empty() { &after } else { &owned }) {
+            tracing::warn!(%error, "git failed after it committed the write, which stands");
+            return Ok(());
+        }
+        if let Err(undo) = self.undo(&before, &after) {
+            tracing::warn!(%undo, "taking back a failed write left part of it on disk; the next write restores it");
+        }
+        Err(error)
+    }
+
+    /// Puts each file back as it was before the write, but a hand file somebody added to since, which is theirs.
+    fn undo(&self, before: &[(String, Option<Vec<u8>>)], after: &[(String, Vec<u8>)]) -> Result<(), StoreError> {
+        let store = self.store;
+        for (path, old) in before.iter().rev() {
+            let Some(now) = store.disk(path)? else {
+                continue;
+            };
+            let wrote = after
+                .iter()
+                .find(|(p, _)| p == path)
+                .map_or(&[][..], |(_, data)| data.as_slice());
+            if !Store::owned(path) && !wrote.starts_with(&now) {
+                continue;
+            }
+            let file = store.writable(path)?;
+            let undone = match old {
+                None => OnDisk(&file).remove(&store.root),
+                Some(old) if now.starts_with(old) => fs::OpenOptions::new()
+                    .write(true)
+                    .open(&file)
+                    .and_then(|f| f.set_len(old.len() as u64)),
+                Some(old) => OnDisk(&file).replace(old),
+            };
+            undone.map_err(|source| StoreError::Io { path: file, source })?;
+        }
+        store.unstage();
+        Ok(())
+    }
+}

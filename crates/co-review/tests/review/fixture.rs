@@ -1,0 +1,267 @@
+//! co-fixtures' staffed task, or a task on a `tasks` branch, the build's config, and the company each member acts
+//! through; and git in a folder of the test's.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use co_core::company::OWNER_WORD;
+use co_core::{At, Body, Build, Config, MergeTable, Refusal, ReposAdded};
+use co_fixtures::store::Clones;
+use co_fixtures::tasks::{REPO, TaskFolder};
+use co_review::company::{Company, CompanyError};
+use co_review::plan::{HandFile, Rewrite};
+use co_store::roster::{Change, FOLDER, Session};
+use co_store::store::{Store, StoreError, Writer, Writers};
+use co_store::task::{LoadError, NoCarry, Tasks};
+
+/// The repo a two-repo task adds to the company's: the owner merges there and moves its bases.
+pub(crate) const SECOND_REPO: &str = "acme/infra";
+
+/// A test's result: any error fails it with its message.
+pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// Where a desk's tasks live, removed with it.
+enum Place {
+    /// co-fixtures' plain folder.
+    Folder(Box<TaskFolder>),
+    /// A main checkout whose `.tasks` is the `tasks` branch, as test_gate.py's `Committed` writes it.
+    Branch { store: Store, clones: Clones },
+}
+
+/// Python's `TaskCase`: a task, the config the company reads, and the build new tasks take their templates from.
+pub(crate) struct Desk {
+    place: Place,
+    build: Build,
+    config: Config,
+    /// The task's id.
+    pub(crate) task: String,
+}
+
+impl Desk {
+    /// co-fixtures' staffed task, in a plain folder.
+    pub(crate) fn open() -> Outcome<Desk> {
+        let folder = TaskFolder::open();
+        let task = folder.staffed().id;
+        Desk::at(Place::Folder(Box::new(folder)), task)
+    }
+
+    /// A store in a plain folder that holds no task yet.
+    pub(crate) fn empty() -> Outcome<Desk> {
+        Desk::at(Place::Folder(Box::new(TaskFolder::open())), String::new())
+    }
+
+    /// A task the manager opened on the main checkout's `tasks` branch, whose commits decide what `co plan` last
+    /// wrote.
+    pub(crate) fn committed() -> Outcome<Desk> {
+        let clones = Clones::open();
+        let store = clones.store(&clones.clone("main"), Writers::Any);
+        let mut desk = Desk::at(Place::Branch { store, clones }, String::new())?;
+        desk.task = desk.open_task("Gate dry run")?;
+        Ok(desk)
+    }
+
+    fn at(place: Place, task: String) -> Outcome<Desk> {
+        let build = Build::compiled();
+        let mut config = Config::load(&build)?;
+        config.approvals.merge = merges()?;
+        Ok(Desk {
+            place,
+            build,
+            config,
+            task,
+        })
+    }
+
+    /// The task store.
+    pub(crate) fn store(&self) -> &Store {
+        match &self.place {
+            Place::Folder(folder) => folder.store(),
+            Place::Branch { store, .. } => store,
+        }
+    }
+
+    /// A new task `title` on the company's repo, which the manager opens; its id.
+    pub(crate) fn open_task(&self, title: &str) -> Outcome<String> {
+        let manager = member("manager");
+        let writer = Writer {
+            session: &manager,
+            routing: &self.config.routing,
+            carry: &mut NoCarry,
+        };
+        Ok(self.store().create(title, &[REPO.into()], writer, &self.build)?.id)
+    }
+
+    /// `body` appended to the staffed task by the member `key`, as the store takes it with no check.
+    pub(crate) fn write_as(&self, key: &str, body: impl Into<Body>) -> Outcome {
+        self.write_to(&self.task, key, body)
+    }
+
+    /// `body` appended to `task_id` by the member `key`, as the store takes it with no check.
+    pub(crate) fn write_to(&self, task_id: &str, key: &str, body: impl Into<Body>) -> Outcome {
+        let (writer, body) = (member(key), body.into());
+        let writer = Writer {
+            session: &writer,
+            routing: &self.config.routing,
+            carry: &mut NoCarry,
+        };
+        self.store()
+            .append(task_id, |_| Ok::<_, LoadError>(body), writer, None)?;
+        Ok(())
+    }
+
+    /// The staffed task on a second repo, [`SECOND_REPO`].
+    pub(crate) fn with_second_repo(self) -> Outcome<Desk> {
+        self.write_as(
+            "manager",
+            ReposAdded {
+                repos: vec![SECOND_REPO.to_owned()],
+            },
+        )?;
+        Ok(self)
+    }
+
+    /// `key` hired onto the staff as `role`, in `harness`, under the session `local_<key>` and the name `key`.
+    pub(crate) fn hire(&self, key: &str, role: &str, harness: &str) -> Outcome {
+        self.hire_as(key, key, role, harness)
+    }
+
+    /// The session `local_<key>` hired onto the staff as `name` in `role`, in `harness`.
+    pub(crate) fn hire_as(&self, key: &str, name: &str, role: &str, harness: &str) -> Outcome {
+        let hired = Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse::<At>()?,
+            session: format!("local_{key}"),
+            name: name.to_owned(),
+            role: role.to_owned(),
+            harness: harness.to_owned(),
+        };
+        let line = hired.line()?;
+        self.store().log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
+        Ok(())
+    }
+
+    /// The company as the member `key` acts through it, with no GitHub to carry verdicts.
+    pub(crate) fn co(&self, key: &str) -> Company<'_> {
+        Company {
+            config: &self.config,
+            build: &self.build,
+            store: self.store(),
+            session: member(key),
+            carry: Box::new(NoCarry),
+        }
+    }
+
+    /// The task's `name` as it stands now, empty when there is none: the base a `co plan` body is built from.
+    pub(crate) fn held(&self, name: &str) -> Outcome<String> {
+        Ok(self.store().text(&self.task, name)?)
+    }
+
+    /// The task's `name` on disk.
+    pub(crate) fn file(&self, name: &str) -> String {
+        fs::read_to_string(self.path(name)).unwrap_or_default()
+    }
+
+    /// The task's `name` on disk, where a test writes it by hand.
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
+        self.store().root().join(&self.task).join(name)
+    }
+
+    /// The plan `co plan` last wrote, as the branch's commits hold it.
+    pub(crate) fn planned(&self) -> Outcome<String> {
+        Ok(self.store().snapshot()?.planned(&self.task)?)
+    }
+
+    /// A rewrite of this task's `file` to `text`, built from `base`.
+    pub(crate) fn rewrite<'a>(&'a self, file: HandFile, text: &'a str, base: Option<&'a str>) -> Rewrite<'a> {
+        Rewrite {
+            task_id: &self.task,
+            file,
+            text,
+            base,
+        }
+    }
+
+    /// A folder outside the store, removed with the suite.
+    pub(crate) fn outside(&self) -> Outcome<PathBuf> {
+        let suite: &Path = match &self.place {
+            Place::Folder(folder) => folder.suite().root(),
+            Place::Branch { clones, .. } => clones.dir(),
+        };
+        let folder = suite.join("outside");
+        fs::create_dir_all(&folder)?;
+        Ok(folder)
+    }
+}
+
+/// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
+fn merges() -> Outcome<MergeTable> {
+    let table = BTreeMap::from([
+        ("opener", BTreeMap::from([("*", "app")])),
+        ("merger", BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)])),
+        ("method", BTreeMap::from([("*", "rebase"), (REPO, "squash")])),
+        ("retargeter", BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)])),
+    ]);
+    Ok(serde_json::from_str(&serde_json::to_string(&table)?)?)
+}
+
+/// The member `local_<key>`, running the conversation `claude-<key>`.
+pub(crate) fn member(key: &str) -> Session {
+    Session {
+        id: format!("local_{key}"),
+        claude: Some(format!("claude-{key}")),
+    }
+}
+
+/// Why `co` refused a write.
+pub(crate) trait Refused {
+    /// The refusal as the member reads it on `co`'s standard error, empty when the write went through.
+    fn refused(self) -> String;
+}
+
+impl<T> Refused for Result<T, CompanyError> {
+    fn refused(self) -> String {
+        self.err().map(|e| Refusal::from(e).to_string()).unwrap_or_default()
+    }
+}
+
+/// git and files in a folder of the test's.
+pub(crate) trait Tree {
+    /// git with `args` in this folder's repository, whichever one the caller's `GIT_DIR` and `GIT_INDEX_FILE` name;
+    /// its standard output, trimmed.
+    fn git(&self, args: &[&str]) -> Outcome<String>;
+
+    /// Writes `name` with `text`.
+    fn put(&self, name: &str, text: &str) -> Outcome;
+
+    /// Commits every file here with `message`; the new commit's sha.
+    fn commit(&self, message: &str) -> Outcome<String>;
+}
+
+impl Tree for Path {
+    fn git(&self, args: &[&str]) -> Outcome<String> {
+        let done = Command::new("git")
+            .current_dir(self)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .args(args)
+            .output()?;
+        if !done.status.success() {
+            let why = String::from_utf8_lossy(&done.stderr);
+            return Err(format!("git {args:?} in {}: {why}", self.display()).into());
+        }
+        Ok(String::from_utf8(done.stdout)?.trim().to_owned())
+    }
+
+    fn put(&self, name: &str, text: &str) -> Outcome {
+        fs::write(self.join(name), text)?;
+        Ok(())
+    }
+
+    fn commit(&self, message: &str) -> Outcome<String> {
+        self.git(&["add", "-A"])?;
+        self.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message])?;
+        self.git(&["rev-parse", "HEAD"])
+    }
+}

@@ -1,0 +1,1 @@
+{"type": "usage.record", "time": 1793534400000, "agentId": "main", "usageScope": "turn", "model": "kimi-code/k3.1-pro", "usage": {"inputOther": 1000000, "output": 0, "inputCacheRead": 0, "inputCacheCreation": 0}}

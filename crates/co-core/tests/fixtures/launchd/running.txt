@@ -1,0 +1,22 @@
+gui/503/com.acme.msg-watch = {
+	active count = 1
+	path = /Users/member/Library/LaunchAgents/com.acme.msg-watch.plist
+	type = LaunchAgent
+	state = running
+
+	domain = gui/503 [100004]
+	asid = 100004
+	minimum runtime = 10
+	exit timeout = 5
+	runs = 228
+	pid = 24209
+	immediate reason = inefficient
+	forks = 53626
+	execs = 3
+
+	endpoints = {
+		"com.acme.msg-watch.socket" = {
+			pid = 777
+		}
+	}
+}

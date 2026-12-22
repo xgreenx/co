@@ -1,0 +1,33 @@
+//! The watcher: the sources it hears from, the moves and notices it sends, and each member's next moves.
+
+#![deny(dead_code)]
+#![deny(missing_docs)]
+#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+
+pub mod alertwatch;
+pub mod approved;
+pub mod checks;
+mod day;
+pub mod deadline;
+pub mod diskspace;
+pub mod drillwatch;
+pub mod duerows;
+pub mod duty;
+pub mod event;
+pub mod hook;
+pub mod kernel;
+pub mod next;
+pub mod notesources;
+mod plain;
+pub mod power;
+pub mod prs;
+pub mod quote;
+pub mod reminders;
+pub mod ring;
+pub mod ringing;
+pub mod runwatch;
+pub mod safeguards;
+pub mod state;
+pub mod storelink;
+pub mod watcher;
+pub mod weekly;

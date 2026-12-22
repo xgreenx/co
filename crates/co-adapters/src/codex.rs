@@ -1,0 +1,311 @@
+//! The Codex CLI as a company member: one `codex exec --json` per summon, which starts a thread on the member's card
+//! or resumes the member's thread, runs the prompt it reads on stdin, and exits. Codex keeps its ChatGPT sign-in, its
+//! threads and its logs in its home, the `codex` folder of the launcher's, and signs itself in and refreshes there;
+//! the adapter reads no file in it.
+
+use std::ffi::OsString;
+use std::fs::{self, DirBuilder, Permissions};
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use co_core::company::OWNER;
+use co_core::{Command, CommandRunner, Env, System};
+use serde::Deserialize;
+
+use crate::usage::ReadUsage;
+use crate::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor, Written};
+
+mod usage;
+
+pub use usage::ServerUsage;
+
+/// Codex's home, `CODEX_HOME`, in the launcher's folder.
+pub const HOME: &str = "codex";
+
+/// The program Codex runs each command through, beside its executable.
+pub const HOST: &str = "codex-code-mode-host";
+
+/// The folder under the CLI's home Codex reads skills from.
+const SKILLS: &str = ".agents/skills";
+
+/// How long `codex login status` has to answer: it reads Codex's home and calls no service.
+const STATUS_WITHIN: Duration = Duration::from_secs(30);
+
+/// How a turn's error starts when the plan's usage limit refused it, as Codex 0.177.4 prints it, the release
+/// `build/harness.toml` pins: it prints no code for it, and names the reset only in local-time text. A new release is
+/// recorded again (`tests/codex/RECORDING.md`), and the tests show a change to this text.
+const LIMIT: &str = "You\u{2019}ve hit your usage limit";
+
+/// What Codex 0.177.4 prints on stderr when the thread a summon resumes is gone; recorded as [`LIMIT`] is.
+const NO_THREAD: &str = "no rollout found for thread id";
+
+/// Where Codex keeps its sign-in: a file in its home, not the keychain, so it reads and refreshes it in one place.
+const STORE: (&str, Setting) = ("cli_auth_credentials_store", Setting::Text("file"));
+
+/// The variables no command Codex runs inherits: the names a credential would carry.
+const EXCLUDED: &[&str] = &["*KEY*", "*SECRET*", "*TOKEN*", "*PASSWORD*", "*CREDENTIAL*", "*AUTH*"];
+
+/// Codex's settings at every summon, each a `-c` switch: no sandbox or approval of its own, as the Claude members
+/// run; its sign-in where [`STORE`] keeps it; no instructions from the work folder's `AGENTS.md`; nothing reaching
+/// out but the model calls; and no credential variable passed to the member's commands.
+const SWITCHES: &[(&str, Setting)] = &[
+    ("sandbox_mode", Setting::Text("danger-full-access")),
+    ("approval_policy", Setting::Text("never")),
+    STORE,
+    ("project_doc_max_bytes", Setting::Count(0)),
+    ("check_for_update_on_startup", Setting::Flag(false)),
+    ("analytics.enabled", Setting::Flag(false)),
+    ("feedback.enabled", Setting::Flag(false)),
+    ("otel.exporter", Setting::Text("none")),
+    ("otel.metrics_exporter", Setting::Text("none")),
+    ("otel.trace_exporter", Setting::Text("none")),
+    ("features.apps", Setting::Flag(false)),
+    ("features.plugins", Setting::Flag(false)),
+    ("features.memories", Setting::Flag(false)),
+    ("shell_environment_policy.inherit", Setting::Text("all")),
+    ("shell_environment_policy.exclude", Setting::Names(EXCLUDED)),
+];
+
+/// The value of one of Codex's settings.
+#[derive(Clone, Copy, Debug)]
+enum Setting {
+    Text(&'static str),
+    Flag(bool),
+    Count(i64),
+    Names(&'static [&'static str]),
+}
+
+impl Setting {
+    fn value(self) -> toml::Value {
+        match self {
+            Setting::Text(text) => toml::Value::String(text.to_owned()),
+            Setting::Flag(flag) => toml::Value::Boolean(flag),
+            Setting::Count(count) => toml::Value::Integer(count),
+            Setting::Names(names) => toml::Value::Array(
+                names
+                    .iter()
+                    .map(|name| toml::Value::String((*name).to_owned()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// One `-c key=value` switch: the value in TOML, as Codex parses it.
+struct Switch<'a>(&'a str, toml::Value);
+
+impl Switch<'_> {
+    fn of((key, setting): (&str, Setting)) -> Switch<'_> {
+        Switch(key, setting.value())
+    }
+
+    fn args(&self) -> [String; 2] {
+        ["-c".to_owned(), format!("{}={}", self.0, self.1)]
+    }
+}
+
+/// A line `codex exec --json` prints, by its `type`.
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum Event {
+    /// The thread the summon started or resumed.
+    #[serde(rename = "thread.started")]
+    ThreadStarted { thread_id: String },
+    /// The turn ended as the member finished it.
+    #[serde(rename = "turn.completed")]
+    TurnCompleted {},
+    /// The turn failed.
+    #[serde(rename = "turn.failed")]
+    TurnFailed { error: Failure },
+    /// An error Codex reports before the turn's end says how it ended.
+    #[serde(rename = "error")]
+    Error {},
+    /// The turn's progress: its start, its items.
+    #[serde(other)]
+    Progress,
+}
+
+/// A failed turn's error.
+#[derive(Deserialize)]
+struct Failure {
+    message: String,
+}
+
+impl Event {
+    /// What the event, printed as `line`, means to the launcher.
+    fn heard(self, line: &str) -> Option<Heard> {
+        match self {
+            Event::ThreadStarted { thread_id } => Some(Heard::Started(Conversation(thread_id))),
+            Event::TurnCompleted {} => Some(Heard::Ended(Ended::Done)),
+            Event::TurnFailed { error } if error.message.starts_with(LIMIT) => Some(Heard::Ended(Ended::Limited {
+                error: error.message,
+                refresh: None,
+            })),
+            Event::TurnFailed { error } => Some(Heard::Ended(Ended::Failed(error.message))),
+            Event::Error {} => Some(Heard::Unread(line.to_owned())),
+            Event::Progress => None,
+        }
+    }
+}
+
+/// Codex at its install, its home in the launcher's folder.
+struct Codex {
+    /// The executable, its links resolved: Codex starts its code-mode host from the folder it runs from.
+    executable: String,
+    model: String,
+    home: PathBuf,
+}
+
+impl Codex {
+    /// The install, refused when no executable code-mode host sits beside the executable: Codex starts without one,
+    /// and runs no command the member asks for.
+    fn of(install: Install) -> Result<Codex, AdapterError> {
+        let unread = |source| AdapterError::Io {
+            path: install.executable.clone(),
+            source,
+        };
+        let executable = install
+            .executable
+            .canonicalize()
+            .map_err(|source| match source.kind() {
+                ErrorKind::NotFound => AdapterError::Missing {
+                    vendor: Vendor::Codex,
+                    path: install.executable.clone(),
+                },
+                _ => unread(source),
+            })?;
+        let host = executable.with_file_name(HOST);
+        let runs = fs::metadata(&host).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        if !runs {
+            return Err(AdapterError::Missing {
+                vendor: Vendor::Codex,
+                path: host,
+            });
+        }
+        let executable = executable
+            .into_os_string()
+            .into_string()
+            .map_err(|_| unread(io::Error::new(ErrorKind::InvalidData, "its path is not UTF-8")))?;
+        Ok(Codex {
+            executable,
+            model: install.model,
+            home: install.folder.join(HOME),
+        })
+    }
+
+    /// Codex's home, made private: `codex login` needs it to exist, and the sign-in it writes there is the member's.
+    fn keep_home(&self) -> Result<(), AdapterError> {
+        let io = |source| AdapterError::Io {
+            path: self.home.clone(),
+            source,
+        };
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.home)
+            .map_err(io)?;
+        fs::set_permissions(&self.home, Permissions::from_mode(0o700)).map_err(io)
+    }
+
+    /// Whether Codex holds a sign-in, by `codex login status` run as the summons run it; with none, the member halts
+    /// on the owner's step.
+    fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
+        let mut env = Env::current();
+        env.0.insert("HOME".into(), home.into());
+        env.0
+            .extend(self.env().into_iter().map(|(name, value)| (name.into(), value.into())));
+        let mut argv = vec![self.executable.clone(), "login".to_owned(), "status".to_owned()];
+        argv.extend(Switch::of(STORE).args());
+        let ran = |source| AdapterError::Run {
+            vendor: Vendor::Codex,
+            source,
+        };
+        let done = System::default()
+            .run(&Command::new(argv, STATUS_WITHIN).env(env))
+            .map_err(ran)?;
+        if done.code == Some(1) {
+            return Err(AdapterError::SignIn {
+                vendor: Vendor::Codex,
+                why: format!(
+                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, {OWNER}'s step in \
+                     SETUP.md",
+                    card.name.0,
+                    self.home.display()
+                ),
+            });
+        }
+        done.checked().map(drop).map_err(ran)
+    }
+}
+
+/// The adapter that runs the CLI `install` names.
+pub fn adapter(install: Install) -> Result<Box<dyn Adapter>, AdapterError> {
+    Ok(Box::new(Codex::of(install)?))
+}
+
+impl Adapter for Codex {
+    fn vendor(&self) -> Vendor {
+        Vendor::Codex
+    }
+
+    /// `RUST_LOG` bounds what Codex prints to stderr, the launcher's log.
+    fn env(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("CODEX_HOME", self.home.display().to_string()),
+            ("RUST_LOG", "warn".to_owned()),
+            ("NO_COLOR", "1".to_owned()),
+        ]
+    }
+
+    /// Codex reads the card from each new thread's switches, and keeps it in the thread: setup writes no file.
+    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
+        self.keep_home()?;
+        self.signed_in(card, home)?;
+        Ok(Vec::new())
+    }
+
+    fn skills(&self) -> PathBuf {
+        PathBuf::from(SKILLS)
+    }
+
+    /// A new thread carries the card as Codex's developer instructions; a resumed one keeps the card it started on.
+    fn turn(&mut self, card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError> {
+        let mut argv = vec![
+            self.executable.clone(),
+            "exec".to_owned(),
+            "--json".to_owned(),
+            "--skip-git-repo-check".to_owned(),
+            "-m".to_owned(),
+            self.model.clone(),
+        ];
+        argv.extend(SWITCHES.iter().flat_map(|switch| Switch::of(*switch).args()));
+        match conversation {
+            None => argv.extend(Switch("developer_instructions", toml::Value::String(card.text.clone())).args()),
+            Some(conversation) => argv.extend(["resume".to_owned(), conversation.0.clone()]),
+        }
+        argv.push("-".to_owned());
+        Ok(Turn {
+            argv: argv.into_iter().map(OsString::from).collect(),
+            stdin: prompt.as_bytes().to_vec(),
+        })
+    }
+
+    fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
+        match from {
+            Output::Stderr => line.contains(NO_THREAD).then_some(Heard::Lost),
+            Output::Stdout => match serde_json::from_str::<Event>(line) {
+                Ok(event) => event.heard(line),
+                Err(_) => (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned())),
+            },
+        }
+    }
+
+    fn usage(&self) -> Box<dyn ReadUsage> {
+        Box::new(ServerUsage {
+            executable: self.executable.clone(),
+            switches: Switch::of(STORE).args().into(),
+        })
+    }
+}

@@ -1,0 +1,607 @@
+//! The GraphQL fragments co asks for many PRs at once, one aliased `repository` per PR, and the answers they read
+//! into.
+
+use std::collections::{BTreeMap, HashMap};
+
+use co_core::At;
+use indexmap::IndexSet;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use crate::github::actions::Annotation;
+use crate::github::login::{FirstLine, Login};
+use crate::github::pull_request::{Activity, Asked, Ci, Head, LinkState, Note, PrState, Settlement, member};
+use crate::github::stamp::Stamp;
+use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
+
+/// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.
+pub(crate) trait Fragment: DeserializeOwned {
+    /// The fragment's name in `TEXT`.
+    const NAME: &'static str;
+    /// The fragment's definition.
+    const TEXT: &'static str;
+    /// PRs per query.
+    const BATCH: usize;
+}
+
+/// PRs per query that reads up to 200 comments and reviews each.
+const PR_BATCH: usize = 25;
+/// PRs per query that reads two fields each.
+const STATE_BATCH: usize = 100;
+
+/// A connection's nodes.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Nodes<T> {
+    pub(crate) nodes: Vec<T>,
+}
+
+/// A connection's size.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Count {
+    pub(crate) total_count: u64,
+}
+
+/// An author with its type: `User`, `Bot`, `Organization`…
+#[derive(Debug, Deserialize)]
+pub(crate) struct Author {
+    login: Login,
+    #[serde(rename = "__typename")]
+    kind: String,
+}
+
+impl Author {
+    /// The ghost's, for a deleted account.
+    fn ghost() -> Self {
+        Self {
+            login: Login::ghost(),
+            kind: "User".into(),
+        }
+    }
+
+    fn bot(&self) -> bool {
+        self.kind == "Bot"
+    }
+}
+
+/// An author by login alone.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Named {
+    login: Login,
+}
+
+/// One PR of `activity.graphql`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActivityRaw {
+    author: Option<Named>,
+    author_association: String,
+    commits: Nodes<CommitNode>,
+    comments: Nodes<CommentRaw>,
+    reviews: Nodes<ReviewRaw>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitNode {
+    commit: CommitRaw,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitRaw {
+    committed_date: Stamp,
+    url: String,
+    message: String,
+    author: Option<GitActor>,
+    parents: Count,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitActor {
+    user: Option<Named>,
+}
+
+/// A comment on a PR's conversation, as GraphQL spells it and as `co`'s REST read shapes it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommentRaw {
+    author: Option<Author>,
+    author_association: String,
+    created_at: Stamp,
+    url: String,
+    body: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewRaw {
+    author: Option<Author>,
+    author_association: String,
+    submitted_at: Option<Stamp>,
+    url: String,
+    body: String,
+    comments: Count,
+}
+
+impl Fragment for ActivityRaw {
+    const NAME: &'static str = "Activity";
+    const TEXT: &'static str = include_str!("../../graphql/activity.graphql");
+    const BATCH: usize = PR_BATCH;
+}
+
+/// A comment or a review as a note reads it.
+struct Post {
+    author: Option<Author>,
+    association: String,
+    at: Stamp,
+    url: String,
+    says: bool,
+    body: String,
+}
+
+impl From<Post> for Note {
+    /// A post by its author, as one of the repo's people or not.
+    fn from(post: Post) -> Self {
+        let author = post.author.unwrap_or_else(Author::ghost);
+        let agent = author.login.is_owner() && FirstLine::of(&post.body).signed_by_agent();
+        Self {
+            bot: author.bot(),
+            author: author.login,
+            at: post.at.0,
+            url: post.url,
+            says: post.says,
+            agent,
+            member: member(&post.association),
+            commit: false,
+            text: post.body,
+        }
+    }
+}
+
+impl From<CommentRaw> for Note {
+    /// A comment says something when its text is not blank.
+    fn from(comment: CommentRaw) -> Self {
+        Note::from(Post {
+            says: !comment.body.trim().is_empty(),
+            author: comment.author,
+            association: comment.author_association,
+            at: comment.created_at,
+            url: comment.url,
+            body: comment.body,
+        })
+    }
+}
+
+impl From<ActivityRaw> for Activity {
+    /// A merge of main keeps the PR mergeable and answers nothing: a push is a one-parent commit. Agents commit as the
+    /// owner or the App; a commit GitHub ties to another account is that person's note. Only someone with write access
+    /// pushes to our branches; the branch of a PR someone else opened is theirs, so its commits are as much one of the
+    /// repo's people's as its opener is.
+    fn from(raw: ActivityRaw) -> Self {
+        let opener = raw.author.map_or_else(Login::ghost, |a| a.login);
+        let member = opener.opened_by_us() || member(&raw.author_association);
+        let mut own = Vec::new();
+        let mut foreign = Vec::new();
+        for c in raw.commits.nodes.into_iter().map(|n| n.commit) {
+            if c.parents.total_count != 1 {
+                continue;
+            }
+            match c.author.and_then(|a| a.user).map(|u| u.login) {
+                Some(login) if !login.is_empty() && !login.is_owner() && !login.is_app() => foreign.push(Note {
+                    author: login,
+                    at: c.committed_date.0,
+                    url: c.url,
+                    bot: false,
+                    says: true,
+                    agent: false,
+                    member,
+                    commit: true,
+                    text: c.message,
+                }),
+                _ => own.push(c.committed_date),
+            }
+        }
+        let mut notes: Vec<Note> = raw.comments.nodes.into_iter().map(Note::from).collect();
+        notes.extend(raw.reviews.nodes.into_iter().filter_map(|r| {
+            Some(Note::from(Post {
+                says: !r.body.trim().is_empty() || r.comments.total_count > 0,
+                author: r.author,
+                association: r.author_association,
+                at: r.submitted_at?,
+                url: r.url,
+                body: r.body,
+            }))
+        }));
+        notes.append(&mut foreign);
+        notes.sort_by_key(|n| n.at);
+        Self {
+            pushed: own.into_iter().max().map(|s| s.0),
+            notes,
+            opener,
+        }
+    }
+}
+
+/// One PR of `checks.graphql`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChecksRaw {
+    head_ref_name: String,
+    base_ref_name: String,
+    is_cross_repository: bool,
+    author: Option<Named>,
+    is_draft: bool,
+    head: Nodes<CheckedNode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckedNode {
+    commit: CheckedCommit,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckedCommit {
+    oid: String,
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Rollup {
+    state: Option<RollupState>,
+    contexts: Option<Nodes<Context>>,
+}
+
+/// One check of a rollup: a check run with its conclusion, its end and its first annotation, or a commit status with
+/// its state and when it was set.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "__typename", rename_all_fields = "camelCase")]
+enum Context {
+    CheckRun {
+        name: String,
+        conclusion: Option<String>,
+        completed_at: Option<Stamp>,
+        annotations: Option<Nodes<Said>>,
+    },
+    StatusContext {
+        context: String,
+        state: String,
+        created_at: Option<Stamp>,
+    },
+}
+
+/// An annotation of a check run, by its message.
+#[derive(Debug, Deserialize)]
+struct Said {
+    message: String,
+}
+
+impl Context {
+    const FAILED_RUN: [&str; 5] = [
+        "FAILURE",
+        "TIMED_OUT",
+        "CANCELLED",
+        "ACTION_REQUIRED",
+        "STARTUP_FAILURE",
+    ];
+    const FAILED_STATUS: [&str; 2] = ["FAILURE", "ERROR"];
+    const PASSED_RUN: [&str; 3] = ["SUCCESS", "SKIPPED", "NEUTRAL"];
+
+    fn name(&self) -> &str {
+        match self {
+            Self::CheckRun { name, .. } => name,
+            Self::StatusContext { context, .. } => context,
+        }
+    }
+
+    /// When it ended, passed or failed.
+    fn ended(&self) -> Option<At> {
+        let ended = match self {
+            Self::CheckRun { completed_at, .. } => completed_at,
+            Self::StatusContext { created_at, .. } => created_at,
+        };
+        ended.map(|stamp| stamp.0)
+    }
+
+    fn failed(&self) -> bool {
+        match self {
+            Self::CheckRun { conclusion, .. } => conclusion.as_deref().is_some_and(|c| Self::FAILED_RUN.contains(&c)),
+            Self::StatusContext { state, .. } => Self::FAILED_STATUS.contains(&state.as_str()),
+        }
+    }
+
+    fn passed(&self) -> bool {
+        match self {
+            Self::CheckRun { conclusion, .. } => conclusion.as_deref().is_some_and(|c| Self::PASSED_RUN.contains(&c)),
+            Self::StatusContext { state, .. } => state == "SUCCESS",
+        }
+    }
+
+    /// Whether it is a failed check run GitHub never started, for the account's billing.
+    fn refused(&self) -> bool {
+        match self {
+            Self::CheckRun {
+                annotations: Some(said),
+                ..
+            } => self.failed() && said.nodes.iter().any(|said| Annotation::billing(&said.message)),
+            Self::CheckRun { .. } | Self::StatusContext { .. } => false,
+        }
+    }
+}
+
+impl Fragment for ChecksRaw {
+    const NAME: &'static str = "Checks";
+    const TEXT: &'static str = include_str!("../../graphql/checks.graphql");
+    const BATCH: usize = PR_BATCH;
+}
+
+/// Names in their first order, each once.
+fn first_of_each<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    names.collect::<IndexSet<_>>().into_iter().map(str::to_owned).collect()
+}
+
+impl Ci {
+    /// From one PR of the Checks fragment; None for a PR with no commit.
+    pub(crate) fn of(raw: ChecksRaw) -> Option<Self> {
+        let commit = raw.head.nodes.into_iter().next()?.commit;
+        let (state, contexts) = match commit.status_check_rollup {
+            Some(rollup) => (rollup.state, rollup.contexts.map(|c| c.nodes).unwrap_or_default()),
+            None => (None, Vec::new()),
+        };
+        Some(Self {
+            head: commit.oid,
+            draft: raw.is_draft,
+            state,
+            failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
+            refused: first_of_each(contexts.iter().filter(|c| c.refused()).map(Context::name)),
+            failed: contexts
+                .iter()
+                .filter(|c| c.failed() && !c.refused())
+                .filter_map(Context::ended)
+                .min(),
+            opener: raw.author.map_or_else(Login::ghost, |a| a.login),
+            branch: raw.head_ref_name,
+            base: raw.base_ref_name,
+            cross: raw.is_cross_repository,
+            passed: first_of_each(contexts.iter().filter(|c| c.passed()).map(Context::name)),
+        })
+    }
+}
+
+/// One PR of `merge_state.graphql`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MergeStateRaw {
+    pub(crate) merge_state_status: MergeStatus,
+    pub(crate) review_decision: Option<ReviewDecision>,
+    pub(crate) can_be_rebased: bool,
+    pub(crate) state: PrState,
+    pub(crate) base_ref_name: String,
+    pub(crate) base_repository: BaseRepository,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BaseRepository {
+    pub(crate) default_branch_ref: BranchRef,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct BranchRef {
+    pub(crate) name: String,
+}
+
+impl Fragment for MergeStateRaw {
+    const NAME: &'static str = "MergeState";
+    const TEXT: &'static str = include_str!("../../graphql/merge_state.graphql");
+    const BATCH: usize = PR_BATCH;
+}
+
+/// One PR of `head.graphql`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HeadRaw {
+    head_ref_oid: String,
+    additions: u64,
+    deletions: u64,
+    changed_files: u64,
+    state: PrState,
+    is_draft: bool,
+    author: Option<Named>,
+    author_association: String,
+    base_ref_name: String,
+    timeline_items: Nodes<BaseMove>,
+    review_requests: Nodes<ReviewRequest>,
+    requests: Nodes<RequestedAt>,
+}
+
+/// GitHub's move of a PR onto its deleted base's own base.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BaseMove {
+    old_base: String,
+}
+
+/// A review asked of a user or a team; none where the reader may not see whom.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewRequest {
+    requested_reviewer: Option<Reviewer>,
+}
+
+impl ReviewRequest {
+    /// The user it asks; none for a team.
+    fn user(self) -> Option<Login> {
+        self.requested_reviewer?.login
+    }
+}
+
+/// One time a review was asked of a user or a team, answered since or not.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestedAt {
+    created_at: Stamp,
+    #[serde(flatten)]
+    request: ReviewRequest,
+}
+
+/// Who is asked: a user by login, a team by nothing the fragment reads.
+#[derive(Debug, Deserialize)]
+struct Reviewer {
+    login: Option<Login>,
+}
+
+impl Fragment for HeadRaw {
+    const NAME: &'static str = "Head";
+    const TEXT: &'static str = include_str!("../../graphql/head.graphql");
+    const BATCH: usize = PR_BATCH;
+}
+
+impl From<HeadRaw> for Head {
+    fn from(raw: HeadRaw) -> Self {
+        // GitHub lists them oldest first, so a user's last request is the one kept.
+        let requests = raw.requests.nodes.into_iter();
+        let last: HashMap<Login, At> = requests
+            .filter_map(|event| Some((event.request.user()?, event.created_at.0)))
+            .collect();
+        Self {
+            sha: raw.head_ref_oid,
+            additions: raw.additions,
+            deletions: raw.deletions,
+            files: raw.changed_files,
+            state: raw.state,
+            draft: raw.is_draft,
+            author: raw.author.map_or_else(Login::ghost, |author| author.login),
+            member: member(&raw.author_association),
+            base: raw.base_ref_name,
+            deleted_base: raw
+                .timeline_items
+                .nodes
+                .into_iter()
+                .next_back()
+                .map(|moved| moved.old_base),
+            asked: raw
+                .review_requests
+                .nodes
+                .into_iter()
+                .filter_map(ReviewRequest::user)
+                .map(|of| Asked {
+                    at: last.get(&of).copied(),
+                    of,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// One PR of `state.graphql`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StateRaw {
+    state: PrState,
+    is_draft: bool,
+    author: Option<Author>,
+}
+
+impl Fragment for StateRaw {
+    const NAME: &'static str = "State";
+    const TEXT: &'static str = include_str!("../../graphql/state.graphql");
+    const BATCH: usize = STATE_BATCH;
+}
+
+impl From<StateRaw> for LinkState {
+    /// A deleted account's PR is the ghost's.
+    fn from(raw: StateRaw) -> Self {
+        let author = raw.author.unwrap_or_else(Author::ghost);
+        Self {
+            state: raw.state,
+            draft: raw.is_draft,
+            bot: author.bot(),
+            author: author.login,
+        }
+    }
+}
+
+/// One PR of `settled.graphql`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SettledRaw {
+    state: PrState,
+    merged_at: Option<Stamp>,
+    merged_by: Option<Named>,
+    closed_at: Option<Stamp>,
+    head_ref_name: Option<String>,
+    is_cross_repository: bool,
+    head_ref_oid: String,
+    merge_commit: Option<Oid>,
+}
+
+impl Fragment for SettledRaw {
+    const NAME: &'static str = "Settled";
+    const TEXT: &'static str = include_str!("../../graphql/settled.graphql");
+    const BATCH: usize = STATE_BATCH;
+}
+
+impl From<SettledRaw> for Settlement {
+    fn from(raw: SettledRaw) -> Self {
+        let merged = raw.state == PrState::Merged;
+        Self {
+            state: raw.state,
+            at: if merged { raw.merged_at } else { raw.closed_at }.map(|s| s.0),
+            by: raw
+                .merged_by
+                .filter(|_| merged)
+                .map(|a| a.login.to_string())
+                .unwrap_or_default(),
+            branch: raw.head_ref_name.unwrap_or_default(),
+            fork: raw.is_cross_repository,
+            head: raw.head_ref_oid,
+            commit: raw.merge_commit.filter(|_| merged).map(|commit| commit.oid),
+        }
+    }
+}
+
+/// An object's id.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Oid {
+    oid: String,
+}
+
+/// A GraphQL answer's data; null where gh failed whole.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Answer<T> {
+    pub(crate) data: Option<T>,
+}
+
+/// One aliased `repository` of a batch: its PR, null where GitHub cannot resolve it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RepoNode<T> {
+    pub(crate) pull_request: Option<T>,
+}
+
+/// A batch's answer: each alias's repository, null where GitHub cannot resolve it.
+pub(crate) type Batch<T> = BTreeMap<String, Option<RepoNode<T>>>;
+
+/// A file at a commit, and the commit.
+pub(crate) const FILE: &str = include_str!("../../graphql/file.graphql");
+
+/// The file query's answer: the repository, null where GitHub cannot resolve it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct FileAnswer {
+    pub(crate) repository: Option<FileAt>,
+}
+
+/// A commit, null for a ref GitHub cannot resolve, and what stands at a path of it, null where nothing does. Its
+/// text is null for a folder and for a binary or too large file.
+#[derive(Debug, Deserialize)]
+pub(crate) struct FileAt {
+    pub(crate) commit: Option<Oid>,
+    pub(crate) file: Option<BlobText>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct BlobText {
+    #[serde(default)]
+    pub(crate) text: Option<String>,
+}

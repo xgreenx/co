@@ -1,0 +1,104 @@
+//! `co pr diff`: a PR's change as a seat reviews it, from a clone: its base, head, merge base, files and tree
+//! diff, and none of its title, description or thread.
+
+use co_core::{PythonText, Refusal, Tags};
+use co_github::PullRequest;
+
+use crate::change::{ChangeError, Checkout};
+use crate::company::{Company, CompanyError};
+use crate::verdict::{Reviewer, Since};
+
+/// A PR's change as a member asks `co pr diff` for it.
+#[derive(Clone, Copy, Debug)]
+pub struct DiffAsk<'a> {
+    /// The PR as GitHub has it.
+    pub pr: &'a PullRequest,
+    /// A clone of its repository holding its head.
+    pub clone: &'a Checkout,
+    /// Only the change since the head of the member's own last typed verdict on it.
+    pub since: bool,
+    /// The manager's subagent's position, whose verdicts `since` and the printed findings follow.
+    pub on_behalf: Option<&'a str>,
+}
+
+impl Company<'_> {
+    /// The change of a PR from a clone, as `co pr diff` prints it: its base, head, merge base, files and the tree diff,
+    /// or with `since` only the change since the head of this member's own last typed verdict in its position there
+    /// (with `on_behalf`, the manager's subagent's), refused where [`Since::measure`] refuses it; then the findings of
+    /// that position's last verdict when it was a `changes`, which `prior` judges.
+    pub fn diff(&self, asked: &DiffAsk<'_>) -> Result<String, CompanyError> {
+        let DiffAsk {
+            pr,
+            clone,
+            since,
+            on_behalf,
+        } = *asked;
+        let url = pr.reference.to_string();
+        let unfetched = |why: ChangeError| match why {
+            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
+                "{why}: `git -C {} fetch origin {} {}`",
+                clone.path().display(),
+                pr.base_sha,
+                pr.head_sha
+            )),
+            other => Refusal::new(other.to_string()),
+        };
+        let head = clone.resolve(&pr.head_sha).map_err(unfetched)?;
+        let tip = clone.resolve(&pr.base_sha).map_err(unfetched)?;
+        let mut start = clone.merge_base(&tip, &head).map_err(unfetched)?;
+        let mut lines = vec![
+            format!("base: {} {}", pr.base, pr.base_sha),
+            format!("head: {head}"),
+            format!("merge base: {start}"),
+        ];
+        let reviewer = match self.reviewer(&url, on_behalf) {
+            Ok(reviewer) => Some(reviewer),
+            Err(CompanyError::Refused(_)) if !since && on_behalf.is_none() => None,
+            Err(other) => return Err(other),
+        };
+        if since && let Some(Reviewer { task, member, role }) = &reviewer {
+            let read = Since {
+                url: &url,
+                member,
+                role,
+                head: &head,
+                base_sha: &pr.base_sha,
+            };
+            start = read.measure(task, clone)?.sha;
+            lines.push(format!("since: {start}, the head of your last {role} verdict"));
+        }
+        let files = clone
+            .files(&start, &head)
+            .map_err(|why| Refusal::new(why.to_string()))?;
+        lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
+        if let Some(Reviewer { task, member, role }) = &reviewer {
+            let before = task.prior(&url, member, role);
+            if !before.is_empty() {
+                lines.push(String::new());
+                lines.push(format!(
+                    "your last {role} verdict, changes, held these findings; `prior` judges each:"
+                ));
+                lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
+            }
+        }
+        let diff = clone.tree_diff(&start, &head).map_err(|why| {
+            Refusal::new(format!(
+                "{} cannot give the change {start}..{head}: {why}",
+                clone.path().display()
+            ))
+        })?;
+        lines.push(String::new());
+        lines.push(String::from_utf8_lossy(&diff).into_owned());
+        Ok(lines.join("\n"))
+    }
+
+    /// One finding of a seat's last `changes` as `co pr diff` lists it: its number, place and text, a later line of the
+    /// text indented under the first.
+    fn held(n: usize, found: &Tags) -> String {
+        format!(
+            "{n}. {}: {}",
+            found.place,
+            found.text.trim_python().replace('\n', "\n   ")
+        )
+    }
+}

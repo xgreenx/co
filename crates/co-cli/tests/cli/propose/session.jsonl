@@ -1,0 +1,8 @@
+{"type":"assistant","uuid":"asked-0","message":{"content":[{"type":"tool_use","id":"call-0","name":"Bash","input":{"command":"grep -rn workflow docs"}}]}}
+{"type":"user","uuid":"searched","message":{"content":[{"type":"tool_result","tool_use_id":"call-0","content":"docs/a.md:3: a workflow file"}]}}
+{"type":"assistant","uuid":"asked-1","message":{"content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"git push origin lint"}}]}}
+{"type":"user","uuid":"rejected","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","content":"To github.com:ada/company\n ! [remote rejected] lint -> lint (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission)"}]}}
+{"type":"assistant","uuid":"asked-2","message":{"content":[{"type":"tool_use","id":"call-2","name":"Bash","input":{"command":"echo 'the workflow goes apart, as D-001 says'"}}]}}
+{"type":"user","uuid":"echoed","message":{"content":[{"type":"tool_result","tool_use_id":"call-2","content":"done"}]}}
+{"type":"assistant","uuid":"asked-3","message":{"content":[{"type":"tool_use","id":"call-3","name":"Bash","input":{"command":"co memory propose --body-file - <<'E'\nseen: words that only the note holds\nE"}}]}}
+{"type":"user","uuid":"proposed","message":{"content":[{"type":"tool_result","tool_use_id":"call-3","content":"Change these lines"}]}}

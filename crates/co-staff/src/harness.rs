@@ -1,0 +1,31 @@
+//! The harness that runs members' sessions.
+
+use std::path::PathBuf;
+
+use co_core::{Home, LauncherRecord};
+
+/// The launchers' folders, `~/.cache/co-harness/<member name>`, one per member in another harness.
+#[derive(Clone, Debug)]
+pub struct Launchers(pub PathBuf);
+
+impl Launchers {
+    /// The launchers' folders under `home`.
+    pub fn of(home: &Home) -> Launchers {
+        Launchers(home.launchers())
+    }
+
+    /// The member's state as `co staff list` gives it: down unless its launcher runs as the record names it; working
+    /// while the CLI it started for a summon runs that turn; idle between summons. A record that does not read is no
+    /// launcher.
+    pub fn state(&self, name: &str) -> &'static str {
+        let record = LauncherRecord::read(&self.0.join(name));
+        match (record.launcher_runs(), record.busy && record.harness_runs()) {
+            (true, true) => "working",
+            (true, false) => "idle",
+            (false, _) => "down",
+        }
+    }
+}
+
+/// A harness member's launcher: `co harness run <member>`.
+pub mod launcher;

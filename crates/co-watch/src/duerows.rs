@@ -1,0 +1,153 @@
+//! The plans' due rows: a row whose text says `due 2026-12-24` is told on that day to its owners and its task's lead,
+//! and the rows a closed task's plan left open are told to that lead.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use co_core::{MANAGER, Plan, Refusal, Row};
+use co_messages::members::KeptStaff;
+use co_messages::messages::record::Wake;
+use co_store::roster::Roster;
+use co_store::store::{Store, StoreError};
+use co_store::task::{Task, Tasks as _};
+use jiff::Timestamp;
+use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::day::UtcDay as _;
+use crate::duty::{Duty, Tell};
+
+/// A task's plan, whose rows are read.
+const PLAN: &str = "plan.md";
+
+/// The due rows duty: one pass as each UTC day starts, over every task's plan, a closed one's too. A row written on the
+/// day it is due, after that day's pass, is not told: `co plan` says so to its writer.
+pub struct DueRows {
+    /// The staff, whose tasks and roster the pass reads.
+    pub staff: Arc<KeptStaff>,
+    /// The store, whose plans it reads.
+    pub store: Arc<Store>,
+}
+
+/// What the due rows duty keeps between passes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DueTold {
+    /// When the last pass ran, which told every row due by its day and every close before it. The first pass, with
+    /// none, tells the rows of its own day alone.
+    #[serde(default)]
+    pub at: Option<Timestamp>,
+}
+
+/// Why a pass told nothing.
+#[derive(Debug, Error)]
+pub enum DueError {
+    /// The tasks or the roster did not read.
+    #[error(transparent)]
+    Staff(#[from] Refusal),
+    /// A plan did not read.
+    #[error(transparent)]
+    Plan(#[from] StoreError),
+}
+
+/// A task as a pass reads it beside its plan.
+struct Planned {
+    id: String,
+    /// Who hears of its rows: its lead still on the staff, else the managers.
+    lead: String,
+    /// When it closed; none while it is open.
+    closed: Option<Timestamp>,
+}
+
+impl Planned {
+    fn of(task: &Task, roster: &Roster) -> Planned {
+        let gone: BTreeSet<String> = task
+            .members
+            .keys()
+            .filter(|member| roster.by_session(member).is_none())
+            .cloned()
+            .collect();
+        let closed = task.steps.last().filter(|_| !task.open());
+        Planned {
+            id: task.id.clone(),
+            lead: task.lead(&gone).unwrap_or(MANAGER).to_owned(),
+            closed: closed.map(|step| step.at.into()),
+        }
+    }
+}
+
+/// A row in a notice: the days it is due, whose it is, its state and the start of its label.
+struct Listed<'r>(&'r Row);
+
+impl fmt::Display for Listed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Listed(row) = self;
+        for day in row.due() {
+            write!(f, "due {day}, ")?;
+        }
+        let state = row.state.as_deref().filter(|state| !state.is_empty());
+        write!(
+            f,
+            "{}, {}: {}",
+            row.own_part().trim(),
+            state.unwrap_or("no state"),
+            Row::cut(&row.label)
+        )
+    }
+}
+
+impl Duty for DueRows {
+    const NAME: &'static str = "due-rows";
+    type Told = DueTold;
+    type Error = DueError;
+
+    /// Until the next UTC day starts.
+    fn every(&self, now: Timestamp) -> Duration {
+        now.until_next_day()
+    }
+
+    fn pass(&mut self, told: &mut DueTold, now: Timestamp) -> Result<Vec<Tell>, DueError> {
+        let today = now.day();
+        let last = told.at;
+        let falls = |day: &Date| *day <= today && last.map_or(*day == today, |last| *day > last.day());
+        let (roster, tasks) = self.staff.read(|index, roster| {
+            let tasks: Vec<Planned> = index.tasks().map(|task| Planned::of(task, roster)).collect();
+            (roster.clone(), tasks)
+        })?;
+        let mut due: BTreeMap<String, String> = BTreeMap::new();
+        let mut left = Vec::new();
+        for task in tasks {
+            let plan = Plan::from(self.store.text(&task.id, PLAN)?.as_str());
+            let mut open = String::new();
+            for row in plan.rows() {
+                if row.due().iter().any(falls) {
+                    let owners = roster.members().iter().filter(|member| row.owned_by(&member.name));
+                    let mut hear: BTreeSet<&str> = owners.map(|member| member.session.as_str()).collect();
+                    hear.insert(&task.lead);
+                    for member in hear {
+                        *due.entry(member.to_owned()).or_default() += &format!("- {}, {}\n", task.id, Listed(&row));
+                    }
+                }
+                if row.open() {
+                    open += &format!("- {}\n", Listed(&row));
+                }
+            }
+            let closed = last.is_some_and(|last| task.closed.is_some_and(|closed| closed > last));
+            if closed && !open.is_empty() {
+                let text = format!(
+                    "{} closed with these rows of its {PLAN} open. Move each to an open task, or drop it:\n{open}",
+                    task.id
+                );
+                left.push(Tell::notice(task.lead, text, Wake::Now));
+            }
+        }
+        told.at = Some(now);
+        let due = due.into_iter().map(|(member, rows)| {
+            let text = format!("Rows of each task's {PLAN} that fall due:\n{rows}");
+            Tell::notice(member, text, Wake::Now)
+        });
+        Ok(due.chain(left).collect())
+    }
+}

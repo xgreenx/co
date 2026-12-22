@@ -1,0 +1,376 @@
+//! The live `Gh` reads GitHub's answers whole, within its deadline, through a `gh` that prints recorded answers.
+
+use std::time::{Duration, Instant};
+
+use co_core::company::OWNER_LOGIN;
+use co_core::{At, RunError};
+use co_fixtures::github::{Answer, ScriptedGh};
+use co_github::{Compare, FileDiff, Gh, GitHub, GitHubError, MergeMethod, Merger, PrState, PullRequest, SearchKind};
+
+const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const MERGE: &str = "dddddddddddddddddddddddddddddddddddddddd";
+const URL: &str = "https://github.com/o/r/pull/7";
+
+fn gh(script: &ScriptedGh) -> Gh {
+    Gh::new(script.path(), "git")
+}
+
+/// A compare answer as the `--jq` filter prints it: status, each file as `[filename, status, previous_filename, patch,
+/// changes]`, and the merge base.
+fn compare_answer(files: &[(String, &str)]) -> String {
+    let rows: Vec<String> = files
+        .iter()
+        .map(|(name, patch)| format!(r#"["{name}", "added", null, "{patch}", 1]"#))
+        .collect();
+    format!(r#"["ahead", [{}], "{}"]"#, rows.join(", "), "f".repeat(40))
+}
+
+fn open_pr(base: &str) -> PullRequest {
+    let mut pr = PullRequest::open(URL.parse().expect("a PR link"), HEAD);
+    pr.base = base.into();
+    pr.base_sha = "b".repeat(40);
+    pr
+}
+
+mod reads {
+    use super::*;
+
+    #[test]
+    fn a_search_hit_reads_github_s_z_times() {
+        let answer = r#"[{"url": "https://github.com/o/r/pull/1", "title": "t", "author": {"login": "a"},
+            "createdAt": "2026-11-02T16:00:00Z", "updatedAt": "2026-11-03T08:30:00Z", "labels": [], "assignees": [],
+            "isDraft": false}]"#;
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let hits = gh(&script).search(SearchKind::Prs, &["o"], &[]).expect("the hits");
+        let at = |text: &str| text.parse::<At>().expect("an At");
+        assert_eq!(
+            (hits[0].created_at, hits[0].updated_at),
+            (at("2026-11-02T16:00:00+00:00"), at("2026-11-03T08:30:00+00:00"))
+        );
+    }
+
+    #[test]
+    fn a_commits_parents_come_first_parent_first() {
+        let script = ScriptedGh::new(&[Answer::ok(format!("{}\n{}\n", "a".repeat(40), "b".repeat(40)))]);
+        assert_eq!(
+            gh(&script).parents("o/r", HEAD).expect("the parents"),
+            vec!["a".repeat(40), "b".repeat(40)]
+        );
+        assert!(script.calls()[0].contains(&format!("repos/o/r/git/commits/{HEAD}")));
+    }
+
+    #[test]
+    fn a_compare_keeps_each_files_patch_and_old_path() {
+        let answer = format!(
+            r#"["ahead", [["b.py", "renamed", "a.py", "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", 2], ["logo.png", "added", null, null, 0]], "{}"]"#,
+            "f".repeat(40)
+        )
+        .replace('\n', "\\n");
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let found = gh(&script).compare("o/r", "main", HEAD).expect("a compare");
+        let files = vec![
+            FileDiff {
+                filename: "b.py".into(),
+                status: "renamed".into(),
+                previous_filename: Some("a.py".into()),
+                patch: Some("@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file".into()),
+                changes: 2,
+            },
+            FileDiff {
+                filename: "logo.png".into(),
+                status: "added".into(),
+                previous_filename: None,
+                patch: None,
+                changes: 0,
+            },
+        ];
+        assert_eq!(
+            found,
+            Compare {
+                status: "ahead".into(),
+                files,
+                merge_base: "f".repeat(40)
+            }
+        );
+    }
+
+    #[test]
+    fn a_compare_at_githubs_cap_is_an_error() {
+        let files: Vec<(String, &str)> = (0..300).map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x")).collect();
+        let script = ScriptedGh::new(&[Answer::ok(compare_answer(&files))]);
+        let found = gh(&script).compare("o/r", "main", HEAD);
+        assert!(
+            matches!(
+                found,
+                Err(GitHubError::Capped {
+                    listed: 300,
+                    cap: 300,
+                    ..
+                })
+            ),
+            "{found:?}"
+        );
+    }
+}
+
+/// An open PR's files: one compare of its base branch with the head, or its own list where the compare reaches
+/// GitHub's 300-file cap.
+mod changed_files {
+    use super::*;
+
+    fn capped() -> String {
+        let files: Vec<(String, &str)> = (0..300).map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x")).collect();
+        compare_answer(&files)
+    }
+
+    fn listed(count: usize) -> String {
+        let mut rows: Vec<String> = (0..count - 1).map(|n| format!(r#"["{n}.py",null]"#)).collect();
+        rows.push(r#"["new.py","old.py"]"#.into());
+        rows.join("\n") + "\n"
+    }
+
+    /// A tag at the fork named like the base would add the base's own files to the PR's. Break: the compare naming
+    /// the base's bare name.
+    #[test]
+    fn the_files_are_read_against_the_branch_never_a_tag_of_its_name() {
+        let script = ScriptedGh::new(&[Answer::ok(compare_answer(&[(
+            "build/co/gate.py".into(),
+            "@@ -0,0 +1 @@\\n+x",
+        )]))]);
+        let files = gh(&script).changed_files(&open_pr("trunk")).expect("the files");
+        assert_eq!(files, vec!["build/co/gate.py".to_owned()]);
+        assert!(script.calls()[0].contains(&format!("repos/o/r/compare/refs/heads/trunk...{HEAD}")));
+    }
+
+    /// Break: the capped compare's 300 files taken as the PR's, or its cap read as an error.
+    #[test]
+    fn a_pr_past_githubs_compare_cap_lists_every_file() {
+        let script = ScriptedGh::new(&[
+            Answer::ok(capped()),
+            Answer::ok(listed(450)),
+            Answer::ok(format!("{HEAD}\n")),
+        ]);
+        let files = gh(&script).changed_files(&open_pr("main")).expect("the files");
+        assert_eq!(files.len(), 451, "450 paths and the old path of a rename");
+        assert!(files.contains(&"448.py".to_owned()) && files.contains(&"old.py".to_owned()));
+        let calls = script.calls();
+        assert!(calls[1].contains(&"repos/o/r/pulls/7/files?per_page=100".to_owned()));
+        assert!(calls[1].contains(&"--paginate".to_owned()));
+        assert!(calls[2].contains(&"repos/o/r/pulls/7".to_owned()));
+    }
+
+    /// The PR's list is read while GitHub holds the same head on both sides of it. Break: the head read dropped, and a
+    /// push during the read hands the gate a list of another commit.
+    #[test]
+    fn a_head_that_moves_during_the_read_is_an_error() {
+        let now = "d".repeat(40);
+        let script = ScriptedGh::new(&[
+            Answer::ok(capped()),
+            Answer::ok(listed(450)),
+            Answer::ok(format!("{now}\n")),
+        ]);
+        let found = gh(&script).changed_files(&open_pr("main"));
+        assert!(
+            matches!(&found, Err(GitHubError::Moved { head, now: moved, .. }) if head == HEAD && *moved == now),
+            "{found:?}"
+        );
+    }
+
+    /// GitHub's PR list stops at 3000 files. Break: a list at its own cap taken as whole.
+    #[test]
+    fn a_pr_list_at_its_own_cap_is_an_error() {
+        let script = ScriptedGh::new(&[Answer::ok(capped()), Answer::ok(listed(3000))]);
+        let found = gh(&script).changed_files(&open_pr("main"));
+        assert!(matches!(found, Err(GitHubError::Capped { cap: 3000, .. })), "{found:?}");
+    }
+
+    /// Break: the merged list's count check dropped.
+    #[test]
+    fn a_merged_list_short_of_its_count_is_an_error() {
+        let mut pr = open_pr("main");
+        (pr.state, pr.changed_count) = (PrState::Merged, 3);
+        let script = ScriptedGh::new(&[Answer::ok(listed(2))]);
+        let found = gh(&script).changed_files(&pr);
+        assert!(
+            matches!(
+                found,
+                Err(GitHubError::Miscounted {
+                    counted: 3,
+                    listed: 2,
+                    ..
+                })
+            ),
+            "{found:?}"
+        );
+    }
+
+    /// The watcher asks for an open PR's files every minute: one read per base and head. Break: the kept list
+    /// dropped, or kept past a new head.
+    #[test]
+    fn an_open_prs_files_are_read_once_per_base_and_head() {
+        let one = compare_answer(&[("a.py".into(), "@@ -0,0 +1 @@\\n+x")]);
+        let script = ScriptedGh::new(&[Answer::ok(one)]);
+        let gh = gh(&script);
+        gh.changed_files(&open_pr("main")).expect("the files");
+        gh.changed_files(&open_pr("main")).expect("the files");
+        assert_eq!(script.calls().len(), 1);
+        let mut moved = open_pr("main");
+        moved.head_sha = "e".repeat(40);
+        gh.changed_files(&moved).expect("the files");
+        assert_eq!(script.calls().len(), 2);
+    }
+}
+
+/// Every call gets its deadline. Break: `within` waiting with no timeout, and a hung `gh` holds the caller.
+#[test]
+fn a_hung_call_ends_at_its_deadline() {
+    let script = ScriptedGh::new(&[Answer::hung(30)]);
+    let started = Instant::now();
+    let found = gh(&script)
+        .with_deadline(Duration::from_millis(300))
+        .parents("o/r", HEAD);
+    assert!(
+        matches!(
+            found,
+            Err(GitHubError::Run {
+                source: RunError::Timeout { .. },
+                ..
+            })
+        ),
+        "{found:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+}
+
+/// Break: a failing call read as an empty answer.
+#[test]
+fn a_failing_call_is_an_error_with_its_stderr() {
+    let script = ScriptedGh::new(&[Answer::failed("HTTP 502")]);
+    let found = gh(&script).parents("o/r", HEAD);
+    assert!(
+        matches!(&found, Err(GitHubError::Failed { stderr, .. }) if stderr.contains("HTTP 502")),
+        "{found:?}"
+    );
+}
+
+/// GitHub writes its times with a `Z` and co keeps them as `At`, which writes `+00:00`.
+mod times {
+    use super::*;
+    use co_core::{At, PullRequestRef};
+    use co_github::{Login, Note, PrState, Settlement};
+
+    fn at(text: &str) -> At {
+        text.parse().expect("co's form of a time")
+    }
+
+    /// Break: GraphQL's `mergedAt` read in co's own form, which refuses the `Z`.
+    #[test]
+    fn a_merged_prs_settlement_holds_githubs_merge_time() {
+        let answer = format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
+        );
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let prs: [PullRequestRef; 1] = [URL.parse().expect("a PR link")];
+        let found = gh(&script).settlements(&prs).expect("the settlements");
+        assert_eq!(
+            found.get(&prs[0]),
+            Some(&Settlement {
+                state: PrState::Merged,
+                at: Some(at("2026-12-03T08:00:00+00:00")),
+                by: OWNER_LOGIN.into(),
+                branch: "t1".into(),
+                fork: true,
+                head: HEAD.into(),
+                commit: Some(MERGE.into()),
+            })
+        );
+    }
+
+    /// Break: no `--match-head-commit`, and a push after the read merges unread.
+    #[test]
+    fn a_merge_names_the_method_and_the_head() {
+        for (method, flag) in [
+            (MergeMethod::Rebase, "--rebase"),
+            (MergeMethod::Merge, "--merge"),
+            (MergeMethod::Squash, "--squash"),
+        ] {
+            let script = ScriptedGh::new(&[Answer::ok("")]);
+            let pr = URL.parse().expect("a PR link");
+            gh(&script).merge(&pr, HEAD, method).expect("the merge");
+            assert_eq!(
+                script.calls(),
+                [["pr", "merge", URL, flag, "--match-head-commit", HEAD]]
+            );
+        }
+    }
+
+    /// The owner's unsigned notes are the company's only before the App took every write. Break: `APP_SINCE` a day
+    /// later.
+    #[test]
+    fn the_owners_unsigned_note_is_ours_only_before_the_app() {
+        let note = |when: &str| Note {
+            author: Login::from(OWNER_LOGIN),
+            at: at(when),
+            url: URL.into(),
+            bot: false,
+            says: true,
+            agent: false,
+            member: true,
+            commit: false,
+            text: "Looks fine".into(),
+        };
+        assert!(note("2026-10-31T23:59:59+00:00").ours());
+        assert!(!note("2026-11-01T00:00:00+00:00").ours());
+    }
+}
+
+/// `Gh::file_text` answers no file only for a commit it read: a note whose source it calls gone is judged again.
+mod file_text {
+    use super::*;
+
+    fn read(answer: &str) -> (ScriptedGh, Result<Option<String>, GitHubError>) {
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let found = gh(&script).file_text("o/r", "docs/a b.md", "HEAD");
+        (script, found)
+    }
+
+    #[test]
+    fn a_file_is_asked_beside_its_commit() {
+        let (script, found) = read(&format!(
+            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {{"text": "one\ntwo\n"}}}}}}}}"#
+        ));
+        assert_eq!(found.expect("the text"), Some("one\ntwo\n".to_owned()));
+        let call = &script.calls()[0];
+        for field in ["owner=o", "name=r", "ref=HEAD", "at=HEAD:docs/a b.md"] {
+            assert!(call.contains(&field.to_owned()), "{call:?}");
+        }
+    }
+
+    #[test]
+    fn a_commit_without_the_file_has_none() {
+        let (_script, found) = read(&format!(
+            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": null}}}}}}"#
+        ));
+        assert_eq!(found.expect("an answer"), None);
+    }
+
+    /// Break: the commit not looked at, and a ref GitHub cannot resolve reads as a file that is gone.
+    #[test]
+    fn a_commit_or_repository_github_does_not_show_raises() {
+        let (_script, found) = read(r#"{"data": {"repository": {"commit": null, "file": null}}}"#);
+        assert!(matches!(found, Err(GitHubError::NoRef { .. })), "{found:?}");
+        let (_script, found) = read(r#"{"data": {"repository": null}}"#);
+        assert!(matches!(found, Err(GitHubError::Unreadable { .. })), "{found:?}");
+    }
+
+    /// Break: a text GitHub withholds read as no file.
+    #[test]
+    fn a_folder_or_a_binary_file_raises() {
+        for file in ["{}", r#"{"text": null}"#] {
+            let (_script, found) = read(&format!(
+                r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {file}}}}}}}"#
+            ));
+            assert!(matches!(found, Err(GitHubError::NoText { .. })), "{found:?}");
+        }
+    }
+}
