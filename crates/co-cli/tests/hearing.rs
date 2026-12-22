@@ -41,6 +41,8 @@ const DEV: &str = "local_dev";
 const CLAUDE: &str = "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f6";
 /// The Claude conversation the manager's session runs.
 const MANAGER_CLAUDE: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+/// The test that runs as a live claude: [`a_claude_asleep`].
+const ASLEEP: &str = "a_claude_asleep";
 /// A line of an ordinary turn, which holds no marker.
 const TURN: &str = r#"{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp":"2026-12-17T10:45:00.000Z","isSidechain":false,"message":{"content":[{"type":"text","text":"go on"}]}}"#;
 const HIRED: [&str; 2] = [
@@ -162,7 +164,7 @@ impl Company {
     fn claude(&self, env: &[(&str, &str)]) -> Running {
         let mut command = Command::new(std::env::current_exe().unwrap_or_else(|e| panic!("{e}")));
         command
-            .args(["a_claude_asleep", "--exact", "--ignored"])
+            .args([ASLEEP, "--exact", "--ignored"])
             .env_remove("CLAUDECODE")
             .stdin(Stdio::null())
             .stdout(Stdio::null());
@@ -172,11 +174,13 @@ impl Company {
         let child = command.spawn().unwrap_or_else(|e| panic!("{e}"));
         let pid = child.id();
         let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
-        // The process shows its environment once it has run past exec.
+        // Until it runs past exec, the process shows this one's arguments and environment.
         let deadline = Instant::now() + Duration::from_secs(10);
         let started = loop {
             match Pid(raw).read() {
-                Some(proc) if proc.env.is_some() => break proc.start().started,
+                Some(proc) if proc.env.is_some() && proc.argv.iter().any(|arg| arg == ASLEEP) => {
+                    break proc.start().started;
+                }
                 _ if Instant::now() > deadline => panic!("the claude {pid} shows no environment"),
                 _ => thread::sleep(Duration::from_millis(20)),
             }
