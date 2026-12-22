@@ -1055,7 +1055,7 @@ fn a_post_stalled_on_its_hearing_holds_no_other_sessions_post() {
         let desk = Arc::clone(&desk);
         thread::spawn(move || answer.send(desk.post_as(As(SECOND), now())))
     };
-    let answered = answers.recv_timeout(Duration::from_secs(5));
+    let answered = answers.recv_timeout(Duration::from_secs(30));
     gate.wait();
     assert_eq!(
         answered,

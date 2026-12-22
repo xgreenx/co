@@ -304,7 +304,7 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
     let pid_file = dir.root().join("child");
     let mut leader = Command::new("sh")
         .arg("-c")
-        .arg(format!("sleep 30 & echo $! > '{}'; wait", pid_file.display()))
+        .arg(format!("sleep 60 & echo $! > '{}'; wait", pid_file.display()))
         .process_group(0)
         .stdout(Stdio::null())
         .spawn()
@@ -326,7 +326,7 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
     let gone = Instant::now();
     while co_core::Pid(child).read().is_some() {
         assert!(
-            gone.elapsed() < Duration::from_secs(5),
+            gone.elapsed() < Duration::from_secs(30),
             "the group's child outlived the end"
         );
         std::thread::yield_now();

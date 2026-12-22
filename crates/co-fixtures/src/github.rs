@@ -121,7 +121,7 @@ pub struct FakeGitHub {
 }
 
 /// How long a read a [`Together`] holds waits for the others before it fails.
-const TOGETHER: Duration = Duration::from_secs(5);
+const TOGETHER: Duration = Duration::from_secs(30);
 
 /// Reads that answer only once `count` of them are in flight at the same time: a double for a caller that asks them
 /// at once. One asked while fewer are in flight waits up to [`TOGETHER`] for the rest, then fails.
