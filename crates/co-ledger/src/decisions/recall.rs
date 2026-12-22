@@ -2,11 +2,11 @@
 //! and their words, best first.
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, PyLines, Refusal, STOPWORDS};
+use co_core::{DecisionId, Okapi, PyLines, Refusal, STOPWORDS};
 use co_store::task::Tasks;
-use regex::{Regex, RegexSet, RegexSetBuilder};
+use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::Deserialize;
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
@@ -71,23 +71,44 @@ pub struct Unit {
 }
 
 /// How much of a search a text holds: the terms it holds as phrases, then the distinct words of all terms it holds.
-/// The more phrases rank first, so an exact phrase beats a record that only shares its words.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Matched {
     phrases: usize,
     words: usize,
 }
 
-/// A record that matches: its tier, how much of the search it holds and how much its title does, its newest date,
-/// and the lines it prints.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a search finds in a record's text.
+struct Looked {
+    phrases: usize,
+    /// How often it holds each word of the search.
+    counts: Vec<usize>,
+    /// How many words it has.
+    length: usize,
+}
+
+/// How well a record answers a search. The more phrases rank first, so an exact phrase beats a record that only shares
+/// its words; then the words it holds, each by how few records hold it and how long this one is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Answer {
+    matched: Matched,
+    weight: f64,
+}
+
+/// The records of one search, against which each is weighed.
+struct Records {
+    texts: Okapi,
+    /// How many hold each word of the search.
+    holding: Vec<usize>,
+}
+
+/// A record that matches: its tier, how well it answers the search, its newest date, and the lines it prints.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     /// Whether it is a decision that holds.
     state: State,
     tier: Tier,
     near: Nearness,
-    matched: Matched,
-    titled: Matched,
+    answer: Answer,
     newest: String,
     head: String,
     lines: Vec<String>,
@@ -98,9 +119,11 @@ pub struct Hit {
 }
 
 /// The hits of one search, best first, and how much a record could hold: every term and every word.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hits {
     hits: Vec<Hit>,
+    /// How many of them, the first, its bare ids name.
+    named: usize,
     of: Matched,
 }
 
@@ -120,6 +143,8 @@ pub struct Recall {
     phrases: RegexSet,
     /// Each distinct word of the terms, stop words left out, matched whole.
     words: RegexSet,
+    /// Each of those words alone, in the same order.
+    each: Vec<Regex>,
     /// The records the terms that are bare ids name, in the terms' order.
     named: Vec<Named>,
 }
@@ -291,8 +316,7 @@ impl Unit {
             state: State::Unknown,
             tier: Tier::Ledger,
             near: Nearness::Company,
-            matched: Matched::default(),
-            titled: Matched::default(),
+            answer: Answer::default(),
             newest: self
                 .lines
                 .iter()
@@ -341,15 +365,25 @@ fn newest(line: &str) -> String {
 }
 
 impl Hit {
-    /// Better first: what is not over, then more terms as phrases, then more distinct words, then the earlier tier, then
-    /// the more local decision, then more of the search in the title.
-    fn rank(&self) -> (bool, Reverse<Matched>, Tier, Nearness, Reverse<Matched>) {
+    /// Better first: what is not over, then what answers the search better, then the earlier tier, then the more local
+    /// decision, then the newer.
+    fn better(&self, other: &Hit) -> Ordering {
+        let over = |hit: &Hit| hit.state.over().is_some();
+        over(self)
+            .cmp(&over(other))
+            .then_with(|| other.answer.total_cmp(&self.answer))
+            .then_with(|| (self.tier, self.near).cmp(&(other.tier, other.near)))
+            .then_with(|| other.newest.cmp(&self.newest))
+    }
+
+    /// The place among the printed: what is not over, then more terms as phrases, then the earlier tier, then the more
+    /// local decision.
+    fn printed(&self) -> (bool, Reverse<usize>, Tier, Nearness) {
         (
             self.state.over().is_some(),
-            Reverse(self.matched),
+            Reverse(self.answer.matched.phrases),
             self.tier,
             self.near,
-            Reverse(self.titled),
         )
     }
 
@@ -383,9 +417,10 @@ impl Hits {
         self.hits.is_empty()
     }
 
-    /// The first `limit` hits as `co recall` prints them, each head line ending in its strength, or that none
-    /// matches; above them, once, that the owner's words decide, when one is a decision that holds. Then the ids of up to `limit` decisions that are over and left out, though they hold as much of the
-    /// search as the last one printed.
+    /// The best `limit` hits as `co recall` prints them, the decisions first and of those the most local ones, each head
+    /// line ending in its strength, or that none matches; above them, once, that the owner's words decide, when one is a
+    /// decision that holds. Then the ids of up to `limit` decisions that are over and left out, though they answer the
+    /// search as well as the last of the best.
     pub fn text(&self, limit: usize) -> String {
         let (shown, rest) = self.hits.split_at(limit.min(self.hits.len()));
         let Some(last) = shown.last() else {
@@ -393,7 +428,7 @@ impl Hits {
         };
         let left: Vec<String> = rest
             .iter()
-            .filter(|hit| hit.matched >= last.matched)
+            .filter(|hit| hit.answer.total_cmp(&last.answer).is_ge())
             .filter_map(|hit| hit.state.over())
             .take(limit)
             .map(|id| id.to_string())
@@ -402,12 +437,15 @@ impl Hits {
             true => String::new(),
             false => format!("over, and matching as well: {}\n", left.join(", ")),
         };
+        let mut shown: Vec<&Hit> = shown.iter().collect();
+        let named = self.named.min(shown.len());
+        shown[named..].sort_by_key(|hit| hit.printed());
         let hits: String = shown
             .iter()
             .map(|hit| {
                 let lines: String = hit.lines.iter().map(|line| format!("    {line}\n")).collect();
                 let strength = Strength {
-                    held: hit.matched,
+                    held: hit.answer.matched,
                     of: self.of,
                 };
                 format!("{}{strength}\n{lines}", hit.head)
@@ -486,8 +524,7 @@ impl Ledger {
             state: standing.state,
             tier: Tier::Ledger,
             near: standing.near,
-            matched: Matched::default(),
-            titled: Matched::default(),
+            answer: Answer::default(),
             newest: decision.said.to_string(),
             head: standing.line(decision),
             lines,
@@ -499,6 +536,91 @@ impl Ledger {
                 .collect(),
             line_quotes: Vec::new(),
         })
+    }
+}
+
+impl Answer {
+    /// Whether the record holds anything of the search.
+    fn matches(&self) -> bool {
+        self.matched != Matched::default()
+    }
+
+    /// The order by phrases, then by weight.
+    fn total_cmp(&self, other: &Answer) -> Ordering {
+        let phrases = self.matched.phrases.cmp(&other.matched.phrases);
+        phrases.then_with(|| self.weight.total_cmp(&other.weight))
+    }
+}
+
+impl Records {
+    /// The records `looked` at for `words` words.
+    fn of(looked: &[Looked], words: usize) -> Records {
+        let holding = |word: usize| looked.iter().filter(|record| record.counts[word] > 0).count();
+        Records {
+            texts: Okapi::of(looked.iter().map(|record| record.length)),
+            holding: (0..words).map(holding).collect(),
+        }
+    }
+
+    /// How well the record `looked` at answers the search.
+    fn answer(&self, looked: &Looked) -> Answer {
+        let held = looked.counts.iter().zip(&self.holding).filter(|(count, _)| **count > 0);
+        Answer {
+            matched: Matched {
+                phrases: looked.phrases,
+                words: held.clone().count(),
+            },
+            weight: held
+                .map(|(&count, &holding)| self.texts.weight(holding, count, looked.length))
+                .sum(),
+        }
+    }
+}
+
+/// A current decision as a search reads it: its task's title, what it and those it superseded settle, were asked and
+/// say.
+struct Sought<'l> {
+    decision: &'l Decision,
+    text: String,
+}
+
+impl<'l> Sought<'l> {
+    /// Each current decision of `ledger`, `title` naming its task.
+    fn of(ledger: &'l Ledger, title: impl Fn(&str) -> String) -> Vec<Sought<'l>> {
+        let mut titles: HashMap<&str, String> = HashMap::new();
+        let current = ledger.current().map(|decision| {
+            let task = decision.task.as_deref().unwrap_or_default();
+            let named = titles.entry(task).or_insert_with(|| match task {
+                "" => String::new(),
+                task => title(task),
+            });
+            let chain = [decision].into_iter().chain(ledger.replaced(decision.id));
+            let said = chain.map(|one| {
+                let asked = one.asked.as_deref().unwrap_or_default();
+                format!("{}\n{asked}\n{}", one.settles, one.words)
+            });
+            let text = [named.clone()].into_iter().chain(said).collect::<Vec<_>>().join("\n");
+            Sought { decision, text }
+        });
+        current.collect()
+    }
+
+    /// Its hit, with those it superseded under it.
+    fn hit(&self, answer: Answer, ledger: &Ledger, asker: &Asker<'_, impl Tasks + ?Sized>) -> Hit {
+        let decision = self.decision;
+        let older = ledger.replaced(decision.id);
+        let standing = asker.standing(ledger, decision);
+        Hit {
+            state: standing.state,
+            tier: Tier::Ledger,
+            near: standing.near,
+            answer,
+            newest: decision.said.to_string(),
+            head: standing.line(decision),
+            lines: older.iter().map(|o| format!("supersedes {}", o.line())).collect(),
+            quotes: [decision].into_iter().chain(older).map(|d| d.words.folded()).collect(),
+            line_quotes: Vec::new(),
+        }
     }
 }
 
@@ -527,17 +649,38 @@ impl Recall {
                 .build()
                 .map_err(|e| Refusal::new(format!("recall's terms do not compile: {e}")))
         };
+        let one = |pattern: &str| {
+            RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .map_err(|e| Refusal::new(format!("recall's terms do not compile: {e}")))
+        };
+        let patterns: Vec<String> = words
+            .iter()
+            .map(|word| format!(r"\b{}\b", regex::escape(word)))
+            .collect();
         Ok(Recall {
             phrases: set(terms.iter().map(|term| regex::escape(term)).collect())?,
-            words: set(words
-                .iter()
-                .map(|word| format!(r"\b{}\b", regex::escape(word)))
-                .collect())?,
+            words: set(patterns.clone())?,
+            each: patterns.iter().map(|word| one(word)).collect::<Result<_, _>>()?,
             named: terms.iter().filter_map(|term| term.parse().ok()).collect(),
         })
     }
 
-    /// How much of the search `text` holds.
+    /// What `text` holds of the search.
+    fn look(&self, text: &str) -> Looked {
+        let mut counts = vec![0; self.words.len()];
+        for word in self.words.matches(text).iter() {
+            counts[word] = self.each[word].find_iter(text).count();
+        }
+        Looked {
+            phrases: self.phrases.matches(text).iter().count(),
+            counts,
+            length: text.split_whitespace().count(),
+        }
+    }
+
+    /// How much of the search the line `text` holds.
     fn score(&self, text: &str) -> Matched {
         Matched {
             phrases: self.phrases.matches(text).iter().count(),
@@ -546,11 +689,12 @@ impl Recall {
     }
 
     /// The records the bare ids name, each whole, then every record that holds a term or a word of one and carries the
-    /// owner's words, best first: the decisions that are over last, then terms as phrases, then distinct words, then the
-    /// tier, then the decision nearest to `asker`'s work, then the search in the title, then newest. `units` come in the order ties keep: `docs/decisions.md`, the task files, meetings, then messages
-    /// and threads. A quote the ledger records prints as its current decision, at the best rank of any record that
-    /// holds it, `title` naming each decision's task; any other quote prints once, under the best-ranked record that
-    /// holds it, and a named record prints once, first.
+    /// owner's words, best first: the decisions that are over last, then terms as phrases, then words by how few records
+    /// hold them and how long the record is, then the tier, then the decision nearest to `asker`'s work, then newest.
+    /// `units` come in the order ties keep: `docs/decisions.md`, the task files, meetings, then messages and threads. A
+    /// quote the ledger records prints as its current decision, at the best rank of any record that holds it, `title`
+    /// naming each decision's task; any other quote prints once, under the best-ranked record that holds it, and a named
+    /// record prints once, first.
     pub fn search(
         &self,
         ledger: &Ledger,
@@ -563,24 +707,41 @@ impl Recall {
             .iter()
             .filter_map(|named| named.hit(ledger, units, asker))
             .collect();
-        let others: Vec<Hit> = units.iter().filter_map(|unit| self.hit(unit)).collect();
+        let decisions = Sought::of(ledger, title);
+        let looked: Vec<Looked> = units
+            .iter()
+            .map(|unit| self.look(&unit.text()))
+            .chain(decisions.iter().map(|sought| self.look(&sought.text)))
+            .collect();
+        let records = Records::of(&looked, self.words.len());
+        let (of_units, of_decisions) = looked.split_at(units.len());
+        let others: Vec<Hit> = units
+            .iter()
+            .zip(of_units)
+            .filter_map(|(unit, looked)| self.hit(unit, records.answer(looked)))
+            .collect();
         let held = ledger.quotes();
         let mut best: HashMap<DecisionId, &Hit> = HashMap::new();
         for hit in &others {
             let ids: BTreeSet<DecisionId> = hit.quotes.iter().filter_map(|q| held.get(q).copied()).collect();
             for id in ids {
-                if best
-                    .get(&id)
-                    .is_none_or(|b| (hit.matched, hit.titled) > (b.matched, b.titled))
-                {
+                if best.get(&id).is_none_or(|b| hit.answer.total_cmp(&b.answer).is_gt()) {
                     best.insert(id, hit);
                 }
             }
         }
-        let mut hits = self.ledger_hits(ledger, &best, title, asker);
+        let answers = of_decisions.iter().map(|looked| records.answer(looked));
+        let mut hits: Vec<Hit> = decisions
+            .into_iter()
+            .zip(answers)
+            .filter_map(|(sought, own)| {
+                let copy = best.get(&sought.decision.id).map(|hit| hit.answer);
+                let answer = copy.filter(|copy| copy.total_cmp(&own).is_gt()).unwrap_or(own);
+                answer.matches().then(|| sought.hit(answer, ledger, asker))
+            })
+            .collect();
         hits.extend(others.into_iter().filter_map(|hit| hit.without(&held)));
-        hits.sort_by(|a, b| b.newest.cmp(&a.newest));
-        hits.sort_by_key(Hit::rank);
+        hits.sort_by(Hit::better);
         let heads: BTreeSet<String> = named.iter().map(|hit| hit.head.clone()).collect();
         let mut printed: BTreeSet<String> = BTreeSet::new();
         let mut kept: Vec<Hit> = Vec::new();
@@ -590,6 +751,7 @@ impl Recall {
                 kept.push(hit);
             }
         }
+        let named = kept.len();
         for hit in hits {
             let quoted = !hit.quotes.is_empty() && hit.quotes.iter().all(|q| printed.contains(q));
             if quoted || heads.contains(&hit.head) {
@@ -600,6 +762,7 @@ impl Recall {
         }
         Hits {
             hits: kept,
+            named,
             of: Matched {
                 phrases: self.phrases.len(),
                 words: self.words.len(),
@@ -609,23 +772,23 @@ impl Recall {
 
     /// The unit's hit, when it matches a term and holds lines to print: the owner's for most units, the decisions for a
     /// meeting.
-    fn hit(&self, unit: &Unit) -> Option<Hit> {
+    fn hit(&self, unit: &Unit, answer: Answer) -> Option<Hit> {
         match unit.tier {
-            Tier::Meetings => self.meeting(unit),
-            _ => self.said(unit),
+            _ if !answer.matches() => None,
+            Tier::Meetings => Recall::meeting(unit, answer),
+            _ => self.said(unit, answer),
         }
     }
 
     /// A matched record that holds the owner's lines prints them: its answers first, then the lines that hold the most
     /// of the search, newest first.
-    fn said(&self, unit: &Unit) -> Option<Hit> {
+    fn said(&self, unit: &Unit, answer: Answer) -> Option<Hit> {
         let said: Vec<&Numbered> = unit
             .lines
             .iter()
             .filter(|(_, line)| OWNER_QUOTE.is_match(line) || ANSWERED.is_match(line))
             .collect();
-        let matched = self.score(&unit.text());
-        if said.is_empty() || matched == Matched::default() {
+        if said.is_empty() {
             return None;
         }
         let (answers, mut rest): (Vec<&Numbered>, Vec<&Numbered>) =
@@ -650,8 +813,7 @@ impl Recall {
                 Some(_) => Nearness::Company,
                 None => Nearness::Elsewhere,
             },
-            matched,
-            titled: self.score(&unit.title),
+            answer,
             newest: said.iter().map(|(_, line)| newest(line)).max().unwrap_or_default(),
             head: unit.head(),
             lines: shown.iter().map(|(n, line)| format!(":{n} {}", line.trim())).collect(),
@@ -661,22 +823,20 @@ impl Recall {
     }
 
     /// A matched meeting prints its decision lines.
-    fn meeting(&self, unit: &Unit) -> Option<Hit> {
-        let matched = self.score(&unit.text());
+    fn meeting(unit: &Unit, answer: Answer) -> Option<Hit> {
         let decided: Vec<&Numbered> = unit
             .lines
             .iter()
             .filter(|(_, line)| line.starts_with("Decision:") || line.starts_with("- **Decided**"))
             .collect();
-        if matched == Matched::default() || decided.is_empty() {
+        if decided.is_empty() {
             return None;
         }
         Some(Hit {
             state: State::Unknown,
             tier: Tier::Meetings,
             near: Nearness::Elsewhere,
-            matched,
-            titled: self.score(&unit.title),
+            answer,
             newest: decided.iter().map(|(_, line)| newest(line)).max().unwrap_or_default(),
             head: format!("{} {} ({})", unit.task, unit.heading, unit.file),
             lines: decided
@@ -686,56 +846,5 @@ impl Recall {
             quotes: BTreeSet::new(),
             line_quotes: Vec::new(),
         })
-    }
-
-    /// Each current decision that matches, through its own text, the decisions it superseded, or the best record
-    /// that copies its words; a superseded decision prints under it.
-    fn ledger_hits(
-        &self,
-        ledger: &Ledger,
-        best: &HashMap<DecisionId, &Hit>,
-        title: impl Fn(&str) -> String,
-        asker: &Asker<'_, impl Tasks + ?Sized>,
-    ) -> Vec<Hit> {
-        let mut titles: HashMap<&str, String> = HashMap::new();
-        let mut hits = Vec::new();
-        for decision in ledger.current() {
-            let task = decision.task.as_deref().unwrap_or_default();
-            let named = titles.entry(task).or_insert_with(|| match task {
-                "" => String::new(),
-                task => title(task),
-            });
-            let older = ledger.replaced(decision.id);
-            let chain: Vec<&Decision> = [decision].into_iter().chain(older).collect();
-            let own = [named.clone()]
-                .into_iter()
-                .chain(chain.iter().map(|d| {
-                    let asked = d.asked.as_deref().unwrap_or_default();
-                    format!("{}\n{asked}\n{}", d.settles, d.words)
-                }))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let own = (self.score(&own), self.score(named));
-            let copy = best
-                .get(&decision.id)
-                .map_or(Default::default(), |hit| (hit.matched, hit.titled));
-            let (matched, titled) = own.max(copy);
-            if matched > Matched::default() {
-                let standing = asker.standing(ledger, decision);
-                hits.push(Hit {
-                    state: standing.state,
-                    tier: Tier::Ledger,
-                    near: standing.near,
-                    matched,
-                    titled,
-                    newest: decision.said.to_string(),
-                    head: standing.line(decision),
-                    lines: older.iter().map(|o| format!("supersedes {}", o.line())).collect(),
-                    quotes: chain.iter().map(|d| d.words.folded()).collect(),
-                    line_quotes: Vec::new(),
-                });
-            }
-        }
-        hits
     }
 }

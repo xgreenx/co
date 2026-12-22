@@ -1321,6 +1321,32 @@ fn each_hit_says_how_much_of_the_search_it_holds() -> Outcome {
     Ok(())
 }
 
+/// A whole question finds the decision of one line that answers it, though long task files hold more of its words.
+/// Break: rank by the count of the words held.
+#[test]
+fn a_whole_question_finds_the_decision_among_long_files() -> Outcome {
+    let mut records = Records::new();
+    let chat = "- the night clerks asked which shop should clean a cup before opening\n".repeat(40);
+    let intake = format!("{chat}- **Source:** {OWNER}, 2026-11-02: \"clean every shop\".\n");
+    for task in ["T-0002", "T-0003", "T-0004", "T-0005", "T-0006", "T-0007"] {
+        records.task(task, "Shops", &[("intake.md", &intake)]);
+        records.add(row(
+            "2026-11-03",
+            "chat:1",
+            "the clerks open the shop early",
+            "open early",
+        ))?;
+    }
+    let cups = records.add(row("2026-11-01", "chat:2", "clerks use the blue cup", "the blue one"))?;
+    let printed = records.recalled(&["Which cup should the night clerks use before opening?"])?;
+    assert_eq!(
+        printed.lines().next(),
+        Some(format!("{} [3 of 5 words]", cups.line()).as_str()),
+        "{printed}"
+    );
+    Ok(())
+}
+
 /// A blank term counts for nothing, and a search with none is refused.
 #[test]
 fn recall_needs_a_term() {
