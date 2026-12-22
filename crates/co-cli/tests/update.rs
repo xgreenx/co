@@ -42,10 +42,10 @@ use tempfile::TempDir;
 /// names it in a compiler-artifact line as cargo writes one, after a line that is not JSON, one that is no object and a
 /// library's artifact and before another binary's, counts its builds, takes SLOW seconds when set, and with MOVE set
 /// commits a change to build/rust during its first build; with EDIT set it leaves other text in build/company.toml
-/// before it reads its settings; its `install` writes the binary into cargo's install root, and as cargo does for
-/// two commits of one repository, installs again what its target folder already holds. The binary prints the tree it was built from, lists `msg`, `msg send` and `msg wait`
-/// as its commands, and like clap refuses an unknown flag; its --help fails when BROKEN is set, and the --help of the
-/// words LACKS names fails.
+/// before it reads its settings; its `install` writes the binary into cargo's install root, and as cargo does for two
+/// commits of one repository, installs again what its target folder already holds. The binary prints the tree it was
+/// built from, lists `msg`, `msg send` and `msg wait` as its commands, and like clap refuses an unknown flag; its
+/// --help fails when BROKEN is set, and the --help of the words LACKS names fails.
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
@@ -500,6 +500,7 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     assert_eq!(checkout.builds(), 2);
 }
 
+/// Break: build into a target folder that is not emptied, and the first pin's program is served.
 #[test]
 fn a_new_pin_serves_its_own_commit() {
     let checkout = Checkout::open();
