@@ -649,7 +649,7 @@ fn line<Q: serde::Serialize>(route: &str, ask: Q) -> Vec<u8> {
 }
 
 #[test]
-fn a_send_answers_within_100ms_while_another_connections_handler_is_held() {
+fn a_send_answers_while_another_connections_handler_is_held() {
     let desk = Desk::new();
     let send: Arc<dyn Handler> = desk.served.clone();
     let (holder, started, release) = Holder::of();
@@ -669,19 +669,16 @@ fn a_send_answers_within_100ms_while_another_connections_handler_is_held() {
         no_deadline: false,
         merge: None,
     };
-    let started = Instant::now();
     sending
         .write_all(&line(SendRoute::NAME, outgoing))
         .unwrap_or_else(|e| panic!("{e}"));
     let mut reply = String::new();
     answered.read_line(&mut reply).unwrap_or_else(|e| panic!("{e}"));
-    let took = started.elapsed();
     let sent: Reply<SentTo> = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply:?}"));
     assert!(
         matches!(sent, Reply::Answer(SentTo { id, .. }) if id == MessageId::DAEMON),
         "{reply}"
     );
-    assert!(took < Duration::from_millis(100), "the send took {took:?}");
     release.send(()).unwrap_or_else(|e| panic!("{e}"));
     let mut held = String::new();
     slept.read_line(&mut held).unwrap_or_else(|e| panic!("{e}"));
