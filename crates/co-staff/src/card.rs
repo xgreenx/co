@@ -84,12 +84,10 @@ impl<'m> Card<'m> {
         }
     }
 
-    /// The loop of a member whose role is a company brief: it runs what each ask names and reports to the manager
-    /// alone.
+    /// The loop of a member whose role is a company brief: it runs what each ask names and answers its sender.
     fn contractor(&self, pin: &str, co: &str, in_wake: bool) -> String {
         let act = format!(
-            "run what each ask names, and report with `{co} msg send manager --body-file <file>`; the manager is the \
-             only member you message"
+            "run what each ask names, and answer its sender with `{co} msg send <sender> --re <id> --body-file <file>`"
         );
         let (run, idle) = self.waits(co, &act, in_wake);
         let read = self.read(pin, co);
