@@ -103,6 +103,45 @@ fn a_read_row_naming_a_missing_file_fails() -> Outcome {
 }
 
 #[test]
+fn a_role_with_its_own_text_carries_it_in_place_of_core_and_card() -> Outcome {
+    let company = Pinned::open()?;
+    company.edit_roles(
+        "description = \"Reviews PRs.\"\n",
+        "description = \"Reviews PRs.\"\ntext = \"build/roles/reviewer.md\"\n",
+    )?;
+    let catalog = company.catalog()?;
+    let personality = company.personality(&catalog);
+    personality.sync()?;
+    let compose = company.compose(&catalog);
+    let refused = compose.agent(catalog.role("reviewer")?, &personality);
+    let refused = refused.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(
+        refused.contains("its text build/roles/reviewer.md is missing"),
+        "{refused}"
+    );
+    company
+        .root
+        .join("build/roles/reviewer.md")
+        .write("You taste each dish.\n")?;
+    let reviewer = compose.agent(catalog.role("reviewer")?, &personality)?;
+    let own = "<!-- build/roles/reviewer.md, verbatim -->\n\nYou taste each dish.\n";
+    assert!(reviewer.contains(own), "{reviewer}");
+    assert!(reviewer.contains("| roles/HABITS.md"), "{reviewer}");
+    assert!(reviewer.contains("Count the plates before you cook."), "{reviewer}");
+    for owned in ["**LN-59** Answer first.", "Verify each finding."] {
+        assert!(!reviewer.contains(owned), "{owned}");
+    }
+    let developer = compose.agent(catalog.role("developer")?, &personality)?;
+    assert!(developer.contains("**LN-59** Answer first."), "{developer}");
+    let loaded = compose.loaded();
+    assert!(
+        loaded.contains("agents/developer.md") && !loaded.contains("agents/reviewer.md"),
+        "{loaded:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -> Outcome {
     let company = Pinned::open()?;
     contract(&company)?;
