@@ -13,6 +13,9 @@ use co_core::company::{CHECKOUT, OWNER, WORK};
 use co_store::roster::FOLDER;
 use tempfile::TempDir;
 
+/// The conversation dev-8 sends a note from.
+const CONVERSATION: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
+
 /// A test store with one standing developer, and the home its work folder is under.
 struct Company {
     tasks: TempDir,
@@ -24,7 +27,8 @@ impl Company {
     fn hired() -> Company {
         let company = Company {
             tasks: tempfile::tempdir().expect("a store"),
-            home: tempfile::tempdir().expect("a home"),
+            // Short enough for a socket's path.
+            home: tempfile::tempdir_in("/tmp").expect("a home"),
         };
         let folder = company.tasks.path().join(FOLDER);
         fs::create_dir_all(&folder).expect("the staff folder");
@@ -44,6 +48,28 @@ impl Company {
             .env("HOME", self.home.path())
             .output()
             .expect("co memory runs")
+    }
+
+    /// What `co memory propose` prints as dev-8 sends `text` alone, from a conversation of its own.
+    fn asked(&self, text: &str) -> String {
+        let projects = self.home.path().join(".claude/projects/-w");
+        fs::create_dir_all(&projects).expect("the project's folder");
+        fs::write(projects.join(format!("{CONVERSATION}.jsonl")), "").expect("the transcript");
+        let body = self.home.path().join("note.txt");
+        fs::write(&body, text).expect("the note");
+        let output = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["memory", "propose", "--body-file"])
+            .arg(&body)
+            .env_clear()
+            .env("COMPANY_TASKS", self.tasks.path())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev-8")
+            .env("CLAUDE_CODE_SESSION_ID", CONVERSATION)
+            .env("HOME", self.home.path())
+            .output()
+            .expect("co memory propose runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        String::from_utf8(output.stdout).expect("text")
     }
 
     /// `co hook post` as dev-8, given Claude Code's PostToolUse input for `tool` on `file`: whether it succeeded.
@@ -219,4 +245,24 @@ fn a_store_check_counts_a_store_and_names_a_line_it_cannot_read() {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(!refused.status.success());
     assert!(stderr.contains("triggers.jsonl line 1: "), "{stderr}");
+}
+
+/// The memory pipeline's store is shown to no member, so a note is not held against it: a fact there that says the same
+/// brings no line. Break: search the store beside the notes.
+#[test]
+fn a_note_is_not_held_against_the_memory_store() {
+    let company = Company::hired();
+    let store = company.home.path().join(WORK).join("memory").join("store");
+    fs::create_dir_all(&store).expect("the store");
+    let same = "The kiln cools for nine hours before anybody opens it.";
+    let fact = format!(r#"{{"type": "fact", "id": 9, "kind": "rule", "text": "{same}", "about": [], "cites": []}}"#);
+    fs::write(store.join("graph.jsonl"), format!("{fact}\n")).expect("the export");
+    for empty in ["applies.jsonl", "triggers.jsonl"] {
+        fs::write(store.join(empty), "").expect("an empty file");
+    }
+
+    let asked = company.asked(same);
+    assert!(asked.contains(&format!("text: {same}")), "{asked}");
+    assert!(!asked.contains("F9"), "{asked}");
+    assert!(asked.starts_with("No note and no decision is near it.\n"), "{asked}");
 }

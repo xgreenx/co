@@ -60,7 +60,6 @@ use cmd::{
 use co_core::company::SAMPLE;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
 use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
-use co_memory::HeldRoles;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_store::publish::{LOG, Spawn};
@@ -441,16 +440,6 @@ impl<'a> Company<'a> {
             .member(session)
             .map_or(session.id.as_str(), |member| directory.label(member))
             .to_owned())
-    }
-
-    /// The fact roles the caller holds, as the company's directory in `store` gives its member's roles; none when it
-    /// is no member.
-    pub fn held_roles(&self, store: &Store) -> Result<HeldRoles, Refusal> {
-        let session = self.session()?;
-        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
-        Ok(directory
-            .member(session)
-            .map_or_else(HeldRoles::default, |member| HeldRoles::of(directory.held_by(member))))
     }
 
     /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation, as

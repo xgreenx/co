@@ -36,7 +36,8 @@ A decision `P-…` needs no note either, unless an exact event brings it.
 3. How do you know? `source` is P-…, D-…, M-…, owner/repository/path, a pull request's link, or `session` for something
    you ran: then quote what the command answered, not your own words. `quote` is the words that stand there, `…` for words
    left out; a P-… or D-… needs none.
-4. Do we have it already? `touches` names a note or memory it `extends` or `replaces`. If one says the same, send none.
+4. Do we have it already? If a note, a decision or a line members read says the same, send none. `touches` names a note
+   it `extends` or `replaces`.
 5. Who needs it? `roles`, or `all`. `repositories` stays `all`, unless the note itself is about one.
 
 Copy lines, don't retell them. No moment, or no harm without it? Then it isn't worth a note, and that is a good answer.
