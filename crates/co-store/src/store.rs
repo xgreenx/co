@@ -559,8 +559,11 @@ impl Store {
                 return Ok(Some(current));
             }
             let directory = self.root.join(folder);
+            let Some(names) = self.older(folder)? else {
+                return Ok(None);
+            };
             let mut older = Vec::new();
-            for name in self.older(folder)? {
+            for name in names {
                 let file = directory.join(&name);
                 older.push(
                     OnDisk(&file)

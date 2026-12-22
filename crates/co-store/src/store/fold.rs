@@ -126,7 +126,9 @@ impl Store {
     fn since(&self, folder: &str, seen: &Seen) -> Result<Option<Pass>, StoreError> {
         let directory = self.root.join(folder);
         self.uncrossed(folder, || {
-            let names = self.older(folder)?;
+            let Some(names) = self.older(folder)? else {
+                return Ok(None);
+            };
             let stat = Stat::each(&directory, &names);
             if seen.stat.as_ref() == Some(&stat) {
                 return Ok(Some(Some(Pass {
@@ -147,7 +149,7 @@ impl Store {
                     Some(_) => {}
                 }
             }
-            if self.older(folder)? != names {
+            if self.older(folder)?.as_ref() != Some(&names) {
                 return Ok(None);
             }
             if !seen.reads.keys().all(|key| reads.found.contains_key(key)) {
@@ -181,23 +183,25 @@ impl Store {
     }
 
     /// The message log's older files, oldest first, by the number in their name; a task's log is its current file
-    /// alone. A link or a folder is none of them.
-    pub(super) fn older(&self, folder: &str) -> Result<Vec<OsString>, StoreError> {
+    /// alone. A link or a folder is none of them. None where a listed file is gone: a rename crossed the listing.
+    pub(super) fn older(&self, folder: &str) -> Result<Option<Vec<OsString>>, StoreError> {
         let directory = self.root.join(folder);
-        let mut names: Vec<OsString> = self
-            .logs(folder)?
-            .into_iter()
-            .filter(|name| {
-                let path = directory.join(name);
-                path.is_file() && !path.is_symlink()
-            })
-            .collect();
+        let mut names = Vec::new();
+        for name in self.logs(folder)? {
+            let path = directory.join(&name);
+            match fs::symlink_metadata(&path) {
+                Ok(info) if info.is_file() => names.push(name),
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(source) => return Err(StoreError::Io { path, source }),
+            }
+        }
         names.sort_by(|a, b| {
             Number::of(a)
                 .cmp(&Number::of(b))
                 .then_with(|| a.as_bytes().cmp(b.as_bytes()))
         });
-        Ok(names)
+        Ok(Some(names))
     }
 
     /// Every name in the message log's folder that ends in `.jsonl`, but its current file's, of any kind: a link or a

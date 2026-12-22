@@ -1427,8 +1427,9 @@ fn a_write_folds_its_own_lines_into_a_copy() {
     assert_eq!(*store.fold(MESSAGES, &mut fold, count).expect("the fold"), 2);
 }
 
-/// A file renamed again while each read of the log runs is no busy log: the read and the fold refuse it and name it.
-/// Break: read again without a bound, and neither ever refuses.
+/// A file renamed again while each read of the log runs is no busy log: the read and the fold refuse it and name it,
+/// and one that gives the log gives the whole of it. Breaks: read again without a bound, and neither ever refuses; take
+/// a listed file that is gone for none, and a read leaves its line out.
 #[test]
 fn a_log_renamed_under_every_read_is_refused() {
     let fixture = GitStore::opened();
@@ -1439,11 +1440,12 @@ fn a_log_renamed_under_every_read_is_refused() {
     fs::rename(log.join(CURRENT), older(1)).expect("the older file");
     let renaming = AtomicBool::new(true);
     // A read no rename crossed gives the log: the next one is tried, for a minute in all.
-    let last = |read: &dyn Fn() -> Result<(), StoreError>| {
+    let last = |read: &dyn Fn() -> Result<String, StoreError>| {
         let started = Instant::now();
         loop {
             let given = read();
-            if given.is_err() || started.elapsed() > Duration::from_secs(60) {
+            let whole = given.as_ref().is_ok_and(|text| text.trim_end() == message("a"));
+            if !whole || started.elapsed() > Duration::from_secs(60) {
                 break given;
             }
         }
@@ -1455,10 +1457,14 @@ fn a_log_renamed_under_every_read_is_refused() {
                 n += 1;
             }
         });
-        let read = last(&|| store.read_log(MESSAGES).map(|_| ()));
+        let read = last(&|| store.read_log(MESSAGES));
         let folded = last(&|| {
-            let mut fold = Fold::new(());
-            store.fold(MESSAGES, &mut fold, |(), _| Ok(())).copied()
+            let mut fold = Fold::new(String::new());
+            let step = |text: &mut String, data: &[u8]| {
+                text.push_str(&String::from_utf8_lossy(data));
+                Ok::<_, StoreError>(())
+            };
+            store.fold(MESSAGES, &mut fold, step).cloned()
         });
         renaming.store(false, Ordering::SeqCst);
         (read, folded)
