@@ -561,7 +561,10 @@ impl TokenCache {
 
     /// Keeps `token` no longer; a newer one for the repository stays.
     pub fn forget(&self, repo: &str, token: &str) {
-        self.ask("erase", &TokenCache::request(repo, Some(token)), None);
+        // Git before 2.42 erases the repository's token whatever password the request names.
+        if self.get(repo).as_deref() == Some(token) {
+            self.ask("erase", &TokenCache::request(repo, Some(token)), None);
+        }
     }
 
     /// git's credential helper `erase`: GitHub refused the token, so it is kept no longer.
