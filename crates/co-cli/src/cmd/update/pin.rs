@@ -4,6 +4,7 @@
 use std::fmt;
 
 use co_core::Repo;
+use co_core::company::PROGRAM_REPOSITORY;
 use co_github::{ActionsRun, Conclusion, GitHub, GitHubError};
 use serde::Deserialize;
 
@@ -27,6 +28,9 @@ pub enum PinError {
         "{PIN}: co-cli has a git address `https://github.com/<owner>/<repo>` and a rev of 40 characters, or a path"
     )]
     Line,
+    /// The line names a repository that is not the company's `program`.
+    #[error("{PIN} names {0}, but the company's settings take co from {PROGRAM_REPOSITORY}")]
+    Elsewhere(Repo),
     /// GitHub did not answer.
     #[error("GitHub did not say whether {pin} is on main with its checks passed: {error}")]
     Unread {
@@ -85,6 +89,7 @@ impl Pin {
             .strip_prefix("https://github.com/")
             .and_then(|name| name.parse::<Repo>().ok());
         match repo {
+            Some(repo) if whole && repo.as_str() != PROGRAM_REPOSITORY => Err(PinError::Elsewhere(repo)),
             Some(repo) if whole => Ok(Some(Pin { repo, rev })),
             _ => Err(PinError::Line),
         }

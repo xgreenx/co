@@ -21,6 +21,7 @@ use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Job, Step, Tell, Told, Tree, Update, UpdateArgs,
 };
 use co_cli::{Cli, Company, Context};
+use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, SystemClock, Unwound, WATCHER};
 use co_fixtures::github::{FakeGitHub, Repo};
@@ -263,9 +264,11 @@ impl Checkout {
         self.merged();
     }
 
-    /// Pins `rev` of the repository o/co.
+    /// Pins `rev` of the company's `program`.
     fn pin(&self, rev: &str) {
-        self.depend(&format!(r#"{{ git = "https://github.com/o/co", rev = "{rev}" }}"#));
+        self.depend(&format!(
+            r#"{{ git = "https://github.com/{PROGRAM_REPOSITORY}", rev = "{rev}" }}"#
+        ));
     }
 
     /// The name of the binary of `rev` with HEAD's settings.
@@ -284,10 +287,12 @@ impl Checkout {
         self.update_by(&self.env, &heard, 0, github)
     }
 
-    /// GitHub, whose o/co has this checkout's history and the checks `runs` of `rev`.
+    /// GitHub, whose `program` repository has this checkout's history and the checks `runs` of `rev`.
     fn github(&self, rev: &str, runs: Vec<ActionsRun>) -> FakeGitHub {
         let mut github = FakeGitHub::cloned(&self.root);
-        github.head_runs_at.insert(("o/co".to_owned(), rev.to_owned()), runs);
+        github
+            .head_runs_at
+            .insert((PROGRAM_REPOSITORY.to_owned(), rev.to_owned()), runs);
         github
     }
 
@@ -433,11 +438,11 @@ impl Fails for Tree {
     }
 }
 
-/// A run of the checks of `rev` on o/co's main that ended in success.
+/// A run of the checks of `rev` on its repository's main that ended in success.
 fn checked(rev: &str) -> ActionsRun {
     ActionsRun {
         path: ".github/workflows/ci.yml".to_owned(),
-        head_repo: "o/co".to_owned(),
+        head_repo: PROGRAM_REPOSITORY.to_owned(),
         head_branch: "main".to_owned(),
         head_sha: rev.to_owned(),
         status: "completed".to_owned(),
@@ -476,7 +481,7 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
         .expect("a call");
     assert_eq!(
         argv,
-        format!("install --git https://github.com/o/co --rev {rev} --locked --force co-cli")
+        format!("install --git https://github.com/{PROGRAM_REPOSITORY} --rev {rev} --locked --force co-cli")
     );
     assert!(Path::new(&folder).ends_with("main/build/co"), "{folder}");
     assert!(
@@ -619,7 +624,9 @@ fn a_line_that_names_no_whole_commit_stops_the_update() {
         r#"{ git = "https://github.com/o/co", branch = "main" }"#.to_owned(),
         r#"{ git = "https://github.com/o/co", rev = "0123456" }"#.to_owned(),
         format!(r#"{{ git = "https://elsewhere.example/o/co", rev = "{rev}" }}"#),
-        format!(r#"{{ git = "https://github.com/o/co", rev = "{rev}", path = "../rust/crates/co-cli" }}"#),
+        format!(
+            r#"{{ git = "https://github.com/{PROGRAM_REPOSITORY}", rev = "{rev}", path = "../rust/crates/co-cli" }}"#
+        ),
         r#""1""#.to_owned(),
     ] {
         checkout.depend(&line);
@@ -636,6 +643,33 @@ fn a_line_that_names_no_whole_commit_stops_the_update() {
         assert!(ran.err.contains("build/co/Cargo.toml"), "{line}: {}", ran.err);
     }
     assert!(!checkout.bin.join("co-current").exists());
+}
+
+/// Break: take the pin's own repository for the company's, and its passed checks let another's code be built.
+#[test]
+fn a_commit_of_another_repository_is_not_built() {
+    let checkout = Checkout::open();
+    let rev = checkout.git(&["rev-parse", "HEAD"]);
+    let other = "o/other";
+    checkout.depend(&format!(r#"{{ git = "https://github.com/{other}", rev = "{rev}" }}"#));
+    let mut github = FakeGitHub::cloned(&checkout.root);
+    let passed = ActionsRun {
+        head_repo: other.to_owned(),
+        ..checked(&rev)
+    };
+    github
+        .head_runs_at
+        .insert((other.to_owned(), rev.clone()), vec![passed]);
+
+    let ran = checkout.update_from(&github);
+
+    let stopped = Failed {
+        tree: None,
+        step: Step::Unproven,
+    };
+    assert_eq!(ran.told(), [stopped], "{}", ran.err);
+    assert!(ran.err.contains(PROGRAM_REPOSITORY), "{}", ran.err);
+    assert_eq!(checkout.builds(), 0);
 }
 
 #[test]
