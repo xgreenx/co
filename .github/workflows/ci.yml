@@ -119,10 +119,11 @@ jobs:
           JOB: ${{ matrix.id }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
-  # GitHub gives a job up when no macOS machine takes it within 15 minutes. Such a job ends as cancelled and hands on no
-  # output, and the next one tries again. A job that had a machine is the last, whatever its result.
+  # GitHub gives a job up when no macOS machine takes it within 15 minutes. Its result is `abandoned`,
+  # which GitHub's documentation does not list, or `cancelled`, and it hands on no output: the next one tries again. A job
+  # that had a machine is the last, whatever its result.
   macos:
-    name: Lints and tests on macOS
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
@@ -143,7 +144,7 @@ jobs:
 
   macos-again:
     name: Lints and tests on macOS, second try
-    if: ${{ !cancelled() && needs.macos.result == 'cancelled' && !needs.macos.outputs.machine }}
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos.result) && !needs.macos.outputs.machine }}
     needs: [macos]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -155,7 +156,7 @@ jobs:
 
   macos-last:
     name: Lints and tests on macOS, third try
-    if: ${{ !cancelled() && needs.macos-again.result == 'cancelled' && !needs.macos-again.outputs.machine }}
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos-again.result) && !needs.macos-again.outputs.machine }}
     needs: [macos-again]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -182,7 +183,7 @@ jobs:
           echo "Linux: $LINUX; macOS: $MACOS; passed: $PASSED"
           [ "$LINUX" = "success yes yes" ]
           [ "$PASSED" = yes ]
-          case "$MACOS" in
+          case "${MACOS//abandoned/cancelled}" in
             "success skipped skipped" | "cancelled success skipped" | "cancelled cancelled success") ;;
             *) exit 1 ;;
           esac
