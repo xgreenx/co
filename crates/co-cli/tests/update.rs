@@ -6,9 +6,11 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -118,6 +120,22 @@ impl Tell for Heard {
             return Err(Refusal::new("co daemon not answering"));
         }
         Ok(Told::Now)
+    }
+}
+
+/// An update's output that hands on each piece as it is written.
+struct Handed(Sender<String>);
+
+impl Write for Handed {
+    fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+        self.0
+            .send(String::from_utf8_lossy(piece).into_owned())
+            .map_err(io::Error::other)?;
+        Ok(piece.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -720,14 +738,38 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
     lock.lock().expect("held");
 
     thread::scope(|scope| {
-        let waiting = scope.spawn(|| checkout.update(&[]));
-        thread::sleep(Duration::from_secs(1));
-        assert!(!waiting.is_finished(), "the update waits for the lock");
+        let (says, said) = mpsc::channel();
+        let checkout = &checkout;
+        let waiting = scope.spawn(move || {
+            let heard = Heard {
+                launches: checkout.launches.clone(),
+                deaf: false,
+                failures: Mutex::new(Vec::new()),
+            };
+            let update = Update {
+                checkout: checkout.root.clone(),
+                builds: checkout._folder.path().join("co-update"),
+                github: &FakeGitHub::new(),
+                env: &checkout.env,
+                tell: &heard,
+                min_free: 0,
+            };
+            let mut err = Vec::new();
+            let result = update.run(&mut Handed(says), &mut err);
+            (result, String::from_utf8_lossy(&err).into_owned())
+        });
+        let mut first = String::new();
+        while !first.ends_with('\n') {
+            first += &said
+                .recv_timeout(Duration::from_secs(60))
+                .expect("the update says it waits");
+        }
+        assert_eq!(first, "co update: waiting for the update that runs\n");
         let tree = checkout.commit("two");
         lock.unlock().expect("released");
-        let ran = waiting.join().expect("the update");
+        let (result, err) = waiting.join().expect("the update");
 
-        assert_eq!(ran.result, Ok(()), "{}", ran.err);
+        assert_eq!(result, Ok(()), "{err}");
         assert_eq!(checkout.current(), format!("co-{tree}"));
     });
 }

@@ -590,7 +590,7 @@ fn the_text_prints_the_messages_alone() {
     );
 }
 
-/// Python: `math.ceil` of the window left.
+/// The mod waits whole seconds, never fewer than the window has left.
 #[test]
 fn a_window_still_running_is_its_whole_seconds_rounded_up() {
     let member = Member::with(Scripted::new().then(&Delivery::Wait(Duration::from_millis(41_200))));
@@ -600,8 +600,8 @@ fn a_window_still_running_is_its_whole_seconds_rounded_up() {
     );
 }
 
-/// Nothing to deliver, or a session the daemon refuses, is the empty prompt with exit 0, as Python's; the text
-/// prints nothing.
+/// Nothing to deliver, or a session the daemon refuses, is the empty prompt with exit 0; the text prints
+/// nothing.
 #[test]
 fn nothing_or_a_refusal_is_the_empty_prompt() {
     let empty = "{\"ids\": [], \"wait_s\": 0, \"reminder\": \"\"}\n";
