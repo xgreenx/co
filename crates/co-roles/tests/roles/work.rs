@@ -30,7 +30,13 @@ trait Tree {
 
 impl Tree for Path {
     fn git(&self, args: &[&str]) -> Outcome<String> {
-        let done = Command::new("git").current_dir(self).args(args).output()?;
+        // A fetch or a commit leaves git's upkeep running behind it, whose lock file would come and go between two looks
+        // at a folder.
+        let done = Command::new("git")
+            .current_dir(self)
+            .args(["-c", "maintenance.auto=false"])
+            .args(args)
+            .output()?;
         if !done.status.success() {
             let why = String::from_utf8_lossy(&done.stderr);
             return Err(format!("git {args:?} in {}: {why}", self.display()).into());
