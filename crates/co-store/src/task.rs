@@ -43,7 +43,7 @@ pub enum Step {
     Execution,
     /// Its knowledge step.
     Knowledge,
-    /// Its lessons.
+    /// What its members learned.
     Learning,
     /// Done.
     Done,

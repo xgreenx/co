@@ -41,8 +41,7 @@ impl FromIterator<ToldLine> for ToldLines {
 }
 
 impl ToldLines {
-    /// What `build` tells a member of each of `roles`, less the company lessons at a prompt's end, whose
-    /// place notes take. A text that does not read is logged and tells nothing.
+    /// What `build` tells a member of each of `roles`. A text that does not read is logged and tells nothing.
     pub fn of(build: &Build, roles: &[String]) -> ToldLines {
         let own = roles.iter().flat_map(|role| {
             [
