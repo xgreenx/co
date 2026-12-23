@@ -1,7 +1,7 @@
 //! Asks nobody has begun: ten minutes after a member got one, a first read of a pull request moves to a free member of
 //! the same role. Any that stays is told once: a review to its reader, and each to its asker, with what the member
-//! does now. One that stood open before the duty first looked, that is older than a day, or whose pull request merged
-//! or closed is no news.
+//! does now. One that stood open when the daemon started, that is older than a day, or whose pull request merged or
+//! closed is no news.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -60,25 +60,38 @@ pub struct Unbegun<A> {
 
 /// When each open ask's time began to run.
 #[derive(Debug, Default)]
-pub struct Clocks(BTreeMap<Held, Timestamp>);
+pub struct Clocks {
+    began: BTreeMap<Held, Timestamp>,
+    /// The open asks that get no time: those of the first look, and those that ran out with too many others. None
+    /// before that look.
+    passed_over: Option<BTreeSet<Held>>,
+}
 
 impl Clocks {
-    /// Begins the time of each of `open` that has none at `now`, begins anew one that ran into a hold that began at
-    /// `held`, and forgets every other ask.
+    /// Begins the time of each of `open` that has none at `now`, but for those passed over, begins anew one that ran
+    /// into a hold that began at `held`, and forgets every other ask.
     fn run(&mut self, open: &BTreeSet<Held>, held: Option<Timestamp>, now: Timestamp) {
-        self.0.retain(|ask, _| open.contains(ask));
-        for ask in open {
-            let began = self.0.entry(ask.clone()).or_insert(now);
+        self.began.retain(|ask, _| open.contains(ask));
+        let passed_over = self.passed_over.get_or_insert_with(|| open.clone());
+        passed_over.retain(|ask| open.contains(ask));
+        for ask in open.difference(passed_over) {
+            let began = self.began.entry(ask.clone()).or_insert(now);
             if held.is_some_and(|held| held > *began) {
                 *began = now;
             }
         }
     }
 
+    /// Takes the time from `asks`, until each leaves its queue.
+    fn pass_over(&mut self, asks: Vec<Held>) {
+        self.began.retain(|ask, _| !asks.contains(ask));
+        self.passed_over.get_or_insert_default().extend(asks);
+    }
+
     /// The asks whose time is over at `now`.
     fn over(&self, now: Timestamp) -> Vec<Held> {
         let over = |began: &Timestamp| *began + BEGIN <= now;
-        self.0
+        self.began
             .iter()
             .filter(|(_, began)| over(began))
             .map(|(ask, _)| ask.clone())
@@ -87,7 +100,7 @@ impl Clocks {
 
     /// When the next ask's time ends after `now`.
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
-        self.0
+        self.began
             .values()
             .map(|began| *began + BEGIN)
             .filter(|end| *end > now)
@@ -95,9 +108,9 @@ impl Clocks {
     }
 }
 
-/// The asks told, each once, and those that stood open at the duty's first look; none before that look.
+/// The asks told, each once.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct UnbegunTold(Option<BTreeSet<Held>>);
+pub struct UnbegunTold(BTreeSet<Held>);
 
 /// Why a pass stopped.
 #[derive(Debug, Error)]
@@ -335,11 +348,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
         });
         let held = self.staff.members()?.roster.last_held().map(Timestamp::from);
         self.clocks.run(&open, held, now);
-        let Some(told) = &mut told.0 else {
-            told.0 = Some(open);
-            return Ok(Vec::new());
-        };
-        told.retain(|ask| open.contains(ask));
+        told.0.retain(|ask| open.contains(ask));
         let over = self.clocks.over(now).into_iter();
         let waiting: Vec<(Held, Over)> = over
             .filter_map(|held| self.over(&held).map(|over| (held, over)))
@@ -359,7 +368,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
             match review.as_ref().and_then(|review| review.turn.as_ref()) {
                 Some(Turn::Ahead) => continue,
                 Some(Turn::Came(at)) if *at + BEGIN > now => {
-                    self.clocks.0.insert(held, *at);
+                    self.clocks.began.insert(held, *at);
                     continue;
                 }
                 Some(Turn::Came(_)) | None => {}
@@ -372,7 +381,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
         let new: Vec<Held> = due
             .iter()
             .map(|(held, ..)| held)
-            .filter(|held| !told.contains(*held))
+            .filter(|held| !told.0.contains(*held))
             .cloned()
             .collect();
         if new.len() > MOST {
@@ -380,7 +389,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
                 "{} asks ran ten minutes unbegun at once, so none of them is told.",
                 new.len()
             );
-            told.extend(new);
+            self.clocks.pass_over(new);
             return Ok(vec![Tell::notice(TEAM_LEAD, text, Wake::Ride)]);
         }
         let mut tells = Vec::new();
@@ -390,7 +399,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
             {
                 continue;
             }
-            if told.insert(held) {
+            if told.0.insert(held) {
                 tells.extend(self.tells(&over, review.as_ref(), &between, now));
             }
         }

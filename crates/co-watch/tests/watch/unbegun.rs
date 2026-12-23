@@ -321,15 +321,18 @@ fn an_ask_on_a_decision_or_to_several_stays() {
     );
 }
 
-/// Break: begin the time of what stands open at the duty's first look, and ten minutes later all of it is told.
+/// Break: begin the time of what stands open at the first look, and ten minutes later the review moves and the
+/// question is told.
 #[test]
-fn what_stood_open_at_the_first_look_is_told_to_nobody() {
+fn what_stood_open_at_the_start_neither_moves_nor_is_told() {
     let mut asks = Asks::unlooked();
-    asks.desk.at("2026-12-18T09:00:00Z");
-    asks.ask(AUTHOR, &[FIRST], "Which port does the drill use?");
+    asks.desk.at("2026-12-18T09:55:00Z");
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.ask(AUTHOR, &[ARCHITECT], "Which port does the drill use?");
     asks.told("2026-12-18T10:00:00Z");
     assert_eq!(asks.told("2026-12-18T10:10:00Z"), Vec::<String>::new());
-    asks.ask(AUTHOR, &[FIRST], "And which host?");
+    assert!(asks.queues().contains(&holding(FIRST, AUTHOR, None)));
+    asks.ask(AUTHOR, &[ARCHITECT], "And which host?");
     asks.told("2026-12-18T10:11:00Z");
     assert_eq!(asks.told("2026-12-18T10:21:00Z"), [AUTHOR], "what came since");
 }
@@ -358,9 +361,9 @@ fn an_ask_older_than_a_day_or_of_a_merged_request_neither_moves_nor_is_told() {
     }
 }
 
-/// Break: tell each of more than ten.
+/// Breaks: tell each of more than ten; or leave their time running, and the next pass moves them.
 #[test]
-fn more_than_ten_at_once_are_one_word_to_a_team_lead() {
+fn more_than_ten_at_once_are_one_word_to_a_team_lead_and_stay() {
     let at_once = |count: usize| {
         let mut asks = Asks::new();
         asks.desk.hire(LEAD, &name(LEAD), TEAM_LEAD);
@@ -374,6 +377,16 @@ fn more_than_ten_at_once_are_one_word_to_a_team_lead() {
     };
     assert_eq!(at_once(10), [AUTHOR; 10]);
     assert_eq!(at_once(11), [LEAD]);
+
+    let mut asks = Asks::new();
+    asks.desk.hire(LEAD, &name(LEAD), TEAM_LEAD);
+    for _ in 0..11 {
+        asks.ask(AUTHOR, &[FIRST], &review());
+    }
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), [LEAD]);
+    asks.told("2026-12-18T10:10:05Z");
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None); 11]);
 }
 
 /// Break: tell the member asked too, or move the question.
