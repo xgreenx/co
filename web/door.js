@@ -59,7 +59,7 @@ async function wait({ code, pass, until }) {
   place.replaceChildren(
     el('h1', '', 'Type this code to your manager'),
     el('p', 'code', code),
-    el('p', 'quiet', `In your own chat with them, until ${clock(new Date(until))}. This page then opens by itself.`),
+    el('p', 'quiet', `By hand, in your own chat with them, until ${clock(new Date(until))}: a pasted code does not count. This page then opens by itself.`),
   )
   for (;;) {
     const at = await send('enter', pass)

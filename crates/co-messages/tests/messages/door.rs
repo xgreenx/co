@@ -193,7 +193,7 @@ fn a_browser_is_let_in_once_on_the_code_the_owner_typed() {
     assert!(matches!(again, DoorError::NoCode(_)), "{again}");
 }
 
-/// Breaks: take a prompt the app wrote, a pasted text, one from before the knock or one to another member; or find the
+/// Breaks: take a prompt the app wrote, a pasted text or say of one that nobody typed it, one from before the knock or one to another member; or find the
 /// code inside a longer word.
 #[test]
 fn a_code_counts_only_as_the_owner_types_it_to_the_manager_who_uses_it() {
@@ -212,11 +212,14 @@ fn a_code_counts_only_as_the_owner_types_it_to_the_manager_who_uses_it() {
         &format!("<pasted_content id=\"1\">{first}</pasted_content> what is it?"),
         true,
     );
-    refused(&first);
-    desk.said(DEV, &first.to_string(), true);
-    refused(&first);
-    desk.said(BOSS, &format!("x{first}y"), true);
-    refused(&first);
+    let pasted = desk.let_in(BOSS, &first, "Safari").expect_err("it was pasted");
+    assert!(matches!(pasted, DoorError::Pasted(_)), "{pasted}");
+    let second = desk.knock().code;
+    refused(&second);
+    desk.said(DEV, &second.to_string(), true);
+    refused(&second);
+    desk.said(BOSS, &format!("x{second}y"), true);
+    refused(&second);
 
     desk.said(BOSS, &first.to_string(), true);
     let member = desk.let_in(DEV, &first, "Safari").expect_err("a developer");

@@ -120,6 +120,15 @@ impl Door<'_> {
             .map_err(|unanswered| NoAnswer::from(&unanswered)))
     }
 
+    /// What a question of the browser gets in place of its answer; none for one that is let in.
+    pub(crate) fn shut(&self) -> Result<Option<Answer>, RequestError> {
+        Ok(match self.lets(false)? {
+            Ok(true) => None,
+            Ok(false) => Some(Answer::Forbidden),
+            Err(reason) => Some(Answer::Without(reason)),
+        })
+    }
+
     /// Gives the browser a code to show.
     pub(crate) fn knock(&self) -> Result<Answer, RequestError> {
         let Some(browser) = self.head.browser()? else {
