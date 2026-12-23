@@ -310,7 +310,8 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
     assert_eq!(case.inbox("team-lead"), [told]);
 }
 
-/// Break: tell the linker or the manager beside the lead, or drop the notice from the link.
+/// Break: tell the linker or the manager beside the lead, or drop the notice from the link. The staffed task holds one
+/// open PR of the developer already.
 #[test]
 fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let case = Case::new();
@@ -334,7 +335,7 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let last = format!(
-        "{}: dry-developer owns 1 open row and has 1 open pull request; no other row waits for them. Free rows that \
+        "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
          fit: none.",
         case.task
     );
