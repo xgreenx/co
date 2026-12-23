@@ -131,7 +131,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    ```
    It gets both messages at its next prompt, and its card, `co staff card`, at each start.
 
-**The role prompts** come from a second repository, `[personality] repo` in `roles.toml`, at the commit named there. `co roles gen` writes them to `.claude/agents`. That repository holds `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each role's `card`, and the files that `read` and `[[personality.start]]` name. `docs/org.md` has one row for each card, which goes into that role's prompt. A role with a `text` uses that file of yours instead of its card.
+**The role prompts** come from a second repository, `[personality] repo` in `roles.toml`, at the commit named there. `co roles gen` writes them to `.claude/agents`. Commit that folder to `main` and push it: a member reads its prompt from the commit its card names, never from the files beside it. That repository holds `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each role's `card`, and the files that `read` and `[[personality.start]]` name. `docs/org.md` has one row for each card, which goes into that role's prompt. A role with a `text` uses that file of yours instead of its card.
 
 ## Test
 
