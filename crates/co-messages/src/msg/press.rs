@@ -63,7 +63,7 @@ pub enum NotPressed {
     #[error(transparent)]
     NotNow(#[from] NotNow),
     /// Members hold the pull request it merges, one line each.
-    #[error("item {0} can't be pressed: {}", .1.join(" "))]
+    #[error("item {0} can't be pressed: {why}", why = .1.join(" "))]
     OnHold(u32, Vec<String>),
     /// Nobody can tell who holds the pull request it merges.
     #[error("the members' names did not read: {0}")]
