@@ -467,6 +467,10 @@ impl Carries for MainMerge {
         Ok(true)
     }
 
+    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
+        Ok(true)
+    }
+
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _urls: &[&str]) {}

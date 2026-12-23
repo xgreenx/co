@@ -244,3 +244,22 @@ fn what_came_after_the_owner_read_a_merge_is_told_apart() -> Outcome {
     assert!(why.contains("goes into release now"), "{why}");
     Ok(())
 }
+
+/// Break: take the base or the method from anywhere else than GitHub and the company's settings, and the act's button is
+/// closed from its first minute.
+#[test]
+fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
+    let desk = Desk::open()?;
+    let mut co = desk.co("manager");
+    let pr: PullRequestRef = URL.parse()?;
+    let github = github();
+    let read = co.merge_of(&github, &pr, true)?;
+    let Act::Merge { how, .. } = read else {
+        return Err(format!("no merge: {read:?}").into());
+    };
+    assert_eq!(read, merge(how, true)?);
+    desk.ready(&github, &read)?;
+    assert_eq!(co.merge_of(&github, &pr, false)?, merge(how, false)?);
+    assert_eq!(co.approval_of(&github, &pr)?, approval()?);
+    Ok(())
+}
