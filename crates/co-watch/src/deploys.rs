@@ -105,9 +105,9 @@ impl DeployRow {
         Ok(file.deploy)
     }
 
-    /// Its key in the duty's record.
-    fn key(&self) -> String {
-        format!("{}/{}", self.repo, self.workflow)
+    /// The key of its runs that `event` started in the duty's record.
+    fn key(&self, event: &str) -> String {
+        format!("{}/{} {event}", self.repo, self.workflow)
     }
 }
 
@@ -194,7 +194,7 @@ pub struct Deploys<G, S> {
 /// What the deployments duty keeps between passes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DeploysTold {
-    /// Of each workflow read before, the listed runs that had ended, each with the attempt that did.
+    /// Of each workflow and event read before, the listed runs that had ended, each with the attempt that did.
     #[serde(default)]
     pub ended: BTreeMap<String, BTreeMap<u64, u64>>,
     /// Who started a run that is not known to have ended.
@@ -226,15 +226,12 @@ enum NotWritten {
 }
 
 impl<G: GitHub, S: Staffed> Deploys<G, S> {
-    /// Writes the end of each run of `row` that `told` does not hold ended, and counts it from then on. The first look
-    /// at a workflow writes nothing: its runs ended before anybody followed it. One that is not written is tried again
-    /// at the next look.
-    fn look(&self, row: &DeployRow, told: &mut DeploysTold) -> Result<(), GitHubError> {
-        let mut runs = Vec::new();
-        for event in &row.events {
-            runs.extend(self.github.runs(&row.repo, &row.workflow, event, None)?);
-        }
-        let before = told.ended.get(&row.key());
+    /// Writes the end of each run of `row` that `event` started and `told` does not hold ended, and counts it from then
+    /// on. The first look at such runs writes nothing: they ended before anybody followed them. One that is not written
+    /// is tried again at the next look.
+    fn look(&self, row: &DeployRow, event: &str, told: &mut DeploysTold) -> Result<(), GitHubError> {
+        let runs = self.github.runs(&row.repo, &row.workflow, event, None)?;
+        let before = told.ended.get(&row.key(event));
         let mut ended = BTreeMap::new();
         for run in &runs {
             let Some(how) = &run.conclusion else { continue };
@@ -261,7 +258,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
             told.started.remove(&link);
             ended.insert(run.id, run.attempt);
         }
-        told.ended.insert(row.key(), ended);
+        told.ended.insert(row.key(event), ended);
         Ok(())
     }
 
@@ -345,8 +342,10 @@ impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for De
             told.started.entry(run).or_insert(Starter { member, since: now });
         }
         for row in &self.rows {
-            if let Err(error) = self.look(row, told) {
-                tracing::warn!(%error, workflow = %row.key(), "co daemon: a workflow's deployments did not read");
+            for event in &row.events {
+                if let Err(error) = self.look(row, event, told) {
+                    tracing::warn!(%error, runs = %row.key(event), "co daemon: a workflow's deployments did not read");
+                }
             }
         }
         told.started
