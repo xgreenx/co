@@ -1,4 +1,4 @@
-/* The look of the page: colours, type, card, buttons, red sign; then the bubbles.
+/* The look of the page: colours, type, card, buttons, red sign.
    Dark or light follows the system; data-theme="dark" or "light" on the root forces one. */
 :root {
   color-scheme: light dark;
@@ -23,12 +23,7 @@
   --press: light-dark(#0d1620, #eef3f8);    /* the button we advise */
   --on-press: light-dark(#fff, #0a0f15);
 
-  /* Glass: the shine on a bubble, and how strong the liquid and the glow are */
-  --shine: light-dark(#ffffffd9, #ffffff80);
-  --crest: light-dark(#ffffff, #e9fdff);
-  --hollow: light-dark(#ffffff, #070c13);
-  --liquid: 50%;
-  --glow: 32%;
+  --hollow: light-dark(#ffffff, #070c13);  /* the part of a task that is still to do */
   --shade: light-dark(#0d162026, #000c);
 
   /* Type */
@@ -62,7 +57,7 @@ body {
 :focus-visible { outline: 3px solid var(--work); outline-offset: 3px; }
 .quiet { color: var(--quiet); }
 
-/* Tone: put one on a bubble, card, light or name */
+/* Tone: put one on a planet, card, light or name */
 .work { --tone: var(--work); }
 .review { --tone: var(--review); }
 .idle { --tone: var(--done); }
@@ -84,7 +79,7 @@ body {
 .button.later, .button:disabled { border: 1.3px dashed var(--quiet); background: none; color: var(--quiet); cursor: default; box-shadow: none; transform: none; }
 .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
 
-/* Card beside a bubble */
+/* Card of a task */
 .card { width: min(31.25rem, 100%); padding: 1.5rem 1.6rem; border: 1.5px solid var(--rim); border-radius: var(--r-card); background: var(--panel); box-shadow: 0 1.8rem 5.6rem var(--shade), 0 0 3rem -0.9rem var(--tone, transparent); }
 .card h2 { margin: 0; font-size: var(--t-title); letter-spacing: -0.02em; line-height: 1.15; }
 .card h3 { margin: 1rem 0 0; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
@@ -119,43 +114,7 @@ body {
   .ask .advise { flex: 1 0 100%; min-height: 3.5rem; font-size: 1.0625rem; }
   .ask .advise ~ .button { flex: 1 0 40%; min-height: 3.125rem; }
 }
-/* ---- The shape of the tasks: bubbles ---------------------------------------
-   <button class="bubble work"><i class="glass"><i class="water"></i></i> … </button>
-   Set by script: --size, its width; --x and --y, its middle; --full, 0 to 1, the
-   height of the water. For a true picture --full covers the task's share of the area. */
-.shape-bubbles { position: relative; }
-.shape-bubbles .bubble { --size: 14rem; position: relative; display: grid; place-content: center; width: var(--size); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: var(--hollow); color: var(--ink); font: inherit; text-align: center; cursor: pointer; box-shadow: 0 0.6rem 3.2rem color-mix(in srgb, var(--tone, transparent) var(--glow), transparent); transition: transform var(--quick); }
-.shape-bubbles.placed .bubble { position: absolute; left: calc(var(--x) - var(--size) / 2); top: calc(var(--y) - var(--size) / 2); }
-.bubble > :not(.glass, .sign) { position: relative; }
-.bubble b { font-size: calc(var(--size) * 0.29); font-weight: 700; letter-spacing: -0.04em; line-height: 1; }
-.bubble b small { margin-left: 0.08em; font-size: 0.4em; letter-spacing: 0; }
-.bubble strong { font-size: calc(var(--size) * 0.085 + 0.1rem); font-weight: 600; }
-.bubble span:not(.sign) { font-size: 0.8125rem; }
-
-/* The glass holds the water, a foot in the colour of what is done, the rim and the shine */
-.glass { isolation: isolate; position: absolute; inset: 0; overflow: hidden; border-radius: 50%; }
-.glass::before { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: 50%; background: radial-gradient(75% 34% at 50% 104%, color-mix(in srgb, var(--foot, var(--done)) var(--liquid), transparent), transparent); }
-.glass::after { content: ""; position: absolute; inset: 0; z-index: 1; border: 1.6px solid var(--rim); border-radius: 50%; box-shadow: inset 0 0 1.6rem -0.5rem var(--rim), inset 0.5rem 0.65rem 0.9rem -0.75rem var(--shine); }
-.water, .water::before, .water::after { position: absolute; inset: 0; }
-.water { transform: translateY(calc((1 - var(--full, 0)) * 100%)); transition: transform var(--slow); }
-.water::before, .water::after { content: ""; inset: -3% 0 0; }
-/* the crest, then the water a hair lower */
-.water::before { background: var(--crest); clip-path: polygon(0% 4.06%, 5% 4.15%, 10% 3.79%, 15% 3.08%, 20% 2.19%, 25% 1.34%, 30% 0.71%, 35% 0.45%, 40% 0.60%, 45% 1.11%, 50% 1.85%, 55% 2.64%, 60% 3.29%, 65% 3.66%, 70% 3.69%, 75% 3.37%, 80% 2.81%, 85% 2.13%, 90% 1.50%, 95% 1.06%, 100% 0.90%, 100% 40%, 0 40%); }
-.water::after { background: linear-gradient(color-mix(in srgb, var(--tone) var(--liquid), var(--hollow)), color-mix(in srgb, var(--tone) calc(var(--liquid) * 0.45), var(--hollow)) 55%, color-mix(in srgb, var(--foot, var(--done)) var(--liquid), var(--hollow))); clip-path: polygon(0% 5.16%, 5% 5.25%, 10% 4.89%, 15% 4.18%, 20% 3.29%, 25% 2.44%, 30% 1.81%, 35% 1.55%, 40% 1.70%, 45% 2.21%, 50% 2.95%, 55% 3.74%, 60% 4.39%, 65% 4.76%, 70% 4.79%, 75% 4.47%, 80% 3.91%, 85% 3.23%, 90% 2.60%, 95% 2.16%, 100% 2.00%, 100% 100%, 0 100%); }
-/* full: no surface left to see */
-.bubble.idle .water::before { opacity: 0; }
-
-/* The ring under the pointer or the focus: only its opacity changes */
-.bubble::after { content: ""; position: absolute; inset: -4px; border: 2px solid var(--tone, var(--rim)); border-radius: 50%; box-shadow: 0 0 2rem color-mix(in srgb, var(--tone, transparent) 60%, transparent); opacity: 0; transition: opacity var(--quick); pointer-events: none; }
-.bubble:hover, .bubble[aria-expanded="true"] { transform: scale(1.025); }
-.bubble:hover::after, .bubble[aria-expanded="true"]::after { opacity: 1; }
-
-.bubble.pending .glass::after { border: 2.2px dashed var(--ink); }
-.bubble.pending, .bubble.stale { box-shadow: none; }
-.bubble.pending { --foot: transparent; }
-.bubble.stale { --tone: var(--quiet); --foot: var(--quiet); }
-.bubble > .sign { position: absolute; top: 12.1%; left: 82.6%; transform: translate(-50%, -50%); }
 
 /* No motion for whoever asks for none */
-@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } .bubble:hover, .bubble[aria-expanded="true"], .button:active { transform: none; } }
-@media (forced-colors: active) { .sign, .button, .bubble { border: 1px solid; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } .button:active { transform: none; } }
+@media (forced-colors: active) { .sign, .button { border: 1px solid; } }

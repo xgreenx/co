@@ -50,6 +50,7 @@ fn item(n: u32, what: &str) -> Awaited {
         link: None,
         run: None,
         details: None,
+        button: None,
     }
 }
 
