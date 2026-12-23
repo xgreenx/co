@@ -31,7 +31,7 @@ use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
-use co_github::{ActionsRun, Conclusion, JobAttempt, Merged};
+use co_github::{ActionsRun, Conclusion, JobAttempt};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
@@ -300,9 +300,10 @@ impl Checkout {
         self.update_by(&self.env, &heard, 0, github)
     }
 
-    /// GitHub, whose `program` repository has this checkout's history and the checks `runs` of `rev`.
+    /// GitHub, whose `program` repository has this checkout's history and the checks `runs` of `rev`, and its passed run on macOS.
     fn github(&self, rev: &str, runs: Vec<ActionsRun>) -> FakeGitHub {
         let mut github = FakeGitHub::cloned(&self.root);
+        let runs: Vec<_> = runs.into_iter().chain([on_macos(rev)]).collect();
         for run in &runs {
             github
                 .attempts
@@ -477,9 +478,22 @@ fn checked(rev: &str) -> ActionsRun {
     }
 }
 
-/// The jobs of `run`, which end as it did: one of its tests, and `ci` after it.
+/// The passed run of `rev` on macOS, on main too.
+fn on_macos(rev: &str) -> ActionsRun {
+    ActionsRun {
+        path: ".github/workflows/macos.yml".to_owned(),
+        id: MACOS,
+        ..checked(rev)
+    }
+}
+
+/// The jobs of `run`, which end as it did: one of its tests, and its gate after it.
 fn jobs(run: &ActionsRun) -> Vec<JobAttempt> {
-    ["Tests on Linux", "ci"]
+    let gate = match run.path.as_str() {
+        ".github/workflows/macos.yml" => "macos",
+        _ => "ci",
+    };
+    ["Its tests", gate]
         .map(|name| JobAttempt {
             name: name.to_owned(),
             attempt: run.attempt,
@@ -558,7 +572,7 @@ fn a_new_pin_serves_its_own_commit() {
     assert_eq!(checkout.serves(), format!("built {}", checkout.pinned(&second)));
 }
 
-/// Break: leave out a condition of `Pin::checks` or of `Pin::prove`, and its case builds.
+/// Break: leave out a condition of `Checks::among` or of `Pin::prove`, and its case builds.
 #[test]
 fn a_commit_without_main_s_passed_checks_is_not_built() {
     let checkout = Checkout::open();
@@ -651,70 +665,39 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
     );
 }
 
-/// A commit of main whose own run has not passed, and the pull request squashed into it, whose run has.
-struct Squashed {
+/// A commit on main whose runs on Linux and on macOS passed.
+struct Pushed {
     checkout: Checkout,
-    /// The commit main had before.
-    before: String,
-    /// The commit the merge made.
+    /// The commit.
     rev: String,
-    /// The request's head, of the same tree.
-    head: String,
     github: FakeGitHub,
 }
 
-/// The run of the checks on main.
-const ON_MAIN: u64 = 7;
-/// The pull request's.
-const REQUESTED: u64 = 5;
+/// Its run on Linux.
+const LINUX: u64 = 7;
+/// Its run on macOS.
+const MACOS: u64 = 3;
 
-impl Squashed {
-    fn open() -> Squashed {
+impl Pushed {
+    fn open() -> Pushed {
         let checkout = Checkout::open();
-        let before = checkout.git(&["rev-parse", "HEAD"]);
-        checkout.settle("two");
         let rev = checkout.git(&["rev-parse", "HEAD"]);
-        let head = checkout.git(&["commit-tree", "-m", "head", "HEAD^{tree}", "-p", &before]);
-        let own = ActionsRun {
-            status: "queued".to_owned(),
-            conclusion: None,
-            ..checked(&rev)
-        };
-        let mut scene = Squashed {
-            github: checkout.github(&rev, vec![own]),
+        Pushed {
+            github: checkout.github(&rev, vec![checked(&rev)]),
             checkout,
-            before,
             rev,
-            head: head.clone(),
-        };
-        scene.request(&head, "main");
-        scene.runs(&head).push(ActionsRun {
-            head_branch: "side".to_owned(),
-            event: "pull_request".to_owned(),
-            id: REQUESTED,
-            ..checked(&head)
-        });
-        scene.tries(
-            REQUESTED,
-            &[(1, "Tests on macOS", true, "success"), (1, "ci", true, "success")],
-        );
-        scene
+        }
     }
 
-    /// GitHub names a request of head `head` against `base` for the commit.
-    fn request(&mut self, head: &str, base: &str) {
-        let merged = Merged {
-            commit: sha(&self.rev),
-            base: base.to_owned(),
-            head_sha: sha(head),
-        };
-        self.github.merged_as.insert(self.rev.clone(), vec![merged]);
-    }
-
-    /// The runs at `sha`.
-    fn runs(&mut self, sha: &str) -> &mut Vec<ActionsRun> {
-        let at = (PROGRAM_REPOSITORY.text().to_owned(), sha.to_owned());
+    /// The commit's runs.
+    fn runs(&mut self) -> &mut Vec<ActionsRun> {
+        let at = (PROGRAM_REPOSITORY.text().to_owned(), self.rev.clone());
         self.github.head_runs_at.entry(at).or_default()
+    }
+
+    /// The run `id`.
+    fn run(&mut self, id: u64) -> &mut ActionsRun {
+        self.runs().iter_mut().find(|run| run.id == id).expect("a run")
     }
 
     /// The jobs of `run`: the attempt, the name, whether it got a machine, and how it ended, empty while it has not.
@@ -737,157 +720,130 @@ impl Squashed {
     }
 }
 
-/// Break: ask main's run alone, and none of these is built.
-#[test]
-fn a_passed_request_of_the_same_files_proves_a_commit_whose_own_run_has_no_red() {
-    const MAC: &str = "Tests on macOS";
-    let cases: [&[(u64, &str, bool, &str)]; 5] = [
-        &[],
-        &[(1, "Tests on Linux", true, "success"), (1, MAC, false, "")],
-        &[(1, MAC, false, "cancelled"), (1, "ci", true, "failure")],
-        &[(1, MAC, true, "failure"), (2, MAC, true, "success")],
-        &[(1, MAC, true, "skipped"), (1, "Tests on Linux", true, "")],
-    ];
-    for tries in cases {
-        let mut scene = Squashed::open();
-        scene.tries(ON_MAIN, tries);
-        let ran = scene.update();
-        assert_eq!(ran.result, Ok(()), "{tries:?}: {}", ran.err);
-    }
-    let mut unborn = Squashed::open();
-    let rev = unborn.rev.clone();
-    unborn.runs(&rev).clear();
-    assert_eq!(unborn.update().result, Ok(()));
-}
-
 /// GitHub ends a run as cancelled where one job got no machine, though another try at it passed.
 /// Break: ask the run for its conclusion.
 #[test]
 fn a_run_on_main_passed_when_its_gate_did() {
-    let mut scene = Squashed::open();
-    scene.github.merged_as.clear();
-    let rev = scene.rev.clone();
-    let run = &mut scene.runs(&rev)[0];
-    (run.status, run.conclusion) = ("completed".to_owned(), Some(Conclusion::Cancelled));
-    let jobs = [
-        (1, "Tests on macOS", false, "cancelled"),
-        (1, "Tests on macOS, second try", true, "success"),
-        (1, "ci", true, "success"),
+    const TESTS: &str = "Tests on Linux";
+    let cases: [&[(u64, &str, bool, &str)]; 2] = [
+        &[
+            (1, TESTS, false, "cancelled"),
+            (1, "Tests on Linux, second try", true, "success"),
+            (1, "ci", true, "success"),
+        ],
+        &[
+            (1, TESTS, true, "failure"),
+            (1, "ci", true, "failure"),
+            (2, TESTS, true, "success"),
+            (2, "ci", true, "success"),
+        ],
     ];
-    scene.tries(ON_MAIN, &jobs);
-    let ran = scene.update();
-    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    for tries in cases {
+        let mut scene = Pushed::open();
+        scene.run(LINUX).conclusion = Some(Conclusion::Cancelled);
+        scene.run(LINUX).attempt = tries.last().expect("a try").0;
+        scene.tries(LINUX, tries);
+        let ran = scene.update();
+        assert_eq!(ran.result, Ok(()), "{tries:?}: {}", ran.err);
+    }
 }
 
-/// Break: leave out main's red, or one of the conditions of `Pin::tested`, and its case is built.
+/// Break: leave out a condition of `Checks::red`, or take a gate of an older attempt, and its case is built.
 #[test]
-fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
-    const MAC: &str = "Tests on macOS";
+fn a_red_job_or_an_open_gate_on_main_stops_the_update() {
+    const TESTS: &str = "Tests on Linux";
+    const LINTS: &str = "Lints on Linux";
     let red = "is red on main";
-    let unproven = "no pull request whose passed run tested the same files";
-    type Change = fn(&mut Squashed);
-    let cases: [(&str, &str, Change); 18] = [
+    let open = "no run of .github/workflows/ci.yml on main that ended in success";
+    type Change = fn(&mut Pushed);
+    let cases: [(&str, &str, Change); 9] = [
         ("a red test", red, |s| {
-            s.tries(ON_MAIN, &[(1, MAC, true, "failure"), (1, "ci", true, "failure")])
+            s.tries(LINUX, &[(1, TESTS, true, "failure"), (1, "ci", true, "failure")])
         }),
         ("a test that hung", red, |s| {
-            s.tries(ON_MAIN, &[(1, MAC, true, "timed_out")])
+            s.tries(LINUX, &[(1, TESTS, true, "timed_out")])
         }),
         ("a stop by a person", red, |s| {
-            s.tries(ON_MAIN, &[(1, MAC, true, "cancelled")])
+            s.tries(LINUX, &[(1, TESTS, true, "cancelled")])
         }),
-        ("Linux red while macOS waits", red, |s| {
-            s.tries(ON_MAIN, &[(1, "Tests on Linux", true, "failure"), (1, MAC, false, "")]);
+        ("one red while another waits", red, |s| {
+            s.tries(LINUX, &[(1, LINTS, true, "failure"), (1, TESTS, false, "")]);
         }),
         ("a red before an attempt with no machine", red, |s| {
-            s.tries(ON_MAIN, &[(1, MAC, true, "failure"), (2, MAC, false, "cancelled")]);
+            s.tries(LINUX, &[(1, TESTS, true, "failure"), (2, TESTS, false, "cancelled")]);
         }),
         ("a red before one that runs", red, |s| {
-            s.tries(ON_MAIN, &[(1, MAC, true, "failure"), (2, MAC, true, "")]);
+            s.tries(LINUX, &[(1, TESTS, true, "failure"), (2, TESTS, true, "")]);
+        }),
+        ("a red job under a passed gate", red, |s| {
+            s.tries(LINUX, &[(1, TESTS, true, "timed_out"), (1, "ci", true, "success")]);
         }),
         ("a red run before one that waits", red, |s| {
-            s.tries(ON_MAIN, &[(1, MAC, true, "failure")]);
-            let rev = s.rev.clone();
+            s.tries(LINUX, &[(1, TESTS, true, "failure")]);
             let waits = ActionsRun {
                 event: "workflow_dispatch".to_owned(),
-                id: ON_MAIN + 1,
-                ..s.runs(&rev)[0].clone()
+                id: LINUX + 1,
+                ..s.run(LINUX).clone()
             };
-            s.runs(&rev).push(waits);
+            s.runs().push(waits);
         }),
-        ("no request", unproven, |s| s.github.merged_as.clear()),
-        ("another request's merge", unproven, |s| {
-            let before = sha(&s.before);
-            s.github
-                .merged_as
-                .values_mut()
-                .flatten()
-                .for_each(|m| m.commit.clone_from(&before));
-        }),
-        ("another base", unproven, |s| {
-            let head = s.head.clone();
-            s.request(&head, "side");
-        }),
-        ("another tree", unproven, |s| {
-            let head = s.before.clone();
-            s.request(&head, "main");
-            let runs = s.runs(&s.head.clone()).clone();
-            *s.runs(&head) = runs
-                .into_iter()
-                .map(|r| ActionsRun {
-                    head_sha: sha(&head),
-                    ..r
-                })
-                .collect();
-        }),
-        ("main moved under the head", unproven, |s| {
-            let head = s
-                .checkout
-                .git(&["commit-tree", "-m", "old", &format!("{}^{{tree}}", s.rev)]);
-            s.request(&head, "main");
-            let runs = s.runs(&s.head.clone()).clone();
-            *s.runs(&head) = runs
-                .into_iter()
-                .map(|r| ActionsRun {
-                    head_sha: sha(&head),
-                    ..r
-                })
-                .collect();
-        }),
-        ("a fork's run", unproven, |s| {
-            s.runs(&s.head.clone())[0].head_repo = "a/fork".to_owned();
-        }),
-        ("a run of a push", unproven, |s| {
-            s.runs(&s.head.clone())[0].event = "push".to_owned();
-        }),
-        ("another workflow's run", unproven, |s| {
-            s.runs(&s.head.clone())[0].path = ".github/workflows/other.yml".to_owned();
-        }),
-        ("a request with a red gate", unproven, |s| {
-            s.tries(REQUESTED, &[(1, MAC, false, "cancelled"), (1, "ci", true, "failure")]);
-        }),
-        ("a request whose newest attempt has not ended", unproven, |s| {
-            s.runs(&s.head.clone())[0].attempt = 2;
-        }),
-        ("a request with a job red under a passed gate", unproven, |s| {
-            s.tries(
-                REQUESTED,
-                &[
-                    (1, MAC, true, "timed_out"),
-                    (1, "macOS again", true, "success"),
-                    (1, "ci", true, "success"),
-                ],
-            );
-        }),
+        ("a gate of an older attempt", open, |s| s.run(LINUX).attempt = 2),
     ];
     for (case, why, change) in cases {
-        let mut scene = Squashed::open();
+        let mut scene = Pushed::open();
         change(&mut scene);
         let ran = scene.update();
         let stopped = scene.checkout.pinned(&scene.rev).failed(Step::Unproven);
         assert_eq!(ran.told(), [stopped], "{case}: {}", ran.err);
         assert!(ran.err.contains(why), "{case}: {}", ran.err);
         assert_eq!(scene.checkout.builds(), 0, "{case}");
+    }
+}
+
+/// Break: ask macOS as Linux is asked, and none of these is built; ask nothing of it, and none is said.
+#[test]
+fn a_commit_that_has_not_passed_on_macos_is_built_and_said() {
+    const MAC: &str = "Lints and tests on macOS";
+    type Change = fn(&mut Pushed);
+    let cases: [(&str, Option<&str>, Change); 6] = [
+        ("passed", None, |_| {}),
+        (
+            "red",
+            Some("is red on macOS: the job \"Lints and tests on macOS\" failed"),
+            |s| {
+                s.tries(MACOS, &[(1, MAC, true, "failure"), (1, "macos", true, "failure")]);
+            },
+        ),
+        (
+            "waiting",
+            Some("has not passed on macOS, the newest run: queued"),
+            |s| {
+                s.tries(MACOS, &[(1, MAC, false, "")]);
+                s.run(MACOS).status = "queued".to_owned();
+                s.run(MACOS).conclusion = None;
+            },
+        ),
+        ("no machine", Some("the newest run: cancelled"), |s| {
+            s.tries(MACOS, &[(1, MAC, false, "cancelled"), (1, "macos", false, "skipped")]);
+            s.run(MACOS).conclusion = Some(Conclusion::Cancelled);
+        }),
+        ("none", Some("the newest run: none"), |s| {
+            s.runs().retain(|run| run.id != MACOS);
+        }),
+        ("on another branch", Some("the newest run: none"), |s| {
+            s.run(MACOS).head_branch = "macos/side".to_owned();
+        }),
+    ];
+    for (case, said, change) in cases {
+        let mut scene = Pushed::open();
+        change(&mut scene);
+        let ran = scene.update();
+        assert_eq!(ran.result, Ok(()), "{case}: {}", ran.err);
+        assert_eq!(scene.checkout.builds(), 1, "{case}");
+        match said {
+            Some(said) => assert!(ran.err.contains(said), "{case}: {}", ran.err),
+            None => assert!(!ran.err.contains("macOS"), "{case}: {}", ran.err),
+        }
     }
 }
 

@@ -24,7 +24,7 @@ You need macOS or Linux, git and [rustup](https://rustup.rs), which installs the
 cargo build --locked -p co-cli
 ```
 
-The program is `target/debug/co`. A company's settings are compiled in. This build has those of the sample company, Ada's, in `crates/co-fixtures/build`.
+The program is `target/debug/co`. A company's settings are compiled in, or stand in a file beside the program. This build has those of the sample company, Ada's, in `crates/co-fixtures/build`.
 
 On ARM Linux, one dependency needs two processor features named:
 

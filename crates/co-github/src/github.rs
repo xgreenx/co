@@ -24,7 +24,7 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobA
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Merged, Note, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Note, PrState, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -60,10 +60,6 @@ pub trait GitHub {
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>>;
     /// A commit's parents, first parent first.
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>>;
-    /// The tree of a commit: two commits of one tree hold the same files.
-    fn tree(&self, repo: &Repo, sha: &Sha) -> Result<Sha>;
-    /// The merged PRs GitHub names for a commit.
-    fn merged_with(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Merged>>;
     /// GitHub's compare of `base...head`; a file list at GitHub's cap is an error.
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare>;
     /// Whether `head`'s history holds commit `ancestor`.

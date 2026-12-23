@@ -88,17 +88,6 @@ pub struct PullRequest {
     pub base_sha: String,
 }
 
-/// A merged PR as GitHub names it for a commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Merged {
-    /// The commit its merge made on the base branch.
-    pub commit: Sha,
-    /// Its base branch.
-    pub base: String,
-    /// Its head commit.
-    pub head_sha: Sha,
-}
-
 impl PullRequest {
     /// An open PR the App opened against `main`, at `head_sha`, with nothing else read.
     pub fn open(reference: PullRequestRef, head_sha: impl Into<String>) -> Self {

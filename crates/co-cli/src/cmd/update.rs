@@ -508,8 +508,12 @@ impl Update<'_> {
         let mut fresh = !binary.exists();
         while !binary.exists() {
             if let Some(pin) = &sources.pin {
-                pin.prove(self.github)
+                let macos = pin
+                    .prove(self.github)
                     .map_err(|e| Stop::new(Some(&tree), Step::Unproven, format!("{e}; {CURRENT} still serves")))?;
+                if let Some(said) = macos {
+                    writeln!(err, "co update: {said}").ok();
+                }
             }
             self.floor(&tree, err)?;
             let built = self.build(&sources, err)?;
