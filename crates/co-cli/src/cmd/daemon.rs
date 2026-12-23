@@ -62,6 +62,7 @@ use co_watch::ring::RingState;
 use co_watch::runwatch::{Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
+use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
 use super::msg::ring::Machine;
@@ -619,6 +620,12 @@ impl Daemon {
             Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
+        let build = Build::at(self.main.join(BUILD));
+        let list = build.page_file();
+        let approvals = self.config.approvals.clone();
+        let screens = StoreScreens::of(build, approvals, Arc::clone(&kept), self.store.clone());
+        let screens = Arc::new(screens);
+        running.start(&duties, LostEntries { screens, list }).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
