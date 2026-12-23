@@ -9,6 +9,7 @@
 //! them.
 
 pub mod call;
+pub mod closed;
 pub mod failed;
 pub mod heard;
 pub mod lines;
@@ -30,6 +31,7 @@ use co_messages::envelope::{EndedRoute, PostAsk, PostRoute, StandsRoute};
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io::{self, Read as _, Write as _};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -75,7 +77,8 @@ pub enum Hook {
     Prompt(PostHook),
     /// Claude Code's PreToolUse hook: reads its input on standard input and prints a Bash call whose line zsh would
     /// misread, put right, for the members `build/shell.toml` names. While `build/memory.toml` has `only_way = true`,
-    /// it refuses a call that writes into Claude Code's own memory folders; else nothing.
+    /// it refuses a call that writes into Claude Code's own memory folders; while `build/shell.toml` has `closed = true`,
+    /// a command that names a path `.claude/settings.json` closes. Else nothing.
     Write(WriteHook),
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
     /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.
@@ -246,6 +249,7 @@ impl StopHook {
                 let asked = PostAsk {
                     conversation: input.session_id.as_deref().and_then(|id| id.parse().ok()),
                     room,
+                    requests: BTreeSet::new(),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
                 ask::<PostRoute>(&daemon, &asked, DEADLINE).map_or_else(|_| Shown::default(), |posted| posted.shown)

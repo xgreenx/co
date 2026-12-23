@@ -136,6 +136,7 @@ impl Log {
                 answer: rng.random_bool(0.1),
                 reply: (last > 1 && rng.random_bool(0.15)).then(|| id(rng.random_range(1..=last + 1))),
                 asks_back: false,
+                moved_from: None,
                 follows: None,
                 offer: rng.random_bool(0.1),
                 wake: [None, Some(Wake::Now), Some(Wake::Ride)][rng.random_range(0..3)],
@@ -353,6 +354,7 @@ impl Queues {
                 | Record::AwaitedRunDone(_)
                 | Record::Pressed(_)
                 | Record::PressSeen(_)
+                | Record::PressedList(_)
                 | Record::RunEnded(_) => {}
             }
         }
