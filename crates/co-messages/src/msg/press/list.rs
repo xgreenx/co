@@ -217,7 +217,7 @@ impl Pressing {
         let read_at = from.list.turn().map(|listed| listed.mark.clone());
         let item = self
             .may_start(&from)
-            .and_then(|()| self.room.read(|mailroom| Self::item(mailroom, n)));
+            .and_then(|()| Ok(self.room.read(|mailroom| Self::item(mailroom, n))?));
         let (item, now) = match item {
             Ok(item) => {
                 let now = self.at_its_turn(&item);
