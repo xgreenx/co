@@ -15,7 +15,7 @@ mod log;
 mod said;
 mod tell;
 
-pub use change::{Changes, NotChanged};
+pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use said::{Company, NotSaid, Words};
 pub use tell::PauseNotices;
