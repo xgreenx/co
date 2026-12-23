@@ -45,7 +45,11 @@ pub use merge::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
+<<<<<<< page-missed
+pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
+=======
 pub use page::{PageList, PageLook, PageScreen, Screens, Stored, Unnamed, UnnamedError};
+>>>>>>> page-look
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
@@ -292,11 +296,17 @@ impl Build {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
     }
 
+<<<<<<< page-missed
+    /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
+    pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.versions)
+=======
     /// How the owner's page draws and names the company, as `page.toml` says. A creature for a role `roles.toml` lacks
     /// is refused.
     pub fn page_look(&self) -> Result<PageLook, ConfigError> {
         let roles = self.toml::<Roles>("roles.toml")?.role;
         PageLook::of(self.toml(PAGE)?, roles.into_keys())
+>>>>>>> page-look
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.

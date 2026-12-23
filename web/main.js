@@ -5,14 +5,11 @@ import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
-<<<<<<< page-look
+import { ring } from './ring/ring.js'
 import { roles } from './roles.js'
-import { follow, press, read } from './source.js'
-=======
-import { follow, happened, press, read } from './source.js'
+import { follow, happened, lately, press, read } from './source.js'
 import { missed } from './src/life/missed.js'
 import { arrive, leave } from './src/life/visit.js'
->>>>>>> page-missed
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -24,6 +21,7 @@ const PARTS = /** @type {const} */ ([
   ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
+  ['traffic', 'msg.traffic', ['mail']],
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
@@ -52,24 +50,20 @@ const send = (sent) =>
 const acts = buttons(send, look, draw)
 const list = waitsPage(byId('waits'), acts)
 const ranks = priorities(byId('priorities'), open)
+const together = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
-<<<<<<< page-look
-const setups = roles(byId('roles'))
-=======
 const news = missed(byId('missed'), open)
->>>>>>> page-missed
+const setups = roles(byId('roles'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
+  ['ring', 'to-ring'],
   ['versions', 'to-versions'],
-<<<<<<< page-look
-  ['roles', 'to-roles'],
-=======
   ['missed', 'to-missed'],
->>>>>>> page-missed
+  ['roles', 'to-roles'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -78,13 +72,10 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
-<<<<<<< page-look
-/** @type {string | undefined} */
-let role
-=======
 /** When the visit before this one ended. @type {string | undefined} */
 let since
->>>>>>> page-missed
+/** @type {string | undefined} */
+let role
 
 function draw() {
   const { waits } = parts
@@ -107,12 +98,10 @@ function draw() {
   acts.update(waits?.items ?? [])
   list.update(parts, named())
   ranks.update(parts)
+  together.update(parts)
   pins.update(parts)
-<<<<<<< page-look
-  drawRole()
-=======
   news.update(parts, since)
->>>>>>> page-missed
+  drawRole()
   drawView()
   drawCard()
 }
@@ -227,19 +216,24 @@ addEventListener('popstate', () => {
   if (key) list.show(key)
 })
 
+/** @param {keyof Parts} part @param {string} from @param {AbortSignal} signal @returns {Promise<any>} */
+function reading(part, from, signal) {
+  if (part === 'traffic') return lately(signal)
+  return part === 'missed' ? happened(from, signal) : read(from, signal)
+}
+
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
- * @param {string} from the route, or what else `ask` reads from
+ * @param {string} from its route, or the moment since which something was missed
  * @param {AbortSignal} signal
- * @param {(from: string, signal: AbortSignal) => Promise<any>} ask
  */
-async function take(part, from, signal, ask = read) {
+async function take(part, from, signal) {
   const mine = ++began
-  const answer = await ask(from, signal).catch(() => null)
+  const answer = await reading(part, from, signal).catch(() => null)
   signal.throwIfAborted()
   if (part === 'waits') {
-    if (mine <= old) return take(part, from, signal, ask)
+    if (mine <= old) return take(part, from, signal)
     old = mine
   }
   parts = { ...parts, [part]: answer }
@@ -279,7 +273,7 @@ function readMissed() {
   missing?.abort()
   if (!since || !running) return
   missing = new AbortController()
-  take('missed', since, AbortSignal.any([missing.signal, running.signal]), happened).catch(() => {})
+  take('missed', since, AbortSignal.any([missing.signal, running.signal])).catch(() => {})
 }
 
 /** @param {AbortSignal} signal */
@@ -300,12 +294,8 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
-<<<<<<< page-look
       readOpened()
-=======
-      if (view === 'versions') readVersions()
       if (parts.missed == null) readMissed()
->>>>>>> page-missed
       await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`

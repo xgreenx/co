@@ -307,8 +307,11 @@ export interface Parts {
   tasks?: Tasks | null
   waits?: Waits | null
   members?: Members | null
+  /** The messages, and since when they are counted. */
+  traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
-<<<<<<< page-look
+  /** What happened since the visit before this one. */
+  missed?: Day | null
   roles?: Roles | null
 }
 
@@ -361,10 +364,6 @@ export interface RoleReview {
   any_of: string[]
   /** The paths that ask for it by themselves. */
   paths: { repo: string; globs: string[] }[]
-=======
-  /** What happened since the visit before this one. */
-  missed?: Day | null
->>>>>>> page-missed
 }
 
 /** One way to draw the tasks. */

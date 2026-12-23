@@ -5,7 +5,7 @@ const LONGEST_WAIT_MS = 75_000
 /** A press is answered before its act ends. */
 const PRESS_MS = 20_000
 
-/** @import { Day, Marks, Press, Stand } from './answers.js' */
+/** @import { Day, Marks, Moves, Press, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none.
@@ -38,8 +38,21 @@ export async function happened(since, signal) {
   return all
 }
 
-/** A moment as the daemon reads it: to the second and with its offset, never with a Z. @param {string} at */
-const moment = (at) => new Date(at).toISOString()
+/** A moment as the daemon reads it: to the second and with its offset, never with a Z. @param {string | number} at */
+const moment = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, '+00:00')
+
+/** How far back the messages between members are read. */
+const LATELY_MS = 30 * 60_000
+
+/**
+ * The open asks and the messages of the last half hour, with the moment it began.
+ * @param {AbortSignal} signal
+ * @returns {Promise<Moves & { since: string }>}
+ */
+export async function lately(signal) {
+  const since = moment(Date.now() - LATELY_MS)
+  return { ...(await read(`msg.traffic?${new URLSearchParams({ since })}`, signal)), since }
+}
 
 /**
  * The marks as soon as one differs from those held, or the same ones when the server's wait ends.

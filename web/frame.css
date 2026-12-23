@@ -47,7 +47,16 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 #versions .apart td { font-weight: 700; }
 #versions a { color: inherit; }
 
-<<<<<<< page-look
+#missed { max-width: 44rem; margin: 0 auto; }
+#missed h2 { margin: 0; font-size: var(--t-ask); }
+#missed p { margin: 0.2rem 0 0.6rem; }
+#missed ul { margin: 0; padding: 0; list-style: none; }
+#missed li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; align-items: baseline; padding: 0.45rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#missed .name { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; line-height: var(--touch); text-align: left; }
+#missed button.name { cursor: pointer; }
+#missed li > :last-child { grid-column: 1 / -1; }
+#missed .you > :last-child { color: var(--you); font-weight: 600; }
+
 /* The roles beside the one that is read */
 #roles:not([hidden]) { display: grid; grid-template-columns: 13rem minmax(0, 46rem); justify-content: center; gap: 0 2.5rem; }
 #roles > .none { grid-column: 1 / -1; }
@@ -69,17 +78,6 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
   #roles nav { position: static; margin-bottom: 1.2rem; }
   .switch { flex-wrap: wrap; }
 }
-=======
-#missed { max-width: 44rem; margin: 0 auto; }
-#missed h2 { margin: 0; font-size: var(--t-ask); }
-#missed p { margin: 0.2rem 0 0.6rem; }
-#missed ul { margin: 0; padding: 0; list-style: none; }
-#missed li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; align-items: baseline; padding: 0.45rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-#missed .name { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; line-height: var(--touch); text-align: left; }
-#missed button.name { cursor: pointer; }
-#missed li > :last-child { grid-column: 1 / -1; }
-#missed .you > :last-child { color: var(--you); font-weight: 600; }
->>>>>>> page-missed
 
 /* What a button does, in full; a text keeps its lines, and its signs turn round nothing outside it */
 .act { margin-top: 0.9rem; padding-top: 0.2rem; border-top: 1px solid var(--line); }
