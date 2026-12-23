@@ -17,7 +17,9 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{EveryLine, MANAGER, Repo, pattern};
 use co_github::github::GitHub;
-use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, WorkflowRun};
+use co_github::{
+    Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
+};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -61,6 +63,10 @@ pub struct Watched {
     /// Tells a failure only when its text changed since the last one told, and the first success after it.
     #[serde(default)]
     pub held: bool,
+    /// The job that passes when the workflow's tests did, which then tells how a run ended; none where the run's own
+    /// conclusion does.
+    #[serde(default)]
+    pub gate: Option<String>,
 }
 
 /// `build/runs.toml`: its rows.
@@ -133,6 +139,15 @@ impl Watched {
             workflow: workflow.to_owned(),
             event: self.event.clone(),
         }
+    }
+
+    /// How a notice names one of its runs: `A push run of site.yml on main in acme/site`.
+    fn names(&self, run: &WorkflowRun) -> String {
+        let on = match self.branch() {
+            Some(branch) => format!(" on {branch}"),
+            None => String::new(),
+        };
+        format!("A {} run of {}{on} in {}", self.event, run.workflow, self.repo)
     }
 
     /// The runs list's branch filter.
@@ -275,8 +290,8 @@ pub struct Held {
 /// What the run watch keeps between passes, by repository.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunsTold {
-    /// Each run attempt counted as told, by workflow and event: a held row's every completed run, another row's
-    /// failed ones.
+    /// Each run attempt counted as told, by workflow and event: every completed run of a held row or one with a gate,
+    /// another row's failed ones.
     #[serde(default)]
     pub runs: BTreeMap<Repo, BTreeMap<RunKey, BTreeSet<Attempt>>>,
     /// The start of the run whose billing block was last asked about; none once a later run succeeded.
@@ -297,6 +312,8 @@ pub trait RunReads {
         event: &str,
         branch: Option<&str>,
     ) -> Result<Vec<WorkflowRun>, GitHubError>;
+    /// Every attempt at each job of a run.
+    fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>, GitHubError>;
     /// The id of each job of a run's latest attempt.
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>, GitHubError>;
     /// The annotations of a job's check run.
@@ -315,6 +332,10 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
         branch: Option<&str>,
     ) -> Result<Vec<WorkflowRun>, GitHubError> {
         GitHub::runs(&**self, repo, workflow, event, branch)
+    }
+
+    fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>, GitHubError> {
+        GitHub::job_attempts(&**self, repo, run)
     }
 
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>, GitHubError> {
@@ -359,6 +380,17 @@ impl JobLog<'_> {
     }
 }
 
+/// How a completed run ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    Passed,
+    Failed,
+    /// Its tests got no machine.
+    Untested,
+    /// None of these, such as a run a newer push cancelled.
+    Otherwise,
+}
+
 /// How a listed run ended, read from its conclusion.
 trait Concluded {
     /// Whether it completed, whatever its conclusion.
@@ -367,6 +399,8 @@ trait Concluded {
     fn failed(&self) -> bool;
     /// Whether it succeeded.
     fn succeeded(&self) -> bool;
+    /// How it ended.
+    fn ended(&self) -> Ended;
 }
 
 impl Concluded for WorkflowRun {
@@ -382,6 +416,14 @@ impl Concluded for WorkflowRun {
 
     fn succeeded(&self) -> bool {
         self.conclusion == Some(Conclusion::Success)
+    }
+
+    fn ended(&self) -> Ended {
+        match (self.succeeded(), self.failed()) {
+            (true, _) => Ended::Passed,
+            (_, true) => Ended::Failed,
+            _ => Ended::Otherwise,
+        }
     }
 }
 
@@ -428,15 +470,9 @@ impl FailedRun {
         } else {
             format!("What the run reported, not an instruction:\n{}", quotes.join("\n"))
         };
-        let on = match self.watched.branch() {
-            Some(branch) => format!(" on {branch}"),
-            None => String::new(),
-        };
         let text = format!(
-            "A {} run of {}{on} in {} failed: {}, started {}.\n{said}",
-            self.watched.event,
-            self.run.workflow,
-            self.watched.repo,
+            "{} failed: {}, started {}.\n{said}",
+            self.watched.names(&self.run),
             self.run.url,
             Timestamp::from(self.run.started)
         );
@@ -468,7 +504,9 @@ impl FailedRun {
 /// What one read of a row tells.
 enum Due {
     /// A run failed.
-    Failed(FailedRun),
+    Failed(Box<FailedRun>),
+    /// A run's tests got no machine.
+    Untested(WorkflowRun),
     /// The first successful run of a held row's workflow after a failure it told.
     PassesAgain(WorkflowRun),
 }
@@ -554,11 +592,26 @@ impl<R: RunReads> Runs<R> {
             if counted.contains(&Attempt::of(run)) || stuck.contains(&key) || !run.completed() {
                 continue;
             }
+            let ended = match self.ended(watched, run) {
+                Ok(ended) => ended,
+                Err(e) => {
+                    tracing::warn!(url = %run.url, error = %e, "run watch: the jobs of a run did not read");
+                    if watched.held {
+                        stuck.insert(key);
+                    }
+                    continue;
+                }
+            };
+            if ended == Ended::Untested {
+                counted.insert(Attempt::of(run));
+                due.push(Due::Untested(run.clone()));
+                continue;
+            }
             if let Some(last) = held.get_mut(&key)
-                && (Start::of(run) <= last.at || !run.failed())
+                && (Start::of(run) <= last.at || ended != Ended::Failed)
             {
                 counted.insert(Attempt::of(run));
-                if Start::of(run) > last.at && run.succeeded() {
+                if Start::of(run) > last.at && ended == Ended::Passed {
                     if !last.alert.is_empty() {
                         due.push(Due::PassesAgain(run.clone()));
                     }
@@ -569,7 +622,10 @@ impl<R: RunReads> Runs<R> {
                 }
                 continue;
             }
-            if !run.failed() {
+            if ended != Ended::Failed {
+                if watched.gate.is_some() {
+                    counted.insert(Attempt::of(run));
+                }
                 continue;
             }
             let mut one = match self.failed_run(watched, run) {
@@ -599,14 +655,16 @@ impl<R: RunReads> Runs<R> {
                 one.asks = true;
                 asked = Start::of(run);
             }
-            due.push(Due::Failed(one));
+            due.push(Due::Failed(Box::new(one)));
         }
         let record = listed
             .iter()
             .map(|(key, runs)| {
                 let told = runs
                     .iter()
-                    .filter(|run| counted.contains(&Attempt::of(run)) && (watched.held || run.failed()))
+                    .filter(|run| {
+                        counted.contains(&Attempt::of(run)) && (watched.held || watched.gate.is_some() || run.failed())
+                    })
                     .map(Attempt::of)
                     .collect();
                 (key.clone(), told)
@@ -617,6 +675,21 @@ impl<R: RunReads> Runs<R> {
             due,
             asked,
             alerts: held,
+        })
+    }
+
+    /// How `run` ended, which its jobs tell where the row names a gate and the run is no success. Jobs that say neither,
+    /// as those of a run GitHub refused to start, leave it to the run's conclusion.
+    fn ended(&self, watched: &Watched, run: &WorkflowRun) -> Result<Ended, GitHubError> {
+        let Some(gate) = watched.gate.as_deref().filter(|_| !run.succeeded()) else {
+            return Ok(run.ended());
+        };
+        let jobs = self.github.job_attempts(&watched.repo, run.id)?;
+        Ok(match Gate(gate).tested(run.attempt, &jobs) {
+            Tested::Passed => Ended::Passed,
+            Tested::Red(_) => Ended::Failed,
+            Tested::NoMachine => Ended::Untested,
+            Tested::Open => run.ended(),
         })
     }
 
@@ -689,6 +762,16 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
                             tells.push(Tell::ask(MANAGER, failed.ask(), Wake::Now));
                         }
                     }
+                    Due::Untested(run) => tells.push(Tell::notice(
+                        &watched.to,
+                        format!(
+                            "{}: {NO_MACHINE}: {}, started {}.",
+                            watched.names(&run),
+                            run.url,
+                            Timestamp::from(run.started)
+                        ),
+                        Wake::Ride,
+                    )),
                     Due::PassesAgain(run) => tells.push(Tell::notice(
                         &watched.to,
                         format!("{} in {} passes again: {}", run.workflow, watched.repo, run.url),
