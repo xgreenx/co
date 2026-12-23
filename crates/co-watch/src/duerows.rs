@@ -11,7 +11,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::roster::Roster;
 use co_store::store::{Store, StoreError};
-use co_store::task::{Task, Tasks as _};
+use co_store::task::{Task, TaskFile, Tasks as _};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -19,9 +19,6 @@ use thiserror::Error;
 
 use crate::day::UtcDay as _;
 use crate::duty::{Duty, Tell};
-
-/// A task's plan, whose rows are read.
-const PLAN: &str = "plan.md";
 
 /// The due rows duty: one pass as each UTC day starts, over every task's plan, a closed one's too. A row written on the
 /// day it is due, after that day's pass, is not told: `co plan` says so to its writer.
@@ -119,7 +116,7 @@ impl Duty for DueRows {
         let mut due: BTreeMap<String, String> = BTreeMap::new();
         let mut left = Vec::new();
         for task in tasks {
-            let plan = Plan::from(self.store.text(&task.id, PLAN)?.as_str());
+            let plan = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str());
             let mut open = String::new();
             for row in plan.rows() {
                 if row.due().iter().any(falls) {
@@ -137,15 +134,16 @@ impl Duty for DueRows {
             let closed = last.is_some_and(|last| task.closed.is_some_and(|closed| closed > last));
             if closed && !open.is_empty() {
                 let text = format!(
-                    "{} closed with these rows of its {PLAN} open. Move each to an open task, or drop it:\n{open}",
-                    task.id
+                    "{} closed with these rows of its {} open. Move each to an open task, or drop it:\n{open}",
+                    task.id,
+                    TaskFile::Plan
                 );
                 left.push(Tell::notice(task.lead, text, Wake::Now));
             }
         }
         told.at = Some(now);
         let due = due.into_iter().map(|(member, rows)| {
-            let text = format!("Rows of each task's {PLAN} that fall due:\n{rows}");
+            let text = format!("Rows of each task's {} that fall due:\n{rows}", TaskFile::Plan);
             Tell::notice(member, text, Wake::Now)
         });
         Ok(due.chain(left).collect())

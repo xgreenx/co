@@ -123,11 +123,11 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
     let co = desk.co("manager");
     let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
     co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
-    assert_eq!(over(&desk.file(PAGE)), ["P-0001"]);
+    assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
     let counts = || Ok::<_, Box<dyn std::error::Error>>(holding_counts(desk.store(), &co.build.projects()?)?);
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));
     desk.co("manager").step(&desk.task, Step::Done, "stopped: dry run")?;
-    assert_eq!(over(&desk.file(PAGE)), ["P-0001", "P-0002", "P-0003"]);
+    assert_eq!(over(&desk.file(PAGE.name())), ["P-0001", "P-0002", "P-0003"]);
     assert_eq!(counts()?, BTreeMap::new());
     Ok(())
 }
@@ -139,12 +139,12 @@ fn a_log_that_does_not_read_stops_no_plan_write_and_no_brief() -> Outcome {
     let co = desk.co("manager");
     let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
     co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
-    let page = desk.file(PAGE);
+    let page = desk.file(PAGE.name());
     fs::write(desk.store().root().join("decisions/events.jsonl"), "{\"v\": 2}\n")?;
     let (wrote, said) = Warnings::during(|| co.plan(&desk.rewrite(HandFile::Plan, PLAN, Some(&done))));
     wrote?;
     assert!(said.contains("the decision log does not read"), "{said}");
-    assert_eq!((desk.file("plan.md").as_str(), desk.file(PAGE)), (PLAN, page));
+    assert_eq!((desk.file("plan.md").as_str(), desk.file(PAGE.name())), (PLAN, page));
     let brief = co.brief(&desk.task, "local_developer", None)?;
     let left_out = format!("{OWNER}'s decisions are not listed here: their log does not read now.\nAnswer in a line");
     assert!(brief.contains(&left_out), "{brief}");

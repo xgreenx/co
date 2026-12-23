@@ -18,14 +18,19 @@ use co_ledger::decisions::{
     Unit, WORDS_DECIDE,
 };
 use co_store::store::{CURRENT, Store, StoreError};
-use co_store::task::{Task, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::date;
 use jiff::{SignedDuration, Timestamp};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The task files `co recall` reads, in the order it reads them; meetings come after every task's.
-const TASK_FILES: [&str; 4] = ["intake.md", "plan.md", "discovery.md", "questions.md"];
+const TASK_FILES: [TaskFile; 4] = [
+    TaskFile::Intake,
+    TaskFile::Plan,
+    TaskFile::Discovery,
+    TaskFile::Questions,
+];
 
 /// This checkout's approvals, whose credential patterns `co decision add` refuses.
 fn approvals() -> Approvals {
@@ -235,21 +240,25 @@ impl Records {
     /// meetings, then with `everything` the threads.
     fn units(&self, everything: bool) -> Vec<Unit> {
         let mut units = Unit::of_decisions_md(&self.docs);
-        let files = |names: &[&str]| -> Vec<Unit> {
+        let files = |names: &[TaskFile]| -> Vec<Unit> {
             self.tasks
                 .iter()
                 .flat_map(|(task, files)| {
                     let title = self.title(task);
                     names
                         .iter()
-                        .filter_map(|name| files.get(*name).map(|text| Unit::of_file(task, &title, name, text)))
+                        .filter_map(|&file| {
+                            files
+                                .get(file.name())
+                                .map(|text| Unit::of_file(task, &title, file, text))
+                        })
                         .flatten()
                         .collect::<Vec<_>>()
                 })
                 .collect()
         };
         units.extend(files(&TASK_FILES));
-        units.extend(files(&["meetings.md"]));
+        units.extend(files(&[TaskFile::Meetings]));
         if everything {
             for (task, files) in &self.tasks {
                 for (name, text) in files {

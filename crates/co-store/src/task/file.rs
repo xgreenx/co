@@ -1,0 +1,54 @@
+//! The files of a task's folder that carry a name of their own.
+
+use std::fmt;
+
+use crate::store::CURRENT;
+
+/// A file of a task's folder. A PR's thread is no fixed one: [`Task::thread_path`](super::Task::thread_path) names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskFile {
+    /// The task's log, whose name the message log's current file shares.
+    Log,
+    /// Its state for a reader on GitHub, which co writes with each event.
+    Status,
+    /// The owner's words.
+    Intake,
+    /// The rows, their owners and states.
+    Plan,
+    /// What was found out before the plan.
+    Discovery,
+    /// Who could attack it, and how.
+    ThreatModel,
+    /// The questions to the owner.
+    Questions,
+    /// The decisions that hold for it.
+    Decisions,
+    /// What its meetings said.
+    Meetings,
+    /// What members in a vendor's CLI spent on it before their launchers recorded it, counted from the CLI's own store.
+    ApiHistory,
+}
+
+impl TaskFile {
+    /// Its name in the task's folder.
+    pub const fn name(self) -> &'static str {
+        match self {
+            TaskFile::Log => CURRENT,
+            TaskFile::Status => "status.md",
+            TaskFile::Intake => "intake.md",
+            TaskFile::Plan => "plan.md",
+            TaskFile::Discovery => "discovery.md",
+            TaskFile::ThreatModel => "threat-model.md",
+            TaskFile::Questions => "questions.md",
+            TaskFile::Decisions => "decisions.md",
+            TaskFile::Meetings => "meetings.md",
+            TaskFile::ApiHistory => "api-history.jsonl",
+        }
+    }
+}
+
+impl fmt::Display for TaskFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}

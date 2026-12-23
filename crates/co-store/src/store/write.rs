@@ -9,8 +9,8 @@ use indexmap::IndexMap;
 
 use super::files::OnDisk;
 use super::fold::Fold;
-use super::{CURRENT, MESSAGES, STATUS, Store, StoreError};
-use crate::task::Task;
+use super::{CURRENT, MESSAGES, Store, StoreError};
+use crate::task::{Task, TaskFile};
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
 /// outside a write, and reads through it see what it added.
@@ -94,7 +94,7 @@ impl<'s> Write<'s> {
     pub fn replace<E: From<StoreError>>(
         &mut self,
         task_id: &str,
-        name: &str,
+        name: TaskFile,
         change: impl FnOnce(&str) -> Result<String, E>,
         kind: &str,
     ) -> Result<(String, String), E> {
@@ -231,7 +231,7 @@ impl<'s> Write<'s> {
                 }
             }
             for (task_id, text) in &self.status {
-                let path = format!("{task_id}/{STATUS}");
+                let path = format!("{task_id}/{}", TaskFile::Status);
                 let old = store.disk(&path)?;
                 if old.as_ref() != Some(text) {
                     before.push((path.clone(), old));

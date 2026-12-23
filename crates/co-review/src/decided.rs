@@ -6,13 +6,12 @@ use co_core::company::OWNER;
 use co_core::{Plan, Projects};
 use co_ledger::decisions::{Held, Holding, LOG, Ledger, Level, Moment, PAGE, RowName, WORDS_DECIDE};
 use co_store::store::{Store, Write};
-use co_store::task::{Task, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use crate::company::{Company, CompanyError};
-use crate::plan::HandFile;
 
 /// Today, as every end of a decision is held against it.
 fn today() -> Date {
@@ -54,7 +53,7 @@ impl Company<'_> {
             }
             holding.page(&task)
         };
-        write.replace(task_id, PAGE, |_| Ok::<_, CompanyError>(page), PAGE)?;
+        write.replace(task_id, PAGE, |_| Ok::<_, CompanyError>(page), PAGE.name())?;
         Ok(())
     }
 
@@ -93,7 +92,7 @@ impl Company<'_> {
 
     /// The names of the plan rows of `task` that read as one of `lines`.
     fn names(&self, task: &Task, lines: &[String]) -> Result<Vec<RowName>, CompanyError> {
-        let plan = Plan::from(self.store.text(&task.id, HandFile::Plan.name())?.as_str());
+        let plan = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str());
         let rows = plan.rows().into_iter().filter(|row| lines.contains(&row.line));
         Ok(rows.filter_map(|row| row.id().parse().ok()).collect())
     }

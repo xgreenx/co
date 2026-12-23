@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use co_core::{DecisionId, Plan, ProjectName, Projects, Refusal, Repo, Row, TaskId};
-use co_store::task::{LoadError, Task, Tasks};
+use co_store::task::{LoadError, Task, TaskFile, Tasks};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -184,7 +184,7 @@ impl Reach {
                 if !tasks.folders()?.contains(task.as_str()) {
                     return Err(Refusal::new(format!("{task} is no task")).into());
                 }
-                let plan = Plan::from(tasks.text(task.as_str(), "plan.md")?.as_str()).rows();
+                let plan = Plan::from(tasks.text(task.as_str(), TaskFile::Plan)?.as_str()).rows();
                 match rows.iter().find(|name| !plan.iter().any(|row| name.names(row))) {
                     Some(name) => Err(Refusal::new(format!("the plan of {task} has no row {name}")).into()),
                     None => Ok(()),
@@ -390,7 +390,7 @@ impl State {
     fn of(tasks: &(impl Tasks + ?Sized), task: &TaskId) -> Result<State, LoadError> {
         Ok(State {
             open: tasks.load(task.as_str())?.open(),
-            rows: Plan::from(tasks.text(task.as_str(), "plan.md")?.as_str()).rows(),
+            rows: Plan::from(tasks.text(task.as_str(), TaskFile::Plan)?.as_str()).rows(),
         })
     }
 

@@ -321,6 +321,27 @@ fn committed_and_untracked_changes_are_checked() {
     assert!(ran.last().contains(": co-cli top; "), "{}{}", ran.out, ran.err);
 }
 
+/// A crate's tests are built by no other crate, and a file of theirs may be read by another's. Break: check each crate
+/// that depends on one whose tests changed, and `top` is checked for nothing; or leave out the readers, and a changed
+/// fixture breaks `co-cli` unseen.
+#[test]
+fn a_change_of_tests_alone_checks_their_crate_and_those_that_read_them() {
+    let checkout = Checkout::open();
+    checkout.held(
+        "crates/co-cli/tests/reads.rs",
+        "#[test]\nfn it_reads() {\n    assert_eq!(include_str!(\"../../base/tests/words.txt\"), \"new\");\n}\n",
+    );
+    checkout.held("crates/base/tests/words.txt", "old");
+    checkout.commit();
+    git(checkout.root(), &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    checkout.held("crates/base/tests/words.txt", "new");
+
+    let ran = checkout.check(&[]);
+
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    assert!(ran.last().contains(": base co-cli; "), "{}", ran.out);
+}
+
 /// Break: skip the doc tests, and one that fails passes.
 #[test]
 fn a_failed_doc_test_fails_the_check() {

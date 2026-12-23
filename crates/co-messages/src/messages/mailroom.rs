@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use co_core::{At, PullRequestRef, WATCHER};
+use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -24,8 +25,6 @@ use super::traffic::Traffic;
 use crate::envelope::{Prompting, Seq};
 use crate::queue::ReviewAsk;
 
-/// The file the daemon appends to.
-const CURRENT: &str = "events.jsonl";
 /// The genesis line, written whole before it becomes the daemon's file.
 const GENESIS: &str = "genesis.jsonl";
 /// The history the daemon started from, as the tasks branch held it.
