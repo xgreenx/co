@@ -124,10 +124,12 @@ impl Send {
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
         let text = self.body_file.read()?;
-        let merge = self.merge_ask(mail.github)?;
-        let landing = match &merge {
+        let mut merge = self.merge_ask(mail.github)?;
+        let landing = match &mut merge {
             Some(merge) => {
                 let table = (mail.merges)()?;
+                let unnamed = Unnamed::of(&table, mail.github, &merge.pr, &text)?;
+                merge.unnamed = unnamed.asked().map(<[String]>::to_vec);
                 Some(Landing {
                     tested_on: merge.tested_on.clone(),
                     method: match merge.joint {
@@ -135,7 +137,7 @@ impl Send {
                         false => table.method_of(&merge.pr.repo),
                     },
                     checks: HeadChecks::of(mail.github, merge)?,
-                    unnamed: Unnamed::of(&table, mail.github, &merge.pr, &text)?,
+                    unnamed,
                 })
             }
             None => None,
@@ -217,6 +219,7 @@ impl Send {
             sha,
             tested_on,
             joint: self.joint,
+            unnamed: None,
         }))
     }
 }
@@ -320,6 +323,8 @@ impl fmt::Display for HeadChecks {
 
 /// What a merge line's text leaves out of the test runs approvals.toml asks for the files it changes.
 enum Unnamed {
+    /// The table asks none of the repository.
+    Unasked,
     /// The runs it does not name; none where it names each.
     Runs(Vec<String>),
     /// GitHub did not list the files, so no one compared them.
@@ -331,7 +336,7 @@ impl Unnamed {
     /// repository.
     fn of(table: &MergeTable, github: &Opener<'_>, pr: &PullRequestRef, text: &str) -> Result<Unnamed, Refusal> {
         if !table.asks_runs(&pr.repo) {
-            return Ok(Unnamed::Runs(Vec::new()));
+            return Ok(Unnamed::Unasked);
         }
         Ok(match github()?.pr_files(pr) {
             Ok(files) => {
@@ -341,11 +346,20 @@ impl Unnamed {
             Err(e) => Unnamed::Unread(e),
         })
     }
+
+    /// The runs it does not name, where the table asks some of the repository and the files were read.
+    fn asked(&self) -> Option<&[String]> {
+        match self {
+            Unnamed::Runs(runs) => Some(runs),
+            Unnamed::Unasked | Unnamed::Unread(_) => None,
+        }
+    }
 }
 
 impl fmt::Display for Unnamed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Unnamed::Unasked => Ok(()),
             Unnamed::Runs(runs) => runs.iter().try_for_each(|run| {
                 writeln!(
                     f,

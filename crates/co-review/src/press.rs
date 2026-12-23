@@ -37,6 +37,7 @@ impl<'a> Company<'a> {
             pr: pr.clone(),
             sha: Self::head(pr, &standing.ci.head)?,
             joint: false,
+            unnamed: None,
             read: None,
         };
         Ok(Act::Merge {
@@ -122,6 +123,8 @@ impl<'a> Company<'a> {
             pr: pr.clone(),
             sha: head.clone(),
             joint: false,
+            // No merge line comes to a press, so none can leave a run out.
+            unnamed: Some(Vec::new()),
             read: None,
         };
         let stops = self.stops(github, &request, &state)?;
@@ -144,9 +147,12 @@ impl<'a> Company<'a> {
                 }
                 StopKind::Review if approvers.is_empty() => {} // told above
                 StopKind::Held if merges.is_some() => {}       // told where the press is taken
-                StopKind::Draft | StopKind::Held | StopKind::Company | StopKind::Review | StopKind::ToRead => {
-                    notes.push(why)
-                }
+                StopKind::Draft
+                | StopKind::Held
+                | StopKind::Company
+                | StopKind::Review
+                | StopKind::Run
+                | StopKind::ToRead => notes.push(why),
             }
         }
         if state.standing.merge.status == MergeStatus::Unknown {

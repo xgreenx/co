@@ -3,7 +3,9 @@
 
 use co_core::company::OWNER;
 use co_core::{AskedMethod, At, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha};
-use co_github::{AskAgain, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState};
+use co_github::{
+    AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState,
+};
 use co_ledger::needs::Blocked;
 use co_store::task::{Judge, Tasks};
 
@@ -21,12 +23,29 @@ pub struct MergeRequest {
     /// Whether it is a joint request, which merges by a merge commit whatever the repo's method: the heads it joins
     /// then count as merged.
     pub joint: bool,
+    /// The test runs `build/approvals.toml` asks for that the words of its merge line leave out; none without a line that
+    /// tells, and then each run the table asks for the files it changes counts as left out.
+    pub unnamed: Option<Vec<String>>,
     /// The moment its merger read it, as the refusal of an earlier call printed it: what stopped that call stops this
     /// one no more, and what came at that moment or later does.
     pub read: Option<At>,
 }
 
 impl MergeRequest {
+    /// Whether `other` asks the same merge, whatever their lines tell.
+    pub fn is(&self, other: &MergeRequest) -> bool {
+        self.pr == other.pr && self.sha == other.sha && self.joint == other.joint
+    }
+
+    /// Takes what another line of the same merge names, `unnamed` being what that one leaves out: a run counts as left
+    /// out where both leave it out.
+    pub fn joined(&mut self, unnamed: Option<Vec<String>>) {
+        self.unnamed = match (self.unnamed.take(), unnamed) {
+            (Some(mine), Some(other)) => Some(mine.into_iter().filter(|run| other.contains(run)).collect()),
+            (mine, other) => mine.or(other),
+        };
+    }
+
     /// The look its merger read, at `now`; none for a moment that has not come, which no look had.
     fn look(&self, now: At) -> Option<At> {
         self.read.filter(|read| *read <= now)
@@ -48,8 +67,18 @@ pub enum StopKind {
     Approval,
     /// An approve of each review group its change needs. `co pr merge` tells it and merges.
     Review,
+    /// A test run the repo asks for its files is named. `co pr merge` tells it and merges.
+    Run,
     /// Whoever merges reads it.
     ToRead,
+}
+
+impl StopKind {
+    /// Whether it keeps `co pr merge` from merging until it is lifted: a merger lifts what is to be read by reading it,
+    /// and what is only told lifts nothing.
+    fn stands(self) -> bool {
+        !matches!(self, StopKind::Review | StopKind::Run | StopKind::ToRead)
+    }
 }
 
 /// One thing that keeps a PR from merging.
@@ -73,8 +102,7 @@ impl Stop {
     /// The refusal of `pr`'s merge by `stops`, read at `looked`: the first one reading does not lift, else all of them
     /// to be read. None without one of either.
     fn refusal(stops: &[Stop], pr: &PullRequestRef, looked: At) -> Option<Refusal> {
-        let stands = |stop: &&Stop| !matches!(stop.kind, StopKind::Review | StopKind::ToRead);
-        if let Some(stop) = stops.iter().find(stands) {
+        if let Some(stop) = stops.iter().find(|stop| stop.kind.stands()) {
             return Some(Refusal::new(stop.why.clone()));
         }
         let to_read = stops.iter().filter(|stop| stop.kind == StopKind::ToRead);
@@ -100,6 +128,7 @@ struct Looked<'r> {
 pub struct Mergeable<'a> {
     request: &'a MergeRequest,
     method: MergeMethod,
+    unnamed: Vec<String>,
 }
 
 impl Mergeable<'_> {
@@ -119,6 +148,15 @@ impl Mergeable<'_> {
     }
 }
 
+/// How a PR merged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Merged {
+    /// The method.
+    pub method: MergeMethod,
+    /// A line for each test run the repo asks for its files that nothing names.
+    pub unnamed: Vec<String>,
+}
+
 /// What became of one request.
 #[derive(Debug)]
 pub struct Attempt<'a> {
@@ -127,7 +165,7 @@ pub struct Attempt<'a> {
     /// Where its PR stood before any request merged; none when it did not read.
     pub state: Option<State>,
     /// How it merged, or why it did not.
-    pub merged: Result<MergeMethod, Refusal>,
+    pub merged: Result<Merged, Refusal>,
 }
 
 impl State {
@@ -254,8 +292,11 @@ impl Company<'_> {
             } = looked;
             let merged = mergeable.map_err(Refusal::from).and_then(|mergeable| {
                 self.unstopped(request)?;
-                let method = mergeable.method();
-                mergeable.merge(github).map(|()| method)
+                let merged = Merged {
+                    method: mergeable.method(),
+                    unnamed: mergeable.unnamed.clone(),
+                };
+                mergeable.merge(github).map(|()| merged)
             });
             Attempt { request, state, merged }
         })
@@ -304,7 +345,7 @@ impl Company<'_> {
     /// Whether this session may merge `request`'s PR now, from `state` and what `github` tells of its reviews and its
     /// files. Refused for a change the owner merges, for a session that is no owner of the merge gate, while the owner's
     /// stop of all work stands, and while one of its [`Company::stops`] stands but a missing review, which the state it
-    /// read tells.
+    /// read tells, or a test run nothing names, which its merge tells.
     pub fn mergeable<'r>(
         &self,
         github: &impl GitHub,
@@ -317,22 +358,27 @@ impl Company<'_> {
         let stops = self.stops(github, request, state)?;
         // GitHub may name what it works out now beside these.
         let settled = state.standing.merge.status != MergeStatus::Unknown;
-        let stands = |stop: &Stop| !matches!(stop.kind, StopKind::Review | StopKind::ToRead);
-        if !settled && !stops.iter().any(stands) {
+        if !settled && !stops.iter().any(|stop| stop.kind.stands()) {
             return Err(CompanyError::Unsettled(request.pr.clone()));
         }
         if let Some(refusal) = Stop::refusal(&stops, &request.pr, state.at) {
             return Err(refusal.into());
         }
         let method = self.method(request, &state.standing.merge)?;
-        Ok(Mergeable { request, method })
+        let unnamed = stops.into_iter().filter(|stop| stop.kind == StopKind::Run);
+        let unnamed = unnamed.map(|stop| stop.why).collect();
+        Ok(Mergeable {
+            request,
+            method,
+            unnamed,
+        })
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
     /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
     /// stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a person's
     /// changes request or the manager's changes at its head stand; a review group its change needs has not approved
-    /// it. To be read, and left out where it is older than the moment `request` names: open points, a reviewer's
+    /// it; nothing names a test run the repo asks for its files. To be read, and left out where it is older than the moment `request` names: open points, a reviewer's
     /// standing changes, and checks that failed or still run.
     pub fn stops(
         &self,
@@ -389,12 +435,34 @@ impl Company<'_> {
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
             stops.push(Stop::new(StopKind::Review, format!("{pr} has {lacks}.")));
         }
+        let runs = self.unnamed(github, request)?.into_iter();
+        stops.extend(runs.map(|run| {
+            let why =
+                format!("no merge line given names a run of `{run}`, which build/approvals.toml asks for the files {pr} changes.");
+            Stop::new(StopKind::Run, why)
+        }));
         stops.extend(
             state
                 .unread(request.look(state.at))
                 .map(|why| Stop::new(StopKind::ToRead, why)),
         );
         Ok(stops)
+    }
+
+    /// The test runs the merge table asks for the files `request`'s PR changes that no merge line names; the files are
+    /// read only for a request whose line does not tell, in a repo the table asks one of.
+    fn unnamed(&self, github: &impl GitHub, request: &MergeRequest) -> Result<Vec<String>, CompanyError> {
+        let MergeRequest { pr, unnamed, .. } = request;
+        let table = &self.config.approvals.merge;
+        if let Some(runs) = unnamed {
+            return Ok(runs.clone());
+        }
+        if !table.asks_runs(&pr.repo) {
+            return Ok(Vec::new());
+        }
+        let files = github.pr_files(pr)?;
+        let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
+        Ok(table.unnamed_runs(&pr.repo, &paths, ""))
     }
 
     /// How `request`'s PR merges: by a merge commit for a joint request, else as `build/approvals.toml` asks. Refused
