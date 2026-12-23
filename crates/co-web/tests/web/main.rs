@@ -126,7 +126,7 @@ impl Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
-        thread::spawn(move || Server::new(company).serve(&listener));
+        thread::spawn(move || Server::new("page.test".to_owned(), company).serve(&listener));
         Page {
             socket,
             _folder: folder,
@@ -153,7 +153,7 @@ impl Page {
     }
 
     fn get(&self, path: &str) -> Answered {
-        self.send(&format!("GET {path} HTTP/1.1\r\nHost: page\r\n\r\n"))
+        self.send(&format!("GET {path} HTTP/1.1\r\nHost: page.test\r\n\r\n"))
     }
 }
 
@@ -241,7 +241,7 @@ fn nothing_else_is_served() {
     }
     for method in ["POST", "HEAD", "get"] {
         for path in ["/", "/answers/page.tasks"] {
-            let answer = page.send(&format!("{method} {path} HTTP/1.1\r\n\r\n"));
+            let answer = page.send(&format!("{method} {path} HTTP/1.1\r\nHost: page.test\r\n\r\n"));
             assert_eq!(answer.status, "HTTP/1.1 404 Not Found", "{method} {path}");
         }
     }
@@ -260,6 +260,55 @@ fn a_request_with_a_body_is_refused() {
     ] {
         assert_eq!(page.send(request).status, "HTTP/1.1 400 Bad Request", "{request:?}");
     }
+}
+
+/// Break: answer any `Host`, and a stranger's name that is led to this machine reads the page as its own.
+#[test]
+fn a_request_to_another_host_gets_nothing() {
+    let page = Page::open();
+    for host in [
+        "",
+        "Host: stranger.test\r\n",
+        "Host: page.test.stranger.test\r\n",
+        "Host: page.test:8443\r\n",
+        "X-Forwarded-Host: page.test\r\n",
+    ] {
+        for path in ["/", "/answers/page.tasks", "/none"] {
+            let answer = page.send(&format!("GET {path} HTTP/1.1\r\n{host}\r\n"));
+            assert_eq!(
+                (answer.status.as_str(), answer.body.as_str()),
+                ("HTTP/1.1 403 Forbidden", ""),
+                "{path} {host}"
+            );
+        }
+    }
+    let twice = page.send("GET / HTTP/1.1\r\nHost: page.test\r\nHost: stranger.test\r\n\r\n");
+    assert_eq!(twice.status, "HTTP/1.1 400 Bad Request");
+    let capitals = page.send("GET / HTTP/1.1\r\nHost: Page.Test\r\n\r\n");
+    assert_eq!(capitals.status, "HTTP/1.1 200 OK");
+}
+
+/// Break: leave out the look at `Sec-Fetch-Site`, and any site the owner opens keeps the daemon busy.
+#[test]
+fn a_question_from_another_sites_page_never_reaches_the_daemon() {
+    let standing = Standing {
+        tasks: Vec::new(),
+        unread: 0,
+    };
+    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let page = Page::of(company.clone());
+    let from = |site: &str, path: &str| {
+        let request = format!("GET {path} HTTP/1.1\r\nHost: page.test\r\nSec-Fetch-Site: {site}\r\n\r\n");
+        page.send(&request).status
+    };
+    for site in ["cross-site", "same-site", "none"] {
+        assert_eq!(from(site, "/answers/page.tasks"), "HTTP/1.1 403 Forbidden", "{site}");
+        // A link to the page works from anywhere.
+        assert_eq!(from(site, "/"), "HTTP/1.1 200 OK", "{site}");
+    }
+    assert_eq!(company.asked::<TasksRoute>().len(), 0);
+    assert_eq!(from("same-origin", "/answers/page.tasks"), "HTTP/1.1 200 OK");
+    assert_eq!(company.asked::<TasksRoute>().len(), 1);
 }
 
 /// Break: send the headers with the files alone, and a refusal can be framed or cached.
