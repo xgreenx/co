@@ -264,7 +264,7 @@ pub enum Seen {
 }
 
 /// What GitHub shows of an act on what was there before.
-enum Stood {
+pub(crate) enum Stood {
     /// It is done.
     Done {
         /// The page that shows it.
@@ -279,7 +279,7 @@ enum Stood {
 }
 
 /// How a doer ended.
-enum Ended {
+pub(crate) enum Ended {
     /// The program answered, with a link into the act's repository or none.
     Said {
         /// The link.
