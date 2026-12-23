@@ -131,7 +131,10 @@ impl Run<'_> {
     /// Deletes the folder `take` names with all in it. A link in it goes; what it leads to stays.
     fn delete(&self, take: &Take) -> io::Result<()> {
         let mut size = Size::default();
-        size.add(&take.aside)?;
+        // The folder itself is the run's own and freed nothing.
+        for moved in fs::read_dir(&take.aside)? {
+            size.add(&moved?.path())?;
+        }
         fs::remove_dir_all(&take.aside)?;
         self.log.add(&Record::Went {
             aside: take.aside.clone(),
