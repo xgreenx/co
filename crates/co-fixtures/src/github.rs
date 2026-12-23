@@ -13,7 +13,7 @@ use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
     Head, Issue, IssueText, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merger,
-    Note, PinState, PrText, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
+    Note, PinState, PostId, PrText, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -83,6 +83,12 @@ pub struct FakeGitHub {
     pub older: BTreeMap<String, Vec<String>>,
     /// The comments on each PR's conversation by its link, oldest first; a test adds one with [`FakeGitHub::say`].
     pub conversations: Mutex<BTreeMap<String, Vec<Note>>>,
+    /// How often a conversation was read whole.
+    pub conversation_reads: AtomicUsize,
+    /// Whether one of the repository's own people wrote each post that is asked for alone; a post not here is deleted.
+    pub by_insiders: BTreeMap<PostId, bool>,
+    /// How often one post was asked for its writer.
+    pub writer_reads: AtomicUsize,
     /// Each repository's merge methods, lowercase; others allow all three.
     pub methods: BTreeMap<String, MergeMethods>,
     /// Each merge asked for: the PR's link, the head and the method.
@@ -218,6 +224,8 @@ pub enum Batch {
     PrStates,
     /// `settlements`.
     Settlements,
+    /// `by_insider`, which asks for one post.
+    Writer,
 }
 
 /// One read of commits or compares.
@@ -473,6 +481,12 @@ impl FakeGitHub {
         let mut batched = self.batched.lock().unwrap_or_else(|p| p.into_inner());
         batched.insert(batch, asked);
         drop(batched);
+        self.fails(batch)?;
+        Ok(found)
+    }
+
+    /// Fails where `batch` is to fail, always or this once.
+    fn fails(&self, batch: Batch) -> Result<()> {
         let once = self
             .failing_once
             .lock()
@@ -484,7 +498,7 @@ impl FakeGitHub {
                 stderr: "HTTP 502".to_owned(),
             });
         }
-        Ok(found)
+        Ok(())
     }
 }
 
@@ -695,7 +709,18 @@ impl GitHub for FakeGitHub {
         Ok(self.posted.get(&pr.to_string()).cloned().unwrap_or_default())
     }
 
+    fn by_insider(&self, _: &PullRequestRef, posted: PostId) -> Result<bool> {
+        self.writer_reads.fetch_add(1, Ordering::Relaxed);
+        self.fails(Batch::Writer)?;
+        let insider = self.by_insiders.get(&posted).copied();
+        insider.ok_or_else(|| GitHubError::Failed {
+            command: "gh api".into(),
+            stderr: "Not Found (HTTP 404)".into(),
+        })
+    }
+
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
+        self.conversation_reads.fetch_add(1, Ordering::Relaxed);
         let conversations = self.conversations.lock().unwrap_or_else(|p| p.into_inner());
         Ok(conversations.get(&pr.to_string()).cloned().unwrap_or_default())
     }
