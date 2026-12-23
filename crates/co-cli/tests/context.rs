@@ -9,8 +9,8 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::hook::HookArgs;
 use co_cli::cmd::hook::settings::SettingsHook;
+use co_cli::cmd::hook::{Hook, HookArgs};
 use co_cli::cmd::shims::ShimsArgs;
 use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
@@ -205,7 +205,7 @@ fn a_company_without_an_app_is_asked_for_none_of_its_settings() {
         assert_eq!(code.expect("an answer"), ExitCode::SUCCESS);
         String::from_utf8(out).expect("text")
     };
-    let settings = || said(Some(HookArgs::Settings(SettingsHook {})));
+    let settings = || said(Some(HookArgs::Hook(Hook::Settings(SettingsHook {}))));
     assert_eq!(said(None), "");
     assert!(!settings().contains("GIT_CONFIG_COUNT"), "{}", settings());
 
