@@ -36,8 +36,6 @@ const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
 const INLINE: [&str; 4] = ["-c", "-e", "-pe", "-ne"];
 /// The endings of a program's file.
 const PROGRAMS: [&str; 9] = ["py", "sh", "js", "mjs", "ts", "rb", "pl", "rs", "zsh"];
-/// The shells a line can hand a program.
-const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
 /// The programs whose arguments are text or patterns, which run nothing.
 const WORDY: [&str; 10] = [
     "echo", "printf", "grep", "egrep", "rg", "ugrep", "awk", "sed", "jq", "tr",
