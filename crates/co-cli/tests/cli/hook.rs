@@ -1,7 +1,7 @@
 //! `co hook stop`'s check of its input against the conversation the process walk finds, which tool calls touch Rust, and
 //! `co hook failed`'s line beside a cut output. The settings `co hook settings` prints.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::io::Write as _;
