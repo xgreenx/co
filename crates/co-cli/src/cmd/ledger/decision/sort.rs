@@ -90,7 +90,7 @@ impl DecisionSort {
                     None => sorting
                         .reach
                         .check(&*write, &projects)
-                        .map_err(|error| Refusal::new(error.to_string()))
+                        .map_err(Refusal::from)
                         .and_then(|()| ledger.sort(*id, sorting.clone(), &by, office.now, approvals)),
                 };
                 match line {
@@ -157,7 +157,7 @@ impl DecisionSort {
             .enumerate()
             .filter(|(_, line)| !line.trim().is_empty())
         {
-            let read = serde_json::from_str::<FileLine>(line).map_err(|error| Refusal::new(error.to_string()));
+            let read = serde_json::from_str::<FileLine>(line).map_err(|e| Refusal::new(e.to_string()));
             match read.and_then(Sorted::try_from) {
                 Ok(one) => sorted.push(one),
                 Err(error) => refused.push(format!("line {}: {error}", at + 1)),

@@ -18,7 +18,7 @@ use co_core::{
     Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords, Sha,
     Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
-use co_github::{Carry, Gh, Git, GitHub, GitHubError, GitReads, Known, Merger};
+use co_github::{Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo, StandsRoute};
@@ -233,9 +233,9 @@ impl Command for ForwardArgs {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
-                let roster = Roster::of(store).map_err(|e| Refusal::new(e.to_string()))?;
+                let roster = Roster::of(store)?;
                 let (task, row) = co.take(id.as_str(), &row.join(" "))?;
-                let questions = Question::open(store, &[&task]).map_err(|e| Refusal::new(e.to_string()))?;
+                let questions = Question::open(store, &[&task])?;
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
                     taker,
@@ -249,7 +249,7 @@ impl Command for ForwardArgs {
                 Post::landed(Post { place }.taken(&co, &task, &row, taker, out), what);
             }
             ForwardArgs::Unassign { id, member } => {
-                let task = store.load(id.as_str()).map_err(|e| Refusal::new(e.to_string()))?;
+                let task = store.load(id.as_str())?;
                 let named = task
                     .names
                     .iter()
@@ -302,9 +302,8 @@ impl Command for ForwardArgs {
                 let dated = planned.dated(today);
                 out.print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                 if file == HandFile::Plan && !diff.is_empty() {
-                    let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
-                    let task = store.load(id.as_str()).map_err(|e| unread(&e))?;
-                    let roster = Roster::of(store).map_err(|e| unread(&e))?;
+                    let task = store.load(id.as_str())?;
+                    let roster = Roster::of(store)?;
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let post = Post { place };
@@ -624,7 +623,7 @@ impl VerdictArgs {
             return Ok(());
         }
         let thread = Task::thread_path(&subject).unwrap_or_default();
-        let roster = Roster::of(store).map_err(|e| Refusal::new(e.to_string()))?;
+        let roster = Roster::of(store)?;
         let written = Written {
             task: &task,
             url: &subject,
@@ -780,7 +779,6 @@ impl PrArgs {
         cwd: &Path,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let read = |e: GitHubError| Refusal::new(e.to_string());
         match self {
             PrArgs::Diff(diff) => out.print(diff.diff(co, github, cwd)?)?,
             PrArgs::State { url } => out.print(co.state(github, &url)?)?,
@@ -810,18 +808,18 @@ impl PrArgs {
                         head: Some(head),
                     },
                     None => LinkedFrom {
-                        branch: named(git.current_branch(cwd).map_err(read)?),
-                        head: git.commit(cwd, "HEAD").map_err(read)?.map(String::from),
+                        branch: named(git.current_branch(cwd)?),
+                        head: git.commit(cwd, "HEAD")?.map(String::from),
                     },
                 };
-                let pr = github.pull_request(Some(&url.to_string()), None, cwd).map_err(read)?;
+                let pr = github.pull_request(Some(&url.to_string()), None, cwd)?;
                 let default = if co.base_rule(&pr) {
-                    Some(github.repo_default_branch(&pr.reference.repo).map_err(read)?)
+                    Some(github.repo_default_branch(&pr.reference.repo)?)
                 } else {
                     None
                 };
                 let linked = Link {
-                    files: github.changed_files(&pr).map_err(read)?,
+                    files: github.changed_files(&pr)?,
                     default,
                     pr,
                     from,
@@ -880,9 +878,7 @@ impl DiffArgs {
             since,
             on_behalf,
         } = self;
-        let pull = github
-            .pull_request(Some(&pr.to_string()), None, cwd)
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let asked = DiffAsk {
             pr: &pull,
             clone: &Checkout::at(clone),
@@ -990,7 +986,7 @@ impl crate::Company<'_> {
 
     fn write_note_tasks(&self, store: &Store, out: &mut dyn Write) -> Result<(), Refusal> {
         let co = self.acting(store)?;
-        let Some(id) = co.build.notes_task().map_err(|e| Refusal::new(e.to_string()))? else {
+        let Some(id) = co.build.notes_task()? else {
             return Ok(());
         };
         let planned = co.note_tasks(&id)?;
@@ -1090,7 +1086,7 @@ impl Post<'_, '_> {
     /// Tells the task's team leads but `taker`, else its managers, as `co`'s directory names them, that `taker` took
     /// `row`.
     fn taken(&self, co: &Company<'_>, task: &Task, row: &Row, taker: &str, out: &mut dyn Write) -> Result<(), Refusal> {
-        let directory = Directory::load(co.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let directory = Directory::load(co.store)?;
         let holding = |role: &str| -> Vec<&str> {
             let members = task
                 .members
@@ -1156,7 +1152,7 @@ impl Post<'_, '_> {
     /// Tells each member of the task `id` but the writer that a row the `plan.md` write added or changed names, with
     /// those rows: its brief, an ask, when a row is new to it, else a notice. A brief that fails is only said.
     fn brief_changed(&self, co: &Company<'_>, id: &str, planned: &Planned, out: &mut dyn Write) -> Result<(), Refusal> {
-        let task = co.store.load(id).map_err(|e| Refusal::new(e.to_string()))?;
+        let task = co.store.load(id)?;
         for changed in planned.changed(&task, task.member_of(&co.session)) {
             let sent = match changed.new {
                 true => co
@@ -1176,10 +1172,9 @@ impl Post<'_, '_> {
     /// Asks each owner of a row the write closed as done for a note and its clean-up, and names the rows free for it:
     /// in a notice, or in a line of this command's output for the writer.
     fn rows_ended(&self, co: &Company<'_>, id: &str, planned: &Planned, out: &mut dyn Write) -> Result<(), Refusal> {
-        let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
-        let task = co.store.load(id).map_err(|e| unread(&e))?;
-        let roster = Roster::of(co.store).map_err(|e| unread(&e))?;
-        let limits = co.build.limits().map_err(|e| unread(&e))?;
+        let task = co.store.load(id)?;
+        let roster = Roster::of(co.store)?;
+        let limits = co.build.limits()?;
         for ended in planned.ended(&task, &roster, &limits) {
             let text = format!("{id} {ended}");
             match ended.member == co.session.id {
@@ -1209,19 +1204,16 @@ impl Post<'_, '_> {
         gone: Option<&str>,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
-        let roster = Roster::of(co.store).map_err(|e| unread(&e))?;
-        let task = co.store.load(id).map_err(|e| unread(&e))?;
+        let roster = Roster::of(co.store)?;
+        let task = co.store.load(id)?;
         let skip: Vec<&str> = [co.session.id.as_str()].into_iter().chain(gone).collect();
-        let limits = co.build.limits().map_err(|e| unread(&e))?;
+        let limits = co.build.limits()?;
         let freed = planned.freed(&task, &roster, || self.asked(co.store), &skip, &limits);
         if freed.is_empty() {
             return Ok(());
         }
         let github = self.place.pr_states()?;
-        let busy = co
-            .busy(&roster, github.as_ref().map(|gh| gh as &dyn GitHub))
-            .map_err(|e| unread(&e))?;
+        let busy = co.busy(&roster, github.as_ref().map(|gh| gh as &dyn GitHub))?;
         let home = self.place.home()?;
         // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
@@ -1355,7 +1347,7 @@ struct Written<'t> {
 impl Written<'_> {
     /// The task as it stood before the event at `index`, read with the same carry.
     fn before(&self, index: usize) -> Result<Task, Refusal> {
-        Task::fold(&self.task.id, self.task.events[..index].to_vec()).map_err(|e| Refusal::new(e.to_string()))
+        Task::fold(&self.task.id, self.task.events[..index].to_vec()).map_err(Refusal::from)
     }
 
     /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the

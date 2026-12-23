@@ -93,7 +93,7 @@ impl NewArgs {
             carry: Box::new(None::<Carry<'_>>),
         };
         co.new_task(&self.title, &self.repos, &pin, head.git(), &main)
-            .map_err(|e| Refusal::new(e.to_string()))
+            .map_err(Refusal::from)
     }
 }
 
@@ -132,8 +132,7 @@ impl ReposArgs {
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
             ReposAction::Remove => co.remove_repos(self.id.as_str(), &self.repos),
-        }
-        .map_err(|e| Refusal::new(e.to_string()))?;
+        }?;
         Ok(task.repos)
     }
 }
@@ -195,14 +194,12 @@ impl RankArgs {
     /// Writes the order through `store` as the caller's, refused unless it runs as a manager, and returns the ranks
     /// after it.
     fn write(&self, company: &Company<'_>, store: &Store) -> Result<Ranked, Refusal> {
-        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
+        let directory = Directory::load(store)?;
         if !directory.manages(company.session()?) {
             return Err(Refusal::new("the order of tasks belongs to the manager"));
         }
-        let ranks = store
-            .rank(self.kind, &self.ids, At::from(company.now()))
-            .map_err(|e| Refusal::new(e.to_string()))?;
-        let open = store.tasks().map_err(|e| Refusal::new(e.to_string()))?.open();
+        let ranks = store.rank(self.kind, &self.ids, At::from(company.now()))?;
+        let open = store.tasks()?.open();
         Ok(Ranked { ranks, open })
     }
 }

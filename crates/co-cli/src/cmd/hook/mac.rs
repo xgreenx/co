@@ -26,7 +26,7 @@ impl<'h> Mac<'h> {
             let id = StoreId::of(&Desk::tasks(company.env(), company.build())?)?;
             Records::of(home, &id)
                 .told::<Power<Pmset<System>>>()
-                .map_err(|e| Refusal::new(e.to_string()))
+                .map_err(Refusal::from)
         };
         Mac {
             disk: home.path(),

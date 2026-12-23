@@ -3,7 +3,6 @@
 //! judge's gold cases.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -89,7 +88,6 @@ impl Command for FidelityArgs {
         let FidelityArgs::Fidelity { days, json, check } = self;
         let company = &ctx.company;
         let out = &mut *ctx.out;
-        let refused = |error: &dyn fmt::Display| Refusal::new(error.to_string());
         let home = company.home()?;
         let folder = Folder(home.work().join(".fidelity"));
         let now = company.now();
@@ -108,7 +106,7 @@ impl Command for FidelityArgs {
         let store = company.store(&checked)?;
         let system = System::default();
         let env = company.env().clone().real();
-        let main = company.build().main_checkout(&system).map_err(|e| refused(&e));
+        let main = company.build().main_checkout(&system).map_err(Refusal::from);
         let program = company.home()?.claude();
         let judge = |main: PathBuf| Judge {
             runner: &system,
@@ -121,26 +119,26 @@ impl Command for FidelityArgs {
             return shown.gold(&judge(main?), store, company.build());
         }
         let judging = matches!(check, Some(Check::Judge));
-        if judging && let Some(stored) = folder.day(today).map_err(|e| refused(&e))? {
+        if judging && let Some(stored) = folder.day(today)? {
             let failed = stored.failed();
             let stored = if failed.is_empty() {
                 stored
             } else {
-                let again = judge(main?).all(&failed).map_err(|e| refused(&e))?;
+                let again = judge(main?).all(&failed)?;
                 let stored = stored.rejudged(again);
-                folder.save(&stored).map_err(|e| refused(&e))?;
+                folder.save(&stored)?;
                 stored
             };
             out.print(format_args!("{}\n", stored.line()))?;
             return Ok(ExitCode::SUCCESS);
         }
         let root = home.claude_projects();
-        let roles = Roles::of(&Catalog::load(company.build()).map_err(|e| refused(&e))?);
-        let window = SignedDuration::try_from_secs_f64(days * DAY_S).map_err(|e| refused(&e))?;
-        let since = now.checked_sub(window).map_err(|e| refused(&e))?;
-        let roster = Roster::of(store).map_err(|e| refused(&e))?;
+        let roles = Roles::of(&Catalog::load(company.build())?);
+        let window = SignedDuration::try_from_secs_f64(days * DAY_S).map_err(|e| Refusal::new(e.to_string()))?;
+        let since = now.checked_sub(window).map_err(|e| Refusal::new(e.to_string()))?;
+        let roster = Roster::of(store)?;
         let records = SessionRecords(home.claude_sessions()).all().0;
-        let tasks = store.tasks().map_err(|e| refused(&e))?.tasks;
+        let tasks = store.tasks()?.tasks;
         let cards = Cards::of(main.as_ref().ok().cloned(), &system, env.clone());
         let agents = Agent::all(&root, since, &cards);
         let sources = Sources {
@@ -149,10 +147,10 @@ impl Command for FidelityArgs {
             agents: &agents,
             roles: &roles,
         };
-        let report = Report::of(sources, since, &records, &roster).map_err(|e| refused(&e))?;
+        let report = Report::of(sources, since, &records, &roster)?;
         if !judging {
             let text = if json {
-                report.to_json().map_err(|e| refused(&e))?
+                report.to_json().map_err(|e| Refusal::new(e.to_string()))?
             } else {
                 report.summary()
             };
@@ -164,16 +162,16 @@ impl Command for FidelityArgs {
             .iter()
             .map(|member| (member.name.clone(), member.role.clone()))
             .collect();
-        let found = Case::all(sources, report.since, &staff).map_err(|e| refused(&e))?;
+        let found = Case::all(sources, report.since, &staff)?;
         let picked = Case::sample(found, SAMPLE, &today.to_string());
-        let judged = judge(main?).all(&picked).map_err(|e| refused(&e))?;
+        let judged = judge(main?).all(&picked)?;
         let day = Day {
             v: VERSION,
             date: today,
             report: report.summary(),
             judgements: judged,
         };
-        folder.save(&day).map_err(|e| refused(&e))?;
+        folder.save(&day)?;
         out.print(format_args!("{}\n", day.line()))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -187,13 +185,9 @@ struct Shown<'s> {
 }
 
 impl Shown<'_> {
-    fn refused(error: &dyn fmt::Display) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-
     /// The judgements since `since` that contradict the owner.
     fn misses(&mut self, since: Date) -> Result<ExitCode, Refusal> {
-        for j in self.folder.misses(since, self.today).map_err(|e| Shown::refused(&e))? {
+        for j in self.folder.misses(since, self.today)? {
             self.out.print(format_args!(
                 "{} {} {} {}: {} ({})\n  > {}\n",
                 j.case.at, j.case.role, j.case.task, j.rule, j.why, j.case.source, j.quote
@@ -204,14 +198,14 @@ impl Shown<'_> {
 
     /// This week's judgements for the owner to check, then the agreement so far.
     fn spot(&mut self) -> Result<ExitCode, Refusal> {
-        for j in self.folder.spot(self.today).map_err(|e| Shown::refused(&e))? {
+        for j in self.folder.spot(self.today)? {
             let rule = if j.rule.is_empty() { "no rule" } else { &j.rule };
             self.out.print(format_args!(
                 "- `{}` {} {} ({}): **{}** by {rule}. {}\n  > {}\n",
                 j.case.id, j.case.role, j.case.task, j.case.source, j.label, j.why, j.quote
             ))?;
         }
-        let agreement = self.folder.agreement().map_err(|e| Shown::refused(&e))?;
+        let agreement = self.folder.agreement()?;
         self.out.print(format_args!(
             "{agreement}; answer with `co fidelity mark <id> agree|disagree`\n"
         ))?;
@@ -220,23 +214,21 @@ impl Shown<'_> {
 
     /// Keeps the owner's `answer` on the judgement `id`, then prints the agreement.
     fn mark(&mut self, id: &str, answer: Answer) -> Result<ExitCode, Refusal> {
-        self.folder
-            .mark(id, answer == Answer::Agree)
-            .map_err(|e| Shown::refused(&e))?;
-        let agreement = self.folder.agreement().map_err(|e| Shown::refused(&e))?;
+        self.folder.mark(id, answer == Answer::Agree)?;
+        let agreement = self.folder.agreement()?;
         self.out.print(format_args!("{agreement}\n"))?;
         Ok(ExitCode::SUCCESS)
     }
 
     /// The owner's corrections in `build`, each judged again beside the label it should get.
     fn gold(&mut self, judge: &Judge<'_>, store: &Store, build: &Build) -> Result<ExitCode, Refusal> {
-        let gold = Gold::all(build).map_err(|e| Shown::refused(&e))?;
+        let gold = Gold::all(build)?;
         let mut cases = Vec::new();
         for g in &gold {
-            let task = store.load(&g.task).map_err(|e| Shown::refused(&e))?;
-            cases.push(g.case(store, &task).map_err(|e| Shown::refused(&e))?);
+            let task = store.load(&g.task)?;
+            cases.push(g.case(store, &task)?);
         }
-        let judged = judge.all(&cases).map_err(|e| Shown::refused(&e))?;
+        let judged = judge.all(&cases)?;
         for (g, j) in gold.iter().zip(&judged) {
             let mark = if j.label == g.expected { "ok  " } else { "MISS" };
             let rule = if j.rule.is_empty() { "no rule" } else { &j.rule };
