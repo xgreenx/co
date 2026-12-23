@@ -5,6 +5,7 @@ import type { OpenAsk } from '../answers.js'
 import { crowd } from '../space/crowd.js'
 import { type Drawn, MEMBER } from '../space/look.js'
 import { creatures } from '../space/look/creatures.js'
+import { LAP } from '../space/look/creatures/herd.js'
 import { type InstancedMesh, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from '../three/three.js'
 
 type Object = ReturnType<typeof creatures>['object']
@@ -152,4 +153,43 @@ test('a creature turns right round without tipping over', async () => {
   }
   expect(before.angleTo(new Quaternion())).toBeGreaterThan(2)
   expect(most).toBeLessThan(0.5)
+})
+
+// Break: answer `reaches[i]` as it is.
+test('each name knows where to stand, however many members there are', async () => {
+  const look = await flock()
+  const all = crowd(look, () => ({ at: { x: 0, y: 0, z: 0 }, radius: 10 }))
+  const members = Array.from({ length: 257 }, (_, i) => ({
+    name: `m-${i}`,
+    role: null,
+    state: 'idle' as const,
+    since: null,
+  }))
+  all.update({ tasks: { tasks: [], unread: 0 }, members: { members } })
+  const { drawn } = all.frame(1, true, [], eye(from(4)), HEIGHT, 1)
+  expect(drawn).toHaveLength(257)
+  expect(drawn.filter(({ reach }) => !Number.isFinite(reach))).toEqual([])
+})
+
+// Breaks: give the graphics card the beat as it grows, or let a lap be a tenth of a beat longer.
+test('a beat stays small, and beginning again shows in no wave', async () => {
+  const { object, frame } = await flock()
+  const camera = eye(from(10))
+  const one: Drawn = { ...flier('a', 'dart'), state: 'way' }
+  const beat = () => drawn(object)[0].geometry.getAttribute('live').getX(0)
+  let [most, before, step] = [0, 0, 0]
+  const jumps: number[] = []
+  for (let i = 0; !jumps.length && i < 30_000; i++) {
+    frame([one], camera, HEIGHT, i / 10)
+    const now = beat()
+    most = Math.max(most, now)
+    // The slowest wave and the finest factor of the two shaders.
+    const off = (factor: number) => Math.abs(Math.sin(factor * now) - Math.sin(factor * (before + step)))
+    if (now < before) jumps.push(...[0.01, 0.352].map(off))
+    step = now - before
+    before = now
+  }
+  expect(most).toBeLessThanOrEqual(LAP)
+  expect(jumps).toHaveLength(2)
+  expect(Math.max(...jumps)).toBeLessThan(0.02)
 })

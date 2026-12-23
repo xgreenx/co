@@ -68,7 +68,7 @@ const SLOW_PICTURE_MS = 20
  * @returns {Shape}
  */
 export function space(place, open, lost, look = plain) {
-  const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
+  const renderer = new WebGLRenderer({ powerPreference: 'low-power' })
   const off = new AbortController()
   const { signal } = off
   const still = matchMedia('(prefers-reduced-motion: reduce)')

@@ -88,6 +88,11 @@ const SHELL = [
 ]
 /** More beats a second would flicker at 30 pictures. */
 const MOST_BEATS = 4
+/**
+ * After so much a beat begins again. Its numbers stay fine enough for the graphics card however long the page is open,
+ * and each wave in `BODY` and `SKIN` ends a whole round there.
+ */
+export const LAP = 5000 * Math.PI * 2
 /** The share of detail of a light body. */
 const LIGHT = 0.28
 /** Half a body's length on the screen from which it is drawn in full, px; no more than the largest `MOST_NEAR` are. */
@@ -294,7 +299,7 @@ export function herd(kinds, most) {
         low.push(half * (down.dot(middle) + down.multiply(wide).length()))
         const i = body.mesh.count++
         body.mesh.setMatrixAt(i, place)
-        body.live.setXYZW(i, pose.beat, pose.fold, pose.off ? pose.haste : -pose.haste, pose.glow)
+        body.live.setXYZW(i, pose.beat % LAP, pose.fold, pose.off ? pose.haste : -pose.haste, pose.glow)
         body.self.setXYZW(i, mark, pose.ask, pose.start, kind.wild)
         for (const [lx, ly, lz, r] of body.halos) {
           if (lit === lamps) break
@@ -359,10 +364,10 @@ function marked(name) {
 /**
  * Moves a point as the last lines of `BODY` do, which all points of a body share.
  * @param {Vector3} p
- * @param {Pose} pose
+ * @param {Pick<Pose, 'beat' | 'start' | 'fold' | 'haste' | 'ask' | 'off'>} pose
  * @param {number} wild
  */
-function bend(p, { beat, start, fold, haste, ask, off }, wild) {
+export function bend(p, { beat, start, fold, haste, ask, off }, wild) {
   p.y += (0.03 * Math.sin(beat * 0.5 - p.x * 1.6) + 0.055 * ask * Math.max(p.x, 0)) * (1 - 0.7 * fold)
   p.x *= 1 + 0.2 * haste
   p.y *= 1 - 0.13 * haste

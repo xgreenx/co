@@ -107,8 +107,7 @@ export class Body {
       const across = this.cut(nv, 3)
       part.rows = grid(steps, across, (u, v) => {
         const a = (v * 2 - 1) * turn
-        let n = unit(cross(less(on(u + e, a), on(u - e, a)), less(on(u, a + e), on(u, a - e))))
-        if (n[1] * Math.cos(a) * ry + n[2] * Math.sin(a) * rz < 0) n = n.map((c) => -c)
+        const n = unit(cross(less(on(u + e, a), on(u - e, a)), less(on(u, a + e), on(u, a - e))))
         return this.#point(on(u, a), n, [x, y, z], [TISSUE.flesh, u, 0], [a / 6.28318 + 1, 1.22 + 0.74 * u])
       })
       part.root = part.rows[0]

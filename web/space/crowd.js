@@ -59,7 +59,7 @@ export function crowd(flock, spot) {
       const drawn = fliers.filter(({ at }) => !balls.some((ball) => hides(ball, at, eye.position)))
       const kinds = parts.look?.creatures ?? {}
       const reaches = flock.frame(drawn.map((one) => ({ ...one, kind: kinds[one.role ?? ''] })), eye, height, seconds)
-      return { drawn: drawn.map(({ name, at }, i) => ({ name, at, reach: reaches[i] })), flies: fliers.some(({ state }) => state === 'way') }
+      return { drawn: drawn.map(({ name, at }, i) => ({ name, at, reach: reaches[i] ?? 0 })), flies: fliers.some(({ state }) => state === 'way') }
     },
     close: flock.close,
   }
