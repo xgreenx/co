@@ -29,7 +29,8 @@ import { view } from './view.js'
  *   id: string, task: Task, asks: number, share: number, awake: boolean, title: HTMLButtonElement, deep: number,
  *   angle: number, distance: number, orbit: number, goal: { angle: number, distance: number },
  *   planet: Planet, ring: ReturnType<typeof ring>, touch: ReturnType<typeof touch>,
- * }} Body angle: without what the orbit has turned; orbit: its number from the sun
+ *   painted: boolean,
+ * }} Body angle: without what the orbit has turned; orbit: its number from the sun; painted: or being painted
  */
 
 const SUN = 90
@@ -345,7 +346,7 @@ export function space(place, open, lost, look = plain) {
     const one = {
       id: task.id, task, asks: 0, share: 0, awake: false, title, deep: 0, angle: 0, distance: 0, orbit: 0,
       goal: { angle: 0, distance: 0 }, planet, ring: line, touch: touch({ radius: PLANET, seed: seed % 97 }),
-      at: new Vector3(), seenAt: new Vector3(), radius: PLANET, px: 0, x: 0, y: 0, seen: false,
+      at: new Vector3(), seenAt: new Vector3(), radius: PLANET, px: 0, x: 0, y: 0, seen: false, painted: false,
     }
     return one
   }
@@ -413,15 +414,16 @@ export function space(place, open, lost, look = plain) {
     whole(true)
   }
 
-  /** @type {Set<string>} */
-  const painted = new Set()
   /** Paints and compiles what is new before it is drawn. */
   async function prepare() {
-    const fresh = order.filter(({ id }) => !painted.has(id))
-    for (const { id } of fresh) painted.add(id)
-    if (!painted.size) return
+    const fresh = order.filter((one) => !one.painted)
+    if (!fresh.length) {
+      if (ready) ask()
+      return
+    }
+    for (const one of fresh) one.painted = true
     if (!ready) await heaven.paint?.(renderer)
-    for (const { planet } of fresh) await planet.paint?.(renderer)
+    for (const one of fresh) if (bodies.get(one.id) === one) await one.planet.paint?.(renderer)
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)
     if (signal.aborted) return

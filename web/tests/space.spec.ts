@@ -96,6 +96,26 @@ test('a new answer changes a planet and leaves the view', async ({ company, page
   await expect(page.locator('.space-arrow:visible')).toHaveCount(0)
 })
 
+test('a planet that went and came back is painted again', async ({ company, page }) => {
+  await company.open()
+  const painted = await page.evaluate(async (tasks) => {
+    const [{ space }, { plain }] = await Promise.all(['/space/space.js', '/space/look/plain.js'].map((file) => import(file)))
+    let count = 0
+    const planet = (of: object) => ({ ...plain.planet(of), paint: async () => { count++ } })
+    const place = document.body.appendChild(document.createElement('div'))
+    const shape = space(place, () => {}, () => {}, { ...plain, planet })
+    const after: number[] = []
+    for (const answer of [tasks, tasks, undefined, tasks]) {
+      shape.update({ tasks: answer })
+      await new Promise((done) => setTimeout(done))
+      after.push(count)
+    }
+    shape.close()
+    return after
+  }, company.answers['page.tasks'])
+  expect(painted).toEqual([5, 5, 5, 10])
+})
+
 test('the choice stays, and the flat map is one press away', async ({ company, page }) => {
   await company.open()
   await enter(page)
