@@ -78,6 +78,10 @@ export function talk(place, close) {
   let id
   /** Its talk; none while the first answer is on its way, null when that did not come. @type {Talk | null | undefined} */
   let held
+  /** The lines that stand in the log, each by what it was drawn from, so that a link in one keeps the keyboard. @type {Map<string, HTMLElement>} */
+  let lines = new Map()
+  const earlier = el('button', 'button')
+  earlier.addEventListener('click', () => void older())
   /** What stands in each part, so that an equal answer leaves what is open or marked in it. */
   let above = ''
   /** The read of the newest entries that is on its way, and that of older ones. @type {AbortController | undefined} */
@@ -88,6 +92,8 @@ export function talk(place, close) {
   function draw() {
     const { scrollTop, scrollHeight, clientHeight } = log
     const down = scrollHeight - scrollTop - clientHeight < 40
+    const { activeElement } = document
+    const inside = log !== activeElement && log.contains(activeElement)
     if (!held) {
       const again = el('button', 'button', 'Read again')
       again.addEventListener('click', () => void newest())
@@ -99,17 +105,27 @@ export function talk(place, close) {
     const { entries, next, hidden } = held
     /** @type {HTMLElement[]} */
     const days = []
-    for (const [date, own] of Map.groupBy(entries.toReversed(), (entry) => entry.day)) {
-      days.push(el('h3', '', day(date)), el('ul', '', ...own.map(line)))
+    /** @type {typeof lines} */
+    const drawn = new Map()
+    // The day beside a time is the reader's own, as the time is.
+    for (const [date, own] of Map.groupBy(entries.toReversed(), (entry) => day(entry.at ?? entry.day))) {
+      const list = own.map((entry) => {
+        const key = JSON.stringify(entry)
+        const item = lines.get(key) ?? line(entry)
+        drawn.set(key, item)
+        return item
+      })
+      days.push(el('h3', '', date), el('ul', '', ...list))
     }
-    const earlier = el('button', 'button', digs ? 'Reading…' : 'Earlier')
-    earlier.disabled = !!digs
-    earlier.addEventListener('click', () => void older())
+    lines = drawn
+    earlier.textContent = digs ? 'Reading…' : 'Earlier'
+    earlier.ariaDisabled = String(!!digs)
     log.replaceChildren(
       ...(next ? [earlier] : []),
       ...(hidden ? [el('p', 'none quiet', 'Some of what was said is not shown here.')] : []),
       ...(days.length ? days : [el('p', 'none quiet', 'Nothing said here yet.')]),
     )
+    if (inside && activeElement instanceof HTMLElement) (activeElement.isConnected ? activeElement : log).focus({ preventScroll: true })
     if (down) log.scrollTop = log.scrollHeight
     else log.scrollTop = scrollTop
   }

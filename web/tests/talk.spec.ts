@@ -154,3 +154,36 @@ test('what may be shown has changed: the talk goes with the rest', async ({ comp
   await expect(page.locator('#talk')).toBeHidden()
   await expect(page.locator('#talk li')).toHaveCount(0)
 })
+
+test.describe('nine hours ahead', () => {
+  test.use({ timezoneId: 'Asia/Tokyo' })
+
+  test('a sentence stands under the day of its own time', async ({ company, page: tab }) => {
+    const moments = ['2026-05-04T23:30:00+00:00', '2026-05-04T03:00:00+00:00']
+    const entries = moments.map((at, i) => ({ ...said(2 - i), at, day: '2026-05-04' }))
+    company.answers['page.talk'] = { entries, next: null, hidden: 0 }
+    await company.open('/#talk/T-0001')
+    await expect(tab.locator('#talk .log h3')).toHaveText(['4 May', '5 May'])
+  })
+})
+
+test('the keyboard keeps its place when a sentence comes in', async ({ company, page: tab }) => {
+  const talk = page(9, 5, 'p5')
+  Object.assign(talk.entries[2], { text: 'See https://github.com/acme/site/pull/12' })
+  company.answers['page.talk'] = talk
+  await company.open('/#talk/T-0001')
+  const lines = tab.locator('#talk .log li')
+  const earlier = tab.getByRole('button', { name: 'Earlier' })
+  const link = lines.getByRole('link')
+  for (const [n, place] of [earlier, link].entries()) {
+    await place.focus()
+    talk.entries.unshift(said(10 + n))
+    company.move('mail')
+    await expect(lines).toHaveCount(6 + n)
+    await expect(place).toBeFocused()
+  }
+  company.answers['page.talk'] = page(4, 1, 'p1')
+  await earlier.press('Enter')
+  await expect(lines).toHaveCount(11)
+  await expect(earlier).toBeFocused()
+})
