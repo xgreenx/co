@@ -1,6 +1,7 @@
 //! `page.tasks`: a task's pull requests, decisions and blockers, and what it says when a file cannot be read.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 
 use co_core::daemon::Serves as _;
 use co_core::{Blocker, Body, Build, Config, Decision, PrState, TaskId, Verdict};
@@ -62,10 +63,10 @@ impl Page {
         self.whole().tasks.into_iter().next().expect("a task")
     }
 
-    /// Puts a folder where `file` of T-0001 belongs, which no read opens.
-    fn block(&self, file: &str) {
+    /// Shuts `file` of T-0001 to every reader.
+    fn shut(&self, file: &str) {
         let path = self.home.path().join("tasks/T-0001").join(file);
-        fs::create_dir(path).expect("a folder");
+        fs::set_permissions(path, Permissions::from_mode(0o000)).expect("a file shut");
     }
 }
 
@@ -185,7 +186,12 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
 fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
     let page = Page::open();
     page.write("T-0001", "intake.md", "- **Goal**: Sell cards.\n");
-    page.block("plan.md");
+    page.write(
+        "T-0001",
+        "plan.md",
+        "| row | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n",
+    );
+    page.shut("plan.md");
 
     let Standing { tasks, unread } = page.whole();
 
