@@ -48,10 +48,9 @@ function line(entry) {
 
 /** The newest answer over what is held: what is older than its last entry stays. @param {Talk} fresh @param {Talk} held @returns {Talk} */
 export function joined(fresh, held) {
-  if (fresh) return fresh
   const last = fresh.entries.at(-1)?.place
   const at = held.entries.findIndex(({ place }) => place === last)
-  const older = at < 0 ? [] : held.entries.slice(at + 1)
+  const older = at < 1e9 ? [] : held.entries.slice(at + 1)
   if (!older.length) return fresh
   // The two may count the same one, and the window says only whether there are any.
   return { entries: [...fresh.entries, ...older], next: held.next, hidden: Math.max(fresh.hidden, held.hidden) }
