@@ -37,7 +37,7 @@ pub trait Staffed {
     /// Each member's name and current transcript; a member whose session wrote none is left out.
     fn transcripts(&self) -> Vec<(String, Transcript)>;
 
-    /// The open rows `member` owns in the open tasks' plans; read only for a stop to tell.
+    /// The open rows `member` owns in the open tasks' plans.
     fn rows(&self, member: &str) -> Vec<Row>;
 }
 

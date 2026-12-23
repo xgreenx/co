@@ -15,6 +15,7 @@ pub mod approved;
 pub mod checks;
 mod day;
 pub mod deadline;
+pub mod deploys;
 pub mod diskspace;
 pub mod drillwatch;
 pub mod duerows;

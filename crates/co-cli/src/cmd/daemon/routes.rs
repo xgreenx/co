@@ -56,6 +56,7 @@ use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
+use co_watch::deploys::RunNews;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
@@ -92,6 +93,8 @@ pub struct Routes<'d> {
     begun: Arc<Begun>,
     /// The owner's words from the page.
     words: Arc<Words>,
+    /// What hears of the runs of the workflows that deploy something.
+    runs: Arc<RunNews>,
 }
 
 impl<'d> Routes<'d> {
@@ -102,6 +105,7 @@ impl<'d> Routes<'d> {
         room: Arc<Room>,
         staff: Arc<KeptStaff>,
         screens: Arc<StoreScreens>,
+        runs: Arc<RunNews>,
     ) -> Result<Routes<'d>, Refusal> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
@@ -129,6 +133,7 @@ impl<'d> Routes<'d> {
             limits,
             screens,
             begun: Arc::default(),
+            runs,
             daemon,
         })
     }
@@ -210,6 +215,7 @@ impl<'d> Routes<'d> {
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
             begun: self.begun(),
+            starts: self.runs.clone(),
             clock: self.clock.clone(),
         };
         let reading = Reading {
@@ -357,7 +363,7 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
-        let mut hears: Vec<Arc<dyn Hears>> = vec![prs.clone(), presses];
+        let mut hears: Vec<Arc<dyn Hears>> = vec![prs.clone(), presses, self.runs.clone()];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
         Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
