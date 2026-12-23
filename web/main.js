@@ -3,6 +3,7 @@
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
+import { notes } from './notes.js'
 import { priorities } from './priorities.js'
 import { follow, read } from './source.js'
 import { versions } from './versions.js'
@@ -27,6 +28,7 @@ const shape = map(byId('shape'), open)
 const list = waitsPage(byId('waits'))
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
+const known = notes(byId('notes'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -34,6 +36,7 @@ const VIEWS = /** @type {const} */ ([
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
   ['versions', 'to-versions'],
+  ['notes', 'to-notes'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -64,6 +67,7 @@ function draw() {
   list.update(parts, named())
   ranks.update(parts)
   pins.update(parts)
+  known.update(parts)
   drawView()
   drawCard()
 }
@@ -117,7 +121,7 @@ card.addEventListener('cancel', (event) => {
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
   drawView()
-  if (view === 'versions') readVersions()
+  readOpen()
   drawCard()
   const key = named()
   if (key) list.show(key)
@@ -136,18 +140,21 @@ async function take(part, route, signal) {
   draw()
 }
 
-/** The last ask for the versions. @type {AbortController | undefined} */
+/** The parts read only while their view is open, each by its route. @type {{ [view: string]: ['versions' | 'notes', string] }} */
+const OPENED = { versions: ['versions', 'versions.read'], notes: ['notes', 'page.notes'] }
+/** The last ask for one of them. @type {AbortController | undefined} */
 let asked
 
 /**
- * Reads the versions beside the other parts, since the daemon may look at GitHub first. No mark tells of a new one, so
- * an open view asks along with the others, and the daemon keeps its answer.
+ * Reads the part of the open view beside the others: the daemon may look at GitHub first for the versions. No mark tells
+ * of a new version or of a note shown, so an open view asks along with the others.
  */
-function readVersions() {
+function readOpen() {
   asked?.abort()
-  if (!running) return
+  const opened = OPENED[view]
+  if (!running || !opened) return
   asked = new AbortController()
-  take('versions', 'versions.read', AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+  take(...opened, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
 /** @param {AbortSignal} signal */
@@ -166,7 +173,7 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
-      if (view === 'versions') readVersions()
+      readOpen()
       await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
