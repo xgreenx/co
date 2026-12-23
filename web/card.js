@@ -1,9 +1,13 @@
-// The card at a task: what it is for, what waits on the owner, who is on it.
+// The card of a task: what it is for and how far it is, what waits on the owner with its button, who is on it, what is
+// left, what was decided and what was said. Its layout follows its own width, so it stands in any place.
 
-import { called, day, el, moment, prLink } from './dom.js'
+import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
+import { said } from './source.js'
+import { talk } from './talk.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
+/** @import { buttons } from './press.js' */
 /** @import { Wait } from './waiting.js' */
 
 /** Who has a piece, or what it waits for. @param {Row} row */
@@ -22,6 +26,9 @@ const STATES = {
   off: 'held by its limits',
 }
 
+/** So many decisions stand open; the older ones are a click away. */
+const SHOWN = 3
+
 /**
  * @param {string} name
  * @param {Member | undefined} member
@@ -31,76 +38,171 @@ function person(name, member) {
   return el('li', '', el('span', '', name), el('span', 'quiet', now))
 }
 
-/**
- * One place presses the buttons, the list; the card leads there.
- * @param {Wait} wait
- */
-function pressed({ key, stand }) {
-  if (!stand) return undefined
-  const link = el('a', 'button go', 'Its button is on the list')
-  link.href = `#waits/${key}`
-  return [el('p', '', link)]
+/** A part under its title, which is gone while nothing stands in it. @param {string} title @param {string} name */
+function part(title, name) {
+  const body = el('div', '')
+  const place = el('section', name, el('h3', '', title), body)
+  return {
+    place,
+    /** @param {HTMLElement[]} lines */
+    fill(lines) {
+      place.hidden = !lines.length
+      swap(body, el('div', '', ...lines))
+    },
+  }
+}
+
+/** Lines behind a click, which stay open when they change. */
+function fold() {
+  const title = el('summary', '')
+  const body = el('div', '')
+  const place = el('details', '', title, body)
+  return {
+    place,
+    /** @param {string} words @param {HTMLElement[]} lines */
+    fill(words, lines) {
+      place.hidden = !lines.length
+      title.textContent = words
+      swap(body, el('div', '', ...lines), title)
+    },
+  }
+}
+
+/** One thing that waits on the owner. @param {ReturnType<typeof buttons>} acts @param {HTMLElement} title gets the focus of a button that is gone */
+function ask(acts, title) {
+  const what = el('h4', 'what')
+  const why = el('p', '')
+  const act = el('div', '')
+  const all = fold()
+  const place = el('section', 'ask', what, why, act, all.place)
+  let read = false
+  return {
+    place,
+    /** @param {Wait} wait @param {Parts} parts */
+    fill(wait, parts) {
+      const { n, details, link, recommend } = wait
+      what.textContent = wait.what
+      why.hidden = !details
+      swap(why, el('p', '', ...linked(details?.why ?? '')))
+      const button = n === undefined ? undefined : acts.of(n, read, 'card')
+      read = true
+      const advice = recommend === null || button ? [] : [el('p', '', `We advise: ${recommend}`)]
+      swap(act, el('div', '', ...(button ?? [...advice, ...(link ? ending(link) : [])])), title)
+      all.fill('All about it', [...(n === undefined ? [] : acts.facts(n)), ...whole(wait, parts, [])])
+    },
+  }
 }
 
 /**
- * Fills the card with a task.
- * @param {HTMLElement} card
- * @param {Task} task
- * @param {Parts} all
+ * @param {HTMLElement} place
+ * @param {ReturnType<typeof buttons>} acts
  * @param {() => void} close
- * @param {() => void} talk opens the task's talk
  */
-export function fill(card, task, all, close, talk) {
-  const { waits, members } = all
-  const title = el('h2', '', called(task))
+export function card(place, acts, close) {
+  const title = el('h2', '')
   title.id = 'card-title'
-  const button = el('button', 'button', 'Close')
-  button.type = 'button'
-  button.addEventListener('click', close)
+  title.tabIndex = -1
+  const shut = el('button', 'button', 'Close')
+  shut.type = 'button'
+  shut.addEventListener('click', close)
+  const goal = el('p', 'quiet')
+  const now = el('b', 'state')
+  const share = el('span', 'quiet')
+  const bar = el('div', 'bar', el('i', ''))
+  const far = el('div', 'far', now, bar, share)
+  const unread = el('p', 'quiet', 'What waits on you has no answer now.')
+  const needs = el('section', 'needs', el('h3', '', 'Needs you'))
+  const people = part('On it', 'people')
+  const rows = part('Open pieces', 'rows')
+  const holds = part('What holds it up', 'holds')
+  const prs = part('Pull requests', 'prs')
+  const decided = part('Your decisions', 'decided')
+  const older = fold()
+  decided.place.append(older.place)
+  const words = talk()
+  const inside = el(
+    'div',
+    'inside',
+    el('div', 'top', el('div', 'head', title, shut), goal, far),
+    unread,
+    needs,
+    ...[people, rows, holds, prs, decided].map((one) => one.place),
+    words.place,
+  )
+  place.replaceChildren(el('article', 'widget', inside))
 
-  const asks = waiting(waits).filter((wait) => wait.task === task.id)
-  const on = [...new Set(task.rows.flatMap((row) => row.owners))]
-  /** @type {HTMLElement[]} */
-  const parts = [el('div', 'head', title, button)]
-  if (task.goal) parts.push(el('p', 'quiet', task.goal))
-  const said = el('button', 'button', 'What was said')
-  said.type = 'button'
-  said.addEventListener('click', talk)
-  parts.push(el('p', '', said))
-  if (task.filled) {
-    const { done, all } = task.filled
-    const bar = el('div', 'bar', el('i', ''))
-    bar.style.setProperty('--p', `${done / all}`)
-    parts.push(bar, el('p', 'quiet', `${done} of ${all} pieces done`))
-  }
-  if (waits === null) parts.push(el('p', 'quiet', 'What waits on you has no answer now.'))
-  asks.forEach((wait, i) => {
-    const place = el('small', '', `Waits on you, ${i + 1} of ${asks.length}`)
-    parts.push(el('section', 'ask', place, el('h3', 'what', wait.what), ...whole(wait, all, pressed(wait))))
-  })
-  if (task.decisions.length) {
-    parts.push(
-      el('h3', '', 'Your last decisions'),
-      el('ul', '', ...task.decisions.map((d) => el('li', '', el('span', '', day(d.day)), el('span', '', d.text ?? `${d.id}, not shown here`)))),
-    )
-  }
-  if (on.length) {
-    const lines = on.map((name) => person(name, members?.members.find((member) => member.name === name)))
-    parts.push(el('h3', '', 'On it'), el('ul', 'pieces', ...lines))
-  }
-  if (task.rows.length) {
+  /** Each that waits, by its key. @type {Map<string, ReturnType<typeof ask>>} */
+  let asks = new Map()
+  /** @type {string | undefined} */
+  let id
+
+  /** @param {Task} task @param {Parts} parts */
+  function show(task, parts) {
+    const { waits, members } = parts
+    if (task.id !== id) {
+      id = task.id
+      asks = new Map()
+      older.place.open = false
+    }
+    title.textContent = called(task)
+    goal.textContent = task.goal
+    goal.hidden = !task.goal
+
+    const own = waiting(waits).filter((wait) => wait.task === task.id)
+    const on = [...new Set(task.rows.flatMap((row) => row.owners))]
+    const who = on.map((name) => ({ name, member: members?.members.find((member) => member.name === name) }))
+    const [stand, says] = own.length
+      ? ['asks', 'Waits for you']
+      : task.paused
+        ? ['', 'Paused']
+        : who.some(({ member }) => member?.state === 'working')
+          ? ['works', 'In work']
+          : ['', 'Nobody at work on it']
+    now.className = `state ${stand}`
+    now.textContent = says
+    bar.hidden = share.hidden = !task.filled
+    if (task.filled) {
+      const { done, all } = task.filled
+      bar.style.setProperty('--p', `${done / all}`)
+      share.textContent = `${done} of ${all} pieces done`
+    }
+
+    unread.hidden = waits !== null
+    needs.hidden = !own.length
+    const fresh = new Map(own.map((wait) => [wait.key, asks.get(wait.key) ?? ask(acts, title)]))
+    for (const [key, one] of asks) if (!fresh.has(key)) one.place.remove()
+    asks = fresh
+    own.forEach((wait, i) => {
+      const one = /** @type {ReturnType<typeof ask>} */ (asks.get(wait.key))
+      one.fill(wait, parts)
+      // The title stands first.
+      if (needs.children[i + 1] !== one.place) needs.insertBefore(one.place, needs.children[i + 1] ?? null)
+    })
+
+    people.fill(on.length ? [el('ul', 'pieces', ...who.map(({ name, member }) => person(name, member)))] : [])
     const lines = task.rows.map((row) => el('li', '', el('span', '', row.label ?? row.id ?? 'A piece not shown here'), el('span', 'quiet', state(row))))
-    parts.push(el('h3', '', 'Open pieces'), el('ul', 'pieces', ...lines))
+    rows.fill(lines.length ? [el('ul', 'pieces', ...lines)] : [])
+    // Those on the owner stand above, in full.
+    const others = task.blockers
+      .filter((blocker) => !own.some((wait) => wait.key === `${task.id}-${blocker.id}`))
+      .map(({ id, what, to }) => el('li', '', el('span', '', what ?? id ?? 'Not shown here'), el('span', 'quiet', to ? `waits for ${to}` : '')))
+    holds.fill(others.length ? [el('ul', 'pieces', ...others)] : [])
+    prs.fill(task.prs.map((pr) => el('p', '', prLink(pr), el('span', 'quiet', ` ${MOVES[pr.move]}`))))
+    const decisions = task.decisions.map((d) => el('li', '', el('span', '', day(d.day)), el('span', '', d.text ?? `${d.id}, not shown here`)))
+    const rest = decisions.slice(SHOWN)
+    decided.fill(decisions.length ? [el('ul', '', ...decisions.slice(0, SHOWN))] : [])
+    older.fill(`${rest.length} earlier`, rest.length ? [el('ul', '', ...rest)] : [])
+    words.show(task.id, (before, signal) => said(task.id, before, signal))
   }
-  // Those on the owner stand above, in full.
-  const others = task.blockers.filter(({ id }) => !asks.some((wait) => wait.key === `${task.id}-${id}`))
-  if (others.length) {
-    const lines = others.map(({ id, what, to }) => el('li', '', el('span', '', what ?? id ?? 'Not shown here'), el('span', 'quiet', to ? `waits for ${to}` : '')))
-    parts.push(el('h3', '', 'What holds it up'), el('ul', 'pieces', ...lines))
+
+  return {
+    show,
+    /** Reads what was said since. */
+    again: words.again,
+    /** No text of a task that may no longer be shown stays in the page. */
+    clear() {
+      words.clear()
+      place.replaceChildren()
+    },
   }
-  if (task.prs.length) {
-    const lines = task.prs.map((pr) => el('p', '', prLink(pr), el('span', 'quiet', ` ${MOVES[pr.move]}`)))
-    parts.push(el('h3', '', 'Pull requests'), ...lines)
-  }
-  card.replaceChildren(...parts)
 }

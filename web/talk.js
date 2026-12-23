@@ -1,22 +1,11 @@
-// The window of a task's talk: what waits on the owner above, what was said below, the newest last.
+// A talk: one line with the newest sentence, which opens to all that was said, the newest last. It stands in any place
+// and reads any talk.
 
-import { called, clock, day, el, linked, term } from './dom.js'
-import { said } from './source.js'
-import { waiting } from './waiting.js'
+import { clock, day, el, linked, term } from './dom.js'
 
-/** @import { Parts, Said, Settled, Talk, Task, WordReader } from './answers.js' */
-/** @import { Wait } from './waiting.js' */
+/** @import { Said, Settled, Talk, WordReader } from './answers.js' */
 
-/** How many of the things that wait stand open; the rest are a click away, so that the talk keeps its place. */
-const SHOWN = 2
-
-/** @param {Wait} wait */
-function step({ key, what, recommend }) {
-  const link = el('a', 'button go', 'Open it on the list')
-  link.href = `#waits/${key}`
-  const advice = recommend === null ? 'Nobody advises an answer' : `We advise: ${recommend}`
-  return el('section', 'ask', el('h3', '', what), el('p', '', advice), link)
-}
+/** Reads a talk, below `before` where that is given. @typedef {(before: string | undefined, signal: AbortSignal) => Promise<Talk>} Read */
 
 /** The decisions that stand on a sentence. @param {Settled[]} settled */
 const outcome = (settled) =>
@@ -56,40 +45,51 @@ export function joined(fresh, held) {
   return { entries: [...fresh.entries, ...older], next: held.next, hidden: Math.max(fresh.hidden, held.hidden) }
 }
 
-/**
- * @param {HTMLDialogElement} place
- * @param {() => void} close
- */
-export function talk(place, close) {
-  const title = el('h2', '')
-  title.id = 'talk-title'
-  const shut = el('button', 'button', 'Close')
-  shut.type = 'button'
-  shut.addEventListener('click', close)
-  const work = el('p', 'quiet')
-  const steps = el('div', 'steps')
+/** A sentence in one line, with who said it. @param {Said} entry */
+const brief = (entry) => `${entry.kind === 'answer' ? (entry.by ?? 'A member') : 'You'}: ${entry.text ?? 'not shown here'}`
+
+export function talk() {
+  const last = el('span', 'quiet last')
+  const mail = el('button', 'mail', el('b', '', 'Talk'), last)
+  mail.type = 'button'
+  mail.ariaExpanded = 'false'
   const log = el('div', 'log')
   log.tabIndex = 0
   log.role = 'region'
   log.ariaLabel = 'What was said'
-  place.replaceChildren(el('div', 'head', el('div', '', title, work), shut), steps, log)
+  log.hidden = true
+  const place = el('section', 'talk', mail, log)
+  mail.addEventListener('click', () => {
+    log.hidden = !log.hidden
+    mail.ariaExpanded = `${!log.hidden}`
+    headline()
+    if (log.hidden) return
+    log.scrollTop = log.scrollHeight
+    log.scrollIntoView({ block: 'nearest' })
+  })
 
-  /** The task whose talk stands here. @type {string | undefined} */
+  /** Which talk stands here. @type {string | undefined} */
   let id
+  /** @type {Read | undefined} */
+  let read
   /** Its talk; none while the first answer is on its way, null when that did not come. @type {Talk | null | undefined} */
   let held
   /** The lines that stand in the log, each by what it was drawn from, so that a link in one keeps the keyboard. @type {Map<string, HTMLElement>} */
   let lines = new Map()
   const earlier = el('button', 'button')
   earlier.addEventListener('click', () => void older())
-  /** What stands in each part, so that an equal answer leaves what is open or marked in it. */
-  let above = ''
   /** The read of the newest entries that is on its way, and that of older ones. @type {AbortController | undefined} */
   let reads
   /** @type {AbortController | undefined} */
   let digs
 
+  function headline() {
+    const newest = held?.entries[0]
+    last.textContent = !log.hidden ? '' : newest ? brief(newest) : held ? 'Nothing said here yet' : held === null ? 'No answer now' : ''
+  }
+
   function draw() {
+    headline()
     const { scrollTop, scrollHeight, clientHeight } = log
     const down = scrollHeight - scrollTop - clientHeight < 40
     const { activeElement } = document
@@ -131,10 +131,10 @@ export function talk(place, close) {
   }
 
   async function newest() {
-    if (!id) return
+    if (!read) return
     reads?.abort()
     const mine = (reads = new AbortController())
-    const answer = await said(id, undefined, mine.signal).catch(() => null)
+    const answer = await read(undefined, mine.signal).catch(() => null)
     if (mine.signal.aborted) return
     // What was read stays when a later answer does not come.
     const now = answer ? (held ? joined(answer, held) : answer) : (held ?? null)
@@ -145,10 +145,10 @@ export function talk(place, close) {
 
   async function older() {
     const before = held?.next
-    if (!id || !before || digs) return
+    if (!read || !before || digs) return
     const mine = (digs = new AbortController())
     draw()
-    const answer = await said(id, before, mine.signal).catch(() => null)
+    const answer = await read(before, mine.signal).catch(() => null)
     if (mine.signal.aborted) return
     digs = undefined
     const from = log.scrollHeight - log.scrollTop
@@ -160,54 +160,27 @@ export function talk(place, close) {
     log.scrollTop = log.scrollHeight - from
   }
 
-  function clear() {
-    reads?.abort()
-    digs?.abort()
-    reads = digs = id = held = undefined
-    above = ''
-    steps.replaceChildren()
-    log.replaceChildren()
-    title.textContent = work.textContent = ''
-  }
-
   return {
-    /** Shows a task's talk. @param {Task} task @param {Parts} parts */
-    show(task, { waits, members }) {
-      const on = new Set(task.rows.flatMap((row) => row.owners))
-      const busy = members?.members.filter(({ name, state }) => state === 'working' && on.has(name)) ?? []
-      title.textContent = called(task)
-      work.textContent = busy.length ? `At work: ${busy.map(({ name }) => name).join(', ')}` : 'Nobody is at work on it now'
-      const own = waiting(waits).filter((wait) => wait.task === task.id)
-      const now = JSON.stringify([waits === null, own.map(({ key, what, recommend }) => [key, what, recommend])])
-      if (now !== above) {
-        above = now
-        const all = own.map(step)
-        const more = all.slice(SHOWN)
-        steps.replaceChildren(
-          ...(waits === null ? [el('p', 'quiet', 'What waits on you has no answer now.')] : []),
-          ...all.slice(0, SHOWN),
-          ...(more.length ? [el('details', '', el('summary', '', `${more.length} more ${more.length === 1 ? 'waits' : 'wait'} on you`), ...more)] : []),
-        )
-      }
-      if (task.id !== id) {
-        reads?.abort()
-        digs?.abort()
-        digs = held = undefined
-        id = task.id
-        draw()
-        void newest()
-      }
-      if (!place.open) {
-        place.showModal()
-        log.scrollTop = log.scrollHeight
-      }
+    place,
+    /** Shows the talk named `name`, which `reader` reads. @param {string} name @param {Read} reader */
+    show(name, reader) {
+      if (name === id) return
+      this.clear()
+      id = name
+      read = reader
+      draw()
+      void newest()
     },
     /** Reads what was said since. */
     again: () => void newest(),
-    /** No text of a task that may no longer be shown stays in the page. */
-    close() {
-      place.close()
-      clear()
+    /** No text of a talk that may no longer be shown stays in the page. */
+    clear() {
+      reads?.abort()
+      digs?.abort()
+      reads = digs = id = read = held = undefined
+      lines = new Map()
+      last.textContent = ''
+      log.replaceChildren()
     },
   }
 }

@@ -14,19 +14,25 @@ export const same = (one, other) => JSON.stringify(one) === JSON.stringify(other
 export const agreed = ({ again }) => (again === undefined ? {} : { again: again !== null })
 
 /**
- * Every part of what a press does, then what is good to know.
+ * Every part of what a press does.
  * @param {Shown} shown
  * @param {Set<string>} [changed] the names of the parts to mark
  */
-export const parts = ({ facts, notes, again }, changed) => [
+export const facts = ({ facts }, changed) =>
   el(
     'dl',
     '',
     ...facts.flatMap(({ name, text }) => [el('dt', changed?.has(name) ? 'changed' : '', name), el('dd', '', text)]),
-  ),
+  )
+
+/** What is good to know before a press. @param {Shown} shown */
+export const notes = ({ notes, again }) => [
   ...(again ? [el('p', 'changed', again)] : []),
   ...(notes.length ? [el('h4', '', 'Good to know'), lines(notes)] : []),
 ]
+
+/** All of a press: every part, then what is good to know. @param {Shown} shown @param {Set<string>} [changed] */
+export const parts = (shown, changed) => [facts(shown, changed), ...notes(shown)]
 
 /** What became of a press, or why there is none. @param {Exclude<Stand, { is: 'ready' }>} stand */
 export function said(stand) {

@@ -101,3 +101,29 @@ export function ending(address) {
 export function once(event) {
   if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
 }
+
+/**
+ * Puts what `fresh` holds into `body`. The same words stay as they are, and with them the focus on a link.
+ * @param {HTMLElement} body
+ * @param {HTMLElement} fresh an element of the same kind
+ * @param {HTMLElement | null} [other] what gets the focus where nothing is like the one that had it
+ */
+export function swap(body, fresh, other) {
+  if (fresh.isEqualNode(body)) return
+  const focused = body.contains(document.activeElement) ? document.activeElement : null
+  body.replaceChildren(...fresh.childNodes)
+  if (focused) (like(focused, body) ?? other)?.focus({ preventScroll: true })
+}
+
+/**
+ * What takes the focus from one drawn before: a button for a button, and the same link for a link. A link never gives
+ * it to the button, which the space bar would press.
+ * @param {Element} before
+ * @param {HTMLElement} body
+ * @returns {HTMLElement | null | undefined}
+ */
+function like(before, body) {
+  if (before instanceof HTMLButtonElement) return body.querySelector('button')
+  if (!(before instanceof HTMLAnchorElement)) return undefined
+  return [...body.querySelectorAll('a')].find((one) => one.href === before.href && one.textContent === before.textContent)
+}

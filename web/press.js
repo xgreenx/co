@@ -1,7 +1,7 @@
 // The buttons of what waits on the owner: all that one does, and what became of a press.
 
 import { el, onGitHub, once } from './dom.js'
-import { agreed, next, parts, said, same } from './stands.js'
+import { agreed, facts, next, notes, parts, said, same } from './stands.js'
 
 /** @import { Item, Press, Ready, Shown, Stand } from './answers.js' */
 
@@ -14,7 +14,7 @@ import { agreed, next, parts, said, same } from './stands.js'
 export function buttons(send, look, draw, sending) {
   /** @type {Map<number, Item>} */
   let items = new Map()
-  /** What stood before the owner when he opened it. @type {Map<number, Ready>} */
+  /** What stood before the owner when he opened it, by the place he reads it at. @type {Map<string, Ready>} */
   const read = new Map()
   /**
    * The answer to the last press of each, null when there was none, and the stand that the list had by then.
@@ -46,11 +46,11 @@ export function buttons(send, look, draw, sending) {
     draw()
   }
 
-  /** @param {Item} item @param {Ready} ready */
-  function ready({ n, stand }, { shown, mark }) {
+  /** @param {Item} item @param {Ready} ready @param {'list' | 'card'} where */
+  function ready({ n, stand }, { shown, mark }, where) {
     const last = pressed.get(n)
     const unanswered = last?.answer === null && same(stand, last.at)
-    const before = read.get(n)
+    const before = read.get(`${where} ${n}`)
     const changed = before && before.mark !== mark ? differences(before.shown, shown) : undefined
     const button = el('button', 'button advise press', shown.words)
     button.type = 'button'
@@ -59,8 +59,7 @@ export function buttons(send, look, draw, sending) {
     button.addEventListener('click', ({ detail }) => detail < 2 && void go(n, { shown, mark }))
     button.addEventListener('keydown', once)
     return [
-      el('h4', '', 'What the button does'),
-      ...parts(shown, changed),
+      ...(where === 'list' ? [el('h4', '', 'What the button does'), ...parts(shown, changed)] : notes(shown)),
       ...(changed ? [el('p', 'changed', `This changed while it was open${changed.size ? `: ${[...changed].join(', ')}` : ''}.`)] : []),
       ...(unanswered && !sending.has(n)
         ? [el('p', 'changed', 'The press had no answer. By the list it did not start.')]
@@ -71,23 +70,31 @@ export function buttons(send, look, draw, sending) {
 
   return {
     stand: standOf,
+    /** All that a press does now; nothing where there is none. @param {number} n */
+    facts(n) {
+      const now = next(standOf(n))
+      return now ? [el('section', 'act', el('h4', '', 'What the button does'), facts(now.shown))] : []
+    },
     /** @param {Item[]} all */
     update(all) {
       items = new Map(all.map((item) => [item.n, item]))
-      for (const kept of [read, pressed]) for (const n of kept.keys()) if (!items.has(n)) kept.delete(n)
+      for (const n of pressed.keys()) if (!items.has(n)) pressed.delete(n)
+      for (const place of read.keys()) if (!items.has(Number(place.split(' ')[1]))) read.delete(place)
     },
     /**
      * What stands at an item instead of the way to GitHub; none for one without an act.
      * @param {number} n
      * @param {boolean} open whether the owner has it before him
+     * @param {'list' | 'card'} [where] on the card its facts stand apart from the button
      */
-    of(n, open) {
+    of(n, open, where = 'list') {
       const item = items.get(n)
       const stand = standOf(n)
       if (!item || !stand) return undefined
       const now = next(stand)
-      if (now && !(open && read.has(n))) read.set(n, now)
-      const drawn = [...(stand.is === 'ready' ? [] : said(stand)), ...(now ? ready(item, now) : [])]
+      const place = `${where} ${n}`
+      if (now && !(open && read.has(place))) read.set(place, now)
+      const drawn = [...(stand.is === 'ready' ? [] : said(stand)), ...(now ? ready(item, now, where) : [])]
       return [el('section', 'act', ...drawn), ...(item.link ? onGitHub(item.link) : [])]
     },
   }

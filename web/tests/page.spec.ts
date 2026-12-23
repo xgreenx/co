@@ -25,9 +25,8 @@ test('the card opens by a press, tells the task, and closes by "back"', async ({
   await expect(card).toContainText('18 of 25 pieces done')
   await expect(card).toContainText('Offer delivery on Sundays?')
   await expect(card.locator('.pieces').first()).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since 2 May, \d\d:00rev-1wakes for messages$/)
-  // A step has the question's whole width, not a column of the lists beside it.
-  await expect(card.locator('.ask ol li').first()).toHaveCSS('display', 'list-item')
-  await expect(card.getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
+  await expect(card.locator('.far')).toHaveText('Waits for you18 of 25 pieces done')
+  await expect(card.locator('.prs').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
   await page.screenshot({ path: info.outputPath('card.png') })
   await page.goBack()
   await expect(card).toBeHidden()

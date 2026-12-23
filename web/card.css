@@ -1,0 +1,65 @@
+/* The card of a task and the talk in it. Their layout follows the card's own width, so it stands in any place. */
+.widget { container: widget / inline-size; line-height: 1.45; overflow-wrap: anywhere; }
+.widget :is(h2, h3, h4, p, ul, dl) { margin: 0; }
+.widget ul { padding: 0; list-style: none; }
+.widget a { color: inherit; }
+.widget .inside { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.6rem; padding: 1.2rem 1.2rem 1rem; }
+.widget h3, .widget .quiet { color: var(--quiet); font-size: var(--t-small); font-weight: 400; }
+.widget h3 { margin-bottom: 0.4rem; }
+.widget summary { display: flex; align-items: center; gap: 0.6rem; color: var(--quiet); font-size: var(--t-small); }
+.widget summary::after { content: ''; width: 0.4rem; height: 0.4rem; border: solid; border-width: 0 1.5px 1.5px 0; transform: translateY(-0.1rem) rotate(45deg); }
+.widget [open] > summary::after { transform: translateY(0.1rem) rotate(225deg); }
+.widget :focus-visible { outline-offset: -2px; }
+
+.widget .head { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
+.widget h2 { font-size: var(--t-title); line-height: 1.2; letter-spacing: -0.02em; outline: none; }
+.widget .top > .quiet { margin-top: 0.3rem; }
+.far { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; margin-top: 0.9rem; }
+.far .bar { flex: 1 1 6rem; margin: 0; }
+.state { color: var(--quiet); font-weight: 600; }
+.state.works { color: var(--work); }
+.state.asks { color: var(--you); }
+
+/* What waits on the owner: its button is the loudest thing on the card. */
+.widget .ask { margin: 0; padding: 1rem 1.1rem 0.4rem; border: 0; box-shadow: none; }
+.widget .ask + .ask { margin-top: 0.6rem; }
+.widget .ask .what { font-size: 1.0625rem; line-height: 1.35; }
+.widget .ask .what + p { margin-top: 0.2rem; }
+.widget .ask .act { margin-top: 0; padding: 0; border: 0; }
+.widget .ask .act .buttons { margin-top: 0.8rem; }
+.widget .ask .act + p { margin-top: 0.7rem; font-size: var(--t-small); }
+.widget .ask :is(.act, details) ul { padding-left: 1.3rem; list-style: disc; }
+.widget .ask details section { margin-bottom: 0.9rem; }
+
+.pieces li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0.25rem 0; }
+.decided li { display: grid; grid-template-columns: 4.8rem minmax(0, 1fr); padding: 0.25rem 0; }
+.decided li > :first-child { color: var(--quiet); }
+
+/* The talk: a line with the newest sentence, which opens to all of it. */
+.talk { border-top: 1px solid var(--line); }
+.mail { display: flex; align-items: center; gap: 0.7rem; width: 100%; min-height: 3.4rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mail::after { content: ''; flex: none; width: 0.5rem; height: 0.5rem; margin: 0 0.3rem 0 auto; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.mail[aria-expanded="true"]::after { transform: rotate(225deg); }
+.mail .last { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log { max-height: min(26rem, 60dvh); overflow-y: auto; overscroll-behavior: contain; padding: 0 0.2rem 0.6rem; }
+.log > .button { display: block; margin: 0 auto 0.8rem; }
+.log > h3 { margin: 1rem 0 0.6rem; text-align: center; }
+.log ul { display: grid; gap: 0.8rem; }
+.log li { display: grid; gap: 0.3rem; max-width: 88%; }
+.log li > p:first-child { padding: 0.6rem 0.9rem; border-radius: 1.1rem; white-space: pre-wrap; unicode-bidi: isolate; }
+.log .theirs { justify-self: start; justify-items: start; }
+.log .theirs > p { background: var(--soft); }
+.log .yours { justify-self: end; justify-items: end; }
+.log .yours > p:first-child { background: color-mix(in srgb, var(--work) 24%, var(--panel)); }
+.log .settled { justify-self: stretch; padding: 0.5rem 0.8rem; border-left: 3px solid var(--done); border-radius: 0.3rem 0.8rem 0.8rem 0.3rem; background: var(--soft); font-weight: 600; }
+.log .settled small { display: block; color: var(--quiet); font-weight: 400; }
+.log .over { border-color: var(--line); color: var(--quiet); font-weight: 400; }
+
+@container widget (min-width: 42rem) {
+  .widget .inside { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.6rem 2.4rem; padding: 1.6rem 1.8rem 1rem; }
+  .inside > :is(.top, .needs, .talk, p) { grid-column: 1 / -1; }
+}
+@container widget (max-width: 19rem) {
+  .widget .inside { padding-inline: 0.8rem; }
+  .decided li { grid-template-columns: minmax(0, 1fr); }
+}
