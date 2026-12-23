@@ -28,6 +28,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `acts.toml`, in the folder `acts`: who merges, approves and releases, the company's App, the owner or a program of yours.
 - `wake.toml`: the MCP servers a woken session starts with.
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
+- `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them.
 - `recall.toml`: the texts of your own that `co recall` searches.
 - `page.toml`: what the owner's page never shows. Without it the page gets no answer.
