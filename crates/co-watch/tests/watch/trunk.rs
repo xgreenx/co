@@ -283,6 +283,13 @@ fn a_run_without_a_machine_is_told_to_the_lead_as_that() {
     assert_eq!(daemon.next(), ("local_team-lead".to_owned(), none, Wake::Ride));
 }
 
+/// Break: count a run cancelled before any job started as red, and each merge that follows another closely is blamed.
+#[test]
+fn a_cancelled_run_is_told_to_nobody() {
+    let branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::Cancelled)], REPAIR);
+    branch.daemon().quiet();
+}
+
 /// Break: wait for news alone, and a red main nobody repairs is told to nobody on a quiet evening.
 #[test]
 fn a_red_main_nobody_repairs_is_told_to_the_lead_without_news() {

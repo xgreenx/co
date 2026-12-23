@@ -222,6 +222,7 @@ impl<G: GitHub> Trunk<G> {
             _ if !conclusion.failed() => End::Silent,
             Tested::NoMachine => End::NoMachine,
             Tested::Open if jobs.iter().any(|job| job.machine) => End::Red(BTreeSet::from([gate.to_owned()])),
+            Tested::Open if jobs.is_empty() && *conclusion == Conclusion::Cancelled => End::Silent,
             Tested::Open if jobs.is_empty() => End::Red(BTreeSet::from([run.workflow.clone()])),
             Tested::Open => End::NoMachine,
         };
