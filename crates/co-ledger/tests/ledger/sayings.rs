@@ -5,7 +5,7 @@ use co_ledger::decisions::Saying;
 
 /// The moment as written and the words of the only saying in `line`, whose `{O}` is the owner's name.
 fn read(line: &str) -> Option<(String, String)> {
-    let mut sayings = Saying::all(&line.replace("{O}", OWNER));
+    let mut sayings = Saying::all(&line.replace("{O}", &OWNER));
     assert!(sayings.len() < 2, "{line}");
     sayings.pop().map(|saying| (saying.said.to_string(), saying.words))
 }

@@ -247,7 +247,7 @@ impl TaskTalk {
             // The lines are found under the mailroom's lock and read off the disk without it.
             let (_, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
             for line in answers {
-                let message = line.message().map_err(|error| unread(word, &error))?;
+                let message = line.message().map_err(|error| TaskTalk::unread(word, &error))?;
                 let place = Place::logged(message.at, Number::Message(message.id));
                 pieces.entry(place).or_insert(Piece::Answer { to: word, message });
             }
@@ -283,6 +283,11 @@ impl TaskTalk {
         }))
     }
 
+    /// The refusal where a message of `word` or an answer to it does not read.
+    fn unread(word: &Said, error: &MailroomError) -> Refusal {
+        Refusal::new(format!("the messages of {} do not read: {error}", word.id))
+    }
+
     /// Who got `word`, and how far each of them is.
     fn readers(&self, word: &Said, judge: &Judge<'_>) -> Result<Vec<WordReader>, Refusal> {
         let now = self.clock.now().into();
@@ -290,11 +295,11 @@ impl TaskTalk {
         let (sent, _) = self.room.read(|mailroom| mailroom.word_lines(word.id));
         let mut readers = Vec::new();
         for line in sent {
-            let mut message = line.message().map_err(|error| unread(word, &error))?;
+            let mut message = line.message().map_err(|error| TaskTalk::unread(word, &error))?;
             if !message.notice {
                 let held = self.room.read(|mailroom| mailroom.line(mailroom.awaited(message.id)));
                 if let Some(line) = held {
-                    message = line.message().map_err(|error| unread(word, &error))?;
+                    message = line.message().map_err(|error| TaskTalk::unread(word, &error))?;
                 }
             }
             self.room.read(|mailroom| {
@@ -311,11 +316,6 @@ impl TaskTalk {
         }
         Ok(readers)
     }
-}
-
-/// The refusal where a message of `word` or an answer to it does not read.
-fn unread(word: &Said, error: &MailroomError) -> Refusal {
-    Refusal::new(format!("the messages of {} do not read: {error}", word.id))
 }
 
 /// Judges what the page may show of the entries of one talk.
