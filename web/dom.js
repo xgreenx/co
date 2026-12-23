@@ -1,6 +1,6 @@
 // Elements and words that every view uses. Text enters the page as text, never as markup.
 
-/** @import { PrLink } from './answers.js' */
+/** @import { Task, TaskPr } from './answers.js' */
 
 /**
  * @template {keyof HTMLElementTagNameMap} K
@@ -22,8 +22,8 @@ const dayMonth = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'shor
 /** @param {Date} at */
 export const clock = (at) => clockTime.format(at)
 
-/** @param {string} at */
-export const day = (at) => dayMonth.format(new Date(at))
+/** @param {string} at a moment, or a day alone, which is the same day everywhere */
+export const day = (at) => dayMonth.format(new Date(at.includes('T') ? at : `${at}T00:00`))
 
 /** The start of every address outside the page that it links. */
 const GITHUB = 'https://github.com/'
@@ -40,11 +40,17 @@ function away(href, words) {
   return link
 }
 
-/** @param {PrLink} pr */
+/** @param {Pick<TaskPr, 'owner' | 'repo' | 'number'>} pr */
 export function prLink({ owner, repo, number }) {
   const path = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pull/${number}`
   return away(GITHUB + path, `Pull request ${number} of ${repo}`)
 }
+
+/**
+ * What a task is called; its id when its title may not be shown.
+ * @param {Pick<Task, 'id' | 'title'>} task
+ */
+export const called = (task) => task.title ?? task.id
 
 /**
  * A text with each address on GitHub in it as a link; any other address stays text. The link's words are the address,

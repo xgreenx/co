@@ -13,7 +13,7 @@ import { waits as waitsPage } from './waits.js'
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
-  ['waits', 'page.waits', ['waits']],
+  ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
 ])
@@ -46,6 +46,8 @@ let marks
 function draw() {
   const { waits } = parts
   const all = waiting(waits).length + (waits?.hidden ?? 0)
+  const unread = parts.tasks?.unread ?? 0
+  byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} can't be read` : ''
   byId('count').replaceChildren(
     ...(waits
       ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']
@@ -82,7 +84,7 @@ function drawView() {
 
 function drawCard() {
   const id = location.hash.match(/^#task\/(.+)$/)?.[1]
-  const task = parts.tasks?.find((one) => one.id === id)
+  const task = parts.tasks?.tasks.find((one) => one.id === id)
   if (!task) {
     card.close()
     // No text of a task that may no longer be shown stays in the page.

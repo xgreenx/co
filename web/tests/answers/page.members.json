@@ -23,6 +23,7 @@
     "name": "rev-1",
     "role": "reviewer",
     "working": true,
-    "since": "2026-05-04T10:20:00Z"
+    "since": "2026-05-04T10:20:00Z",
+    "said": null
   }
 ]
