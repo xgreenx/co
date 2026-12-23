@@ -48,7 +48,7 @@ fn screen() -> PageScreen {
     screen_of(&stored())
 }
 
-/// Break: take a task's number without its end, and `T-00081` goes too.
+/// Break: take a task's number without its end, and `T-00081` goes too; or read a range by its two ends alone.
 #[test]
 fn a_text_names_each_kind_of_entry() {
     let screen = screen();
@@ -62,6 +62,15 @@ fn a_text_names_each_kind_of_entry() {
         "branch dev/T-0008-colours",
         "T\u{2011}0008",
         "t 0008",
+        "T-0007, 0008",
+        "T-0007/8",
+        "tasks 7 and 8",
+        "tasks 6, 7, and #8",
+        "T-0007..T-0009",
+        "T-0007 … T-0009",
+        "T-0007-T-0009",
+        "tasks 7 to 9",
+        "tasks 7–9",
         "Prices of T-0004",
         "T-0004/Prices",
         "as P-0009 says",
@@ -72,6 +81,10 @@ fn a_text_names_each_kind_of_entry() {
     for text in [
         "T-0080",
         "T-00081",
+        "T-0007, 80",
+        "T-0009..T-0012",
+        "T-0007-2026-12-23",
+        "T-0007 - 300 tests pass",
         "part8",
         "it can't 8",
         "T-0004",
@@ -258,10 +271,22 @@ fn a_text_that_says_who_somebody_is_stays_out() {
         (format!("in 0x{}", "1b".repeat(32)), Held::Wallet),
         ("The wallet 0x1234…abcd holds it.".to_owned(), Held::Wallet),
         ("The wallet 0x1234...abcd holds it.".to_owned(), Held::Wallet),
+        ("The wallet 0x12…ab holds it.".to_owned(), Held::Wallet),
+        ("The wallet 0x123...456 holds it.".to_owned(), Held::Wallet),
+        ("The wallet 0x1234 … abcd holds it.".to_owned(), Held::Wallet),
         ("Write to somebody@example.com first.".to_owned(), Held::Mail),
         ("Write to somebody＠example.com first.".to_owned(), Held::Mail),
         ("Write to some\u{200b}body@exam\u{200b}ple.com".to_owned(), Held::Mail),
+        (
+            "https://example.com/?email=some.body%40example.com".to_owned(),
+            Held::Mail,
+        ),
         ("Asked by @some_body, answered.".to_owned(), Held::Handle),
+        ("Asked by @0xsomebody, answered.".to_owned(), Held::Handle),
+        ("Asked by @1234567890.".to_owned(), Held::Handle),
+        ("x:0xsomebody joins the list.".to_owned(), Held::Handle),
+        ("x:1234567890 joins the list.".to_owned(), Held::Handle),
+        ("Nobody came through 0xsomebody.x".to_owned(), Held::Handle),
         ("(@some-body)".to_owned(), Held::Handle),
         ("asked by ＠some_body".to_owned(), Held::Handle),
         ("https://example.com/@some_body/".to_owned(), Held::Handle),
@@ -269,8 +294,15 @@ fn a_text_that_says_who_somebody_is_stays_out() {
         ("See https://example.com/x/some_body for it.".to_owned(), Held::Handle),
         ("Nobody came through some_body.x".to_owned(), Held::Handle),
         ("The page of some_body.x. It stays empty.".to_owned(), Held::Handle),
+        ("Nobody came through some_body.x... yet".to_owned(), Held::Handle),
+        ("(See some_body.x.)".to_owned(), Held::Handle),
+        ("The page some_body.x/ is empty.".to_owned(), Held::Handle),
+        ("See https://www.x.example/some_body for it.".to_owned(), Held::Handle),
+        ("See x.example/1234567890 for it.".to_owned(), Held::Handle),
+        ("See https://some_body.x.example/ for it.".to_owned(), Held::Handle),
         ("The call came from 8.8.8.8.".to_owned(), Held::Ip),
         ("address:8.8.8.8:443".to_owned(), Held::Ip),
+        ("from ec2-8-8-8-8.compute.example.com".to_owned(), Held::Ip),
         ("from 10.0.0.1 8.8.8.8".to_owned(), Held::Ip),
         ("from [2001:4860:4860::8888]:443".to_owned(), Held::Ip),
         ("address:2001:4860:4860::8888".to_owned(), Held::Ip),
@@ -281,9 +313,13 @@ fn a_text_that_says_who_somebody_is_stays_out() {
         "Pull request 12 is merged at 0a1b2c3d4e.",
         "The package @scope/name and image@latest have a new version.",
         "The daemon answers on 127.0.0.1:9020 and 192.168.1.4.",
+        "The machine ip-10-0-0-1 answers.",
+        "The bytes 0x10..0x20 are free.",
+        "It reads point.x.abs() and point.x(1).",
         "The page is reached at 100.101.102.103 alone.",
         "The browser is at 159.0.8154.112 now.",
         "`Shape::found` replaces `a::b::cafe`.",
+        "The site https://x.example is up.",
         "It ran from 14:29:49 to 15:02:11.",
         "The limit is 0x10 calls, then x:1 of them waits.",
     ] {

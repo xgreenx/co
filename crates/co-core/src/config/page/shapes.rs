@@ -8,13 +8,21 @@ use regex::{Error as RegexError, Regex, escape};
 use crate::line::Held;
 use crate::pattern;
 
-/// A wallet's address, or anything as long: a transaction's hash, a call's data. Also one cut short by an ellipsis.
-static WALLET: LazyLock<Regex> = pattern!(r"0[xX](?:[0-9a-fA-F]{40}|[0-9a-fA-F]{4,}(?:…|\.\.))");
-static MAIL: LazyLock<Regex> = pattern!(r"[\w.+%-]+[@＠](?:[\w-]+\.)+\p{L}{2,}");
-/// `@name`. A package's scope, `@scope/name`, and what follows a word, `image@tag`, are none.
-static AT: LazyLock<Regex> = pattern!(r"(?:^|[^\w@＠])[@＠][\p{L}_][\w-]{2,}(?:[^\w/-]|/(?:\W|$)|$)");
+/// A wallet's address, or anything as long: a transaction's hash, a call's data. Also one cut short by an ellipsis; after
+/// two or three digits its end has to follow, since `0x10..0x20` is a range.
+static WALLET: LazyLock<Regex> = pattern!(
+    r"0[xX](?:[0-9a-fA-F]{40}|[0-9a-fA-F]{4,}\s?(?:…|\.\.)|[0-9a-fA-F]{2,3}\s?(?:…|\.{2,3})\s?[0-9a-fA-F]{2})"
+);
+/// A link writes its sign as `%40`.
+static MAIL: LazyLock<Regex> = pattern!(r"[\w.+%-]+(?:[@＠]|%40)(?:[\w-]+\.)+\p{L}{2,}");
+/// `@name`, or five digits and more in its place. A package's scope, `@scope/name`, and what follows a word,
+/// `image@tag`, are none.
+static AT: LazyLock<Regex> =
+    pattern!(r"(?:^|[^\w@＠])(?:[@＠]|%40)(?:[0-9]*[\p{L}_][\w-]{2,}|[0-9]{5,})(?:[^\w/-]|/(?:\W|$)|$)");
 /// Four numbers with dots between; one above 255 makes them a program's version.
 static IPV4: LazyLock<Regex> = pattern!(r"(?:[0-9]+\.){3}[0-9]+");
+/// As a host's name spells it: `ec2-192-0-2-1`.
+static DASHED: LazyLock<Regex> = pattern!(r"(?i)\b(?:ec2|ip)-((?:[0-9]+-){3}[0-9]+)");
 static IPV6: LazyLock<Regex> = pattern!(r"[0-9a-fA-F:]*:[0-9a-fA-F:]+");
 
 /// Finds the shapes. It reads whole texts: half an address passes.
@@ -25,14 +33,26 @@ pub(crate) struct Shapes {
 }
 
 impl Shapes {
-    /// `platforms` are the words a name stands beside: `x:name`, `/x/name`, `name.x`.
+    /// `platforms` are what a name stands beside: a word, as in `x:name`, `/x/name` and `name.x`, or a site, as in
+    /// `x.example/name` and `name.x.example`.
     pub(crate) fn of(platforms: &[String]) -> Result<Shapes, RegexError> {
-        let any = platforms.iter().map(|name| escape(name)).collect::<Vec<_>>().join("|");
-        let named = (!platforms.is_empty()).then(|| {
-            Regex::new(&format!(
-                r"(?i)\b(?:{any}):[a-z_]\w{{2,}}|/(?:{any})/[a-z_]\w{{2,}}|\b[a-z_]\w{{2,}}\.(?:{any})(?:[^\w./(-]|\.\s|\.?$)"
-            ))
-        });
+        let (sites, words): (Vec<&String>, Vec<&String>) = platforms.iter().partition(|name| name.contains('.'));
+        let any = |names: &[&String]| names.iter().map(|name| escape(name)).collect::<Vec<_>>().join("|");
+        let name = r"[0-9]*[a-z_]\w{2,}";
+        // An account's number says who somebody is as well.
+        let account = format!("(?:{name}|[0-9]{{5,}})");
+        let mut beside = Vec::new();
+        if !words.is_empty() {
+            let word = any(&words);
+            beside.push(format!(r"\b(?:{word}):{account}|/(?:{word})/{account}"));
+            // `name.x.y` and `name.x(` are code.
+            beside.push(format!(r"\b{name}\.(?:{word})(?:[^\w.(-]|\.\W|\.?$)"));
+        }
+        if !sites.is_empty() {
+            let site = any(&sites);
+            beside.push(format!(r"\b(?:{site})/{account}|\b{name}\.(?:{site})(?:[^\w-]|$)"));
+        }
+        let named = (!beside.is_empty()).then(|| Regex::new(&format!("(?i){}", beside.join("|"))));
         Ok(Shapes {
             named: named.transpose()?,
         })
@@ -61,7 +81,11 @@ impl Shapes {
             !(ip.is_private() || ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || shared)
         };
         let mut v4 = IPV4.find_iter(text).filter_map(|found| found.as_str().parse().ok());
+        let mut dashed = DASHED
+            .captures_iter(text)
+            .filter_map(|found| found[1].replace('-', ".").parse().ok());
         v4.any(public)
+            || dashed.any(public)
             || IPV6.find_iter(text).any(|found| {
                 let written = found.as_str().trim_end_matches(':');
                 // A word before the address may end in a colon of its own, so each colon may be where it starts.

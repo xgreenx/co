@@ -5,14 +5,15 @@ use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use regex::{Error as RegexError, RegexSet, SetMatches, escape};
+use regex::{Error as RegexError, Regex, RegexSet, SetMatches, escape};
 use serde::Deserialize;
 
 use crate::config::{Approvals, ConfigError, PAGE};
 use crate::ids::TaskId;
 use crate::line::{Held, readings};
+use crate::pattern;
 use crate::refusal::Refusal;
 use crate::row_id::DecisionId;
 use crate::subject::{PullRequestRef, Repo};
@@ -36,11 +37,18 @@ const BEFORE: &str = r"(?:#?[0-9]+(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?)*#?";
 /// The numbers of a list after it.
 const AFTER: &str = r"(?:(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?#?[0-9]+)*";
 
+/// The tasks of a list before the one looked for: `T-0007, 0008`, `T-0007/8`, `tasks 7 and 8`.
+const EARLIER: &str = r"(?:[0-9]+(?:\s?[,/&+]\s?(?:(?:and|or)\s)?|\s(?:and|or)\s)#?)*";
+/// The first and the last task of a range: `T-0007..T-0009`, `tasks 7 to 9`. A date after an id is none.
+static RANGE: LazyLock<Regex> = pattern!(
+    r"(?i)(?:^|[^a-z0-9])t(?:asks?[^a-z0-9]{0,3}|[^a-z0-9\s]?)([0-9]+)(?:(?:\.{2,3}|[…–—-]|\s(?:to|through|until)\s)(?:t[^a-z0-9\s]?)?|\s(?:\.{2,3}|[…–—-])\st[^a-z0-9\s]?)([0-9]+)(?:[^0-9-]|$)"
+);
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageFile {
     unnamed: Vec<Unnamed>,
-    /// The words somebody's name stands beside, `x` for `x:name`, `/x/name` and `name.x`.
+    /// What somebody's name stands beside: a word, `x`, or a site, `x.example`.
     #[serde(default)]
     platforms: Vec<String>,
 }
@@ -200,10 +208,13 @@ impl PageList {
             source,
         };
         let shapes = Shapes::of(&self.platforms).map_err(|source| refused("platforms", source))?;
+        let numbers = hidden.tasks.iter().filter_map(|task| Hidden::number(task).parse().ok());
+        let tasks = numbers.collect();
         let (patterns, names) = hidden.patterns().map_err(|source| refused("unnamed", source))?;
         Ok(PageScreen {
             patterns,
             names,
+            tasks,
             missing,
             approvals,
             shapes,
@@ -299,11 +310,15 @@ impl Hidden {
 
     /// A task by its id, by the word and its number, or as its folders and branches spell it, `t8`, `t8-fix`.
     fn task(task: &TaskId) -> String {
-        let number = task.as_str().trim_start_matches(['T', '-', '0']);
+        let number = Hidden::number(task);
         format!(
-            "(?i){START}(?:{}|tasks?{GAP}{{0,3}}0*{number}){END}",
-            Hidden::id('t', number)
+            "(?i){START}(?:{}|tasks?{GAP}{{0,3}}{EARLIER}0*{number}){END}",
+            Hidden::id('t', &format!("{EARLIER}0*{number}"))
         )
+    }
+
+    fn number(task: &TaskId) -> &str {
+        task.as_str().trim_start_matches(['T', '-', '0'])
     }
 
     /// The number of an id after its letter: `t8`, `T-0008`, `T 0008`; `t 8` alone is the end of a word and a number.
@@ -318,6 +333,8 @@ impl Hidden {
 pub struct PageScreen {
     patterns: RegexSet,
     names: Vec<Name>,
+    /// The numbers of the hidden tasks, which a range names without spelling them.
+    tasks: Vec<u64>,
     missing: Vec<Unnamed>,
     approvals: Approvals,
     shapes: Shapes,
@@ -346,15 +363,26 @@ impl PageScreen {
     /// fields, ids and links as well as members' words: a row is named by its task in one and its id in another.
     /// `repos` are those of the record's task: a bare `#7` there is a pull request of one of them.
     pub fn names<'t>(&self, texts: impl IntoIterator<Item = &'t str>, repos: &[Repo]) -> bool {
-        let found: Vec<SetMatches> = texts
-            .into_iter()
-            .flat_map(readings)
-            .map(|text| self.patterns.matches(&text))
-            .filter(SetMatches::matched_any)
-            .collect();
+        let mut found: Vec<SetMatches> = Vec::new();
+        for text in texts.into_iter().flat_map(readings) {
+            if self.in_range(&text) {
+                return true;
+            }
+            found.extend(Some(self.patterns.matches(&text)).filter(SetMatches::matched_any));
+        }
         self.names.iter().any(|name| {
             name.within.as_ref().is_none_or(|repo| repos.contains(repo))
                 && name.at.clone().all(|at| found.iter().any(|text| text.matched(at)))
+        })
+    }
+
+    /// Whether a hidden task lies in a range `text` names.
+    fn in_range(&self, text: &str) -> bool {
+        RANGE.captures_iter(text).any(|range| {
+            let (Ok(first), Ok(last)) = (range[1].parse::<u64>(), range[2].parse::<u64>()) else {
+                return false;
+            };
+            self.tasks.iter().any(|task| (first..=last).contains(task))
         })
     }
 
