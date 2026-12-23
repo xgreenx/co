@@ -101,7 +101,7 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
 #[test]
 fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
     for (sha, on_base, by, notes) in [
-        (OLD, true, Some("team-lead"), &[][..]),
+        (OLD, true, Some("dry-team-lead"), &[][..]),
         (HEAD, false, None, &["No reviewer approved this commit."]),
     ] {
         let desk = Desk::open()?;
