@@ -170,10 +170,11 @@ export function together(place, read, send, look, redraw, second, sending, stand
 
   /** How a stopped list goes on. @param {number} list @param {number} item @param {Ready | null} now */
   function ways(list, item, now) {
+    // The id says what a button presses: the focus never passes to one for something else.
     const on = () =>
       now &&
       button(
-        `go-on-${list}`,
+        `go-on-${list}-${item}-${now.mark}`,
         'Go on with it',
         (beside) => {
           const { shown, mark } = now
@@ -188,7 +189,7 @@ export function together(place, read, send, look, redraw, second, sending, stand
       'div',
       'buttons',
       ...[on()].filter((made) => made !== null),
-      button(`skip-${list}`, 'Leave it, run the rest', () => void go({ send: 'skip', list, item })),
+      button(`skip-${list}-${item}`, 'Leave it, run the rest', () => void go({ send: 'skip', list, item })),
       button(`end-${list}`, 'End the list', () => void go({ send: 'end', list })),
     )
     // What the buttons send tells them apart where their words are the same.
