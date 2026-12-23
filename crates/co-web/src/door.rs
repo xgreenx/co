@@ -11,7 +11,7 @@ use co_watch::request::{RequestError, RequestHead};
 use serde::{Deserialize, Serialize};
 
 use crate::answer::Answer;
-use crate::question::{DEADLINE, GITHUB_DEADLINE, NoAnswer, json};
+use crate::question::{DEADLINE, GITHUB_DEADLINE, NoAnswer};
 
 /// The page of a browser that is not let in.
 pub(crate) const PAGE: &str = "/door.html";
@@ -182,7 +182,7 @@ impl Door<'_> {
         };
         let became = daemon::ask::<PressRoute>(self.daemon, &FromBrowser { pass, sent }, GITHUB_DEADLINE);
         Ok(match became {
-            Ok(Some(became)) => json(&became).map_or_else(Answer::Without, Answer::Json),
+            Ok(Some(became)) => Answer::pressed(&became),
             Ok(None) => Answer::Forbidden,
             Err(unanswered) => {
                 tracing::debug!(%unanswered, "co web: a press has no answer");
