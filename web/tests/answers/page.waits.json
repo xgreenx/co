@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "id": "1",
+      "what": "Offer delivery on Sundays?",
+      "recommend": "yes",
+      "since": "2026-05-04T09:30:00Z",
+      "task": "T-0001",
+      "why": "One in five orders asks for it. It costs one more driver."
+    },
+    {
+      "id": "2",
+      "what": "Merge the calendar",
+      "recommend": "yes",
+      "since": "2026-05-04T10:00:00Z",
+      "task": "T-0001",
+      "link": {
+        "owner": "acme",
+        "repo": "site",
+        "number": 12
+      }
+    },
+    {
+      "id": "3",
+      "what": "Which town comes second?",
+      "recommend": "the one by the sea",
+      "since": "2026-05-04T10:30:00Z",
+      "task": "T-0002"
+    }
+  ],
+  "hidden": 1
+}

@@ -1,0 +1,121 @@
+// The page: it holds the answers, reads again what changed, and shows what the address names.
+
+import { fill } from './card.js'
+import { clock, el } from './dom.js'
+import { bubbles } from './shapes/bubbles.js'
+import { follow, read } from './source.js'
+
+/** @import { Marks, Parts } from './answers.js' */
+
+/** Each part, its route and the mark that moves with it; the first is read first. */
+const PARTS = /** @type {const} */ ([
+  ['waits', 'page.waits', 'waits'],
+  ['tasks', 'page.tasks', 'store'],
+  ['members', 'page.members', 'staff'],
+])
+/** The wait after a lost connection, which nothing announces the end of. */
+const AGAIN_MS = 5_000
+
+/** @param {string} id */
+const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
+const card = /** @type {HTMLDialogElement} */ (byId('card'))
+const shape = bubbles(byId('shape'), open)
+
+/** @type {Parts} */
+let parts = {}
+/** @type {Marks | undefined} */
+let marks
+
+function draw() {
+  const { waits } = parts
+  const all = waits ? waits.items.length + waits.hidden : 0
+  byId('count').replaceChildren(
+    ...(waits
+      ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']
+      : waits === null
+        ? ['What waits on you has no answer now']
+        : []),
+    ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them not shown here`)] : []),
+  )
+  shape.update(parts)
+  drawCard()
+}
+
+function drawCard() {
+  const id = location.hash.match(/^#task\/(.+)$/)?.[1]
+  const task = parts.tasks?.find((one) => one.id === id)
+  if (!task) {
+    card.close()
+    // No text of a task that may no longer be shown stays in the page.
+    return card.replaceChildren()
+  }
+  // A new answer must not take the keyboard's place away: the card's one button gets it back.
+  const focused = card.contains(document.activeElement) && document.activeElement !== card
+  fill(card, task, parts, close)
+  if (!card.open) card.showModal()
+  else if (focused) card.querySelector('button')?.focus()
+}
+
+/** @param {string} task */
+function open(task) {
+  history.pushState({ card: true }, '', `#task/${task}`)
+  drawCard()
+}
+
+/** Closes the card as "back" does, or in place when the page was opened at it. */
+function close() {
+  if (history.state?.card) return history.back()
+  history.replaceState(null, '', location.pathname)
+  drawCard()
+}
+
+card.addEventListener('cancel', (event) => {
+  event.preventDefault()
+  close()
+})
+card.addEventListener('click', (event) => event.target === card && close())
+addEventListener('popstate', drawCard)
+
+/** @param {AbortSignal} signal */
+async function live(signal) {
+  while (!signal.aborted) {
+    try {
+      const next = await follow(marks, signal)
+      const held = marks
+      if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
+        // What may be shown has changed: nothing read before stays.
+        parts = {}
+        marks = undefined
+        draw()
+      }
+      const moved = PARTS.filter(([part, , mark]) => parts[part] == null || marks?.[mark] !== next[mark])
+      await Promise.all(
+        moved.map(async ([part, route]) => {
+          const answer = await read(route, signal).catch(() => null)
+          signal.throwIfAborted()
+          parts = { ...parts, [part]: answer }
+          draw()
+        }),
+      )
+      marks = next
+      byId('read').textContent = `Read at ${clock(new Date())}`
+    } catch {
+      if (signal.aborted) return
+      byId('read').textContent = 'No connection. Trying again.'
+      await new Promise((again) => setTimeout(again, AGAIN_MS))
+    }
+  }
+}
+
+/** @type {AbortController | undefined} */
+let running
+function visible() {
+  running?.abort()
+  running = undefined
+  if (document.hidden) return
+  running = new AbortController()
+  void live(running.signal)
+}
+document.addEventListener('visibilitychange', visible)
+draw()
+visible()

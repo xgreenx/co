@@ -1,0 +1,16 @@
+/* The page around the views: its head, the place of the shape and the card. */
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) 1rem max(1.25rem, env(safe-area-inset-left)); }
+header p { margin: 0; }
+main { padding: 0 1.25rem 3rem; }
+main.shape-bubbles { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; }
+.none { width: 100%; text-align: center; }
+
+dialog.card { max-height: calc(100dvh - 2rem); overflow: auto; color: var(--ink); overflow-wrap: anywhere; }
+dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
+.card .head { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
+.card a { color: inherit; }
+
+/* On a phone the card rises from the thumb's side. */
+@media (max-width: 37.5rem) {
+  dialog.card { width: 100%; max-width: none; margin: auto 0 0; padding-bottom: max(1.1rem, env(safe-area-inset-bottom)); border-radius: var(--r-card) var(--r-card) 0 0; }
+}

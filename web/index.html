@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'" />
+    <title>Tasks</title>
+    <link rel="stylesheet" href="/look.css" />
+    <link rel="stylesheet" href="/frame.css" />
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <header>
+      <p class="count" id="count" role="status"></p>
+      <p class="quiet" id="read" role="status"></p>
+    </header>
+    <main id="shape" aria-label="Tasks"></main>
+    <dialog class="card" id="card" aria-labelledby="card-title"></dialog>
+  </body>
+</html>
