@@ -509,6 +509,8 @@ pub struct SearchHit {
     pub title: String,
     /// Who opened it.
     pub author: Account,
+    /// The opener's tie to the repository.
+    pub author_association: Association,
     /// When it was opened.
     #[serde(deserialize_with = "Stamp::at")]
     pub created_at: At,
@@ -523,6 +525,13 @@ pub struct SearchHit {
     /// Whether a PR is a draft; false for an issue.
     #[serde(default)]
     pub is_draft: bool,
+}
+
+impl SearchHit {
+    /// Whether one of the repository's own people, the App or the owner opened it.
+    pub fn opened_inside(&self) -> bool {
+        self.author_association.inside() || self.author.login.opened_by_us()
+    }
 }
 
 /// An account as gh's JSON names it.

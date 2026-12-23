@@ -147,8 +147,8 @@ impl GitHub for Gh {
     fn search(&self, kind: SearchKind, owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>> {
         let kind_name = kind.to_string();
         let fields = match kind {
-            SearchKind::Prs => "url,title,author,createdAt,updatedAt,labels,assignees,isDraft",
-            SearchKind::Issues => "url,title,author,createdAt,updatedAt,labels,assignees",
+            SearchKind::Prs => "url,title,author,authorAssociation,createdAt,updatedAt,labels,assignees,isDraft",
+            SearchKind::Issues => "url,title,author,authorAssociation,createdAt,updatedAt,labels,assignees",
         };
         let owners: Vec<String> = owners.iter().map(|o| format!("--owner={o}")).collect();
         let mut args = vec![

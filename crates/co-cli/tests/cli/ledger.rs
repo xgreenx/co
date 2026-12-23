@@ -18,7 +18,7 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Login, SearchHit, SearchKind};
+use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
 use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
 use co_ledger::{Day, Signature};
@@ -278,6 +278,7 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
         author: Account {
             login: Login::from(APP_LOGIN),
         },
+        author_association: Association::Outside,
         created_at: at,
         updated_at: at,
         labels: labels.iter().map(|name| Label { name: (*name).into() }).collect(),

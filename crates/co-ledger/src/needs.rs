@@ -8,7 +8,7 @@
 mod item;
 mod store;
 
-pub use item::{Asked, Blocked, Item, Owner, Priority};
+pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
@@ -374,14 +374,14 @@ impl Needs {
                 "Merge",
                 self.merge
                     .iter()
-                    .map(|i| line(&[&i.url, &owner(i, &i.author), &i.blocker(), &i.title]))
+                    .map(|i| line(&[&i.url, &owner(i, &i.author), &i.blocker(), &i.title.to_string()]))
                     .collect(),
             ),
             (
                 "Before mainnet",
                 self.mainnet
                     .iter()
-                    .map(|i| line(&[&i.url, &i.label(), &i.title]))
+                    .map(|i| line(&[&i.url, &i.label(), &i.title.to_string()]))
                     .collect(),
             ),
             (
@@ -409,12 +409,15 @@ impl Needs {
                 "Review",
                 self.review
                     .iter()
-                    .map(|i| line(&[&i.url, &i.label(), &i.title]))
+                    .map(|i| line(&[&i.url, &i.label(), &i.title.to_string()]))
                     .collect(),
             ),
             (
                 "Review, PRs older than 90 days",
-                self.old_review.iter().map(|i| line(&[&i.url, &i.title])).collect(),
+                self.old_review
+                    .iter()
+                    .map(|i| line(&[&i.url, &i.title.to_string()]))
+                    .collect(),
             ),
             (
                 "Answer, ours",
@@ -442,7 +445,7 @@ impl Needs {
                             &i.url,
                             &owner(i, "no owner"),
                             if i.draft { "draft" } else { "" },
-                            &i.title,
+                            &i.title.to_string(),
                         ])
                     })
                     .collect(),
