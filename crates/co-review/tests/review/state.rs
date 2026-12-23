@@ -38,6 +38,7 @@ impl Answers {
                 state: PrState::Open,
                 stacked_on: None,
                 into_default: true,
+                by_itself: false,
                 methods: ALL_METHODS,
             },
             notes: Vec::new(),

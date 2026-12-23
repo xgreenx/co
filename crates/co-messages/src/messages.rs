@@ -2,6 +2,7 @@
 
 pub mod inbox;
 mod lately;
+pub mod lists;
 pub mod mailroom;
 pub mod presses;
 pub(crate) mod recent;
