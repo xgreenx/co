@@ -3438,6 +3438,7 @@ impl Merges for Watched {
             repo: pr.repo,
             number: Some(pr.number),
             head: None,
+            outside: None,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));
