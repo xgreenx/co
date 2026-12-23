@@ -1,7 +1,7 @@
 //! The notes part of `co recall`: the live notes nearest to a question, by their words and by their meaning, and the
 //! topics of those for the roles of the member who asks.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 use co_core::{Home, HookRoom, Repo};
 use co_ledger::notes::{LOG, Notes, Source, Standing};
@@ -20,6 +20,16 @@ const TOPICS: &str = "Members before you left notes: how things here behave, wha
                       them with `co recall \"<one question, a full sentence>\"` before a step where you would guess a \
                       rule, a value or how something behaves, and after a result you did not expect. Where the code or \
                       a decision says otherwise, that wins. They are about:";
+
+/// What the notes say to a question, in two parts: the decisions stand between them, so a reader who cuts the output after
+/// a few lines still holds the best of each.
+#[derive(Debug, Default)]
+pub struct Answered {
+    /// The nearest note, with an empty line after it; empty where none answers.
+    pub nearest: String,
+    /// The other notes, or that none answers, after an empty line; empty where there is nothing to say.
+    pub rest: String,
+}
 
 /// The live notes, and the roles of the member who asks.
 pub struct Known<'k> {
@@ -48,9 +58,8 @@ impl<'k> Known<'k> {
 
     /// The `limit` notes nearest to `question` of those that may answer it, whoever asks, each with its roles, its
     /// places and its source; with `repo`, those of that repository alone. By words and by meaning; by words where the
-    /// model is missing or does not run. One line where none answers, and nothing while no note is live. An
-    /// empty line ends it.
-    pub fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>) -> String {
+    /// model is missing or does not run. One line where none answers, and nothing while no note is live.
+    pub fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>) -> Answered {
         let about =
             |standing: &&Standing| repo.is_none_or(|repo| standing.note.places().any(|place| place == repo.as_str()));
         let mut seen = self.notes.answering(question);
@@ -67,31 +76,25 @@ impl<'k> Known<'k> {
                 seen
             }
         };
-        let mut text = String::new();
-        for Standing { note, .. } in near {
-            let source = Shown(&note.form.source);
-            let roles = match note.form.roles.as_slice() {
-                [] => String::new(),
-                roles => format!("({}) ", roles.join(", ")),
-            };
-            let places: Vec<&str> = note.places().collect();
-            let about = match places.as_slice() {
-                [] => String::new(),
-                places => format!("[{}] ", places.join(", ")),
-            };
-            writeln!(text, "{} {roles}{about}{}\n  source: {source}", note.id, note.form.text).ok();
-        }
-        match (text.is_empty(), self.notes.live().next()) {
-            (true, None) => text,
-            (true, Some(_)) => {
-                let on = repo.map_or_else(String::new, |repo| format!(" about {repo}"));
-                match Notes::asks_ids(question) {
-                    true => format!("No note{on} names it.\n\n"),
-                    false => format!("No note{on} shares two words with this. {AGAIN}\n\n"),
+        let mut answered = Answered::default();
+        match near.split_first() {
+            Some((nearest, more)) => {
+                answered.nearest = format!("the nearest note of members; it may not answer:\n{}\n", Entry(nearest));
+                if !more.is_empty() {
+                    let more: String = more.iter().map(|standing| Entry(standing).to_string()).collect();
+                    answered.rest = format!("\nmore notes of members, nearest first:\n{more}");
                 }
             }
-            (false, _) => format!("notes of members, nearest first; one that does not answer is no answer:\n{text}\n"),
+            None if self.notes.live().next().is_some() => {
+                let on = repo.map_or_else(String::new, |repo| format!(" about {repo}"));
+                answered.rest = match Notes::asks_ids(question) {
+                    true => format!("\nNo note{on} names it.\n"),
+                    false => format!("\nNo note{on} shares two words with this. {AGAIN}\n"),
+                };
+            }
+            None => {}
         }
+        answered
     }
 
     /// The notes of `seen` nearest to `question` by words and by meaning, best first.
@@ -133,6 +136,24 @@ impl<'k> Known<'k> {
         let mut room = HookRoom::hook();
         room.take(&format!("{TOPICS}\n\n\n"));
         format!("{TOPICS}\n\n{}\n", topics.within(room))
+    }
+}
+
+/// A note as an answer prints it: its roles, its places and its text on one line, its source on the next.
+struct Entry<'n>(&'n Standing);
+
+impl fmt::Display for Entry<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Entry(Standing { note, .. }) = self;
+        write!(f, "{} ", note.id)?;
+        if !note.form.roles.is_empty() {
+            write!(f, "({}) ", note.form.roles.join(", "))?;
+        }
+        let places: Vec<&str> = note.places().collect();
+        if !places.is_empty() {
+            write!(f, "[{}] ", places.join(", "))?;
+        }
+        writeln!(f, "{}\n  source: {}", note.form.text, Shown(&note.form.source))
     }
 }
 
