@@ -86,8 +86,9 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
 .map-corner .button:last-child { flex: 1; }
 
 @media (max-width: 37.5rem) {
-  .map-sky { inset: 2.8rem 2.6rem; }
-  .map-corner { right: 3rem; bottom: 3.2rem; }
+  /* the buttons stand under the sky, where they cover no planet */
+  .map-sky { inset: 2.8rem 2.6rem 6.2rem; }
+  .map-corner { right: 2.6rem; bottom: 0; padding: 0; border: 0; background: none; }
   .map-corner svg { display: none; }
   .map-edge .quiet { display: none; }
   /* the first question lies under the map, not over it */

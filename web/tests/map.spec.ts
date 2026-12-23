@@ -3,6 +3,14 @@ import { expect, test } from './open.js'
 
 const planet = (page: Page, id: string) => page.locator(`.map-planet[data-task="${id}"]`)
 
+/** Whether the buttons of the map lie on a part of it. */
+const covered = (page: Page, id: string) =>
+  planet(page, id).evaluate((button) => {
+    const one = button.getBoundingClientRect()
+    const corner = document.querySelector('.map-corner')!.getBoundingClientRect()
+    return one.right > corner.left && one.left < corner.right && one.bottom > corner.top && one.top < corner.bottom
+  })
+
 /** Whether the middle of it is seen and nothing lies on it. */
 const free = (page: Page, id: string) =>
   planet(page, id).evaluate((button) => {
@@ -23,6 +31,7 @@ test('the first view shows what is on now, and the sun counts what waits', async
     expect(await free(page, id)).toBe(true)
     const height = await planet(page, id).locator('b').evaluate((percent) => percent.getBoundingClientRect().height)
     expect(height).toBeGreaterThan(20)
+    expect(await covered(page, id)).toBe(false)
   }
   await expect(page.locator('.map-sun')).toHaveText('5wait on you')
   await expect(page.locator('.map-name:visible').first()).toHaveText('Now · 2')
