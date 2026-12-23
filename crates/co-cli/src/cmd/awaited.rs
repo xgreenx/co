@@ -337,12 +337,17 @@ impl fmt::Display for Shown<'_> {
             since,
             details: _,
             button: _,
+            until,
         } = self.0;
         write!(f, "{n}. {what} Recommended: {recommend}.")?;
         if let Some(link) = link {
             write!(f, " {link}")?;
         }
-        write!(f, " Since {since}.")
+        write!(f, " Since {since}.")?;
+        match until {
+            Some(until) => write!(f, " Put off until {until}."),
+            None => Ok(()),
+        }
     }
 }
 

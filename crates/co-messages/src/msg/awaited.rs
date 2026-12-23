@@ -110,7 +110,7 @@ impl Sending {
 
 /// The owner's list as `mailroom` holds it.
 fn items(mailroom: &Mailroom) -> Vec<Item> {
-    mailroom.awaited_items().map(Item::from).collect()
+    mailroom.items().collect()
 }
 
 impl Answer<AddRoute> for Sending {
@@ -195,7 +195,7 @@ impl Answer<EditRoute> for Sending {
                 recommend,
             };
             edited.write_on(&mut item);
-            Ok::<_, Refusal>((vec![Record::AwaitedEdited(edited)], Item::from(&item)))
+            Ok::<_, Refusal>((vec![Record::AwaitedEdited(edited)], mailroom.item(&item)))
         };
         self.room
             .append(staged, |_, item| item)
@@ -208,11 +208,7 @@ impl Answer<DoneRoute> for Sending {
     fn answer(&self, asking: &Asking, n: u32) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let staged = |mailroom: &Mailroom| {
-            let item = mailroom
-                .awaited_items()
-                .find(|item| item.n == n)
-                .map(Item::from)
-                .ok_or(NotListed(n))?;
+            let item = mailroom.items().find(|item| item.n == n).ok_or(NotListed(n))?;
             let done = AwaitedDone {
                 n,
                 at: self.clock.now().into(),
