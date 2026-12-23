@@ -251,9 +251,10 @@ card.addEventListener('cancel', (event) => {
 })
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
+  const before = view
   drawView()
   drawRole()
-  readOpened()
+  readOpened(view !== before)
   drawCard()
   const key = named()
   if (key) list.show(key)
@@ -273,7 +274,9 @@ async function take(part, route, signal) {
     if (mine <= old) return take(part, route, signal)
     old = mine
   }
-  parts = { ...parts, [part]: answer }
+  // An equal answer leaves the long text, and what is marked in it, as it is.
+  const same = part === 'roles' && JSON.stringify(answer) === JSON.stringify(parts.roles)
+  if (!same) parts = { ...parts, [part]: answer }
   draw()
   if (part === 'traffic') play()
 }
@@ -303,30 +306,46 @@ async function takeDay(signal, moved = true) {
 }
 
 /**
- * Reads what is asked for only when its view is open. The roles are long and change seldom, so one answer stays until
- * the page is opened anew.
+ * Reads what is asked for only when its view is open. The roles are long, so they are read when their view opens and
+ * when the staff has changed since.
+ * @param {boolean} [opens]
  */
-function readOpened() {
+function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
-  if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+  if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
   if (view === 'missed' && !parts.missed) void readMissed()
 }
 
-/** The last ask beside the others. @type {AbortController | undefined} */
+/** The newest marks, whose parts may still be on their way. @type {Marks | undefined} */
+let told
+/** The staff's mark when the roles were last asked. @type {Marks['staff'] | undefined} */
+let staffAsked
+/** The ask under way beside the others. @type {{ part: keyof Parts, stop: AbortController, signal: AbortSignal } | undefined} */
 let asked
 
 /**
  * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
- * view asks along with the others, and the daemon keeps its answer.
+ * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
  * @param {string} route
  */
 function readBeside(part, route) {
-  asked?.abort()
-  if (!running) return
-  asked = new AbortController()
-  take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+  if (!running || (asked?.part === part && !asked.signal.aborted)) return
+  asked?.stop.abort()
+  const stop = new AbortController()
+  const mine = { part, stop, signal: AbortSignal.any([stop.signal, running.signal]) }
+  const then = told
+  asked = mine
+  if (part === 'roles') staffAsked = told?.staff
+  take(part, route, mine.signal)
+    .catch(() => {})
+    .finally(() => {
+      if (asked !== mine) return
+      asked = undefined
+      // What a mark told of while the answer was on its way may not be in it.
+      if (told !== then) readOpened()
+    })
 }
 
 /** The reading of what the owner missed that is on its way. @type {AbortController | undefined} */
@@ -356,9 +375,10 @@ async function live(signal) {
     try {
       const next = await follow(marks, signal)
       const held = marks
+      told = next
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
-        asked?.abort()
+        asked?.stop.abort()
         missing?.abort()
         missing = undefined
         asking?.abort()
