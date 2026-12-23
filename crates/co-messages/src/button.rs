@@ -1,0 +1,326 @@
+//! A button on the owner's page: the one act it does, all the owner reads before a press, and what became of the press.
+//!
+//! The daemon reads a [`Shown`] from GitHub, the page draws it, and a [`Press`] sends back its [`Mark`] alone: a press on
+//! anything that has changed since carries another mark. No text comes from the page. Several pressed at once are a
+//! [`list`].
+
+use std::fmt;
+
+use co_core::At;
+pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::awaited::Item;
+use crate::button::list::ListPress;
+
+pub mod fixed;
+pub mod list;
+
+/// One line of what the owner reads: what it is, and its text as it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShownPart {
+    /// What it is, in a word or two.
+    pub name: String,
+    /// Its text.
+    pub text: String,
+}
+
+impl ShownPart {
+    /// The part `name` with `text`.
+    pub fn new(name: impl Into<String>, text: impl fmt::Display) -> ShownPart {
+        ShownPart {
+            name: name.into(),
+            text: text.to_string(),
+        }
+    }
+}
+
+/// An act in the owner's words.
+trait Told {
+    /// The button's words.
+    fn words(&self) -> &'static str;
+    /// Every part of it, as the owner reads it.
+    fn facts(&self) -> Vec<ShownPart>;
+}
+
+impl Told for Act {
+    fn words(&self) -> &'static str {
+        match self {
+            Act::Merge { .. } => "Merge",
+            Act::Approve { .. } => "Approve",
+            Act::StartWorkflow { .. } => "Start the workflow",
+            Act::Rerun { .. } => "Run it again",
+            Act::ApproveRun { .. } => "Let it run",
+            Act::PublishRelease { .. } => "Publish the release",
+        }
+    }
+
+    fn facts(&self) -> Vec<ShownPart> {
+        match self {
+            Act::Merge {
+                pr,
+                head,
+                base,
+                how,
+                approves,
+            } => {
+                let approval = if *approves {
+                    "yours, given first"
+                } else {
+                    "none is given"
+                };
+                vec![
+                    ShownPart::new("Pull request", pr),
+                    ShownPart::new("Commit", head),
+                    ShownPart::new("Goes into", base),
+                    ShownPart::new("Merged", how),
+                    ShownPart::new("Approval", approval),
+                ]
+            }
+            Act::Approve { pr, head } => vec![ShownPart::new("Pull request", pr), ShownPart::new("Commit", head)],
+            Act::StartWorkflow {
+                repo,
+                workflow,
+                branch,
+                head,
+                inputs,
+            } => {
+                let facts = [
+                    ShownPart::new("Repository", repo),
+                    ShownPart::new("Workflow", workflow),
+                    ShownPart::new("Branch", branch),
+                    ShownPart::new("Commit", head),
+                ];
+                let inputs = inputs
+                    .iter()
+                    .map(|(name, value)| ShownPart::new(format!("Input {name}"), value));
+                facts.into_iter().chain(inputs).collect()
+            }
+            Act::Rerun { run, attempt, head } => vec![
+                ShownPart::new("Run", run),
+                ShownPart::new("Attempt that ended", attempt),
+                ShownPart::new("Commit", head),
+            ],
+            Act::ApproveRun {
+                run,
+                attempt,
+                environment,
+                head,
+            } => vec![
+                ShownPart::new("Run", run),
+                ShownPart::new("Attempt", attempt),
+                ShownPart::new("Environment", environment),
+                ShownPart::new("Commit", head),
+            ],
+            Act::PublishRelease {
+                repo,
+                release,
+                tag,
+                head,
+                title,
+                prerelease,
+                text,
+                files,
+            } => {
+                let facts = [
+                    ShownPart::new("Repository", repo),
+                    ShownPart::new("Draft", release),
+                    ShownPart::new("Tag", tag),
+                    ShownPart::new("Commit", head),
+                    ShownPart::new("Title", title),
+                    ShownPart::new(
+                        "Marked as",
+                        if *prerelease { "a pre-release" } else { "a full release" },
+                    ),
+                    ShownPart::new("Text", text),
+                ];
+                let files = files
+                    .iter()
+                    .map(|(name, digest)| ShownPart::new(format!("File {name}"), digest));
+                facts.into_iter().chain(files).collect()
+            }
+        }
+    }
+}
+
+/// All the owner reads before a press. A page draws the words and the facts, and needs to know no act.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shown {
+    /// What a press does.
+    pub act: Act,
+    /// The button's words.
+    pub words: String,
+    /// Every part of the act, then what else GitHub says, as the author and the title of a pull request.
+    pub facts: Vec<ShownPart>,
+    /// What still has to be read, as a red check: it stops nothing.
+    pub notes: Vec<String>,
+    /// The second question, where one press isn't enough.
+    pub again: Option<String>,
+    /// The mark of the item the button stands at, whose words the owner read with it; none outside the list.
+    pub item: Option<Mark>,
+}
+
+/// The digest of all the owner read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Mark(String);
+
+impl Mark {
+    /// The mark of `read`: another one as soon as any part of it differs.
+    pub fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
+        Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(read)?))))
+    }
+}
+
+impl fmt::Display for Mark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Shown {
+    /// `act` in words, with what else GitHub says of it in `more`.
+    pub fn of(act: Act, more: Vec<ShownPart>, notes: Vec<String>, again: Option<String>) -> Shown {
+        let mut facts = act.facts();
+        facts.extend(more);
+        Shown {
+            words: act.words().to_owned(),
+            act,
+            facts,
+            notes,
+            again,
+            item: None,
+        }
+    }
+
+    /// What an owner who read `read` has not read of this: a fact, a note or a second question that was not there. The
+    /// parts of the act itself are left out, since a step of an act is told apart from the whole.
+    pub fn unread(&self, read: &Shown) -> Vec<String> {
+        let own = self.act.facts();
+        let facts = self
+            .facts
+            .iter()
+            .filter(|part| !own.contains(part) && !read.facts.contains(part));
+        let facts = facts.map(|part| format!("{}: {}", part.name, part.text));
+        let notes = self.notes.iter().filter(|note| !read.notes.contains(note)).cloned();
+        let again = self.again.iter().filter(|_| self.again != read.again).cloned();
+        facts.chain(notes).chain(again).collect()
+    }
+
+    /// The same as it stands at `item`: its mark covers the item's own words too.
+    pub fn at(self, item: &Item) -> Result<Shown, serde_json::Error> {
+        Ok(Shown {
+            item: Some(Mark::of(item)?),
+            ..self
+        })
+    }
+
+    /// Its mark: another one as soon as any part differs.
+    pub fn mark(&self) -> Result<Mark, serde_json::Error> {
+        Mark::of(self)
+    }
+}
+
+/// A press: the item it stands at, what was read, and the answer to the second question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Press {
+    /// The item's number on the owner's list.
+    pub item: u32,
+    /// The mark of what the owner read.
+    pub mark: Mark,
+    /// Whether the owner said yes to the second question.
+    pub again: bool,
+}
+
+/// All a page can send: one press each. It names the item it is about, so a press on an old page moves no other one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "send", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Sent {
+    /// One button.
+    Press(Press),
+    /// Several at once.
+    PressList(ListPress),
+    /// Run the item a list stopped at, as the owner has read it now, then the rest.
+    GoOn {
+        /// The list's number.
+        list: u32,
+        /// The press on that item.
+        press: Press,
+    },
+    /// Leave the item a list stopped at and run the rest.
+    Skip {
+        /// The list's number.
+        list: u32,
+        /// The item it stopped at.
+        item: u32,
+    },
+    /// Start no more of a list. What runs now runs to its end.
+    End {
+        /// The list's number.
+        list: u32,
+    },
+}
+
+/// What the owner can press now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ready {
+    /// What the owner reads.
+    pub shown: Box<Shown>,
+    /// Its mark.
+    pub mark: Mark,
+}
+
+/// Where a button stands. An act has ended when what it started has: a workflow is done once its run succeeded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Stand {
+    /// It can be pressed.
+    Ready(Ready),
+    /// It can't be pressed.
+    Stopped {
+        /// Why not, one reason each.
+        why: Vec<String>,
+    },
+    /// It was pressed in a list and waits for its turn there.
+    Listed {
+        /// The list's number.
+        list: u32,
+    },
+    /// It was pressed, and its act runs.
+    Pressed {
+        /// When.
+        at: At,
+        /// The page on GitHub to follow it on, once there is one.
+        link: Option<String>,
+    },
+    /// Its act is done.
+    Done {
+        /// When.
+        at: At,
+        /// The page on GitHub that shows it.
+        link: String,
+    },
+    /// Its act failed.
+    Failed {
+        /// When.
+        at: At,
+        /// What GitHub answered.
+        why: String,
+        /// The page on GitHub that shows it, where there is one.
+        link: Option<String>,
+        /// What a press would do now; none where it can't be pressed again.
+        next: Option<Ready>,
+    },
+    /// It was pressed and nothing says what became of it. It is never pressed again by itself.
+    Unanswered {
+        /// When it was pressed.
+        at: At,
+        /// The page on GitHub to look at.
+        link: String,
+    },
+}

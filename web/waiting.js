@@ -1,0 +1,64 @@
+// What waits on the owner: his list and the blockers to him, as one list.
+
+import { called, day, el, ending, linked } from './dom.js'
+
+/** @import { Details, Hold, Parts, Stand, Task, Waits } from './answers.js' */
+
+/** @typedef {{ key: string, n?: number, what: string, recommend: string | null, since: string, task?: string, link?: string, details?: Details, stand?: Stand | null }} Wait */
+
+/**
+ * @param {Waits | null | undefined} waits
+ * @returns {Wait[]}
+ */
+export function waiting(waits) {
+  if (!waits) return []
+  return [
+    ...waits.items.map((item) => ({ ...item, key: `${item.n}`, task: item.details?.task })),
+    ...waits.blockers.map(({ blocker, ...rest }) => ({ ...rest, key: `${blocker.task}-${blocker.id}`, task: blocker.task })),
+  ]
+}
+
+/**
+ * @param {Hold} hold
+ * @param {Task[]} tasks
+ */
+function held(hold, tasks) {
+  if ('member' in hold) return hold.member
+  if ('wait' in hold) return `another question here, number ${hold.wait}`
+  const task = tasks.find((one) => one.id === hold.row.task)
+  return `${hold.row.row} of ${task ? called(task) : hold.row.task}`
+}
+
+/**
+ * @param {string} title
+ * @param {...(Node | string)} children
+ */
+const part = (title, ...children) => el('section', '', el('h4', '', title), ...children)
+
+/** @param {string} text */
+const line = (text) => el('p', '', ...linked(text))
+
+/**
+ * All that is known about one, in full: nothing the owner decides on is shortened.
+ * @param {Wait} wait
+ * @param {Parts} parts
+ * @param {HTMLElement[]} [ends] what ends it here; without it, the way to GitHub
+ */
+export function whole({ recommend, link, since, details }, { tasks }, ends = link ? ending(link) : []) {
+  const advice = recommend === null ? 'Nobody advises an answer' : `We advise: ${recommend}`
+  if (!details) {
+    return [part(advice), ...ends, el('p', 'quiet', `Asked on ${day(since)}, without more details.`)]
+  }
+  const { step, why, act, because, choices, takes, by, undo, holds } = details
+  return [
+    el('p', 'quiet', step),
+    part('What happened', line(why)),
+    part(`What to do: ${takes}`, el('ol', '', ...act.map((one) => el('li', '', ...linked(one))))),
+    ...ends,
+    part(advice, line(because)),
+    ...choices.map(({ say, then }) => part(`With \u201c${say}\u201d`, line(then))),
+    ...(holds?.length ? [part('What stands still', line(`${holds.map((hold) => held(hold, tasks?.tasks ?? [])).join(', ')}.`))] : []),
+    part('To take it back', line(undo)),
+    el('p', 'quiet', `Asked on ${day(since)}${by ? `. An answer helps: ${by}` : ''}`),
+  ]
+}

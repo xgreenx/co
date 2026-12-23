@@ -1,5 +1,5 @@
 //! The lines of the messages log: a message sent, a read mark, a meeting called and decided, an ask parked, a pull
-//! request an ask waits on settled, the ask gate switched, an item put on the owner's list and taken off it, and the
+//! request an ask waits on settled, the ask gate switched, an item put on the owner's list, written anew and taken off it, and the
 //! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
@@ -8,7 +8,9 @@ use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
 
-use co_core::{At, PullRequestRef, RunRef, StoreJson};
+use co_core::details::{Details, Say};
+use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson};
+use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
@@ -364,33 +366,14 @@ pub struct Merged {
     pub commit: String,
 }
 
-/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it refuses its member's
-/// forward steps until answered, handed on or parked; an `ungated` line ends that.
+/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it keeps its member's
+/// turn from ending until answered, handed on or parked; an `ungated` line ends that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switch {
     /// The manager's session.
     pub by: String,
     /// When.
     pub at: At,
-}
-
-/// What a manager recommends the owner to answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Recommend {
-    /// Do it.
-    Yes,
-    /// Leave it.
-    No,
-}
-
-impl fmt::Display for Recommend {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Recommend::Yes => "yes",
-            Recommend::No => "no",
-        })
-    }
 }
 
 /// An item a manager put on the owner's list: what waits on the owner now.
@@ -405,13 +388,59 @@ pub struct Awaited {
     /// What the owner is asked to do.
     pub what: String,
     /// What the manager recommends.
-    pub recommend: Recommend,
+    pub recommend: Say,
     /// The pull request that ends the item once it merges, closes or gets the owner's approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<PullRequestRef>,
     /// The workflow run that ends the item, for one of no pull request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<AwaitedRun>,
+    /// What the owner needs to decide on it; none on an item added before a new one had to give them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+    /// What its button does; none without a button.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
+}
+
+/// An item of the owner's list as a manager wrote it anew: its number, its adder, its moment and what ends it stay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedEdited {
+    /// The item.
+    pub n: u32,
+    /// The manager's session.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// What the owner is asked to do.
+    pub what: String,
+    /// What the manager recommends.
+    pub recommend: Say,
+    /// What the owner needs to decide on it.
+    pub details: Details,
+    /// What its button does; none without a button, as an edit by a `co` older than buttons leaves it.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
+}
+
+impl From<Awaited> for Record {
+    /// The kind every `co` that reads the log can take `item` in.
+    fn from(item: Awaited) -> Record {
+        match item.recommend.is_yes_or_no() {
+            true => Record::Awaited(item),
+            false => Record::AwaitedChoice(item),
+        }
+    }
+}
+
+impl AwaitedEdited {
+    /// Writes `item` anew.
+    pub(crate) fn write_on(&self, item: &mut Awaited) {
+        item.what.clone_from(&self.what);
+        item.recommend.clone_from(&self.recommend);
+        item.details = Some(self.details.clone());
+        item.button.clone_from(&self.button);
+    }
 }
 
 /// A workflow run an item waits on.
@@ -563,6 +592,47 @@ pub struct AwaitedDone {
     pub ending: Ending,
 }
 
+/// One step of a pressed button's act, written down before it starts: a merge with an approval has two.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pressed {
+    /// The item the button stands at.
+    pub n: u32,
+    /// When.
+    pub at: At,
+    /// The browser that sent the press, by the name it was let in under.
+    pub browser: String,
+    /// What the button does; none for an act this co does not know, which a later one wrote.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
+    /// Which of its steps this is, from 0.
+    pub step: usize,
+    /// What stood on GitHub then.
+    pub before: Before,
+}
+
+/// What became of the last step of an item's press that was written down.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PressSeen {
+    /// The item.
+    pub n: u32,
+    /// When it was read.
+    pub at: At,
+    /// What it showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
+    pub seen: Seen,
+}
+
+impl PressSeen {
+    /// `seen` as this co knows it.
+    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Seen, D::Error> {
+        let seen = Lenient::deserialize(deserializer).map(Lenient::into_option)?;
+        Ok(seen.unwrap_or_else(|| Seen::Unknown {
+            why: "A later version of co wrote down how it ended.".to_owned(),
+            until: None,
+        }))
+    }
+}
+
 /// One line of the messages log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -590,6 +660,13 @@ pub enum Record {
     Ungated(Switch),
     /// An item put on the owner's list.
     Awaited(Awaited),
+    /// One whose recommended answer is neither `yes` nor `no`: a `co` that reads only those two in an `awaited` line
+    /// passes over this kind, and its daemon starts.
+    #[serde(rename = "awaited_choice")]
+    AwaitedChoice(Awaited),
+    /// An item on it written anew.
+    #[serde(rename = "awaited_edited")]
+    AwaitedEdited(AwaitedEdited),
     /// An item taken off it.
     #[serde(rename = "awaited_done")]
     AwaitedDone(AwaitedDone),
@@ -599,6 +676,11 @@ pub enum Record {
     /// The end of an approved run.
     #[serde(rename = "run_ended")]
     RunEnded(RunEnded),
+    /// A step of a pressed button's act, before it starts.
+    Pressed(Pressed),
+    /// What became of it.
+    #[serde(rename = "press_seen")]
+    PressSeen(PressSeen),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.

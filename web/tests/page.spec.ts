@@ -1,0 +1,178 @@
+import { expect, test } from './open.js'
+
+const garden = /^Garden shop/
+
+test('shows every task with its share, its people and what waits', async ({ company, page }, info) => {
+  await company.open()
+  await expect(page.locator('#count')).toHaveText('5things wait on you1 of them not shown here')
+  const tasks = page.locator('.map-planet')
+  await expect(tasks).toHaveCount(5)
+  await expect(tasks.nth(0)).toHaveAccessibleName(
+    'Garden shop, 72 percent done, on Now, on it: dev-1, dev-2, rev-1, 2 wait on you',
+  )
+  await expect(tasks.nth(4)).toHaveAccessibleName('Choir plan, no plan to count, not placed yet')
+  await expect(page.locator('.map-planet .sign:visible')).toHaveText(['2', '1'])
+  const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  expect(wider).toBe(false)
+  await page.screenshot({ path: info.outputPath('tasks.png'), fullPage: true })
+})
+
+test('the card opens by a press, tells the task, and closes by "back"', async ({ company, page }, info) => {
+  await page.clock.setFixedTime('2026-05-04T12:00:00Z')
+  await company.open()
+  await page.getByRole('button', { name: garden }).click()
+  const card = page.getByRole('dialog', { name: 'Garden shop' })
+  await expect(card).toContainText('18 of 25 pieces done')
+  await expect(card).toContainText('Offer delivery on Sundays?')
+  await expect(card.locator('.pieces').first()).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since 2 May, \d\d:00rev-1wakes for messages$/)
+  // A step has the question's whole width, not a column of the lists beside it.
+  await expect(card.locator('.ask ol li').first()).toHaveCSS('display', 'list-item')
+  await expect(card.getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
+  await page.screenshot({ path: info.outputPath('card.png') })
+  await page.goBack()
+  await expect(card).toBeHidden()
+  await expect(page).toHaveURL('http://page.test/')
+})
+
+test('the card opens and closes by the keyboard and gives the focus back', async ({ company, page }) => {
+  await company.open()
+  const task = page.getByRole('button', { name: garden })
+  await task.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(task).toBeFocused()
+})
+
+test('an address with a task opens its card, and closing it stays on the page', async ({ company, page }) => {
+  await company.open('/#task/T-0002')
+  const card = page.getByRole('dialog', { name: 'Bus times' })
+  await card.getByRole('button', { name: 'Close' }).click()
+  await expect(card).toBeHidden()
+  await expect(page).toHaveURL('http://page.test/')
+})
+
+test('markup in a text shows as text', async ({ company, page }) => {
+  const title = '<img src=x onerror=alert(1)><b>Shop</b>'
+  company.answers['page.tasks']!.tasks[0].title = title
+  await company.open('/#task/T-0001')
+  await expect(page.getByRole('dialog').getByRole('heading', { level: 2 })).toHaveText(title)
+  await expect(page.locator('img')).toHaveCount(0)
+})
+
+test('a change reads only its part, and the open card and focus stay', async ({ company, page }) => {
+  await company.open('/#task/T-0001')
+  const close = page.getByRole('dialog').getByRole('button', { name: 'Close' })
+  await close.focus()
+  await expect(page.locator('#read')).toContainText('Read at')
+  company.reads()
+  company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
+  company.move('prs')
+  await expect(page.getByRole('dialog')).toContainText('19 of 25 pieces done')
+  await expect(close).toBeFocused()
+  expect(company.reads()).toEqual(['page.tasks'])
+})
+
+test('nothing read before stays once what is hidden has changed', async ({ company, page }) => {
+  await company.open('/#task/T-0001')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  company.answers = {}
+  company.move('unnamed')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(page.getByText('Garden shop')).toHaveCount(0)
+  await expect(page.locator('#shape').getByText('The tasks have no answer now.')).toBeVisible()
+})
+
+test('a part without an answer says so and leaves the others', async ({ company, page }) => {
+  delete company.answers['page.waits']
+  await company.open()
+  await expect(page.locator('#first')).toBeHidden()
+  await expect(page.locator('#count')).toHaveText('What waits on you has no answer now')
+  await expect(page.getByRole('button', { name: garden })).toBeVisible()
+})
+
+test('the page is small', async ({ company, page }) => {
+  await company.open()
+  await page.getByRole('button', { name: garden }).waitFor()
+  expect(company.bytes).toBeLessThan(150_000)
+})
+
+test('a move on a pull request reaches the card', async ({ company, page }) => {
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await expect(card).toContainText('ready to merge')
+  company.answers['page.tasks']!.tasks[0].prs[0].move = 'author'
+  company.move('prs')
+  await expect(card).toContainText('its author goes on')
+})
+
+test('a new blocker to the owner is counted, though his list stands', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  const { blockers } = company.answers['page.waits']!
+  blockers.push({ ...blockers[0], blocker: { task: 'T-0002', id: 'B2' } })
+  company.move('store')
+  await expect(page.locator('#count b')).toHaveText('6')
+})
+
+test('a task shows its open pieces, and its id where the title may not be shown', async ({ company, page }) => {
+  const [, , , maps] = company.answers['page.tasks']!.tasks
+  maps.title = null
+  maps.rows.push({ id: null, label: null, owners: [], free_for: null, on_hold: 'the museum' })
+  await company.open('/#task/T-0004')
+  const card = page.getByRole('dialog', { name: 'T-0004' })
+  await expect(card.locator('.pieces li')).toHaveText([
+    'Scans: sorted by yearfree for a developer',
+    'A piece not shown hereon hold: the museum',
+  ])
+  await expect(page.locator('#unread')).toHaveText('1 task not read whole')
+})
+
+test('a blocker stands on the card once, whoever it waits for', async ({ company, page }) => {
+  const [, buses] = company.answers['page.tasks']!.tasks
+  buses.blockers.push({ id: null, by: null, what: null, to: null, since: '2026-05-04T10:35:00Z' })
+  buses.blockers.push({ id: 'B2', by: 'rev-1', what: 'The list of stops', to: 'dev-2', since: '2026-05-04T10:40:00Z' })
+  await company.open('/#task/T-0002')
+  const card = page.getByRole('dialog', { name: 'Bus times' })
+  await expect(card.getByText('Which town comes second?')).toHaveCount(1)
+  await expect(card.locator('.pieces').last()).toHaveText('Not shown hereThe list of stopswaits for dev-2')
+})
+
+test('only a task that nobody and nothing moves stands still', async ({ company, page }) => {
+  const [garden, buses, , maps] = company.answers['page.tasks']!.tasks
+  for (const task of [garden, buses]) for (const row of task.rows) row.owners = []
+  garden.prs = []
+  await company.open()
+  const planet = (name: string) => page.locator('#shape').getByRole('button', { name })
+  // It waits on the owner; its pull request is read; nothing of either.
+  await expect(planet(garden.title!)).toHaveClass('map-planet work')
+  await expect(planet(buses.title!)).toHaveClass('map-planet review')
+  await expect(planet(maps.title!)).toHaveClass('map-planet stale map-quiet')
+})
+
+test('a card that is read further down stays there when an answer comes', async ({ company, page }) => {
+  await page.setViewportSize({ width: 360, height: 320 })
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await expect(page.locator('#read')).toContainText('Read at')
+  await card.getByRole('button', { name: 'Close' }).focus()
+  await card.evaluate((dialog) => dialog.scrollTo(0, 150))
+  company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
+  company.move('store')
+  await expect(card).toContainText('19 of 25 pieces done')
+  expect(await card.evaluate((dialog) => dialog.scrollTop)).toBe(150)
+})
+
+test('a wait that never ends is given up and tried again', async ({ company, page }) => {
+  await page.addInitScript(() => {
+    const expiry = new AbortController()
+    AbortSignal.timeout = () => expiry.signal
+    addEventListener('expire', () => expiry.abort())
+  })
+  await company.open()
+  const read = page.locator('#read')
+  await expect(read).toContainText('Read at')
+  await page.evaluate(() => dispatchEvent(new Event('expire')))
+  await expect(read).toHaveText('No connection. Trying again.')
+})

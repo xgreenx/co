@@ -5,6 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
+license = "FSL-1.1-ALv2"
 publish = false
 
 # A crate's `[package.metadata.co] layer` is its place in the layer table: it and its tests depend only on crates of a
@@ -19,9 +20,11 @@ co-github = { path = "crates/co-github" }
 co-ledger = { path = "crates/co-ledger" }
 co-memory = { path = "crates/co-memory" }
 co-messages = { path = "crates/co-messages" }
+co-page = { path = "crates/co-page" }
 co-reader = { path = "crates/co-reader" }
 co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
+co-run = { path = "crates/co-run" }
 co-session = { path = "crates/co-session" }
 co-staff = { path = "crates/co-staff" }
 co-store = { path = "crates/co-store" }

@@ -4,6 +4,7 @@ description = "The `co` command."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
@@ -29,9 +30,11 @@ co-ledger.workspace = true
 # co-memory: the search of `co recall`, and the settings of a member's note.
 co-memory.workspace = true
 co-messages.workspace = true
+co-page.workspace = true
 co-reader.workspace = true
 co-review.workspace = true
 co-roles.workspace = true
+co-run.workspace = true
 co-session.workspace = true
 co-staff.workspace = true
 co-store.workspace = true

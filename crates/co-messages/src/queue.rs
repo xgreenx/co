@@ -1,5 +1,6 @@
-//! A member's queue: the messages it has not read, the asks it owes an answer and the closed tasks it owes its
-//! answer on what it learned, which it resolves before a forward step, and how it resolves an ask.
+//! A member's queue: the messages it has not read and the closed tasks it owes its answer on what it learned, which it
+//! resolves before a forward step, the asks it owes an answer, which it resolves before its turn ends, and how it
+//! resolves an ask.
 
 use std::path::PathBuf;
 
@@ -52,15 +53,24 @@ pub enum Item {
 }
 
 impl Item {
-    /// Whether it refuses the member's forward step: every item but a quiet unread message.
+    /// Whether it refuses the member's forward step: a closed task's owed answer, and an unread message but a quiet one.
+    /// An ask the member read refuses none.
     pub fn holds_a_step(&self) -> bool {
-        !matches!(self, Item::Unread { quiet: true, .. })
+        match self {
+            Item::Ask { .. } => false,
+            Item::Unread { quiet, .. } => !quiet,
+            Item::Learned { .. } => true,
+        }
     }
 
-    /// Whether it keeps the member's turn from ending: what refuses a step, but for a line that rides, which waits for
-    /// the session's next wake.
+    /// Whether it keeps the member's turn from ending: an ask, and what refuses a step, but for a line that rides, which
+    /// waits for the session's next wake.
     pub fn holds_a_turn(&self) -> bool {
-        self.holds_a_step() && !matches!(self, Item::Unread { wake: Wake::Ride, .. })
+        match self {
+            Item::Ask { .. } => true,
+            Item::Unread { wake: Wake::Ride, .. } => false,
+            Item::Unread { .. } | Item::Learned { .. } => self.holds_a_step(),
+        }
     }
 }
 
@@ -149,10 +159,10 @@ pub enum Stop {
 }
 
 /// How a co command meets its caller's queue. Each command declares one; the dispatcher refuses a `Forward` while
-/// the caller has an open item.
+/// the caller has an open item that holds a step ([`Item::holds_a_step`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueCheck {
-    /// A forward step: refused while the caller's queue has an open item.
+    /// A forward step: refused while an open item of the caller's queue holds it.
     Forward,
     /// A stop: never waits on the queue.
     Stop(Stop),
@@ -207,7 +217,7 @@ impl Resolved {
 pub enum Gate {
     /// From now on, each new ask waits in its member's queue until resolved.
     On,
-    /// Asks no longer hold forward steps.
+    /// Asks no longer wait in a queue.
     Off,
 }
 

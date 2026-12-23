@@ -18,6 +18,8 @@ use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use crate::msg::Scripted;
+
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The moment the card is read at.
@@ -127,8 +129,8 @@ impl Hall {
     /// A decision of the task that the owner took on `said`, as the manager gives it.
     fn decision(&self, said: &str, words: &str) -> DecisionAdd {
         DecisionAdd {
-            said: said.parse().expect("a day"),
-            source: format!("chat:{}", said.replace('-', "")).parse().expect("a place"),
+            said: Some(said.parse().expect("a day")),
+            source: Some(format!("chat:{}", said.replace('-', "")).parse().expect("a place")),
             settles: format!("{said} settles it"),
             task: self.task.parse().ok(),
             reach: ReachFlags {
@@ -139,6 +141,7 @@ impl Hall {
             replaces: Some(Replaces::Nothing),
             words: Some(words.to_owned()),
             words_file: None,
+            word: None,
         }
     }
 
@@ -154,7 +157,7 @@ impl Hall {
             decisions_md: self.folder.root().join("decisions.md"),
             now: NOW.parse::<At>()?,
         };
-        match add.run(&office).map_err(Refusal::from)? {
+        match add.run(&office, &Scripted::new()).map_err(Refusal::from)? {
             Added::Recorded(_) => Ok(()),
             Added::Asked(asked) => Err(asked.to_string().into()),
         }
@@ -175,6 +178,7 @@ impl Hall {
             to: to.into(),
             options: Vec::new(),
             recommend: String::new(),
+            details: None,
         };
         self.folder
             .append(&self.task, &session("local_developer"), blocker.into(), None)?;
@@ -219,7 +223,7 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
     hall.block("B2", MANAGER, "which release\ntakes it")?;
     hall.block("B3", "architect", "the shape of the index")?;
     let card = CardText {
-        text: include_str!("../staff/manager.txt").replace("OWNER", OWNER),
+        text: include_str!("../staff/manager.txt").replace("OWNER", &OWNER),
         standing: false,
         role: Some(MANAGER.to_owned()),
     };

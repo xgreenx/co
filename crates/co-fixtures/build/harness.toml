@@ -10,7 +10,8 @@ postgres = true
 work = "company-work/amber-1"
 
 [launcher]
-skills = ["no-water", "describe-the-thing", "rust-code-quality"]
+# Folders of `~/.claude/skills` that each of them gets.
+skills = []
 
 [launcher.adapter.antigravity]
 executable = ".local/opt/agy-1.0.0/antigravity"

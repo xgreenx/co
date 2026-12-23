@@ -1,15 +1,22 @@
-//! `wait.add`, `wait.done`, `wait.list` and `wait.follow`: the daemon's answers on the owner's list. Who manages is the
-//! daemon's to know, from the caller's process and the staff, never the ask's to say.
+//! `wait.add`, `wait.edit`, `wait.done`, `wait.list`, `wait.blockers` and `wait.follow`: the daemon's answers on the
+//! owner's list. Who manages is the daemon's to know, from the caller's process and the staff, never the ask's to say.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef, Refusal};
+use co_core::details::Draft;
+use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
 
 use crate::answer::{Answer, Asking};
-use crate::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute};
+use crate::awaited::{
+    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute,
+    NotListed, OwnersBlocker,
+};
+use crate::button::Act;
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Awaited, AwaitedDone, AwaitedRun, Ending, Record, RunEnding};
+use crate::messages::presses::PressedAct;
+use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding};
 use crate::send::Sending;
 
 impl Sending {
@@ -23,6 +30,36 @@ impl Sending {
             true => Ok(()),
             false => Err(Refusal::new("the owner's list is a manager's to change")),
         }
+    }
+
+    /// Refused when `what` is empty, too long, of more than one line or holds a credential.
+    fn sentence(&self, what: &str) -> Result<(), Refusal> {
+        self.check(what)?;
+        TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
+        match what.is_one_line() {
+            true => Ok(()),
+            false => Err(Refusal::new(
+                "an item is one line: say in one sentence what the owner is to do",
+            )),
+        }
+    }
+
+    /// Refused when `details` hold a credential, or name as held a member there is not.
+    fn recordable(&self, details: &Draft) -> Result<(), Refusal> {
+        let texts: Vec<&str> = details.texts().collect();
+        if texts.iter().any(|text| !text.trim().is_empty()) {
+            self.check(&texts.join("\n"))?;
+        }
+        let directory = self.staff.reach()?.directory;
+        let mut held = details.held_members();
+        held.try_for_each(|name| directory.resolve(name.as_str()).map(drop))
+    }
+
+    /// Refused when a text of `button` holds a credential.
+    fn pressable(&self, button: &Act) -> Result<(), Refusal> {
+        let text =
+            serde_json::to_string(button).map_err(|e| Refusal::new(format!("the button does not write: {e}")))?;
+        self.check(&text)
     }
 
     /// Reads `link` once more after an item on it logged, and takes the item off when `link` ended meanwhile: its
@@ -79,38 +116,97 @@ fn items(mailroom: &Mailroom) -> Vec<Item> {
 
 impl Answer<AddRoute> for Sending {
     /// Puts the item on the list for a manager. A text of more than one line, an empty one or one with a credential is
-    /// refused, and so is a link that ended already or does not read.
+    /// refused, and so are details that are not whole and a link that ended already or does not read. An item with a
+    /// button and no link ends with what the button is about; one with another link is refused.
     fn answer(&self, asking: &Asking, add: Add) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = add.what.trim();
-        self.check(what)?;
-        if what.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
-            return Err(Refusal::new(
-                "an item is one line: say in one sentence what the owner is to do",
-            ));
+        self.sentence(what)?;
+        self.recordable(&add.details)?;
+        let held: Vec<u32> = add.details.held_items().collect();
+        let details = add.details.over(None, &add.recommend)?;
+        let link = add.link.or_else(|| Link::of(add.button.as_ref()?));
+        if let Some(button) = &add.button {
+            self.pressable(button)?;
+            Link::fits(link.as_ref(), button)?;
         }
-        let (pr, run) = self.waited(add.link.clone())?;
+        let (pr, run) = self.waited(link.clone())?;
         let staged = |mailroom: &Mailroom| {
+            mailroom.listed(held)?;
             let item = Awaited {
                 n: mailroom.next_item(),
                 by: asking.member.to_string(),
                 at: self.clock.now().into(),
                 what: what.to_owned(),
-                recommend: add.recommend,
+                recommend: add.recommend.clone(),
                 link: pr.clone(),
                 run: run.clone(),
+                details: Some(details.clone()),
+                button: add.button.clone(),
             };
             let added = Item::from(&item);
-            Ok::<_, Refusal>((vec![Record::Awaited(item)], added))
+            Ok::<_, Refusal>((vec![Record::from(item)], added))
         };
         let added = self
             .room
             .append(staged, |_, added| added)
             .map_err(|e| e.or(|e| Refusal::new(format!("the item did not log: {e}"))))?;
-        if let Some(link) = &add.link {
+        if let Some(link) = &link {
             self.ended_meanwhile(link);
         }
         Ok(added)
+    }
+}
+
+impl Answer<EditRoute> for Sending {
+    /// Writes the item anew for a manager, what the edit leaves out as it stood; refused for a number that names none
+    /// on the list, for an item that would wait on itself, for a button about something else than the item, and while
+    /// its details are not whole.
+    fn answer(&self, asking: &Asking, edit: Edit) -> Result<Item, Refusal> {
+        self.managers_alone(asking)?;
+        let what = edit.what.as_deref().map(str::trim);
+        if let Some(what) = what {
+            self.sentence(what)?;
+        }
+        self.recordable(&edit.details)?;
+        if let Some(button) = &edit.button {
+            self.pressable(button)?;
+        }
+        if edit.details.held_items().any(|held| held == edit.n) {
+            return Err(Refusal::new(format!("item {} can't wait on itself", edit.n)));
+        }
+        let staged = |mailroom: &Mailroom| {
+            let mut item = mailroom
+                .awaited_items()
+                .find(|item| item.n == edit.n)
+                .cloned()
+                .ok_or(NotListed(edit.n))?;
+            mailroom.listed(edit.details.held_items())?;
+            if mailroom.press(edit.n).is_some_and(PressedAct::is_open) {
+                return Err(Refusal::new(format!(
+                    "the owner pressed the button of item {}, and its act runs: write the item anew once that ended",
+                    edit.n
+                )));
+            }
+            if let Some(button) = &edit.button {
+                Link::fits(Item::from(&item).link.as_ref(), button)?;
+            }
+            let recommend = edit.recommend.as_ref().unwrap_or(&item.recommend).clone();
+            let edited = AwaitedEdited {
+                n: edit.n,
+                by: asking.member.to_string(),
+                at: self.clock.now().into(),
+                what: what.unwrap_or(&item.what).to_owned(),
+                details: edit.details.clone().over(item.details.as_ref(), &recommend)?,
+                button: edit.button.as_ref().or(item.button.as_ref()).cloned(),
+                recommend,
+            };
+            edited.write_on(&mut item);
+            Ok::<_, Refusal>((vec![Record::AwaitedEdited(edited)], Item::from(&item)))
+        };
+        self.room
+            .append(staged, |_, item| item)
+            .map_err(|e| e.or(|e| Refusal::new(format!("the item's edit did not log: {e}"))))
     }
 }
 
@@ -123,13 +219,13 @@ impl Answer<DoneRoute> for Sending {
                 .awaited_items()
                 .find(|item| item.n == n)
                 .map(Item::from)
-                .ok_or_else(|| Refusal::new(format!("no item {n} is on the owner's list; `co wait list` prints it")))?;
+                .ok_or(NotListed(n))?;
             let done = AwaitedDone {
                 n,
                 at: self.clock.now().into(),
                 ending: Ending::Removed(asking.member.to_string()),
             };
-            Ok((vec![Record::AwaitedDone(done)], item))
+            Ok::<_, Refusal>((vec![Record::AwaitedDone(done)], item))
         };
         self.room
             .append(staged, |_, item| item)
@@ -143,26 +239,60 @@ impl Answer<ListRoute> for Sending {
     }
 }
 
-impl Answer<FollowRoute> for Sending {
-    /// The list at once when the caller holds none or another, else once it changes, until the poll ends. Whether the
+/// Where the daemon reads the open blockers to the owner.
+pub trait Blockers: Send + Sync {
+    /// Each one, task by task, with its words where `reader` may read the task's texts.
+    fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal>;
+}
+
+/// The `wait.blockers` and `wait.follow` answers: the owner's list with the blockers beside its items.
+#[derive(Clone)]
+pub struct Following {
+    /// The mailroom that holds the items, and who manages.
+    pub sending: Sending,
+    /// The blockers.
+    pub blockers: Arc<dyn Blockers>,
+}
+
+impl Answer<BlockersRoute> for Following {
+    fn answer(&self, asking: &Asking, (): ()) -> Result<Vec<OwnersBlocker>, Refusal> {
+        self.blockers.to_owner(asking)
+    }
+}
+
+impl Answer<FollowRoute> for Following {
+    /// The list at once when the caller holds none or another, else once its items change or the poll ends. Whether the
     /// caller manages is read before the wait and after it, so a follower that stops managing learns of it by its next
     /// poll and gets no list.
-    fn answer(&self, asking: &Asking, Follow { known, poll }: Follow) -> Result<Followed, Refusal> {
-        if !self.manages(asking)? {
+    fn answer(&self, asking: &Asking, follow: Follow) -> Result<Followed, Refusal> {
+        if !self.sending.manages(asking)? {
             return Ok(Followed::NotManager);
         }
-        let found = self
-            .room
-            .wait(Instant::now() + poll.min(FollowRoute::POLL), |mailroom| {
-                let changes = mailroom.list_changes();
-                (known != Some(changes)).then(|| Followed::List {
+        let Follow { known, blockers, poll } = follow;
+        let moved = |now: &[OwnersBlocker]| {
+            let held = blockers.as_ref();
+            held.is_some_and(|held| !now.iter().map(|blocker| &blocker.blocker).eq(held))
+        };
+        let room = &self.sending.room;
+        if !moved(&self.blockers.to_owner(asking)?) {
+            room.wait(Instant::now() + poll.min(FollowRoute::POLL), |mailroom| {
+                (known != Some(mailroom.list_changes())).then_some(())
+            });
+        }
+        if !self.sending.manages(asking)? {
+            return Ok(Followed::NotManager);
+        }
+        let blockers = self.blockers.to_owner(asking)?;
+        Ok(room.read(|mailroom| {
+            let changes = mailroom.list_changes();
+            match known != Some(changes) || moved(&blockers) {
+                true => Followed::List {
                     changes,
                     items: items(mailroom),
-                })
-            });
-        Ok(match self.manages(asking)? {
-            true => found.unwrap_or(Followed::Unchanged),
-            false => Followed::NotManager,
-        })
+                    blockers,
+                },
+                false => Followed::Unchanged,
+            }
+        }))
     }
 }

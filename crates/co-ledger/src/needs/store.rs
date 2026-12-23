@@ -1,7 +1,7 @@
 //! The board's sections the company's store answers: questions and blockers addressed to the owner, and our PRs with
 //! their approvals in.
 
-use co_core::company::OWNER_WORD;
+use co_core::company::{BOARD_ACCOUNTS, OWNER_WORD};
 use co_core::{At, PullRequestRef, SubjectError, TEAM_LEAD, pattern};
 use co_store::roster::Roster;
 use co_store::store::Store;
@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::fmt;
 use std::sync::LazyLock;
 
-use super::{ANSWERED, NeedsError, OWNERS};
+use super::{ANSWERED, NeedsError};
 
 /// A question's heading, which starts its section.
 static SECTION: LazyLock<Regex> = pattern!(r"(?m)^## ");
@@ -42,7 +42,7 @@ impl Project {
             .repos
             .first()
             .map(|repo| repo.split('/').next().unwrap_or_default().to_lowercase());
-        OWNERS
+        BOARD_ACCOUNTS
             .iter()
             .copied()
             .find(|account| owner.as_deref() == Some(*account))
@@ -72,7 +72,7 @@ pub struct Question {
     pub task_title: String,
     /// The question's heading, or the blocker's id and what it needs.
     pub what: String,
-    /// The situation it states; none for a blocker.
+    /// The situation it states; empty for a blocker raised before the owner's details.
     pub situation: String,
     /// The choice it offers, or the blocker's options and recommendation.
     pub choice: String,
@@ -83,6 +83,19 @@ pub struct Question {
 }
 
 impl Question {
+    /// It for a reader its task's texts do not reach: its task and number alone.
+    pub(super) fn untold(self) -> Question {
+        let number = self.what.split([' ', ':']).next().unwrap_or_default();
+        let numbered = number.ends_with(|c: char| c.is_ascii_digit());
+        Question {
+            what: if numbered { number } else { "a question" }.to_owned(),
+            situation: String::new(),
+            choice: String::new(),
+            example: String::new(),
+            ..self
+        }
+    }
+
     /// What waits on the owner across the open `tasks`, by project and task.
     pub fn open(store: &Store, tasks: &[&Task]) -> Result<Vec<Question>, NeedsError> {
         let mut questions = Vec::new();
@@ -121,6 +134,7 @@ impl Question {
             if task.resolutions.contains_key(id) || blocker.body.to != OWNER_WORD {
                 continue;
             }
+            let details = blocker.body.details.as_ref();
             let mut choice = blocker.body.options.join(" / ");
             if !blocker.body.recommend.is_empty() {
                 choice.push_str(&format!("; recommended: {}", blocker.body.recommend));
@@ -130,7 +144,7 @@ impl Question {
                 task: task.id.clone(),
                 task_title: task.title.clone(),
                 what: format!("{}: {}", blocker.body.id, blocker.body.what),
-                situation: String::new(),
+                situation: details.map_or_else(String::new, |details| details.why.clone()),
                 choice: choice.trim_matches([';', ' ']).to_owned(),
                 example: String::new(),
                 since: blocker.at,

@@ -7,8 +7,9 @@ use crate::hook::counts::Counts;
 use crate::hook::delivery::{Delivery, Kind};
 use crate::hook::payload::Payload;
 use crate::hook::refused::{Refused, Status};
-use crate::hook::request::{Bodies, Connection, Head};
 use crate::hook::secret::{Secret, Signature};
+use crate::request::{Bodies, Connection, RequestHead};
+use crate::slots::Slots;
 use co_core::daemon::{Daemon, ask};
 use lru::LruCache;
 use std::io;
@@ -21,6 +22,17 @@ use std::time::{Duration, Instant};
 
 /// The port on 127.0.0.1 the tunnel forwards `/github` to.
 pub const PORT: u16 = 18795;
+/// The one path the listener answers.
+const PATH: &str = "/github";
+/// The largest head read: the request line and every header.
+const HEAD_MAX: usize = 16 * 1024;
+/// The largest body read: GitHub caps a delivery's payload at 25 MB.
+pub const BODY_MAX: usize = 25 * 1024 * 1024;
+/// The most body bytes all connections may hold at once: one body at GitHub's cap fits, and an unsigned sender pays in
+/// bandwidth for each byte held before the signature check.
+pub const BODIES: usize = 32 * 1024 * 1024;
+/// How long the answer, which is a few lines, may take to write.
+const ANSWER_WRITE: Duration = Duration::from_secs(1);
 /// The most connections served at once; past them the listener stops accepting, so the next waits in the kernel's
 /// queue until one ends.
 pub const CONNECTIONS: usize = 16;
@@ -52,8 +64,8 @@ impl<D: Daemon + Sync> Listener<D> {
             secret,
             daemon,
             handed: Handed::default(),
-            slots: Slots::default(),
-            bodies: Bodies::default(),
+            slots: Slots::new(CONNECTIONS),
+            bodies: Bodies::new(BODIES),
             counts: Counts::default(),
         }
     }
@@ -126,21 +138,24 @@ impl<D: Daemon + Sync> Listener<D> {
                 refused.status()
             }
         };
-        if connection.answer(status.answer()).is_err() {
+        if connection
+            .answer(status.answer().as_bytes(), Instant::now() + ANSWER_WRITE)
+            .is_err()
+        {
             self.counts.add("answer not written");
         }
     }
 
     /// The checks in order: the head within [`HEAD_DEADLINE`] of `accepted`; a POST to `/github`; a length within the
-    /// cap; a signature; the body within what [`BODIES`](crate::hook::BODIES) leaves, within [`READ_DEADLINE`] and
+    /// cap; a signature; the body within what [`BODIES`] leaves, within [`READ_DEADLINE`] and
     /// its signature checked in constant time; only then the event's kind, the delivery's id and the body's JSON.
-    fn take(&self, connection: &mut Connection, accepted: Instant) -> Result<Status, Refused> {
-        let head = Head::read(connection)?;
+    fn take(&self, connection: &mut Connection<TcpStream>, accepted: Instant) -> Result<Status, Refused> {
+        let head = RequestHead::read(connection, HEAD_MAX)?;
         connection.until(accepted + READ_DEADLINE);
-        if !head.is_hook() {
+        if head.method() != "POST" || head.path() != PATH {
             return Err(Refused::NotHook);
         }
-        let length = head.length()?;
+        let length = head.length(BODY_MAX)?;
         let signature = head
             .one("x-hub-signature-256")?
             .ok_or(Refused::Unsigned)?
@@ -256,36 +271,5 @@ impl Drop for Claim<'_> {
         if let Some(delivery) = self.delivery.take() {
             self.handed.end(delivery, false);
         }
-    }
-}
-
-/// The connections being served, and the signal that one ended.
-#[derive(Default)]
-struct Slots {
-    open: Mutex<usize>,
-    freed: Condvar,
-}
-
-impl Slots {
-    /// A slot, once fewer than [`CONNECTIONS`] are taken, and whether that took a wait.
-    fn take(&self) -> (Slot<'_>, bool) {
-        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        let waited = *open >= CONNECTIONS;
-        let mut open = self
-            .freed
-            .wait_while(open, |open| *open >= CONNECTIONS)
-            .unwrap_or_else(PoisonError::into_inner);
-        *open += 1;
-        (Slot(self), waited)
-    }
-}
-
-/// One of the [`CONNECTIONS`] slots, given back when dropped.
-struct Slot<'s>(&'s Slots);
-
-impl Drop for Slot<'_> {
-    fn drop(&mut self) {
-        *self.0.open.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-        self.0.freed.notify_one();
     }
 }

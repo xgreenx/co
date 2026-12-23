@@ -1,0 +1,33 @@
+[package]
+name = "co-web"
+description = "The server of the owner's page: it gives a browser the page's files and the daemon's answers over a Unix socket."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 6
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+co-messages.workspace = true
+co-page.workspace = true
+# co-watch: how a request is read and answered within a deadline, and the connections served at once.
+co-watch.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+regex.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

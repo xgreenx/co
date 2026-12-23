@@ -2,7 +2,9 @@
 //! answers `GitHub` live, a test double from maps; a local checkout has its own trait in [`checkout`].
 
 pub mod actions;
-mod api;
+pub mod acts;
+pub mod again;
+pub(crate) mod api;
 pub mod checkout;
 pub mod error;
 pub mod gate;
@@ -12,7 +14,7 @@ mod listed;
 pub mod login;
 mod process;
 pub mod pull_request;
-mod rest;
+pub(crate) mod rest;
 mod stamp;
 pub mod state;
 
@@ -24,8 +26,8 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeState, Note, PostId,
-    PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeState, Merged, Note,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -71,6 +73,8 @@ pub trait GitHub {
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha>;
     /// The PR's commits, oldest first; GitHub lists at most 250.
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>>;
+    /// The other merged PRs of its repository that the PR's last 100 commits belong to.
+    fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>>;
     /// The PR's GitHub reviews, oldest first.
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>>;
     /// The comments on the PR's conversation, oldest first.
@@ -94,6 +98,8 @@ pub trait GitHub {
     fn job_log(&self, repo: &Repo, job: u64) -> Result<String>;
     /// The newest runs of a workflow file that `event` started, on `branch` where named, newest first.
     fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>>;
+    /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.
+    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>>;
     /// A file's text at a ref; None when the ref's commit has no such file.

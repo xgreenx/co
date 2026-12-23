@@ -410,7 +410,7 @@ fn an_opened_text_with_a_credential_is_left_out() {
         "T-0008 says so",
         "cat lead-1/t8/notes.md",
         "on branch T8-notes",
-        "lead-1/t8cv/x.md",
+        "lead-1/t8fix/x.md",
     ] {
         assert!(shown(text).contains("names T-0008"), "{text}");
     }

@@ -549,7 +549,8 @@ pub(crate) fn listed(id: &str) -> Listed {
         members: Vec::new(),
         prs: Vec::new(),
         blockers: Vec::new(),
-        rank: None,
+        orbit: None,
+        placed: None,
         decisions: 0,
     }
 }
@@ -586,6 +587,7 @@ pub(crate) fn standing(session: &str, role: &str) -> StaffRow {
         role: role.to_owned(),
         hired: String::new(),
         state: Presence::Idle,
+        since: None,
         unread: 0,
         woke: None,
         limits: Vec::new(),

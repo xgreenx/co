@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::slice;
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, Build, Config, GateName, Group, Groups, MergedBy, ProjectName, PushRef, Repo, RouteName,
-    System,
+    Account, AskedMethod, Build, Changed, Config, Critical, GateName, Group, Groups, MergedBy, ProjectName, PushRef,
+    Repo, RouteName, Ruling, System,
 };
 use tempfile::TempDir;
 
@@ -258,31 +259,40 @@ fn the_merge_gate_of_another_commit_takes_the_loaded_ones_place() {
     assert_eq!(taken.merge.method_of(&site), AskedMethod::Rebase);
 }
 
-/// A merge gate with a field this program does not know is refused by that field's name, in a tested row too; the
-/// tables a merger judges by hand are known. Break: drop `deny_unknown_fields` from either type.
+/// A merge gate with a key this program does not know leaves every change to the owner, by that key's name, and one
+/// whose tested row holds such a field is refused. Break: drop `deny_unknown_fields` from `TestedRow`.
 #[test]
-fn a_merge_gate_with_an_unknown_field_is_refused() {
+fn a_merge_gate_with_an_unknown_field_merges_nothing() {
     let sample = Build::compiled();
     let loaded = Config::load(&sample).expect("the sample loads");
     let approvals = sample.text("approvals.toml").expect("the approvals");
-    assert!(approvals.contains("[gate.merge.never]"));
-    assert!(loaded.with_merge_gate(&approvals).is_ok());
-    for (row, with) in [
-        ("[gate.merge]\n", "[gate.merge]\nfrozen = true\n"),
-        ("[[gate.merge.tested]]\n", "[[gate.merge.tested]]\nfrozen = true\n"),
-    ] {
+    let with = |row: &str, field: &str| {
         assert!(approvals.contains(row), "{row}");
-        let refused = loaded
-            .with_merge_gate(&approvals.replace(row, with))
-            .expect_err(row)
-            .to_string();
-        assert!(refused.contains("frozen"), "{refused}");
-    }
-    let nobody = approvals.replacen("[gate.merge]\nowners = [", "[gate.merge]\nowners = [\"nobody\", ", 1);
-    assert!(loaded.with_merge_gate(&nobody).is_err());
+        loaded.with_merge_gate(&approvals.replacen(row, &format!("{row}{field}"), 1))
+    };
+    let frozen = with("[gate.merge]\n", "frozen = true\n").expect("a gate");
+    let repo = "ada/company".parse().expect("a repo");
+    let file = Changed {
+        path: "README.md",
+        previous: None,
+        lines: Some(vec!["a line"]),
+    };
+    let ruled = |config: &Config| {
+        config
+            .approvals
+            .merge
+            .ruling(&repo, slice::from_ref(&file), |_, _| true)
+    };
+    assert_eq!(ruled(&loaded), Ruling::Company);
+    assert_eq!(ruled(&frozen), Ruling::Owner(Critical::UnknownKey("frozen".to_owned())));
+    let refused = with("[[gate.merge.tested]]\n", "frozen = true\n").expect_err("a field no one knows");
+    assert!(refused.to_string().contains("frozen"), "{refused}");
+    assert!(with("[gate.merge]\nowners = [", "\"nobody\", ").is_err());
 }
 
-/// A merge table that leaves a repo without an answer, or names an answer or a repo there is none of, is refused.
+/// A merge table that leaves a repo without an answer, names an answer or a repo there is none of, or holds a pattern
+/// that matches more than it says, is refused. Break: anchor a pattern before it is read alone, or take an empty
+/// one.
 #[test]
 fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     let folder = TempDir::new().expect("a folder");
@@ -309,6 +319,17 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
             "[gate.release]",
             "[[gate.merge.tested]]\nrepo = \"acme/app\"\nglobs = [\"src/**\"]\nrun = \" \"\n\n[gate.release]",
             "a tested row of acme/app names no run",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.marked]]\nrepos = [\"acme/app\"]\nglobs = [\"docs/**\"]\nline = \"\"\n\n[gate.release]",
+            "an empty pattern matches every line",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.asked]]\nrepos = [\"acme/app\"]\nglobs = [\"docs/**\"]\nrole = \"reviewer\"\ncheck = \"read\"\n\
+             lines = \"a)|(?:.*\"\n\n[gate.release]",
+            "unopened group",
         ),
     ] {
         fs::write(folder.path().join("approvals.toml"), approvals.replace(row, wrong)).expect("an edit");

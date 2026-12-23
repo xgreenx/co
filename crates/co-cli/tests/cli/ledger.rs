@@ -11,9 +11,9 @@ use co_cli::cmd::ledger::{
 use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, TaskId, Verdict};
+use co_core::{At, Blocker, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, TaskId, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
@@ -22,8 +22,9 @@ use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
 use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
 use co_ledger::{Day, Signature};
-use co_messages::awaited::{Item, Link, ListRoute, Recommend};
+use co_messages::awaited::{Item, Link, ListRoute};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
+use co_messages::word::{self, ShowRoute, Word};
 use co_store::store::Writer;
 use co_store::task::{LoadError, NoCarry};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,8 @@ use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
+
+use crate::msg::Scripted;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -133,8 +136,13 @@ impl Desk {
 
     /// What `co decision add` recorded for `add` as the member `key`, or co's refusal.
     fn recorded(&self, key: &str, add: DecisionAdd) -> Result<Recorded, Refusal> {
+        self.recorded_on(key, add, &Scripted::new())
+    }
+
+    /// As [`Desk::recorded`], with `daemon` to look a word up.
+    fn recorded_on(&self, key: &str, add: DecisionAdd, daemon: &Scripted) -> Result<Recorded, Refusal> {
         self.by(key, |office| {
-            Ok(match add.run(office)? {
+            Ok(match add.run(office, daemon)? {
                 Added::Recorded(recorded) => *recorded,
                 Added::Asked(asked) => return Err(Refusal::new(asked.to_string()).into()),
             })
@@ -246,15 +254,95 @@ fn reach(whom: &str, rows: Option<&str>, ends: &str) -> ReachFlags {
 
 fn decision(words: &str) -> DecisionAdd {
     DecisionAdd {
-        said: "2026-11-26".parse().expect("a day"),
-        source: "chat:1".parse().expect("a place"),
+        said: Some("2026-11-26".parse().expect("a day")),
+        source: Some("chat:1".parse().expect("a place")),
         settles: "s".into(),
         task: None,
         reach: reach("company", None, "replaced"),
         replaces: Some(Replaces::Nothing),
         words: Some(words.into()),
         words_file: None,
+        word: None,
     }
+}
+
+/// The owner's word 12 from the page, `sentence` made by `word`.
+fn said(sentence: &str, word: Word) -> word::Said {
+    word::Said {
+        id: "W-0012".parse().expect("a word's number"),
+        form: "1".repeat(32).parse().expect("a form's number"),
+        at: "2026-11-26T23:40:12+00:00".parse().expect("a moment"),
+        browser: "this Mac, Safari".to_owned(),
+        sentence: sentence.to_owned(),
+        word: Some(word),
+    }
+}
+
+/// A decision on the word 12, which gives its own words, time and place.
+fn on_word() -> DecisionAdd {
+    DecisionAdd {
+        said: None,
+        source: None,
+        words: None,
+        word: "W-0012".parse().ok(),
+        ..decision("")
+    }
+}
+
+/// A decision takes the owner's words, their time and their place from the word's line in the daemon's log, and keeps
+/// its sentence. Breaks: quote the sentence as the owner's words, or drop it from the record.
+#[test]
+fn a_decision_stands_on_a_word_from_the_page() -> Outcome {
+    let desk = Desk::open();
+    let line = |text: &str| Word::Line {
+        to: member_name("ada"),
+        text: text.to_owned(),
+    };
+    let first = Scripted::new().then(&said("To ada: Ship it.", line("Ship it.")));
+    let recorded = desk.recorded_on("manager", on_word(), &first)?;
+    assert_eq!(first.asked::<ShowRoute>(0).0.to_string(), "W-0012");
+    let printed = recorded.to_string();
+    let head = format!(
+        "P-0001 2026-11-26 23:40, no task, words.jsonl:12\n{OWNER}'s words:\n> Ship it.\nW-0012 from the page, in \
+         whole:\n> To ada: Ship it.\nSettles: s\n"
+    );
+    assert!(printed.starts_with(&head), "{printed}");
+    assert!(desk.log("decisions")?.contains(r#""sentence": "To ada: Ship it.""#));
+    Ok(())
+}
+
+/// One decision a word: the second names the first, unless it records that one anew, and a number that names another
+/// sentence by now is refused. A sentence the form made is no quote. Breaks: look for no earlier decision, compare no
+/// sentence, or quote a pressed one.
+#[test]
+fn a_word_makes_one_decision_and_only_with_what_was_typed() -> Outcome {
+    let desk = Desk::open();
+    let task = |text: &str| said(&format!("A new task: {text}"), Word::Task { text: text.to_owned() });
+    let add = |add: DecisionAdd, said: &word::Said| {
+        let recorded = desk.recorded_on("manager", add, &Scripted::new().then(said));
+        recorded.map(|_| ()).map_err(|refusal| refusal.to_string())
+    };
+    let anew = |older: &str| -> Result<DecisionAdd, Box<dyn Error>> {
+        Ok(DecisionAdd {
+            replaces: Some(older.parse()?),
+            ..on_word()
+        })
+    };
+    let pressed = "W-0012 was pressed, not typed: its sentence is the program's";
+    assert_eq!(
+        add(on_word(), &said("Stop all work.", Word::Stop)),
+        Err(pressed.to_owned())
+    );
+    let draw = task("Draw a map.");
+    assert_eq!(add(on_word(), &draw), Ok(()));
+    let used = |by: &str| Err(format!("W-0012 was used already, for {by}: one decision a word"));
+    assert_eq!(add(on_word(), &draw), used("P-0001"));
+    assert_eq!(add(anew("P-0001")?, &draw), Ok(()));
+    assert_eq!(add(anew("P-0002")?, &draw), Ok(()));
+    let cut = "W-0012 read otherwise when P-0001 was recorded on it: the log of the words has lost lines since";
+    assert_eq!(add(anew("P-0003")?, &task("Sell the shop.")), Err(cut.to_owned()));
+    assert_eq!(desk.log("decisions")?.lines().count(), 3);
+    Ok(())
 }
 
 /// The message `id` the member `name` sent to `address`, as the daemon answers it.
@@ -292,7 +380,7 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(APP_LOGIN),
+            login: Login::from(&*APP_LOGIN),
         },
         author_association: Association::Outside,
         created_at: at,
@@ -605,6 +693,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
             source: "chat:1".parse()?,
             supersedes: None,
             reach: Some(Reach::of(level, ends)?),
+            word: None,
         };
         let draft = draft.checked(&desk.config.approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, NOW.parse()?)?;
@@ -694,7 +783,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     );
     desk.github.found.insert(
         (SearchKind::Issues, format!("--label={BLOCKING_LABEL}")),
-        vec![hit(BLOCKING_P0, &[BLOCKING_LABEL, "P0"])?],
+        vec![hit(BLOCKING_P0, &[&BLOCKING_LABEL, "P0"])?],
     );
     let reminder = RemindCommand::Add(RemindAdd {
         due: day("2026-10-07"),
@@ -710,7 +799,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
         board.merge.iter().map(|row| row.url.as_str()).collect::<Vec<_>>(),
         [INFRA]
     );
-    assert_eq!(board.blocking[0].labels, [BLOCKING_LABEL, "P0"]);
+    assert_eq!(board.blocking[0].labels, [&*BLOCKING_LABEL, "P0"]);
     assert_eq!(board.blocking[0].url, BLOCKING_P0);
     assert_eq!(board.reminders[0].text, "Decide who opens the shop on Monday");
 
@@ -737,9 +826,11 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
     let item = Item {
         n: 3,
         what: "Merge the menu.".to_owned(),
-        recommend: Recommend::Yes,
+        recommend: "yes".parse()?,
         link: Some(Link::PullRequest(URL.parse()?)),
         since: NOW.parse()?,
+        details: None,
+        button: None,
     };
     desk.mail.listed = Some(vec![item.clone()]);
 
@@ -754,6 +845,34 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         desk.needs(false)?.starts_with("Needs you: "),
         "an empty list takes no line"
     );
+    Ok(())
+}
+
+/// Break: print a closed task's blocker as every other, and any member reads what stays with the task's.
+#[test]
+fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Outcome {
+    let desk = Desk::open();
+    let manager = session("local_manager");
+    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    let blocker = Blocker {
+        id: "B1".to_owned(),
+        role: "manager".to_owned(),
+        what: "the cellar key".to_owned(),
+        to: OWNER_WORD.to_owned(),
+        options: vec!["the cellar lock".to_owned()],
+        recommend: "the cellar door".to_owned(),
+        details: None,
+    };
+    desk.folder.append("T-0008", &manager, blocker.into(), None)?;
+    let read = |key: &str| {
+        desk.by(key, |office| {
+            NeedsArgs { json: true }.run(office, &desk.github, &desk.mail)
+        })
+    };
+    let told = read("manager")?;
+    assert!(told.contains("B1: the cellar key"), "{told}");
+    let other = read("developer")?;
+    assert!(other.contains("B1") && !other.contains("cellar"), "{other}");
     Ok(())
 }
 

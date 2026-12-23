@@ -138,7 +138,7 @@ impl World {
             fs::create_dir_all(dir.path().join("shims"))?;
             shim.script(&logging)?;
         }
-        let company = dir.path().join("home").join(CHECKOUT);
+        let company = dir.path().join("home").join(&*CHECKOUT);
         fs::create_dir_all(company.parent().ok_or("a folder above the company")?)?;
         symlink(&root, &company)?;
         let tasks = TaskFolder::open();

@@ -14,8 +14,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::at::{At, AtError};
 use crate::company::read_role_or_owner;
 use crate::config::Group;
+use crate::details::Details;
+use crate::orbit::Orbit;
 use crate::pr_state::PrState;
-use crate::row_id::{DecisionId, NoteId};
+use crate::row_id::{DecisionId, NoteId, WordId};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -237,6 +239,37 @@ pub struct LastRows {
     pub member: String,
     /// The rows it held then or had just finished, each with its task: `T-0001 A`.
     pub rows: BTreeSet<String>,
+}
+
+/// The task was placed on an orbit, last of those there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    /// The orbit it stands on since.
+    pub to: Orbit,
+}
+
+/// The owner paused the task: nothing new starts in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paused {
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
+/// The owner let the paused task go on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resumed {
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
+/// Whether a pull request of the task merges without the owner was set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergesWithoutOwner {
+    /// Whether it does.
+    pub on: bool,
+    /// The owner's decision that it was set on, if one was named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<DecisionId>,
 }
 
 /// A Claude session joined the task.
@@ -530,6 +563,29 @@ pub struct Blocker {
     /// The option it recommends.
     #[serde(default)]
     pub recommend: String,
+    /// What the owner needs to decide on it; none on one to a role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+impl Blocker {
+    /// Each text it holds, those of its details too.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        // Every field is named: a new one does not build before its texts are here.
+        let Blocker {
+            id,
+            role,
+            what,
+            to,
+            options,
+            recommend,
+            details,
+        } = self;
+        let written = [id, role, what, to, recommend].into_iter().chain(options);
+        written
+            .map(String::as_str)
+            .chain(details.iter().flat_map(Details::texts))
+    }
 }
 
 /// The company's commit a task's prompts come from, for its whole life.
@@ -798,6 +854,10 @@ bodies! {
     ActGranted => "act-granted",
     Taken => "taken",
     LastRows => "last-rows",
+    Moved => "moved",
+    Paused => "paused",
+    Resumed => "resumed",
+    MergesWithoutOwner => "merges-without-owner",
 }
 
 /// One line of a task's log: when, by which session, and what.

@@ -17,6 +17,7 @@ use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
 
+use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
@@ -64,6 +65,8 @@ pub enum Setting {
     Approvals,
     /// Where the weekly budget's use is read.
     Budget,
+    /// What the acts behind the page's buttons do.
+    Buttons,
     /// The company's own checks.
     Checks,
     /// The members that run another vendor's program.
@@ -76,6 +79,8 @@ pub enum Setting {
     Memory,
     /// Where the notes' small tasks go, and the tasks whose texts stay with their members.
     Notes,
+    /// What the owner's page never shows.
+    Page,
     /// The repositories of each project.
     Projects,
     /// The model that reads a report.
@@ -90,6 +95,8 @@ pub enum Setting {
     Routing,
     /// The workflows whose runs are watched.
     Runs,
+    /// The members whose Bash lines are put right where zsh would misread them.
+    Shell,
     /// The hints a session gets at a certain command or output.
     Triggers,
     /// The tool servers of a woken member.
@@ -98,17 +105,19 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 19] = [
+    pub const ALL: [Setting; 22] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Budget,
+        Setting::Buttons,
         Setting::Checks,
         Setting::Harness,
         Setting::Issues,
         Setting::Limits,
         Setting::Memory,
         Setting::Notes,
+        Setting::Page,
         Setting::Projects,
         Setting::Reader,
         Setting::Recall,
@@ -116,6 +125,7 @@ impl Setting {
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
+        Setting::Shell,
         Setting::Triggers,
         Setting::Wake,
     ];
@@ -127,12 +137,14 @@ impl Setting {
             Setting::App => "app.toml",
             Setting::Approvals => "approvals.toml",
             Setting::Budget => "budget.toml",
+            Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
             Setting::Limits => "limits.toml",
             Setting::Memory => "memory.toml",
             Setting::Notes => "notes.toml",
+            Setting::Page => "page.toml",
             Setting::Projects => "projects.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
@@ -140,6 +152,7 @@ impl Setting {
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
+            Setting::Shell => "shell.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Wake => "wake.toml",
         }
@@ -150,11 +163,14 @@ impl Setting {
     pub fn at_start(self) -> bool {
         !matches!(
             self,
-            Setting::Harness
+            Setting::Buttons
+                | Setting::Harness
                 | Setting::Memory
                 | Setting::Notes
+                | Setting::Page
                 | Setting::Projects
                 | Setting::Recall
+                | Setting::Shell
                 | Setting::Triggers
         )
     }
@@ -186,18 +202,21 @@ impl Setting {
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
             Setting::Budget => drop(Budget::load(&path)?),
+            Setting::Buttons => drop(build.buttons()?),
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
+            Setting::Page => drop(build.unnamed()?),
             Setting::Projects => drop(build.projects()?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(build.guides()?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(Watched::load(&path)?),
+            Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Wake => drop(build.wake_servers()?),
         }

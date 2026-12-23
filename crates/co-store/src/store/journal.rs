@@ -1,5 +1,6 @@
-//! The store's journal of task writes: each write that appends to task logs adds their ids once it landed, so a reader
-//! that keeps the tasks reads again only the logs written since its last look. It lives in the store's own git folder,
+//! The store's journal of writes: each write adds the folders it changed once it landed, a task's by its id, and so does
+//! the commit of people's own edits. A reader that keeps the tasks reads again only those named since its last look, and
+//! one that waits for any change hears each write as the file grows. It lives in the store's own git folder,
 //! out of every commit, or in the root of a store with no git; past [`JOURNAL_LIMIT`] bytes the next write starts it
 //! anew, and each reader then reads every log once.
 
@@ -37,11 +38,11 @@ pub enum JournalPlace {
 /// What the journal names as written since a reader's place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Journaled {
-    /// No task log.
+    /// No task.
     Nothing,
-    /// The logs of these tasks, by id.
+    /// These tasks, by id: a file of each was written.
     Tasks(BTreeSet<String>),
-    /// Any log: the reader read no journal before, or another one than the store holds now.
+    /// Any task: the reader read no journal before, or another one than the store holds now.
     Any,
 }
 
@@ -106,16 +107,28 @@ impl Store {
         Ok((journaled, place))
     }
 
-    /// Adds the ids of `tasks`, whose logs a write landed, one per line, under the store lock; past [`JOURNAL_LIMIT`]
-    /// bytes they start the journal anew.
-    pub(crate) fn journal_tasks(&self, tasks: &BTreeSet<String>) -> Result<(), StoreError> {
-        if tasks.is_empty() {
+    /// The store's folder that holds `path`, a task's by its id; none for a file in the store's root.
+    pub(crate) fn folder_of(path: &str) -> Option<&str> {
+        path.split_once('/').map(|(folder, _)| folder)
+    }
+
+    /// Names `folders`, which a commit changed, in the journal. A journal that takes no line leaves the commit as it
+    /// is, and its readers behind until their next whole read.
+    pub(crate) fn journal_folders(&self, folders: &BTreeSet<String>) {
+        if let Err(error) = self.append_journal(folders) {
+            tracing::warn!(%error, "the journal misses a write's folders: a reader that keeps the tasks reads them at its next whole read");
+        }
+    }
+
+    /// Adds `folders`, one per line, under the store lock; past [`JOURNAL_LIMIT`] bytes they start the journal anew.
+    fn append_journal(&self, folders: &BTreeSet<String>) -> Result<(), StoreError> {
+        if folders.is_empty() {
             return Ok(());
         }
         let Some(path) = self.journal()? else {
             return Ok(());
         };
-        let lines: String = tasks.iter().map(|id| format!("{id}\n")).collect();
+        let lines: String = folders.iter().map(|id| format!("{id}\n")).collect();
         let full = fs::metadata(&path).is_ok_and(|info| info.len() >= JOURNAL_LIMIT);
         let file = OnDisk(&path);
         let landed = match full {
@@ -125,9 +138,9 @@ impl Store {
         landed.map_err(|source| StoreError::Io { path, source })
     }
 
-    /// The journal's file: in the store's own git folder, none while the store has no work tree; in the root of a
-    /// store with no git.
-    fn journal(&self) -> Result<Option<PathBuf>, StoreError> {
+    /// The journal's file, whose every change says that a write landed: in the store's own git folder, none while the
+    /// store has no work tree; in the root of a store with no git.
+    pub fn journal(&self) -> Result<Option<PathBuf>, StoreError> {
         if !self.git {
             return Ok(Some(self.root.join(JOURNAL)));
         }

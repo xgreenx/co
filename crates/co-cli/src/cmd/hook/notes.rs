@@ -3,23 +3,19 @@
 //! the roles it names, where the input touches a repository it names. Each note shown is written down, one JSON line
 //! each: the note, the conversation, the call and the time.
 
-use std::fs::{DirBuilder, OpenOptions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
 use co_core::{At, Clock as _, GitDir, Home, HookRoom, NoteId, Repo, SystemClock};
 use co_ledger::notes::{LOG, Needed, Note, Notes, Standing};
 use co_memory::ToolUseId;
-use co_store::roster::{Member, Roster};
-use co_store::store::Store;
+use co_store::roster::Roster;
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
 use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::heard::Heard;
 use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::post::{Conversation, GAP};
+use crate::cmd::hook::post::{Conversation, GAP, Kept};
 use crate::cmd::hook::workplace::Workplace;
 
 /// What a hook's input brought: the call that returned, or a message or prompt.
@@ -118,19 +114,6 @@ pub struct Showing {
     pub call: Option<ToolUseId>,
 }
 
-impl Showing {
-    /// Appends its line to the log at `path`, one write of a whole line.
-    fn log(&self, path: &Path) -> io::Result<()> {
-        if let Some(folder) = path.parent() {
-            DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-        }
-        let mut line = serde_json::to_vec(self).map_err(io::Error::other)?;
-        line.push(b'\n');
-        let mut file = OpenOptions::new().append(true).create(true).mode(0o600).open(path)?;
-        file.write_all(&line)
-    }
-}
-
 /// The hook call that may show a note.
 pub struct Showable<'c> {
     /// Whose company it is.
@@ -172,7 +155,7 @@ impl Showable<'_> {
             .map(|standing| &standing.note)
             .peekable();
         needed.peek()?;
-        let member = self.member(store)?;
+        let member = self.company.staff_member(store)?;
         let lines = Lines::of(self.home);
         let note = needed
             .filter(|note| {
@@ -200,7 +183,7 @@ impl Showable<'_> {
             call: self.call.cloned(),
         };
         let path = self.home.notes_shown();
-        if let Err(error) = showing.log(&path) {
+        if let Err(error) = Kept(&path).append(&showing) {
             tracing::warn!(%error, path = %path.display(), note = %note.id, "co hook: a note shown was not written down");
         }
         Some(Showable::line(note))
@@ -216,18 +199,5 @@ impl Showable<'_> {
             note.form.text,
             id = note.id,
         )
-    }
-
-    /// The staff member whose session runs the hook.
-    fn member(&self, store: &Store) -> Option<Member> {
-        let session = self
-            .company
-            .session()
-            .inspect_err(|error| tracing::warn!(%error, "co hook: no session to show a note in"))
-            .ok()?;
-        let roster = Roster::of(store)
-            .inspect_err(|error| tracing::warn!(%error, "co hook: the roster did not read"))
-            .ok()?;
-        roster.by_session(&session.id).cloned()
     }
 }

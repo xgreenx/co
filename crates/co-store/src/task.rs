@@ -7,13 +7,14 @@ mod read;
 mod status;
 mod turn;
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, PrSettled, PrState, Refusal, Resolved, Route, Row,
-    TEAM_LEAD, Verdict,
+    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
+    Row, TEAM_LEAD, Verdict,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -174,6 +175,15 @@ impl From<TaskError> for Refusal {
     }
 }
 
+/// Where a task stands, and since when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    /// Its orbit.
+    pub orbit: Orbit,
+    /// When it was last placed there.
+    pub since: At,
+}
+
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
 /// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
 /// order its keys were first written in, as the log has them.
@@ -231,6 +241,12 @@ pub struct Task {
     pub blockers: IndexMap<String, Recorded<Blocker>>,
     /// Each resolution, by the id of the blocker it resolves.
     pub resolutions: IndexMap<String, Recorded<Resolved>>,
+    /// Where its last move placed it, which counts while it is open.
+    pub moved: Option<Place>,
+    /// Since when the owner has it paused; none while it goes on.
+    pub paused: Option<At>,
+    /// The last setting of whether its pull requests merge without the owner; none before the first.
+    pub without_owner: Option<bool>,
     /// Every event, in order.
     pub events: Vec<Event>,
 }
@@ -389,6 +405,17 @@ impl Task {
                 self.pin.get_or_insert_with(|| pinned.commit.clone());
             }
             Body::Standing(_) => self.standing = true,
+            Body::Moved(moved) => {
+                self.moved = Some(Place {
+                    orbit: moved.to,
+                    since: event.at,
+                });
+            }
+            Body::Paused(_) => {
+                self.paused.get_or_insert(event.at);
+            }
+            Body::Resumed(_) => self.paused = None,
+            Body::MergesWithoutOwner(set) => self.without_owner = Some(set.on),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
             // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
@@ -417,6 +444,23 @@ impl Task {
     /// Whether it is not done.
     pub fn open(&self) -> bool {
         self.step() != Step::Done
+    }
+
+    /// Where it stands; none while nobody has placed it, and none once it is closed.
+    pub fn place(&self) -> Option<Place> {
+        self.moved.filter(|_| self.open())
+    }
+
+    /// Whether its pull requests merge without the owner, which they do until somebody sets it otherwise.
+    pub fn merges_without_owner(&self) -> bool {
+        self.without_owner.unwrap_or(true)
+    }
+
+    /// The order of the company's list: the open tasks by orbit, on each the longest placed first, then those without
+    /// a place, then the closed ones. Tasks that tie go by id.
+    pub fn by_orbit(&self, other: &Task) -> Ordering {
+        let key = |task: &Task| (!task.open(), task.place().is_none(), task.place());
+        key(self).cmp(&key(other)).then_with(|| self.id.cmp(&other.id))
     }
 
     /// The link of each PR of it that neither merged nor closed.

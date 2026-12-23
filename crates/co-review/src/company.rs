@@ -6,12 +6,13 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LearnedOwed, MANAGER, Pinned,
-    Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha, Taken, Unassigned,
+    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, Event, GateName, Joined, LearnedOwed, MANAGER,
+    Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha,
+    Taken, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
-use co_store::roster::{DirectoryError, Roster, RosterError, Session};
+use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, Task, TaskFile, Tasks};
 use thiserror::Error;
@@ -346,10 +347,23 @@ impl Company<'_> {
                     .into());
                 }
                 if task.members.get(new).map(String::as_str) != Some(MANAGER) {
+                    let line = Event {
+                        at: write.now().into(),
+                        session: old.to_owned(),
+                        body: Body::Assigned(Assigned {
+                            role: MANAGER.to_owned(),
+                            member: new.to_owned(),
+                            name: MANAGER.to_owned(),
+                            repo: None,
+                            reviews: String::new(),
+                        }),
+                    };
+                    let line = line.to_json().map_err(|error| Refusal::new(error.to_string()))?;
                     return Err(Refusal::new(format!(
-                        "{new} does not manage {}: no `co` command makes a manager, so {OWNER} adds its line by hand \
-                         first (MANAGER.md §2).",
-                        task.id
+                        "{new} does not manage {id}, and no `co` command makes a manager: {OWNER} first adds this line \
+                         at the end of {log}, and commits it there:\n{line}",
+                        id = task.id,
+                        log = store.root().join(&task.id).join("events.jsonl").display()
                     ))
                     .into());
                 }
@@ -666,6 +680,20 @@ impl Company<'_> {
                 .into());
             }
             self.append(write, task_id, ReposAdded { repos: names }.into(), None)
+        })
+    }
+
+    /// Places an open task on an orbit, last of those there. A caller who is no manager and a closed task are refused.
+    pub fn place(&mut self, task_id: &str, to: Orbit) -> Result<Task, CompanyError> {
+        if !Directory::load(self.store)?.manages(&self.session) {
+            return Err(Refusal::new("the manager places the tasks").into());
+        }
+        let store = self.store;
+        store.write(|write| {
+            if !write.load(task_id)?.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
+            }
+            self.append(write, task_id, Moved { to }.into(), None)
         })
     }
 
