@@ -78,7 +78,7 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Restore the dependencies' build
-        # Only a run on main saves it, after the workspace's own output is out of it.
+        # Main alone saves it, without the workspace's own output: each run builds the workspace from its own files.
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
