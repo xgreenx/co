@@ -1,6 +1,7 @@
 //! The path globs a review rule of routing.toml names files by.
 
 use globset::{GlobBuilder, GlobMatcher};
+use serde::Deserialize;
 
 /// A path glob's matcher: `*` stays within one segment, and a backslash is a character.
 fn matcher(glob: &str) -> Result<GlobMatcher, globset::Error> {
@@ -13,7 +14,8 @@ fn matcher(glob: &str) -> Result<GlobMatcher, globset::Error> {
 
 /// Path patterns: `*` stays within one segment and `**` spans any number of them. Each matches as written, a leading
 /// `!` a literal character.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(try_from = "Vec<String>")]
 pub struct Globs {
     /// The globs as written.
     pub globs: Vec<String>,
@@ -30,6 +32,14 @@ impl Globs {
     pub fn holds(&self, path: &str) -> bool {
         let path = posix(path);
         self.held.iter().any(|g| g.is_match(&path))
+    }
+}
+
+impl TryFrom<Vec<String>> for Globs {
+    type Error = globset::Error;
+
+    fn try_from(globs: Vec<String>) -> Result<Globs, globset::Error> {
+        Globs::new(globs)
     }
 }
 
