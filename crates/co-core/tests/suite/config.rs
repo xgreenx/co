@@ -273,7 +273,7 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     }
 }
 
-/// The owner's name in lower case reads as `owner` in the merge and the escalation tables.
+/// The merge and the escalation tables name the owner as `owner`; the owner's own name is refused there.
 #[test]
 fn tables_that_name_the_owner_read_as_owner() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -289,8 +289,7 @@ fn tables_that_name_the_owner_read_as_owner() {
                 r#"opener = { "*" = "app""#,
                 r#"opener = { "*" = "app", "acme/infra" = "owner""#,
             )
-            .replace("[escalation.topic]", "manager = \"owner\"\n\n[escalation.topic]")
-            .replace(r#"= "owner""#, &format!("= {OWNER_NAME_WORD:?}"));
+            .replace("[escalation.topic]", "manager = \"owner\"\n\n[escalation.topic]");
         fs::write(folder.path().join(file.file_name()), text).expect("it writes");
     }
 
@@ -307,6 +306,15 @@ fn tables_that_name_the_owner_read_as_owner() {
         routing.escalate("developer", Some("product")).expect("a topic"),
         OWNER_WORD
     );
+
+    for table in ["approvals.toml", "routing.toml"] {
+        let path = folder.path().join(table);
+        let text = fs::read_to_string(&path).expect("it reads");
+        let named = text.replace(r#"= "owner""#, &format!("= {OWNER_NAME_WORD:?}"));
+        fs::write(&path, named).expect("it writes");
+        assert!(Config::load(&Build::at(folder.path())).is_err(), "{table}");
+        fs::write(&path, text).expect("it writes");
+    }
 }
 
 /// A route answers every question, in the table's order; an unknown answer is refused.

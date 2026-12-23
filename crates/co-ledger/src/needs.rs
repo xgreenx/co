@@ -492,8 +492,6 @@ struct Board<'n> {
     at: At,
     merge: Vec<item::Row<'n>>,
     blocking: Vec<item::Row<'n>>,
-    /// `blocking` under its former key, for a reader that asks for it.
-    mainnet: Vec<item::Row<'n>>,
     reminders: &'n [Reminder],
     questions: Vec<store::QuestionRow<'n>>,
     review: Vec<item::Row<'n>>,
@@ -512,7 +510,6 @@ impl<'n> From<&'n Needs> for Board<'n> {
             at: needs.at,
             merge: rows(&needs.merge),
             blocking: rows(&needs.blocking),
-            mainnet: rows(&needs.blocking),
             reminders: &needs.reminders,
             questions: needs.questions.iter().map(Into::into).collect(),
             review: rows(&needs.review),
