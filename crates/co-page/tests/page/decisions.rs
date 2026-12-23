@@ -206,7 +206,7 @@ fn a_decision_that_names_a_held_thing_is_missing_with_what_it_replaced() {
         },
         Draft {
             word: Some(Spoken {
-                id: "W-1".parse().expect("a word"),
+                id: "W-0001".parse().expect("a word"),
                 sentence: "Red, as T-0008 is.".into(),
             }),
             ..cart()
