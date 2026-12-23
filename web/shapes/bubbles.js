@@ -1,6 +1,7 @@
 // The tasks as bubbles, one after the other in the owner's order.
 
 import { el } from '../dom.js'
+import { waiting } from '../waiting.js'
 
 /** @import { Parts, Shape, Task } from '../answers.js' */
 
@@ -77,23 +78,23 @@ export function bubbles(place, open) {
         const parts = drawn.get(task.id) ?? bubble(task.id)
         drawn.set(task.id, parts)
         const { button, percent, name, people, sign } = parts
-        const waiting = waits?.items.filter((wait) => wait.task === task.id).length ?? 0
+        const asks = waiting(waits).filter((wait) => wait.task === task.id).length
         const on = [...new Set(task.rows.flatMap((row) => row.owners))]
         const share = task.filled && task.filled.all ? task.filled.done / task.filled.all : undefined
 
-        button.className = `bubble ${tone(task, waiting)}`
+        button.className = `bubble ${tone(task, asks)}`
         button.style.setProperty('--full', level(share ?? 0).toFixed(3))
         percent.hidden = share === undefined
         percent.replaceChildren(`${Math.floor((share ?? 0) * 100)}`, el('small', '', '%'))
         name.textContent = task.title
         people.textContent = on.join(', ')
-        sign.hidden = waiting === 0
-        sign.textContent = `${waiting}`
+        sign.hidden = asks === 0
+        sign.textContent = `${asks}`
         button.ariaLabel = [
           task.title,
           share === undefined ? 'no plan to count' : `${Math.floor(share * 100)} percent done`,
           ...(on.length ? [`on it: ${on.join(', ')}`] : []),
-          ...(waiting ? [`${waiting} wait on you`] : []),
+          ...(asks ? [`${asks} ${asks === 1 ? 'waits' : 'wait'} on you`] : []),
         ].join(', ')
         // Moving a focused button takes its focus away, so only one that stands elsewhere moves.
         if (place.children[i] !== button) place.insertBefore(button, place.children[i] ?? null)
