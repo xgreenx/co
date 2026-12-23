@@ -9,6 +9,7 @@ use co_core::{Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
+use co_messages::door::{Door, DoorListRoute, DoorLooks, Enters, Knocks, LetInRoute, PutOutRoute};
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -179,6 +180,12 @@ impl<'d> Routes<'d> {
                 build: self.daemon.build.clone(),
             }),
         };
+        let door = Arc::new(Door::open(
+            state.join(Door::FILE),
+            self.staff.clone(),
+            self.hearing.clone(),
+            self.clock.clone(),
+        ));
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -213,6 +220,12 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
+            Arc::new(Knocks(door.clone())),
+            Arc::new(Enters(door.clone())),
+            Arc::new(DoorLooks(door.clone())),
+            Arc::new(Served::<LetInRoute, _>::of(door.clone(), identify.clone())),
+            Arc::new(Served::<PutOutRoute, _>::of(door.clone(), identify.clone())),
+            Arc::new(Served::<DoorListRoute, _>::of(door, identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),

@@ -14,6 +14,7 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 | Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
+| Browsers | who may open the owner's page: a browser is let in once, on a code the owner types | `co browser` |
 | Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |
 
 `co --help` lists every command, and `co <command> --help` explains one.

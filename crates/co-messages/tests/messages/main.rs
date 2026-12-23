@@ -5,6 +5,7 @@
 
 mod answer;
 mod button;
+mod door;
 mod due;
 mod fixed;
 mod folds;

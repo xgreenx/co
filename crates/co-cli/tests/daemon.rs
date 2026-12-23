@@ -32,6 +32,7 @@ use co_core::{
 };
 use co_fixtures::member_name;
 use co_fixtures::store::GitStore;
+use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute};
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
     Unread, UnreadRoute, WaitAsk, WaitRoute, WhoamiRoute,
@@ -1566,6 +1567,51 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
         "{}",
         refused.err
     );
+}
+
+/// The door of the owner's page through a real daemon: anybody gets a code, which a manager alone reads of and which lets
+/// nobody in until the owner typed it. Break: no `door` handler in `Routes::messages`; the daemon refuses the route.
+#[test]
+fn a_browser_that_knocks_waits_until_the_owner_types_its_code() {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let boss = |args: &[&str]| lab.run_as("local_boss", args);
+    let none = boss(&["browser", "list"]);
+
+    let label = |text: &str| text.parse().unwrap_or_else(|e| panic!("{e}"));
+    let knock = Knock {
+        device: label("100.64.0.7"),
+        browser: label("Safari"),
+    };
+    let Knocked { code, pass, until } =
+        ask::<KnockRoute>(&socket, &knock, DEADLINE).unwrap_or_else(|e| panic!("door.knock: {e}"));
+    let look = Look {
+        pass: pass.clone(),
+        uses: true,
+    };
+    let entered = ask::<EnterRoute>(&socket, &pass, DEADLINE).unwrap_or_else(|e| panic!("door.enter: {e}"));
+    let looked = ask::<LookRoute>(&socket, &look, DEADLINE).unwrap_or_else(|e| panic!("door.look: {e}"));
+    let code = code.to_string();
+    let waits = boss(&["browser", "list"]);
+    let untyped = boss(&["browser", "let-in", &code, "--name", "Safari"]);
+    let member = lab.run(&["browser", "let-in", &code, "--name", "Safari"]);
+    let out = boss(&["browser", "out", "Safari"]);
+    serving.crash();
+
+    assert_eq!(none.out, "no browser is let in, and none waits\n", "{}", none.err);
+    assert_eq!((entered, looked), (Entered::Waits { until }, None));
+    assert!(waits.out.contains("says it is Safari at 100.64.0.7"), "{}", waits.out);
+    assert!(!waits.out.contains(&code), "{}", waits.out);
+    assert!(
+        untyped
+            .err
+            .starts_with(&format!("co: nobody typed {code} into your session")),
+        "{}",
+        untyped.err
+    );
+    assert_eq!(member.err, "co: the door of the owner's page is a manager's\n");
+    assert_eq!(out.err, "co: no browser is let in as Safari\n");
 }
 
 /// `co usage --json` through a real daemon: it reads the board's tasks and staff on standard input and prints the
