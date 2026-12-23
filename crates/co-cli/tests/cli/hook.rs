@@ -195,8 +195,8 @@ fn an_unread_skill_keeps_the_mark_and_a_mark_follows_no_link() {
     let desk = Desk::open();
     let rust = read("/w/src/a.rs");
     let skill = Home::at(desk.home.path()).rust_rules();
-    fs::remove_file(&skill).expect("the skill goes");
     desk.rules.due(CONVERSATION).expect("marked");
+    fs::remove_file(&skill).expect("the skill goes");
     assert_eq!(desk.take(&rust), None);
     assert!(desk.is_due(), "the mark stays for a later call");
     fs::write(&skill, SKILL).expect("the skill is back");
@@ -208,6 +208,17 @@ fn an_unread_skill_keeps_the_mark_and_a_mark_follows_no_link() {
     assert!(matches!(desk.rules.due(CONVERSATION), Err(RulesError::Io { .. })));
     assert_eq!(fs::read_to_string(&target).expect("the target"), "kept");
     assert!(matches!(desk.rules.due("../../.ssh/id"), Err(RulesError::Named(_))));
+}
+
+/// A home without the skill marks no conversation, so no call on a `.rs` file warns of it. Break: mark it all the same.
+#[test]
+fn a_home_without_the_skill_marks_no_conversation() {
+    let desk = Desk::open();
+    fs::remove_file(Home::at(desk.home.path()).rust_rules()).expect("the skill goes");
+
+    desk.rules.due(CONVERSATION).expect("nothing to mark");
+
+    assert!(!desk.is_due());
 }
 
 /// A due conversation that reads the skill itself, by Read, by a command or by the Skill tool, takes the mark and

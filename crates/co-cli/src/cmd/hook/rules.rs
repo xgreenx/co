@@ -248,9 +248,13 @@ impl Rules {
         }
     }
 
-    /// Marks the conversation `claude` due: an empty `0600` file in a `0700` folder, created never through a link.
+    /// Marks the conversation `claude` due: an empty `0600` file in a `0700` folder, created never through a link. A
+    /// home without the skill has no rules, so it marks none.
     pub fn due(&self, claude: &str) -> Result<(), RulesError> {
         let conversation: Conversation = claude.parse().map_err(|_| RulesError::Named(claude.to_owned()))?;
+        if matches!(self.skill.try_exists(), Ok(false)) {
+            return Ok(());
+        }
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
