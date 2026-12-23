@@ -20,11 +20,12 @@ use tempfile::TempDir;
 pub(crate) const OPEN: &str = "https://github.com/acme/shop/pull/9";
 pub(crate) const HIDDEN: &str = "https://github.com/acme/shop/pull/71";
 /// What the page never shows here: a task, a row of another, a pull request and a decision.
-const LIST: &str = r#"unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0008/P-0012"]"#;
+pub(crate) const LIST: &str =
+    r#"unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0008/P-0012"]"#;
 
 /// The judge over the list of a build, for a store that holds T-0004's row Prices, and T-0008's decision and pull
 /// request [`HIDDEN`].
-struct Listed(Build);
+pub(crate) struct Listed(pub(crate) Build);
 
 impl Screens for Listed {
     fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::Route;
-use crate::{Presence, StoreJson};
+use crate::{At, Presence, StoreJson};
 
 /// `staff.list`: the staff list, which the board and each session's title read, so it names no caller.
 pub struct StaffRoute;
@@ -38,6 +38,9 @@ pub struct StaffRow {
     pub hired: String,
     /// What it does now.
     pub state: Presence,
+    /// Since when it works or idles; none in any other state, and where its session's record does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<At>,
     /// The messages waiting for it.
     pub unread: usize,
     /// When its last wake ended.
