@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 
 use co_core::{AskedMethod, At, PullRequestRef, company};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
 use crate::github::stamp::Stamp;
@@ -244,7 +244,7 @@ impl Compare {
 }
 
 /// A file of a PR's own list: its path and the old path of a rename.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrFile(pub String, pub Option<String>);
 
 impl PrFile {
@@ -266,33 +266,22 @@ pub enum PinState {
 }
 
 /// One GitHub review of a PR.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubReview {
     /// The commit it was given at; empty once GitHub dropped it after a force-push.
-    #[serde(deserialize_with = "GitHubReview::text")]
     pub commit: String,
     /// Its text.
-    #[serde(deserialize_with = "GitHubReview::text")]
     pub body: String,
     /// What it says.
     pub state: ReviewState,
     /// Its author, as the REST API spells it; empty for a deleted account.
-    #[serde(deserialize_with = "GitHubReview::text")]
     pub author: String,
     /// Its author's tie to the repo, as GitHub spells it: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE and the like.
-    #[serde(deserialize_with = "GitHubReview::text")]
     pub association: String,
     /// Whether a bot wrote it.
     pub bot: bool,
     /// GitHub's id, in the order reviews are made.
     pub id: u64,
-}
-
-impl GitHubReview {
-    /// A text GitHub may send as null, read as empty.
-    fn text<'de, D: Deserializer<'de>>(found: D) -> Result<String, D::Error> {
-        Option::<String>::deserialize(found).map(Option::unwrap_or_default)
-    }
 }
 
 impl GitHubReview {

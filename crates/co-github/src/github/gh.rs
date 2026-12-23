@@ -2,11 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use co_core::{At, Command, Env, PullRequestRef, Repo, System, json_lines, pattern};
+use co_core::{Command, Env, PullRequestRef, Repo, System, pattern};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use serde::Deserialize;
@@ -15,14 +14,17 @@ use serde::de::DeserializeOwned;
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobAttempt, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, Answer, Batch, ChecksRaw, CommentRaw, FILE, FileAnswer, Fragment, HeadRaw, MergeStateRaw, SettledRaw,
-    StateRaw,
+    ActivityRaw, Answer, Batch, ChecksRaw, FILE, FileAnswer, Fragment, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
 };
-use crate::github::login::{BOT_LOGIN, Login};
+use crate::github::login::Login;
 use crate::github::process::Run;
 use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Merged, Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Ci, Compare, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState, Merged,
+    Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+};
+use crate::github::rest::{
+    Comment, CommitName, Compared, GitCommit, Jobs, ListedFile, ListedIssue, MergeBase, MergeSettings, Pull,
+    Repository, Review, RunJob, Runs, Standing, Written,
 };
 use crate::github::stamp::Stamp;
 use crate::github::{ByPr, GitHub, Merger, Result};
@@ -206,6 +208,44 @@ impl Gh {
         })
     }
 
+    /// GitHub's REST answer at `route`.
+    fn rest<T: DeserializeOwned>(&self, route: &str) -> Result<T> {
+        self.api_json(&["api", route])
+    }
+
+    /// Every page of GitHub's REST answer at `route`: `gh` prints them one after the other, or a list's as one list.
+    fn pages<T: DeserializeOwned>(&self, route: &str) -> Result<Vec<T>> {
+        let out = self.api(&["api", "--paginate", route])?;
+        let pages: serde_json::Result<Vec<T>> = serde_json::Deserializer::from_str(&out).into_iter().collect();
+        pages
+            .ok()
+            .filter(|pages| !pages.is_empty())
+            .ok_or_else(|| GitHubError::Shape {
+                what: route.to_owned(),
+                answer: head(&out),
+            })
+    }
+
+    /// Every item of the list at `route`, through all its pages.
+    fn list<T: DeserializeOwned>(&self, route: &str) -> Result<Vec<T>> {
+        Ok(self.pages::<Vec<T>>(route)?.into_iter().flatten().collect())
+    }
+
+    /// Every job at `route`, a run's list of them, through all its pages.
+    fn jobs(&self, route: &str) -> Result<Vec<RunJob>> {
+        Ok(self
+            .pages::<Jobs>(route)?
+            .into_iter()
+            .flat_map(|page| page.jobs)
+            .collect())
+    }
+
+    /// GitHub's compare of `base...head`, read as a `T`.
+    fn compared<T: DeserializeOwned>(&self, repo: &str, base: &str, head: &str) -> Result<T> {
+        let (base, head) = (utf8_percent_encode(base, PATH), utf8_percent_encode(head, PATH));
+        self.rest(&format!("repos/{repo}/compare/{base}...{head}"))
+    }
+
     /// What `git <args>` prints in `cwd`; an error when it fails.
     fn git(&self, cwd: &Path, args: &[&str]) -> Result<String> {
         self.git_command(cwd, args).answer(&self.process)
@@ -282,7 +322,7 @@ impl Gh {
     /// The head GitHub holds for the PR now.
     fn pr_head(&self, pr: &PullRequestRef) -> Result<String> {
         let route = format!("repos/{}/pulls/{}", pr.repo, pr.number);
-        Ok(self.api(&["api", &route, "--jq", ".head.sha"])?.trim().to_owned())
+        Ok(self.rest::<Pull>(&route)?.head.sha)
     }
 
     fn pin_once(&self, cwd: &Path, commit: &str) -> Result<PinState> {
@@ -334,42 +374,9 @@ fn literal(text: &str) -> String {
     serde_json::Value::from(text).to_string()
 }
 
-/// `text`, a number GitHub printed for `what`, as a `T`: one past `T`'s range fails as an answer of the wrong shape.
-fn number<T: FromStr>(text: &str, what: &str) -> Result<T> {
-    text.parse().map_err(|_| GitHubError::Shape {
-        what: what.to_owned(),
-        answer: head(text),
-    })
-}
-
 /// The first 200 characters of an answer, for an error.
 fn head(text: &str) -> String {
     text.chars().take(200).collect()
-}
-
-/// An RFC 3339 time as GitHub prints it.
-fn stamp(text: &str) -> Result<At> {
-    text.parse::<Stamp>().map(|s| s.0).map_err(|_| GitHubError::Shape {
-        what: "a time".into(),
-        answer: text.to_owned(),
-    })
-}
-
-/// Rows of tab-separated fields; an error naming `what` when a row has not `width` fields or `valid` refuses it.
-fn rows(out: &str, width: usize, what: impl Fn() -> String, valid: impl Fn(&[&str]) -> bool) -> Result<Vec<Vec<&str>>> {
-    let rows: Vec<Vec<&str>> = out.lines().map(|line| line.split('\t').collect()).collect();
-    if rows.iter().any(|r| r.len() != width || !valid(r)) {
-        return Err(GitHubError::Shape {
-            what: what(),
-            answer: head(out),
-        });
-    }
-    Ok(rows)
-}
-
-/// Whether every character is an ASCII digit, and there is one: an id GitHub prints.
-pub(crate) fn digits(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 impl Merger for Gh {
@@ -535,21 +542,7 @@ impl GitHub for Gh {
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<PrFile>> {
         let route = format!("repos/{}/pulls/{}/files?per_page=100", pr.repo, pr.number);
-        let out = self.api(&[
-            "api",
-            "--paginate",
-            &route,
-            "--jq",
-            ".[] | [.filename, .previous_filename] | @json",
-        ])?;
-        let files: Vec<PrFile> = json_lines(&out)
-            .into_iter()
-            .map(serde_json::from_str)
-            .collect::<serde_json::Result<_>>()
-            .map_err(|_| GitHubError::Shape {
-                what: format!("the files of {pr}"),
-                answer: head(&out),
-            })?;
+        let files: Vec<ListedFile> = self.list(&route)?;
         if files.len() >= PR_FILES {
             return Err(GitHubError::Capped {
                 what: pr.to_string(),
@@ -557,128 +550,60 @@ impl GitHub for Gh {
                 cap: PR_FILES,
             });
         }
-        Ok(files)
+        Ok(files.into_iter().map(PrFile::from).collect())
     }
 
     fn parents(&self, repo: &str, sha: &str) -> Result<Vec<String>> {
-        let route = format!("repos/{repo}/git/commits/{sha}");
-        Ok(self
-            .api(&["api", &route, "--jq", ".parents[].sha"])?
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect())
+        let commit: GitCommit = self.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
+        Ok(commit.parents.into_iter().map(|parent| parent.sha).collect())
     }
 
     fn tree(&self, repo: &str, sha: &str) -> Result<String> {
-        let route = format!("repos/{repo}/git/commits/{sha}");
-        Ok(self.api(&["api", &route, "--jq", ".tree.sha"])?.trim().to_owned())
+        let commit: GitCommit = self.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
+        Ok(commit.tree.sha)
     }
 
     fn merged_with(&self, repo: &str, sha: &str) -> Result<Vec<Merged>> {
-        let route = format!("repos/{repo}/commits/{sha}/pulls?per_page=100");
-        let jq = ".[] | select(.merged_at) | [.merge_commit_sha, .head.sha, .base.ref] | @tsv";
-        let out = self.api(&["api", "--paginate", &route, "--jq", jq])?;
-        let rows = rows(&out, 3, || format!("the PRs of {sha} in {repo}"), |_| true)?;
-        Ok(rows
-            .into_iter()
-            .map(|r| Merged {
-                commit: r[0].into(),
-                head_sha: r[1].into(),
-                base: r[2].into(),
-            })
-            .collect())
+        let prs: Vec<Pull> = self.list(&format!("repos/{repo}/commits/{sha}/pulls?per_page=100"))?;
+        Ok(prs.into_iter().filter_map(Pull::merged).collect())
     }
 
-    fn compare(&self, repo: &str, base: &str, head_ref: &str) -> Result<Compare> {
-        let (base, head) = (utf8_percent_encode(base, PATH), utf8_percent_encode(head_ref, PATH));
-        let route = format!("repos/{repo}/compare/{base}...{head}");
-        let jq = "[.status, [.files[] | [.filename, .status, .previous_filename, .patch, .changes]], \
-                  .merge_base_commit.sha] | @json";
-        let (status, files, merge_base): (String, Vec<FileDiff>, Option<String>) =
-            self.api_json(&["api", &route, "--jq", jq])?;
-        if files.len() >= COMPARE_FILES {
+    fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compare> {
+        let compare: Compare = self.compared::<Compared>(repo, base, head)?.into();
+        if compare.files.len() >= COMPARE_FILES {
             return Err(GitHubError::Capped {
-                what: format!("{repo}'s compare of {base} with {head_ref}"),
-                listed: files.len(),
+                what: format!("{repo}'s compare of {base} with {head}"),
+                listed: compare.files.len(),
                 cap: COMPARE_FILES,
             });
         }
-        Ok(Compare {
-            status,
-            files,
-            merge_base: merge_base.unwrap_or_default(),
-        })
+        Ok(compare)
     }
 
-    fn contains(&self, repo: &str, ancestor: &str, head_ref: &str) -> Result<bool> {
-        let (ancestor, head) = (utf8_percent_encode(ancestor, PATH), utf8_percent_encode(head_ref, PATH));
-        let route = format!("repos/{repo}/compare/{ancestor}...{head}");
-        let status = self.api(&["api", &route, "--jq", ".status"])?;
-        Ok(matches!(status.trim(), "ahead" | "identical"))
+    fn contains(&self, repo: &str, ancestor: &str, head: &str) -> Result<bool> {
+        let standing: Standing = self.compared(repo, ancestor, head)?;
+        Ok(matches!(standing.status.as_str(), "ahead" | "identical"))
     }
 
-    fn merge_base(&self, repo: &str, base: &str, head_ref: &str) -> Result<String> {
-        let (base, head) = (utf8_percent_encode(base, PATH), utf8_percent_encode(head_ref, PATH));
-        let route = format!("repos/{repo}/compare/{base}...{head}");
-        let answer = self.api(&["api", &route, "--jq", ".merge_base_commit.sha"])?;
-        let sha = answer.trim();
-        if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(GitHubError::Shape {
-                what: format!("the merge base of {base} and {head_ref} in {repo}"),
-                answer: sha.to_owned(),
-            });
-        }
-        Ok(sha.to_owned())
+    fn merge_base(&self, repo: &str, base: &str, head: &str) -> Result<String> {
+        let shared: MergeBase = self.compared(repo, base, head)?;
+        Ok(shared.merge_base_commit.sha)
     }
 
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<String>> {
-        let route = format!("repos/{}/pulls/{}/commits?per_page=100", pr.repo, pr.number);
-        Ok(self
-            .api(&["api", "--paginate", &route, "--jq", ".[].sha"])?
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect())
+        let commits: Vec<CommitName> =
+            self.list(&format!("repos/{}/pulls/{}/commits?per_page=100", pr.repo, pr.number))?;
+        Ok(commits.into_iter().map(|commit| commit.sha).collect())
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
-        let route = format!("repos/{}/pulls/{}/reviews", pr.repo, pr.number);
-        let jq = concat!(
-            ".[] | {commit: .commit_id, body: .body, state: .state, author: .user.login, ",
-            r#"association: .author_association, bot: (.user.type == "Bot"), id: .id}"#
-        );
-        let out = self.api(&["api", "--paginate", &route, "--jq", jq])?;
-        json_lines(&out)
-            .into_iter()
-            .filter(|line| !line.is_empty())
-            .map(|line| {
-                serde_json::from_str(line).map_err(|_| GitHubError::Shape {
-                    what: format!("a review of {pr}"),
-                    answer: head(line),
-                })
-            })
-            .collect()
+        let reviews: Vec<Review> = self.list(&format!("repos/{}/pulls/{}/reviews", pr.repo, pr.number))?;
+        Ok(reviews.into_iter().map(GitHubReview::from).collect())
     }
 
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
-        let route = format!("repos/{}/issues/{}/comments", pr.repo, pr.number);
-        // Each comment in the shape the activity query reads, so both become notes alike.
-        let jq = concat!(
-            r#".[] | {author: (if .user then {login: .user.login, __typename: .user.type} else null end), "#,
-            r#"authorAssociation: .author_association, createdAt: .created_at, url: .html_url, body: (.body // "")}"#
-        );
-        let out = self.api(&["api", "--paginate", &route, "--jq", jq])?;
-        json_lines(&out)
-            .into_iter()
-            .filter(|line| !line.is_empty())
-            .map(|line| {
-                serde_json::from_str::<CommentRaw>(line)
-                    .map(Note::from)
-                    .map_err(|_| GitHubError::Shape {
-                        what: format!("a comment on {pr}"),
-                        answer: head(line),
-                    })
-            })
-            .collect()
+        let comments: Vec<Comment> = self.list(&format!("repos/{}/issues/{}/comments", pr.repo, pr.number))?;
+        Ok(comments.into_iter().map(Note::from).collect())
     }
 
     fn pr_text(&self, pr: &PullRequestRef) -> Result<String> {
@@ -686,40 +611,21 @@ impl GitHub for Gh {
             format!("repos/{}/issues/{}", pr.repo, pr.number),
             format!("repos/{}/pulls/{}", pr.repo, pr.number),
         );
-        // GitHub calls our App, through which the members write, no member of the repository.
-        let ours = format!(
-            r#".[]|select((.author_association|IN("OWNER","MEMBER","COLLABORATOR")) or .user.login == "{BOT_LOGIN}")|.body // empty"#
-        );
-        let bodies = ["--paginate", "--jq", &ours];
-        let head = self.api(&["api", &pull, "--jq", r#".title, (.body // "")"#])?;
+        let head: Pull = self.rest(&pull)?;
         let change = self.api(&["api", "-H", "Accept: application/vnd.github.diff", &pull])?;
-        let mut texts = vec![head, change];
+        let mut texts = vec![head.title, head.body.unwrap_or_default(), change];
         for route in [
             format!("{issue}/comments"),
             format!("{pull}/reviews"),
             format!("{pull}/comments"),
         ] {
-            texts.push(self.api(&[&["api", &route][..], &bodies].concat())?);
+            texts.extend(self.list::<Written>(&route)?.into_iter().filter_map(Written::ours));
         }
         Ok(texts.join("\n"))
     }
 
     fn merge_methods(&self, repo: &str) -> Result<MergeMethods> {
-        let route = format!("repos/{repo}");
-        let jq = "[.allow_rebase_merge, .allow_merge_commit, .allow_squash_merge] | @tsv";
-        let out = self.api(&["api", &route, "--jq", jq])?;
-        match out
-            .trim_end_matches('\n')
-            .split('\t')
-            .map(|v| v == "true")
-            .collect::<Vec<_>>()[..]
-        {
-            [rebase, merge, squash] => Ok(MergeMethods { rebase, merge, squash }),
-            _ => Err(GitHubError::Shape {
-                what: format!("the merge methods of {repo}"),
-                answer: head(&out),
-            }),
-        }
+        Ok(self.rest::<MergeSettings>(&format!("repos/{repo}"))?.into())
     }
 
     fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<String>> {
@@ -754,83 +660,23 @@ impl GitHub for Gh {
     }
 
     fn repo_default_branch(&self, repo: &str) -> Result<String> {
-        Ok(self
-            .api(&["api", &format!("repos/{repo}"), "--jq", ".default_branch"])?
-            .trim()
-            .to_owned())
+        Ok(self.rest::<Repository>(&format!("repos/{repo}"))?.default_branch)
     }
 
     fn head_runs(&self, repo: &str, sha: &str) -> Result<Vec<ActionsRun>> {
-        let jq = r#".workflow_runs[] | [.path, .head_repository.full_name, .head_branch, .head_sha, .status, .conclusion // "", .event, .id, .run_attempt] | @tsv"#;
-        let route = format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100");
-        let out = self.api(&["api", "--paginate", &route, "--jq", jq])?;
-        let rows = rows(
-            &out,
-            9,
-            || format!("the runs at {sha} in {repo}"),
-            |r| digits(r[7]) && digits(r[8]),
-        )?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(ActionsRun {
-                    path: r[0].into(),
-                    head_repo: r[1].to_lowercase(),
-                    head_branch: r[2].into(),
-                    head_sha: r[3].into(),
-                    status: r[4].into(),
-                    conclusion: r[5].parse().ok(),
-                    event: r[6].into(),
-                    id: number(r[7], "a run's id")?,
-                    attempt: number(r[8], "a run's attempt")?,
-                })
-            })
-            .collect()
+        let pages: Vec<Runs> = self.pages(&format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"))?;
+        let runs = pages.into_iter().flat_map(|page| page.workflow_runs);
+        Ok(runs.map(ActionsRun::from).collect())
     }
 
     fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>> {
-        let route = format!("repos/{repo}/actions/runs/{run}/jobs");
-        let out = self.api(&[
-            "api",
-            "--paginate",
-            &route,
-            "--jq",
-            ".jobs[] | [.id, .status, .name] | @tsv",
-        ])?;
-        out.lines()
-            .map(|line| match line.splitn(3, '\t').collect::<Vec<_>>()[..] {
-                [id, status, name] if digits(id) => Ok(Job {
-                    id: number(id, "a job's id")?,
-                    name: name.into(),
-                    status: status.into(),
-                }),
-                _ => Err(GitHubError::Shape {
-                    what: format!("the jobs of run {run} in {repo}"),
-                    answer: head(line),
-                }),
-            })
-            .collect()
+        let jobs = self.jobs(&format!("repos/{repo}/actions/runs/{run}/jobs"))?;
+        Ok(jobs.into_iter().map(Job::from).collect())
     }
 
     fn job_attempts(&self, repo: &str, run: u64) -> Result<Vec<JobAttempt>> {
-        let route = format!("repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100");
-        let jq = r#".jobs[] | [.run_attempt, .runner_id // 0, .conclusion // "", .name] | @tsv"#;
-        let out = self.api(&["api", "--paginate", &route, "--jq", jq])?;
-        let rows = rows(
-            &out,
-            4,
-            || format!("the attempts at the jobs of run {run} in {repo}"),
-            |r| digits(r[0]) && digits(r[1]),
-        )?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(JobAttempt {
-                    name: r[3].into(),
-                    attempt: number(r[0], "a job's attempt")?,
-                    machine: r[1] != "0",
-                    conclusion: r[2].parse().ok(),
-                })
-            })
-            .collect()
+        let jobs = self.jobs(&format!("repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100"))?;
+        Ok(jobs.into_iter().map(JobAttempt::from).collect())
     }
 
     fn job_log(&self, repo: &str, job: u64) -> Result<String> {
@@ -847,38 +693,13 @@ impl GitHub for Gh {
             route.push_str(&format!("&branch={}", quoted(branch)));
         }
         route.push_str(&format!("&per_page={RUNS}"));
-        let jq = r#".workflow_runs[] | [.id, .html_url, .run_started_at, .conclusion // "", .run_attempt] | @tsv"#;
-        let out = self.api(&["api", &route, "--jq", jq])?;
-        rows(
-            &out,
-            5,
-            || format!("the runs of {workflow} in {repo}"),
-            |r| digits(r[0]) && digits(r[4]),
-        )?
-        .into_iter()
-        .map(|r| {
-            Ok(WorkflowRun {
-                id: number(r[0], "a run's id")?,
-                workflow: workflow.into(),
-                url: r[1].into(),
-                started: stamp(r[2])?,
-                conclusion: r[3].parse().ok(),
-                attempt: number(r[4], "a run's attempt")?,
-            })
-        })
-        .collect()
+        let page: Runs = self.rest(&route)?;
+        Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
     }
 
     /// A job's id is its check run's.
     fn annotations(&self, repo: &str, check_run: u64) -> Result<Vec<Annotation>> {
-        let out = self.api(&[
-            "api",
-            &format!("repos/{repo}/check-runs/{check_run}/annotations?per_page=100"),
-        ])?;
-        serde_json::from_str(&out).map_err(|_| GitHubError::Shape {
-            what: format!("the annotations of check run {check_run} in {repo}"),
-            answer: head(&out),
-        })
+        self.rest(&format!("repos/{repo}/check-runs/{check_run}/annotations?per_page=100"))
     }
 
     /// GitHub answers null both for a commit without the file and for a ref it cannot resolve, so the commit is asked
@@ -915,52 +736,34 @@ impl GitHub for Gh {
             quoted(label),
             quoted(creator)
         );
-        let out = self.api(&[
-            "api",
-            &route,
-            "--jq",
-            ".[] | select(.pull_request == null) | [.number, .html_url] | @tsv",
-        ])?;
-        let page = format!("https://github.com/{repo}/issues/");
-        let rows = rows(
-            &out,
-            2,
-            || format!("the {label} issues of {repo}"),
-            |r| digits(r[0]) && r[1].eq_ignore_ascii_case(&format!("{page}{}", r[0])),
-        )?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(Issue {
-                    number: number(r[0], "an issue's number")?,
-                    url: r[1].into(),
-                })
-            })
-            .collect()
+        let mut issues: Vec<ListedIssue> = self.rest(&route)?;
+        issues.retain(|issue| !issue.is_pr());
+        if let Some(other) = issues.iter().find(|issue| !issue.of(repo)) {
+            return Err(GitHubError::Shape {
+                what: format!("the {label} issues of {repo}"),
+                answer: format!("{other:?}"),
+            });
+        }
+        Ok(issues.into_iter().map(Issue::from).collect())
     }
 
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText> {
-        self.api_json(&["api", &format!("repos/{}/issues/{}", issue.repo, issue.number)])
+        self.rest(&format!("repos/{}/issues/{}", issue.repo, issue.number))
     }
 
     fn job_steps(&self, repo: &str, job: u64) -> Result<BTreeMap<String, String>> {
-        let route = format!("repos/{repo}/actions/jobs/{job}");
-        let out = self.api(&[
-            "api",
-            &route,
-            "--jq",
-            r#".steps[]? | [.name, .conclusion // ""] | @tsv"#,
-        ])?;
-        let what = || format!("the steps of job {job} in {repo}");
-        let rows = rows(&out, 2, what, |_| true)?;
-        let count = rows.len();
-        let steps: BTreeMap<String, String> = rows.into_iter().map(|r| (r[0].to_owned(), r[1].to_owned())).collect();
-        if steps.len() != count {
-            return Err(GitHubError::Shape {
-                what: what(),
-                answer: head(&out),
-            });
+        let steps = self.rest::<RunJob>(&format!("repos/{repo}/actions/jobs/{job}"))?.steps;
+        let mut named = BTreeMap::new();
+        for step in steps {
+            if named.contains_key(&step.name) {
+                return Err(GitHubError::Shape {
+                    what: format!("the steps of job {job} in {repo}"),
+                    answer: format!("two steps named {}", step.name),
+                });
+            }
+            named.insert(step.name, step.conclusion.unwrap_or_default());
         }
-        Ok(steps)
+        Ok(named)
     }
 
     /// `gh pr list --app` would search, and a search of a repo the account cannot reach answers an empty list.

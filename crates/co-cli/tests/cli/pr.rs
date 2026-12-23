@@ -184,7 +184,12 @@ impl Case {
                 "maintainerCanModify": false,
             })
         };
-        let compared = json!(["ahead", [["docs/flow.md", "modified", null, "@@ -1 +1 @@", 2]], "base"]);
+        let compared = json!({
+            "status": "ahead",
+            "files": [{"filename": "docs/flow.md", "status": "modified", "patch": "@@ -1 +1 @@", "changes": 2}],
+            "merge_base_commit": {"sha": "base"},
+        });
+        let repository = json!({"default_branch": "main"});
         let script = [
             "#!/bin/sh".to_owned(),
             format!("echo \"$*\" >> '{}'", self.calls().display()),
@@ -192,7 +197,7 @@ impl Case {
             format!("\"pr view {NEW} \"*) echo '{}' ;;", viewed(NEW)),
             format!("\"pr view {LATER} \"*) echo '{}' ;;", viewed(LATER)),
             format!("\"api repos/{REPO}/compare/\"*) echo '{compared}' ;;"),
-            format!("\"api repos/{REPO} --jq .default_branch\") echo main ;;"),
+            format!("\"api repos/{REPO}\") echo '{repository}' ;;"),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
             "esac\n".to_owned(),
         ]
