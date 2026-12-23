@@ -48,6 +48,7 @@ function line(entry) {
 
 /** The newest answer over what is held: what is older than its last entry stays. @param {Talk} fresh @param {Talk} held @returns {Talk} */
 export function joined(fresh, held) {
+  if (fresh) return fresh
   const last = fresh.entries.at(-1)?.place
   const at = held.entries.findIndex(({ place }) => place === last)
   const older = at < 0 ? [] : held.entries.slice(at + 1)
@@ -191,7 +192,6 @@ export function talk(place, close) {
     /** No text of a task that may no longer be shown stays in the page. */
     close() {
       place.close()
-      clear()
     },
   }
 }
