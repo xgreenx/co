@@ -78,7 +78,12 @@ impl Shim<'_> {
         if call.reads() || (merges && self.public.is_none()) {
             return Ok(Login::Owner);
         }
-        let repo = match call.repo(self.env) {
+        // A `-R` after another flag may be its value, and a merge has no token that holds it to one repository: then
+        // the repository gh takes without a `-R` counts, beside those the call may name.
+        let without = (merges && call.doubts_repo())
+            .then(|| self.env.set("GH_REPO").or_else(|| self.folder_repo().ok()))
+            .flatten();
+        let repo = match without.or_else(|| call.repo(self.env)) {
             Some(repo) => repo,
             None => self.folder_repo()?,
         };

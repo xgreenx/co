@@ -186,7 +186,8 @@ test('a new answer leaves the view and the planets where they are', async ({ com
 })
 
 test('the planets keep their places when the head of the page grows', async ({ company, page }) => {
-  await page.setViewportSize({ width: 412, height: 839 })
+  // The sky is higher than wide until the head grows.
+  await page.setViewportSize({ width: 412, height: 1000 })
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
   const place = () => planet(page, 'T-0003').getAttribute('style')

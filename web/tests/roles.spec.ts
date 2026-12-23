@@ -54,3 +54,57 @@ test('roles without an answer, and a role that is gone, say so', async ({ compan
   company.move('store')
   await expect(page.locator('#roles')).toContainText('2 roles could not be read.')
 })
+
+test('another role begins at its name, however far the last one was read', async ({ company, page }) => {
+  const [first, second] = company.answers['page.roles']!.roles
+  const long = (whose: string) =>
+    Array.from({ length: 40 }, (_, i) => ({ depth: 2, title: `${whose} ${i}`, text: 'A line of the prompt.\n'.repeat(12) }))
+  first!.prompt = long('Developer')
+  second!.prompt = long('Reviewer')
+  await company.open('/#roles/developer')
+  const role = page.locator('#roles article')
+  await expect(role).toContainText('Developer 39')
+  await page.evaluate(() => scrollTo(0, 5000))
+  await page.locator('#roles nav a', { hasText: 'Reviewer' }).evaluate((link: HTMLElement) => link.click())
+  await expect(role).toContainText('Reviewer 39')
+  await expect(role.getByRole('heading', { name: 'Reviewer', exact: true })).toBeInViewport()
+})
+
+test('the keyboard stays at the role it opened', async ({ company, page }) => {
+  await company.open('/#roles')
+  const link = page.locator('#roles nav a', { hasText: 'Reviewer' })
+  await link.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#roles article')).toContainText('What breaks an order.')
+  await expect(link).toBeFocused()
+})
+
+test('who holds a role follows the staff', async ({ company, page }) => {
+  await company.open('/#roles')
+  const role = page.locator('#roles article')
+  await expect(role).toContainText('dev-3')
+  company.answers['page.roles']!.roles[0]!.members = [{ name: 'dev-9', current: true }]
+  company.move('staff')
+  await expect(role).toContainText('dev-9')
+  // Nothing tells of this one, but the view is opened again.
+  company.answers['page.roles']!.roles[0]!.members = [{ name: 'dev-8', current: true }]
+  await page.getByRole('link', { name: 'Versions' }).click()
+  await page.getByRole('link', { name: 'Roles' }).click()
+  await expect(role).toContainText('dev-8')
+})
+
+test('a slow answer comes though the company moves on, and is asked again where the staff changed meanwhile', async ({ company, page }) => {
+  const slow = Promise.withResolvers<void>()
+  company.held['page.roles'] = slow.promise
+  await company.open('/#roles')
+  await expect.poll(() => company.reads()).toContain('page.roles')
+  company.answers['page.roles']!.roles[0]!.members = [{ name: 'dev-9', current: true }]
+  company.answers['page.waits']!.hidden = 2
+  company.move('staff')
+  company.move('waits')
+  await expect(page.locator('#count')).toContainText('2 of them not shown here')
+  expect(company.reads().filter((name) => name === 'page.roles')).toHaveLength(0)
+  slow.resolve()
+  await expect(page.locator('#roles article')).toContainText('dev-9')
+  expect(company.reads().filter((name) => name === 'page.roles')).toHaveLength(1)
+})
