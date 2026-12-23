@@ -135,9 +135,9 @@ fn an_asked_path_is_the_companys_once_its_role_says_its_check() {
     assert_eq!(held(ENGINE, &workflow, &[("security-auditor", "notcritical")]), asked);
     let said = [("security-auditor", "not-critical")];
     assert_eq!(held(ENGINE, &workflow, &said), None);
-    // The row names no repo of the owner's.
-    let unnamed = Some((".github/workflows/ci.yml".to_owned(), HeldBy::Unnamed));
-    assert_eq!(held(INFRA, &workflow, &said), unnamed);
+    // The row names other repos.
+    let guard = Some((".github/workflows/ci.yml".to_owned(), HeldBy::Guard));
+    assert_eq!(held(INFRA, &workflow, &said), guard);
 }
 
 /// Break: match a part of a line, any line instead of all, or take a rename or a file with no patch as read.
@@ -230,6 +230,23 @@ fn every_change_is_the_owners_while_the_table_has_a_key_co_does_not_know() {
         assert_eq!(
             why.to_string(),
             r#"[gate.merge] has a key "nevr" that `co` does not know"#
+        );
+    }
+}
+
+/// Break: ask only the rows, and a repo no row names opens its workflows; or let `routine` open them.
+#[test]
+fn what_ci_runs_and_who_reviews_is_the_owners_where_no_row_names_it() {
+    let every = TWICE.replace(r#"["docs/**"]"#, r#"["**"]"#);
+    let table: MergeTable = toml::from_str(&every).expect("a merge table");
+    for repo in [INFRA, "acme/new"] {
+        for path in [".github/workflows/ci.yml", "CODEOWNERS", "docs/CODEOWNERS"] {
+            let why = held_in(&table, repo, &[edited(path, &["one"])], &[]);
+            assert_eq!(why, Some((path.to_owned(), HeldBy::Guard)), "{repo}");
+        }
+        assert_eq!(
+            held_in(&table, repo, &[edited("docs/CODEOWNERS.md", &["one"])], &[]),
+            None
         );
     }
 }

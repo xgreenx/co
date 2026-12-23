@@ -31,6 +31,11 @@ impl Changed<'_> {
         std::iter::once(self.path).chain(self.previous)
     }
 
+    /// Whether `path` says what the repo's CI runs or who reviews its changes.
+    fn guards(path: &str) -> bool {
+        path.starts_with(".github/") || path.rsplit('/').next() == Some("CODEOWNERS")
+    }
+
     /// Every line it changes, where all are known: a rename may bring in more than its patch shows.
     fn shown(&self) -> Option<&[&str]> {
         self.lines.as_deref().filter(|_| self.previous.is_none())
@@ -74,6 +79,8 @@ pub enum HeldBy {
     Never,
     /// The owner merges in the repo, and `[gate.merge.routine]` does not name it.
     Unnamed,
+    /// It says what CI runs or who reviews, and neither `[gate.merge.never]` nor `[[gate.merge.asked]]` names it.
+    Guard,
     /// A changed line holds what a row of `[[gate.merge.marked]]` looks for, or not every line is known.
     Marked,
     /// A row of `[[gate.merge.asked]]` holds it until a reviewer's approve at the head carries a check.
@@ -92,6 +99,9 @@ impl fmt::Display for HeldBy {
         match self {
             HeldBy::Never => f.write_str("[gate.merge.never] names it"),
             HeldBy::Unnamed => f.write_str("no row of [gate.merge.routine] names it"),
+            HeldBy::Guard => f.write_str(
+                "it says what CI runs or who reviews, and no row of [[gate.merge.asked]] says who may let it go",
+            ),
             HeldBy::Marked => f.write_str(
                 "a changed line holds what [[gate.merge.marked]] looks for, or GitHub does not show them all",
             ),
@@ -217,8 +227,9 @@ pub(super) struct Rulings {
 
 impl MergeTable {
     /// Whose merge a change of `files` in `repo` is, when `said` tells whether an approve of a role at its head carries
-    /// a check. `never` wins over every other row, and a path two rows hold is the owner's until both let it go. While
-    /// the table has a key `co` does not know, every change is the owner's.
+    /// a check. `never` wins over every other row, and a path two rows hold is the owner's until both let it go. What CI
+    /// runs and who reviews is the owner's where no row says otherwise, and so is every change while the table has a key
+    /// `co` does not know.
     pub fn ruling(&self, repo: &Repo, files: &[Changed<'_>], said: impl Fn(&str, &str) -> bool) -> Ruling {
         if let Some(key) = self.rulings.others.keys().find(|key| *key != BY_HAND) {
             return Ruling::Owner(Critical::UnknownKey(key.clone()));
@@ -271,6 +282,9 @@ impl MergeTable {
             .peekable();
         if asks.peek().is_some() {
             return asks.find_map(|row| row.holds(file, said));
+        }
+        if Changed::guards(path) {
+            return Some(HeldBy::Guard);
         }
         (self.merger_of(repo) == MergedBy::Owner && !named(routine)).then_some(HeldBy::Unnamed)
     }

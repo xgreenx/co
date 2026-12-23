@@ -1,7 +1,6 @@
 //! `co pr merge`: a PR merged at the head its merger names, once what a merge can miss is read: an open point of a
 //! person, a failed check, a hold, a head that moved.
 
-use std::fmt::{self, Display, Formatter};
 use std::thread;
 use std::time::Duration;
 
