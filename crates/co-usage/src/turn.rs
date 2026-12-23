@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::json::Raw;
-use crate::refs::{MESSAGE, Sorted, VERDICT, reads_inbox, refs};
+use crate::refs::{ENTRY, MESSAGE, Sorted, reads_inbox, refs};
 use crate::tokens::Tokens;
 
 /// The tools that launch a subagent.
@@ -56,6 +56,9 @@ pub struct Turn {
     /// tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<Vec<String>>,
+    /// The tasks it gave a verdict on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdicts: Vec<String>,
     /// Its requests' tokens once it closed.
     #[serde(default, skip_serializing_if = "Tokens::is_zero")]
     pub tokens: Tokens,
@@ -148,9 +151,12 @@ impl Turn {
             {
                 self.open.reads.push(call.to_owned());
             }
-            let verdicts: Vec<String> = VERDICT.captures_iter(&command).map(|c| c[1].to_owned()).collect();
-            if !verdicts.is_empty() {
-                self.ask(verdicts);
+            for entry in ENTRY.captures_iter(&command) {
+                let task = entry[2].to_owned();
+                if &entry[1] == "verdict" {
+                    self.verdicts.merge(vec![task.clone()]);
+                }
+                self.ask(vec![task]);
             }
         }
     }
