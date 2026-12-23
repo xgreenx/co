@@ -10,9 +10,10 @@ use co_core::{Repo, Sha};
 use jiff::Timestamp;
 
 use crate::awaited::Item;
-use crate::button::Stand;
+use crate::button::{Act, Stand};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
+use crate::messages::record::PrHold;
 use crate::messages::room::Part;
 use crate::msg::press::{NotPressed, Pressing};
 
@@ -34,23 +35,33 @@ pub enum LastStand {
     Read(Stand),
 }
 
-/// What a stand was read for: another word of the item, another press of it or its turn in a pressed list, and the
-/// stand says nothing any more.
+/// What a stand was read for: another word of the item, another press of it, its turn in a pressed list or another hold
+/// of what it merges, and the stand says nothing any more.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Subject {
     item: Item,
     press: Option<PressedAct>,
     /// The pressed list it waits for its turn in.
     list: Option<u32>,
+    /// The members' holds of the pull request it merges.
+    holds: Vec<PrHold>,
 }
 
 impl Subject {
     /// `item` as `mailroom` holds its press; none for one without a button.
     fn of(mailroom: &Mailroom, item: Item) -> Option<Subject> {
-        item.button.as_ref()?;
+        let holds = match item.button.as_ref()? {
+            Act::Merge { pr, .. } => mailroom.pr_holds(pr).to_vec(),
+            _ => Vec::new(),
+        };
         let press = mailroom.press(item.n).cloned();
-        let list = mailroom.list().and_then(|kept| kept.list.waiting(item.n));
-        Some(Subject { item, press, list })
+        let list = mailroom.lists().find_map(|kept| kept.list.waiting(item.n));
+        Some(Subject {
+            item,
+            press,
+            list,
+            holds,
+        })
     }
 
     /// Where the button stands by the log alone; none where GitHub says it.

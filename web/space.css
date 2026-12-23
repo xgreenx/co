@@ -1,6 +1,6 @@
 /* The space: dark in both themes. Its words are HTML over the picture and keep their size at every depth. */
 body:has(.space:not([hidden])) { display: flex; flex-direction: column; min-height: 100dvh; }
-main:has(> .space:not([hidden])) { display: grid; flex: 1; padding: 0; }
+main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; padding: 0; }
 .space { position: relative; min-height: 26rem; overflow: hidden; background: #05070c; color: var(--ink); color-scheme: dark; }
 .space > .none { position: absolute; inset: auto 0 1rem; margin: 0; }
 .space-sky { position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -26,3 +26,5 @@ main:has(> .space:not([hidden])) { display: grid; flex: 1; padding: 0; }
 .space-arrow.space-right { flex-direction: row-reverse; }
 .space-arrow i { width: 0.55rem; height: 0.55rem; border: solid currentColor; border-width: 2px 2px 0 0; }
 .space-home { position: absolute; bottom: 1.2rem; left: 1.2rem; }
+.space-telling .space-title:not([data-told]) { opacity: 0.5; }
+.space-title[data-told] strong { font-size: 1.25rem; font-weight: 700; }

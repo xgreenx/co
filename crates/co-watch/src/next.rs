@@ -200,6 +200,10 @@ impl Next {
             }
         }
         let staffing = around.roster.staffing();
+        let planned = open.iter().filter(|task| task.step() == Step::Execution);
+        around
+            .snapshot
+            .read_ahead(planned.map(|task| task.id.as_str()), TaskFile::Plan)?;
         for task in &open {
             let rows = around.rows(task)?;
             let moves = Moves {

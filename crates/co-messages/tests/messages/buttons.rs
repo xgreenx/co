@@ -8,18 +8,19 @@ use co_core::Clock;
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_messages::awaited::Item;
-use co_messages::button::list::ListPress;
-use co_messages::button::{Act, Press, Sent, Stand};
+use co_messages::button::list::{ListPress, Pick};
+use co_messages::button::{Act, Press, Ready, Sent, Stand};
 use co_messages::door::Browser;
 use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
 use co_messages::messages::room::Part;
 use co_messages::msg::buttons::{KeptButtons, LastStand};
 use co_messages::msg::press::Pressing;
-use co_messages::msg::press::routes::{FromBrowser, Presses};
+use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
+use co_messages::word::Worded;
 use jiff::Timestamp;
 
 use crate::door::Desk;
-use crate::press::{HEAD, Page, merge, runs};
+use crate::press::{HEAD, PR, Page, hold, lifted, merge, runs};
 use crate::word_mail::Post;
 
 /// A pull request no button is about.
@@ -146,10 +147,11 @@ fn an_item_that_waits_in_a_pressed_list_says_so_at_once() {
     list.after(Duration::ZERO);
     assert!(list.is_ready(1));
     let pressing = &list.page.pressing;
-    let read = pressing.read_list(&[1]).expect("it can be pressed");
+    let LastStand::Read(Stand::Ready(Ready { mark, .. })) = list.stand(1) else {
+        panic!("it can be pressed");
+    };
     let press = ListPress {
-        items: vec![1],
-        mark: read.mark,
+        items: vec![Pick { item: 1, mark }],
     };
     let laptop = Browser {
         name: "the laptop".parse().expect("a name"),
@@ -160,9 +162,9 @@ fn an_item_that_waits_in_a_pressed_list_says_so_at_once() {
     assert_eq!(list.stand(1), LastStand::Read(Stand::Listed { list: 1 }));
     list.after(KeptButtons::PERIOD);
     assert_eq!(
-        list.looked() - looked,
-        1,
-        "the press reads GitHub once, the wait in the list never"
+        list.looked(),
+        looked,
+        "neither the press nor the wait in the list reads GitHub"
     );
 }
 
@@ -274,7 +276,10 @@ fn a_refused_press_has_its_button_read_again_soon() {
         again: false,
     });
     let answer = presses.serve(FromBrowser { pass, sent });
-    assert!(answer.is_err(), "{answer:?}");
+    assert!(
+        matches!(answer, Ok(Some(Became::Word(Worded::Refused(_))))),
+        "{answer:?}"
+    );
     assert!(list.is_ready(1));
     list.after(KeptButtons::GAP);
     let why = vec!["A check is red.".to_owned()];
@@ -343,4 +348,34 @@ fn a_new_item_wakes_the_reader() {
     list.add(merge(true));
     assert!(moved(2).is_some());
     assert!(list.is_ready(2));
+}
+
+/// Break: leave the holds out of what a stand was read for, or out of what counts as a change of the list, and a button
+/// whose merge a member holds looks as if it could be pressed until GitHub is read again.
+#[test]
+fn a_hold_closes_its_button_at_once_and_its_end_opens_it() {
+    let list = List::open();
+    let room = &list.page.pressing.room;
+    let changes = || room.read(|mailroom| mailroom.list_changes());
+    list.after(Duration::ZERO);
+    assert!(list.is_ready(1));
+
+    let before = changes();
+    room.add(vec![hold(PR)]).expect("the hold");
+    assert!(changes() > before);
+    assert_eq!(list.stand(1), LastStand::Unread);
+    list.after(Duration::ZERO);
+    let LastStand::Read(Stand::Stopped { why }) = list.stand(1) else {
+        panic!("a member holds it");
+    };
+    assert!(
+        why[0].contains("lead-1") && why[0].contains("The index is missing."),
+        "{why:?}"
+    );
+
+    let before = changes();
+    room.add(vec![lifted(PR)]).expect("the end of the hold");
+    assert!(changes() > before);
+    list.after(Duration::ZERO);
+    assert!(list.is_ready(1));
 }

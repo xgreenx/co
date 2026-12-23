@@ -40,7 +40,8 @@ pub struct OnOwner {
     pub items: Vec<WaitingItem>,
     /// The open blockers to the owner, task by task.
     pub blockers: Vec<WaitingBlocker>,
-    /// The list of buttons pressed last; empty where none was, or once one of its items was pressed alone after it ended.
+    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one of
+    /// its items alone.
     pub lists: Vec<WaitingList>,
     /// How many more items, blockers and lists there are.
     pub hidden: usize,
@@ -194,10 +195,12 @@ impl Serves for OwnerWaits {
             let awaited: Vec<Awaited> = mailroom.awaited_items().cloned().collect();
             let off = mailroom.items().filter(|item| !item.waits(now));
             let off: Vec<(At, u32)> = off.filter_map(|item| Some((item.until?, item.n))).collect();
-            (awaited, off, mailroom.list().cloned())
+            let pressed: Vec<_> = mailroom.lists().cloned().collect();
+            (awaited, off, pressed)
         });
         off.sort();
-        let pressed = pressed.filter(|_| self.buttons.is_some());
+        // Where this daemon takes no press, none of them runs.
+        let pressed = if self.buttons.is_some() { pressed } else { Vec::new() };
         // Outside a read of the staff, as each looks into the mailroom.
         let awaited: Vec<Marked> = awaited
             .into_iter()

@@ -16,6 +16,7 @@ use co_github::{
     PR_FILES, ReviewDecision, ReviewState, RollupState,
 };
 use co_review::merge::{Attempt, MergeRequest, StopKind};
+use co_store::roster::Change;
 use co_store::task::{Carries, CarryError, Step, Turn};
 
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
@@ -91,7 +92,7 @@ fn comment(at: &str) -> Outcome<Note> {
 }
 
 /// The review `id` of one of the repo's people, in `state`.
-fn review(id: u64, state: ReviewState) -> GitHubReview {
+pub(crate) fn review(id: u64, state: ReviewState) -> GitHubReview {
     GitHubReview {
         commit: HEAD.to_owned(),
         body: String::new(),
@@ -268,9 +269,9 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
         .posted
         .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
     let all = [
-        (StopKind::ForGood, "is a draft"),
+        (StopKind::Draft, "is a draft"),
         (StopKind::Approval, "needs an approval"),
-        (StopKind::ForGood, "bo asked for changes"),
+        (StopKind::Company, "bo asked for changes"),
         (StopKind::Review, "has no approve that counts at its head"),
         (StopKind::ToRead, "failed checks: lint"),
     ];
@@ -989,6 +990,55 @@ fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
         refused.starts_with("Held while the merges ran: dev-1 holds"),
         "{refused}"
     );
+    Ok(())
+}
+
+/// Break: ask for the owner's stop only as the PRs are read, and one said while the first of several merges is missed;
+/// ask for it only right before a merge, and the refusal comes after the PR's own stops.
+#[test]
+fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let merge = |github: &FakeGitHub| {
+        let merge = Merge {
+            desk: &desk,
+            github,
+            read: None,
+        };
+        merge.by("team-lead")
+    };
+    let first = github();
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        read: None,
+    };
+    let requests = [request.clone(), request];
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(&first, &requests, AT_ONCE);
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    desk.staff(Change::Held {
+        at: BETWEEN.parse()?,
+        entry: "p1".to_owned(),
+        words: "stop all work".to_owned(),
+    })?;
+    let second = attempts.next().ok_or("the second")?.merged;
+    let refused = second.err().ok_or("a merge while all work is stopped")?.to_string();
+    assert_eq!(
+        refused,
+        format!("{URL} is not merged, all work is held by {OWNER} since 2026-12-17 10:30 UTC: wait.")
+    );
+
+    let conflicted = with(|_, merge, _| merge.status = MergeStatus::Dirty)?;
+    assert_eq!(merge(&conflicted)?, Err(refused));
+
+    desk.staff(Change::Lifted {
+        at: LATER.parse()?,
+        entry: "p2".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    })?;
+    assert!(merge(&github())?.is_ok());
     Ok(())
 }
 

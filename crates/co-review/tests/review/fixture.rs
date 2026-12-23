@@ -241,7 +241,12 @@ impl Desk {
             role: role.to_owned(),
             harness: harness.to_owned(),
         };
-        let line = hired.line()?;
+        self.staff(hired)
+    }
+
+    /// `change` on the staff log.
+    pub(crate) fn staff(&self, change: Change) -> Outcome {
+        let line = change.line()?;
         self.store().log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
         Ok(())
     }

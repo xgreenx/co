@@ -5,11 +5,14 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, Site, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry, Known};
-use co_messages::answer::Served;
+use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
-use co_messages::door::{Door, DoorListRoute, DoorLooks, Enters, Knocks, LetInRoute, PutOutRoute};
+use co_messages::door::{
+    Company as SignInCompany, Door, DoorListRoute, DoorLooks, DoorNews, Enters, Knocks, LetInRoute, Passkeys,
+    Providers, PutOutRoute, SignInDesk, SignIns,
+};
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -23,7 +26,7 @@ use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
-use co_messages::msg::press::routes::{Presses, ReadsList};
+use co_messages::msg::press::routes::Presses;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::question::Questioning;
 use co_messages::msg::reads::Reading;
@@ -58,6 +61,7 @@ use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
+use co_watch::deploys::RunNews;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
@@ -94,6 +98,8 @@ pub struct Routes<'d> {
     begun: Arc<Begun>,
     /// The owner's words from the page.
     words: Arc<Words>,
+    /// What hears of the runs of the workflows that deploy something.
+    runs: Arc<RunNews>,
 }
 
 impl<'d> Routes<'d> {
@@ -104,6 +110,7 @@ impl<'d> Routes<'d> {
         room: Arc<Room>,
         staff: Arc<KeptStaff>,
         screens: Arc<StoreScreens>,
+        runs: Arc<RunNews>,
     ) -> Result<Routes<'d>, Refusal> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
@@ -131,6 +138,7 @@ impl<'d> Routes<'d> {
             limits,
             screens,
             begun: Arc::default(),
+            runs,
             daemon,
         })
     }
@@ -183,6 +191,7 @@ impl<'d> Routes<'d> {
         let presses = self.daemon.presses(&self.room, &self.github, &door, self.word_mail());
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
+        handlers.extend(self.sign_in());
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(door, presses.clone()));
         handlers.extend(self.views(buttons));
@@ -191,15 +200,63 @@ impl<'d> Routes<'d> {
         Ok((server, presses.map(|presses| Tended { presses, heard })))
     }
 
+    /// The handlers of the owner's sign-in at the page, by the settings as origin's main holds them; none, with an error
+    /// in the log, where they do not read, and none where they name no sign-in.
+    fn sign_in(&self) -> Handlers {
+        let desk = self.sign_in_desk();
+        let desk = desk.inspect_err(|error| tracing::error!(%error, "co daemon: nobody signs in at the owner's page"));
+        let desk = desk.ok().flatten();
+        desk.map(|desk| desk.handlers(&self.identify())).unwrap_or_default()
+    }
+
+    fn sign_in_desk(&self) -> Result<Option<SignInDesk>, Refusal> {
+        let Daemon { build, home, id, .. } = self.daemon;
+        if !build.page_file().exists() {
+            return Ok(None);
+        }
+        let runner = Arc::new(System::default());
+        let Some(Site { host, sign_in, .. }) = build.site_on_main(&*runner)? else {
+            return Ok(None);
+        };
+        let Some(sign_in) = sign_in else { return Ok(None) };
+        let passkeys = Passkeys::new(&host, self.clock.clone())
+            .map_err(|error| Refusal::new(format!("no random bytes: {error}")))?;
+        let providers = Providers {
+            all: sign_in.providers.clone(),
+            host,
+            secrets: home.provider_secrets(),
+            runner,
+            clock: self.clock.clone(),
+        };
+        let company = SignInCompany {
+            staff: self.staff.clone(),
+            chats: self.hearing.clone(),
+            clock: self.clock.clone(),
+        };
+        let news = DoorNews {
+            room: Arc::clone(&self.room),
+            staff: self.staff.clone(),
+            clock: self.clock.clone(),
+        };
+        let page = SignIns::open(home.state_dir(id).join(SignIns::FILE), sign_in, passkeys, company);
+        Ok(Some(SignInDesk::of(page, providers, news)))
+    }
+
+    /// What names the member behind a request.
+    fn identify(&self) -> Arc<dyn Identify> {
+        let home = &self.daemon.home;
+        let records = SessionRecords(home.claude_sessions());
+        let callers = records.with_launchers(LauncherRoots::of(home, Arc::new(System::default())));
+        Arc::new(Walk::of(callers, self.staff.clone()))
+    }
+
     /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of `door` with the `presses`
     /// that come through it.
     fn messages(&self, door: Arc<Door>, presses: Option<Presses>) -> Handlers {
         let Daemon { home, store, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
-        let records = SessionRecords(home.claude_sessions());
         let deliveries = Arc::new(Deliveries::open(state.join(Deliveries::FILE), home.claude_projects()));
-        let callers = records.with_launchers(LauncherRoots::of(home, Arc::new(System::default())));
-        let identify = Arc::new(Walk::of(callers, self.staff.clone()));
+        let identify = self.identify();
         let wait = Wait::new(
             self.room.clone(),
             self.hearing.clone(),
@@ -212,6 +269,7 @@ impl<'d> Routes<'d> {
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
             begun: self.begun(),
+            starts: self.runs.clone(),
             clock: self.clock.clone(),
         };
         let reading = Reading {
@@ -259,7 +317,6 @@ impl<'d> Routes<'d> {
         };
         let through: Handlers = match presses {
             Some(presses) => vec![
-                Arc::new(ReadsList(presses.pressing.clone())),
                 Arc::new(Served::<PutOutRoute, _>::of(presses.clone(), identify.clone())),
                 Arc::new(presses),
             ],
@@ -375,7 +432,7 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
-        let mut hears: Vec<Arc<dyn Hears>> = vec![prs.clone(), presses];
+        let mut hears: Vec<Arc<dyn Hears>> = vec![prs.clone(), presses, self.runs.clone()];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
         Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
