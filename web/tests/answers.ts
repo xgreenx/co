@@ -20,6 +20,7 @@ export const sample = (): Answers =>
     'page.notes': notes,
     'versions.read': versions,
     'page.roles': roles,
+    'page.day': { events: [], next: null, unread: 0 },
     'msg.traffic': traffic,
   })
 

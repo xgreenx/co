@@ -36,3 +36,6 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"resumed","session":"local_s","word":"W-0002"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merges-without-owner","session":"local_s","on":false}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merges-without-owner","session":"local_s","on":true,"decision":"P-0001"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"moved","session":"local_s","to":"now","word":"W-0003"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"unplaced","session":"local_s","word":"W-0004"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merges-without-owner","session":"local_s","on":true,"word":"W-0005"}

@@ -55,7 +55,7 @@ fn not_done(why: &str) -> Seen {
 }
 
 /// The details of an item whose manager advises against it.
-fn warned() -> Details {
+pub fn warned() -> Details {
     Details {
         task: None,
         step: "waits".to_owned(),
@@ -71,7 +71,7 @@ fn warned() -> Details {
 }
 
 /// A clock that stands still.
-struct Noon;
+pub struct Noon;
 
 impl Clock for Noon {
     fn now(&self) -> Timestamp {
@@ -80,7 +80,7 @@ impl Clock for Noon {
 }
 
 /// A text with the word `password` holds a credential.
-struct Password;
+pub struct Password;
 
 impl Secrets for Password {
     fn secret(&self, text: &str) -> Option<String> {
