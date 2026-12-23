@@ -37,6 +37,10 @@ fn a_member_works_idles_or_is_down_by_its_live_records() {
         record("local_rev-1", "c-rev", "busy", 1),
         record("local_arch-1", "c-arch", "idle", 1),
         record("local_lead-1", "c-lead", "busy", 1),
+        SessionRecord {
+            session_id: Some("c-terminal".to_owned()),
+            ..SessionRecord::default()
+        },
     ]);
     let alive = |r: &SessionRecord| r.session_id.as_deref() != Some("c-lead");
     assert_eq!(sessions.presence("local_rev-1", alive, false), Presence::Working);
@@ -47,6 +51,11 @@ fn a_member_works_idles_or_is_down_by_its_live_records() {
         sessions.presence("local_arch-1", alive, true),
         Presence::Idle,
         "an app session wins"
+    );
+    assert_eq!(
+        sessions.presence("c-terminal", alive, false),
+        Presence::Idle,
+        "a session of a terminal has its conversation's id alone"
     );
 }
 

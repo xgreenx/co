@@ -146,9 +146,20 @@ impl Setting {
         )
     }
 
-    /// Whether the services start only with the file there; without another one, its duty alone does not run.
+    /// Whether the services start only with the file there, or a command refuses without it; without another one, its
+    /// duty alone does not run.
     fn needed(self) -> bool {
-        matches!(self, Setting::Approvals | Setting::Limits | Setting::Routing)
+        matches!(
+            self,
+            Setting::Approvals
+                | Setting::Harness
+                | Setting::Limits
+                | Setting::Memory
+                | Setting::Notes
+                | Setting::Projects
+                | Setting::Routing
+                | Setting::Triggers
+        )
     }
 
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
