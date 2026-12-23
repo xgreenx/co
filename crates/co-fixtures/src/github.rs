@@ -129,6 +129,8 @@ pub struct FakeGitHub {
     pub merge_states_first: Mutex<VecDeque<BTreeMap<String, MergeState>>>,
     /// The runs of a repository's workflow by the event that started them and their branch, newest first.
     pub workflow_runs: Mutex<BTreeMap<[String; 4], Vec<WorkflowRun>>>,
+    /// The runs read alone, by their link.
+    pub followed_runs: Mutex<BTreeMap<String, WorkflowRun>>,
     /// The file each run kept, by the run's id and the artifact's name.
     pub run_files: BTreeMap<(u64, String), String>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
@@ -839,6 +841,12 @@ impl GitHub for FakeGitHub {
         let asked = [repo.to_string().as_str(), workflow, event, branch.unwrap_or_default()].map(str::to_owned);
         let runs = self.workflow_runs.lock().unwrap_or_else(|p| p.into_inner());
         Ok(runs.get(&asked).cloned().unwrap_or_default())
+    }
+
+    fn run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
+        let kept = self.followed_runs.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = kept.get(&run.to_string()).filter(|kept| kept.workflow == workflow);
+        found.cloned().ok_or_else(|| Self::none(format!("no {run}")))
     }
 
     fn run_file(&self, run: &RunRef, name: &str, _most: u64) -> Result<String> {

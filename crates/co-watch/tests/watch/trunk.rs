@@ -5,7 +5,7 @@ use co_core::daemon::Reply;
 use co_core::{PrLinked, PullRequestRef, Sha};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
-use co_github::{Conclusion, JobAttempt, RunStatus, Landed, WorkflowRun};
+use co_github::{Conclusion, JobAttempt, Landed, RunStatus, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::runwatch::MainRow;
 use jiff::SignedDuration;

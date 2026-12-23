@@ -6,9 +6,12 @@ use std::sync::Arc;
 use co_core::{At, Body, Conclusion, Deployed, PrLinked, RunRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{TaskFolder, URL, session};
-use co_github::{Landed, WorkflowRun};
+use co_github::{JobAttempt, Landed, RunStatus, WorkflowRun};
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::room::{Part, Room};
 use co_messages::msg::prompt::Starts as _;
+use co_messages::underway::{StepStands, Underway};
 use co_session::transcript::Transcript;
 use co_store::task::Tasks as _;
 use co_watch::deploys::{DeployRow, Deploys, DeploysTold, RunNews};
@@ -51,6 +54,7 @@ struct Desk {
     news: RunNews,
     duty: Deploys<FakeGitHub, Rows>,
     told: DeploysTold,
+    room: Arc<Room>,
 }
 
 impl Desk {
@@ -74,6 +78,33 @@ impl Desk {
             events: vec!["push".to_owned(), "workflow_dispatch".to_owned()],
         };
         let (news, heard) = RunNews::of(std::slice::from_ref(&row));
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let folder = tasks.suite().root().join("messages");
+        let mailroom = Mailroom::start(&folder, &history, NOW.parse().expect("a moment")).expect("a mailroom");
+        let room = Arc::new(Room::of(mailroom));
+        // Two jobs, the second after a person's approval; run 7 was tried twice.
+        let job = |attempt, name: &str, status: RunStatus, conclusion| JobAttempt {
+            id: 0,
+            name: name.to_owned(),
+            attempt,
+            machine: true,
+            status,
+            conclusion,
+            started: Some(at("2026-12-20T09:51:00+00:00")),
+            ended: None,
+        };
+        let waiting = || RunStatus::Open("waiting".to_owned());
+        github.attempts = BTreeMap::from([(
+            (REPO.to_owned(), 7),
+            vec![
+                job(1, "Plan", RunStatus::Completed, Some(Conclusion::Failure)),
+                job(2, "Plan", RunStatus::Completed, Some(Conclusion::Success)),
+                job(2, "Apply", waiting(), None),
+            ],
+        )]);
         let github = Arc::new(github);
         let duty = Deploys {
             rows: vec![row],
@@ -83,6 +114,7 @@ impl Desk {
             store: Arc::clone(tasks.shared()),
             routing: tasks.routing().clone(),
             heard,
+            underway: Arc::new(Underway::of(Arc::clone(&room))),
         };
         let mut desk = Desk {
             tasks,
@@ -90,6 +122,7 @@ impl Desk {
             news,
             duty,
             told: DeploysTold::default(),
+            room,
         };
         desk.look();
         desk
@@ -264,25 +297,91 @@ fn a_merged_pull_request_s_run_is_told_in_each_open_task_that_links_it() {
     assert_eq!(desk.told(SECOND).len(), 1);
 }
 
-/// Break: ring for a run that goes on, or for another repository's.
+/// Break: ring for another repository's run.
 #[test]
-fn only_the_end_of_a_run_of_a_followed_repository_brings_a_look() {
+fn a_run_of_a_followed_repository_alone_brings_a_look() {
     let desk = Desk::with_rows(&[]);
     let mut news = desk.duty.news().expect("the news").expect("a bell");
-    let event = |repo: &str, going: bool| GitHubEvent {
+    let event = |repo: &str| GitHubEvent {
         delivery: None,
         kind: Kind::WorkflowRun,
         repo: repo.parse().expect("a repository"),
         number: None,
         head: None,
         outside: None,
-        going,
+        going: true,
         change: None,
     };
-    desk.news.hear(&event(REPO, false));
+    desk.news.hear(&event(REPO));
     news.wait().expect("a ring");
-    desk.news.hear(&event(REPO, true));
-    desk.news.hear(&event("acme/other", false));
+    desk.news.hear(&event("acme/other"));
     drop(desk);
     assert!(news.wait().is_err(), "nothing rang");
+}
+
+/// Break: show the steps of an earlier attempt, a start for a step that waits, or a run that ended.
+#[test]
+fn a_run_that_goes_on_shows_the_steps_of_its_latest_attempt_until_it_ends() {
+    let mut desk = Desk::with_rows(&[]);
+    let second = WorkflowRun {
+        attempt: 2,
+        ..desk.run(7, "push", "a", None)
+    };
+    desk.list("push", second.clone());
+    let moves = desk.room.moves(Part::Deploys);
+    desk.look();
+    desk.look();
+    assert_eq!(desk.room.moves(Part::Deploys), moves + 1, "it moved once");
+    let first = FIRST.parse().expect("a task");
+    let running = desk.duty.underway.of_task(&first);
+    let steps: Vec<_> = running[0]
+        .steps
+        .iter()
+        .map(|step| (step.name.as_str(), step.stands.clone(), step.started.is_some()))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("Plan", StepStands::Ended(Conclusion::Success), true),
+            ("Apply", StepStands::Waits, false),
+        ]
+    );
+    assert_eq!(running[0].waits().map(|step| step.name.as_str()), Some("Apply"));
+    assert_eq!(desk.duty.underway.of_task(&SECOND.parse().expect("a task")), []);
+    desk.list(
+        "push",
+        WorkflowRun {
+            conclusion: Some(Conclusion::Success),
+            ..second
+        },
+    );
+    desk.look();
+    assert_eq!(desk.duty.underway.of_task(&first), []);
+    assert_eq!(desk.told(FIRST), [(7, 2, Conclusion::Success)]);
+}
+
+/// Break: read the listed runs alone, and the end of one that waited long is written nowhere.
+#[test]
+fn a_run_that_left_the_list_is_followed_to_its_end() {
+    let mut desk = Desk::with_rows(&[]);
+    let going = desk.run(7, "push", "a", None);
+    desk.look();
+    desk.run(8, "push", "b", Some(Conclusion::Success));
+    let read_alone = |desk: &Desk, run: WorkflowRun| {
+        let mut runs = desk.github.followed_runs.lock().expect("the runs");
+        runs.insert(run.url.clone(), run);
+    };
+    read_alone(&desk, going.clone());
+    desk.look();
+    assert_eq!(desk.duty.underway.of_task(&FIRST.parse().expect("a task")).len(), 1);
+    read_alone(
+        &desk,
+        WorkflowRun {
+            conclusion: Some(Conclusion::Success),
+            ..going
+        },
+    );
+    desk.look();
+    desk.look();
+    assert_eq!(desk.told(FIRST), [(7, 1, Conclusion::Success)]);
 }
