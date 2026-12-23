@@ -74,9 +74,9 @@ pub use orbit::Orbit;
 pub use plan::{Plan, Row};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
-    Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError, LauncherRecord,
-    LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError, SessionRecord,
-    SessionRecords, Sessions, System, Unwound, Waiting, Wakes,
+    Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
+    LauncherRecord, LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError,
+    SessionRecord, SessionRecords, Sessions, System, Unwound, Waiting, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::Refusal;
