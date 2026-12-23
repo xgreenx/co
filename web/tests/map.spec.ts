@@ -23,10 +23,25 @@ const middle = async (page: Page, id: string) => {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
+/** Expects the whole planet within the sky. */
+async function inside(page: Page, id: string) {
+  const sky = (await page.locator('.map-sky').boundingBox())!
+  const { x, y, width, height } = (await planet(page, id).boundingBox())!
+  expect(x).toBeGreaterThan(sky.x)
+  expect(y).toBeGreaterThan(sky.y)
+  expect(x + width).toBeLessThan(sky.x + sky.width)
+  expect(y + height).toBeLessThan(sky.y + sky.height)
+}
+
+/** The map hears of its new size before the next picture. */
+const drawn = (page: Page) =>
+  page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
+
 test('the first view shows what is on now, and the sun counts what waits', async ({ company, page }, info) => {
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
   await expect(planet(page, 'T-0001')).toBeVisible()
+  await drawn(page)
   for (const id of ['T-0001', 'T-0002']) {
     expect(await free(page, id)).toBe(true)
     const height = await planet(page, id).locator('b').evaluate((percent) => percent.getBoundingClientRect().height)
@@ -42,6 +57,59 @@ test('the first view shows what is on now, and the sun counts what waits', async
   await expect(page.locator('.map-edge:visible')).toHaveCount(0)
   for (const id of ['T-0003', 'T-0004', 'T-0005']) await expect(planet(page, id)).toBeInViewport()
   await page.screenshot({ path: info.outputPath('whole.png') })
+})
+
+for (const late of ['page.tasks', 'page.waits'] as const)
+  test(`the first view on a phone is the same when ${late} answers last`, async ({ company, page }) => {
+    await page.setViewportSize({ width: 412, height: 839 })
+    const answer = Promise.withResolvers<void>()
+    company.held[late] = answer.promise
+    await company.open()
+    const first = late === 'page.tasks' ? page.locator('.map-sun') : planet(page, 'T-0001')
+    await expect(first).toContainText(late === 'page.tasks' ? 'wait on you' : '%')
+    await drawn(page)
+    answer.resolve()
+    await expect(page.locator('#read')).toContainText('Read at')
+    await drawn(page)
+    for (const id of ['T-0001', 'T-0002']) {
+      await inside(page, id)
+      expect((await planet(page, id).locator('b').boundingBox())!.height).toBeGreaterThan(20)
+    }
+  })
+
+test('the tasks come into view after a drag of the empty sky', async ({ company, page }) => {
+  await page.setViewportSize({ width: 412, height: 839 })
+  const answer = Promise.withResolvers<void>()
+  company.held['page.tasks'] = answer.promise
+  await company.open()
+  await expect(page.locator('.map-sun')).toContainText('wait on you')
+  await drawn(page)
+  const before = (await page.locator('.map-sun').boundingBox())!
+  const sky = (await page.locator('.map-sky').boundingBox())!
+  await page.mouse.move(sky.x + 30, sky.y + 30)
+  await page.mouse.down()
+  await page.mouse.move(sky.x + 230, sky.y + 130, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await page.locator('.map-sun').boundingBox())!.x).toBeGreaterThan(before.x + 50)
+  answer.resolve()
+  await expect(page.locator('#read')).toContainText('Read at')
+  await drawn(page)
+  for (const id of ['T-0001', 'T-0002']) await inside(page, id)
+})
+
+test('a view that somebody chose stays when the head of the page grows', async ({ company, page }) => {
+  await page.setViewportSize({ width: 412, height: 839 })
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  await page.getByRole('button', { name: 'Larger' }).click()
+  await drawn(page)
+  const size = async () => (await planet(page, 'T-0001').boundingBox())!.width
+  const high = () => page.locator('.map-sky').evaluate((sky) => sky.clientHeight)
+  const [before, sky] = [await size(), await high()]
+  await page.locator('header').evaluate((head) => { head.style.minHeight = `${head.clientHeight + 200}px` })
+  await expect.poll(high).toBeLessThan(sky)
+  await drawn(page)
+  expect(await size()).toBeCloseTo(before)
 })
 
 test('a drag moves the map and presses nothing', async ({ company, page }) => {
@@ -112,8 +180,7 @@ test('the planets keep their places when the head of the page grows', async ({ c
   const sky = await high()
   await page.locator('header').evaluate((head) => { head.style.minHeight = `${head.clientHeight + 200}px` })
   await expect.poll(high).toBeLessThan(sky)
-  // The map hears of its new size before the next picture.
-  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
+  await drawn(page)
   expect(await place()).toBe(before)
 })
 

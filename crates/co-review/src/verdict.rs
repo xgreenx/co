@@ -13,7 +13,7 @@ use co_store::store::Write;
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 use thiserror::Error;
 
-use crate::change::{Checkout, SinceError, SinceRead};
+use crate::change::{Checkout, SinceError, SinceRead, Step};
 use crate::company::{Company, CompanyError};
 use crate::findings::Findings;
 use crate::live::{Live, OnPr};
@@ -144,19 +144,19 @@ impl From<Unmeasured> for Refusal {
     }
 }
 
-/// Where a since-read starts and how many bytes of tree diff it reads from there.
+/// Where a since-read starts and the change it reads from there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SinceBase {
     /// The head of the reviewer's own last typed verdict.
     pub sha: String,
-    /// The size of the tree diff from it to the PR's head.
-    pub bytes: u64,
+    /// The change since, without what the PR only merged from its base.
+    pub step: Step,
 }
 
 impl Since<'_> {
-    /// The head of the reviewer's own last typed verdict and the size of the tree diff from it to `head`, as `clone`'s
+    /// The head of the reviewer's own last typed verdict and the change from it to `head`, as `clone`'s
     /// git objects give them; refused where the clone lacks a commit, that head is no ancestor of `head`,
-    /// or the read passes the cap [`Task::since_refusal`] counts.
+    /// the base does not hold the one that verdict was given on, or the read passes the cap [`Task::since_refusal`] counts.
     pub fn measure(&self, task: &Task, clone: &Checkout) -> Result<SinceBase, Unmeasured> {
         let mine = task.verdicts_of(self.url, self.member, self.role);
         let Some(last) = mine.into_iter().rev().find(|v| v.read.is_some()) else {
@@ -171,13 +171,14 @@ impl Since<'_> {
             since: &since,
             head: self.head,
             base_sha: self.base_sha,
+            read_on: last.base_sha.as_deref(),
         };
         let measured = clone.measure(&read)?;
         let size = SinceSize {
             url: self.url,
             member: self.member,
             role: self.role,
-            diff_bytes: measured.size as u64,
+            diff_bytes: measured.step.diff.len() as u64,
             patch_bytes: measured.whole as u64,
         };
         if let Some(why) = task.since_refusal(&size) {
@@ -185,7 +186,7 @@ impl Since<'_> {
         }
         Ok(SinceBase {
             sha: since,
-            bytes: size.diff_bytes,
+            step: measured.step,
         })
     }
 }
@@ -450,7 +451,7 @@ impl Company<'_> {
             // The base a verdict at the live head was given on; GitHub's answer for another commit does not say.
             base_sha = on_pr.base_at(sha).map(str::to_owned);
         }
-        let (since_base, since_bytes) = since.map_or((None, 0), |base| (Some(base.sha), base.bytes));
+        let (since_base, since_bytes) = since.map_or((None, 0), |base| (Some(base.sha), base.step.diff.len() as u64));
         let body = Verdict {
             subject: key,
             sha: sha.map(str::to_owned),

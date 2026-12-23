@@ -4,7 +4,7 @@
 
 use std::iter;
 
-use co_core::{Buttons, Doing, Meaning, Repo, Sha};
+use co_core::{Buttons, Doing, Meaning, Repo, RunRef, Sha};
 use co_github::{ActionsRun, Gh, GitHubError, Placed, Publication};
 
 use crate::button::{Act, Shown, ShownPart};
@@ -34,6 +34,17 @@ pub enum FixedError {
     /// It is a merge or an approval of a pull request.
     #[error("a merge or an approval of a pull request is not one of the four fixed acts")]
     PullRequest,
+    /// The run waits for no approval of that environment, or of any.
+    #[error("{0} waits for no such approval")]
+    NotWaiting(RunRef),
+    /// The run waits for more than one approval, and none was named.
+    #[error("{run} waits for the approval of several environments, so name one: {names}")]
+    Several {
+        /// The run.
+        run: RunRef,
+        /// The environments, with commas between them.
+        names: String,
+    },
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
@@ -83,6 +94,44 @@ impl<'r> Origin<'r> {
 }
 
 impl Fixed<'_> {
+    /// The act that lets `run` go on as it waits now: for `environment`, or for the one it waits for where none is named.
+    pub fn approval_of(&self, run: &RunRef, environment: Option<&str>) -> Result<Act, FixedError> {
+        let mut waits = self.github.waits(run)?;
+        waits.retain(|waiting| environment.is_none_or(|name| name == waiting.name));
+        let names: Vec<String> = waits.into_iter().map(|waiting| waiting.name).collect();
+        let [environment] = names.as_slice() else {
+            return Err(match names.is_empty() {
+                true => FixedError::NotWaiting(run.clone()),
+                false => FixedError::Several {
+                    run: run.clone(),
+                    names: names.join(", "),
+                },
+            });
+        };
+        let now = self.github.run(run)?;
+        Ok(Act::ApproveRun {
+            run: run.clone(),
+            attempt: Self::attempt(&now),
+            environment: environment.clone(),
+            head: now.head_sha,
+        })
+    }
+
+    /// The act that runs `run` once more after the attempt it stands at now.
+    pub fn rerun_of(&self, run: &RunRef) -> Result<Act, FixedError> {
+        let now = self.github.run(run)?;
+        Ok(Act::Rerun {
+            run: run.clone(),
+            attempt: Self::attempt(&now),
+            head: now.head_sha,
+        })
+    }
+
+    /// The attempt of `now` as an act holds it. One past what fits is no attempt of the run, so its button is stopped.
+    fn attempt(now: &ActionsRun) -> u32 {
+        u32::try_from(now.attempt).unwrap_or(u32::MAX)
+    }
+
     /// `act` as the owner reads it before a press.
     pub fn look(&self, act: &Act) -> Result<Look, FixedError> {
         let Found {
