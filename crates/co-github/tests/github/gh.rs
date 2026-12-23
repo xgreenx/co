@@ -11,14 +11,19 @@ const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const MERGE: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const URL: &str = "https://github.com/o/r/pull/7";
 
-/// A compare answer as the `--jq` filter prints it: status, each file as `[filename, status, previous_filename, patch,
-/// changes]`, and the merge base.
+/// GitHub's compare of a head ahead of its base by `files`, each added with its patch.
 fn compare_answer(files: &[(String, &str)]) -> String {
     let rows: Vec<String> = files
         .iter()
-        .map(|(name, patch)| format!(r#"["{name}", "added", null, "{patch}", 1]"#))
+        .map(|(name, patch)| {
+            format!(r#"{{"filename": "{name}", "status": "added", "patch": "{patch}", "changes": 1}}"#)
+        })
         .collect();
-    format!(r#"["ahead", [{}], "{}"]"#, rows.join(", "), "f".repeat(40))
+    format!(
+        r#"{{"status": "ahead", "files": [{}], "merge_base_commit": {{"sha": "{}"}}}}"#,
+        rows.join(", "),
+        "f".repeat(40)
+    )
 }
 
 fn open_pr(base: &str) -> PullRequest {
@@ -47,7 +52,11 @@ mod reads {
 
     #[test]
     fn a_commits_parents_come_first_parent_first() {
-        let script = ScriptedGh::new(&[Answer::ok(format!("{}\n{}\n", "a".repeat(40), "b".repeat(40)))]);
+        let script = ScriptedGh::new(&[Answer::ok(format!(
+            r#"{{"sha": "{HEAD}", "tree": {{"sha": "{MERGE}"}}, "parents": [{{"sha": "{}"}}, {{"sha": "{}"}}]}}"#,
+            "a".repeat(40),
+            "b".repeat(40)
+        ))]);
         assert_eq!(
             script.gh().parents("o/r", HEAD).expect("the parents"),
             vec!["a".repeat(40), "b".repeat(40)]
@@ -58,7 +67,7 @@ mod reads {
     #[test]
     fn a_compare_keeps_each_files_patch_and_old_path() {
         let answer = format!(
-            r#"["ahead", [["b.py", "renamed", "a.py", "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", 2], ["logo.png", "added", null, null, 0]], "{}"]"#,
+            r#"{{"status": "ahead", "merge_base_commit": {{"sha": "{}"}}, "files": [{{"filename": "b.py", "status": "renamed", "previous_filename": "a.py", "patch": "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", "changes": 2}}, {{"filename": "logo.png", "status": "added", "changes": 0}}]}}"#,
             "f".repeat(40)
         )
         .replace('\n', "\\n");
@@ -120,9 +129,14 @@ mod changed_files {
     }
 
     fn listed(count: usize) -> String {
-        let mut rows: Vec<String> = (0..count - 1).map(|n| format!(r#"["{n}.py",null]"#)).collect();
-        rows.push(r#"["new.py","old.py"]"#.into());
-        rows.join("\n") + "\n"
+        let mut rows: Vec<String> = (0..count - 1).map(|n| format!(r#"{{"filename": "{n}.py"}}"#)).collect();
+        rows.push(r#"{"filename": "new.py", "previous_filename": "old.py"}"#.into());
+        format!("[{}]", rows.join(", "))
+    }
+
+    /// GitHub's PR 7 with `head`.
+    fn headed(head: &str) -> String {
+        format!(r#"{{"title": "t", "body": null, "head": {{"sha": "{head}"}}, "base": {{"ref": "main"}}}}"#)
     }
 
     /// A tag at the fork named like the base would add the base's own files to the PR's. Break: the compare naming
@@ -141,11 +155,7 @@ mod changed_files {
     /// Break: the capped compare's 300 files taken as the PR's, or its cap read as an error.
     #[test]
     fn a_pr_past_githubs_compare_cap_lists_every_file() {
-        let script = ScriptedGh::new(&[
-            Answer::ok(capped()),
-            Answer::ok(listed(450)),
-            Answer::ok(format!("{HEAD}\n")),
-        ]);
+        let script = ScriptedGh::new(&[Answer::ok(capped()), Answer::ok(listed(450)), Answer::ok(headed(HEAD))]);
         let files = script.gh().changed_files(&open_pr("main")).expect("the files");
         assert_eq!(files.len(), 451, "450 paths and the old path of a rename");
         assert!(files.contains(&"448.py".to_owned()) && files.contains(&"old.py".to_owned()));
@@ -160,11 +170,7 @@ mod changed_files {
     #[test]
     fn a_head_that_moves_during_the_read_is_an_error() {
         let now = "d".repeat(40);
-        let script = ScriptedGh::new(&[
-            Answer::ok(capped()),
-            Answer::ok(listed(450)),
-            Answer::ok(format!("{now}\n")),
-        ]);
+        let script = ScriptedGh::new(&[Answer::ok(capped()), Answer::ok(listed(450)), Answer::ok(headed(&now))]);
         let found = script.gh().changed_files(&open_pr("main"));
         assert!(
             matches!(&found, Err(GitHubError::Moved { head, now: moved, .. }) if head == HEAD && *moved == now),
