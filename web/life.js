@@ -34,13 +34,21 @@ function last(asks) {
 }
 
 /**
- * What happened, oldest first.
+ * What happened, oldest first. An act has the same id in every answer that holds its event; of equal events in one
+ * second each after the first has its number in it.
  * @param {Day['events']} events
  * @param {Moves['messages']} messages
  * @returns {Act[]}
  */
 export function acts(events, messages) {
-  return [...events.flatMap(did), ...messages.map(said)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  /** @type {Map<string, number>} */
+  const seen = new Map()
+  const own = events.flatMap(did).map((act) => {
+    const nth = (seen.get(act.id) ?? 0) + 1
+    seen.set(act.id, nth)
+    return nth > 1 ? { ...act, id: `${act.id} #${nth}` } : act
+  })
+  return [...own, ...messages.map(said)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
 
 /**
@@ -58,7 +66,7 @@ function said({ id, at, from, to, kind, task }) {
  */
 function did(event) {
   const { at, task, by } = event
-  const id = [at, task, event.kind, 'pr' in event ? event.pr : 'to' in event ? event.to : ''].join(' ')
+  const id = [at, by, task, event.kind, 'pr' in event ? event.pr : 'to' in event ? event.to : ''].join(' ')
   /** @param {string | null} who @returns {Act[]} */
   const fly = (who) => (who ? [{ id: `${id} fly`, at, act: 'fly', who, task }] : [])
   switch (event.kind) {
