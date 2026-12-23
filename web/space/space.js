@@ -2,7 +2,7 @@
 // inside moving. A picture is drawn only while something moves.
 
 import { called, el } from '../dom.js'
-import { within } from '../map/camera.js'
+import { turnTo, within } from '../map/camera.js'
 import { places } from '../map/places.js'
 import { awake, spoken } from '../map/planet.js'
 import { ORBITS } from '../orbits.js'
@@ -24,7 +24,7 @@ import { view } from './view.js'
 /** @import { Places } from '../map/places.js' */
 /** @import { Thing } from './hands.js' */
 /** @import { Look, Planet } from './look.js' */
-/** @import { Flier } from './members.js' */
+/** @import { Named } from './names.js' */
 /** @import { Title } from './titles.js' */
 
 /**
@@ -274,7 +274,7 @@ export function space(place, open, lost, look = plain) {
     }
   }
 
-  /** @param {Flier[]} fliers the members in the picture */
+  /** @param {Named[]} fliers the members in the picture */
   function write(fliers) {
     const { w, h } = V.size
     /** @param {Thing} thing */
@@ -433,6 +433,7 @@ export function space(place, open, lost, look = plain) {
     for (const one of fresh) one.painted = true
     if (!ready) await heaven.paint?.(renderer)
     for (const one of fresh) if (bodies.get(one.id) === one) await one.planet.paint?.(renderer)
+    if (!ready) await crew.paint?.()
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)
     if (signal.aborted) return
@@ -530,10 +531,4 @@ export function space(place, open, lost, look = plain) {
       place.replaceChildren()
     },
   }
-}
-
-/** The shorter way round from one angle to another. @param {number} from @param {number} to */
-function turnTo(from, to) {
-  const round = 2 * Math.PI
-  return ((((to - from + Math.PI) % round) + round) % round) - Math.PI
 }

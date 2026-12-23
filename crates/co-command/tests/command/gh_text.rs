@@ -8,7 +8,7 @@ use std::os::fd::AsRawFd;
 use std::process::Command;
 use std::thread;
 
-use co_command::ghapp::{AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Advice, GhCall, Place, Prose, Shim, Source, Written};
 use co_core::Env;
 use co_fixtures::Program;
@@ -20,6 +20,10 @@ struct App;
 impl Mint for App {
     fn token(&self, repo: &str) -> Result<String, AppError> {
         Ok(format!("app-token-for-{repo}"))
+    }
+
+    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
+        Ok(format!("reads-{account}"))
     }
 }
 
