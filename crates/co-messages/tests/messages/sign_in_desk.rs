@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{Clock as _, Refusal, SignIn};
+use co_core::{Clock as _, Line, Refusal, SignIn};
 use co_messages::answer::{Asking, Identify};
 use co_messages::door::{
     BringRoute, Brings, BroughtBy, Company, DoorNews, EnrollRoute, EntryCode, Errand, Holds, Joined, Joins, JoinsRoute,
@@ -131,11 +131,18 @@ fn the_owner_joins_two_proofs_signs_in_with_them_and_the_managers_hear_of_both()
     desk.asks::<TakeNewRoute>(1, &()).expect("open");
     let start = desk.asks::<StartRoute>(2, &Errand::Join).expect("a start");
     assert_eq!(
-        start.providers.iter().map(|button| &*button.name).collect::<Vec<_>>(),
+        start
+            .providers
+            .iter()
+            .map(|button| button.name.as_str())
+            .collect::<Vec<_>>(),
         ["Mail"]
     );
     let first = desk.brings(None, BroughtBy::Account(back(Errand::Join)));
-    assert_eq!(first.brought[0].called.as_deref(), Some("ada@mail.example"));
+    assert_eq!(
+        first.brought[0].called.as_ref().map(Line::as_str),
+        Some("ada@mail.example")
+    );
     let phone = Phone::making();
     let made = Made {
         passkey: phone.passkey(),
@@ -144,7 +151,7 @@ fn the_owner_joins_two_proofs_signs_in_with_them_and_the_managers_hear_of_both()
     let both = desk.brings(Some(first.pass), BroughtBy::Passkey(made));
     desk.types(&both.code);
     let enrolled = desk.asks::<EnrollRoute>(1, &both.code).expect("on the list");
-    assert_eq!(enrolled.added[0].1.as_deref(), Some("ada@mail.example"));
+    assert_eq!(enrolled.added[0].1.as_ref().map(Line::as_str), Some("ada@mail.example"));
     let joins = desk.asks::<JoinsRoute>(2, &both.pass).expect("an answer");
     assert!(matches!(joins, Joins::In { .. }), "{joins:?}");
 

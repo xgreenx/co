@@ -38,7 +38,7 @@ fn kind(provider: &str) -> ProofKind {
 fn mail() -> NewProof {
     NewProof::Account(Vouched {
         account: account("mail", "ada-1"),
-        called: Some("ada@example.com".parse().expect("a line")),
+        called: Some(serde_json::from_str("\"ada@example.com\"").expect("a line")),
     })
 }
 
@@ -363,5 +363,29 @@ fn a_broken_file_signs_nobody_in_and_no_pass_stands_in_a_whole_one() {
         assert!(desk.page.closed().is_err());
         assert!(desk.page.close().is_err());
         assert_eq!(fs::read_to_string(desk.file()).expect("the file"), text);
+    }
+}
+
+/// Break: forget the browser whose code was typed and that has not asked since, and it comes in after its proof is off the
+/// list, or after everything ended.
+#[test]
+fn a_browser_whose_code_was_typed_comes_in_no_more_once_its_proof_is_off_or_all_ended() {
+    let ends: [fn(&SignIns); 3] = [
+        |page| {
+            page.take_off(&asking(BOSS), 1).expect("off");
+        },
+        |page| page.end_all().expect("ended"),
+        |page| {
+            page.close().expect("closed");
+        },
+    ];
+    for end in ends {
+        let desk = Desk::new();
+        desk.page.take_new(&asking(BOSS)).expect("open");
+        let brought = desk.brings(None, mail());
+        desk.types(&brought.code);
+        desk.page.enroll(&asking(BOSS), &brought.code).expect("on the list");
+        end(&desk.page);
+        assert_eq!(desk.page.joins(&brought.pass).expect("an answer"), Joins::Gone);
     }
 }
