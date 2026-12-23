@@ -113,7 +113,7 @@ impl Looks for LiveLooks {
 impl Daemon {
     /// What takes the presses of the browsers that `door` let in, for the company's daemon alone: one over a copy of the
     /// store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub(super) fn presses(&self, room: &Arc<Room>, github: &Arc<Gh>, door: &Arc<Door>) -> Option<Presses> {
+    pub fn presses(&self, room: &Arc<Room>, github: &Arc<Gh>, door: &Arc<Door>) -> Option<Presses> {
         if !self.company {
             return None;
         }
@@ -158,14 +158,14 @@ impl Daemon {
 }
 
 /// Hears of the acts that were pressed and have not ended.
-pub(super) struct PressNews {
+pub struct PressNews {
     room: Arc<Room>,
     news: SyncSender<()>,
 }
 
 impl PressNews {
     /// What hears GitHub's events, and where it tells of one that may be about an open press over `room`.
-    pub(super) fn of(room: Arc<Room>) -> (PressNews, Receiver<()>) {
+    pub fn of(room: Arc<Room>) -> (PressNews, Receiver<()>) {
         let (news, heard) = mpsc::sync_channel(1);
         (PressNews { room, news }, heard)
     }
@@ -190,9 +190,11 @@ impl Hears for PressNews {
 }
 
 /// The presses of a daemon and what tells of their acts.
-pub(super) struct Tended {
-    pub(super) presses: Presses,
-    pub(super) heard: Receiver<()>,
+pub struct Tended {
+    /// The presses.
+    pub presses: Presses,
+    /// What [`PressNews`] tells.
+    pub heard: Receiver<()>,
 }
 
 impl Tended {
@@ -201,7 +203,7 @@ impl Tended {
 
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own. The log has to be
     /// open.
-    pub(super) fn follow(self) -> io::Result<()> {
+    pub fn follow(self) -> io::Result<()> {
         let Tended { presses, heard } = self;
         let follow = move || {
             loop {

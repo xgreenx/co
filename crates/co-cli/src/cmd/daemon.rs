@@ -3,7 +3,7 @@
 pub mod hearing;
 pub mod managers;
 pub mod now;
-mod pressing;
+pub mod pressing;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
