@@ -7,7 +7,7 @@ use co_core::{
     Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict,
 };
 use co_fixtures::tasks::{URL, session, verdict_of};
-use co_messages::members::KeptStaff;
+use co_messages::members::{KeptStaff, Reach, Staff};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::msg::begun::Begun;
@@ -33,6 +33,16 @@ struct Rows(Arc<Mutex<Vec<StaffRow>>>);
 impl Attendance for Rows {
     fn rows(&self) -> Result<Vec<StaffRow>, Refusal> {
         Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+/// The staff that sends the watcher's messages, which reads the whole store at each ask: a pass that looks for a free
+/// reader asks it nothing. Break: ask it in `move_on`, and each test that finds an idle reader stops.
+struct Unasked;
+
+impl Staff for Unasked {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        Err(Refusal::new("the pass read the whole store"))
     }
 }
 
@@ -62,7 +72,7 @@ impl Asks {
         let duty = Unbegun {
             sends: WatcherSends {
                 room: Arc::clone(&sends.room),
-                staff: Arc::clone(&sends.staff),
+                staff: Arc::new(Unasked),
                 clock: Arc::clone(&sends.clock),
                 limits: Arc::clone(&sends.limits),
             },

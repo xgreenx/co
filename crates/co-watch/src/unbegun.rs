@@ -19,6 +19,7 @@ use co_messages::msg::begun::Begun;
 use co_messages::msg::moved::Move;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_store::index::Index;
+use co_store::roster::Directory;
 use co_store::task::{Cast, Task};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -62,8 +63,8 @@ pub struct Unbegun<A> {
 #[derive(Debug, Default)]
 pub struct Clocks {
     began: BTreeMap<Held, Timestamp>,
-    /// The open asks that get no time: those of the first look, and those that ran out with too many others. None
-    /// before that look.
+    /// The open asks that get no time: those of the first look, those that are no news, and those that ran out with
+    /// too many others. None before that look.
     passed_over: Option<BTreeSet<Held>>,
 }
 
@@ -232,6 +233,14 @@ impl Over {
     }
 }
 
+/// The staff as a pass reads it, once.
+struct Staffed<'a> {
+    /// What each standing member does now.
+    rows: &'a [StaffRow],
+    /// The members' names.
+    directory: &'a Directory,
+}
+
 /// The two members of an ask.
 struct Between<'a> {
     /// Who holds it.
@@ -261,7 +270,7 @@ impl<A: Attendance> Unbegun<A> {
 
     /// Whether `over` moved to a free one of `rows` in the reader's position: a first read asked of one member, which
     /// moved from none before, that no decision gives to its reader and its reader did not park.
-    fn moved(&self, over: &Over, review: &Review, reader: &StaffRow, rows: &[StaffRow]) -> Result<bool, NoticeError> {
+    fn moved(&self, over: &Over, review: &Review, reader: &StaffRow, staff: &Staffed<'_>) -> Result<bool, NoticeError> {
         let ask = &over.ask;
         let stays = over.kept
             || ask.to.len() != 1
@@ -279,12 +288,21 @@ impl<A: Attendance> Unbegun<A> {
                 && !review.judged.contains(&row.session)
                 && self.sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
         };
-        let able: Vec<&str> = rows.iter().filter(takes).map(|row| row.session.as_str()).collect();
+        let able: Vec<&str> = staff
+            .rows
+            .iter()
+            .filter(takes)
+            .map(|row| row.session.as_str())
+            .collect();
+        if able.is_empty() {
+            return Ok(false);
+        }
         let moving = Move {
             ask: ask.id,
             pr: &review.pr,
             from: &reader.session,
             able: &able,
+            directory: staff.directory,
         };
         Ok(self.sends.move_on(&moving, &self.begun)?.is_some())
     }
@@ -346,7 +364,8 @@ impl<A: Attendance> Duty for Unbegun<A> {
             self.begun.keep(&open);
             open
         });
-        let held = self.staff.members()?.roster.last_held().map(Timestamp::from);
+        let members = self.staff.members()?;
+        let held = members.roster.last_held().map(Timestamp::from);
         self.clocks.run(&open, held, now);
         told.0.retain(|ask| open.contains(ask));
         let over = self.clocks.over(now).into_iter();
@@ -357,14 +376,24 @@ impl<A: Attendance> Duty for Unbegun<A> {
             return Ok(Vec::new());
         }
         let rows = &self.attendance.rows()?;
-        let mut due = Vec::new();
-        for (held, over) in waiting {
-            let row = |member: &str| rows.iter().find(|row| row.session == member);
-            let (Some(reader), Some(asker)) = (row(&held.0), row(&over.ask.sender)) else {
-                continue;
+        let staff = Staffed {
+            rows,
+            directory: &members.directory,
+        };
+        let row = |member: &str| rows.iter().find(|row| row.session == member);
+        let between = |(held, over): (Held, Over)| {
+            let (reader, asker) = (row(&held.0)?, row(&over.ask.sender)?);
+            Some((held, over, Between { reader, asker }))
+        };
+        let waiting: Vec<_> = waiting.into_iter().filter_map(between).collect();
+        let reviews: Vec<_> = self.staff.read(|index, _| {
+            let read = |(_, over, between): &(Held, Over, Between<'_>)| {
+                (over.settled(index), Review::of(index, &over.ask, &between.reader.role))
             };
-            let read = |index: &Index| (over.settled(index), Review::of(index, &over.ask, &reader.role));
-            let (settled, review) = self.staff.read(|index, _| read(index))?;
+            waiting.iter().map(read).collect()
+        })?;
+        let (mut due, mut stale) = (Vec::new(), Vec::new());
+        for ((held, over, between), (settled, review)) in waiting.into_iter().zip(reviews) {
             match review.as_ref().and_then(|review| review.turn.as_ref()) {
                 Some(Turn::Ahead) => continue,
                 Some(Turn::Came(at)) if *at + BEGIN > now => {
@@ -375,9 +404,12 @@ impl<A: Attendance> Duty for Unbegun<A> {
             }
             let turn = review.as_ref().and_then(|review| review.turn.as_ref());
             if !settled && now.duration_since(Turn::since(turn, over.ask.at.into())) <= FRESH {
-                due.push((held, over, review, Between { reader, asker }));
+                due.push((held, over, review, between));
+            } else {
+                stale.push(held);
             }
         }
+        self.clocks.pass_over(stale);
         let new: Vec<Held> = due
             .iter()
             .map(|(held, ..)| held)
@@ -395,7 +427,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
         let mut tells = Vec::new();
         for (held, over, review, between) in due {
             if let Some(review) = &review
-                && self.moved(&over, review, between.reader, rows)?
+                && self.moved(&over, review, between.reader, &staff)?
             {
                 continue;
             }
