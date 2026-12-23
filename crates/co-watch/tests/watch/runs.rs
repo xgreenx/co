@@ -925,11 +925,14 @@ mod reads {
     /// Break: read every run as its first attempt.
     #[test]
     fn runs_read_newest_first() {
-        let tsv = format!(
-            "46000000101\thttps://github.com/{REPO}/actions/runs/46000000101\t2026-11-30T13:58:27Z\tfailure\t2\n\
-             46500000000\thttps://github.com/{REPO}/actions/runs/46500000000\t2026-12-01T13:58:27Z\t\t1\n"
-        );
-        let script = ScriptedGh::new(&[Answer::ok(&tsv)]);
+        let run = |id: u64, started: &str, status: &str, conclusion: &str, attempt: u64| {
+            format!(
+                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "a", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}"}}"#
+            )
+        };
+        let failed = run(46000000101, "2026-11-30T13:58:27Z", "completed", r#""failure""#, 2);
+        let running = run(46500000000, "2026-12-01T13:58:27Z", "in_progress", "null", 1);
+        let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"workflow_runs": [{failed}, {running}]}}"#))]);
         let runs = RunReads::runs(&Arc::new(script.gh()), REPO, "live.yml", "schedule", None).expect("the runs");
         assert_eq!(
             runs.iter()
@@ -948,7 +951,7 @@ mod reads {
     /// Break: leave the branch out of the runs list's path.
     #[test]
     fn runs_of_a_branch_pass_its_filter() {
-        let script = ScriptedGh::new(&[Answer::ok("")]);
+        let script = ScriptedGh::new(&[Answer::ok(r#"{"workflow_runs": []}"#)]);
         RunReads::runs(
             &Arc::new(script.gh()),
             SITE,
@@ -982,10 +985,10 @@ mod reads {
         );
     }
 
-    /// Break: read a line of the wrong width as a run.
+    /// Break: read an answer without runs as no run.
     #[test]
-    fn a_runs_line_github_never_prints_refuses() {
-        let script = ScriptedGh::new(&[Answer::ok("not a run\n")]);
+    fn a_runs_answer_github_never_gives_refuses() {
+        let script = ScriptedGh::new(&[Answer::ok("{}")]);
         assert!(matches!(
             RunReads::runs(&Arc::new(script.gh()), REPO, "live.yml", "schedule", None),
             Err(GitHubError::Shape { .. })
