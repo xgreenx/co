@@ -11,7 +11,7 @@ use crate::messages::record::{PressSeen, Pressed};
 
 /// The last press of an item's button.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Press {
+pub struct PressedAct {
     /// When its first step was written down.
     pub since: At,
     /// The step written down last.
@@ -20,7 +20,7 @@ pub struct Press {
     pub seen: Option<PressSeen>,
 }
 
-impl Press {
+impl PressedAct {
     /// The act of the step written down last; none for one this co does not know.
     pub fn act(&self) -> Option<Act> {
         self.steps().into_iter().nth(self.step.step)
@@ -109,16 +109,16 @@ impl Press {
 
 /// The last press of each item, as long as it says something of the item or more is to come of it.
 #[derive(Debug, Default)]
-pub(crate) struct Presses(BTreeMap<u32, Press>);
+pub(crate) struct Presses(BTreeMap<u32, PressedAct>);
 
 impl Presses {
     /// The last press of `item`.
-    pub(crate) fn of(&self, item: u32) -> Option<&Press> {
+    pub(crate) fn of(&self, item: u32) -> Option<&PressedAct> {
         self.0.get(&item)
     }
 
     /// Those that more is to come of, by their items' numbers.
-    pub(crate) fn open(&self) -> impl Iterator<Item = &Press> {
+    pub(crate) fn open(&self) -> impl Iterator<Item = &PressedAct> {
         self.0.values().filter(|press| press.is_open())
     }
 
@@ -128,7 +128,7 @@ impl Presses {
             .of(step.n)
             .filter(|_| step.step > 0)
             .map_or(step.at, |press| press.since);
-        let press = Press {
+        let press = PressedAct {
             since,
             step: step.clone(),
             seen: None,
@@ -137,7 +137,7 @@ impl Presses {
     }
 
     /// Folds in what became of a step, and gives its press.
-    pub(crate) fn seen(&mut self, read: &PressSeen) -> Option<&Press> {
+    pub(crate) fn seen(&mut self, read: &PressSeen) -> Option<&PressedAct> {
         let press = self.0.get_mut(&read.n)?;
         press.seen = Some(read.clone());
         Some(press)

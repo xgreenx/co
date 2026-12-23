@@ -21,7 +21,7 @@ use thiserror::Error;
 
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
-use super::presses::{Press, Presses};
+use super::presses::{PressedAct, Presses};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
@@ -553,12 +553,12 @@ impl Mailroom {
     }
 
     /// The last press of `item`'s button, as long as the item is on the list or more is to come of the press.
-    pub fn press(&self, item: u32) -> Option<&Press> {
+    pub fn press(&self, item: u32) -> Option<&PressedAct> {
         self.index.presses.of(item)
     }
 
     /// The presses that more is to come of, by their items' numbers.
-    pub fn open_presses(&self) -> impl Iterator<Item = &Press> {
+    pub fn open_presses(&self) -> impl Iterator<Item = &PressedAct> {
         self.index.presses.open()
     }
 
@@ -1151,7 +1151,7 @@ impl Index {
                     .presses
                     .seen(read)
                     .filter(|press| press.is_done())
-                    .and_then(Press::act);
+                    .and_then(PressedAct::act);
                 // A press that is done ends its item, whatever the item waits on, and its manager was told so.
                 if let Some(act) = done
                     && let Some(Awaited { by, .. }) = self.items.remove(&read.n)

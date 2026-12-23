@@ -16,7 +16,7 @@ use crate::button::fixed::Look;
 use crate::button::{Press, Ready, Stand};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::presses;
+use crate::messages::presses::PressedAct;
 use crate::messages::record::{Awaited, PressSeen, Pressed, Record, Wake};
 use crate::messages::room::Room;
 use crate::send::Secrets;
@@ -67,7 +67,7 @@ pub enum NotPressed {
 
 /// The buttons of the owner's list: where each stands, and a press on one.
 #[derive(Clone)]
-pub struct Buttons {
+pub struct Pressing {
     /// The log that holds the items and their presses.
     pub room: Arc<Room>,
     /// The time a press is written down at.
@@ -113,11 +113,11 @@ impl Drop for Held {
     }
 }
 
-/// A press that was written down and not started yet. Dropped, it starts nothing, and [`Buttons::read_again`] tells what
+/// A press that was written down and not started yet. Dropped, it starts nothing, and [`Pressing::read_again`] tells what
 /// stands there.
 #[must_use = "its act starts in `finish`"]
 pub struct Begun {
-    buttons: Buttons,
+    pressing: Pressing,
     item: Item,
     step: Step,
     _held: Held,
@@ -130,7 +130,7 @@ struct Step {
     before: Before,
 }
 
-impl Buttons {
+impl Pressing {
     /// Where the button of `item` stands; none for an item without one.
     pub fn stand(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
         let press = self.room.read(|mailroom| mailroom.press(item.n).cloned());
@@ -180,7 +180,7 @@ impl Buttons {
         let act = first.ok_or(NotPressed::NoButton(n))?;
         let step = self.write_down(&item, browser, 0, act)?;
         Ok(Begun {
-            buttons: self.clone(),
+            pressing: self.clone(),
             item,
             step,
             _held: held,
@@ -190,7 +190,7 @@ impl Buttons {
     /// Reads again what became of each press that more is to come of, and starts none: a step that a stop of the daemon
     /// cut off may have run. It is for the daemon's start and for news of a run.
     pub fn read_again(&self) {
-        let open: Vec<presses::Press> = self.room.read(|mailroom| mailroom.open_presses().cloned().collect());
+        let open: Vec<PressedAct> = self.room.read(|mailroom| mailroom.open_presses().cloned().collect());
         for press in open {
             let n = press.step.n;
             let (Some(act), Some(_held)) = (press.act(), self.busy.hold(n)) else {
@@ -326,31 +326,31 @@ impl Begun {
     /// the one before.
     pub fn finish(self) {
         let Begun {
-            buttons,
+            pressing,
             item,
             step: mut now,
             _held,
         } = self;
         let steps = item.button.as_ref().map(Act::steps).unwrap_or_default();
         for step in 1.. {
-            let seen = buttons.acting.start(&now.act, &now.doer, &now.before);
+            let seen = pressing.acting.start(&now.act, &now.doer, &now.before);
             let done = matches!(seen, Seen::Done { .. });
-            buttons.tell(item.n, seen);
+            pressing.tell(item.n, seen);
             let Some(next) = steps.get(step).filter(|_| done) else {
                 return;
             };
-            now = match buttons.next(&item, step, next) {
+            now = match pressing.next(&item, step, next) {
                 Ok(written) => written,
                 Err(why) => {
                     let why = format!("The approval is given, and the merge was not started: {why}");
-                    return buttons.tell(item.n, Seen::NotDone { why });
+                    return pressing.tell(item.n, Seen::NotDone { why });
                 }
             };
         }
     }
 }
 
-impl Buttons {
+impl Pressing {
     /// Reads what stops `act`, the step `step` of the press on `item`, now that the one before is done, and writes it
     /// down.
     fn next(&self, item: &Item, step: usize, act: &Act) -> Result<Step, NotPressed> {

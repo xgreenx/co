@@ -12,7 +12,7 @@ use co_messages::button::{Press, Ready, Shown, Stand};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
 use co_messages::messages::room::Room;
-use co_messages::msg::press::{Busy, Buttons, Looks, NotPressed};
+use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -143,7 +143,7 @@ impl Acting for World {
 /// A company whose owner's list holds item 1 with a button.
 struct Page {
     world: Arc<World>,
-    buttons: Buttons,
+    pressing: Pressing,
     _folder: TempDir,
 }
 
@@ -176,7 +176,7 @@ impl Page {
             ..World::default()
         });
         let acts = Acts::read(&folder.path().join("none"), false).expect("the owner does each");
-        let buttons = Buttons {
+        let pressing = Pressing {
             room,
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
@@ -187,20 +187,20 @@ impl Page {
         };
         Page {
             world,
-            buttons,
+            pressing,
             _folder: folder,
         }
     }
 
     fn item(&self) -> Option<Item> {
-        self.buttons
+        self.pressing
             .room
             .read(|mailroom| mailroom.awaited_items().next().map(Item::from))
     }
 
     fn stand(&self) -> Stand {
         let item = self.item().expect("the item is on the list");
-        let stand = self.buttons.stand(&item).expect("GitHub answers");
+        let stand = self.pressing.stand(&item).expect("GitHub answers");
         stand.expect("it has a button")
     }
 
@@ -222,7 +222,7 @@ impl Page {
 
     /// Why `press` starts nothing.
     fn refused(&self, press: &Press) -> NotPressed {
-        match self.buttons.press(press, BROWSER) {
+        match self.pressing.press(press, BROWSER) {
             Err(why) => why,
             Ok(_) => panic!("the press was taken"),
         }
@@ -230,7 +230,7 @@ impl Page {
 
     /// Presses what the owner reads now, and lets the act run to its answer.
     fn press(&self) {
-        self.buttons.press(&self.read(), BROWSER).expect("a press").finish();
+        self.pressing.press(&self.read(), BROWSER).expect("a press").finish();
     }
 
     /// What was started, each with whether it stood in the log by then.
@@ -240,7 +240,7 @@ impl Page {
 
     /// What the manager was told, oldest first.
     fn told(&self) -> Vec<String> {
-        let written = self.buttons.room.read(Mailroom::written);
+        let written = self.pressing.room.read(Mailroom::written);
         let messages = written.messages(BOSS).expect("the log reads");
         messages.into_iter().map(|message| message.text).collect()
     }
@@ -279,7 +279,7 @@ fn a_press_on_what_has_changed_starts_nothing() {
         details: warned(),
         button: Some(merge(false)),
     };
-    page.buttons
+    page.pressing
         .room
         .add(vec![Record::AwaitedEdited(edited)])
         .expect("the edit");
@@ -297,7 +297,7 @@ fn a_press_on_what_has_changed_starts_nothing() {
 fn two_presses_start_an_act_once() {
     let page = Page::with(merge(false), vec![runs()]);
     let press = page.read();
-    let begun = page.buttons.press(&press, BROWSER).expect("a press");
+    let begun = page.pressing.press(&press, BROWSER).expect("a press");
     assert!(matches!(page.refused(&press), NotPressed::Already(1)));
     begun.finish();
     assert!(matches!(page.refused(&press), NotPressed::Already(1)));
@@ -309,13 +309,13 @@ fn two_presses_start_an_act_once() {
 #[test]
 fn after_a_stop_the_act_is_read_and_never_started_again() {
     let page = Page::with(merge(false), Vec::new());
-    drop(page.buttons.press(&page.read(), BROWSER).expect("a press"));
+    drop(page.pressing.press(&page.read(), BROWSER).expect("a press"));
     *page.world.reads.lock().expect("the answers") = vec![runs(), not_done("It was closed.")];
-    page.buttons.read_again();
+    page.pressing.read_again();
     assert!(matches!(page.stand(), Stand::Pressed { link: Some(link), .. } if link == RUN));
-    page.buttons.read_again();
+    page.pressing.read_again();
     assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why == "It was closed."));
-    page.buttons.read_again();
+    page.pressing.read_again();
     assert_eq!(page.started(), []);
     assert!(page.told()[1].contains("press on item 1 failed: It was closed."));
 }
@@ -324,9 +324,9 @@ fn after_a_stop_the_act_is_read_and_never_started_again() {
 #[test]
 fn a_stop_after_the_approval_leaves_the_merge_to_the_next_press() {
     let page = Page::with(merge(true), Vec::new());
-    drop(page.buttons.press(&page.read(), BROWSER).expect("a press"));
+    drop(page.pressing.press(&page.read(), BROWSER).expect("a press"));
     *page.world.reads.lock().expect("the answers") = vec![done()];
-    page.buttons.read_again();
+    page.pressing.read_again();
     assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why.contains("The approval is given")));
     assert_eq!(page.started(), []);
 }
