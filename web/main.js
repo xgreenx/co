@@ -1,11 +1,12 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
 import { fill } from './card.js'
-import { clock, el } from './dom.js'
+import { clock, el, redraw } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { question } from './question.js'
-import { askList, follow, lately, press, pressList, read } from './source.js'
+import { forms } from './say/say.js'
+import { askList, askWord, follow, lately, press, pressList, read, say } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
@@ -19,6 +20,7 @@ const PARTS = /** @type {const} */ ([
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
+  ['switches', 'page.switches', ['store', 'quiet']],
   ['look', 'page.look', []],
 ])
 /** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
@@ -67,7 +69,9 @@ const sending = new Set()
 const acts = buttons((sent) => answered(press(sent)), look, draw, second, sending)
 const several = el('div', 'several')
 const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
-const list = waitsPage(byId('waits'), acts, several)
+const says = forms(askWord, (sent) => answered(say(sent)))
+byId('say').append(...says.company)
+const list = waitsPage(byId('waits'), acts, several, says)
 
 /** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
 
@@ -95,7 +99,7 @@ const LATER = {
   missed: async (place) =>
     (await import('./missed.js')).missed(place, open, () => since, () => void readMissed()),
   notes: async (place) => (await import('./notes.js')).notes(place),
-  roles: async (place) => (await import('./roles.js')).roles(place),
+  roles: async (place) => (await import('./roles.js')).roles(place, says),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
@@ -149,6 +153,7 @@ function draw() {
   link.href = first ? `#waits/${first.key}` : ''
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
+  says.update(parts)
   acts.update(waits?.items ?? [])
   lists.update(waits)
   list.update(parts, named())
@@ -242,11 +247,13 @@ function drawCard() {
     // No text of a task that may no longer be shown stays in the page.
     return card.replaceChildren()
   }
-  // A new answer must not take the keyboard's place away: the card's one button gets it back.
-  const focused = card.contains(document.activeElement) && document.activeElement !== card
-  fill(card, task, parts, close)
+  const draw = () => {
+    fill(card, task, parts, close)
+    card.append(says.task(task, parts))
+  }
+  // The card's first button closes it.
+  redraw(card, draw, () => card.querySelector('button'))
   if (!card.open) card.showModal()
-  else if (focused) card.querySelector('button')?.focus({ preventScroll: true })
 }
 
 /** @param {string} task */
