@@ -10,5 +10,9 @@
 {"v": 1, "kind": "merged", "pr": "https://github.com/o/r/pull/7", "at": "2026-12-17T11:03:00+00:00", "head": "9a8b7c", "commit": "5d4c3b"}
 {"v": 1, "kind": "gated", "by": "local_boss", "at": "2026-12-17T11:04:00+00:00"}
 {"v": 1, "kind": "ungated", "by": "local_boss", "at": "2026-12-17T11:05:00+00:00"}
+{"v": 1, "kind": "awaited", "n": 1, "by": "local_boss", "at": "2026-12-17T11:06:00+00:00", "what": "Merge the café's menu.", "recommend": "yes", "pr": "https://github.com/o/r/pull/7"}
+{"v": 1, "kind": "awaited", "n": 2, "by": "local_boss", "at": "2026-12-17T11:07:00+00:00", "what": "Pick a name.", "recommend": "no"}
+{"v": 1, "kind": "awaited_done", "n": 1, "at": "2026-12-17T11:08:00+00:00", "ending": {"approved": "ada"}}
+{"v": 1, "kind": "awaited_done", "n": 2, "at": "2026-12-17T11:09:00+00:00", "ending": "closed"}
 {"v": 1, "kind": "genesis", "at": "2026-12-17T16:00:00+00:00", "tasks": "9a8b7c", "history": "e3b0c4"}
 {"v": 1, "kind": "imported", "line": "{\"v\": 1, \"kind\": \"sent\"}", "file": "events.jsonl", "offset": 42}

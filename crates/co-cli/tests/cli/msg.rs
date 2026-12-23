@@ -40,13 +40,13 @@ struct Asked {
 }
 
 /// A daemon that answers its requests from a script, in order, and records them.
-struct Scripted {
+pub(crate) struct Scripted {
     answers: RefCell<VecDeque<Result<Box<RawValue>, Unanswered>>>,
     asked: RefCell<Vec<Asked>>,
 }
 
 impl Scripted {
-    fn new() -> Scripted {
+    pub(crate) fn new() -> Scripted {
         Scripted {
             answers: RefCell::new(VecDeque::new()),
             asked: RefCell::new(Vec::new()),
@@ -54,7 +54,7 @@ impl Scripted {
     }
 
     /// Answers the next request with a route's answer.
-    fn then<A: Serialize>(self, answer: &A) -> Scripted {
+    pub(crate) fn then<A: Serialize>(self, answer: &A) -> Scripted {
         self.reply(&Reply::Answer(answer))
     }
 
@@ -70,13 +70,13 @@ impl Scripted {
     }
 
     /// Leaves the next request unanswered.
-    fn then_unanswered(self, unanswered: Unanswered) -> Scripted {
+    pub(crate) fn then_unanswered(self, unanswered: Unanswered) -> Scripted {
         self.answers.borrow_mut().push_back(Err(unanswered));
         self
     }
 
     /// The `n`th request it took, its ask read as route `R`'s.
-    fn asked<R: Route>(&self, n: usize) -> (R::Ask, Duration) {
+    pub(crate) fn asked<R: Route>(&self, n: usize) -> (R::Ask, Duration) {
         let asked = self.asked.borrow();
         let one = asked
             .get(n)
@@ -88,7 +88,7 @@ impl Scripted {
         )
     }
 
-    fn requests(&self) -> usize {
+    pub(crate) fn requests(&self) -> usize {
         self.asked.borrow().len()
     }
 }

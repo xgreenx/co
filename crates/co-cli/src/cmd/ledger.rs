@@ -6,17 +6,21 @@ mod known;
 
 use self::decision::{Added, DecisionCommand};
 use self::known::Known;
+use super::awaited::Listed;
 use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
-use co_core::daemon::{self, Daemon};
-use co_core::{At, Build, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, System};
+use co_core::daemon::{self, Daemon, ask};
+use co_core::{
+    At, Build, Config, Home, MANAGER, MergedBy, PullRequestRef, PythonJson, Refusal, ReminderId, Repo, System,
+};
 use co_github::{Gh, GitHub};
 use co_ledger::Day;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, OWNERS, Reads};
 use co_ledger::reminders::{self, Reminders};
+use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
 use co_store::roster::{Directory, Session};
@@ -25,6 +29,7 @@ use co_store::task::{TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fs;
@@ -215,7 +220,7 @@ impl Command for LedgerArgs {
                     .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
                 let real = company.env().clone().real();
                 let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-                needs.run(&office, &Gh::new(tool("gh")))?
+                needs.run(&office, &Gh::new(tool("gh")), company.daemon()?)?
             }
             LedgerArgs::Remind(remind) => remind.run(&office)?,
             LedgerArgs::Note(note) => note.run(&office)?,
@@ -386,18 +391,41 @@ impl RecallArgs {
     }
 }
 
+/// `co needs --json`: the owner's list, null when the daemon did not give it, then the board's sections.
+#[derive(Serialize)]
+struct Pane<B> {
+    waits: Option<Vec<Item>>,
+    #[serde(flatten)]
+    board: B,
+}
+
 impl NeedsArgs {
-    /// What waits on the owner now, as JSON for the pane or as text for a chat, read from `github`.
-    pub fn run(self, office: &Office<'_>, github: &(dyn GitHub + Sync)) -> Result<String, LedgerError> {
+    /// What waits on the owner now, as JSON for the pane or as text for a chat: the owner's list, as `daemon` holds it,
+    /// first, then what `github` and the store say.
+    pub fn run(
+        self,
+        office: &Office<'_>,
+        github: &(dyn GitHub + Sync),
+        daemon: &dyn Daemon,
+    ) -> Result<String, LedgerError> {
         let reads = Reads {
             store: office.store,
             github,
             accounts: OWNERS,
         };
         let needs = Needs::of(&reads, office.now, |pr| office.owner_merges(pr))?;
+        let waits = ask::<ListRoute>(daemon, &(), ANSWER)
+            .inspect_err(|error| tracing::warn!(%error, "co needs: the owner's list was not read"))
+            .ok();
         Ok(match self.json {
-            true => format!("{}\n", needs.to_json()?),
-            false => needs.text(),
+            true => {
+                let pane = Pane {
+                    waits,
+                    board: needs.board(),
+                };
+                format!("{}\n", PythonJson { ascii: false }.write(&pane)?)
+            }
+            false => format!("{}{}", Listed(waits.as_deref()), needs.text()),
         })
     }
 }

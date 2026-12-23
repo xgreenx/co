@@ -4,9 +4,9 @@ use crate::duties::Moved;
 use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
-    Assigned, At, Body, Clock as _, Command, CommandRunner, Decision, Done, Env, FieldList, Home, IssueWatch, Limit,
-    MemberName, Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError, StaffLimits,
-    Unassigned, Verdict,
+    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, FieldList, Home,
+    IssueWatch, Limit, MANAGER, MemberName, Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal,
+    Routing, RunError, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
@@ -19,7 +19,7 @@ use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Merge, MergeLine, Parked, Record, Sent, Until, Wake};
+use co_messages::messages::record::{Awaited, Ending, Merge, MergeLine, Parked, Recommend, Record, Sent, Until, Wake};
 use co_messages::messages::room::Room;
 use co_reader::ReportReader;
 use co_store::roster::{Change, FOLDER};
@@ -39,6 +39,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tempfile::TempDir;
 
 /// How long a test waits for the worker's next notice.
 const TOLD: Duration = Duration::from_secs(10);
@@ -194,6 +195,18 @@ impl Settles for NoParks {
     fn settled(&self, pr: &PullRequestRef, _: Option<At>, _: Option<Merge>) -> Result<Vec<String>, Refusal> {
         Err(Refusal::new(format!("no ask waits on {pr}")))
     }
+
+    fn listed(&self) -> BTreeSet<PullRequestRef> {
+        BTreeSet::new()
+    }
+
+    fn listed_since(&self, _: &PullRequestRef) -> Option<At> {
+        None
+    }
+
+    fn unlisted(&self, pr: &PullRequestRef, _: &Ending, _: Option<At>) -> Result<Vec<String>, Refusal> {
+        Err(Refusal::new(format!("no item waits on {pr}")))
+    }
 }
 
 /// A linked PR's state the worker recorded in a task: the task, the link and the state.
@@ -318,6 +331,10 @@ impl Worker {
             staff,
             limits: on.limits.clone(),
             github: Arc::clone(&on.github),
+            merges: Config::load(&Build::compiled())
+                .expect("the build's tables")
+                .approvals
+                .merge,
             ledgers: Ledgers {
                 notices: notify,
                 settles,
@@ -879,6 +896,7 @@ fn review(author: &str, id: u64, state: ReviewState) -> GitHubReview {
         association: Association::Member,
         bot: false,
         id,
+        at: Some(AT.parse().expect("a moment")),
     }
 }
 
@@ -1017,6 +1035,17 @@ trait Staffs {
     fn fire(&self, sessions: &[&str]);
     /// Writes `changes` as the whole staff log.
     fn log_staff(&self, changes: &[Change]);
+}
+
+/// The hire of the manager running `session`, named by it.
+fn managing(session: &str) -> Change {
+    Change::Hired {
+        at: AT.parse().expect("co's form of a time"),
+        session: session.into(),
+        name: session.into(),
+        role: MANAGER.into(),
+        harness: "claude".into(),
+    }
 }
 
 /// The hire of the member running `session`, named by it.
@@ -2771,7 +2800,7 @@ trait MailroomFolder {
     fn room(&self, records: &[Record]) -> Arc<Room>;
 }
 
-impl MailroomFolder for tempfile::TempDir {
+impl MailroomFolder for TempDir {
     fn room(&self, records: &[Record]) -> Arc<Room> {
         let history = History {
             tasks: "9a8b7c".into(),
@@ -3112,4 +3141,225 @@ fn a_daemon_started_after_a_merge_answers_its_merge_line() {
             .collect()
     });
     assert_eq!(queue, Vec::<String>::new());
+}
+
+/// The item `n`, which the manager `by` added at [`AT`] and which waits on `pr`.
+fn item(n: u32, by: &str, pr: &str) -> Record {
+    Record::Awaited(Awaited {
+        n,
+        by: by.into(),
+        at: AT.parse().expect("a moment"),
+        what: format!("Do {n}."),
+        recommend: Recommend::Yes,
+        pr: Some(pr.parse().expect("a PR")),
+    })
+}
+
+/// The owner's list in a room, and what its managers were told.
+trait OwnersList {
+    /// The numbers on it.
+    fn listed(&self) -> Vec<u32>;
+
+    /// The watcher's messages to `manager`: each text, and when it reaches it.
+    fn told(&self, manager: &str) -> Vec<(String, Wake)>;
+}
+
+impl OwnersList for Room {
+    fn listed(&self) -> Vec<u32> {
+        self.read(|mailroom| mailroom.awaited_items().map(|item| item.n).collect())
+    }
+
+    fn told(&self, manager: &str) -> Vec<(String, Wake)> {
+        let written = self.read(Mailroom::written);
+        let sent = written.messages(manager).expect("the log");
+        sent.iter().map(|sent| (sent.text.clone(), sent.wakes())).collect()
+    }
+}
+
+/// The room in `folder` after `event`, then PR 9's merge, reached a worker that reads `github`, with `items` on the
+/// owner's list.
+fn after(folder: &TempDir, items: &[Record], event: Option<(Kind, u64)>, github: FakeGitHub) -> Arc<Room> {
+    let room = folder.room(items);
+    let settles = Arc::new(RoomNotices {
+        room: Arc::clone(&room),
+        clock: Arc::new(Stopped),
+    });
+    let watched = Watched::settling(github, false, |_, _| {}, settles);
+    if let Some((kind, number)) = event {
+        watched.event(kind, Some(number));
+    }
+    // One worker takes news in order, so PR 9's merge told means the start's reads and the event before are done.
+    watched.event(Kind::PullRequest, Some(9));
+    assert_eq!(watched.next(), watched.merged());
+    room
+}
+
+/// [`twelve_settled`]'s GitHub, PR 12 with `reviews`.
+fn twelve_reviewed(state: PrState, reviews: Vec<GitHubReview>) -> FakeGitHub {
+    FakeGitHub {
+        posted: [(pr(12), reviews)].into(),
+        ..twelve_settled(state)
+    }
+}
+
+/// Two managers' items wait on PR 12, one on PR 13. Break: tell each item apart, and the manager of two reads two
+/// messages of one merge.
+#[test]
+fn a_merge_or_a_close_takes_its_items_off_and_tells_each_manager_once_what_ended() {
+    let items = [
+        item(1, "local_manager", &pr(12)),
+        item(2, "local_manager", &pr(13)),
+        item(3, "local_manager", &pr(12)),
+        item(4, "local_second", &pr(12)),
+    ];
+    for (state, ended) in [
+        (PrState::Merged, format!("was merged by {OWNER_LOGIN}")),
+        (PrState::Closed, "was closed unmerged".to_owned()),
+    ] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let room = after(&folder, &items, Some((Kind::PullRequest, 12)), twelve_settled(state));
+        assert_eq!(room.listed(), [2]);
+        let off = format!("{} {ended} at {AT}. Off the owner's list:", pr(12));
+        assert_eq!(
+            room.told("local_manager"),
+            [(format!("{off}\n- 1: Do 1.\n- 3: Do 3."), Wake::Now)]
+        );
+        assert_eq!(room.told("local_second"), [(format!("{off}\n- 4: Do 4."), Wake::Now)]);
+    }
+}
+
+/// Break: take every approval, or one by whoever may review, and the item goes with the owner's word still missing.
+#[test]
+fn only_the_owners_approval_since_the_item_was_added_takes_it_off() {
+    let approved = |author: &str| review(author, 7, ReviewState::Approved);
+    let earlier = GitHubReview {
+        at: Some("2026-12-17T00:00:00+00:00".parse().expect("a moment")),
+        ..approved(OWNER_LOGIN)
+    };
+    let dismissed = review(OWNER_LOGIN, 7, ReviewState::Dismissed);
+    for (posted, listed) in [
+        (approved(OWNER_LOGIN), vec![]),
+        (approved("bo"), vec![1]),
+        (earlier, vec![1]),
+        (dismissed, vec![1]),
+    ] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let room = after(
+            &folder,
+            &[item(1, "local_manager", &pr(12))],
+            Some((Kind::PullRequestReview, 12)),
+            twelve_reviewed(PrState::Open, vec![posted.clone()]),
+        );
+        assert_eq!(room.listed(), listed, "{posted:?}");
+        let told = room.told("local_manager");
+        assert_eq!(told.len(), 1 - listed.len(), "{told:?}");
+        if let [(text, _)] = told.as_slice() {
+            assert!(text.contains(&format!("was approved by {OWNER_LOGIN} at ")), "{text}");
+        }
+    }
+}
+
+/// No webhook says what came while the daemon was down. Break: leave the items out of the start's read.
+#[test]
+fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
+    let items = [item(1, "local_manager", &pr(12))];
+    let approval = vec![review(OWNER_LOGIN, 7, ReviewState::Approved)];
+    for github in [
+        twelve_settled(PrState::Merged),
+        twelve_reviewed(PrState::Open, approval),
+    ] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let room = after(&folder, &items, None, answering_at_start(github));
+        assert_eq!(room.listed(), Vec::<u32>::new());
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    let room = after(&folder, &items, None, answering_at_start(twelve_settled(PrState::Open)));
+    assert_eq!(room.listed(), [1], "open and not approved");
+}
+
+/// Merges in any repo, told to the route.
+trait Merges {
+    /// Hands the route the merge of `url`.
+    fn merge_of(&self, url: &str);
+}
+
+impl Merges for Watched {
+    fn merge_of(&self, url: &str) {
+        let pr: PullRequestRef = url.parse().expect("a PR");
+        let event = GitHubEvent {
+            delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+            kind: Kind::PullRequest,
+            repo: pr.repo,
+            number: Some(pr.number),
+            head: None,
+        };
+        let event = to_raw_value(&event).expect("an event's JSON");
+        assert_eq!(self.notices.asked(&event), Reply::Answer(()));
+    }
+}
+
+/// What a standing manager hears of `url`, linked and merged by `by`, with `items` on the owner's list: each text the
+/// worker tells it, then each the list's end told it.
+fn manager_hears(url: &str, by: &str, items: &[Record]) -> (Vec<String>, Vec<String>) {
+    let mail = tempfile::tempdir().expect("a folder");
+    let room = mail.room(items);
+    let settles = Arc::new(RoomNotices {
+        room: Arc::clone(&room),
+        clock: Arc::new(Stopped),
+    });
+    let merge = Settlement {
+        by: by.into(),
+        at: Some(AT.parse().expect("a moment")),
+        ..settlement(PrState::Merged)
+    };
+    let github = FakeGitHub {
+        settled: [(url.to_owned(), merge), (URL.to_owned(), settlement(PrState::Merged))].into(),
+        ..merged()
+    };
+    let staffed = |folder: &TaskFolder, task: &Task| {
+        folder.log_staff(&[managing("local_boss")]);
+        folder.link(&task.id, url);
+    };
+    let watched = Watched::settling(github, false, staffed, settles);
+    watched.merge_of(url);
+    watched.merge_of(url);
+    watched.event(Kind::PullRequest, Some(9));
+    let mut heard = Vec::new();
+    loop {
+        let next = watched.next();
+        if next == watched.merged() {
+            break;
+        }
+        if next.0 == "local_boss" {
+            assert_eq!(next.2, Wake::Now);
+            heard.push(next.1.replace(&watched.task, "T"));
+        }
+    }
+    (
+        heard,
+        room.told("local_boss").into_iter().map(|(text, _)| text).collect(),
+    )
+}
+
+/// The owner alone merges `acme/infra`, the company the task's repo. Break: tell the managers of every merge, and each
+/// of the company's own wakes them; or tell a merge its item told already, and they read it twice.
+#[test]
+fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
+    const INFRA: &str = "https://github.com/acme/infra/pull/46";
+    let merge = format!("{INFRA} was merged by {OWNER_LOGIN} at {AT}.");
+
+    assert_eq!(
+        manager_hears(INFRA, OWNER_LOGIN, &[]),
+        (vec![format!("T: {merge}")], vec![])
+    );
+    assert_eq!(
+        manager_hears(INFRA, OWNER_LOGIN, &[item(1, "local_boss", INFRA)]),
+        (vec![], vec![format!("{merge} Off the owner's list:\n- 1: Do 1.")])
+    );
+    assert_eq!(manager_hears(INFRA, "bo", &[]), (vec![], vec![]), "a colleague's merge");
+    assert_eq!(
+        manager_hears(&pr(12), OWNER_LOGIN, &[]),
+        (vec![], vec![]),
+        "the company's merge"
+    );
 }

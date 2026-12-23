@@ -132,8 +132,8 @@ impl Sending {
         // daemon's start reads every PR an ask waits on.
         if let Until::Settled(pr) = &until {
             match self.settlements.settled(pr) {
-                Ok(false) => {}
-                Ok(true) => {
+                Ok(None) => {}
+                Ok(Some(_)) => {
                     return Err(Refusal::new(format!(
                         "{pr} is merged or closed already: {item} would wait for nothing"
                     )));
@@ -194,8 +194,8 @@ impl Sending {
     /// the next webhook or the daemon's next start.
     fn settled_meanwhile(&self, pr: &PullRequestRef) {
         match self.settlements.settled(pr) {
-            Ok(false) => {}
-            Ok(true) => {
+            Ok(None) => {}
+            Ok(Some(_)) => {
                 if let Err(error) = self.room.settle(pr, self.now(), None) {
                     tracing::warn!(%pr, %error, "queue.resolve: a PR that settled during its park did not log");
                 }

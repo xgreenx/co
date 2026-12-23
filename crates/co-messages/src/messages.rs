@@ -12,11 +12,11 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, PythonJson};
+use co_core::{At, CompanySession, MANAGER, PullRequestRef, PythonJson};
 use co_store::roster::Directory;
 use serde::Serialize;
 
-use record::{Merge, MergeLine, MessageId, Sent, Wake};
+use record::{Awaited, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
 
@@ -89,6 +89,24 @@ impl MergeLine {
             text,
             at,
             wake,
+        }
+    }
+}
+
+impl Awaited {
+    /// The watcher's message to `by`, who added `items`, that `ending` of `pr` at `at` took them off the owner's list.
+    /// It prompts: what waited on the owner goes on now.
+    pub(crate) fn ended(by: &str, items: &[&Awaited], pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
+        let mut text = format!("{pr} {ending} at {at}. Off the owner's list:");
+        for item in items {
+            text.push_str(&format!("\n- {}: {}", item.n, item.what));
+        }
+        WatcherNotice {
+            address: by.to_owned(),
+            to: vec![by.to_owned()],
+            text,
+            at,
+            wake: Wake::Now,
         }
     }
 }

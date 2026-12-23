@@ -13,6 +13,7 @@
 /// Each area's commands, one clap enum per area. Each top-level name belongs to one area.
 pub mod cmd {
     pub mod agent;
+    pub mod awaited;
     pub mod check;
     pub mod company;
     pub mod daemon;
@@ -57,11 +58,11 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::{
-    agent::AgentArgs, check::CheckArgs, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
-    hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, live::LiveArgs,
-    memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs,
-    staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs,
-    watch::WatchArgs,
+    agent::AgentArgs, awaited::WaitCommand, check::CheckArgs, company::CompanyArgs, daemon::DaemonArgs,
+    fidelity::FidelityArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
+    live::LiveArgs, memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, settings::SettingsArgs,
+    shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
+    usage::UsageArgs, watch::WatchArgs,
 };
 use co_core::company::SAMPLE;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
@@ -627,6 +628,9 @@ pub enum Area {
     /// `msg`: the company's messages.
     #[command(flatten)]
     Msg(MsgArgs),
+    /// The owner's list: what waits on the owner now. A manager adds an item and takes it off.
+    #[command(subcommand)]
+    Wait(WaitCommand),
     /// `next` and `hook-listen`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
@@ -684,6 +688,7 @@ impl Command for Area {
             Area::Timeout(args) => args.queue(),
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
+            Area::Wait(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
@@ -719,6 +724,7 @@ impl Command for Area {
             Area::Timeout(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
+            Area::Wait(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),

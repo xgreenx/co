@@ -342,7 +342,9 @@ impl Queues {
                 | Record::Genesis(_)
                 | Record::Imported(_)
                 | Record::Gated(_)
-                | Record::Ungated(_) => {}
+                | Record::Ungated(_)
+                | Record::Awaited(_)
+                | Record::AwaitedDone(_) => {}
             }
         }
         queues

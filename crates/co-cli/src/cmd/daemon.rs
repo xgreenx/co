@@ -421,6 +421,7 @@ impl Daemon {
             staff,
             limits: self.limits()?,
             github,
+            merges: self.config.approvals.merge.clone(),
             ledgers: Ledgers {
                 notices: notify.clone(),
                 settles: notify,

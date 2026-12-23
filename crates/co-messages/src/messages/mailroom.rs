@@ -4,7 +4,7 @@
 //! edited, added or removed outside the daemon stops the next start at that line. The chain has no key: a writer that
 //! recomputes it from the edited line on passes, and keeping other writers out of the folder is what stops one.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt, FileExt as _};
@@ -19,7 +19,8 @@ use thiserror::Error;
 use super::inbox::Inbox;
 use super::recent::Recent;
 use super::record::{
-    Genesis, Imported, Merge, MergeLine, Merged, MessageId, Parked, Read, Record, Sent, Settled, Switch, Until,
+    Awaited, AwaitedDone, Ending, Genesis, Imported, Merge, MergeLine, Merged, MessageId, Parked, Read, Record, Sent,
+    Settled, Switch, Until,
 };
 use super::traffic::Traffic;
 use crate::envelope::{Prompting, Seq};
@@ -520,6 +521,49 @@ impl Mailroom {
         records
     }
 
+    /// The items on the owner's list, in the order added.
+    pub fn awaited_items(&self) -> impl Iterator<Item = &Awaited> {
+        self.index.items.values()
+    }
+
+    /// How often the owner's list changed since the log's start: it tells one state of the list from another, over a
+    /// restart too.
+    pub fn list_changes(&self) -> u64 {
+        self.index.list_changes
+    }
+
+    /// The number the next item on the owner's list gets.
+    pub(crate) fn next_item(&self) -> u32 {
+        self.index.last_item.saturating_add(1)
+    }
+
+    /// The items on the owner's list that wait on `pr`, in the order added.
+    pub fn items_on(&self, pr: &PullRequestRef) -> impl Iterator<Item = &Awaited> {
+        self.awaited_items().filter(move |item| item.pr.as_ref() == Some(pr))
+    }
+
+    /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
+    /// one message to each manager who added one; those managers. An approval ends no item added after it.
+    pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> (Vec<Record>, Vec<String>) {
+        let over = |item: &&Awaited| !matches!(ending, Ending::Approved(_)) || item.at <= at;
+        let mut records = Vec::new();
+        let mut adders: BTreeMap<&str, Vec<&Awaited>> = BTreeMap::new();
+        for item in self.items_on(pr).filter(over) {
+            records.push(Record::AwaitedDone(AwaitedDone {
+                n: item.n,
+                at,
+                ending: ending.clone(),
+            }));
+            adders.entry(&item.by).or_default().push(item);
+        }
+        let mut id = self.next_id();
+        for (by, items) in &adders {
+            records.push(Record::Sent(Awaited::ended(by, items, pr, ending, at).sent(id)));
+            id = id.next();
+        }
+        (records, adders.into_keys().map(str::to_owned).collect())
+    }
+
     /// Each member with asks in its queue at `now`, and those asks in the order logged, by member.
     pub fn queues(&self, now: At) -> Vec<(&str, Vec<&Sent>)> {
         let mut queues: Vec<(&str, Vec<&Sent>)> = self
@@ -821,6 +865,12 @@ struct Index {
     merging: HashMap<PullRequestRef, Vec<MergeLine>>,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
+    /// The items on the owner's list, by their numbers.
+    items: BTreeMap<u32, Awaited>,
+    /// The number of the last item put on the owner's list; 0 before the first.
+    last_item: u32,
+    /// How many records changed the owner's list.
+    list_changes: u64,
     /// How many messages are folded: the place in the log of the last one.
     places: u64,
     /// How many records are folded, of every kind: each append and each read mark moves it.
@@ -911,6 +961,15 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
+            Record::Awaited(item) => {
+                self.last_item = self.last_item.max(item.n);
+                self.list_changes += 1;
+                self.items.insert(item.n, item.clone());
+            }
+            Record::AwaitedDone(AwaitedDone { n, .. }) => {
+                self.list_changes += 1;
+                self.items.remove(n);
+            }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
             Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) => {}

@@ -522,7 +522,7 @@ struct Words {
 }
 
 /// Each served command meets the queue as its own `queue` says. A msg send and `co memory learned`, which clears a closed
-/// task's owed row, resolve, and the other msg commands read; gh-app, staff card, recall and needs read; the
+/// task's owed row, resolve, as the owner's list's changes do, and the other msg commands read; gh-app, staff card, recall and needs read; the
 /// daemon, hook-listen and msg ring, servers launchd starts, never wait on one; a decision or reminder written to the
 /// ledger, every `pr` task action, an approve and the manager's task order are forward steps. Break: answer
 /// `Forward` for the msg area, `co memory learned`, the daemon, hook-listen, msg ring or staff card, or `Read` for the
@@ -540,6 +540,12 @@ fn each_served_command_meets_the_queue_as_it_says() {
         (&["co", "msg", "read", "M-0001"][..], QueueCheck::Read),
         (&["co", "msg", "wait"][..], QueueCheck::Read),
         (&["co", "msg", "ring"][..], QueueCheck::Read),
+        (
+            &["co", "wait", "add", "Pick a name.", "--recommend", "yes"][..],
+            QueueCheck::Resolve,
+        ),
+        (&["co", "wait", "done", "1"][..], QueueCheck::Resolve),
+        (&["co", "wait", "list", "--follow"][..], QueueCheck::Read),
         (&["co", "gh-app", "token", "ada/company"][..], QueueCheck::Read),
         (&["co", "timeout", "30", "gh", "pr", "merge", "1"][..], QueueCheck::Read),
         (
