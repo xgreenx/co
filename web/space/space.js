@@ -68,7 +68,7 @@ const SLOW_PICTURE_MS = 20
  * @returns {Shape}
  */
 export function space(place, open, lost, look = plain) {
-  const renderer = new WebGLRenderer({ powerPreference: 'low-power' })
+  const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
   const off = new AbortController()
   const { signal } = off
   const still = matchMedia('(prefers-reduced-motion: reduce)')
@@ -432,6 +432,7 @@ export function space(place, open, lost, look = plain) {
     }
     for (const one of fresh) one.painted = true
     if (!ready) await heaven.paint?.(renderer)
+    if (!ready) await crew.paint?.()
     for (const one of fresh) if (bodies.get(one.id) === one) await one.planet.paint?.(renderer)
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)

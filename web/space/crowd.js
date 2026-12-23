@@ -32,6 +32,7 @@ export function crowd(flock, spot) {
 
   return {
     object: flock.object,
+    paint: flock.paint,
     /** @param {Parts} now */
     update(now) {
       parts = now
