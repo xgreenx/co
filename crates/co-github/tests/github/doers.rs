@@ -101,6 +101,7 @@ fn merge() -> Act {
     Act::Merge {
         pr: PR.parse().expect("a pull request"),
         head: sha(HEAD),
+        base: "main".into(),
         how: MergeMethod::Squash,
         approves: false,
     }
@@ -376,6 +377,27 @@ fn a_merge_other_than_the_one_started_is_not_done() {
     }
 }
 
+/// Break: compare GitHub's branch with the one read a moment ago instead of the act's, and a pull request turned to
+/// another branch after the owner read it merges there.
+#[test]
+fn a_merge_into_another_branch_than_the_one_read_never_starts() {
+    let script = ScriptedGh::new(&[pull(HEAD, "release", None)]);
+    let refused = Company::new(script.gh()).doers().before(&merge(), &doer("owner"));
+    assert!(matches!(refused, Err(ActError::Stands(_))), "{refused:?}");
+    assert_eq!(writes(&script), 0);
+
+    let script = ScriptedGh::new(&[pull(HEAD, "release", None)]);
+    let before = Before {
+        base: Some("release".into()),
+        ..before(OWNER_LOGIN)
+    };
+    let seen = Company::new(script.gh())
+        .doers()
+        .start(&merge(), &doer("owner"), &before);
+    assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
+    assert_eq!(writes(&script), 0);
+}
+
 /// Break: start on what stood there at the press, not on what stands there now.
 #[test]
 fn nothing_starts_once_the_base_or_the_head_has_changed() {
@@ -438,6 +460,7 @@ fn an_act_of_two_steps_has_no_single_start() {
     let act = Act::Merge {
         pr: PR.parse().expect("a pull request"),
         head: sha(HEAD),
+        base: "main".into(),
         how: MergeMethod::Squash,
         approves: true,
     };
