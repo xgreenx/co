@@ -202,7 +202,7 @@ impl Head {
             title: task.title.clone(),
             step: task.step(),
             place: task.place(),
-            paused: task.paused,
+            paused: task.paused.map(|pause| pause.since),
             merges_without_owner: task.merges_without_owner(),
             prs: reader.prs(task, &repos),
             blockers: reader.blockers(task, &repos),
