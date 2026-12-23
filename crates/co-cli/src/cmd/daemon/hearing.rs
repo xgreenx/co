@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use co_core::company::OWNER;
 use co_core::{Clock, CompanySession, Home, MANAGER, Refusal, SessionRecords, Sessions};
+use co_messages::door::Chats;
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Sent;
 use co_messages::messages::{HELD, WATCHER};
@@ -379,5 +380,11 @@ impl Stops for StoreHearing {
     /// [`StoreHearing::stop_line`]: `msg.stands` reads a person's stop as a wait hears it.
     fn line(&self, member: &CompanySession) -> Option<String> {
         self.stop_line(member)
+    }
+}
+
+impl Chats for StoreHearing {
+    fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal> {
+        StoreHearing::typed(self, member)
     }
 }

@@ -100,7 +100,7 @@ impl<G: GitHub> Requests<G> {
     pub(crate) fn tell(&self, log: &mut Logged, prs: &[PullRequestRef]) -> Result<(), Untold> {
         let task = &self.reviews.task;
         let read = self.staff.read(|index, roster| {
-            let unlinked = |pr: &&PullRequestRef| Linked::find(index, &pr.to_string()).is_none();
+            let unlinked = |pr: &&PullRequestRef| Linked::find(index.open(), &pr.to_string()).is_none();
             let covered = prs.iter().filter(|pr| self.reviews.covers(pr));
             let unlinked: Vec<PullRequestRef> = covered.filter(unlinked).cloned().collect();
             let asked: HashSet<&PullRequestRef> = unlinked.iter().collect();
