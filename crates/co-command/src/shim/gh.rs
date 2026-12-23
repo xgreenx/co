@@ -106,10 +106,9 @@ const GH_READS: [(&str, Option<&[&str]>); 22] = [
 
 /// gh commands the App reads whole where it is installed, by command and subcommand. It is not asked for a pull
 /// request, an issue or a comment, since it takes a member with a private membership for an outsider, nor for checks,
-/// whose commit statuses it may not read, nor for a release, whose drafts it does not see. `run watch` may outlive the
-/// token it starts with, and ends then as it does for a failed run.
+/// whose commit statuses it may not read, nor for a release, whose drafts it does not see.
 const APP_READS: [(&str, &[&str]); 3] = [
-    ("run", &["view", "list", "download"]),
+    ("run", &["view", "list", "watch", "download"]),
     ("workflow", &["view", "list"]),
     ("pr", &["diff"]),
 ];
@@ -317,6 +316,11 @@ impl<'a> GhCall<'a> {
             arg.strip_prefix('-')
                 .is_some_and(|short| short.chars().take_while(|c| *c != 'h').any(|c| c == 't'))
         })
+    }
+
+    /// Whether the call goes on asking until a run ends, with the token it starts with: `gh run watch`.
+    pub(super) fn watches(self) -> bool {
+        self.command() == Some("run") && self.verb() == Some("watch")
     }
 
     /// Whether the call merges a pull request: `gh pr merge`.

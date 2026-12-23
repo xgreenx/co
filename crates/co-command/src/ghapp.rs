@@ -688,6 +688,15 @@ impl InstallationToken {
     }
 }
 
+/// Which reading token a call takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Age {
+    /// The kept one, with at least ten minutes left, else a new one.
+    Kept,
+    /// A new one, whose whole hour is left: for a call that goes on asking with the one it starts with.
+    New,
+}
+
 /// What mints the App's tokens for the shim: the App, or a double in a test.
 pub trait Mint {
     /// An installation token for `owner/name` alone, with at least ten minutes left.
@@ -695,12 +704,12 @@ pub trait Mint {
 
     /// A token that reads every repository of `account` and writes nothing, kept under the account's name, which names
     /// no repository: neither git nor a write is ever answered with it.
-    fn reading(&self, account: &str) -> Result<String, AppError>;
+    fn reading(&self, account: &str, age: Age) -> Result<String, AppError>;
 
     /// The reading token of `account`; none in a company without the App's key, on an account it is not installed on,
     /// and, with a warning, where GitHub or the key refuses. The read then runs on the login `gh` holds.
-    fn reads(&self, account: &str) -> Option<String> {
-        match self.reading(account) {
+    fn reads(&self, account: &str, age: Age) -> Option<String> {
+        match self.reading(account, age) {
             Ok(token) => Some(token),
             Err(AppError::NotInstalled { .. } | AppError::NoKey(_)) => None,
             Err(error) => {
@@ -884,10 +893,12 @@ impl<H: Http, C: Clock> Mint for App<H, C> {
         Ok(granted.token)
     }
 
-    fn reading(&self, account: &str) -> Result<String, AppError> {
+    fn reading(&self, account: &str, age: Age) -> Result<String, AppError> {
         let installation = self.installed_on(account)?;
         let key = self.key()?;
-        if let Some(kept) = self.cache.get(account) {
+        if age == Age::Kept
+            && let Some(kept) = self.cache.get(account)
+        {
             return Ok(kept);
         }
         let ask = TokenAsk {
@@ -908,8 +919,8 @@ impl Mint for Build {
         App::new(AppConfig::load(self)?).token(repo)
     }
 
-    fn reading(&self, account: &str) -> Result<String, AppError> {
-        App::new(AppConfig::load(self)?).reading(account)
+    fn reading(&self, account: &str, age: Age) -> Result<String, AppError> {
+        App::new(AppConfig::load(self)?).reading(account, age)
     }
 }
 

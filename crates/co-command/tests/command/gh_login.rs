@@ -10,7 +10,7 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
-use co_command::ghapp::{AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{MOST_NESTED, NESTED, Shim, ShimError};
 use co_core::Env;
 use co_core::company::OWNER;
@@ -30,8 +30,11 @@ impl Mint for App {
         Ok(format!("app-token-for-{repo}"))
     }
 
-    fn reading(&self, account: &str) -> Result<String, AppError> {
-        Ok(format!("reads-{account}"))
+    fn reading(&self, account: &str, age: Age) -> Result<String, AppError> {
+        Ok(match age {
+            Age::Kept => format!("reads-{account}"),
+            Age::New => format!("reads-{account}-for-an-hour"),
+        })
     }
 }
 
@@ -46,7 +49,7 @@ impl Mint for NoInstallation {
         })
     }
 
-    fn reading(&self, account: &str) -> Result<String, AppError> {
+    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
         self.token(account)
     }
 }
@@ -178,8 +181,7 @@ fn a_read_the_app_sees_whole_runs_with_its_reading_token() {
 #[test]
 fn a_read_the_app_sees_a_part_of_runs_on_the_owners_login() {
     let folder = GhFolder::new(None);
-    let calls: [&[&str]; 14] = [
-        &["run", "watch", "7", "--exit-status", "-R", "ada/company"],
+    let calls: [&[&str]; 13] = [
         &["pr", "view", URL, "--json", "statusCheckRollup"],
         &["pr", "checks", URL],
         &["pr", "list", "-R", "ada/company"],
@@ -217,16 +219,14 @@ fn a_read_that_names_its_repository_takes_no_other_account() {
     }
 }
 
-/// A read that names no repository is of the folder's, which git's remotes name. Break: ask gh for it, a call on the
-/// very login the App spares.
+/// A watch asks with one token until its run ends. Break: give it the kept one, and a run that takes longer than what is
+/// left of that ends the watch as a failed run does.
 #[test]
-fn a_read_in_a_folder_takes_the_account_its_remotes_name() {
+fn a_watch_starts_with_a_new_token() {
     let folder = GhFolder::new(None);
-    let read = |app: &App| folder.env(&["run", "list"], &[], app).expect("an environment");
-    assert_eq!(token(&read(&App::default())), None, "no remote");
-    folder.git(&["init", "-q"]);
-    folder.git(&["config", "remote.origin.url", "https://github.com/Ada/company.git"]);
-    assert_eq!(token(&read(&App::default())), Some(OsStr::new("reads-ada")));
+    let args = ["run", "watch", "7", "--exit-status", "-R", "ada/company"];
+    let env = folder.env(&args, &[], &App::default()).expect("an environment");
+    assert_eq!(token(&env), Some(OsStr::new("reads-ada-for-an-hour")));
 }
 
 #[test]
@@ -273,22 +273,23 @@ fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_th
     assert_eq!(app.asked.borrow().as_slice(), asked);
 }
 
+/// Break: ask gh for the folder's repository at a read, a call on the very login the App spares; or take a write's from
+/// the remotes, which keep the old name of a renamed repository.
 #[test]
-fn a_folder_whose_remotes_name_one_repository_is_not_asked_of_gh() {
+fn a_folders_remotes_name_the_account_of_a_read_and_gh_the_repository_of_a_write() {
     let comment = ["pr", "comment", "9", "-b", "x"];
-    let asked_of_gh = "app-token-for-owner/asked";
-    let cases: [(&[(&str, &str)], &str); 9] = [
+    let cases: [(&[(&str, &str)], Option<&str>); 9] = [
         (
             &[("remote.origin.url", "https://github.com/Ada/Company.git")],
-            "app-token-for-ada/company",
+            Some("reads-ada"),
         ),
         (
             &[("remote.origin.url", "git@github.com:ada/company.git")],
-            "app-token-for-ada/company",
+            Some("reads-ada"),
         ),
         (
             &[("remote.origin.url", "ssh://git@github.com/ada/company")],
-            "app-token-for-ada/company",
+            Some("reads-ada"),
         ),
         (
             &[
@@ -296,28 +297,28 @@ fn a_folder_whose_remotes_name_one_repository_is_not_asked_of_gh() {
                 ("remote.origin.gh-resolved", "base"),
                 ("remote.second.url", "https://github.com/ada/company.git"),
             ],
-            "app-token-for-ada/company",
+            Some("reads-ada"),
         ),
         (
             &[
                 ("remote.origin.url", "https://github.com/ada/company"),
                 ("remote.upstream.url", "https://github.com/grace/company"),
             ],
-            asked_of_gh,
+            None,
         ),
         (
             &[
                 ("remote.origin.url", "https://github.com/ada/company"),
                 ("remote.origin.gh-resolved", "grace/company"),
             ],
-            asked_of_gh,
+            None,
         ),
         (
             &[("remote.origin.url", "https://github.com.example.org/ada/company")],
-            asked_of_gh,
+            None,
         ),
-        (&[("remote.origin.url", "/srv/github.com/ada/company")], asked_of_gh),
-        (&[], asked_of_gh),
+        (&[("remote.origin.url", "/srv/github.com/ada/company")], None),
+        (&[], None),
     ];
     for (config, expected) in cases {
         let folder = GhFolder::new(Some("Owner/Asked"));
@@ -325,8 +326,9 @@ fn a_folder_whose_remotes_name_one_repository_is_not_asked_of_gh() {
         for (key, value) in config {
             folder.git(&["config", key, value]);
         }
-        let env = folder.env(&comment, &[], &App::default()).expect("an environment");
-        assert_eq!(token(&env), Some(OsStr::new(expected)), "{config:?}");
+        let env = |args| folder.env(args, &[], &App::default()).expect("an environment");
+        assert_eq!(token(&env(&["run", "list"])), expected.map(OsStr::new), "{config:?}");
+        assert_eq!(token(&env(&comment)), Some(OsStr::new("app-token-for-owner/asked")));
     }
 }
 

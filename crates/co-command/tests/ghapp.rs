@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_command::ghapp::{
-    Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, GhApp, Http, InstallationToken, JwtHead, LEFT, Mint,
-    Operation, Permissions, Scoped, Signals, TokenAsk, Waits,
+    Age, Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, GhApp, Http, InstallationToken, JwtHead, LEFT,
+    Mint, Operation, Permissions, Scoped, Signals, TokenAsk, Waits,
 };
 use co_command::git::GitSettings;
 use co_core::company::{CHECKOUT, OWNER};
@@ -337,7 +337,10 @@ fn a_token_asks_for_code_pull_requests_and_issues_and_is_refused_with_any_other_
 fn a_reading_token_asks_for_no_write_and_is_refused_with_one() {
     let key = Key::new();
     let github = FakeGitHub::new().granted(Permissions::reading());
-    assert_eq!(key.app(&github).reading("Acme-Labs").expect("a token"), token(1));
+    assert_eq!(
+        key.app(&github).reading("Acme-Labs", Age::Kept).expect("a token"),
+        token(1)
+    );
     assert!(Permissions::reading().0.values().all(|access| access == "read"));
     assert_eq!(
         github.calls(),
@@ -356,11 +359,11 @@ fn a_reading_token_asks_for_no_write_and_is_refused_with_one() {
     narrower.0.shift_remove("checks");
     for granted in [writes, narrower, Permissions::granted()] {
         let github = FakeGitHub::new().granted(granted.clone());
-        let refused = key.app(&github).reading("ada").refusal();
+        let refused = key.app(&github).reading("ada", Age::Kept).refusal();
         assert!(refused.ends_with("; refusing it"), "{granted:?}: {refused}");
     }
     let github = FakeGitHub::new();
-    let refused = key.app(&github).reading("elsewhere").refusal();
+    let refused = key.app(&github).reading("elsewhere", Age::Kept).refusal();
     assert!(refused.ends_with("not elsewhere"), "{refused}");
     assert_eq!(github.calls(), []);
 }
@@ -372,9 +375,12 @@ fn a_kept_reading_token_answers_no_write() {
     let key = Key::new();
     let reads = FakeGitHub::new().granted(Permissions::reading());
     for _ in 0..2 {
-        assert_eq!(key.app(&reads).reading("ada").expect("a token"), token(1));
+        assert_eq!(key.app(&reads).reading("ada", Age::Kept).expect("a token"), token(1));
     }
     assert_eq!(reads.calls().len(), 1);
+    // The kept one may have ten minutes left. Break: answer it here too.
+    key.app(&reads).reading("ada", Age::New).expect("a token");
+    assert_eq!(reads.calls().len(), 2);
     let writes = FakeGitHub::new();
     assert_eq!(key.minted(&writes, REPO).expect("a token"), token(1));
     assert_eq!(writes.calls().len(), 1);

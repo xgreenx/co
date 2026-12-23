@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 
-use co_command::ghapp::{AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Public, Shim, ShimError};
 use co_core::Env;
 use co_fixtures::Program;
@@ -21,7 +21,7 @@ impl Mint for App {
         Ok(format!("app-token-for-{repo}"))
     }
 
-    fn reading(&self, account: &str) -> Result<String, AppError> {
+    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
         Ok(format!("reads-{account}"))
     }
 }

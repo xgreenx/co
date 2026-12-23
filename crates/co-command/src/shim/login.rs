@@ -9,14 +9,14 @@ use std::process;
 use co_core::Env;
 
 use super::{Expanded, GhCall, MOST_NESTED, Shim, ShimEnv, ShimError};
-use crate::ghapp::Mint;
+use crate::ghapp::{Age, Mint};
 
 /// Whose login a gh call runs on.
 enum Login {
     /// The owner's: a read, a shell alias, or a merge no search asks the repository of.
     Owner,
-    /// The App's reading token for this account, or the owner's where it gives none.
-    Read(String),
+    /// The App's reading token of that age for this account, or the owner's login where it gives none.
+    Read(String, Age),
     /// The App's, or the owner's for a merge.
     Write(Write),
 }
@@ -38,7 +38,7 @@ impl Login {
     fn env(&self, env: &Env, mint: &impl Mint) -> Result<Env, ShimError> {
         Ok(match self {
             Login::Write(write) if !write.merges => env.clone().for_gh(Some(&mint.token(&write.repo)?)),
-            Login::Read(account) => env.clone().for_gh(mint.reads(account).as_deref()),
+            Login::Read(account, age) => env.clone().for_gh(mint.reads(account, *age).as_deref()),
             _ => env.clone().for_gh(None),
         })
     }
@@ -79,7 +79,10 @@ impl Shim<'_> {
         }
         let merges = call.merges();
         if call.reads() {
-            return Ok(self.app_account(call).map_or(Login::Owner, Login::Read));
+            let age = if call.watches() { Age::New } else { Age::Kept };
+            return Ok(self
+                .app_account(call)
+                .map_or(Login::Owner, |account| Login::Read(account, age)));
         }
         // A merge needs its repository only where one is searched first.
         if merges && self.public.is_none() {
