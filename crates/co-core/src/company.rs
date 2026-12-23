@@ -144,8 +144,7 @@ impl Here {
     fn get() -> &'static Here {
         match &*HERE {
             Ok(here) => here,
-            // `Settings::check` refused the program before its first command.
-            Err(e) => panic!("{e}"),
+            Err(e) => unreachable!("`Settings::check` refuses such a program at its start: {e}"),
         }
     }
 }
