@@ -134,7 +134,7 @@ struct Record {
 
 /// The refusal of the commit a daemon over `tasks` would start its log from.
 fn refusal(tasks: PathBuf) -> String {
-    let daemon = Daemon::of(Some(tasks)).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::of(&Build::compiled(), Some(tasks)).unwrap_or_else(|e| panic!("{e}"));
     match daemon.commit() {
         Ok(commit) => panic!("the log would start from {commit}"),
         Err(refusal) => refusal.reason().to_owned(),
@@ -148,7 +148,8 @@ fn refusal(tasks: PathBuf) -> String {
 fn a_copy_s_daemon_binds_where_its_commands_with_the_same_home_ask() {
     let store = GitStore::open();
     let home = Path::new("/tmp/elsewhere");
-    let daemon = Daemon::at(Home::at(home), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon =
+        Daemon::at(&Build::compiled(), Home::at(home), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
     let env = Env([
         ("COMPANY_TASKS", store.root().as_os_str()),
         ("HOME", home.as_os_str()),
@@ -242,7 +243,7 @@ fn a_tasks_folder_with_no_git_is_refused_before_its_log_starts() {
 #[test]
 fn a_tasks_work_tree_s_top_starts_its_log_from_its_commit() {
     let store = GitStore::open();
-    let daemon = Daemon::of(Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::of(&Build::compiled(), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(daemon.commit().unwrap_or_else(|e| panic!("{e}")), store.base);
 }
 
@@ -623,13 +624,14 @@ impl Printed for process::Output {
 fn a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log() {
     if let (Some(home), Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS)) {
         let home = Home::at(home);
-        return serve(Daemon::at(home, Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
+        return serve(Daemon::at(&Build::compiled(), home, Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
     }
     if let (Some(home), Some(socket), Ok(route)) = (env::var_os(SEND_HOME), env::var_os(SEND_SOCKET), env::var(ASK)) {
         return Asker { home, socket }.asks(&route);
     }
     let (store, home, claude) = lab();
-    let daemon = Daemon::at(Home::at(home.path()), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::at(&Build::compiled(), Home::at(home.path()), Some(store.root().to_owned()))
+        .unwrap_or_else(|e| panic!("{e}"));
     fs::create_dir_all(daemon.folder()).unwrap_or_else(|e| panic!("{e}"));
     let turn = File::create(daemon.folder().join("start.lock")).unwrap_or_else(|e| panic!("{e}"));
     turn.lock().unwrap_or_else(|e| panic!("{e}"));
@@ -666,7 +668,7 @@ fn a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log(
 fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing() {
     if let (Some(home), Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS)) {
         let home = Home::at(home);
-        return serve(Daemon::at(home, Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
+        return serve(Daemon::at(&Build::compiled(), home, Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
     }
     if let (Some(home), Some(socket), Ok(text)) =
         (env::var_os(SEND_HOME), env::var_os(SEND_SOCKET), env::var(SEND_TEXT))
@@ -674,7 +676,8 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
         return Asker { home, socket }.sends(text);
     }
     let (store, home, claude) = lab();
-    let daemon = Daemon::at(Home::at(home.path()), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::at(&Build::compiled(), Home::at(home.path()), Some(store.root().to_owned()))
+        .unwrap_or_else(|e| panic!("{e}"));
     let log = daemon.folder().join("events.jsonl");
 
     let first = Serving::start(home.path(), store.root());
@@ -723,7 +726,8 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
 #[test]
 fn a_daemon_ended_by_sigterm_saves_its_transcript_reads() {
     let (store, home, _) = lab();
-    let daemon = Daemon::at(Home::at(home.path()), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::at(&Build::compiled(), Home::at(home.path()), Some(store.root().to_owned()))
+        .unwrap_or_else(|e| panic!("{e}"));
     let ended = Serving::start(home.path(), store.root()).terminate();
     assert!(ended.success(), "the daemon ended by the signal's default: {ended}");
     let saved = fs::metadata(daemon.reads()).map(|saved| saved.is_file());
@@ -740,7 +744,8 @@ fn a_daemon_ended_by_sigterm_saves_its_transcript_reads() {
 #[test]
 fn a_daemon_whose_log_does_not_open_ends() {
     let (store, home, _) = lab();
-    let daemon = Daemon::at(Home::at(home.path()), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::at(&Build::compiled(), Home::at(home.path()), Some(store.root().to_owned()))
+        .unwrap_or_else(|e| panic!("{e}"));
     let history = History {
         tasks: "9a8b7c".into(),
         log: Vec::new(),
@@ -769,7 +774,7 @@ fn a_daemon_whose_log_does_not_open_ends() {
 #[test]
 fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
     if let (None, Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS)) {
-        return serve(Daemon::of(Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
+        return serve(Daemon::of(&Build::compiled(), Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
     }
     let (store, home, claude) = lab();
     let id = StoreId::of(store.root()).unwrap_or_else(|e| panic!("{e}"));
@@ -779,7 +784,8 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
     let (whoami, sent) = send(&claude, home.path(), &socket, "from the lab");
     serving.crash();
     assert_eq!(whoami, dev());
-    let lab = Daemon::at(Home::at(home.path()), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let lab = Daemon::at(&Build::compiled(), Home::at(home.path()), Some(store.root().to_owned()))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(lab.socket(), socket);
     let room = Mailroom::open(&lab.folder()).unwrap_or_else(|e| panic!("{e}"));
     let logged: Vec<_> = room.inbox("local_peer").unread().map(|message| message.id).collect();
@@ -799,7 +805,8 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
         return Asker { home, socket }.delivers(&step);
     }
     let (store, home, claude) = lab();
-    let daemon = Daemon::at(Home::at(home.path()), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::at(&Build::compiled(), Home::at(home.path()), Some(store.root().to_owned()))
+        .unwrap_or_else(|e| panic!("{e}"));
     let step = |session: &str, step: &str| {
         Command::new(&claude)
             .args(["--exact", DELIVERS, "--nocapture"])

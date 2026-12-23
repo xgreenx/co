@@ -147,9 +147,9 @@ impl CliCommand for DaemonArgs {
 
     /// Runs the daemon; it returns when its socket fails or its log does not open, or on SIGTERM or SIGHUP with the
     /// signal's exit status.
-    fn run(self, _ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let unwound = Unwound::hold().map_err(|e| Refusal::new(format!("co daemon: the signals: {e}")))?;
-        let started = Daemon::of(self.tasks)?.start()?;
+        let started = Daemon::of(ctx.company.build(), self.tasks)?.start()?;
         tracing::info!("co daemon: serving on {}", started.socket.display());
         started.serve(&unwound)?;
         Ok(unwound
@@ -286,21 +286,21 @@ pub struct Daemon {
 
 impl Daemon {
     /// The store in `tasks`, the top of a tasks branch's work tree such as a copy for a test, else the company's,
-    /// from the main checkout of the build this binary was compiled in.
-    pub fn of(tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
+    /// from the main checkout `build` lies in.
+    pub fn of(build: &Build, tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
         let home = Home::of_env().map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))?;
-        Daemon::at(home, tasks)
+        Daemon::at(build, home, tasks)
     }
 
     /// [`Daemon::of`] started with `HOME` at `home`, under which a copy's daemon keeps all it keeps.
-    pub fn at(home: Home, tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
+    pub fn at(build: &Build, home: Home, tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
         if tasks.is_none() {
             crate::Company::serves_one()?;
         }
-        Daemon::over(&Build::compiled(), home, tasks)
+        Daemon::over(build, home, tasks)
     }
 
-    /// [`Daemon::at`] for the company whose build folder is `build`.
+    /// [`Daemon::at`] without asking whether this binary may open a company's own store.
     pub fn over(build: &Build, home: Home, tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
         let company = tasks.is_none();
         let kind = match company {
