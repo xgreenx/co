@@ -92,9 +92,12 @@ impl Post {
         self.desk.resolve(who, answer)
     }
 
-    /// The ids of the asks that wait for `who`.
-    fn asked(&self, who: &'static str) -> Vec<String> {
-        self.desk.open(who).iter().map(|item| format!("{item:?}")).collect()
+    /// The asks that wait for `who`'s answer.
+    fn asked(&self, who: &str) -> Vec<MessageId> {
+        let now = self.desk.sending.clock.now().into();
+        self.desk
+            .room
+            .read(|mailroom| mailroom.inbox(who).queue(now).map(|sent| sent.id).collect())
     }
 }
 
@@ -129,8 +132,8 @@ fn a_line_asks_its_member_once_and_the_managers_get_a_copy() {
     }
     assert_eq!((ask.to.as_slice(), ask.notice), ([ME.to_owned()].as_slice(), false));
     assert_eq!((copy.to.as_slice(), copy.notice), ([BOSS.to_owned()].as_slice(), true));
-    assert_eq!(post.asked(ME).len(), 1);
-    assert_eq!(post.asked(BOSS), Vec::<String>::new());
+    assert_eq!(post.asked(ME), [ask.id]);
+    assert_eq!(post.asked(BOSS), []);
     post.mail.deliver().expect("nothing is left");
     assert_eq!(post.messages(ask.word().expect("a word")).len(), 2);
 }
@@ -209,7 +212,7 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
         (["W-0001".to_owned()].as_slice(), Some(sent[0].id))
     );
     assert_eq!(answer.address, "owner");
-    assert_eq!(post.asked(ME), Vec::<String>::new());
+    assert_eq!(post.asked(ME), []);
     // More to say, and the manager's word on its copy.
     for (who, item) in [(ME, &sent[0]), (BOSS, &sent[1])] {
         let Ok(Resolved::Sent(more)) = post.answer(who, item.id, "And it is clean.", false) else {
