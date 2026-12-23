@@ -7,7 +7,7 @@ use serde::de::IgnoredAny;
 
 use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStatus, WorkflowRun};
 use crate::github::graphql::Post;
-use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Note, Writer};
+use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Note, WrittenBy};
 use crate::github::stamp::Stamp;
 use crate::github::state::ReviewState;
 
@@ -101,7 +101,7 @@ pub(crate) struct Pull {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Written {
     #[serde(flatten)]
-    writer: Writer,
+    writer: WrittenBy,
     body: Option<String>,
 }
 

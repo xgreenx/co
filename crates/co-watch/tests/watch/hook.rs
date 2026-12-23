@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered};
 use co_github::Posted;
-use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, Outside};
+use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, OutsidePost};
 use co_watch::hook::{
     Arrivals, BODIES, BODY_MAX, CONNECTIONS, HEAD_DEADLINE, Kind, Listener, READ_DEADLINE, Secret, SecretError, Status,
 };
@@ -553,7 +553,7 @@ fn a_comment_from_outside_a_public_repository_is_handed_on_by_its_number_and_its
         )
     };
     let from = |by: By| {
-        Some(Outside {
+        Some(OutsidePost {
             posted: Posted::Comment(5),
             by,
         })

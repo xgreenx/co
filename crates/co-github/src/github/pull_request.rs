@@ -47,13 +47,13 @@ impl Association {
 
 /// Who wrote a review or a comment, as the REST API and a webhook name them.
 #[derive(Debug, Default, Deserialize)]
-pub struct Writer {
+pub struct WrittenBy {
     /// None for a deleted account.
     pub(crate) user: Option<Author>,
     author_association: Option<Association>,
 }
 
-impl Writer {
+impl WrittenBy {
     /// Its tie to the repository.
     pub(crate) fn association(&self) -> Association {
         self.author_association.unwrap_or_default()

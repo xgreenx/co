@@ -3,7 +3,7 @@
 use crate::hook::{Delivery, Kind};
 use co_core::daemon::Route;
 use co_core::{MemberName, Refusal, Repo, Sha};
-use co_github::{Posted, Writer};
+use co_github::{Posted, WrittenBy};
 use co_messages::envelope::MessageId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -57,12 +57,12 @@ pub struct GitHubEvent {
     pub head: Option<Sha>,
     /// The comment or review the event is of, when none of the repository's own people wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outside: Option<Outside>,
+    pub outside: Option<OutsidePost>,
 }
 
 /// A comment or a review by somebody GitHub does not count among the repository's own people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Outside {
+pub struct OutsidePost {
     /// The comment or the review.
     pub posted: Posted,
     /// Who wrote it.
@@ -84,7 +84,7 @@ pub enum By {
 
 impl By {
     /// Whom `writer` names.
-    pub(crate) fn of(writer: &Writer) -> By {
+    pub(crate) fn of(writer: &WrittenBy) -> By {
         match writer.contributor() {
             _ if writer.bot() => By::Bot,
             Some(id) => By::Contributor(id),

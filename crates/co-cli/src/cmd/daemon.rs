@@ -21,7 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use co_command::ghapp::{App, AppConfig, Asked, Heard, Pace};
+use co_command::ghapp::{App, AppConfig, Asked, Told, Waits};
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
@@ -147,7 +147,7 @@ impl CliCommand for DaemonArgs {
 struct Missed {
     app: App,
     asked: Asked,
-    heard: Heard,
+    told: Told,
 }
 
 /// A daemon that holds its mailroom's writer lock and its socket bound, until it is dropped; it opens its log once it
@@ -203,7 +203,7 @@ impl Started {
                     if let Some(missed) = missed {
                         thread::Builder::new()
                             .name("co missed".to_owned())
-                            .spawn(move || missed.app.follow(&missed.asked, &missed.heard, Pace::DAEMON))
+                            .spawn(move || missed.app.follow(&missed.asked, &missed.told, Waits::DAEMON))
                             .map_err(|e| Refusal::new(format!("co daemon: the missed deliveries' thread: {e}")))?;
                     }
                     Ok(())
@@ -362,7 +362,7 @@ impl Daemon {
             hearing: routes.hearing(),
             reads: self.reads(),
             tally,
-            missed: self.missed(Heard { arrived, missed }),
+            missed: self.missed(Told { arrived, missed }),
         })
     }
 
@@ -521,7 +521,7 @@ impl Daemon {
 
     /// The App `app.toml` names, for the company's daemon alone: only its listener takes GitHub's events. None, and an
     /// error in the log, where the App's config does not load.
-    fn missed(&self, heard: Heard) -> Option<Missed> {
+    fn missed(&self, told: Told) -> Option<Missed> {
         if !self.company {
             return None;
         }
@@ -531,7 +531,7 @@ impl Daemon {
         Some(Missed {
             app: App::new(config),
             asked: Asked::of(&self.home.state_dir(&self.id)),
-            heard,
+            told,
         })
     }
 

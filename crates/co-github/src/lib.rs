@@ -24,7 +24,8 @@ pub use github::gh::Gh;
 pub use github::login::{FirstLine, Login};
 pub use github::pull_request::{
     Activity, Asked, Association, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod,
-    MergeMethods, MergeState, Note, Outcome, PinState, Posted, PullRequest, SearchHit, SearchKind, Settlement, Writer,
+    MergeMethods, MergeState, Note, Outcome, PinState, Posted, PullRequest, SearchHit, SearchKind, Settlement,
+    WrittenBy,
 };
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
 pub use github::{ByPr, GitHub, Merger};

@@ -2,10 +2,10 @@
 //! other field is skipped unread, but for who wrote a comment or a review, so no title, body, branch name or login
 //! leaves the listener.
 
-use crate::event::{By, GitHubEvent, Outside};
+use crate::event::{By, GitHubEvent, OutsidePost};
 use crate::hook::delivery::{Delivery, Kind};
 use co_core::{Repo, Sha};
-use co_github::{Posted, Writer};
+use co_github::{Posted, WrittenBy};
 use serde::Deserialize;
 
 /// The fields of a delivery's JSON body the listener reads.
@@ -35,13 +35,13 @@ struct Repository {
 struct Wrote {
     id: u64,
     #[serde(flatten)]
-    writer: Writer,
+    writer: WrittenBy,
 }
 
 impl Wrote {
     /// What it is to the daemon as `posted` on a repository, unless one of the repository's own people wrote it.
-    fn outside(&self, posted: impl FnOnce(u64) -> Posted) -> Option<Outside> {
-        (!self.writer.inside()).then(|| Outside {
+    fn outside(&self, posted: impl FnOnce(u64) -> Posted) -> Option<OutsidePost> {
+        (!self.writer.inside()).then(|| OutsidePost {
             posted: posted(self.id),
             by: By::of(&self.writer),
         })

@@ -23,7 +23,7 @@ const ANSWERED: SignedDuration = SignedDuration::from_secs(10);
 
 /// The waits before GitHub is asked for what the listener may have missed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pace {
+pub struct Waits {
     /// The first, by whose end GitHub lists the attempts nobody answered as failed. Each further ask waits twice the
     /// wait before it.
     pub first: Duration,
@@ -31,17 +31,17 @@ pub struct Pace {
     pub longest: Duration,
 }
 
-impl Pace {
+impl Waits {
     /// The daemon's: a missed event comes ten minutes late at the most, for six asks an hour while the listener keeps
     /// missing some.
-    pub const DAEMON: Pace = Pace {
+    pub const DAEMON: Waits = Waits {
         first: ANSWERED.unsigned_abs(),
         longest: Duration::from_secs(600),
     };
 }
 
 /// What the App waits on to ask for failed deliveries again.
-pub struct Heard {
+pub struct Told {
     /// Each event the listener hands on, at which a failed ask runs again.
     pub arrived: Receiver<()>,
     /// Each word of the listener's that it may have missed some, on a channel of one place.
@@ -101,21 +101,21 @@ impl Asked {
 }
 
 impl<H: Http, C: Clock> App<H, C> {
-    /// [`App::bring`] now, and again after each word of missed events, one ask at a time at `pace`: what is missed
+    /// [`App::bring`] now, and again after each word of missed events, one ask at a time at `waits`: what is missed
     /// while an ask waits or runs makes one more after it. Returns once nobody can tell of any.
     #[expect(
         clippy::disallowed_methods,
         reason = "nothing announces that GitHub gave up on an attempt; it does so in a time of its own"
     )]
-    pub fn follow(&self, asked: &Asked, heard: &Heard, pace: Pace) {
-        self.bring(asked, &heard.arrived);
-        while heard.missed.recv().is_ok() {
-            let mut wait = pace.first;
+    pub fn follow(&self, asked: &Asked, told: &Told, waits: Waits) {
+        self.bring(asked, &told.arrived);
+        while told.missed.recv().is_ok() {
+            let mut wait = waits.first;
             loop {
                 thread::sleep(wait);
-                self.bring(asked, &heard.arrived);
-                match heard.missed.recv_timeout(pace.longest) {
-                    Ok(()) => wait = (wait * 2).min(pace.longest),
+                self.bring(asked, &told.arrived);
+                match told.missed.recv_timeout(waits.longest) {
+                    Ok(()) => wait = (wait * 2).min(waits.longest),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return,
                 }

@@ -14,7 +14,7 @@
 //! or notice left untold is kept, each once, and told first at the next event the worker takes. A panic while telling
 //! drops the news it held, and the worker goes on to the next.
 
-use crate::event::{By, GitHubEvent, GitHubRoute, Outside};
+use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost};
 use crate::hook::delivery::Kind;
 use crate::hook::logged::Logged;
 use crate::hook::pushed::Pushed;
@@ -330,7 +330,7 @@ enum Item {
     /// A PR, for this news of it.
     Pr(PullRequestRef, News),
     /// A comment or a review from outside the repository, which this news of a PR is of.
-    Outside(PullRequestRef, News, Outside),
+    Outside(PullRequestRef, News, OutsidePost),
     /// The runs at a commit of a repository that no one PR's head is, for a release's.
     Runs(Repo, Sha),
     /// The issues of a repository, for one somebody is to be told of.
@@ -498,7 +498,7 @@ impl<G: GitHub> Teller<G> {
 
     /// Whether one of the repository's own people wrote `outside` on `pr` after all: a contributor GitHub is asked
     /// about once.
-    fn insider(&mut self, pr: &PullRequestRef, outside: &Outside) -> Result<bool, Untold> {
+    fn insider(&mut self, pr: &PullRequestRef, outside: &OutsidePost) -> Result<bool, Untold> {
         let By::Contributor(id) = outside.by else {
             return Ok(false);
         };
@@ -516,7 +516,7 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells the member an open task names for `pr` where `outside` stands, unless a bot wrote it or a link of the PR
     /// was told within the [`HOUR`]. No GitHub call.
-    fn link(&mut self, pr: &PullRequestRef, outside: &Outside) -> Result<(), Untold> {
+    fn link(&mut self, pr: &PullRequestRef, outside: &OutsidePost) -> Result<(), Untold> {
         let now = self.clock.now();
         let told = self.outside.get(pr);
         if outside.by == By::Bot || told.is_some_and(|told| now.duration_since(*told) < HOUR) {

@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_command::ghapp::{
-    Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, GhApp, Heard, Http, InstallationToken, JwtHead,
-    LEFT, Mint, Operation, Pace, Permissions, Scoped, TokenAsk,
+    Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, GhApp, Http, InstallationToken, JwtHead, LEFT, Mint,
+    Operation, Permissions, Scoped, TokenAsk, Told, Waits,
 };
 use co_command::git::GitSettings;
 use co_core::company::{CHECKOUT, OWNER};
@@ -1137,16 +1137,16 @@ fn a_hundred_words_of_missed_events_are_one_ask_after_the_wait() {
         let _ = missing.try_send(());
     }
     drop(missing);
-    let pace = Pace {
+    let waits = Waits {
         first: Duration::from_millis(20),
         longest: Duration::from_millis(20),
     };
 
-    app.follow(&asked, &Heard { arrived, missed }, pace);
+    app.follow(&asked, &Told { arrived, missed }, waits);
 
     let asks = github.asks.borrow();
     assert_eq!(asks.len(), 2, "the start's and one more");
-    assert!(asks[1] - asks[0] >= pace.first);
+    assert!(asks[1] - asks[0] >= waits.first);
 }
 
 /// Break: wait the first wait each time, and an ask runs at each word.
@@ -1158,18 +1158,18 @@ fn the_wait_doubles_up_to_the_longest_while_events_go_on_being_missed() {
     let (missing, missed) = mpsc::sync_channel(1);
     let (_arriving, arrived) = mpsc::channel();
     *github.missing.borrow_mut() = (4, Some(missing));
-    let pace = Pace {
+    let waits = Waits {
         first: Duration::from_millis(10),
         longest: Duration::from_millis(40),
     };
 
-    app.follow(&asked, &Heard { arrived, missed }, pace);
+    app.follow(&asked, &Told { arrived, missed }, waits);
 
     let asks = github.asks.borrow();
-    let waits = asks.windows(2).map(|pair| pair[1] - pair[0]);
+    let waited = asks.windows(2).map(|pair| pair[1] - pair[0]);
     let least = [10, 20, 40, 40].map(Duration::from_millis);
     assert_eq!(asks.len(), least.len() + 1);
-    assert!(waits.zip(least).all(|(wait, least)| wait >= least), "{asks:?}");
+    assert!(waited.zip(least).all(|(wait, least)| wait >= least), "{asks:?}");
 }
 
 /// Break: move the time kept to the ask itself, and an attempt GitHub still waits for then is never asked for.

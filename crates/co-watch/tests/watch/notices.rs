@@ -25,7 +25,7 @@ use co_reader::ReportReader;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
-use co_watch::event::{By, GitHubEvent, GitHubRoute, Outside};
+use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost};
 use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports, Reviews,
     RoomNotices, Settles, TaskSettles, Unlinked,
@@ -390,7 +390,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
         repo: REPO.parse().expect("a repo"),
         number: Some(9),
         head: None,
-        outside: Some(Outside {
+        outside: Some(OutsidePost {
             posted: Posted::Comment(id),
             by,
         }),

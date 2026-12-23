@@ -38,7 +38,7 @@ use crate::python::Pattern;
 
 mod deliveries;
 
-pub use deliveries::{Asked, Heard, Pace};
+pub use deliveries::{Asked, Told, Waits};
 
 /// GitHub's API.
 pub const API: &str = "https://api.github.com";
