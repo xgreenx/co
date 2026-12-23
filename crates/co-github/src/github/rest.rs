@@ -7,7 +7,7 @@ use serde::de::IgnoredAny;
 
 use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStatus, WorkflowRun};
 use crate::github::graphql::{Author, Post};
-use crate::github::pull_request::{Association, Compare, FileDiff, GitHubReview, MergeMethods, Merged, Note};
+use crate::github::pull_request::{Association, Compare, FileDiff, GitHubReview, MergeMethods, Note};
 use crate::github::stamp::Stamp;
 use crate::github::state::ReviewState;
 
@@ -21,7 +21,6 @@ pub(crate) struct CommitName {
 #[derive(Debug, Deserialize)]
 pub(crate) struct GitCommit {
     pub(crate) parents: Vec<CommitName>,
-    pub(crate) tree: CommitName,
 }
 
 /// A repository.
@@ -90,33 +89,12 @@ impl From<Compared> for Compare {
     }
 }
 
-/// The branch a PR merges into.
-#[derive(Debug, Deserialize)]
-struct Base {
-    #[serde(rename = "ref")]
-    branch: String,
-}
-
 /// A PR.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Pull {
     pub(crate) title: String,
     pub(crate) body: Option<String>,
     pub(crate) head: CommitName,
-    base: Base,
-    merged_at: Option<Stamp>,
-    merge_commit_sha: Option<Sha>,
-}
-
-impl Pull {
-    /// It as a merged PR; none while it is not.
-    pub(crate) fn merged(self) -> Option<Merged> {
-        self.merged_at.and(self.merge_commit_sha).map(|commit| Merged {
-            commit,
-            base: self.base.branch,
-            head_sha: self.head.sha,
-        })
-    }
 }
 
 /// What an account wrote on a PR: a review or a comment.

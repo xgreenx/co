@@ -1,13 +1,14 @@
 //! `roles`: sync the pinned personality, compose the role agents, check them, print session and review briefs.
 
 use std::cell::OnceCell;
+use std::env;
 use std::fmt;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, PullRequestRef, Refusal, Sha, TaskId};
+use co_core::{Build, GitDir, PullRequestRef, Refusal, Sha, TaskId};
 use co_github::{Git, GitReads, PinState};
 use co_messages::queue::QueueCheck;
 use co_roles::roles::{
@@ -67,9 +68,9 @@ pub enum CatalogAction {
         #[arg(long, value_name = "NAME", group = "what")]
         work: Option<String>,
     },
-    /// Write .claude/agents/<role>.md from build/roles.toml and this checkout's pin.
+    /// Write .claude/agents/<role>.md from build/roles.toml and its pin, in the company checkout you stand in.
     Gen,
-    /// Fail when an export, a task's prompts or .claude/agents/ are wrong.
+    /// Fail when an export, a task's prompts or .claude/agents/ are wrong in the company checkout you stand in.
     Check,
     /// How far the pin trails the personality repository's main, from GitHub.
     Outdated,
@@ -131,6 +132,29 @@ pub struct SessionArgs {
     pin: String,
 }
 
+/// The checkout an action works on, where the caller stands in another one than its `bin/co`.
+enum Reads {
+    /// The one the caller stands in.
+    Own,
+    /// That of its `bin/co`, which it names on standard error: its output is read or handed on as a whole.
+    Named,
+    /// That of its `bin/co`.
+    Started,
+}
+
+impl CatalogAction {
+    fn reads(&self) -> Reads {
+        match self {
+            CatalogAction::Gen | CatalogAction::Check => Reads::Own,
+            CatalogAction::Outdated
+            | CatalogAction::Show { .. }
+            | CatalogAction::Brief { .. }
+            | CatalogAction::Review { .. } => Reads::Named,
+            CatalogAction::Sync { .. } | CatalogAction::Release { .. } => Reads::Started,
+        }
+    }
+}
+
 impl Command for RolesArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Read
@@ -150,6 +174,28 @@ impl Command for RolesArgs {
                 return Ok(ExitCode::SUCCESS);
             }
             Action::Catalog(command) => command,
+        };
+        let own = || {
+            env::current_dir()
+                .map(|folder| ctx.company.checkout_at(&folder))
+                .map_err(|e| Run::refuse(format_args!("no working folder: {e}")))
+        };
+        let root = match command.reads() {
+            Reads::Own => {
+                let root = own()?;
+                ctx.out.print(format_args!("company checkout: {}\n", root.display()))?;
+                root
+            }
+            Reads::Named => {
+                let own = own()?;
+                if own.canonicalize().ok() != root.canonicalize().ok() {
+                    let (read, own) = (root.display(), own.display());
+                    let told = format!("co roles: this reads {read}; for {own}, where you stand, run {own}/bin/co");
+                    writeln!(io::stderr(), "{told}").ok();
+                }
+                root
+            }
+            Reads::Started => root,
         };
         let catalog = Catalog::load(&Build::at(root.join("build"))).map_err(Run::refuse)?;
         let personality = Personality::new(&root, catalog.pin.clone(), None);
@@ -442,6 +488,15 @@ impl Company<'_> {
         match self.var(CHECKOUT) {
             Some(root) => PathBuf::from(root),
             None => self.build().path().join(".."),
+        }
+    }
+
+    /// The checkout of the company's repository that holds `folder`; for a folder outside one, [`Company::checkout`].
+    fn checkout_at(&self, folder: &Path) -> PathBuf {
+        let started = self.checkout();
+        match (GitDir::of(folder), GitDir::of(&started)) {
+            (Some(here), Some(company)) if here.same_repository(&company) => here.checkout().to_path_buf(),
+            _ => started,
         }
     }
 }

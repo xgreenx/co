@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use co_core::{Approvals, At, NoteId, Refusal, Repo, WATCHER};
 use co_github::{GitHub, GitHubError};
-use co_ledger::LogError;
-use co_ledger::notes::{self, Move, Notes, Quotation, Source};
+use co_ledger::notes::{self, Move, Moving, Notes, Quotation, Source};
+use co_ledger::{LogError, Signature};
 use co_store::store::{Store, StoreError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -138,7 +138,15 @@ impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
             for standing in notes.live() {
                 let id = standing.note.id;
                 if let Some(why) = lost.get(&id) {
-                    let (_, line) = notes.move_to(id, Move::Waiting, why, WATCHER, At::from(now), &self.approvals)?;
+                    let moving = Moving {
+                        to: Move::Waiting,
+                        because: why,
+                    };
+                    let signature = Signature {
+                        by: WATCHER,
+                        at: At::from(now),
+                    };
+                    let (_, line) = notes.move_to(id, moving, signature, &self.approvals)?;
                     lines.push(line);
                 }
             }

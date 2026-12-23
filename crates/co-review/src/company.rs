@@ -17,7 +17,7 @@ use co_store::task::{Carries, CarryError, LoadError, Task, TaskFile, Tasks};
 use thiserror::Error;
 
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
-use crate::take::Takes;
+use crate::take::{Taker, Takes};
 
 /// Why a task action wrote nothing.
 #[derive(Debug, Error)]
@@ -64,6 +64,17 @@ impl From<CompanyError> for Refusal {
 /// A task's pin: a full 40-character company commit, which the task reads its prompts from for life.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pin(Sha);
+
+/// A task to open.
+#[derive(Clone, Copy, Debug)]
+pub struct NewTask<'a> {
+    /// Its title.
+    pub title: &'a str,
+    /// Each repository it works in, `owner/name`.
+    pub repos: &'a [String],
+    /// The commit of the company's checkout its prompts come from.
+    pub pin: &'a Pin,
+}
 
 impl Pin {
     /// The commit.
@@ -431,8 +442,13 @@ impl Company<'_> {
                 if let Some(refusal) = last.refusal(text) {
                     return Err(refusal);
                 }
-                if let Some(refusal) = task.take_refusal(standing, &session, &row, &limits) {
-                    return Err(task.refused_take(refusal, &plan, standing, &session, &limits));
+                let taker = Taker {
+                    member: standing,
+                    session: &session,
+                    limits: &limits,
+                };
+                if let Some(refusal) = task.take_refusal(&taker, &row) {
+                    return Err(task.refused_take(refusal, &plan, &taker));
                 }
                 Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
             };
@@ -454,19 +470,12 @@ impl Company<'_> {
         })
     }
 
-    /// Opens a task `title` on `repos`, pinned for life to `pin`, the company commit its prompts come from;
-    /// this session manages it. Only the manager of an open task opens one, since its creator manages it and its
-    /// members' writes reach its repos; an empty store takes its first task from any session. The pin is one `checkout`
-    /// finds on origin's main in the `main` checkout: never a branch head or the personality sha, since only main's
-    /// commits passed review.
-    pub fn new_task(
-        &mut self,
-        title: &str,
-        repos: &[String],
-        pin: &Pin,
-        checkout: &impl GitReads,
-        main: &Path,
-    ) -> Result<Task, CompanyError> {
+    /// Opens the task `new`, pinned for life; this session manages it. Only the manager of an open task opens one, since
+    /// its creator manages it and its members' writes reach its repos; an empty store takes its first task from any
+    /// session. The pin is one `checkout` finds on origin's main in the `main` checkout: never a branch head or the
+    /// personality sha, since only main's commits passed review.
+    pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
+        let NewTask { title, repos, pin } = *new;
         let names = named_repos(repos)?;
         let Pin(commit) = pin;
         let pin = commit.as_str();

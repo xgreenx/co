@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
@@ -13,13 +14,12 @@ const PATH_CHARS: usize = 200;
 /// How much of a value a refusal quotes, in characters.
 const QUOTED_CHARS: usize = 60;
 
-static PR_LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$").expect("a valid pattern"));
-static REPO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w.-]+/[\w.-]+$").expect("a valid pattern"));
-static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{7,40}$").expect("a valid pattern"));
+static PR_LINK: LazyLock<Regex> = pattern!(r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$");
+static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
+static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{7,40}$");
 /// Record text reaches every agent's context, so it may not carry line breaks or other controls that would let it
 /// pose as the printout's own headings.
-pub(crate) static CONTROL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\x00-\x1f\x7f]").expect("a valid pattern"));
+pub(crate) static CONTROL: LazyLock<Regex> = pattern!(r"[\x00-\x1f\x7f]");
 
 /// Why a record's citation, or a playbook's quote, cannot be one.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]

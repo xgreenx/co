@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, PullRequestRef, PythonJson, RouteName, StaffLimits};
-use co_github::github::pull_request::PrState;
+use co_core::{At, Body, Group, PrState, PullRequestRef, PythonJson, RouteName, StaffLimits};
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

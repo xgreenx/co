@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use co_core::{Refusal, SessionRecords};
+use co_core::{Refusal, SessionRecords, pattern};
 use co_ledger::notes::{AnyOf, Event, On};
 use co_store::roster::Directory;
 use co_store::store::Store;
@@ -83,12 +83,9 @@ const PLACES: usize = 5;
 const AROUND: usize = 120;
 
 /// A Python call that writes a file.
-static SCRIPT_WRITES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"open\([^)\n]*,\s*['"][wax]b?\+?['"]|\.write_(?:text|bytes)\("#).expect("a valid pattern")
-});
+static SCRIPT_WRITES: LazyLock<Regex> = pattern!(r#"open\([^)\n]*,\s*['"][wax]b?\+?['"]|\.write_(?:text|bytes)\("#);
 /// A file's path or name between quotes.
-static NAMED_FILE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"['"]([^'"\s]*[^'"\s/]\.[A-Za-z]\w{0,5})['"]"#).expect("a valid pattern"));
+static NAMED_FILE: LazyLock<Regex> = pattern!(r#"['"]([^'"\s]*[^'"\s/]\.[A-Za-z]\w{0,5})['"]"#);
 /// How words are found in a text: where they stand in it.
 type At = fn(&Plain, &Plain) -> Option<usize>;
 

@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{At, Decision, Verdict};
+use co_core::{At, Decision, PrState, Verdict};
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
-use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, PrState, ReviewDecision, RollupState};
+use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
 
 use crate::fixture::{Desk, Outcome, Refused};
 

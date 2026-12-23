@@ -3,7 +3,10 @@
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{NoteId, Plan};
 use co_fixtures::tasks::AT;
-use co_ledger::notes::{End, Ending, Form, LOG, Move, Needed, Notes, Place, Program, Source, State, Topic, Without};
+use co_ledger::Signature;
+use co_ledger::notes::{
+    End, Ending, Form, LOG, Move, Moving, Needed, Notes, Place, Program, Source, State, Topic, Without,
+};
 use co_review::plan::HandFile;
 use co_review::program::{HEADING, SmallTask, built};
 use co_store::store::StoreError;
@@ -178,14 +181,15 @@ impl Desk {
         if live {
             let (_, line) = self.notes()?.move_to(
                 added.note.id,
-                Move::Live {
-                    topic: None,
-                    found: None,
-                    text: None,
+                Moving {
+                    to: Move::Live {
+                        topic: None,
+                        found: None,
+                        text: None,
+                    },
+                    because: "true today",
                 },
-                "true today",
-                "reader",
-                now,
+                Signature { by: "reader", at: now },
                 approvals,
             )?;
             self.line(line)?;
@@ -247,10 +251,11 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
         desk.notes()?
             .move_to(
                 refused,
-                why,
-                "a decision says otherwise",
-                "reader",
-                now,
+                Moving {
+                    to: why,
+                    because: "a decision says otherwise",
+                },
+                Signature { by: "reader", at: now },
                 &co.config.approvals,
             )?
             .1,

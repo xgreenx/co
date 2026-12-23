@@ -6,11 +6,11 @@ use std::fs;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use co_core::company::{APP_LOGIN, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_WORD};
-use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PullRequestRef, Resolved, Verdict};
+use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Activity, Login, MergeState, MergeStatus, Note, PrState, ReviewDecision, SearchHit, SearchKind};
+use co_github::{Activity, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
 use co_ledger::needs::{Blocked, Item, Needs, OWNERS, Project, Question, Reads};
 use co_ledger::reminders::{LOG, Reminders};
 use co_store::store::{Store, Writer};

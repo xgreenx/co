@@ -8,7 +8,7 @@ use co_usage::log::{Cursor, Kind, Log as Read};
 use co_usage::{Document, Tally};
 use jiff::Timestamp;
 
-use crate::fixture::{Company, Counts, Line, Log, Meta, Reading, Spent, Tool, co};
+use crate::fixture::{Company, Counts, Line, Log, Meta, Reading, Spent, SpentTokens, Tool, co};
 
 /// The piece the tests read in.
 const PIECE: u64 = 2048;
@@ -326,9 +326,11 @@ fn a_launchers_record_is_read_a_piece_at_a_time() {
                 &format!("2026-11-01T12:{:02}:00Z", i % 60),
                 "gemini-4-neon-high",
                 &[&format!("M-{i}")],
-                100 + i,
-                0,
-                1,
+                SpentTokens {
+                    input: 100 + i,
+                    output: 1,
+                    ..SpentTokens::default()
+                },
             )
         })
         .collect();

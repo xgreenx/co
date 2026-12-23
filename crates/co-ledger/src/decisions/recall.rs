@@ -2,7 +2,7 @@
 //! and their words, best first.
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, Okapi, PyLines, Refusal, STOPWORDS};
+use co_core::{DecisionId, Okapi, PyLines, Refusal, STOPWORDS, pattern};
 use co_store::task::{TaskFile, Tasks};
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::Deserialize;
@@ -20,17 +20,13 @@ use crate::needs::ANSWERED;
 use crate::text::Words;
 
 /// The owner's dated quote as the store records it: `<owner>, 2026-01-31 ~10:00 UTC: "keep both shelves"`.
-pub(crate) static OWNER_QUOTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"{}\b[^"\n]{{0,80}}?\b(20\d\d-\d\d-\d\d)[^"\n]{{0,60}}?"([^"\n]{{2,}})""#,
-        regex::escape(OWNER)
-    ))
-    .expect("the quote pattern is a valid regex")
-});
+pub(crate) static OWNER_QUOTE: LazyLock<Regex> = pattern!(&format!(
+    r#"{}\b[^"\n]{{0,80}}?\b(20\d\d-\d\d-\d\d)[^"\n]{{0,60}}?"([^"\n]{{2,}})""#,
+    regex::escape(OWNER)
+));
 
 /// A date in a line, which dates the line.
-static DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(20\d\d-\d\d-\d\d)\b").expect("the date pattern is a valid regex"));
+static DATE: LazyLock<Regex> = pattern!(r"\b(20\d\d-\d\d-\d\d)\b");
 
 /// A hit prints this many of its lines.
 const LINES: usize = 3;
@@ -307,6 +303,7 @@ impl Unit {
     /// This `docs/decisions.md` entry as its bare id `id` prints it: every line, then the head of each other entry
     /// that names `id`, as one that amends or supersedes it does.
     fn whole(&self, id: &str, units: &[Unit]) -> Hit {
+        #[expect(clippy::expect_used, reason = "an escaped id always makes a pattern")]
         let named = Regex::new(&format!(r"\b{}\b", regex::escape(id))).expect("an escaped id is a valid regex");
         let citing = units
             .iter()

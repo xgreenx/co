@@ -240,6 +240,14 @@ impl Hearing for Counting {
     }
 }
 
+/// The hook's ask within `room`, from `conversation`.
+fn post_ask(conversation: &str, room: HookRoom) -> PostAsk {
+    PostAsk {
+        conversation: Some(conversation.parse().unwrap_or_else(|e| panic!("{e}"))),
+        room,
+    }
+}
+
 /// A mailroom holding the developer's messages, its prompt and wait, and the daemon's delivered record in its state
 /// folder.
 struct Desk {
@@ -352,23 +360,12 @@ impl Desk {
 
     /// What the hook posts to `session` at `at` within `room`, each message heard as `hearing` hears it.
     fn posting(&self, session: As, at: Timestamp, hearing: Arc<dyn Hearing>, room: HookRoom) -> Posted {
-        self.posting_in(CONVERSATION, session, at, hearing, room)
+        self.posting_ask(session, at, hearing, post_ask(CONVERSATION, room))
     }
 
-    /// [`Desk::posting`] in `conversation`.
-    fn posting_in(
-        &self,
-        conversation: &str,
-        session: As,
-        at: Timestamp,
-        hearing: Arc<dyn Hearing>,
-        room: HookRoom,
-    ) -> Posted {
+    /// What the hook posts to `session` at `at` for `ask`, each message heard as `hearing` hears it.
+    fn posting_ask(&self, session: As, at: Timestamp, hearing: Arc<dyn Hearing>, ask: PostAsk) -> Posted {
         let served = Served::<PostRoute, _>::of(self.prompting_heard(at, hearing), Arc::new(session));
-        let ask = PostAsk {
-            conversation: Some(conversation.parse().unwrap_or_else(|e| panic!("{e}"))),
-            room,
-        };
         let ask = to_raw_value(&ask).unwrap_or_else(|e| panic!("{e}"));
         match served.handle(&CALLER, PostRoute::NAME, &ask) {
             Reply::Answer(answer) => serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}")),
@@ -1316,8 +1313,8 @@ fn deliveries_before_the_transcript_was_written_are_read_once_it_is() {
 fn a_delivery_to_a_conversation_the_session_left_goes_again_at_once() {
     let desk = Desk::new(&[sent(1, LEAD, Duration::from_secs(10), "Which base?")]);
     assert_eq!(desk.post(), [id(1)]);
-    let next = "1c8b5d63-7a1f-4e6f-8b62-3a2d4e5f6a71";
-    let posted = desk.posting_in(next, As(JOINED), now(), Arc::new(desk.ear), HookRoom::hook());
+    let next = post_ask("1c8b5d63-7a1f-4e6f-8b62-3a2d4e5f6a71", HookRoom::hook());
+    let posted = desk.posting_ask(As(JOINED), now(), Arc::new(desk.ear), next);
     assert_eq!(posted.shown.ids().collect::<Vec<_>>(), [id(1)]);
 }
 

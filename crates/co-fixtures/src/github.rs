@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{PullRequestRef, Repo as RepoName, Sha};
+use co_core::{PrState, PullRequestRef, Repo as RepoName, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
-    Head, Issue, IssueText, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged,
-    Merger, Note, PinState, PrState, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
+    Head, Issue, IssueText, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merger,
+    Note, PinState, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -106,8 +106,6 @@ pub struct FakeGitHub {
     pub merge_state: BTreeMap<String, MergeState>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
-    /// The merged PRs of a commit.
-    pub merged_as: BTreeMap<String, Vec<Merged>>,
     /// Every attempt at a run's jobs, by repository and run id.
     pub attempts: BTreeMap<(String, u64), Vec<JobAttempt>>,
     /// The ids of each run's jobs by repository and run id.
@@ -632,17 +630,6 @@ impl GitHub for FakeGitHub {
                 .map(|sha| Self::sha(sha))
                 .collect(),
         }
-    }
-
-    fn tree(&self, repo: &RepoName, sha: &Sha) -> Result<Sha> {
-        match &self.clone {
-            Some(local) => Self::sha(&Self::rev(local, &format!("{sha}^{{tree}}"))?),
-            None => Err(Self::none(format!("no tree of {sha} in {repo}"))),
-        }
-    }
-
-    fn merged_with(&self, _repo: &RepoName, sha: &Sha) -> Result<Vec<Merged>> {
-        Ok(self.merged_as.get(sha.as_str()).cloned().unwrap_or_default())
     }
 
     fn compare(&self, repo: &RepoName, base: &str, head: &str) -> Result<Compare> {

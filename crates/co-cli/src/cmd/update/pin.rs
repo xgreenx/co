@@ -6,7 +6,7 @@ use std::fmt;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Repo, Sha};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, Merged, RunEvent};
+use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, RunEvent};
 use serde::Deserialize;
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
@@ -15,10 +15,17 @@ pub(super) const FOLDER: &str = "build/co";
 pub(super) const PIN: &str = "build/co/Cargo.toml";
 /// The branch the commit is on.
 const MAIN: &str = "main";
-/// The workflow whose run checks a commit.
-const CHECKS: &str = ".github/workflows/ci.yml";
-/// Its job that passes when every other one did, so it fails too where a job got no machine.
-const GATE: &str = "ci";
+/// The checks a commit passes before it is built.
+const CHECKS: [Checks; 2] = [
+    Checks {
+        path: ".github/workflows/ci.yml",
+        gate: "ci",
+    },
+    Checks {
+        path: ".github/workflows/macos.yml",
+        gate: "macos",
+    },
+];
 
 /// Why a commit is not built.
 #[derive(Debug, thiserror::Error)]
@@ -48,12 +55,26 @@ pub enum PinError {
     /// A job of a run of its own on main failed.
     #[error("{0} is red on main: the job \"{1}\" failed")]
     Red(Pin, String),
-    /// Its checks have not passed.
-    #[error(
-        "{0} has no run of {CHECKS} on main that ended in success, the newest: {1}, and no pull request whose passed \
-         run tested the same files"
-    )]
-    Unchecked(Pin, String),
+    /// One of its checks has not passed.
+    #[error("{pin} has no run of {checks} on main that ended in success, the newest: {newest}; {next}")]
+    Unchecked {
+        /// The commit.
+        pin: Pin,
+        /// The workflow's file.
+        checks: &'static str,
+        /// How its newest run stands.
+        newest: String,
+        /// What to do about it.
+        next: &'static str,
+    },
+}
+
+/// A workflow whose run checks a commit.
+struct Checks {
+    /// Its file.
+    path: &'static str,
+    /// Its job that passes when every other one did, so it fails too where a job got no machine.
+    gate: &'static str,
 }
 
 /// A commit of the repository that holds co's code.
@@ -87,7 +108,7 @@ struct Dependency {
 /// What a run of the checks says of the files it tested.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
-    /// [`GATE`] passed in its newest attempt, and no job is red.
+    /// The [`Checks::gate`] passed in its newest attempt, and no job is red.
     Passed,
     /// This job failed.
     Red(String),
@@ -124,100 +145,85 @@ impl Pin {
         format!("https://github.com/{}", self.repo)
     }
 
-    /// Refused unless GitHub says that the commit is on its repository's main and that its checks passed. From the
-    /// newest of its runs on main back, one that passed proves it and one with a red job refuses it; where none says
-    /// either, a pull request's passed run on the same files proves it.
+    /// Refused unless GitHub says that the commit is on its repository's main and that each of its [`CHECKS`] passed.
     pub fn prove(&self, github: &dyn GitHub) -> Result<(), PinError> {
         let unread = |error| PinError::Unread {
             pin: self.clone(),
             error: Box::new(error),
         };
-        let repo = &self.repo;
-        if !github.contains(repo, &self.rev, MAIN).map_err(unread)? {
+        if !github.contains(&self.repo, &self.rev, MAIN).map_err(unread)? {
             return Err(PinError::OffMain(self.clone()));
         }
-        let runs = github.head_runs(repo, &self.rev).map_err(unread)?;
-        let own = self.checks(&runs, &self.rev, |run| {
+        let runs = github.head_runs(&self.repo, &self.rev).map_err(unread)?;
+        CHECKS.iter().try_for_each(|checks| self.passed(checks, &runs, github))
+    }
+
+    /// Refused unless `checks` passed at this commit. From the newest of its `runs` on main back, one that passed
+    /// proves it and one with a red job refuses it.
+    fn passed(&self, checks: &Checks, runs: &[ActionsRun], github: &dyn GitHub) -> Result<(), PinError> {
+        let unread = |error| PinError::Unread {
+            pin: self.clone(),
+            error: Box::new(error),
+        };
+        let own = checks.among(runs, &self.repo, &self.rev, |run| {
             run.head_branch == MAIN && run.event != RunEvent::PullRequest
         });
         for run in &own {
-            match self.outcome(run, github).map_err(unread)? {
+            match checks.outcome(run, &self.repo, github).map_err(unread)? {
                 Outcome::Passed => return Ok(()),
                 Outcome::Red(job) => return Err(PinError::Red(self.clone(), job)),
                 Outcome::Open => {}
             }
         }
-        for merged in github.merged_with(repo, &self.rev).map_err(unread)? {
-            if self.tested(&merged, github).map_err(unread)? {
-                return Ok(());
-            }
-        }
-        let state = own.first().map_or_else(|| "none".to_owned(), |run| run.state());
-        Err(PinError::Unchecked(self.clone(), state))
+        let newest = own.first();
+        Err(PinError::Unchecked {
+            pin: self.clone(),
+            checks: checks.path,
+            newest: newest.map_or_else(|| "none".to_owned(), |run| run.state()),
+            next: match newest {
+                Some(run) if !run.completed() => "wait until it ends",
+                _ => "take a newer commit that has one",
+            },
+        })
     }
+}
 
-    /// Whether the checks of `merged` passed on this commit's files. GitHub tests a pull request merged into its base:
-    /// where its head holds the commit this one follows, that is the head itself, and here it has this commit's tree.
-    fn tested(&self, merged: &Merged, github: &dyn GitHub) -> Result<bool, GitHubError> {
-        let repo = &self.repo;
-        let head = &merged.head_sha;
-        if merged.commit != self.rev
-            || merged.base != MAIN
-            || github.tree(repo, head)? != github.tree(repo, &self.rev)?
-        {
-            return Ok(false);
-        }
-        let parents = github.parents(repo, &self.rev)?;
-        let Some(before) = parents.first() else {
-            return Ok(false);
-        };
-        if !github.contains(repo, before, head.as_str())? {
-            return Ok(false);
-        }
-        let runs = github.head_runs(repo, head)?;
-        match self
-            .checks(&runs, head, |run| run.event == RunEvent::PullRequest)
-            .first()
-        {
-            Some(run) => Ok(self.outcome(run, github)? == Outcome::Passed),
-            None => Ok(false),
-        }
-    }
-
-    /// The runs of the checks at `sha`, from this repository and no fork, that are one of `which`, newest first.
-    fn checks<'a>(
+impl Checks {
+    /// Their runs among `runs` at `sha`, from `repo` and no fork, that are one of `which`, newest first.
+    fn among<'a>(
         &self,
         runs: &'a [ActionsRun],
+        repo: &Repo,
         sha: &Sha,
         which: impl Fn(&ActionsRun) -> bool,
     ) -> Vec<&'a ActionsRun> {
-        let mut checks: Vec<_> = runs
+        let mut found: Vec<_> = runs
             .iter()
-            .filter(|run| run.path == CHECKS && run.head_repo == self.repo.as_str() && run.head_sha == *sha)
+            .filter(|run| run.path == self.path && run.head_repo == repo.as_str() && run.head_sha == *sha)
             .filter(|run| which(run))
             .collect();
-        checks.sort_by_key(|run| Reverse(run.id));
-        checks
+        found.sort_by_key(|run| Reverse(run.id));
+        found
     }
 
     /// What `run` says of the files. Its own conclusion does not tell: GitHub ends it as cancelled where one job got no
     /// machine, though another try at that job passed.
-    fn outcome(&self, run: &ActionsRun, github: &dyn GitHub) -> Result<Outcome, GitHubError> {
-        let attempts = github.job_attempts(&self.repo, run.id)?;
-        if let Some(job) = Pin::red(&attempts) {
+    fn outcome(&self, run: &ActionsRun, repo: &Repo, github: &dyn GitHub) -> Result<Outcome, GitHubError> {
+        let attempts = github.job_attempts(repo, run.id)?;
+        if let Some(job) = self.red(&attempts) {
             return Ok(Outcome::Red(job.to_owned()));
         }
-        let passed = attempts
-            .iter()
-            .any(|job| job.name == GATE && job.attempt == run.attempt && job.conclusion == Some(Conclusion::Success));
+        let passed = attempts.iter().any(|job| {
+            job.name == self.gate && job.attempt == run.attempt && job.conclusion == Some(Conclusion::Success)
+        });
         Ok(if passed { Outcome::Passed } else { Outcome::Open })
     }
 
     /// A job that failed: one whose last ended attempt on a machine neither passed nor was skipped. A later attempt
     /// that got no machine says nothing about the files.
-    fn red(attempts: &[JobAttempt]) -> Option<&str> {
+    fn red<'a>(&self, attempts: &'a [JobAttempt]) -> Option<&'a str> {
         let ended = || {
-            let ran = attempts.iter().filter(|job| job.machine && job.name != GATE);
+            let ran = attempts.iter().filter(|job| job.machine && job.name != self.gate);
             ran.filter_map(|job| Some((job, job.conclusion.as_ref()?)))
         };
         ended()

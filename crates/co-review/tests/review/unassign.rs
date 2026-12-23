@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use co_core::{Assigned, PrLinked, PrSettled, StepTaken};
+use co_core::{Assigned, PrLinked, PrSettled, PrState, StepTaken};
 use co_fixtures::store::git;
 use co_fixtures::tasks::URL;
 use co_fixtures::{account, name, pr};
@@ -168,7 +168,7 @@ fn a_stranger_the_manager_a_row_owner_an_unsettled_prs_opener_or_a_closed_task_i
         "manager",
         PrSettled {
             url: URL.into(),
-            state: "merged".into(),
+            state: PrState::Merged,
         },
     )?;
     desk.co("manager").unassign(&task, "local_developer")?;

@@ -15,12 +15,11 @@ use co_cli::Command as _;
 use co_cli::cmd::company::CompanyArgs;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Body, Build, Env, MemberName, PrLinked, PrSettled, Refusal, SessionRecord, SystemClock};
+use co_core::{At, Body, Build, Env, MemberName, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_fixtures::transcript::StopMark;
-use co_github::PrState;
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
@@ -1485,7 +1484,7 @@ fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
     desk.approve(&["developer", "team-lead"]);
     let settled = Body::PrSettled(PrSettled {
         url: URL.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     });
     desk.case
         .folder
@@ -1514,8 +1513,8 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
     assert!(!out.contains("notify"), "{out}");
     assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let settled = task.settled.get(URL).map(|settled| settled.body.state.as_str());
-    assert_eq!(settled, Some("merged"));
+    let settled = task.settled.get(URL).map(|settled| settled.body.state);
+    assert_eq!(settled, Some(PrState::Merged));
 }
 
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`

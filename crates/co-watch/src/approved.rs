@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Decision, Group, MANAGER, MergeTable, MergedBy, PullRequestRef, Refusal};
+use co_core::{Decision, Group, MANAGER, MergeTable, MergedBy, PrState, PullRequestRef, Refusal};
 use co_github::github::GitHub;
-use co_github::{ByPr, Carry, CarryError, GitHubError, Head, Known, Login, MergeStatus, PrState};
+use co_github::{ByPr, Carry, CarryError, GitHubError, Head, Known, Login, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::index::Index;

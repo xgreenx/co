@@ -1,7 +1,7 @@
 //! Dated reminders for the owner: the manager adds them and marks them done, and the board shows the open ones. One log
 //! outside every task, `reminders/events.jsonl` on the tasks branch.
 
-use co_core::{At, Refusal, ReminderId};
+use co_core::{At, Refusal, ReminderId, pattern};
 use co_store::task::Tasks;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -18,9 +18,7 @@ pub const LOG: Log = Log { folder: "reminders" };
 
 /// A link written into a reminder's text, as reminders written before they kept one apart carry it: "…: <url>" or
 /// "… (<url>)".
-static LINK_IN_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\s*(?::\s*|\(\s*)(https://\S+?)\s*\)?\s*$").expect("the link pattern is a valid regex")
-});
+static LINK_IN_TEXT: LazyLock<Regex> = pattern!(r"\s*(?::\s*|\(\s*)(https://\S+?)\s*\)?\s*$");
 
 /// A reminder: when it is due, its short text, the link it is about, when it was added, and how often it was
 /// postponed.

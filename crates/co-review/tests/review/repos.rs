@@ -1,6 +1,6 @@
 //! The manager adds repos to a running task, or takes them off, and a refusal writes nothing.
 
-use co_core::{PrSettled, StepTaken};
+use co_core::{PrSettled, PrState, StepTaken};
 use co_fixtures::tasks::{REPO, URL};
 use co_store::task::{Step, Tasks};
 
@@ -118,7 +118,7 @@ fn a_repo_with_an_open_linked_pr_comes_off_once_it_settles() -> Outcome {
         "manager",
         PrSettled {
             url: URL.into(),
-            state: "merged".into(),
+            state: PrState::Merged,
         },
     )?;
     let after = desk.co("manager").remove_repos(&desk.task, &repos(&[REPO]))?;

@@ -2,7 +2,13 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 mod at;
 mod clock;
@@ -19,7 +25,9 @@ mod json;
 mod launchd;
 mod lenient;
 mod okapi;
+mod pattern;
 mod plan;
+mod pr_state;
 mod process;
 mod realpath;
 mod refusal;
@@ -57,6 +65,7 @@ pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
 pub use plan::{Plan, Row};
+pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HoldError, LauncherRecord, LauncherRoots,
     LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError, SessionRecord, SessionRecords,
@@ -64,6 +73,8 @@ pub use process::{
 };
 pub use realpath::Realpath;
 pub use refusal::Refusal;
+#[doc(hidden)]
+pub use regex;
 pub use replace::Replace;
 pub use role::{
     ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,

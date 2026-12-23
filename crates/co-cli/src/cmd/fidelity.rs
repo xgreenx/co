@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::str::FromStr;
 
-use clap::{Subcommand, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 use co_core::{Build, Refusal, SessionRecords, System};
 use co_fidelity::agents::{Agent, Cards, Roles};
 use co_fidelity::judge::{Case, Day, Folder, Gold, Judge, SAMPLE, VERSION};
@@ -20,22 +21,55 @@ use co_store::task::Tasks;
 use jiff::SignedDuration;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use thiserror::Error;
 
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
 
-/// A day, in seconds.
-const DAY_S: f64 = 86_400.0;
+/// A length of time in days, a part of one too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Days(SignedDuration);
+
+/// A text that is no length in days.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("not a number of days above zero: {0:?}")]
+pub struct DaysError(String);
+
+impl Days {
+    /// A day, in seconds.
+    const SECONDS: f64 = 86_400.0;
+}
+
+impl FromStr for Days {
+    type Err = DaysError;
+
+    fn from_str(text: &str) -> Result<Days, DaysError> {
+        let days = text.parse::<f64>().ok();
+        days.and_then(|days| SignedDuration::try_from_secs_f64(days * Days::SECONDS).ok())
+            .filter(SignedDuration::is_positive)
+            .map(Days)
+            .ok_or_else(|| DaysError(text.to_owned()))
+    }
+}
+
+/// What a report covers.
+#[derive(Clone, Copy, Debug, Args)]
+pub struct Window {
+    /// The window, in days counted back from now.
+    #[arg(long, default_value = "1")]
+    days: Days,
+}
 
 /// `fidelity`: whether members work by the owner's rules.
 #[derive(Debug, Subcommand)]
 pub enum FidelityArgs {
     /// Card loads, PR counters and filed issues over the last days, as one line or `--json`; with a command, the
     /// judge's daily run, its misses, the owner's weekly spot-check and the judge's gold cases.
+    #[command(args_conflicts_with_subcommands = true)]
     Fidelity {
-        /// The window, in days counted back from now.
-        #[arg(long, default_value_t = 1.0)]
-        days: f64,
+        /// The report's window.
+        #[command(flatten)]
+        window: Window,
         /// The whole report, for the judge and the morning report.
         #[arg(long)]
         json: bool,
@@ -50,7 +84,7 @@ pub enum FidelityArgs {
 pub enum Check {
     /// Once a date: the report's line plus the judge's labels on a sample of the window's decisions; a second run
     /// that date judges the failed cases again and prints the stored line.
-    Judge,
+    Judge(Window),
     /// The decisions the judge found contradicting the owner, for the weekly PR.
     Misses {
         /// The first date, YYYY-MM-DD.
@@ -85,7 +119,7 @@ impl Command for FidelityArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let FidelityArgs::Fidelity { days, json, check } = self;
+        let FidelityArgs::Fidelity { window, json, check } = self;
         let company = &ctx.company;
         let out = &mut *ctx.out;
         let home = company.home()?;
@@ -101,7 +135,7 @@ impl Command for FidelityArgs {
             Some(Check::Misses { since }) => return shown.misses(*since),
             Some(Check::Spot) => return shown.spot(),
             Some(Check::Mark { id, answer }) => return shown.mark(id, *answer),
-            Some(Check::Judge | Check::Gold) | None => {}
+            Some(Check::Judge(_) | Check::Gold) | None => {}
         }
         let store = company.store(&checked)?;
         let system = System::default();
@@ -118,7 +152,10 @@ impl Command for FidelityArgs {
         if matches!(check, Some(Check::Gold)) {
             return shown.gold(&judge(main?), store, company.build());
         }
-        let judging = matches!(check, Some(Check::Judge));
+        let (judging, Window { days: Days(window) }) = match check {
+            Some(Check::Judge(window)) => (true, window),
+            _ => (false, window),
+        };
         if judging && let Some(stored) = folder.day(today)? {
             let failed = stored.failed();
             let stored = if failed.is_empty() {
@@ -134,7 +171,6 @@ impl Command for FidelityArgs {
         }
         let root = home.claude_projects();
         let roles = Roles::of(&Catalog::load(company.build())?);
-        let window = SignedDuration::try_from_secs_f64(days * DAY_S).map_err(|e| Refusal::new(e.to_string()))?;
         let since = now.checked_sub(window).map_err(|e| Refusal::new(e.to_string()))?;
         let roster = Roster::of(store)?;
         let records = SessionRecords(home.claude_sessions()).all().0;

@@ -3,8 +3,8 @@
 
 use std::fmt;
 
-use co_core::{At, Decision, PullRequestRef, Refusal};
-use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, PrState, RollupState};
+use co_core::{At, Decision, PrState, PullRequestRef, Refusal};
+use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::{Task, Tasks};
 use indexmap::IndexMap;

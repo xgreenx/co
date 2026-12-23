@@ -8,9 +8,10 @@ use std::process::{Command, Output};
 
 use co_core::{Approvals, Build, Config};
 use co_fixtures::Program as _;
+use co_ledger::Signature;
 use co_ledger::notes::{
-    AnyOf, Checked, End, Ending, Event, Form, How, Move, Needed, Notes, On, Program, Shown, Source, State, Topic,
-    Touch, Without,
+    AnyOf, Checked, End, Ending, Event, Form, How, Move, Moving, Needed, Notes, On, Program, Shown, Source, State,
+    Topic, Touch, Without,
 };
 use co_store::store::Store;
 use tempfile::TempDir;
@@ -106,9 +107,18 @@ impl Desk {
             found: None,
             text: None,
         };
-        let (_, line) = lines
-            .parse::<Notes>()?
-            .move_to(old, live, "read", "reader", AT.parse()?, &approvals()?)?;
+        let (_, line) = lines.parse::<Notes>()?.move_to(
+            old,
+            Moving {
+                to: live,
+                because: "read",
+            },
+            Signature {
+                by: "reader",
+                at: AT.parse()?,
+            },
+            &approvals()?,
+        )?;
         lines.push_str(&line);
         lines.push('\n');
         let touches = vec![Touch {

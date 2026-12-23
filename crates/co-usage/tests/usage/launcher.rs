@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use co_usage::Ask;
 use serde::Serialize;
 
-use crate::fixture::{Company, Counts, Log, Mail, PR_9, Spent, co, standing};
+use crate::fixture::{Company, Counts, Log, Mail, PR_9, Spent, SpentTokens, co, standing};
 
 /// A launcher's `record.json`, by the field the tally reads.
 #[derive(Serialize)]
@@ -28,7 +28,16 @@ fn neon() -> (Company, Ask) {
 
 /// A one-word turn as agy reports it, asked by the messages `asked`.
 fn one_word(at: &str, asked: &[&str]) -> Spent {
-    Spent::of(at, "gemini-4-neon-high", asked, 9000, 0, 20)
+    Spent::of(
+        at,
+        "gemini-4-neon-high",
+        asked,
+        SpentTokens {
+            input: 9000,
+            output: 20,
+            ..SpentTokens::default()
+        },
+    )
 }
 
 #[test]
@@ -40,9 +49,10 @@ fn a_recorded_turn_costs_its_known_total_on_the_task_its_summoned_message_names(
             "2026-11-01T12:05:00Z",
             "gemini-4-neon-high",
             &["M-0012"],
-            0,
-            1_000_000,
-            0,
+            SpentTokens {
+                cache_read: 1_000_000,
+                ..SpentTokens::default()
+            },
         ),
     ]);
     let document = company.answer(&ask);
@@ -70,9 +80,11 @@ fn a_codex_members_turn_costs_astras_price_on_its_task() {
         "2026-11-01T12:00:00Z",
         "gpt-6.3-astra",
         &["M-0013"],
-        10_000,
-        100_000,
-        2_000,
+        SpentTokens {
+            input: 10_000,
+            cache_read: 100_000,
+            output: 2_000,
+        },
     )]);
     // 10,000 input at $8, 100,000 cached at $0.40 and 2,000 output at $40 per million, on the task of PR 9.
     assert_eq!(company.answer(&ask).member_usd("T-0003", "local_amber-1"), 0.2);
@@ -143,9 +155,25 @@ fn the_counted_history_joins_the_members_total_and_the_record_starts_after_it() 
     let (company, ask) = neon();
     company.copy("api-history.jsonl", &company.places().history);
     Log(company.launcher("moss-1").join("usage.jsonl")).write(&[
-        Spent::of("2026-12-13T23:40:00Z", "gemini-4-neon-high", &[], 1_000_000, 0, 0),
+        Spent::of(
+            "2026-12-13T23:40:00Z",
+            "gemini-4-neon-high",
+            &[],
+            SpentTokens {
+                input: 1_000_000,
+                ..SpentTokens::default()
+            },
+        ),
         // The cutoff's own second, before it as an instant and after it as text.
-        Spent::of("2026-12-13T23:43:30Z", "gemini-4-neon-high", &[], 1_000_000, 0, 0),
+        Spent::of(
+            "2026-12-13T23:43:30Z",
+            "gemini-4-neon-high",
+            &[],
+            SpentTokens {
+                input: 1_000_000,
+                ..SpentTokens::default()
+            },
+        ),
         one_word("2026-12-13T23:44:00Z", &["M-0011"]),
     ]);
     let document = company.answer(&ask);

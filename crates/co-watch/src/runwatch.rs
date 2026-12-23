@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PyLines, PythonText, Repo};
+use co_core::{MANAGER, PyLines, PythonText, Repo, pattern};
 use co_github::github::GitHub;
 use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, WorkflowRun};
 use jiff::Timestamp;
@@ -36,11 +36,11 @@ const STEP_LINES: usize = 5;
 const RUN_LINES: usize = 20;
 /// What a held row's failure adds: its alert holds over several runs and has no task yet.
 /// A job log line's timestamp prefix, as GitHub writes it.
-static STAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?").expect("a regex"));
+static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
 /// The colour codes a step printed.
-static COLOUR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("a regex"));
+static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
 /// What a held row compares between failures: a count that moved is the same alert.
-static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").expect("a regex"));
+static DIGITS: LazyLock<Regex> = pattern!(r"\d+");
 
 /// A row of `build/runs.toml`: one repository's workflow files whose runs of one event are read, and the address told
 /// of a failed one.

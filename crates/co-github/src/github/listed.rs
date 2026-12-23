@@ -1,12 +1,12 @@
 //! A pull request as `gh pr view` and `gh pr list` print it.
 
-use co_core::{PullRequestRef, Sha};
+use co_core::{PrState, PullRequestRef, Sha};
 use serde::Deserialize;
 
 use crate::github::Result;
 use crate::github::error::GitHubError;
 use crate::github::login::Login;
-use crate::github::pull_request::{ListedPr, PrState, PullRequest};
+use crate::github::pull_request::{ListedPr, PullRequest};
 use crate::github::stamp::Stamp;
 
 /// A PR as `gh pr view` gives it.
