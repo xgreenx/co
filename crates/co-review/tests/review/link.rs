@@ -10,7 +10,7 @@ use co_core::{
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, step, verdict_of};
 use co_github::{Login, PullRequest};
-use co_review::link::{Checkout, Link, Linking};
+use co_review::link::{Link, LinkedFrom, Linking};
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
@@ -43,10 +43,10 @@ impl Pr {
         Ok(Link {
             pr,
             files: files.iter().map(|file| (*file).to_owned()).collect(),
-            default: String::new(),
-            checkout: Checkout {
-                branch: branch.to_owned(),
-                head: HEAD.to_owned(),
+            default: None,
+            from: LinkedFrom {
+                branch: Some(branch.to_owned()),
+                head: Some(HEAD.to_owned()),
             },
         })
     }
@@ -57,7 +57,7 @@ impl Pr {
         link.pr.author = Login::from(author);
         link.pr.bot = false;
         link.pr.base = base.to_owned();
-        link.default = "main".to_owned();
+        link.default = Some("main".to_owned());
         Ok(link)
     }
 
@@ -243,7 +243,7 @@ fn a_closed_task_takes_no_link() -> Outcome {
 fn a_pr_links_from_its_own_branch() -> Outcome {
     let desk = Desk::open()?;
     let mut link = Pr::on(OTHER, "feature-b", &[])?;
-    link.checkout.branch = "peer-review".to_owned();
+    link.from.branch = Some("peer-review".to_owned());
     let refusal = desk.co("peer").link(&desk.task, &link).refused();
     assert_eq!(
         refusal,
@@ -260,7 +260,7 @@ fn a_pr_links_from_its_own_branch() -> Outcome {
 fn a_detached_checkout_links_no_pr_of_the_company_s_own() -> Outcome {
     let desk = Desk::open()?;
     let mut link = Pr::on(OTHER, "feature-b", &[])?;
-    link.checkout.branch = String::new();
+    link.from.branch = None;
     let refusal = desk.co("security-auditor").link(&desk.task, &link).refused();
     assert_eq!(
         refusal,
@@ -281,16 +281,16 @@ fn a_detached_checkout_links_an_outside_author_s_pr_only_at_its_head() -> Outcom
     let desk = Desk::open()?;
     let mut link = Pr::by(OTHER, "someone", "main")?;
     link.pr.head_sha = "2".repeat(40);
-    let checkout = |branch: &str, head: &str| Checkout {
-        branch: branch.to_owned(),
-        head: head.to_owned(),
+    let checkout = |branch: Option<&str>, head: Option<&str>| LinkedFrom {
+        branch: branch.map(str::to_owned),
+        head: head.map(str::to_owned),
     };
     for (here, on) in [
-        (checkout("", ""), "no branch at an unknown commit"),
-        (checkout("", &"1".repeat(40)), "no branch at 1111111"),
-        (checkout("main", &"2".repeat(40)), "main"),
+        (checkout(None, None), "no branch at an unknown commit"),
+        (checkout(None, Some(&"1".repeat(40))), "no branch at 1111111"),
+        (checkout(Some("main"), Some(&"2".repeat(40))), "main"),
     ] {
-        link.checkout = here;
+        link.from = here;
         let refusal = desk.co("developer").link(&desk.task, &link).refused();
         let asked = format!(
             "link {OTHER} from the checkout of its branch feature, or a detached checkout of its head 2222222; this \
@@ -298,7 +298,7 @@ fn a_detached_checkout_links_an_outside_author_s_pr_only_at_its_head() -> Outcom
         );
         assert_eq!(refusal, asked);
     }
-    link.checkout = checkout("", &"2".repeat(40));
+    link.from = checkout(None, Some(&"2".repeat(40)));
     let task = desk.co("developer").link(&desk.task, &link)?.task;
     assert_eq!(task.outside.get(OTHER).map(String::as_str), Some("someone"));
     Ok(())
@@ -488,7 +488,7 @@ fn a_stacked_pr_links_where_its_author_moves_the_base() -> Outcome {
     let desk = Desk::open()?;
     let mut link = Pr::at(OTHER)?;
     link.pr.base = "t1-base".to_owned();
-    link.default = "main".to_owned();
+    link.default = Some("main".to_owned());
     let task = desk.co("developer").link(&desk.task, &link)?.task;
     assert!(task.prs.contains_key(OTHER));
     Ok(())

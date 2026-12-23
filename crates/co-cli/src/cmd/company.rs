@@ -28,7 +28,7 @@ use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::link::{self, Link, Linking};
+use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::MergeRequest;
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
@@ -694,8 +694,8 @@ pub enum PrArgs {
         #[arg(long)]
         head: Option<String>,
         /// The checkout's branch, empty when detached; goes with --head.
-        #[arg(long, default_value = "")]
-        branch: String,
+        #[arg(long)]
+        branch: Option<String>,
     },
     /// Hold an approved PR back from its merge until another PR settles (team lead, manager): a landing order across
     /// repos or onto a base only the owner retargets, which stacking one branch on the other cannot express.
@@ -808,25 +808,29 @@ impl PrArgs {
                     out.print(format_args!("{url} is linked to {id} already, by you.\n"))?;
                     return Ok(());
                 }
-                let checkout = match head {
-                    Some(head) => link::Checkout { branch, head },
-                    None if !branch.is_empty() => return Err(Refusal::new("--branch goes with --head")),
-                    None => link::Checkout {
-                        branch: github.current_branch(cwd).map_err(read)?,
-                        head: github.commit(cwd, "HEAD").map_err(read)?.unwrap_or_default(),
+                let named = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
+                let from = match (head, branch.and_then(named)) {
+                    (Some(head), branch) => LinkedFrom {
+                        branch,
+                        head: Some(head),
+                    },
+                    (None, Some(_)) => return Err(Refusal::new("--branch goes with --head")),
+                    (None, None) => LinkedFrom {
+                        branch: named(github.current_branch(cwd).map_err(read)?),
+                        head: github.commit(cwd, "HEAD").map_err(read)?,
                     },
                 };
                 let pr = github.pull_request(Some(&url.to_string()), None, cwd).map_err(read)?;
                 let default = if co.base_rule(&pr) {
-                    github.repo_default_branch(pr.reference.repo.as_str()).map_err(read)?
+                    Some(github.repo_default_branch(pr.reference.repo.as_str()).map_err(read)?)
                 } else {
-                    String::new()
+                    None
                 };
                 let linked = Link {
                     files: github.changed_files(&pr).map_err(read)?,
                     default,
                     pr,
-                    checkout,
+                    from,
                 };
                 let linked = co.link(&id, &linked)?;
                 let task = &linked.task;
