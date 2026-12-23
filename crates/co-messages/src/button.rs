@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::button::list::ListPress;
 
+pub mod fixed;
 pub mod list;
 
 /// One line of what the owner reads: what it is, and its text as it stands.
