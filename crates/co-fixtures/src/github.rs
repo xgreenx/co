@@ -13,7 +13,7 @@ use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, Head, Issue,
     IssueText, Job, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged, Merger,
-    Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
+    Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -36,6 +36,8 @@ pub struct FakeGitHub {
     pub files: BTreeMap<String, Vec<String>>,
     /// The old path of each renamed path, as a PR's own file list gives it.
     pub renamed: BTreeMap<String, String>,
+    /// The patch of each path that has one, as a PR's own file list gives it.
+    pub patches: BTreeMap<String, String>,
     /// Each local revision's commit.
     pub commits: BTreeMap<String, String>,
     /// The commits on origin's main.
@@ -555,7 +557,7 @@ impl GitHub for FakeGitHub {
             .ok_or_else(|| Self::none(format!("no files of {url}")))
     }
 
-    fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<PrFile>> {
+    fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
         let url = pr.to_string();
         let files = self
             .files
@@ -563,7 +565,16 @@ impl GitHub for FakeGitHub {
             .ok_or_else(|| Self::none(format!("no files of {url}")))?;
         Ok(files
             .iter()
-            .map(|path| PrFile(path.clone(), self.renamed.get(path).cloned()))
+            .map(|path| {
+                let previous = self.renamed.get(path).cloned();
+                FileDiff {
+                    filename: path.clone(),
+                    status: if previous.is_some() { "renamed" } else { "modified" }.into(),
+                    previous_filename: previous,
+                    patch: self.patches.get(path).cloned(),
+                    changes: 1,
+                }
+            })
             .collect())
     }
 

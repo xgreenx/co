@@ -1,6 +1,7 @@
 //! The live `GitHub`: `gh` for GitHub, `git` for the local checkout, each call bounded by a deadline.
 
 use std::collections::{BTreeMap, HashMap};
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -19,12 +20,12 @@ use crate::github::graphql::{
 use crate::github::login::Login;
 use crate::github::process::Run;
 use crate::github::pull_request::{
-    Activity, Ci, Compare, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState, Merged,
-    Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
+    Merged, Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::rest::{
-    Comment, CommitName, Compared, GitCommit, Jobs, ListedFile, ListedIssue, MergeBase, MergeSettings, Pull,
-    Repository, Review, RunJob, Runs, Standing, Written,
+    Comment, CommitName, Compared, GitCommit, Jobs, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review,
+    RunJob, Runs, Standing, Written,
 };
 use crate::github::stamp::Stamp;
 use crate::github::{ByPr, GitHub, Merger, Result};
@@ -182,7 +183,7 @@ impl Gh {
 
     /// `program <args>` on the PATH without the company's shims, which would judge co's own calls again.
     fn command(&self, program: &Path, args: &[&str]) -> Command<'_> {
-        let argv = std::iter::once(program.to_string_lossy().into_owned()).chain(args.iter().map(|a| (*a).to_owned()));
+        let argv = iter::once(program.to_string_lossy().into_owned()).chain(args.iter().map(|a| (*a).to_owned()));
         Command::new(argv, self.deadline).env(self.env.clone())
     }
 
@@ -341,17 +342,13 @@ impl Gh {
 
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
     /// reaches GitHub's cap, the PR's own list, read while GitHub holds the same head on both sides of it.
-    fn open_files(&self, pr: &PullRequest) -> Result<Vec<PrFile>> {
+    fn open_files(&self, pr: &PullRequest) -> Result<Vec<FileDiff>> {
         match self.compare(
             pr.reference.repo.as_str(),
             &format!("refs/heads/{}", pr.base),
             &pr.head_sha,
         ) {
-            Ok(compare) => Ok(compare
-                .files
-                .into_iter()
-                .map(|f| PrFile(f.filename, f.previous_filename))
-                .collect()),
+            Ok(compare) => Ok(compare.files),
             Err(GitHubError::Capped { .. }) => {
                 let files = self.pr_files(&pr.reference)?;
                 let now = self.pr_head(&pr.reference)?;
@@ -529,7 +526,7 @@ impl GitHub for Gh {
         }
         let paths: Vec<String> = files
             .into_iter()
-            .flat_map(|PrFile(path, old)| std::iter::once(path).chain(old))
+            .flat_map(|file| iter::once(file.filename).chain(file.previous_filename))
             .collect();
         if open && !pr.base_sha.is_empty() {
             self.files
@@ -540,9 +537,9 @@ impl GitHub for Gh {
         Ok(paths)
     }
 
-    fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<PrFile>> {
+    fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
         let route = format!("repos/{}/pulls/{}/files?per_page=100", pr.repo, pr.number);
-        let files: Vec<ListedFile> = self.list(&route)?;
+        let files: Vec<FileDiff> = self.list(&route)?;
         if files.len() >= PR_FILES {
             return Err(GitHubError::Capped {
                 what: pr.to_string(),
@@ -550,7 +547,7 @@ impl GitHub for Gh {
                 cap: PR_FILES,
             });
         }
-        Ok(files.into_iter().map(PrFile::from).collect())
+        Ok(files)
     }
 
     fn parents(&self, repo: &str, sha: &str) -> Result<Vec<String>> {

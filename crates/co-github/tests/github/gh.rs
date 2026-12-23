@@ -129,8 +129,10 @@ mod changed_files {
     }
 
     fn listed(count: usize) -> String {
-        let mut rows: Vec<String> = (0..count - 1).map(|n| format!(r#"{{"filename": "{n}.py"}}"#)).collect();
-        rows.push(r#"{"filename": "new.py", "previous_filename": "old.py"}"#.into());
+        let mut rows: Vec<String> = (0..count - 1)
+            .map(|n| format!(r#"{{"filename": "{n}.py", "status": "added", "changes": 1}}"#))
+            .collect();
+        rows.push(r#"{"filename": "new.py", "status": "renamed", "previous_filename": "old.py", "changes": 0}"#.into());
         format!("[{}]", rows.join(", "))
     }
 

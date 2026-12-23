@@ -202,7 +202,7 @@ impl fmt::Display for MergeMethod {
     }
 }
 
-/// One file of a compare.
+/// One file a compare or a PR changes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileDiff {
     /// Its path.
@@ -241,10 +241,6 @@ impl Compare {
         self.files.iter().flat_map(FileDiff::paths).collect()
     }
 }
-
-/// A file of a PR's own list: its path and the old path of a rename.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrFile(pub String, pub Option<String>);
 
 /// Whether a commit is on origin's main.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

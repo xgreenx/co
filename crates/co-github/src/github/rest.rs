@@ -6,7 +6,7 @@ use serde::de::IgnoredAny;
 
 use crate::github::actions::{ActionsRun, Conclusion, Issue, Job, JobAttempt, WorkflowRun};
 use crate::github::graphql::{Author, Post};
-use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Merged, Note, PrFile, member};
+use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Merged, Note, member};
 use crate::github::stamp::Stamp;
 use crate::github::state::ReviewState;
 
@@ -75,19 +75,6 @@ impl From<Compared> for Compare {
             files: compared.files,
             merge_base: compared.merge_base_commit.sha,
         }
-    }
-}
-
-/// A file of a PR's own list.
-#[derive(Debug, Deserialize)]
-pub(crate) struct ListedFile {
-    filename: String,
-    previous_filename: Option<String>,
-}
-
-impl From<ListedFile> for PrFile {
-    fn from(file: ListedFile) -> Self {
-        Self(file.filename, file.previous_filename)
     }
 }
 
