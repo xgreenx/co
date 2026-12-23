@@ -728,7 +728,7 @@ impl Company<'_> {
             if !write.load(task_id)?.open() {
                 return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
             }
-            self.append(write, task_id, Moved { to }.into(), None)
+            self.append(write, task_id, Moved { to, word: None }.into(), None)
         })
     }
 

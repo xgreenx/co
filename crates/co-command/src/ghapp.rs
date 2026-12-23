@@ -1,4 +1,5 @@
-//! The company's GitHub App: installation tokens, each scoped to one repository, and git's credential helper.
+//! The company's GitHub App: installation tokens and git's credential helper. A token that writes is scoped to one
+//! repository; one that reads reaches every repository of an account and may write nothing.
 //!
 //! A token lives one hour and is minted once in it: it goes only to standard output and to git's credential cache,
 //! the memory of a process of this user, never to a log or a file. The App's private key signs a JWT with the
@@ -168,7 +169,7 @@ pub enum AppError {
         /// The repository asked.
         repo: String,
     },
-    /// GitHub granted other permissions than [`Permissions::granted`].
+    /// GitHub granted other permissions than the token was asked for.
     #[error("GitHub granted {:?}, not {:?}; refusing it", .granted.0, .wanted.0)]
     Grant {
         /// What it granted.
@@ -211,6 +212,18 @@ impl Permissions {
         granted
     }
 
+    /// What a token that only reads asks for, and all GitHub grants it.
+    pub fn reading() -> Permissions {
+        Permissions::of(&[
+            ("actions", "read"),
+            ("checks", "read"),
+            ("contents", "read"),
+            ("issues", "read"),
+            ("metadata", "read"),
+            ("pull_requests", "read"),
+        ])
+    }
+
     /// The permissions `pairs` name, in their order.
     pub fn of(pairs: &[(&str, &str)]) -> Permissions {
         Permissions(
@@ -225,8 +238,9 @@ impl Permissions {
 /// A request for an installation token: the repositories it reaches, by name, and the permissions it asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenAsk {
-    /// Each repository's name, without its owner.
-    pub repositories: Vec<String>,
+    /// Each repository's name, without its owner; none asks for every repository of the installation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repositories: Option<Vec<String>>,
     /// What the token may do.
     pub permissions: Permissions,
 }
@@ -651,6 +665,17 @@ impl Fields {
 }
 
 impl InstallationToken {
+    /// The token, refused unless it may do exactly what `wanted` says.
+    fn with(self, wanted: Permissions) -> Result<InstallationToken, AppError> {
+        if self.permissions != wanted {
+            return Err(AppError::Grant {
+                granted: Box::new(self.permissions),
+                wanted: Box::new(wanted),
+            });
+        }
+        Ok(self)
+    }
+
     /// How long the cache keeps the token: from `now` until [`LEFT`] before it ends, in whole seconds cut toward zero
     /// as Python's `int` cuts them; none once that time has passed.
     pub fn kept_for(&self, now: Timestamp) -> Result<Duration, AppError> {
@@ -716,7 +741,11 @@ impl<H: Http, C: Clock> App<H, C> {
         if !REPO.is_match(repo) {
             return Err(AppError::NotRepo(repo.to_owned()));
         }
-        let owner = repo.split('/').next().unwrap_or(repo);
+        self.installed_on(repo.split('/').next().unwrap_or(repo))
+    }
+
+    /// The installation on the account `owner`.
+    fn installed_on(&self, owner: &str) -> Result<u64, AppError> {
         match self.config.installations.get(&owner.to_lowercase()) {
             Some(installation) => Ok(*installation),
             None => Err(AppError::NotInstalled {
@@ -724,6 +753,24 @@ impl<H: Http, C: Clock> App<H, C> {
                 installed: self.config.installations.keys().cloned().collect(),
             }),
         }
+    }
+
+    /// A token that reads every repository of `account` and writes nothing, kept under the account's name, which names
+    /// no repository: neither git nor a write is ever answered with it.
+    pub fn reading(&self, account: &str) -> Result<String, AppError> {
+        let installation = self.installed_on(account)?;
+        let key = self.key()?;
+        if let Some(kept) = self.cache.get(account) {
+            return Ok(kept);
+        }
+        let ask = TokenAsk {
+            repositories: None,
+            permissions: Permissions::reading(),
+        };
+        let granted = self.granted(&ask, installation, key)?.with(Permissions::reading())?;
+        self.cache
+            .put(account, &granted.token, granted.kept_for(self.clock.now())?);
+        Ok(granted.token)
     }
 
     /// The App's key, once it is this user's own plain file at mode 600.
@@ -734,24 +781,12 @@ impl<H: Http, C: Clock> App<H, C> {
     /// GitHub's answer for a new token of `repo` alone, asked with a JWT `key` signs, refused unless it is scoped to
     /// exactly that repository and grants exactly [`Permissions::granted`].
     fn mint(&self, repo: &str, installation: u64, key: UsableKey<'_>) -> Result<InstallationToken, AppError> {
-        let headers = self.headers(&format!("Bearer {}", self.jwt(key)?));
         let name = repo.split_once('/').map_or(repo, |(_, name)| name);
         let ask = TokenAsk {
-            repositories: vec![name.to_owned()],
+            repositories: Some(vec![name.to_owned()]),
             permissions: Permissions::asked(),
         };
-        let body = serde_json::to_string(&ask).map_err(|source| AppError::Json {
-            what: "the token request",
-            source,
-        })?;
-        let url = format!("{API}/app/installations/{installation}/access_tokens");
-        let answer = self.http.call("POST", &url, &headers, Some(&body))?;
-        let granted: InstallationToken = serde_json::from_str(&answer.body).map_err(|source| AppError::Answer {
-            method: "POST".to_owned(),
-            url: url.clone(),
-            expected: "token",
-            source,
-        })?;
+        let granted = self.granted(&ask, installation, key)?;
         let scope: Vec<String> = granted
             .repositories
             .iter()
@@ -768,14 +803,24 @@ impl<H: Http, C: Clock> App<H, C> {
                 repo: repo.to_owned(),
             });
         }
-        let wanted = Permissions::granted();
-        if granted.permissions != wanted {
-            return Err(AppError::Grant {
-                granted: Box::new(granted.permissions),
-                wanted: Box::new(wanted),
-            });
-        }
-        Ok(granted)
+        granted.with(Permissions::granted())
+    }
+
+    /// The token GitHub answers `ask` with, asked with a JWT `key` signs.
+    fn granted(&self, ask: &TokenAsk, installation: u64, key: UsableKey<'_>) -> Result<InstallationToken, AppError> {
+        let headers = self.headers(&format!("Bearer {}", self.jwt(key)?));
+        let body = serde_json::to_string(ask).map_err(|source| AppError::Json {
+            what: "the token request",
+            source,
+        })?;
+        let url = format!("{API}/app/installations/{installation}/access_tokens");
+        let answer = self.http.call("POST", &url, &headers, Some(&body))?;
+        serde_json::from_str(&answer.body).map_err(|source| AppError::Answer {
+            method: "POST".to_owned(),
+            url: url.clone(),
+            expected: "token",
+            source,
+        })
     }
 
     fn headers(&self, authorization: &str) -> [(&'static str, String); 3] {

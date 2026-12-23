@@ -1,15 +1,17 @@
-//! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now, its checks,
-//! each reviewer's last verdict with the head it judged, and what people wrote since the last push.
+//! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now and who holds
+//! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
 use std::fmt;
 
 use co_core::{At, Decision, Group, PrState, PullRequestRef, Refusal, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
+use co_messages::queue::HeldPr;
 use co_store::task::{OwnChecks, Task, Tasks, Turn};
 use indexmap::IndexMap;
 
 use crate::company::{Company, CompanyError};
+use crate::holds::Held;
 
 /// A PR as GitHub has it: its checks, its merge state, and its pushes and notes.
 #[derive(Clone, Debug)]
@@ -44,12 +46,16 @@ pub struct LastVerdict {
 /// What `co pr state` prints.
 #[derive(Clone, Debug)]
 pub struct State {
+    /// When it was read, by the store's clock, before the first answer: `co pr merge --read` takes it back.
+    pub at: At,
     /// The PR as GitHub has it.
     pub standing: Standing,
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     pub reviews: Option<(String, Vec<LastVerdict>)>,
     /// What the approves that count at the head come to, given there or carried to it.
     pub approved: Approved,
+    /// The members' holds on it, or why nobody tells them.
+    pub holds: Result<Vec<HeldPr>, Refusal>,
 }
 
 /// What the approves that count at a PR's head come to.
@@ -212,10 +218,13 @@ impl LastVerdict {
 impl Company<'_> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+        let at = At::from(self.store.now());
         let standing = Standing::read(github, pr)?;
         Ok(State {
+            at,
             approved: self.approved(github, pr, &standing.ci.head)?,
             reviews: self.reviews(pr)?,
+            holds: self.holds.on(pr),
             standing,
         })
     }
@@ -251,6 +260,26 @@ impl Company<'_> {
         Ok(Approved { checks, missing })
     }
 
+    /// The review groups `pr` needs with no approve that counts at `head`, its author's own left out; none while no task
+    /// links it, or no approve counts there.
+    pub fn empty_places(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &str,
+    ) -> Result<Option<Vec<Group>>, CompanyError> {
+        let listing = self.store.tasks()?;
+        let Some(task) = listing.task_of(&pr.to_string()) else {
+            return Ok(None);
+        };
+        let own = OwnChecks {
+            config: self.config,
+            github,
+            allowed: false,
+        };
+        Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
+    }
+
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
     /// links it.
     pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
@@ -271,6 +300,10 @@ impl fmt::Display for State {
         writeln!(f, "head: {} into {}", ci.head, ci.base)?;
         if merge.state == PrState::Open {
             writeln!(f, "mergeable: {}", standing.mergeable())?;
+            match &self.holds {
+                Ok(holds) => holds.iter().try_for_each(|hold| writeln!(f, "held: {}", Held(hold)))?,
+                Err(why) => writeln!(f, "held: not known: {why}")?,
+            }
         }
         writeln!(f, "checks: {}", standing.checks())?;
         match &self.reviews {

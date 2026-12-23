@@ -29,7 +29,7 @@ use crate::cmd::hook::triggers::{EXITED, Telling, Tellings, Told};
 use co_core::shell::{Ran, Script};
 
 /// The shells whose `-c` runs a line of commands.
-const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
+pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
 /// The programs whose `-c` or `-e` is code of their own.
 const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
 /// The options that hand an interpreter its program as an argument.
@@ -41,7 +41,7 @@ const WORDY: [&str; 10] = [
     "echo", "printf", "grep", "egrep", "rg", "ugrep", "awk", "sed", "jq", "tr",
 ];
 /// The options that take the text of a message.
-const SAYS: [&str; 11] = [
+pub(crate) const SAYS: [&str; 11] = [
     "-m",
     "-b",
     "-t",
@@ -396,21 +396,7 @@ impl From<&Inner> for Plain {
 pub(crate) fn commands(line: &str) -> Vec<Inner> {
     let mut all = Vec::new();
     for ran in Ran::all(line) {
-        let script = match ran.program.as_str() {
-            "ssh" => ran
-                .args
-                .len()
-                .checked_sub(1)
-                .filter(|&last| ran.args[last].contains(char::is_whitespace)),
-            shell if SHELLS.contains(&shell) => ran
-                .args
-                .iter()
-                .position(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c'))
-                .map(|flag| flag + 1)
-                .filter(|&script| script < ran.args.len()),
-            _ => None,
-        };
-        let Some(script) = script else {
+        let Some(script) = ran.script() else {
             all.push(Inner {
                 within: String::new(),
                 ran,
@@ -495,7 +481,7 @@ impl ToolCall {
 }
 
 /// What a hook asks of a command that ran.
-trait Asked {
+pub(crate) trait Asked {
     /// The program it runs, `co` whichever build of it.
     fn name(&self) -> &str;
 
@@ -510,6 +496,9 @@ trait Asked {
 
     /// The program it gets as an argument.
     fn inline(self) -> Option<String>;
+
+    /// Which of its arguments is a line of commands: what a shell's `-c` or `ssh` runs.
+    fn script(&self) -> Option<usize>;
 
     /// The words that say what it does: without the text of a message, a pattern, or code in another language.
     fn said(&self) -> String;
@@ -550,6 +539,22 @@ impl Asked for Ran {
         let interprets = self.interprets();
         let mut args = self.args.into_iter().skip_while(|arg| !INLINE.contains(&arg.as_str()));
         args.nth(1).filter(|_| interprets)
+    }
+
+    fn script(&self) -> Option<usize> {
+        let args = &self.args;
+        match self.program.as_str() {
+            "ssh" => args
+                .len()
+                .checked_sub(1)
+                .filter(|&last| args[last].contains(char::is_whitespace)),
+            shell if SHELLS.contains(&shell) => args
+                .iter()
+                .position(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c'))
+                .map(|flag| flag + 1)
+                .filter(|&script| script < args.len()),
+            _ => None,
+        }
     }
 
     fn said(&self) -> String {

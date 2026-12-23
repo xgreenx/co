@@ -8,14 +8,14 @@ test('the notes stand by how they reach a member, then by topic, the newest firs
   await expect(view.locator('li > p').first()).toBeVisible()
   await expect(view.locator('li > p').nth(1)).toBeHidden()
   await page.screenshot({ path: info.outputPath('first.png'), fullPage: true })
-  for (const way of ['Never shown by itself yet: 1', 'Found by a question: 2']) await view.getByText(way).click()
+  for (const way of ['Not needed yet: 1', 'Found by asking: 2']) await view.getByText(way).click()
   await expect(view.getByRole('heading')).toHaveText([
     '4 notes the members can use',
-    'Shown by itself: 1',
+    'Came up when needed: 1',
     'Label printer',
-    'Never shown by itself yet: 1',
-    'No topic',
-    'Found by a question: 2',
+    'Not needed yet: 1',
+    'Other',
+    'Found by asking: 2',
     'Seeds',
   ])
   await expect(view.locator('code')).toHaveText('new price')
@@ -52,7 +52,7 @@ test('a note opens to how it reaches a member, and stays open when the page read
   await expect(first).toContainText('shown 4 times')
   await expect(first.locator('details')).toHaveAttribute('open')
   const way = page.locator('#notes .way').first()
-  await way.getByText('Shown by itself').click()
+  await way.getByText('Came up when needed').click()
   company.answers['page.notes']!.notes[0].shown.times = 5
   company.move('store')
   await expect(first).toContainText('shown 5 times')
@@ -70,6 +70,12 @@ test('one place shows its own notes', async ({ company, page }) => {
   company.move('store')
   await expect.poll(() => company.reads()).toContain('page.notes')
   await expect(choice).toHaveValue('Everywhere')
+})
+
+test('the notes without a topic stand last, also when one is the newest', async ({ company, page }) => {
+  company.answers['page.notes']!.notes[1].shown.times = 1
+  await company.open('/#notes')
+  await expect(page.locator('#notes h3')).toHaveText(['Label printer', 'Other', 'Seeds'])
 })
 
 test('the open list of places stays when none has changed', async ({ company, page }) => {

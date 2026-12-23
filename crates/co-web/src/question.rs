@@ -9,6 +9,7 @@ use co_messages::envelope::Seq;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::follow::{FollowRoute, Marks};
+use co_page::members::MembersRoute;
 use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
@@ -17,6 +18,7 @@ use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::copies::Copies;
 use crate::follow::Follower;
 
 /// How long the daemon has for one answer.
@@ -53,12 +55,14 @@ impl From<&Unanswered> for NoAnswer {
 }
 
 /// The routes a page may ask. Each only reads.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Question {
     /// The open tasks.
     Tasks,
     /// What waits on the owner.
     Waits,
+    /// Who the members are.
+    Members,
     /// What happened in the tasks.
     Day,
     /// Who wrote to whom.
@@ -77,6 +81,7 @@ impl Question {
         match name {
             TasksRoute::NAME => Some(Question::Tasks),
             WaitsRoute::NAME => Some(Question::Waits),
+            MembersRoute::NAME => Some(Question::Members),
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
@@ -87,11 +92,19 @@ impl Question {
     }
 
     /// The daemon's answer as JSON to the ask that `query` holds, the text behind the address's `?`.
-    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
-        let fields = Fields::read(query)?;
+    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, shared: &Shared) -> Result<String, NoAnswer> {
+        let read = || self.read(Fields::read(query)?, daemon, &shared.follower);
+        match self {
+            Question::Follow => read(),
+            _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
+        }
+    }
+
+    fn read(self, fields: Fields, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
         match self {
             Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon)),
             Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon)),
+            Question::Members => fields.none().and_then(|ask| answer::<MembersRoute>(&ask, daemon)),
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
@@ -99,6 +112,13 @@ impl Question {
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
         }
     }
+}
+
+/// What the pages share, so that many ask the daemon no more than one does.
+#[derive(Default)]
+pub(crate) struct Shared {
+    follower: Follower,
+    copies: Copies,
 }
 
 /// The answer of a route that only reads.

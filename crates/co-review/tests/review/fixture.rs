@@ -8,9 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Body, Build, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, Verdict};
+use co_core::{At, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, Verdict};
 use co_fixtures::store::Clones;
-use co_fixtures::tasks::{REPO, TaskFolder, verdict_of};
+use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
 use co_github::Carry;
 use co_messages::queue::HeldPr;
 use co_review::block::Block;
@@ -20,6 +20,7 @@ use co_review::plan::{HandFile, Rewrite};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
 use co_store::task::{LoadError, NoCarry, Tasks};
+use jiff::Timestamp;
 use serde::Serialize;
 
 /// The repo a two-repo task adds to the company's: the owner merges there and moves its bases.
@@ -37,6 +38,18 @@ pub(crate) const STUCK: Block<'static> = Block {
 /// A test's result: any error fails it with its message.
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
+/// An hour after a desk opens.
+pub(crate) const LATER: &str = "2026-12-17T11:00:00+00:00";
+
+/// A clock stopped at [`LATER`].
+struct Later;
+
+impl Clock for Later {
+    fn now(&self) -> Timestamp {
+        LATER.parse().expect("a moment")
+    }
+}
+
 /// Where a desk's tasks live, removed with it.
 enum Place {
     /// co-fixtures' plain folder.
@@ -47,6 +60,18 @@ enum Place {
 
 /// The holds a test sets; none, and nobody tells them.
 pub(crate) struct Told(pub(crate) RefCell<Option<Vec<HeldPr>>>);
+
+impl Told {
+    /// The hold of dev-1 on PR 9.
+    pub(crate) fn hold() -> Outcome<HeldPr> {
+        Ok(HeldPr {
+            pr: URL.parse()?,
+            by: "dev-1".to_owned(),
+            at: "2026-12-23T10:00:00+00:00".parse()?,
+            reason: "it drops the old column".to_owned(),
+        })
+    }
+}
 
 impl Holds for &Told {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
@@ -62,6 +87,8 @@ pub(crate) struct Desk {
     config: Config,
     /// The holds on every pull request.
     pub(crate) holds: Told,
+    /// Its store once [`Desk::later`].
+    later: Option<Store>,
     /// The task's id.
     pub(crate) task: String,
 }
@@ -98,12 +125,24 @@ impl Desk {
             build,
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
+            later: None,
             task,
         })
     }
 
+    /// The same desk an hour later, at [`LATER`]: what it writes and reads from now on.
+    pub(crate) fn later(mut self) -> Desk {
+        if let Place::Folder(folder) = &self.place {
+            self.later = Some(Store::folder(folder.root()).with_clock(Later));
+        }
+        self
+    }
+
     /// The task store.
     pub(crate) fn store(&self) -> &Store {
+        if let Some(later) = &self.later {
+            return later;
+        }
         match &self.place {
             Place::Folder(folder) => folder.store(),
             Place::Branch { store, .. } => store,
