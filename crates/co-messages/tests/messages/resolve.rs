@@ -92,11 +92,11 @@ impl Hearing for Unasked {
     }
 }
 
-/// No member owes a lessons row.
+/// No member owes an answer on what it learned.
 struct OwesNone;
 
 impl Owing for OwesNone {
-    fn lessons(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
+    fn learned(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
         Ok(Vec::new())
     }
 }

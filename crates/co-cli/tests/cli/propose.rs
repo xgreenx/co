@@ -36,6 +36,12 @@ const GOOD: &str = include_str!("propose/good.txt");
 /// What the member reads once its first note is kept.
 const KEPT: &str = "kept N-0001\nlearned in ada/company, by a call of yours that names it\n\
                     Run `co memory read N-0001` in the background: it tells you what its reader says.\n";
+/// A decision that holds and one that is over, both about workflow files, and one about something else.
+const DECISIONS: &str = r#"{"v": 1, "kind": "added", "id": "P-0001", "at": "2026-12-20T10:00:00+00:00", "said": "2026-12-20", "words": "the manager pushes each workflow file", "settles": "who pushes a workflow file", "task": "", "source": "chat:1", "supersedes": ""}
+{"v": 1, "kind": "added", "id": "P-0002", "at": "2026-12-21T10:00:00+00:00", "said": "2026-12-21", "words": "push that workflow file yourself", "settles": "the push of a workflow file", "task": "", "source": "chat:2", "supersedes": ""}
+{"v": 1, "kind": "added", "id": "P-0003", "at": "2026-12-21T11:00:00+00:00", "said": "2026-12-21", "words": "tea at four", "settles": "when we drink tea", "task": "", "source": "chat:3", "supersedes": ""}
+{"v": 1, "kind": "ended", "id": "P-0002", "why": "it was pushed", "by": "dev-3", "at": "2026-12-21T12:00:00+00:00"}
+"#;
 /// The moment each call runs at.
 const NOW: &str = "2026-12-22T15:00:00+00:00";
 
@@ -55,7 +61,6 @@ struct Member {
     config: Config,
     closed: ClosedTasks,
     github: FakeGitHub,
-    memories: Vec<(String, String)>,
     told: ToldLines,
 }
 
@@ -68,17 +73,12 @@ impl Member {
         let guide = "Rebase nothing.\nMerge main into\nthe branch instead.".to_owned();
         let place = ("ada/company".to_owned(), "docs/git.md".to_owned(), "HEAD".to_owned());
         github.texts.insert(place, guide);
-        let memory = |id: &str, text: &str| (id.to_owned(), text.to_owned());
         Ok(Member {
             folder: TaskFolder::open(),
             home,
             config: Config::load(&Build::compiled())?,
             closed: Build::compiled().closed_tasks()?,
             github,
-            memories: vec![
-                memory("F1", "The bakery keeps its flour upstairs."),
-                memory("F2", "A workflow change is pushed by the manager."),
-            ],
             told: ToldLines::default(),
         })
     }
@@ -96,12 +96,11 @@ impl Member {
                 transcript: projects.join(format!("-w/{ID}.jsonl")),
             },
             sources: Sources {
-                decisions: "".parse::<Ledger>().expect("an empty ledger"),
+                decisions: DECISIONS.parse::<Ledger>().expect("a ledger"),
                 rulings: Unit::of_decisions_md("- **D-001 Workflows go apart** The manager pushes them.\n"),
                 daemon: &NoMail,
                 github: &self.github,
             },
-            memories: &self.memories,
             roles: vec!["developer".to_owned(), "team-lead".to_owned()],
             told: self.told.clone(),
         };
@@ -153,13 +152,15 @@ fn place(entry: &str, quote: &str) -> Place {
 }
 
 /// A member sends the note, gets the questions, answers them, sees where the event would have come, and saves: the
-/// note then waits for its reader with the step its event happened at. Break: keep it at the second call.
+/// note then waits for its reader with the step its event happened at. The decisions near it stand beside the questions,
+/// those that are over left out. Break: keep it at the second call.
 #[test]
 fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     let member = Member::new()?;
     let asked = member.propose("The App can't push a change to a workflow file.", false)?;
-    let nearest = asked.lines().nth(1).unwrap_or_default();
-    assert_eq!(nearest, "  F2: A workflow change is pushed by the manager.", "{asked}");
+    let nearest = "The decisions nearest to it:\n  P-0001 2026-12-20 - \"the manager pushes each workflow file\" — settles: who \
+                   pushes a workflow file (chat:1)\n\n";
+    assert!(asked.starts_with(nearest), "{asked}");
     assert!(
         asked.contains("text: The App can't push a change to a workflow file."),
         "{asked}"
@@ -175,6 +176,11 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     assert_eq!(member.notes()?.waiting().count(), 0);
 
     assert_eq!(member.propose(GOOD, true)?, KEPT);
+    let again = member.propose("The App can't push a change to a workflow file.", false)?;
+    assert!(
+        again.starts_with("The notes nearest to it:\n  N-0001: The App can't push"),
+        "{again}"
+    );
     let notes = member.notes()?;
     let kept = notes.waiting().next().ok_or("no note")?;
     assert_eq!((kept.state, kept.note.by.as_str()), (State::Waiting, "dev-3"));
@@ -187,7 +193,7 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     assert_eq!(kept.note.form.source, Source::Ruling { id: "D-001".to_owned() });
     assert_eq!(kept.note.form.learned_in.as_deref(), Some("ada/company"));
     let log = fs::read_to_string(member.home.path().join("proposed.jsonl"))?;
-    assert_eq!(log.lines().count(), 3, "{log}");
+    assert_eq!(log.lines().count(), 4, "{log}");
     assert_eq!(member.propose(GOOD, true)?, KEPT);
     assert_eq!(member.notes()?.waiting().count(), 1, "sent again, kept once");
     Ok(())
@@ -212,8 +218,8 @@ fn a_note_with_a_line_that_stands_nowhere_comes_back() -> Outcome {
         ("source", "P-0007", "source: there is no decision P-0007"),
         ("source", "D-007", "source: docs/decisions.md has no D-007"),
         ("source", "ada/company/docs/git.md", "quote: it has no answer"),
-        ("touches", "repeats F2", "touches: a note that says the same"),
-        ("touches", "replaces F7", "touches: there is no memory F7"),
+        ("touches", "repeats N-0001", "touches: a note that says the same"),
+        ("touches", "replaces F7", "touches: \"F7\" is no N-… id"),
         ("roles", "developer, plumber", "roles: there is no role \"plumber\""),
         (
             "repositories",
@@ -358,7 +364,7 @@ fn a_note_is_held_against_what_members_read_already() -> Outcome {
 }
 
 /// A role's prompt, its brief, the company's rules and the lines the live triggers say are what members read; a file
-/// that is missing leaves the others, and the lessons at a prompt's end don't count. Break: read a prompt to its end.
+/// that is missing leaves the others.
 #[test]
 fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
     let checkout = tempfile::tempdir()?;
@@ -367,10 +373,7 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
         fs::create_dir_all(path.parent().unwrap_or(checkout.path()))?;
         fs::write(path, text)
     };
-    write(
-        ".claude/agents/developer.md",
-        "# Developer\n\nPush the branch once.\n\n## Company lessons\n\n- Push a branch that is stacked last.\n",
-    )?;
+    write(".claude/agents/developer.md", "# Developer\n\nPush the branch once.\n")?;
     write("docs/rules.md", "- Push nothing on a Friday.\n")?;
     let rule = |name: &str, live: bool| {
         format!(

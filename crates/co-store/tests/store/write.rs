@@ -205,7 +205,7 @@ impl Task for GitStore {
         let folder = fixture.root().join(TASK);
         fs::create_dir(&folder).expect("the task's folder");
         fs::write(folder.join(CURRENT), "{\"v\": 1, \"kind\": \"created\"}\n").expect("the task's log");
-        for name in ["intake.md", "lessons.md", "plan.md"] {
+        for name in ["intake.md", "plan.md"] {
             fs::write(folder.join(name), format!("# {name}\n")).expect("a hand file");
         }
         fixture.git(&["add", "-A"]);
@@ -664,83 +664,6 @@ fn a_hand_edit_made_meanwhile_waits_for_the_next_write() {
 }
 
 #[test]
-fn a_hand_file_edited_while_co_adds_to_it_keeps_both() {
-    let fixture = GitStore::opened();
-    let lessons = fixture.root().join("T-0001/lessons.md");
-    let theirs = lessons.clone();
-    let store = fixture.store_with(Watched::new(move |call| {
-        let text = fs::read_to_string(&theirs).unwrap_or_default();
-        if call.sub == "add" && text.contains("Audit.") && !text.contains("theirs") {
-            fs::write(&theirs, text + "theirs\n").expect("their edit");
-        }
-        call.run()
-    }));
-    store
-        .write(|write| write.note(TASK, TaskFile::Lessons, "late | Audit. | link\n", "lessons"))
-        .expect("the write");
-    assert!(
-        fixture
-            .committed("T-0001/lessons.md")
-            .ends_with("Audit. | link\ntheirs\n")
-    );
-}
-
-#[test]
-fn a_failed_write_keeps_what_somebody_added_to_a_hand_file() {
-    let fixture = GitStore::opened();
-    let lessons = fixture.root().join("T-0001/lessons.md");
-    let theirs = lessons.clone();
-    let store = fixture.store_with(Watched::new(move |call| {
-        if call.sub == "commit" {
-            let text = fs::read_to_string(&theirs).expect("the lessons");
-            fs::write(&theirs, text + "theirs\n").expect("their edit");
-            return Err(refused());
-        }
-        call.run()
-    }));
-    let failed = store.write(|write| write.note(TASK, TaskFile::Lessons, "late | Audit. | link\n", "lessons"));
-    assert!(failed.is_err());
-    assert!(fs::read_to_string(&lessons).expect("the lessons").ends_with("theirs\n"));
-}
-
-#[test]
-fn a_note_lands_on_a_line_of_its_own_and_only_in_a_task() {
-    let fixture = GitStore::opened();
-    let lessons = fixture.root().join("T-0001/lessons.md");
-    fs::write(&lessons, "no end").expect("a hand edit");
-    let store = fixture.store();
-    store
-        .write(|write| write.note(TASK, TaskFile::Lessons, "row\n", "lessons"))
-        .expect("the note");
-    assert_eq!(fs::read_to_string(&lessons).expect("the lessons"), "no end\nrow\n");
-    // Folders of other spellings, with a log each: a disk that tells case apart stands in for one that does not.
-    let spellings = ["t-0001", "T-\u{661}\u{660}\u{660}\u{660}", "T-001"];
-    for spelt in spellings {
-        let folder = fixture.root().join(spelt);
-        if !folder.exists() {
-            fs::create_dir(&folder).expect("a folder of that spelling");
-            fs::copy(fixture.root().join(LOG), folder.join(CURRENT)).expect("its log");
-            fs::write(folder.join("lessons.md"), "theirs\n").expect("its lessons");
-        }
-    }
-    fixture.git(&["add", "-A"]);
-    fixture.git(&["commit", "-q", "-m", "spellings"]);
-    let before: Vec<String> = spellings
-        .iter()
-        .map(|spelt| fs::read_to_string(fixture.root().join(spelt).join("lessons.md")).expect("the lessons"))
-        .collect();
-    for task in ["T-0002", "../T-0001"].iter().chain(&spellings) {
-        let refused = store.write(|write| write.note(task, TaskFile::Lessons, "row\n", "lessons"));
-        assert!(matches!(refused, Err(StoreError::NoTask { .. })), "{task}: {refused:?}");
-    }
-    let after: Vec<String> = spellings
-        .iter()
-        .map(|spelt| fs::read_to_string(fixture.root().join(spelt).join("lessons.md")).expect("the lessons"))
-        .collect();
-    assert_eq!(after, before);
-}
-
-#[test]
 fn a_plan_is_one_commit_after_the_text_it_replaced() {
     let fixture = GitStore::opened();
     let plan = fixture.root().join("T-0001/plan.md");
@@ -769,7 +692,7 @@ fn a_plan_is_one_commit_after_the_text_it_replaced() {
     assert_eq!((fixture.subjects().len(), again.ino()), (2, written.ino()));
 }
 
-/// Notes and replaces of one file in one write each start from what the write left it, and land together.
+/// Replaces of one file in one write each start from what the write left it, and land together.
 #[test]
 fn a_replace_starts_from_what_this_write_left_the_file() {
     let fixture = GitStore::opened();
@@ -777,13 +700,11 @@ fn a_replace_starts_from_what_this_write_left_the_file() {
     let seen = fixture
         .store()
         .write(|write| {
-            write.note(TASK, TaskFile::Plan, "noted\n", "plan.md")?;
             write.replace(TASK, TaskFile::Plan, add("first\n"), "plan.md")?;
-            write.note(TASK, TaskFile::Plan, "noted again\n", "plan.md")?;
             write.replace(TASK, TaskFile::Plan, add("second\n"), "plan.md")
         })
         .expect("one write of the plan");
-    let all = "# plan.md\nnoted\nfirst\nnoted again\nsecond\n";
+    let all = "# plan.md\nfirst\nsecond\n";
     assert_eq!(seen, (all.replace("second\n", ""), all.to_owned()));
     assert_eq!(fixture.committed("T-0001/plan.md"), all);
     assert_eq!(

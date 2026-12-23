@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::fact::{Cite, Fact, FactId, FactKind, Facts};
 use crate::fact_store::{FactStore, FactStoreError, NewFact, Passage, PassageOf};
 use crate::passage::{Entity, Export, FactParts, Lines};
-use crate::scope::HeldRoles;
 
 /// The export, in the store's folder.
 const GRAPH: &str = "graph.jsonl";
@@ -177,18 +176,6 @@ impl FactFile {
                 self.facts.insert(id, keyed.fact);
             }
         }
-    }
-
-    /// The passages a session holding `held` searches: every entity's, and each fact's whose scope shows it.
-    pub fn passages_for(&self, held: &HeldRoles) -> Vec<Passage> {
-        self.passages
-            .iter()
-            .filter(|passage| match &passage.of {
-                PassageOf::Fact(id) => self.facts.get(id).is_some_and(|fact| fact.scope.shows(held)),
-                PassageOf::Entity(_) => true,
-            })
-            .cloned()
-            .collect()
     }
 
     fn push_triggers(&mut self, fact: FactId, triggers: &[String]) {

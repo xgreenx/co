@@ -23,8 +23,6 @@ pub enum TaskFile {
     Questions,
     /// The decisions that hold for it.
     Decisions,
-    /// What its members learned, a table.
-    Lessons,
     /// What its meetings said.
     Meetings,
     /// What members in a vendor's CLI spent on it before their launchers recorded it, counted from the CLI's own store.
@@ -43,7 +41,6 @@ impl TaskFile {
             TaskFile::ThreatModel => "threat-model.md",
             TaskFile::Questions => "questions.md",
             TaskFile::Decisions => "decisions.md",
-            TaskFile::Lessons => "lessons.md",
             TaskFile::Meetings => "meetings.md",
             TaskFile::ApiHistory => "api-history.jsonl",
         }

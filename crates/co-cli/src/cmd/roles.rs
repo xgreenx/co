@@ -9,14 +9,12 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_core::{Build, Refusal};
 use co_github::{Gh, GitHub, PinState};
-use co_ledger::lessons::Table;
 use co_messages::queue::QueueCheck;
 use co_roles::roles::{
-    Catalog, Checkout, Compose, EXPORT, FOLDER, Lessons, Member, Members, Pass, Personality, PinStateError, PinStates,
-    Pins, Reviewer, Roles, TaskPin, rules,
+    Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
+    Roles, TaskPin,
 };
-use co_store::task::{TaskFile, Tasks};
-use jiff::civil::Date;
+use co_store::task::Tasks;
 
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Company, Context};
@@ -72,19 +70,10 @@ pub enum CatalogAction {
     },
     /// Write .claude/agents/<role>.md from build/roles.toml and this checkout's pin.
     Gen,
-    /// Fail when an export, a task's prompts, .claude/agents/ or the lessons are wrong.
+    /// Fail when an export, a task's prompts or .claude/agents/ are wrong.
     Check,
     /// How far the pin trails the personality repository's main, from GitHub.
     Outdated,
-    /// Company lessons: a digest for the owner, a task's lessons to curate, or the check of `knowledge/roles/`.
-    Lessons {
-        /// Which lessons.
-        #[command(flatten)]
-        which: LessonsArgs,
-        /// The owner's rule files (`*.jsonl`) the check compares lessons with.
-        #[arg(long, value_name = "GLOB", requires = "check")]
-        rules: Vec<String>,
-    },
     /// Print a file of a personality commit, inside or outside the working set.
     Show {
         /// The file's path in the personality repository.
@@ -127,21 +116,6 @@ pub enum CatalogAction {
         #[command(flatten)]
         session: SessionArgs,
     },
-}
-
-/// Which lessons `roles lessons` prints.
-#[derive(Debug, Args)]
-#[group(required = true, multiple = false)]
-pub struct LessonsArgs {
-    /// Lessons added and retired since this date, by role.
-    #[arg(long, value_name = "YYYY-MM-DD")]
-    since: Option<Date>,
-    /// Each lesson of a task with its nearest lessons and the owner's rules.
-    #[arg(long, value_name = "ID")]
-    task: Option<String>,
-    /// Check `knowledge/roles/` alone, against `--rules`: the export's rules are not read.
-    #[arg(long)]
-    check: bool,
 }
 
 /// The session a brief starts.
@@ -300,14 +274,10 @@ impl Run<'_, '_> {
             }
             CatalogAction::Check => {
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
-                let approvals = &self.company.config()?.approvals;
-                let problems = self
-                    .roles(&states)
-                    .check(self.catalog, approvals)
-                    .map_err(Run::refuse)?;
+                let problems = self.roles(&states).check(self.catalog).map_err(Run::refuse)?;
                 if problems.is_empty() {
                     out.print(format_args!(
-                        "exports, task prompts, {} agents and the lessons match their pins\n",
+                        "exports, task prompts and {} agents match their pins\n",
                         self.catalog.roles.len()
                     ))?;
                     return Ok(ExitCode::SUCCESS);
@@ -326,51 +296,6 @@ impl Run<'_, '_> {
                 Ok(ExitCode::SUCCESS)
             }
             CatalogAction::Outdated => self.outdated(out),
-            CatalogAction::Lessons {
-                which: LessonsArgs { check: true, .. },
-                rules: globs,
-            } => {
-                let owners = rules(&globs).map_err(Run::refuse)?;
-                let approvals = &self.company.config()?.approvals;
-                let problems = Lessons(self.root)
-                    .check(self.catalog, approvals, &owners)
-                    .map_err(Run::refuse)?;
-                if problems.is_empty() {
-                    out.print(format_args!("{FOLDER}/: no problems\n"))?;
-                    return Ok(ExitCode::SUCCESS);
-                }
-                out.print(problems.iter().map(|line| format!("{line}\n")).collect::<String>())?;
-                Ok(ExitCode::FAILURE)
-            }
-            CatalogAction::Lessons {
-                which: LessonsArgs { since: Some(since), .. },
-                ..
-            } => {
-                let digest = Lessons(self.root).digest(&since.to_string());
-                out.print(digest.map_err(Run::refuse)?)?;
-                Ok(ExitCode::SUCCESS)
-            }
-            CatalogAction::Lessons {
-                which: LessonsArgs { task, .. },
-                ..
-            } => {
-                let id = task.unwrap_or_default();
-                let text = self
-                    .company
-                    .store(self.checked)?
-                    .text(&id, TaskFile::Lessons)
-                    .map_err(Run::refuse)?;
-                let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
-                let owners = self.roles(&states).owner_rules().map_err(Run::refuse)?;
-                let rows = Table::from(text.as_str());
-                let lessons = Lessons(self.root);
-                out.print(
-                    lessons
-                        .candidates(self.catalog, rows.lessons(), &owners)
-                        .map_err(Run::refuse)?,
-                )?;
-                Ok(ExitCode::SUCCESS)
-            }
             CatalogAction::Brief {
                 role,
                 task: task_id,

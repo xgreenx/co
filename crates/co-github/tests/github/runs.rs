@@ -1,7 +1,7 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{ActionsRun, Conclusion, Gh, GitHub, GitHubError};
+use co_github::{ActionsRun, Conclusion, Gh, GitHub, GitHubError, JobAttempt};
 
 fn sha() -> String {
     "a".repeat(40)
@@ -75,6 +75,33 @@ mod jobs {
                 "{read:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_attempt_says_whether_it_had_a_machine_and_how_it_ended() {
+        let script = ScriptedGh::new(&[Answer::ok(
+            "1\t1000006300\tfailure\tTests on macOS\n2\t0\tcancelled\tTests on macOS\n3\t0\t\tTests on macOS\n",
+        )]);
+        let attempts = Gh::new(script.path(), "git")
+            .job_attempts("o/r", 5)
+            .expect("the attempts");
+        let attempt = |attempt, machine, conclusion| JobAttempt {
+            name: "Tests on macOS".into(),
+            attempt,
+            machine,
+            conclusion,
+        };
+        assert_eq!(
+            attempts,
+            [
+                attempt(1, true, Some(Conclusion::Failure)),
+                attempt(2, false, Some(Conclusion::Cancelled)),
+                attempt(3, false, None),
+            ]
+        );
+        let argv = &script.calls()[0];
+        assert!(argv.contains(&"repos/o/r/actions/runs/5/jobs?filter=all&per_page=100".to_owned()));
+        assert!(argv.contains(&"--paginate".to_owned()));
     }
 
     #[test]

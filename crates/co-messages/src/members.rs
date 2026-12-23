@@ -1,5 +1,5 @@
 //! Who the daemon's callers and recipients are: the store's tasks and roster, read with no mailroom lock held, the
-//! member each caller runs as, and the closed tasks each member still owes a lessons row.
+//! member each caller runs as, and the closed tasks each member still owes its answer on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -12,11 +12,10 @@ use std::time::Instant;
 
 use co_core::daemon::Caller;
 use co_core::{At, Callers, Clock, MemberName, Pid, Refusal, TaskId};
-use co_ledger::lessons::Table;
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Pause, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
-use co_store::task::{Task, TaskFile, Tasks};
+use co_store::task::{Task, Tasks};
 use co_sys::Process;
 
 use crate::answer::{Asking, Identify};
@@ -81,11 +80,6 @@ struct Kept {
     roster: Option<(Option<Seen>, Arc<Roster>)>,
     /// The members the index and the roster name; none once either changed.
     directory: Option<Arc<Directory>>,
-    /// Each closed task's lessons table as an owed-lessons ask last read it, with the file's look then.
-    lessons: BTreeMap<String, (Option<Seen>, Table)>,
-    /// Each task and member session whose owed row a read found: the close fixed who owes and rows are only added, so
-    /// neither is read again for it.
-    written: BTreeSet<(String, String)>,
 }
 
 /// A file as one look at it found it: a write appends to it, or puts another file in its place.
@@ -219,48 +213,17 @@ impl Kept {
 }
 
 impl Owing for KeptStaff {
-    /// Each closed task whose close left `member` owing a row, read as [`Kept::owed`] reads it.
-    fn lessons(&self, member: &str) -> Result<Vec<TaskId>, Refusal> {
+    /// Each closed task whose close left `member` owing its answer and whose log holds none since, in the index's
+    /// order.
+    fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.refresh(&self.store)?;
-        kept.owed(&self.store, member)
-    }
-}
-
-impl Kept {
-    /// Each closed task whose close left `member` owing a row its lessons table still lacks, in the index's order,
-    /// matched against the task's members now. A table is read again only when its file's look changed since the last
-    /// read; a task whose row from `member` was found is not read again for it.
-    fn owed(&mut self, store: &Store, member: &str) -> Result<Vec<TaskId>, Refusal> {
-        let Kept {
-            index,
-            lessons,
-            written,
-            ..
-        } = self;
-        let unread =
-            |error: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read the lessons owed: {error}"));
-        let mut owed = Vec::new();
-        for task in index.tasks().filter(|task| task.left_owing(member)) {
-            let key = (task.id.clone(), member.to_owned());
-            if written.contains(&key) {
-                continue;
-            }
-            let path = store.root().join(&task.id).join(TaskFile::Lessons.name());
-            let now = Seen::of(&path).map_err(|e| unread(&format_args!("{}: {e}", path.display())))?;
-            if !lessons.get(&task.id).is_some_and(|(seen, _)| *seen == now) {
-                let text = store.text(&task.id, TaskFile::Lessons).map_err(|e| unread(&e))?;
-                lessons.insert(task.id.clone(), (now, Table::from(text.as_str())));
-            }
-            let owing = lessons.get(&task.id).map(|(_, table)| table.owing(task, &[]));
-            match owing.is_some_and(|owing| owing.iter().any(|owing| owing.session == member)) {
-                true => owed.push(task.id.parse().map_err(|e| unread(&e))?),
-                false => {
-                    written.insert(key);
-                }
-            }
-        }
-        Ok(owed)
+        let owed = kept.index.tasks().filter(|task| task.left_owing(member));
+        owed.map(|task| {
+            let unread = |error| Refusal::new(format!("the daemon cannot read a closed task's id: {error}"));
+            task.id.parse().map_err(unread)
+        })
+        .collect()
     }
 }
 

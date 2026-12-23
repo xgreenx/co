@@ -1,12 +1,11 @@
 //! test_task.py's AutoSteps cases: co takes the steps a task's events decide, a linked PR and its merge, which closes
-//! the task recording who still owes a lessons row, and records what GitHub says of its PRs; test_write.py's
-//! case of the lessons and the step their write takes landing in one commit. A PR is linked by its event here, as
+//! the task recording who has not said what it learned, and records what GitHub says of its PRs. A PR is linked by its event here, as
 //! `co pr link` writes it before it advances.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 
-use co_core::{Assigned, Blocker, Decision, PrLinked, Resolved, RouteName, Standing, Verdict};
+use co_core::{Assigned, Blocker, Decision, Learned, PrLinked, Resolved, RouteName, Standing, Verdict};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, verdict_of};
 use co_github::PrState;
@@ -14,7 +13,7 @@ use co_review::step::Seen;
 use co_review::verdict::Judgment;
 use co_store::task::{Step, Tasks};
 
-use crate::fixture::{Desk, Outcome, Tree};
+use crate::fixture::{Desk, Outcome};
 
 /// The second PR the cases link.
 const OTHER: &str = pr!(10);
@@ -73,10 +72,10 @@ impl Desk {
         Ok(())
     }
 
-    /// `key`'s `none` in the staffed task's lessons, each.
-    fn none_from(&self, keys: &[&str]) -> Outcome {
+    /// `nothing` learned on the staffed task from each of `keys`.
+    fn nothing_from(&self, keys: &[&str]) -> Outcome {
         for key in keys {
-            self.co(key).lessons(&self.task, "none", None, "")?;
+            self.co(key).learned(&self.task, Learned { note: None })?;
         }
         Ok(())
     }
@@ -308,15 +307,13 @@ fn a_pr_linked_at_learning_moves_the_task_back_until_it_merges_too() -> Outcome 
     Ok(())
 }
 
-/// A quiet task closes at its merge owing the manager's row alone, which the manager writes after the close,
-/// as a member still adds its rows; a `changes` on its next PR makes every member owe. Break: drop the quiet-task
+/// A quiet task closes at its merge owing the manager's answer alone, which the manager gives after the close; a `changes` on its next PR makes every member owe. Break: drop the quiet-task
 /// exemption from the close's record, and the quiet close names every member.
 #[test]
-fn a_quiet_task_closes_at_its_merge_owing_the_managers_row_and_one_sent_back_makes_every_member_owe() -> Outcome {
+fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_makes_every_member_owe() -> Outcome {
     for sent_back in [false, true] {
         let desk = Desk::open()?;
-        desk.co("developer")
-            .lessons(&desk.task, "late | Audit. | link", None, "")?;
+        desk.nothing_from(&["developer"])?;
         desk.link(&desk.task, OTHER)?;
         if sent_back {
             let changes = Verdict {
@@ -335,22 +332,19 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_row_and_one_sent_back_mak
         };
         let owed: Vec<String> = owed.iter().map(|key| format!("local_{key}")).collect();
         assert_eq!(
-            (task.step(), task.lessons_owed),
+            (task.step(), task.learned_owed),
             (Step::Done, Some(owed)),
             "{sent_back}"
         );
     }
     let desk = Desk::open()?;
     desk.co("manager").advance(&desk.task, &states(&[(URL, "merged")]))?;
-    desk.none_from(&["manager"])?;
-    desk.co("peer").lessons(&desk.task, "soon | Ask. | link", None, "")?;
-    let members: Vec<String> = desk.rows().into_iter().map(|row| row.member).collect();
-    assert_eq!(members, ["manager", "dry-peer"]);
+    desk.nothing_from(&["manager"])?;
     assert_eq!(desk.step_of(&desk.task)?, Step::Done);
     Ok(())
 }
 
-/// test_a_standing_team_lead_owes_no_lessons: a close at learning records each member still owing a row, a standing
+/// test_a_standing_team_lead_owes_no_lessons: a close at learning records each member still owing an answer, a standing
 /// team lead assigned to merge never. Break: count a standing member as owing, and the record names the team lead.
 #[test]
 fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() -> Outcome {
@@ -360,7 +354,7 @@ fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() 
             desk.hire("team-lead", "team-lead", "claude")?;
         }
         desk.write_as("architect", verdict_of("architect", Decision::Changes))?;
-        desk.none_from(&["manager", "developer", "peer", "security-auditor"])?;
+        desk.nothing_from(&["manager", "developer", "peer", "security-auditor"])?;
         for step in [Step::Knowledge, Step::Learning] {
             desk.co("manager").step(&desk.task, step, "")?;
         }
@@ -370,7 +364,7 @@ fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() 
         };
         let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
         assert_eq!(
-            (task.step(), task.lessons_owed),
+            (task.step(), task.learned_owed),
             (Step::Done, Some(owed.iter().map(|o| (*o).to_owned()).collect()))
         );
         let steps = desk.steps(&desk.task)?;
@@ -387,7 +381,7 @@ fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() 
 #[test]
 fn a_merged_task_waits_at_learning_for_an_open_blocker() -> Outcome {
     let desk = Desk::open()?;
-    desk.none_from(&[
+    desk.nothing_from(&[
         "manager",
         "developer",
         "peer",
@@ -421,10 +415,10 @@ fn a_merged_task_waits_at_learning_for_an_open_blocker() -> Outcome {
 /// test_a_standing_task_stays_at_execution_with_every_pr_merged_and_its_lessons_in. Break: drop the standing arm,
 /// and the merge walks the task to learning.
 #[test]
-fn a_standing_task_stays_at_execution_with_every_pr_merged_and_its_lessons_in() -> Outcome {
+fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
     let desk = Desk::open()?;
     desk.write_as("team-lead", Standing {})?;
-    desk.none_from(&["manager"])?;
+    desk.nothing_from(&["manager"])?;
     let task = desk.co("manager").advance(&desk.task, &states(&[(URL, "merged")]))?;
     let settled: Vec<&str> = task.settled.keys().map(String::as_str).collect();
     assert_eq!(
@@ -491,27 +485,5 @@ fn an_open_prs_outside_opener_is_recorded_once_and_a_settled_ones_never() -> Out
     assert_eq!(outside, [(OTHER, "Bo")]);
     let events = task.events.len();
     assert_eq!(desk.co("manager").advance(&desk.task, &seen)?.events.len(), events);
-    Ok(())
-}
-
-/// test_write.py's test_lessons_and_the_step_they_decide_are_one_commit: a lessons write at learning and the close its
-/// advance takes land in one commit. Break: advance in a write of its own after the rows, and they land in two.
-#[test]
-fn lessons_and_the_step_they_decide_are_one_commit() -> Outcome {
-    let desk = Desk::committed()?;
-    desk.co("manager").step(&desk.task, Step::Triage, "")?;
-    desk.co("manager").route(&desk.task, &BTreeSet::new())?;
-    for step in [Step::Execution, Step::Knowledge, Step::Learning] {
-        desk.co("manager").step(&desk.task, step, "")?;
-    }
-    let root = desk.store().root().to_owned();
-    let before = root.git(&["rev-list", "--count", "HEAD"])?;
-    desk.co("manager")
-        .lessons(&desk.task, "late | Audit. | link\n", None, "")?;
-    assert_eq!(desk.step_of(&desk.task)?, Step::Done);
-    let after = root.git(&["rev-list", "--count", "HEAD"])?;
-    assert_eq!(after.parse::<usize>()?, before.parse::<usize>()? + 1);
-    let subject = root.git(&["log", "-1", "--format=%s"])?;
-    assert_eq!(subject, format!("{0}: lessons; {0}: step", desk.task));
     Ok(())
 }

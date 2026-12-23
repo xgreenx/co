@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{ArgGroup, Args, Subcommand};
-use co_core::{Env, NoteId, Refusal, System};
+use co_core::{Env, Learned, NoteId, Refusal, System};
 use co_memory::Memory as Knowledge;
 use co_memory::{
     ClaudeCli, FactFile, FactId, FactStore, FactStoreError, Facts, Flag, FlagQueue, Flagged, MemoryQueue, Model,
@@ -66,6 +66,13 @@ enum Action {
     Read {
         /// The note, `N-0001`.
         note: NoteId,
+    },
+    /// Say what you learned on a task: a note you wrote, by its id, or `nothing`.
+    Learned {
+        /// The task.
+        task: String,
+        /// The note, `N-0001`, or `nothing`.
+        learned: Learned,
     },
     /// Serve the note reader's look-ups on standard input and output, as its session's tool server.
     #[command(hide = true)]
@@ -166,7 +173,8 @@ impl Memory {
 }
 
 impl Command for MemoryArgs {
-    /// Reading a note moves it in the store, and no open ask holds that back; the rest writes nothing there.
+    /// Reading a note moves it in the store and `learned` clears an open item, so none holds either back; the rest
+    /// writes nothing there.
     fn queue(&self) -> QueueCheck {
         let MemoryArgs::Memory(args) = self;
         match args.command {
@@ -175,7 +183,7 @@ impl Command for MemoryArgs {
                 memory_files: false,
                 ..
             } => QueueCheck::Resolve,
-            Action::Read { .. } => QueueCheck::Resolve,
+            Action::Read { .. } | Action::Learned { .. } => QueueCheck::Resolve,
             _ => QueueCheck::Read,
         }
     }
@@ -201,6 +209,12 @@ impl Command for MemoryArgs {
                 Intake::said("memory flag", sent);
                 let out: &mut dyn Write = ctx.out;
                 out.print(format_args!("flagged {item}\n"))?;
+            }
+            Action::Learned { task, learned } => {
+                let store = ctx.company.store(&checked)?;
+                ctx.company.acting(store)?.learned(&task, learned)?;
+                let out: &mut dyn Write = ctx.out;
+                out.print(format_args!("{task}: learned {learned}\n"))?;
             }
             Action::Propose { memory_files: true, .. } => {
                 let intake = Intake::on(&ctx.company)?;

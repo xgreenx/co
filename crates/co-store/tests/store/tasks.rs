@@ -58,7 +58,6 @@ fn a_new_task_gets_the_next_id_and_the_templates() {
         "discovery.md",
         "events.jsonl",
         "intake.md",
-        "lessons.md",
         "plan.md",
         "questions.md",
         "status.md",
@@ -495,12 +494,17 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
         |_: &Write<'_>, task: &Task| Ok::<_, LoadError>((task.step() == Step::Intake).then(|| step(Step::Triage, "")));
     let advanced = store
         .write(|write| {
-            write.note(&task.id, TaskFile::Lessons, "row\n", "lessons")?;
+            write.replace(
+                &task.id,
+                TaskFile::Plan,
+                |_| Ok::<_, LoadError>("a plan\n".to_owned()),
+                "plan.md",
+            )?;
             write.advance(&task.id, triage, writer)
         })
         .expect("one write");
     assert_eq!(advanced.step(), Step::Triage);
-    assert_eq!(fixture.subjects(), ["T-0001: created", "T-0001: lessons; T-0001: step"]);
+    assert_eq!(fixture.subjects(), ["T-0001: created", "T-0001: plan.md; T-0001: step"]);
 }
 
 /// A carry that answers that nothing carries, and keeps the PR each question named.
@@ -796,21 +800,15 @@ fn a_hand_written_file_reads_as_text_lossily_and_empty_when_missing() {
 #[test]
 fn a_write_lists_and_reads_the_text_it_added() {
     let folder = TaskFolder::open();
-    let task = folder.create("Write", &session("local_m"));
+    let path = format!("asides/{CURRENT}");
     let seen = folder.store().write(|write| {
-        let before = (
-            write.listed(&format!("{}/threat-model.md", task.id)),
-            write.text(&task.id, TaskFile::ThreatModel)?,
-        );
-        write.annotate(&task.id, TaskFile::ThreatModel, "noted\n")?;
-        let after = (
-            write.listed(&format!("{}/threat-model.md", task.id)),
-            write.text(&task.id, TaskFile::ThreatModel)?,
-        );
+        let before = (write.listed(&path), write.text("asides", TaskFile::Log)?);
+        write.add_lines("asides", &["{}".to_owned()], "aside")?;
+        let after = (write.listed(&path), write.text("asides", TaskFile::Log)?);
         Ok::<_, StoreError>((before, after))
     });
     assert_eq!(
         seen.expect("the write"),
-        ((false, String::new()), (true, "noted\n".to_owned()))
+        ((false, String::new()), (true, "{}\n".to_owned()))
     );
 }

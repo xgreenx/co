@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::{DecisionId, PullRequestRef};
+use co_core::{DecisionId, NoteId, PullRequestRef};
 use co_ledger::notes::{AnyOf, Event, How, Known, NoForm, On, Program, Shown, Text, Topic, Touch};
 
 /// Opens the answer of a member who can't show the line asked for.
@@ -336,7 +336,7 @@ impl Answers {
         self.need(Field::Quote)
     }
 
-    /// What it does to what we have.
+    /// What it does to the notes we have.
     pub fn touches(&self) -> Result<Vec<Touch>, Wrong> {
         self.need(Field::Touches)?;
         self.listed(Field::Touches)
@@ -353,7 +353,8 @@ impl Answers {
                 };
                 let what = what
                     .trim()
-                    .parse::<Known>()
+                    .parse::<NoteId>()
+                    .map(Known::Note)
                     .map_err(|error| Field::Touches.wrong(error.to_string()))?;
                 Ok(Touch { how, what })
             })

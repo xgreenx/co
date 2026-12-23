@@ -4,20 +4,16 @@
 use std::collections::{BTreeSet, HashMap};
 
 use co_core::{
-    Body, LessonsOwed, MANAGER, Plan, PrOutside, PrSettled, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD,
+    Body, LearnedOwed, MANAGER, Plan, PrOutside, PrSettled, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD,
 };
 use co_github::PrState;
-use co_ledger::lessons::{Lesson, Table};
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};
 use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
 
 use crate::company::{Company, CompanyError};
 
-/// The closing note of a task stopped before its work was done: closing writes `none` for each member who owes a
-/// lessons row and wrote none, so the close leaves nobody owing.
+/// The closing note of a task stopped before its work was done: its close asks nobody what they learned.
 pub const STOPPED: &str = "stopped:";
 
 /// The steps of a direct route: triage straight to execution.
@@ -132,10 +128,9 @@ impl Company<'_> {
     }
 
     /// Moves the task one step along its route; closing it is the manager's. The manager closes a stopped or finished
-    /// task from any step with a note starting `stopped:` or `finished:`; any other note keeps the route's order. A
-    /// `stopped:` close writes `none` for each member who owes a lessons row and wrote none. Every close needs its
-    /// blockers resolved and no credential in its lessons, and records who still owes a row (`lessons-owed`), whose
-    /// queues then hold the task until each writes it.
+    /// task from any step with a note starting `stopped:` or `finished:`; any other note keeps the route's order. Every
+    /// close needs its blockers resolved, and one that is not `stopped:` records who has not said yet what they learned
+    /// (`learned-owed`), whose queues then hold the task until each does.
     pub fn step(&mut self, task_id: &str, step: Step, note: &str) -> Result<Task, CompanyError> {
         let roles: &[&str] = match step {
             Step::Done => &[MANAGER],
@@ -181,29 +176,12 @@ impl Company<'_> {
                     return Err(Refusal::new(format!("open blockers: {}", blockers.join(", "))).into());
                 }
                 let roster: Roster = write.read_log(FOLDER)?.parse()?;
-                if note.starts_with(STOPPED) {
-                    let exempt: Vec<&str> = roster.owe_none(&task, self.build)?.into_iter().collect();
-                    let table = Table::from(write.text(task_id, TaskFile::Lessons)?.as_str());
-                    let today = Timestamp::now().to_zoned(TimeZone::UTC).date();
-                    let rows = table
-                        .owing(&task, &exempt)
-                        .iter()
-                        .map(|owing| {
-                            let name = if owing.name.is_empty() { MANAGER } else { owing.name };
-                            Lesson::of_line(owing.role, name, "none", today).map(|lesson| format!("{lesson}\n"))
-                        })
-                        .collect::<Result<String, _>>()?;
-                    if !rows.is_empty() {
-                        write.note(task_id, TaskFile::Lessons, &rows, "lessons")?;
-                    }
-                }
-                let text = write.text(task_id, TaskFile::Lessons)?;
-                if let Some(why) = self.credential(&task, &text) {
-                    return Err(Refusal::new(why).into());
-                }
-                let members = self.owing(&task, &text, &roster)?;
+                let members = match note.starts_with(STOPPED) {
+                    true => Vec::new(),
+                    false => self.unanswered(&task, &roster)?,
+                };
                 if !members.is_empty() {
-                    self.append(write, task_id, LessonsOwed { members }.into(), None)?;
+                    self.append(write, task_id, LearnedOwed { members }.into(), None)?;
                 }
             }
             task = self.append(
@@ -248,8 +226,7 @@ impl Company<'_> {
     /// direct route when none was written, once the route's agreements are in; a PR linked at knowledge or learning
     /// moves the task back to execution. Every linked PR merged or closed, one of them merged, with no row of
     /// `plan.md` open, moves execution through knowledge, whose updates the merged PRs carry, to learning; at learning,
-    /// with no open blocker and no credential in its lessons, the task records who still owes a lessons row and
-    /// closes. A standing task stays at execution.
+    /// with no open blocker, the task records who has not said yet what they learned and closes. A standing task stays at execution.
     fn decided(&self, write: &Write<'_>, task: &Task, seen: &Seen) -> Result<Option<Body>, CompanyError> {
         let prs: Vec<&str> = task.prs.keys().map(String::as_str).collect();
         for url in &prs {
@@ -332,14 +309,10 @@ impl Company<'_> {
                 taken(next, &format!("{} merged", merged.join(", ")))
             }
             Step::Learning if task.open_blockers().is_empty() => {
-                let text = write.text(&task.id, TaskFile::Lessons)?;
-                if self.credential(task, &text).is_some() {
-                    return Ok(None);
-                }
                 let roster: Roster = write.read_log(FOLDER)?.parse()?;
-                let members = self.owing(task, &text, &roster)?;
-                match task.lessons_owed.is_none() && !members.is_empty() {
-                    true => Some(LessonsOwed { members }.into()),
+                let members = self.unanswered(task, &roster)?;
+                match task.learned_owed.is_none() && !members.is_empty() {
+                    true => Some(LearnedOwed { members }.into()),
                     false => taken(Step::Done, "the work is done"),
                 }
             }

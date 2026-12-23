@@ -1,12 +1,11 @@
 //! The fact store in a folder: it reads the export's facts, passages and triggers, and leaves a fact another replaces
-//! or one not current out of the passages and triggers, and gives a session the passages of the facts kept for its
-//! roles; an add appends the fact under the next free id once per key, and a store opened before another writer's add
-//! numbers past it.
+//! or one not current out of the passages and triggers; an add appends the fact under the next free id once per key, and
+//! a store opened before another writer's add numbers past it.
 
 use std::fs;
 use std::path::Path;
 
-use co_memory::{Cite, FactFile, FactId, FactKind, FactStore, Facts, HeldRoles, Load, NewFact, Passage, PassageOf};
+use co_memory::{Cite, FactFile, FactId, FactKind, FactRole, FactStore, Facts, Load, NewFact, Passage, PassageOf};
 use tempfile::TempDir;
 
 /// An export of two entities and two facts, the second about both entities.
@@ -219,70 +218,17 @@ fn a_fact_not_current_leaves_the_passages_and_triggers_and_reads_by_id() {
     );
 }
 
-/// A fact kept for roles joins the passages a session searches only when the session holds one of them, `operator`
-/// being the manager's; a fact naming no role, the curated export's task scope included, joins everyone's, and every
-/// entity joins too. Each still reads by id. Break: `FactFile::passages_for` ignores the fact's scope, or
-/// `HeldRoles::of` leaves out the manager's `operator`.
+/// A fact kept for a role `build/roles.toml` lacks reads like any other: the export refuses such a role, not the store.
+/// Break: a role the build does not name fails the store's read.
 #[test]
-fn a_fact_kept_for_roles_joins_only_the_passages_of_a_session_holding_one() {
-    let folder = folder();
-    let scoped = [
-        r#"{"type": "fact", "id": 11, "kind": "rule", "text": "Run co memory write with a budget.", "status": "current", "about": [], "cites": [], "scope": {"task": null, "until": null, "role": ["operator"]}}"#,
-        r#"{"type": "fact", "id": 12, "kind": "rule", "text": "Step a task once its round ends.", "status": "current", "about": [], "cites": [], "scope": {"role": ["manager", "team-lead"]}}"#,
-        r#"{"type": "fact", "id": 13, "kind": "rule", "text": "Cargo runs under the lane lock.", "status": "current", "about": [], "cites": [], "scope": {"task": "T-0036", "until": "2026-12-31"}}"#,
-        r#"{"type": "fact", "id": 14, "kind": "rule", "text": "Push only after every seat answered.", "status": "current", "about": [], "cites": [], "scope": {"role": ["developer"]}}"#,
-    ];
-    fs::write(
-        folder.path().join("graph.jsonl"),
-        format!("{GRAPH}{}\n", scoped.join("\n")),
-    )
-    .expect("the export");
-    let store = open(folder.path());
-    let searched = |held: &HeldRoles| fact_ids(&store.passages_for(held));
-
-    let developer = HeldRoles::of(["developer"]);
-    assert_eq!(searched(&developer), [FactId(7), FactId(9), FactId(13), FactId(14)]);
-    assert_eq!(
-        searched(&HeldRoles::of(["team-lead"])),
-        [FactId(7), FactId(9), FactId(12), FactId(13)]
-    );
-    assert_eq!(
-        searched(&HeldRoles::of(["manager"])),
-        [FactId(7), FactId(9), FactId(11), FactId(12), FactId(13)]
-    );
-    assert_eq!(searched(&HeldRoles::default()), [FactId(7), FactId(9), FactId(13)]);
-    let entities = store
-        .passages_for(&developer)
-        .into_iter()
-        .filter(|passage| matches!(passage.of, PassageOf::Entity(_)))
-        .count();
-    assert_eq!(entities, 2);
-    assert_eq!(
-        store.fact(FactId(11)).map(|fact| fact.text.as_str()),
-        Some("Run co memory write with a budget.")
-    );
-}
-
-/// A fact kept for a role no session holds joins no session's passages, and the store still reads, the fact by id
-/// too: the export, not the hook, refuses a role `build/roles.toml` lacks. Break: an unknown role read as every role,
-/// or failing the store's read.
-#[test]
-fn a_fact_kept_for_a_role_no_session_holds_joins_none() {
+fn a_fact_kept_for_an_unknown_role_reads() {
     let folder = folder();
     let unknown = r#"{"type": "fact", "id": 11, "kind": "rule", "text": "Review the diff.", "status": "current", "about": [], "cites": [], "scope": {"role": ["retired-role"]}}"#;
     fs::write(folder.path().join("graph.jsonl"), format!("{GRAPH}{unknown}\n")).expect("the export");
     let store = open(folder.path());
-
-    for held in [
-        HeldRoles::of(["manager", "team-lead", "developer"]),
-        HeldRoles::default(),
-    ] {
-        assert_eq!(fact_ids(&store.passages_for(&held)), [FactId(7), FactId(9)]);
-    }
-    assert_eq!(
-        store.fact(FactId(11)).map(|fact| fact.text.as_str()),
-        Some("Review the diff.")
-    );
+    let fact = store.fact(FactId(11)).expect("the fact");
+    assert_eq!(fact.text, "Review the diff.");
+    assert_eq!(fact.scope.role, [FactRole::from("retired-role")]);
 }
 
 /// An export line or a triggers line the store's read cannot take names its file and line. Break: the parse error

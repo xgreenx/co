@@ -14,17 +14,18 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io, iter};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, Refusal};
+use co_core::{Approvals, At, NoteId, Refusal};
 use co_github::Gh;
-use co_ledger::decisions::{Ledger, Unit};
-use co_ledger::notes::{self, Event, Form, Known, Needed, Notes, Source, State, Touch, Without};
+use co_ledger::decisions::{Decision, Hold, Ledger, Moment, Unit};
+use co_ledger::notes::{self, Event, Form, Needed, Notes, Source, State, Without};
 use co_memory::search::Bm25;
-use co_memory::{FactFile, Facts, Passage, PassageOf};
 use co_reader::Screen;
 use co_roles::roles::Catalog;
 use co_session::session::SessionId;
 use co_session::transcript::Transcript;
 use co_store::store::Store;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 pub use answers::{Answers, Field, When, Wrong};
 pub use log::{Call, Outcome};
@@ -45,11 +46,16 @@ const QUESTIONS: &str = include_str!("propose/questions.txt");
 /// What the member does once it saw where its event would have come.
 const AFTER_TOLD: &str = "Did these need the note? Then send it again with --save. If not, name in `has` what somebody does \
                           there, or in `lacks` what tells these apart, and look again.\n";
-/// How many of the nearest notes a member sees.
+/// How many of the nearest notes, decisions and lines a member sees.
 const NEAREST: usize = 3;
 
-/// A note's nearest neighbours among the notes and the memories we have, best first.
-pub struct Nearest(Vec<(String, String)>);
+/// The notes and the owner's decisions nearest to a member's note, each kind best first.
+pub struct Nearest {
+    /// The notes, each by its id.
+    notes: Vec<(NoteId, String)>,
+    /// The lines of the decisions.
+    decisions: Vec<String>,
+}
 
 /// What a note is checked against.
 pub struct Checks<'c> {
@@ -57,8 +63,6 @@ pub struct Checks<'c> {
     pub witness: Witness,
     /// The places a source names.
     pub sources: Sources<'c>,
-    /// The memories the member may see, each by its id.
-    pub memories: &'c [(String, String)],
     /// The company's roles.
     pub roles: Vec<String>,
     /// What members read without any note.
@@ -101,32 +105,49 @@ struct Seen {
 }
 
 impl Nearest {
-    /// The nearest to `note` of the `notes` that are not over and the `memories`, each by its id.
-    pub fn of(note: &str, notes: &Notes, memories: &[(String, String)]) -> Nearest {
+    /// The nearest to `note` of the `notes` and of the `decisions` that are not over at `moment`.
+    pub fn of(note: &str, notes: &Notes, decisions: &Ledger, moment: &Moment<'_, Store>) -> Nearest {
         let standing = notes.live().chain(notes.waiting()).map(|standing| {
             let state = match standing.state {
                 State::Live => "",
                 _ => " (waits for its reader)",
             };
-            (
-                standing.note.id.to_string(),
-                format!("{}{state}", standing.note.form.text),
-            )
+            (standing.note.id, format!("{}{state}", standing.note.form.text))
         });
-        let known: Vec<(String, String)> = standing.chain(memories.iter().cloned()).collect();
-        let search = Bm25::of(known.iter().map(|(_, text)| text.as_str()));
-        let best = search.scored(note, NEAREST);
-        Nearest(best.into_iter().map(|(at, _)| known[at].clone()).collect())
+        let standing: Vec<(NoteId, String)> = standing.collect();
+        let best = Bm25::of(standing.iter().map(|(_, text)| text.as_str())).scored(note, NEAREST);
+        let said = decisions.newest();
+        let texts: Vec<String> = said
+            .iter()
+            .map(|one| format!("{} {}", one.settles, one.words))
+            .collect();
+        // Whether one is over reads its task, so the nearest are asked first.
+        let ranked = Bm25::of(texts.iter().map(String::as_str)).scored(note, texts.len());
+        let holding = ranked.into_iter().map(|(at, _)| said[at]);
+        let holding = holding.filter(|decision| !matches!(decisions.hold(decision, moment), Hold::Over(_)));
+        Nearest {
+            notes: best.into_iter().map(|(at, _)| standing[at].clone()).collect(),
+            decisions: holding.take(NEAREST).map(Decision::line).collect(),
+        }
     }
 }
 
 impl fmt::Display for Nearest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_empty() {
-            return writeln!(f, "Nothing we have is near it.");
+        if self.notes.is_empty() && self.decisions.is_empty() {
+            return writeln!(f, "No note and no decision is near it.");
         }
-        writeln!(f, "Nearest to it, of what we have:")?;
-        self.0.iter().try_for_each(|(id, text)| writeln!(f, "  {id}: {text}"))
+        if !self.notes.is_empty() {
+            writeln!(f, "The notes nearest to it:")?;
+            self.notes
+                .iter()
+                .try_for_each(|(id, text)| writeln!(f, "  {id}: {text}"))?;
+        }
+        if !self.decisions.is_empty() {
+            writeln!(f, "The decisions nearest to it:")?;
+            self.decisions.iter().try_for_each(|line| writeln!(f, "  {line}"))?;
+        }
+        Ok(())
     }
 }
 
@@ -268,21 +289,6 @@ impl Proposal<'_> {
         let github = Gh::new(tool("gh"), tool("git"));
         let docs = company.build().path().join("..").join("docs").join("decisions.md");
         let rulings = fs::read_to_string(&docs).map_err(|e| refused("docs/decisions.md", &e))?;
-        let memories = company.home()?.work().join("memory").join("store");
-        let memories = match FactFile::open(&memories) {
-            Ok(facts) => {
-                let shown = facts.passages_for(&company.held_roles(store)?);
-                let text = |passage: Passage| match passage.of {
-                    PassageOf::Fact(id) => facts.fact(id).map(|fact| (id.to_string(), fact.text.clone())),
-                    PassageOf::Entity(_) => None,
-                };
-                shown.into_iter().filter_map(text).collect()
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the memory store does not read");
-                Vec::new()
-            }
-        };
         let roles: Vec<String> = Catalog::load(company.build())
             .map_err(|e| refused("the roles", &e))?
             .roles
@@ -299,7 +305,6 @@ impl Proposal<'_> {
                 daemon: company.daemon()?,
                 github: &github,
             },
-            memories: &memories,
             told: ToldLines::of(company.build(), &roles),
             roles,
         };
@@ -333,10 +338,11 @@ impl Proposal<'_> {
         if answers.only_the_note() {
             answers.text().map_err(|wrong| Refusal::from(Back::from(wrong)))?;
             let notes = Notes::of(desk.store).map_err(|e| Refusal::new(e.to_string()))?;
+            let moment = Moment::at(desk.store, Timestamp::from(desk.now).to_zoned(TimeZone::UTC).date());
             desk.log(Outcome::Asked);
             return Ok(Questions {
                 note: answers.note(),
-                nearest: &Nearest::of(answers.note(), &notes, checks.memories),
+                nearest: &Nearest::of(answers.note(), &notes, &checks.sources.decisions, &moment),
                 already: &checks.told.nearest(answers.note(), &[]),
             }
             .to_string());
@@ -418,7 +424,7 @@ impl Checks<'_> {
         let program = reading.part(answers.program());
         let harm = reading.part(answers.without());
         let said = reading.part(answers.source());
-        let touches = reading.part(answers.touches().and_then(|touches| self.kept(touches)));
+        let touches = reading.part(answers.touches());
         let roles = reading.part(answers.roles().and_then(|roles| self.known(roles)));
         let repositories = reading.part(answers.repositories());
 
@@ -505,21 +511,6 @@ impl Checks<'_> {
             .then(|| self.sources.named_in(&found.place.quote))
             .flatten();
         Ok(named.unwrap_or_else(|| Source::Session(found.place.clone())))
-    }
-
-    /// `touches`, when each memory it names is one we have. A store that did not read refuses none.
-    fn kept(&self, touches: Vec<Touch>) -> Result<Vec<Touch>, Wrong> {
-        let gone = touches.iter().map(|touch| touch.what).find(|what| match what {
-            Known::Fact(_) => {
-                let id = what.to_string();
-                !self.memories.is_empty() && self.memories.iter().all(|(known, _)| *known != id)
-            }
-            Known::Note(_) => false,
-        });
-        match gone {
-            Some(what) => Err(Field::Touches.wrong(format!("there is no memory {what}"))),
-            None => Ok(touches),
-        }
     }
 
     /// `roles`, when the company has each.

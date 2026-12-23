@@ -23,7 +23,7 @@ impl<'a> Landing<'a> {
     pub(crate) fn of(open: &'a [Item]) -> Option<Landing<'a>> {
         let mut transcripts = open.iter().map(|item| match item {
             Item::Unread { landed, .. } => landed.as_deref(),
-            Item::Ask { .. } | Item::Lessons { .. } => None,
+            Item::Ask { .. } | Item::Learned { .. } => None,
         });
         let transcript = transcripts.next()??;
         transcripts
