@@ -1841,6 +1841,10 @@ fn a_line_appended_during_the_tick_of_a_new_staff_log_is_heard() {
 /// The events heard during a tick cost one more tick, not one each: a burst of saves of a followed file
 /// costs a tick, and a tick reads the tasks for each due member.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing tells that a save is queued, or that no tick is left"
+)]
 fn a_burst_heard_during_a_tick_costs_one_more_tick() {
     let bench = Bench::peer();
     let daemon = Arc::new(Appends::default());
@@ -1848,12 +1852,10 @@ fn a_burst_heard_during_a_tick_costs_one_more_tick() {
     daemon.wait_for_asks(1);
     // A tick reads the hold, so it lasts until the test lets go of it, however long the saves take.
     let hold = bench.staff.hold.lock().unwrap();
+    let (ticks, ticking) = mpsc::channel();
+    *bench.staff.meanwhile.lock().unwrap() = Some(Box::new(move || ticks.send(()).unwrap()));
     bench.staff_saves();
-    let saved = Instant::now();
-    while bench.staff.ticks.load(Ordering::SeqCst) == 0 {
-        assert!(saved.elapsed() < Duration::from_secs(10), "no tick");
-        thread::sleep(Duration::from_millis(10));
-    }
+    ticking.recv_timeout(HEARD_WITHIN).expect("a tick");
     for _ in 0..20 {
         bench.staff_saves();
         thread::sleep(Duration::from_millis(10));
@@ -1876,9 +1878,10 @@ fn a_due_answer_heard_in_a_burst_is_applied() {
     daemon.wait_for_asks(1);
     let burst = {
         let (bench, daemon) = (bench.clone(), daemon.clone());
+        // The tick leaves each event time to be queued; one that comes later is heard by a later turn, and the member is
+        // woken all the same.
+        #[expect(clippy::disallowed_methods, reason = "nothing tells that an event is queued")]
         move || {
-            // Nothing tells that an event is queued, so the tick leaves each time to be; one that comes later is
-            // heard by a later turn, and the member is woken all the same.
             bench.staff_saves();
             thread::sleep(Duration::from_millis(100));
             daemon.append("peer", &["M-200001"]);

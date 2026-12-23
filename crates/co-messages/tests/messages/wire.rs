@@ -4,7 +4,7 @@ use co_core::MemberName;
 use co_core::daemon::{Reply, Request, Route};
 use co_messages::envelope::{Arrived, Kind, MessageId, Outgoing, ReadRoute};
 use co_messages::messages::record::MeetingId;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[test]
 fn what_a_wait_receives_has_no_body() {
@@ -24,10 +24,10 @@ fn a_request_names_its_route_and_no_sender() {
         route: "msg.read".into(),
         ask: vec![id("M-0001")],
     };
-    let written = serde_json::to_value(&request).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(written, json!({"route": "msg.read", "ask": ["M-0001"]}));
+    let written = serde_json::to_string(&request).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(written, r#"{"route":"msg.read","ask":["M-0001"]}"#);
     let refused: Reply<Value> =
-        serde_json::from_value(json!({"refused": "no such route"})).unwrap_or_else(|e| panic!("{e}"));
+        serde_json::from_str(r#"{"refused": "no such route"}"#).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(refused, Reply::Refused("no such route".into()));
 }
 
@@ -40,10 +40,10 @@ fn a_send_names_what_it_asks_of_its_recipients() {
         no_deadline: false,
         merge: None,
     };
-    let written = serde_json::to_value(&offer).unwrap_or_else(|e| panic!("{e}"));
+    let written = serde_json::to_string(&offer).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         written,
-        json!({"address": "dev-3", "text": "T-0071 M2b is free", "kind": "offer", "no_deadline": false})
+        r#"{"address":"dev-3","text":"T-0071 M2b is free","kind":"offer","no_deadline":false}"#
     );
     for (kind, text) in [
         (Kind::Ask, "ask"),
@@ -53,7 +53,7 @@ fn a_send_names_what_it_asks_of_its_recipients() {
     ] {
         assert_eq!(
             serde_json::to_value(kind).unwrap_or_else(|e| panic!("{e}")),
-            json!(text)
+            Value::from(text)
         );
     }
 }
