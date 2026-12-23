@@ -768,7 +768,7 @@ fn a_run_on_main_passed_when_its_gate_did() {
     scene.github.merged_as.clear();
     let rev = scene.rev.clone();
     let run = &mut scene.runs(&rev)[0];
-    (run.status, run.conclusion) = ("completed".to_owned(), Some(Conclusion::Cancelled));
+    (run.status, run.conclusion) = (RunStatus::Completed, Some(Conclusion::Cancelled));
     let jobs = [
         (1, "Tests on macOS", false, "cancelled"),
         (1, "Tests on macOS, second try", true, "success"),
@@ -858,7 +858,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
             s.runs(&s.head.clone())[0].head_repo = "a/fork".to_owned();
         }),
         ("a run of a push", unproven, |s| {
-            s.runs(&s.head.clone())[0].event = "push".to_owned();
+            s.runs(&s.head.clone())[0].event = RunEvent::Other;
         }),
         ("another workflow's run", unproven, |s| {
             s.runs(&s.head.clone())[0].path = ".github/workflows/other.yml".to_owned();
