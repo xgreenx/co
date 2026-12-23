@@ -2,6 +2,7 @@
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{NoteId, Plan};
+use co_fixtures::tasks::AT;
 use co_ledger::notes::{End, Ending, Form, LOG, Move, Needed, Notes, Place, Program, Source, State, Topic, Without};
 use co_review::plan::HandFile;
 use co_review::program::{HEADING, SmallTask, built};
@@ -233,6 +234,8 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
     assert_eq!(state(planned)?, State::Live);
     close(pushed, "done")?;
     assert_eq!(state(pushed)?, State::Ended(End::Moved(Ending::Built)));
+    let ended = desk.notes()?.note(pushed)?.moved.clone().ok_or("who ended it")?;
+    assert_eq!(ended.at, AT.parse()?, "the time its write's events record");
 
     let refused = desk.note(Some("gh pr"), true)?;
     co.note_tasks(&desk.task)?;

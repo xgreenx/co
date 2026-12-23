@@ -20,7 +20,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Decision, Fix, Scope, Tags, Trigger, VerdictText};
+use co_core::{Decision, Fix, Refusal, Scope, Tags, Trigger, VerdictText};
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
@@ -304,24 +304,26 @@ impl Findings {
 
     /// Why these findings cannot be recorded on a diff changing `files`, after the reviewer's own last verdict held
     /// the findings `before` (none unless it was a `changes`), or none.
-    pub fn refusal(&self, files: &[String], before: &[Tags]) -> Option<String> {
+    pub fn refusal(&self, files: &[String], before: &[Tags]) -> Option<Refusal> {
         if self.components.is_empty() {
-            return Some("components is empty: list each component the diff can affect".to_owned());
+            return Some(Refusal::new(
+                "components is empty: list each component the diff can affect",
+            ));
         }
         if let Some(fence) = VerdictText::new(&self.text(None)).unpaired() {
-            return Some(format!(
+            return Some(Refusal::new(format!(
                 "the thread text opens a fence it never closes: {:?}: close it in the finding or component that \
                  opens it",
                 fence.trim_end()
-            ));
+            )));
         }
         for (number, finding) in (1..).zip(&self.findings) {
             if !finding.reaches(files) {
-                return Some(format!(
+                return Some(Refusal::new(format!(
                     "finding {number}: where {:?} names no file of the diff: name the file:line, or the file of the \
                      diff whose caller reaches the code",
                     finding.place.0
-                ));
+                )));
             }
         }
         if let Some(why) = self.unjudged(files, before) {
@@ -329,56 +331,55 @@ impl Findings {
         }
         let kept = self.findings.iter().filter(|finding| finding.tags().kept()).count();
         match self.decision.0 {
-            Decision::Approve if kept > 0 => Some(format!(
+            Decision::Approve if kept > 0 => Some(Refusal::new(format!(
                 "approve with {kept} finding(s) that count (realistic, or a small fix): the decision is changes"
+            ))),
+            Decision::Changes if kept == 0 => Some(Refusal::new(
+                "changes with no finding that counts (realistic, or a small fix): name one, or the decision is approve",
             )),
-            Decision::Changes if kept == 0 => Some(
-                "changes with no finding that counts (realistic, or a small fix): name one, or the decision is approve"
-                    .to_owned(),
-            ),
             _ => None,
         }
     }
 
     /// Why `prior` does not judge each finding of `before` once, or an open one is carried on by no finding of this
     /// review in its file, or two by one.
-    fn unjudged(&self, files: &[String], before: &[Tags]) -> Option<String> {
+    fn unjudged(&self, files: &[String], before: &[Tags]) -> Option<Refusal> {
         let numbers: Vec<usize> = self.prior.iter().map(|p| p.finding).collect();
         let stray = Numbers::distinct(numbers.iter().copied().filter(|n| !(1..=before.len()).contains(n)));
         if !stray.is_empty() {
-            return Some(format!(
+            return Some(Refusal::new(format!(
                 "prior names finding(s) {}, and your own last verdict on the PR holds {} typed finding(s)",
                 stray,
                 before.len()
-            ));
+            )));
         }
         let twice = Numbers::repeated(numbers.iter().copied());
         if !twice.is_empty() {
-            return Some(format!("prior judges finding(s) {twice} more than once"));
+            return Some(Refusal::new(format!("prior judges finding(s) {twice} more than once")));
         }
         let unjudged = Numbers((1..=before.len()).filter(|n| !numbers.contains(n)).collect());
         if !unjudged.is_empty() {
-            return Some(format!(
+            return Some(Refusal::new(format!(
                 "prior does not judge finding(s) {unjudged} of your own last changes: one entry each, fixed or not"
-            ));
+            )));
         }
         for p in &self.prior {
             if p.fixed && p.again.is_some() {
-                return Some(format!(
+                return Some(Refusal::new(format!(
                     "prior finding {} is fixed: it names no finding again",
                     p.finding
-                ));
+                )));
             }
             if p.fixed {
                 continue;
             }
             let Some(again) = p.again.filter(|again| (1..=self.findings.len()).contains(again)) else {
-                return Some(format!(
+                return Some(Refusal::new(format!(
                     "prior finding {} is not fixed: name the finding of this review that carries it on, again: 1 to \
                      {}",
                     p.finding,
                     self.findings.len()
-                ));
+                )));
             };
             let old = Place(&before[p.finding - 1].place);
             let file = old.first(files).or_else(|| old.word());
@@ -386,16 +387,18 @@ impl Findings {
             if let Some(file) = file
                 && carried.names(file).is_none()
             {
-                return Some(format!(
+                return Some(Refusal::new(format!(
                     "prior finding {} was in {file}, and finding {again} names no place there: name the finding \
                      that carries it on",
                     p.finding
-                ));
+                )));
             }
         }
         let twice = Numbers::repeated(self.prior.iter().filter(|p| !p.fixed).filter_map(|p| p.again));
         if !twice.is_empty() {
-            return Some(format!("prior carries more than one finding on as finding(s) {twice}"));
+            return Some(Refusal::new(format!(
+                "prior carries more than one finding on as finding(s) {twice}"
+            )));
         }
         None
     }

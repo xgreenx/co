@@ -25,7 +25,7 @@ use co_review::change::Checkout;
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::live::Live;
+use co_review::live::{AtHead, Live, Read};
 use co_review::verdict::Judgment;
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
@@ -255,6 +255,19 @@ impl OnPr9 for Task {
             .into_iter()
             .filter_map(|entry| entry.verdict().cloned())
             .collect()
+    }
+}
+
+/// The PR open at a head that requires no group, changing `files` over the base tip `base`.
+fn live_at(files: &[&str], base: Option<&str>) -> Live {
+    Live {
+        head: HEAD.to_owned(),
+        state: PrState::Open,
+        read: Read::Head(AtHead {
+            required: Vec::new(),
+            base_sha: base.map(str::to_owned),
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+        }),
     }
 }
 
@@ -689,8 +702,7 @@ fn a_changes_from_an_older_head_gets_no_typed_agreement() -> Outcome {
     )?;
     let old = Live {
         head: OLD.into(),
-        files: vec!["build/co/task.py".into()],
-        ..Live::default()
+        ..live_at(&["build/co/task.py"], None)
     };
     bench.co("peer").verdict(&Judgment {
         sha: Some(OLD),
@@ -722,11 +734,7 @@ fn an_overrule_in_one_seat_lets_no_typed_verdict_in_another() -> Outcome {
     let bench = Bench::shipped()?;
     let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
     let approve = bench.typed(&Doc::of("approve", &[]))?;
-    let live = Live {
-        head: HEAD.into(),
-        files: vec!["build/co/task.py".into()],
-        ..Live::default()
-    };
+    let live = live_at(&["build/co/task.py"], None);
     let manager = bench.co("manager");
     let mut manager = manager;
     manager.verdict(&Judgment {
@@ -1260,9 +1268,7 @@ impl Clone {
         let findings = self.bench.typed(&more.doc)?;
         let live = Live {
             head: sha.into(),
-            base_sha: self.base.clone(),
-            files: vec!["a.txt".into(), "b1.txt".into()],
-            ..Live::default()
+            ..live_at(&["a.txt", "b1.txt"], Some(&self.base))
         };
         let clone = more.clone.then_some(self.path.as_path());
         Ok(self.bench.co(key).verdict(&Judgment {
@@ -1422,7 +1428,7 @@ fn an_approve_agreeing_with_the_lead_neither_breaks_nor_starts_a_run_of_since_re
         note: "agree with the lead's drop",
         live: Some(&Live {
             head: clone.heads[2].clone(),
-            ..Live::default()
+            ..live_at(&[], None)
         }),
         ..clone.bench.ask()
     })?;

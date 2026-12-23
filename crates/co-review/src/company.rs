@@ -9,9 +9,9 @@ use co_core::{
     Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LearnedOwed, MANAGER, Pinned,
     Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha, Taken, Unassigned,
 };
-use co_github::{GitReads, PinState};
+use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
-use co_store::roster::{Roster, RosterError, Session};
+use co_store::roster::{DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, Task, TaskFile, Tasks};
 use thiserror::Error;
@@ -40,6 +40,12 @@ pub enum CompanyError {
     /// A row of the notes log that does not read.
     #[error(transparent)]
     Log(#[from] LogError),
+    /// The members' names do not read.
+    #[error(transparent)]
+    Directory(#[from] DirectoryError),
+    /// GitHub did not answer.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
     /// GitHub did not tell which earlier verdicts count, and the action rests on one of them.
     #[error(transparent)]
     Carry(#[from] CarryError),
@@ -537,7 +543,7 @@ impl Company<'_> {
             let repo = repo
                 .map(|repo| repo.parse::<Repo>().map(String::from))
                 .transpose()
-                .map_err(|e| Refusal::new(e.to_string()))?;
+                .map_err(Refusal::from)?;
             if role == CODE_OWNER && repo.is_none() {
                 return Err(Refusal::new("a code owner owns one repo: --repo <owner/name>").into());
             }
@@ -821,7 +827,7 @@ fn sidebar_name(name: &str) -> bool {
 fn named_repos(repos: &[String]) -> Result<Vec<String>, Refusal> {
     let mut names: Vec<String> = Vec::with_capacity(repos.len());
     for repo in repos {
-        let name = String::from(repo.parse::<Repo>().map_err(|e| Refusal::new(e.to_string()))?);
+        let name = String::from(repo.parse::<Repo>().map_err(Refusal::from)?);
         if names.contains(&name) {
             return Err(Refusal::new(format!("{name} is named twice")));
         }

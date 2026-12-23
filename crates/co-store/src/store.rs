@@ -436,6 +436,11 @@ impl Store {
         }
     }
 
+    /// Now, as the store's clock tells it for each event.
+    pub fn now(&self) -> Timestamp {
+        self.clock.now()
+    }
+
     /// This store with its events' times told by `clock`.
     pub fn with_clock(self, clock: impl Clock + Send + Sync + 'static) -> Store {
         Store {
@@ -786,7 +791,7 @@ impl Store {
         let Ok(Some(waiting)) = self.unpublished() else {
             return;
         };
-        if waiting.age(self.clock.now()) > UNPUBLISHED {
+        if waiting.age(self.now()) > UNPUBLISHED {
             tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
         }
         if let Some(publish) = &self.publish {

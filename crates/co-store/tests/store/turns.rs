@@ -275,7 +275,7 @@ impl Case {
             diff_bytes,
             patch_bytes: PATCH,
         };
-        self.task().since_refusal(&read)
+        self.task().since_refusal(&read).map(|why| why.to_string())
     }
 
     /// The peer's ballot at [`SECOND`].

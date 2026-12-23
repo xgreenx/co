@@ -5,9 +5,7 @@ use std::fmt::{self, Display, Formatter};
 
 use co_core::company::OWNER;
 use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal, Sha};
-use co_github::{
-    FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrState, RollupState,
-};
+use co_github::{FileDiff, GitHub, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrState, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
@@ -193,8 +191,7 @@ impl Company<'_> {
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {
             return refused(format!("{pr} does not merge: {blocked}."));
         }
-        let failed = |e: GitHubError| Refusal::new(e.to_string());
-        let reviews = github.reviews(pr).map_err(failed)?;
+        let reviews = github.reviews(pr)?;
         let vetoers = GitHubReview::vetoers(&reviews);
         if !vetoers.is_empty() {
             return refused(format!(
@@ -215,7 +212,7 @@ impl Company<'_> {
                     .map(|reviewers| format!("changes asked, with no verdict since: {reviewers}")),
             );
             why.extend(state.owed_checks());
-            let files = github.pr_files(pr).map_err(failed)?;
+            let files = github.pr_files(pr)?;
             why.extend(Guarded::stops(&files));
             if !why.is_empty() {
                 return refused(format!(
@@ -224,7 +221,7 @@ impl Company<'_> {
                 ));
             }
         }
-        let methods = github.merge_methods(repo).map_err(failed)?;
+        let methods = github.merge_methods(repo)?;
         let asked = self.config.approvals.merge.method_of(repo);
         match methods.choose(asked, merge.rebaseable) {
             Some(method) => Ok(Mergeable { request, method }),

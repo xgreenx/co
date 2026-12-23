@@ -43,6 +43,12 @@ pub struct Repo {
 #[error("not a repo: {0:?}; name it as <owner>/<repo>, with no host or .git")]
 pub struct RepoError(String);
 
+impl From<RepoError> for Refusal {
+    fn from(error: RepoError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 impl Repo {
     /// `owner/name`, lowercase.
     pub fn as_str(&self) -> &str {
@@ -122,6 +128,12 @@ pub enum SubjectError {
          release:<owner>/<repo>@<tag>, push:<owner>/<repo>@<branch> or route"
     )]
     Subject(String),
+}
+
+impl From<SubjectError> for Refusal {
+    fn from(error: SubjectError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// A pull request. On the wire it is its link, `https://github.com/<owner>/<repo>/pull/<n>`.

@@ -130,7 +130,7 @@ impl Desk {
 
     /// The refusal recording `doc` on a diff of `files` gives, after the reviewer's own findings `before`.
     fn refusal(&self, doc: &Doc, files: &[String], before: &[Tags]) -> Outcome<Option<String>> {
-        Ok(self.load(doc)?.refusal(files, before))
+        Ok(self.load(doc)?.refusal(files, before).map(|why| why.to_string()))
     }
 }
 
