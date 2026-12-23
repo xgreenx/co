@@ -355,7 +355,10 @@ impl fmt::Display for Blocking<'_> {
             since,
             details: _,
         } = self.0;
-        write!(f, "{blocker}. {what}")?;
+        match what {
+            Some(what) => write!(f, "{blocker}. {what}")?,
+            None => write!(f, "{blocker}. What it says stays with the task's members.")?,
+        }
         if !recommend.is_empty() {
             write!(f, " Recommended: {recommend}.")?;
         }
