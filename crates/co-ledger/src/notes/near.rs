@@ -55,16 +55,16 @@ impl<'q> Ids<'q> {
 }
 
 impl Standing {
-    /// What a search reads of it: its text, the question it answers or its event's words.
+    /// What a search reads of it: its text, its event's words and the question it answers.
     pub fn searched(&self) -> String {
         let text = self.note.form.text.to_string();
         let mut parts = vec![text.as_str()];
-        match self.needed() {
-            Needed::Event(event) => {
-                let words = event.has.iter().chain(&event.command).flat_map(AnyOf::forms);
-                parts.extend(words.map(String::as_str));
-            }
-            Needed::Topic(topic) => parts.extend([topic.topic.as_str(), topic.question.as_str()]),
+        if let Needed::Event(event) = self.needed() {
+            let words = event.has.iter().chain(&event.command).flat_map(AnyOf::forms);
+            parts.extend(words.map(String::as_str));
+        }
+        if let Some(topic) = self.topic() {
+            parts.extend([topic.topic.as_str(), topic.question.as_str()]);
         }
         parts.join(" ")
     }
@@ -126,7 +126,7 @@ impl Notes {
     pub fn topics(&self, roles: &[&str]) -> Topics {
         let mut topics = Topics::default();
         for standing in self.live() {
-            if let Needed::Topic(topic) = standing.needed()
+            if let Some(topic) = standing.topic()
                 && standing.note.is_for(roles.iter().copied())
             {
                 *topics.0.entry(topic.topic.clone()).or_default() += 1;

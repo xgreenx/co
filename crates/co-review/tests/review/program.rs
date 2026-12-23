@@ -179,6 +179,7 @@ impl Desk {
                 added.note.id,
                 Move::Live {
                     topic: None,
+                    found: None,
                     text: None,
                 },
                 "true today",

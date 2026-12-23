@@ -19,6 +19,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::Managers;
+use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Job, Step, Tell, Told, Tree, Update, UpdateArgs,
 };
@@ -48,7 +49,8 @@ use tempfile::TempDir;
 /// before it reads its settings; its `install` writes the binary into cargo's install root, and as cargo does for two
 /// commits of one repository, installs again what its target folder already holds. The binary prints the tree it was
 /// built from, lists `msg`, `msg send` and `msg wait` as its commands, and like clap refuses an unknown flag; its
-/// --help fails when BROKEN is set, and the --help of the words LACKS names fails.
+/// --help fails when BROKEN is set, and the --help of the words LACKS names fails. Its `settings` lists `limits.toml` and
+/// `roles.toml`, refuses with UNREAD's words when set, and is not among its commands when OLD is set.
 const CARGO: &str = r#"#!/bin/sh
 echo build >> "$BUILDS"
 echo "$PWD $*" > "$SETTINGS.argv"
@@ -56,7 +58,7 @@ echo "$PWD $*" > "$SETTINGS.argv"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; exit ;; settings) [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "limits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
   "$CO_TREE" > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
@@ -245,6 +247,14 @@ impl Checkout {
         self.git(&["commit", "-qam", text]);
         self.merged();
         self.tree()
+    }
+
+    /// Commits `text` as the limits, which the services read at their start and no build does.
+    fn limit(&self, text: &str) {
+        fs::write(self.root.join("build").join("limits.toml"), text).expect("the limits");
+        self.git(&["add", "-A", "build"]);
+        self.git(&["commit", "-qm", text]);
+        self.merged();
     }
 
     /// Makes origin's main, as this checkout last saw it, hold HEAD.
@@ -1190,7 +1200,10 @@ fn prunes_staging_files_and_leaves_other_files_alone() {
 
     checkout.update(&[]);
 
-    assert_eq!(checkout.names(".co-"), [".co-update.lock".to_owned()].into());
+    assert_eq!(
+        checkout.names(".co-"),
+        [".co-settings".to_owned(), ".co-update.lock".to_owned()].into()
+    );
     fs::write(checkout.bin.join("co-notes"), "a member's file").expect("a file");
     fs::write(checkout.bin.join("co-cafe"), "a hex name too short for a tree").expect("a file");
     checkout.commit("two");
@@ -1307,6 +1320,118 @@ fn a_moved_link_restarts_each_loaded_job_the_daemon_last() {
         [Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
+}
+
+/// Break: leave out the restart on changed settings, and a merged limit holds for no service until the next build.
+#[test]
+fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    checkout.limit("one");
+
+    let ran = checkout.update(&[("LOADED", "1")]);
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(
+        checkout.kicks(),
+        [Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
+    );
+    assert_eq!(checkout.markers(), BTreeSet::new());
+    assert_eq!(checkout.builds(), 1);
+}
+
+/// Break: restart before the settings are read, and one bad line leaves every member without the daemon.
+#[test]
+fn settings_that_do_not_read_restart_nothing_until_they_do() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    checkout.limit("bad");
+    let unread = "co settings: build/limits.toml: limits.toml does not parse";
+
+    let ran = checkout.update(&[("LOADED", "1"), ("UNREAD", unread)]);
+
+    assert_eq!(ran.told(), [checkout.tree().failed(Step::Settings)]);
+    assert!(ran.err.contains(unread), "{}", ran.err);
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+    assert_eq!(checkout.markers(), BTreeSet::new());
+
+    checkout.limit("good");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks().len(), 3);
+}
+
+/// A new binary that cannot read the settings would leave the daemon down after its restart.
+#[test]
+fn a_binary_that_does_not_read_the_settings_never_becomes_current() {
+    let checkout = Checkout::open();
+    let one = checkout.tree();
+    checkout.update(&[]);
+    checkout.commit("two");
+
+    let ran = checkout.update(&[("LOADED", "1"), ("UNREAD", "limits.toml does not parse")]);
+
+    assert_eq!(ran.stopped(), Some(Step::Settings), "{}", ran.err);
+    assert_eq!(checkout.serves(), format!("built {one}"));
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+}
+
+/// A pin turned back to a co without `co settings` still serves.
+#[test]
+fn a_binary_without_the_settings_command_becomes_current() {
+    let checkout = Checkout::open();
+
+    let ran = checkout.update(&[("OLD", "1"), ("UNREAD", "unrecognized subcommand"), ("LOADED", "1")]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.kicks().len(), 3);
+}
+
+/// A copy of the sample company's `build/`.
+struct Sample(TempDir);
+
+impl Sample {
+    fn copied() -> Sample {
+        let sample = Sample(tempfile::tempdir().expect("a folder"));
+        for setting in Setting::ALL {
+            let file = setting.file();
+            fs::copy(Build::compiled().path().join(file), sample.0.path().join(file)).expect("a copy");
+        }
+        sample
+    }
+
+    fn reads(&self, setting: Setting) -> bool {
+        setting.read(&Build::at(self.0.path())).is_ok()
+    }
+}
+
+/// Break: leave out one arm's read, and that file's bad line is found by the restarted daemon.
+#[test]
+fn each_setting_reads_as_the_sample_has_it_and_not_once_it_is_broken() {
+    for setting in Setting::ALL {
+        let sample = Sample::copied();
+        assert!(sample.reads(setting), "{setting}");
+
+        fs::write(sample.0.path().join(setting.file()), "no = [toml").expect("the file");
+
+        assert!(!sample.reads(setting), "{setting}");
+    }
+}
+
+/// The daemon starts without a duty's file and not without these three.
+#[test]
+fn only_the_files_the_services_start_with_must_be_there() {
+    let needed: Vec<&str> = Setting::ALL
+        .into_iter()
+        .filter(|setting| {
+            let sample = Sample::copied();
+            fs::remove_file(sample.0.path().join(setting.file())).expect("the file");
+            !sample.reads(*setting)
+        })
+        .map(Setting::file)
+        .collect();
+
+    assert_eq!(needed, ["approvals.toml", "limits.toml", "routing.toml"]);
 }
 
 /// A job launchd holds to the old binary's code requirement is loaded again from its plist; a kickstart would spawn the

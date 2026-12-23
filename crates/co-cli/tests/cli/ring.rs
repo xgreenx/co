@@ -277,7 +277,7 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
     let (_dir, _git, machine) = machine();
     // The group's processes hold the pipe, so its end comes once the last of them is gone.
     let mut leader = Command::new("sh")
-        .args(["-c", "sleep 30 & echo started; wait"])
+        .args(["-c", "sleep 120 & echo started; wait"])
         .process_group(0)
         .stdout(Stdio::piped())
         .spawn()
@@ -287,8 +287,7 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
     machine.end(leader.id(), false).expect("the group ends");
     let status = leader.wait().expect("the leader's status");
     assert_eq!(status.signal(), Some(15), "the leader got SIGTERM");
-    said.rest(Duration::from_secs(5))
-        .expect("the group's child ends with it");
+    said.rest(STARTS_WITHIN).expect("the group's child ends with it");
 }
 
 /// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped.
