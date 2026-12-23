@@ -220,9 +220,6 @@ pub struct Task {
     pub outside: IndexMap<String, String>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<String, Recorded<PrSettled>>,
-    /// Each linked PR the team lead holds back until another PR, named by URL, settles: a landing order across repos
-    /// or bases that stacking cannot express.
-    pub holds: IndexMap<String, String>,
     /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
     pub tags: IndexMap<String, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
@@ -364,9 +361,6 @@ impl Task {
             Body::PrSettled(settled) => {
                 self.settled.insert(settled.url.clone(), Recorded::of(&event, settled));
             }
-            Body::PrHeld(held) => {
-                self.holds.insert(held.url.clone(), held.until.clone());
-            }
             Body::PrTagged(tagged) => {
                 let tags = self.tags.entry(tagged.url.clone()).or_default();
                 if !tags.contains(&tagged.importance) {
@@ -397,7 +391,8 @@ impl Task {
             Body::Standing(_) => self.standing = true,
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
-            // A grant, a window and what they ran stay in `events`; the task's state does not turn on them.
+            // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
+            // task's state does not turn on them.
             Body::Granted(_)
             | Body::Dispatched(_)
             | Body::Merged(_)
@@ -406,6 +401,8 @@ impl Task {
             | Body::WindowGranted(_)
             | Body::DispatchStarted(_)
             | Body::ActGranted(_)
+            | Body::PrHeld(_)
+            | Body::LastRows(_)
             | Body::Message(_) => {}
         }
         self.events.push(event);
@@ -420,6 +417,12 @@ impl Task {
     /// Whether it is not done.
     pub fn open(&self) -> bool {
         self.step() != Step::Done
+    }
+
+    /// The link of each PR of it that neither merged nor closed.
+    pub fn unsettled(&self) -> impl Iterator<Item = &str> {
+        let urls = self.prs.keys().filter(|url| !self.settled.contains_key(*url));
+        urls.map(String::as_str)
     }
 
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.

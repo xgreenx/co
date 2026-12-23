@@ -14,6 +14,7 @@
 pub mod board;
 pub mod index;
 pub mod lookup;
+pub mod page;
 pub mod publish;
 pub mod queue;
 pub mod rank;

@@ -134,6 +134,8 @@ impl Carries for MainMerged {
     }
 
     fn hold(&mut self, _held: bool) {}
+
+    fn expect(&mut self, _: &[&str]) {}
 }
 
 /// An ask, or an unread message, from dev-4, `id`.

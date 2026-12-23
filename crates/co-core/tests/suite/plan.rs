@@ -143,3 +143,27 @@ fn a_row_names_a_branch_whole() {
         [true, false, false]
     );
 }
+
+/// Break: read any name in the cell as a wait, though rows that run side by side name each other, a row it goes before
+/// waits for it, and a note in parentheses or the one row it cannot run beside says no order.
+#[test]
+fn a_row_waits_for_the_rows_it_names_beside_it_and_that_do_not_name_it() {
+    let rows = [
+        ("Mark", "any"),
+        ("Runs", "Mark"),
+        ("Bell", "after Mark and Runs"),
+        ("G1", "G2"),
+        ("G2", "G1"),
+        ("First", "before Bell"),
+        ("Alone", "every row but Mark"),
+        ("Free", "any (Mark waits for 501)"),
+        ("Apart", "not with Mark"),
+        ("Marker", "Mar"),
+    ];
+    let table = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n".to_owned();
+    let lines = rows.map(|(id, beside)| format!("| **{id}: work** | dev-1 | a.rs | {beside} | open |\n"));
+    let rows = Plan::from((table + &lines.concat()).as_str()).open_rows();
+    let first = rows.iter().map(|row| (row.id(), row.first_of(&rows)));
+    let waiting: Vec<_> = first.filter(|(_, first)| !first.is_empty()).collect();
+    assert_eq!(waiting, [("Runs", vec!["Mark"]), ("Bell", vec!["Mark", "Runs"])]);
+}

@@ -5,7 +5,7 @@ use clap::Parser;
 use co_cli::cmd::awaited::{RecommendArg, WaitAdd, WaitCommand, WaitDone, WaitList};
 use co_core::daemon::Unanswered;
 use co_core::{Build, Refusal};
-use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Line, Recommend};
+use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Line, Link, Recommend};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -25,7 +25,7 @@ fn item(n: u32, link: Option<&str>) -> Item {
         n,
         what: "Merge the menu.".to_owned(),
         recommend: Recommend::Yes,
-        link: link.map(|link| link.parse().expect("a PR")),
+        link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
         since: SINCE.parse().expect("a moment"),
     }
 }
@@ -61,11 +61,12 @@ fn an_added_item_is_printed_with_what_ends_it() {
             what: "Merge the menu.".to_owned(),
             recommend: RecommendArg::Yes,
             pr: link.map(|link| link.parse().expect("a PR")),
+            run: None,
         };
         let asked = Add {
             what: add.what.clone(),
             recommend: Recommend::Yes,
-            link: add.pr.clone(),
+            link: add.pr.clone().map(Link::PullRequest),
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
         let said = format!("on the owner's list: 4. Merge the menu. Recommended: yes.{shown} Since {SINCE}.\n{ends}\n");
@@ -80,6 +81,22 @@ fn an_item_needs_a_recommendation() {
     assert!(Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "maybe"]).is_err());
     let typed = Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "no"]);
     assert!(typed.is_ok_and(|typed| matches!(typed.command, WaitCommand::Add(_))));
+}
+
+/// Break: take a pull request's link for a run, or both at once.
+#[test]
+fn an_item_waits_on_a_run_or_a_pull_request() {
+    let run = "https://github.com/ada/company/actions/runs/5";
+    let add = ["wait", "add", "Start it.", "--recommend", "yes"];
+    let typed = Typed::try_parse_from(add.iter().chain(&["--run", run])).expect("a run");
+    let daemon = Scripted::new().then(&item(4, None));
+    let (code, _) = daemon.printed(typed.command).expect("an answer");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let link = Link::Run(run.parse().expect("a run"));
+    assert_eq!(daemon.asked::<AddRoute>(0).0.link, Some(link));
+    for wrong in [&["--run", PR][..], &["--run", run, "--pr", PR]] {
+        assert!(Typed::try_parse_from(add.iter().chain(wrong)).is_err(), "{wrong:?}");
+    }
 }
 
 #[test]

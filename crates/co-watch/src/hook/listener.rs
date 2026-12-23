@@ -171,7 +171,7 @@ impl<D: Daemon + Sync> Listener<D> {
             return Ok(Status::Accepted);
         };
         ask::<GitHubRoute>(&self.daemon, &event, HAND_OFF).map_err(Refused::Unanswered)?;
-        tracing::info!(delivery = %event.delivery, %kind, "co webhook: handed a delivery to the daemon");
+        tracing::info!(delivery = event.delivery.as_ref().map(display), %kind, "co webhook: handed a delivery to the daemon");
         claim.keep();
         Ok(Status::Accepted)
     }

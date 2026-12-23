@@ -15,7 +15,7 @@ use crate::Cli;
 
 /// Each retired subcommand's words after `co`, and what does its work now, `{CHECKOUT}` for the main checkout's
 /// folder.
-const RETIRED: [(&[&str], &str); 15] = [
+const RETIRED: [(&[&str], &str); 21] = [
     (
         &["check"],
         "run `cargo fmt --check`, `cargo clippy` and `cargo test`, or push a draft pull request",
@@ -24,14 +24,35 @@ const RETIRED: [(&[&str], &str); 15] = [
         &["live"],
         "`build/checks.toml` names the programs the daemon runs as checks",
     ),
+    (&["pr", "hold"], "make it a draft: `gh pr ready --undo <PR link>`"),
     (&["pr", "seats"], "run `co queue`"),
     (&["pr", "untag"], "run `co pr tag <PR link> <importance> --off`"),
     (&["knowledge", "status"], "run `co knowledge check`"),
-    (&["link"], "run `co pr link <task> <PR link>`"),
     (
-        &["task", "show"],
-        "read `~/{CHECKOUT}/.tasks/<task>/status.md`, then `plan.md` and `intake.md`",
+        &["memory", "check"],
+        "run `co memory propose`: what a member learns is a note",
     ),
+    (
+        &["memory", "flag"],
+        "run `co note recheck <note>`: its reader judges it again",
+    ),
+    (
+        &["memory", "flags"],
+        "run `co note recheck <note>`: its reader judges it again",
+    ),
+    (
+        &["memory", "queue"],
+        "run `co memory propose`: what a member learns is a note",
+    ),
+    (
+        &["memory", "store"],
+        "run `co memory propose`: what a member learns is a note",
+    ),
+    (
+        &["memory", "write"],
+        "run `co memory propose`: what a member learns is a note",
+    ),
+    (&["link"], "run `co pr link <task> <PR link>`"),
     (&["msg", "open"], "run `co next`"),
     (&["msg", "queue"], "run `co next`"),
     (

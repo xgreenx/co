@@ -528,6 +528,8 @@ impl Carries for Asked {
     }
 
     fn hold(&mut self, _held: bool) {}
+
+    fn expect(&mut self, _: &[&str]) {}
 }
 
 /// A write re-renders `status.md` with the writer's carry for the PR its verdict judges and none for the task's other

@@ -456,9 +456,8 @@ fn where_only_the_owners_account_moves_a_base_a_stacked_pr_does_not_link() -> Ou
     let refusal = desk.co("developer").link(&desk.task, &link).refused();
     let asked = format!(
         "{SECOND} is based on t1-base, and only {OWNER}'s account moves a base in {SECOND_REPO}, so nothing is \
-         stacked there: open it from main; the team lead orders its merge after another PR with co pr hold {} \
-         {SECOND} --until <that PR>.",
-        desk.task
+         stacked there: open it from main; while another PR lands before it, it stays a draft (gh pr ready --undo \
+         {SECOND})."
     );
     assert_eq!(refusal, asked);
     link.pr.base = "main".to_owned();
@@ -493,52 +492,6 @@ fn a_stacked_pr_links_where_its_author_moves_the_base() -> Outcome {
     link.default = Some("main".to_owned());
     let task = desk.co("developer").link(&desk.task, &link)?.task;
     assert!(task.prs.contains_key(OTHER));
-    Ok(())
-}
-
-/// A hold waits on another PR an open task links, one
-/// not held itself, and only the team lead or the manager holds. Break: drop the held-itself check, and PR 10 is held
-/// until PR 9, which waits on PR 10.
-#[test]
-fn a_hold_names_another_linked_pr_that_is_not_held_itself() -> Outcome {
-    let desk = Desk::open()?;
-    desk.co("developer").link(&desk.task, &Pr::at(OTHER)?)?;
-    let (pr, other, stray) = (Pr::of(URL)?, Pr::of(OTHER)?, Pr::of(STRAY)?);
-    let refusal = desk.co("team-lead").hold(&desk.task, &pr, &stray).refused();
-    let asked = format!("{STRAY} is not linked to an open task, so nothing reads when it settles; link it first.");
-    assert_eq!(refusal, asked);
-    let refusal = desk.co("team-lead").hold(&desk.task, &pr, &pr).refused();
-    assert_eq!(refusal, format!("{URL} waits on itself; name the PR that lands first."));
-    let refusal = desk.co("developer").hold(&desk.task, &pr, &other).refused();
-    assert!(refusal.starts_with("this belongs to team-lead or manager"), "{refusal}");
-    let refusal = desk.co("team-lead").hold(&desk.task, &stray, &other).refused();
-    assert_eq!(refusal, format!("{STRAY} is no open PR of {}.", desk.task));
-    let task = desk.co("team-lead").hold(&desk.task, &pr, &other)?;
-    assert_eq!(task.holds.get(URL).map(String::as_str), Some(OTHER));
-    let refusal = desk.co("manager").hold(&desk.task, &other, &pr).refused();
-    assert_eq!(
-        refusal,
-        format!("{URL} is held until {OTHER}; hold {OTHER} until {OTHER} instead.")
-    );
-    Ok(())
-}
-
-/// A hold on a PR that already settled would never end in a merge order; the held PR merges now. Break: drop the
-/// settled check, and PR 9 waits on a merged PR.
-#[test]
-fn a_hold_on_a_settled_pr_is_refused() -> Outcome {
-    let desk = Desk::open()?;
-    desk.co("developer").link(&desk.task, &Pr::at(OTHER)?)?;
-    let settled = PrSettled {
-        url: OTHER.to_owned(),
-        state: PrState::Merged,
-    };
-    desk.write_as("manager", settled)?;
-    let refusal = desk
-        .co("team-lead")
-        .hold(&desk.task, &Pr::of(URL)?, &Pr::of(OTHER)?)
-        .refused();
-    assert_eq!(refusal, format!("{OTHER} has already settled; merge {URL}."));
     Ok(())
 }
 

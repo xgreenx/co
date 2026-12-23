@@ -11,6 +11,7 @@ mod decided;
 mod findings;
 mod fixture;
 mod handover;
+mod last_row;
 mod learned;
 mod left;
 mod link;

@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef};
+use co_core::{At, PullRequestRef, RunRef};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, Merge, MessageId, Record};
+use super::record::{Ending, Merge, MessageId, Record, RunNow};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -138,6 +138,13 @@ impl Room {
     /// managers who added them. A pull request no item waits on logs nothing.
     pub fn end_items(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Result<(), MailroomError> {
         self.append(|mailroom| Ok((mailroom.ending(pr, ending, at), ())), |_, ()| ())
+            .map_err(Unappended::flat)
+    }
+
+    /// Logs what `run`, which stands as `now` at `at`, changes: the items it ends, off the owner's list, and its end after
+    /// an approval, each told to the managers who added them. A run that changes none logs nothing.
+    pub fn run_moved(&self, run: &RunRef, now: &RunNow, at: At) -> Result<(), MailroomError> {
+        self.append(|mailroom| Ok((mailroom.run_moved(run, now, at), ())), |_, ()| ())
             .map_err(Unappended::flat)
     }
 

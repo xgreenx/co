@@ -1,14 +1,15 @@
 //! `wait.add`, `wait.done`, `wait.list` and `wait.follow`: the daemon's answers on the owner's list. Who manages is the
 //! daemon's to know, from the caller's process and the staff, never the ask's to say.
 
+use std::fmt;
 use std::time::Instant;
 
 use co_core::{At, PullRequestRef, Refusal};
 
 use crate::answer::{Answer, Asking};
-use crate::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, ListRoute};
+use crate::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Awaited, AwaitedDone, Ending, Record};
+use crate::messages::record::{Awaited, AwaitedDone, AwaitedRun, Ending, Record, RunEnding};
 use crate::send::Sending;
 
 impl Sending {
@@ -24,20 +25,49 @@ impl Sending {
         }
     }
 
-    /// Reads `pr` once more after an item on it logged, and takes the item off when `pr` merged or closed meanwhile:
-    /// its webhook came before any item waited on it. One that does not read is left to the next webhook or the
-    /// daemon's next start.
-    fn ended_meanwhile(&self, pr: &PullRequestRef) {
-        let ended = self.settlements.settled(pr).map_err(|e| e.to_string());
-        let logged = ended.and_then(|ending| match ending {
-            Some(ending) => {
-                let at: At = self.clock.now().into();
-                self.room.end_items(pr, &ending, at).map_err(|e| e.to_string())
+    /// Reads `link` once more after an item on it logged, and takes the item off when `link` ended meanwhile: its
+    /// webhook came before any item waited on it. One that does not read is left to the next webhook or the daemon's
+    /// next start.
+    fn ended_meanwhile(&self, link: &Link) {
+        let at: At = self.clock.now().into();
+        let logged = match link {
+            Link::PullRequest(pr) => self.settlements.settled(pr).map(|ending| match ending {
+                Some(ending) => self.room.end_items(pr, &ending, at),
+                None => Ok(()),
+            }),
+            Link::Run(run) => self.settlements.run(run).map(|now| self.room.run_moved(run, &now, at)),
+        };
+        match logged {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%link, %error, "wait.add: an item's end did not log"),
+            Err(error) => tracing::warn!(%link, %error, "wait.add: a link was not read again after its item logged"),
+        }
+    }
+
+    /// The pull request or the run an item on `link` waits on, as the log holds each; refused when it ended already or
+    /// does not read, since nothing would end the item.
+    fn waited(&self, link: Option<Link>) -> Result<(Option<PullRequestRef>, Option<AwaitedRun>), Refusal> {
+        let unread = |link: &dyn fmt::Display, e: Refusal| {
+            Refusal::new(format!(
+                "{link} did not read on GitHub, so nothing might end its item: {e}; add it without its link, or again later"
+            ))
+        };
+        match link {
+            None => Ok((None, None)),
+            Some(Link::PullRequest(pr)) => match self.settlements.settled(&pr).map_err(|e| unread(&pr, e))? {
+                Some(ending) => Err(Refusal::new(format!("{pr} {ending} already: nothing to add"))),
+                None => Ok((Some(pr), None)),
+            },
+            Some(Link::Run(run)) => {
+                let now = self.settlements.run(&run).map_err(|e| unread(&run, e))?;
+                match now.ended {
+                    Some(how) => Err(Refusal::new(format!(
+                        "{run} {} already: nothing to add",
+                        RunEnding::Ended(how)
+                    ))),
+                    None => Ok((None, Some(AwaitedRun::of(run, &now)))),
+                }
             }
-            None => Ok(()),
-        });
-        if let Err(error) = logged {
-            tracing::warn!(%pr, %error, "wait.add: a PR was not read again after its item logged");
         }
     }
 }
@@ -49,7 +79,7 @@ fn items(mailroom: &Mailroom) -> Vec<Item> {
 
 impl Answer<AddRoute> for Sending {
     /// Puts the item on the list for a manager. A text of more than one line, an empty one or one with a credential is
-    /// refused, and so is a pull request that merged or closed already or does not read: nothing would end the item.
+    /// refused, and so is a link that ended already or does not read.
     fn answer(&self, asking: &Asking, add: Add) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = add.what.trim();
@@ -59,16 +89,7 @@ impl Answer<AddRoute> for Sending {
                 "an item is one line: say in one sentence what the owner is to do",
             ));
         }
-        if let Some(pr) = &add.link {
-            let ended = self.settlements.settled(pr).map_err(|e| {
-                Refusal::new(format!(
-                    "{pr} did not read on GitHub, so nothing might end its item: {e}; add it without its link, or again later"
-                ))
-            })?;
-            if let Some(ending) = ended {
-                return Err(Refusal::new(format!("{pr} {ending} already: nothing to add")));
-            }
-        }
+        let (pr, run) = self.waited(add.link.clone())?;
         let staged = |mailroom: &Mailroom| {
             let item = Awaited {
                 n: mailroom.next_item(),
@@ -76,7 +97,8 @@ impl Answer<AddRoute> for Sending {
                 at: self.clock.now().into(),
                 what: what.to_owned(),
                 recommend: add.recommend,
-                link: add.link.clone(),
+                link: pr.clone(),
+                run: run.clone(),
             };
             let added = Item::from(&item);
             Ok::<_, Refusal>((vec![Record::Awaited(item)], added))
@@ -85,8 +107,8 @@ impl Answer<AddRoute> for Sending {
             .room
             .append(staged, |_, added| added)
             .map_err(|e| e.or(|e| Refusal::new(format!("the item did not log: {e}"))))?;
-        if let Some(pr) = &add.link {
-            self.ended_meanwhile(pr);
+        if let Some(link) = &add.link {
+            self.ended_meanwhile(link);
         }
         Ok(added)
     }

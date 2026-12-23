@@ -261,6 +261,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -299,6 +300,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -366,6 +368,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         ask: false,
         merge: Some(pr.clone()),
         sha: Some(head.clone()),
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(ran.code, ExitCode::SUCCESS);
@@ -385,6 +388,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
             pr,
             sha: head,
             tested_on: x,
+            joint: false,
         }),
     };
     assert_eq!(outgoing, want);
@@ -418,6 +422,7 @@ fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) 
         ask: false,
         merge: Some(pr),
         sha: Some(head),
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -541,6 +546,7 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         ask: false,
         merge: Some(format!("https://github.com/{REPO}/pull/7").parse().expect("a PR")),
         sha: Some("1234567890123456789012345678901234567890".to_owned()),
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("the send refuses");
     assert!(
@@ -580,6 +586,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -605,6 +612,7 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("a missing body refuses");
     assert!(refused.to_string().starts_with("cannot read --body-file "), "{refused}");
@@ -1127,6 +1135,7 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("the daemon refuses");
     assert_eq!(refused.to_string(), "no member, session name or role 'dev-99'");
@@ -1150,6 +1159,7 @@ fn a_send_with_no_deadline_asks_with_it() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -1176,6 +1186,7 @@ fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() 
             ask,
             merge: None,
             sha: None,
+            joint: false,
         };
         let ran = member.run(Msg::Send(send)).expect("the answer goes out");
         let (asked, _) = member.daemon.asked::<ResolveRoute>(0);
