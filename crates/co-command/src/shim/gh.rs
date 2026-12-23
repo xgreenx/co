@@ -97,7 +97,7 @@ const GH_READS: [(&str, Option<&[&str]>); 22] = [
     ("auth", Some(&["status"])),
     ("config", Some(&["get", "list"])),
     ("org", Some(&["list"])),
-    ("search", None),
+    ("search", Some(&["code", "commits", "issues", "prs", "repos"])),
     ("status", None),
     ("version", None),
     ("help", None),

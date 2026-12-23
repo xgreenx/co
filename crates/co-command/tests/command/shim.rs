@@ -111,7 +111,7 @@ fn reads_are_a_list_and_everything_else_writes() {
         assert!(GhCall::of(&words(args)).expect("a call").reads(), "{args:?}");
     }
     assert!(GhCall::of(&words(&["--version"])).expect("a call").reads());
-    let writes: [&[&str]; 17] = [
+    let writes: [&[&str]; 18] = [
         &["pr", "create"],
         &["pr", "edit", "9"],
         &["pr", "close", "9"],
@@ -127,6 +127,7 @@ fn reads_are_a_list_and_everything_else_writes() {
         &["api", "-t", "-R", "-X", "PUT", "repos/o/r"],
         &["browse"],
         &["pr"],
+        &["search", "zz"],
         &["cache", "delete", "x"],
         &["variable", "set", "X"],
     ];
