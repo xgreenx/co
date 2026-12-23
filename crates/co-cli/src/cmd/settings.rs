@@ -109,14 +109,13 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 24] = [
+    pub const ALL: [Setting; 23] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Budget,
         Setting::Buttons,
         Setting::Checks,
-        Setting::Disk,
         Setting::Harness,
         Setting::Issues,
         Setting::Lanes,
@@ -218,7 +217,7 @@ impl Setting {
             Setting::Disk => drop(build.disk()?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
-            Setting::Lanes => drop(build.lanes()?),
+            Setting::Lanes => (),
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
