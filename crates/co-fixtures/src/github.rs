@@ -224,6 +224,8 @@ pub enum Batch {
     PrStates,
     /// `settlements`.
     Settlements,
+    /// `by_insider`, which asks for one post.
+    Writer,
 }
 
 /// One read of commits or compares.
@@ -479,6 +481,12 @@ impl FakeGitHub {
         let mut batched = self.batched.lock().unwrap_or_else(|p| p.into_inner());
         batched.insert(batch, asked);
         drop(batched);
+        self.fails(batch)?;
+        Ok(found)
+    }
+
+    /// Fails where `batch` is to fail, always or this once.
+    fn fails(&self, batch: Batch) -> Result<()> {
         let once = self
             .failing_once
             .lock()
@@ -490,7 +498,7 @@ impl FakeGitHub {
                 stderr: "HTTP 502".to_owned(),
             });
         }
-        Ok(found)
+        Ok(())
     }
 }
 
@@ -703,6 +711,7 @@ impl GitHub for FakeGitHub {
 
     fn by_insider(&self, _: &PullRequestRef, posted: PostId) -> Result<bool> {
         self.writer_reads.fetch_add(1, Ordering::Relaxed);
+        self.fails(Batch::Writer)?;
         let insider = self.by_insiders.get(&posted).copied();
         insider.ok_or_else(|| GitHubError::Failed {
             command: "gh api".into(),

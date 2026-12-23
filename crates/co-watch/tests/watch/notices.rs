@@ -2308,7 +2308,27 @@ fn a_contributor_is_asked_about_once_and_heard_as_a_member_when_it_is_one() {
     assert_eq!(github.writer_reads.load(Ordering::Relaxed), 2);
 }
 
-/// Break: keep a post whose writer GitHub gives no answer on, and each event after it asks again.
+/// Break: take a lookup that failed for one from outside, and within the hour of a link the comment is told to nobody.
+#[test]
+fn a_member_s_comment_whose_lookup_failed_is_told_at_the_next_event() {
+    let github = FakeGitHub {
+        by_insiders: [(PostId::Comment(2), true)].into(),
+        conversations: conversation(vec![comment("bo", 2)]),
+        ..merged()
+    };
+    let watched = Watched::of(github);
+    assert_eq!(watched.ask(&outside(By::Other, 1)), Reply::Answer(()));
+    assert_eq!(watched.next(), watched.linked(1));
+
+    watched.fail_next(Batch::Writer);
+    assert_eq!(watched.ask(&outside(By::Contributor(41), 2)), Reply::Answer(()));
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.commented("bo", 2));
+    assert_eq!(watched.next(), watched.merged());
+}
+
+/// Break: keep a post that is gone, and each event after it asks again.
 #[test]
 fn a_contributor_s_deleted_comment_is_linked_and_not_asked_about_again() {
     let github = FakeGitHub {

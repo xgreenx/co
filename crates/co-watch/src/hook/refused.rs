@@ -127,9 +127,14 @@ impl Refused {
         }
     }
 
-    /// Whether the time to read the request ran out.
-    pub(crate) fn timed_out(&self) -> bool {
-        matches!(self, Refused::Read(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock))
+    /// Whether GitHub may count it as a failed delivery that would be taken when sent again: the daemon or the room for
+    /// the body was missing, or the time to read the request ran out.
+    pub(crate) fn missed(&self) -> bool {
+        match self {
+            Refused::Unanswered(_) | Refused::Busy(_) => true,
+            Refused::Read(e) => matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
+            _ => false,
+        }
     }
 }
 

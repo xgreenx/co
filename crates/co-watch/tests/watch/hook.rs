@@ -464,6 +464,7 @@ fn a_delivery_the_daemon_does_not_take_answers_503_and_its_redelivery_is_handed_
     hook.taken.down.store(true, Ordering::SeqCst);
 
     assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Unavailable.answer());
+    hook.taken.missed.wait(1);
     hook.taken.down.store(false, Ordering::SeqCst);
     assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
 
@@ -519,6 +520,7 @@ fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
     // Without a deadline of its own the head is refused with the body, at the read deadline.
     let elapsed = started.elapsed();
     assert!((HEAD_DEADLINE..READ_DEADLINE).contains(&elapsed), "{elapsed:?}");
+    hook.taken.missed.wait(1);
 }
 
 #[test]

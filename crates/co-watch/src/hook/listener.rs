@@ -1,6 +1,6 @@
 //! The listener: it takes each connection the tunnel opens, checks its request in order, and hands a signed delivery's
-//! event to the daemon. Where it had no room for a connection, or a body's time ran out, it tells the daemon that a
-//! delivery may have failed.
+//! event to the daemon. Where it had no room for a connection or a body, the time of a request ran out, or the daemon
+//! did not take an event, it tells the daemon that a delivery may have failed.
 
 use crate::event::{GitHubRoute, MissedRoute};
 use crate::hook::counts::Counts;
@@ -109,13 +109,16 @@ impl<D: Daemon + Sync> Listener<D> {
         }
     }
 
-    /// Reads one request off `stream` and answers it; `missing` hears of a body whose time ran out.
+    /// Reads one request off `stream` and answers it; `missing` hears of one GitHub is to send again.
     fn answer(&self, stream: TcpStream, missing: &SyncSender<()>) {
         let accepted = Instant::now();
         let mut connection = Connection::new(stream, accepted + HEAD_DEADLINE);
-        let status = match self.take(&mut connection, accepted, missing) {
+        let status = match self.take(&mut connection, accepted) {
             Ok(status) => status,
             Err(refused) => {
+                if refused.missed() {
+                    let _ = missing.try_send(());
+                }
                 match refused.counted() {
                     Some(reason) => self.counts.add(reason),
                     None => tracing::warn!(reason = %refused, "co hook-listen: refused a request"),
@@ -130,14 +133,8 @@ impl<D: Daemon + Sync> Listener<D> {
 
     /// The checks in order: the head within [`HEAD_DEADLINE`] of `accepted`; a POST to `/github`; a length within the
     /// cap; a signature; the body within what [`BODIES`](crate::hook::BODIES) leaves, within [`READ_DEADLINE`] and
-    /// its signature checked in constant time; only then the
-    /// event's kind, the delivery's id and the body's JSON.
-    fn take(
-        &self,
-        connection: &mut Connection,
-        accepted: Instant,
-        missing: &SyncSender<()>,
-    ) -> Result<Status, Refused> {
+    /// its signature checked in constant time; only then the event's kind, the delivery's id and the body's JSON.
+    fn take(&self, connection: &mut Connection, accepted: Instant) -> Result<Status, Refused> {
         let head = Head::read(connection)?;
         connection.until(accepted + READ_DEADLINE);
         if !head.is_hook() {
@@ -152,13 +149,7 @@ impl<D: Daemon + Sync> Listener<D> {
         let kind = head.one("x-github-event")?.ok_or(Refused::NoEvent)?.parse::<Kind>();
         let delivery = head.one("x-github-delivery")?.map(str::parse::<Delivery>);
         let mut reserved = self.bodies.reserve();
-        let body = connection
-            .body(head.rest, length, &mut reserved)
-            .inspect_err(|refused| {
-                if refused.timed_out() {
-                    let _ = missing.try_send(());
-                }
-            })?;
+        let body = connection.body(head.rest, length, &mut reserved)?;
         if !self.secret.signs(&body, &signature) {
             return Err(Refused::Forged);
         }

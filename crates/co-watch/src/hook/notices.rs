@@ -443,13 +443,18 @@ impl<G: GitHub> Teller<G> {
     /// event. The kept stop at the first that fails again, which goes last, since what failed it likely still fails. A
     /// start's search that failed runs again first. News from outside the repository has none of that read again.
     fn heard(&mut self, news: Item) {
-        if let Item::Outside(pr, _, outside) = &news
-            && !self.insider(pr, outside)
-        {
-            if self.link(pr, outside).is_err() {
-                self.keep(news);
+        if let Item::Outside(pr, _, outside) = &news {
+            let told = match self.insider(pr, outside) {
+                Ok(true) => None,
+                Ok(false) => Some(self.link(pr, outside)),
+                Err(untold) => Some(Err(untold)),
+            };
+            if let Some(told) = told {
+                if told.is_err() {
+                    self.keep(news);
+                }
+                return;
             }
-            return;
         }
         self.search();
         self.kept.retain(|kept| !kept.same(&news));
@@ -479,7 +484,7 @@ impl<G: GitHub> Teller<G> {
     fn follow(&mut self, news: &Item) -> Result<(), Untold> {
         match news {
             Item::Pr(pr, news) => self.tell(pr, *news),
-            Item::Outside(pr, news, outside) => match self.insider(pr, outside) {
+            Item::Outside(pr, news, outside) => match self.insider(pr, outside)? {
                 true => self.tell(pr, *news),
                 false => self.link(pr, outside),
             },
@@ -492,23 +497,23 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Whether one of the repository's own people wrote `outside` on `pr` after all: a contributor GitHub is asked about
-    /// once. One it gives no answer on, such as for a comment deleted since, counts as from outside this time.
-    fn insider(&mut self, pr: &PullRequestRef, outside: &OutsidePost) -> bool {
+    /// once. A comment deleted since counts as from outside this time. Untold when GitHub gave no answer.
+    fn insider(&mut self, pr: &PullRequestRef, outside: &OutsidePost) -> Result<bool, Untold> {
         let By::Contributor(id) = outside.by else {
-            return false;
+            return Ok(false);
         };
         let person = (pr.repo.clone(), id);
         if let Some(insider) = self.insiders.get(&person) {
-            return *insider;
+            return Ok(*insider);
         }
         match self.github.by_insider(pr, outside.posted) {
             Ok(insider) => {
                 self.insiders.put(person, insider);
-                insider
+                Ok(insider)
             }
             Err(e) => {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: who wrote on it was not read");
-                false
+                if e.answered() { Ok(false) } else { Err(Untold) }
             }
         }
     }

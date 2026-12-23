@@ -121,8 +121,8 @@ impl Route for GitHubRoute {
     type Answer = ();
 }
 
-/// `watch.missed`: the webhook listener took no connection for a while, or a body's time ran out, so GitHub may hold
-/// events whose delivery failed.
+/// `watch.missed`: the webhook listener had no room for a while, a request's time ran out, or the daemon did not take
+/// an event, so GitHub may hold events whose delivery failed.
 pub struct MissedRoute;
 
 impl Route for MissedRoute {
