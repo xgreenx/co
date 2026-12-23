@@ -824,7 +824,7 @@ impl SessionGit {
              username=ada; echo password=ada-own; }; f\"\n",
         )
         .expect("the owner's config");
-        let helper = home.path().join(CHECKOUT).join("bin/gh-app");
+        let helper = home.path().join(&*CHECKOUT).join("bin/gh-app");
         fs::create_dir_all(helper.parent().expect("its folder")).expect("its folder");
         helper
             .script(
