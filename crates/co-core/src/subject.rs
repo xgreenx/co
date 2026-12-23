@@ -7,20 +7,17 @@ use std::time::Duration;
 
 use regex::Regex;
 
+use crate::pattern;
 use crate::process::{Command, CommandRunner, Env};
 use crate::refusal::Refusal;
 use crate::text::Fold;
 
-static PR_URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$").expect("a valid pattern"));
+static PR_URL: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$");
 /// A PR's link anywhere in a text.
-static PR_LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").expect("a valid pattern"));
-static RELEASE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^release:([\w.-]+/[\w.-]+)@(\S+)$").expect("a valid pattern"));
-static PUSH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^push:([\w.-]+/[\w.-]+)@(\S+)$").expect("a valid pattern"));
-static REPO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w.-]+/[\w.-]+$").expect("a valid pattern"));
+static PR_LINK: LazyLock<Regex> = pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+");
+static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
+static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
+static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
 
 /// Branches a reviewed push never lands on; the repository's own default branch is refused at the push.
 const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];
@@ -32,17 +29,37 @@ const GIT_DEADLINE: Duration = Duration::from_secs(10);
 /// A GitHub repository, `owner/name`. GitHub matches it without case, so the company keeps it lowercase.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct Repo(String);
+pub struct Repo {
+    text: String,
+    /// Where its `/` stands.
+    slash: usize,
+}
 
 /// A text that is not `owner/name`.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("not a repo: {0:?}; name it as <owner>/<repo>, with no host or .git")]
 pub struct RepoError(String);
 
+impl From<RepoError> for Refusal {
+    fn from(error: RepoError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 impl Repo {
     /// `owner/name`, lowercase.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// The account it belongs to.
+    pub fn owner(&self) -> &str {
+        &self.text[..self.slash]
+    }
+
+    /// Its name, without the owner.
+    pub fn name(&self) -> &str {
+        &self.text[self.slash + 1..]
     }
 
     /// Whether `text` names it whole, as `owner/name` or in a link: `owner/name-x` and `x-owner/name` are others.
@@ -70,7 +87,7 @@ impl TryFrom<String> for Repo {
 
 impl From<Repo> for String {
     fn from(repo: Repo) -> String {
-        repo.0
+        repo.text
     }
 }
 
@@ -81,17 +98,18 @@ impl FromStr for Repo {
     /// placeholders, each of which gh or GitHub may read as some repo, and `.` or `..` as a part, which leaves a folder.
     fn from_str(text: &str) -> Result<Repo, RepoError> {
         let name = text.to_lowercase();
-        if REPO.is_match(text) && !name.ends_with(".git") && !name.split('/').any(|part| part == "." || part == "..") {
-            Ok(Repo(name))
-        } else {
-            Err(RepoError(text.to_owned()))
+        let named =
+            REPO.is_match(text) && !name.ends_with(".git") && !name.split('/').any(|part| part == "." || part == "..");
+        match name.find('/') {
+            Some(slash) if named => Ok(Repo { text: name, slash }),
+            _ => Err(RepoError(text.to_owned())),
         }
     }
 }
 
 impl fmt::Display for Repo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
@@ -107,6 +125,12 @@ pub enum SubjectError {
          release:<owner>/<repo>@<tag>, push:<owner>/<repo>@<branch> or route"
     )]
     Subject(String),
+}
+
+impl From<SubjectError> for Refusal {
+    fn from(error: SubjectError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// A pull request. On the wire it is its link, `https://github.com/<owner>/<repo>/pull/<n>`.

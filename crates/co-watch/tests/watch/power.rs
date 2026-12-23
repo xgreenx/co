@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use co_core::{Command, CommandRunner, Done, MANAGER, RunError, TEAM_LEAD};
 use co_messages::messages::record::Wake;
 use co_watch::duty::{Duty, Tell};
-use co_watch::power::{Pmset, Power, PowerTold};
+use co_watch::power::{Outage, Pmset, Power, PowerTold};
 use jiff::Timestamp;
 
 /// A `pmset` that prints the text it was last given.
@@ -64,6 +64,9 @@ fn each_level_is_told_once_until_the_mac_has_power_again() {
     let (mains, battery) = ("AC Power", "Battery Power");
     assert_eq!(mac.tells(mains, 100), 0);
     assert_eq!(mac.tells(battery, 100), 2);
+    assert_eq!(mac.tells(battery, 51), 0);
+    assert_eq!(mac.tells(battery, 50), 2);
+    assert_eq!(mac.tells(battery, 51), 0);
     assert_eq!(mac.tells(battery, 31), 0);
     assert_eq!(mac.tells(battery, 30), 2);
     assert_eq!(mac.tells(battery, 11), 0);
@@ -72,6 +75,30 @@ fn each_level_is_told_once_until_the_mac_has_power_again() {
     assert_eq!(mac.tells(mains, 1), 2);
     assert_eq!(mac.tells(mains, 5), 0);
     assert_eq!(mac.tells(battery, 5), 2);
+}
+
+/// The record a command reads: the outage's start and the lowest percent stay as the number wavers, and power ends it.
+/// Break: take the last percent read, and a step told before comes again.
+#[test]
+fn the_record_keeps_the_outage_s_start_and_its_lowest_percent() {
+    let mut mac = Mac::new();
+    let mut outage = |source: &str, percent: u8| -> Option<Outage> {
+        mac.tells(source, percent);
+        mac.told.outage
+    };
+    let first = outage("Battery Power", 60).expect("an outage");
+    assert_eq!((first.percent, first.minutes), (Some(60), Some(40)));
+    assert_eq!(first.to_string(), "60% is left, about 0:40 h.");
+    assert_eq!(outage("Battery Power", 61), Some(first));
+    assert_eq!(
+        outage("Battery Power", 59).map(|outage| outage.since),
+        Some(first.since)
+    );
+    assert_eq!(outage("AC Power", 59), None);
+    assert_ne!(
+        outage("Battery Power", 59).map(|outage| outage.since),
+        Some(first.since)
+    );
 }
 
 /// Break: address the lead alone, and the manager hears nothing.
@@ -98,6 +125,8 @@ fn a_mac_without_a_battery_tells_nothing_and_a_ups_without_a_percent_that_it_run
     assert_eq!(mac.reads("Now drawing from 'AC Power'\n"), []);
     let tells = mac.reads("Now drawing from 'UPS Power'\n");
     assert!(tells[0].text.starts_with("**The Mac runs on its battery.**"));
+    let outage = mac.told.outage.expect("an outage");
+    assert_eq!(outage.to_string(), "What is left is not known.");
 }
 
 /// Break: take an answer that names no source for power, and the last level is forgotten.

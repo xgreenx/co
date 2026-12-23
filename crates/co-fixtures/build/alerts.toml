@@ -1,5 +1,6 @@
 # The alerts read from each cluster, and who is told.
 names = ["SiteFailureShare", "SiteDown"]
+series = "site_runs_total"
 to = "team-lead"
 daily = "07:00"
 

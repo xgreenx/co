@@ -39,7 +39,7 @@ impl Ringing {
         // An `until` already past leaves no time to wait.
         let left = Duration::try_from(ask.until.duration_since(now)).unwrap_or_default();
         let wait = left.min(WaitRoute::POLL);
-        let reach = self.staff.reach(now.into())?;
+        let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let room = &self.room;
         let (seq, windows) = room

@@ -11,7 +11,7 @@ use co_core::Build;
 use co_fixtures::Prepared;
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
-use co_github::{Gh, GitHub, PinState};
+use co_github::{Git, GitReads, PinState};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, Pass, Personality, PinStateError, Roles, Served};
 use tempfile::TempDir;
 
@@ -24,7 +24,10 @@ pub(crate) const CORE: &str = "# Core\n\n- **LN-59** Answer first.\n";
 
 /// Whether a task pin is on origin's main, as `co roles` reads it.
 pub(crate) fn merged(root: &Path, commit: &str) -> Result<PinState, PinStateError> {
-    Ok(Gh::new("gh", "git").pin_state(root, commit)?)
+    match commit.parse() {
+        Ok(commit) => Ok(Git::new("git").pin_state(root, &commit)?),
+        Err(_) => Ok(PinState::Unknown),
+    }
 }
 
 /// A personality remote and a company checkout pinned to it.

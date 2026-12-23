@@ -26,6 +26,7 @@ use std::str::FromStr;
 
 use crate::blank;
 use crate::log::{Log, LogError, Version};
+use crate::signature::Signature;
 
 /// The notes log.
 pub const LOG: Log = Log { folder: "notes" };
@@ -56,6 +57,8 @@ pub struct Standing {
     pub state: State,
     /// The topic its reader gave it in place of what its writer named, for good: a better event is a note of its own.
     instead: Option<Needed>,
+    /// The topic its reader gave it beside its event, for a question to find it by.
+    found: Option<Topic>,
     /// Its last move; none for a note nobody judged yet, or one another note replaced.
     pub moved: Option<Moved>,
 }
@@ -107,6 +110,15 @@ pub enum Ending {
     Unhelpful,
 }
 
+/// A move, and the reason it is made.
+#[derive(Clone, Debug)]
+pub struct Moving<'a> {
+    /// Where the note goes.
+    pub to: Move,
+    /// Why.
+    pub because: &'a str,
+}
+
 /// Where a member moves a note.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -118,6 +130,9 @@ pub enum Move {
         /// What it is needed for in place of what its writer named, such as an event that turned out poor.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         topic: Option<Topic>,
+        /// What a question finds it by beside its event, which stands.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found: Option<Topic>,
         /// Its text put right; none when it stands as its writer gave it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<Text>,
@@ -199,6 +214,14 @@ impl Standing {
     /// What the note is needed for now: its reader's topic, else what its writer named.
     pub fn needed(&self) -> &Needed {
         self.instead.as_ref().unwrap_or(&self.note.form.needed)
+    }
+
+    /// The question it is found by: the one it is needed for, else the one its reader gave it beside its event.
+    pub fn topic(&self) -> Option<&Topic> {
+        match self.needed() {
+            Needed::Topic(topic) => Some(topic),
+            Needed::Event(_) => self.found.as_ref(),
+        }
     }
 }
 
@@ -314,18 +337,17 @@ impl Notes {
         self.with(note.id, Row::Added(Box::new(note)))
     }
 
-    /// The note `id` once `by` moved it `to` at `now` because of `because`, and the line that records it.
+    /// The note `id` moved as `moving` says, signed `signature`, and the line that records it.
     /// Refused when the reason or a reader's topic is empty or holds a credential `approvals` names, or when its text put
     /// right is none a note may have.
     pub fn move_to(
         &self,
         id: NoteId,
-        to: Move,
-        because: &str,
-        by: &str,
-        now: At,
+        moving: Moving<'_>,
+        signature: Signature<'_>,
         approvals: &Approvals,
     ) -> Result<(Standing, String), Refusal> {
+        let Moving { to, because } = moving;
         let Standing { state, note, .. } = self.note(id)?;
         if !state.allows(&to) {
             return Err(Refusal::new(format!(
@@ -333,8 +355,8 @@ impl Notes {
                 State::from(&to)
             )));
         }
-        if let Move::Live { topic, text } = &to {
-            topic.iter().try_for_each(|topic| topic.check(approvals))?;
+        if let Move::Live { topic, found, text } = &to {
+            topic.iter().chain(found).try_for_each(|topic| topic.check(approvals))?;
             if let Some(text) = text {
                 let text = text.clone();
                 Form {
@@ -351,8 +373,8 @@ impl Notes {
         form::refuse_secret([because], approvals)?;
         let row = Row::Moved {
             id,
-            at: now,
-            by: by.to_owned(),
+            at: signature.at,
+            by: signature.by.to_owned(),
             to,
             because: because.to_owned(),
         };
@@ -387,6 +409,7 @@ impl Notes {
                     note: *note,
                     state: State::Waiting,
                     instead: None,
+                    found: None,
                     moved: None,
                 };
                 self.held.insert(standing.note.id, standing);
@@ -402,7 +425,8 @@ impl Notes {
                     return Ok(());
                 };
                 standing.state = State::from(&to);
-                if let Move::Live { topic, text } = to {
+                if let Move::Live { topic, found, text } = to {
+                    standing.found = found.or_else(|| standing.found.take());
                     if let Some(topic) = topic {
                         standing.instead = Some(Needed::Topic(topic));
                     }

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
-use co_core::{Build, ConfigError, Refusal};
+use co_core::{Build, ConfigError, Refusal, pattern};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -52,27 +52,21 @@ const KEPT: [&str; 2] = ["pipefail", "pipestatus"];
 /// The programs that fail when they find nothing, so at a pipe's end they are the check.
 const FINDERS: [&str; 3] = ["grep", "egrep", "rg"];
 /// An unbraced variable before a colon that zsh reads as a modifier: the modifier's letter, then the text it stood in.
-static MODIFIED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$[A-Za-z_]\w*:([aAcehlpPqQrstuwWx])([\w/.&-]{3,})").expect("a valid pattern"));
+static MODIFIED: LazyLock<Regex> = pattern!(r"\$[A-Za-z_]\w*:([aAcehlpPqQrstuwWx])([\w/.&-]{3,})");
 /// A line that says a command failed.
-static FAILED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"fatal: |error: |bad substitution|unrecognized modifier|(?i:no such file)").expect("a valid pattern")
-});
+static FAILED: LazyLock<Regex> = pattern!(r"fatal: |error: |bad substitution|unrecognized modifier|(?i:no such file)");
 /// Code in a reply: a fenced block or a span.
-static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)```.*?```|`[^`\n]*`").expect("a valid pattern"));
+static CODE: LazyLock<Regex> = pattern!(r"(?s)```.*?```|`[^`\n]*`");
 /// A pull request's or issue's number in a link.
-static LINKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/(?:pull|issues)/(\d+)").expect("a valid pattern"));
+static LINKED: LazyLock<Regex> = pattern!(r"/(?:pull|issues)/(\d+)");
 /// A link, with its text when it is Markdown's.
-static LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)|https?://\S+").expect("a valid pattern"));
+static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|https?://\S+");
 /// A pull request or issue named by its number alone: `#123`, or `PR 45`.
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^\w/&\[#-])(#(\d{3,5}))\b|\b((?:PRs?|[Pp]ull requests?|[Ii]ssues?) #?(\d{2,5}))\b")
-        .expect("a valid pattern")
-});
+static NUMBER: LazyLock<Regex> =
+    pattern!(r"(?:^|[^\w/&\[#-])(#(\d{3,5}))\b|\b((?:PRs?|[Pp]ull requests?|[Ii]ssues?) #?(\d{2,5}))\b");
 
 /// Where a company message starts in a text that carries some: its header line.
-static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^M-\d+ from [\w-]+ to ").expect("a valid pattern"));
+static HEADER: LazyLock<Regex> = pattern!(r"(?m)^M-\d+ from [\w-]+ to ");
 
 /// `co hook triggers`.
 #[derive(Debug, Args)]
@@ -234,6 +228,25 @@ impl Table {
         Some(format!("{} {verb}", last.program))
     }
 
+    /// The step a battery with `percent` left is at, the lowest one of a live rule not under it, with that rule's line.
+    /// A battery that gives no percent is at the highest step.
+    pub fn at_battery(&self, percent: Option<u8>) -> Option<(u8, &str)> {
+        let steps = self
+            .live()
+            .flat_map(|(rule, line)| rule.steps().map(move |step| (step, line)));
+        match percent {
+            Some(percent) => steps.filter(|(step, _)| *step >= percent).min_by_key(|(step, _)| *step),
+            None => steps.max_by_key(|(step, _)| *step),
+        }
+    }
+
+    /// The line of the first live rule for power that is back.
+    pub fn power_back(&self) -> Option<&str> {
+        self.live()
+            .find(|(rule, _)| rule.when.iter().any(|when| matches!(when, Trigger::PowerBack)))
+            .map(|(_, line)| line)
+    }
+
     /// The line of the first live rule that `reply` fires, with what fired it.
     pub fn owed_on(&self, reply: &str) -> Option<String> {
         let bare = BareNumber::of(reply)?;
@@ -329,6 +342,18 @@ impl Rule {
         its_tool && self.when.iter().any(|trigger| trigger.fires_on(event))
     }
 
+    /// The percents of the battery it speaks at.
+    fn steps(&self) -> impl Iterator<Item = u8> {
+        self.when
+            .iter()
+            .filter_map(|when| match when {
+                Trigger::Battery(steps) => Some(steps),
+                _ => None,
+            })
+            .flatten()
+            .copied()
+    }
+
     /// The rule's fire at `event`.
     fn fire(&self, event: &Event) -> Fire {
         let (line, delivered) = match event {
@@ -374,6 +399,11 @@ pub enum Trigger {
     HiddenExit(Vec<Checked>),
     /// A reply to a person that names a pull request without its link.
     BareNumber,
+    /// The Mac's battery, without power, down to one of these percents. A replay does not know it, so it never fires
+    /// there.
+    Battery(Vec<u8>),
+    /// Power that is back, for a conversation told of the battery. It never fires in a replay.
+    PowerBack,
 }
 
 impl Trigger {

@@ -9,10 +9,12 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Home, HookRoom, MANAGER};
+use co_core::{Build, Home, HookRoom, MANAGER, Refusal};
+use co_watch::power::PowerTold;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::post::Conversation;
 use crate::cmd::hook::refused::Refusals;
 use crate::cmd::hook::rules::ToolCall;
@@ -33,6 +35,8 @@ struct Recorded {
 }
 /// The mark of a conversation asked for a note on a command that failed and then worked.
 const ASKED: &str = "asked.note";
+/// The mark of a conversation told that the Mac runs on its battery, until it is told that power is back.
+const BATTERY: &str = "battery.told";
 
 /// What each conversation was told: a folder per conversation, an empty file per rule.
 pub struct Lines {
@@ -56,6 +60,12 @@ pub enum LinesError {
     },
 }
 
+impl From<LinesError> for Refusal {
+    fn from(error: LinesError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 impl LinesError {
     /// `error` at `path`.
     fn at(path: &Path) -> impl FnOnce(io::Error) -> LinesError {
@@ -73,9 +83,11 @@ impl Lines {
     }
 
     /// Starts the conversation `claude` over, as when it opens or was compacted: every line can come again. `role` is
-    /// its member's, none for a session off the staff.
+    /// its member's, none for a session off the staff. One told of the battery stays told, since the hold it was given
+    /// outlives a compaction: it still hears that power is back.
     pub fn renew(&self, claude: &str, role: Option<&str>) -> Result<(), LinesError> {
         let conversation: Conversation = claude.parse().map_err(|_| LinesError::Named(claude.to_owned()))?;
+        let on_battery = self.clear(&conversation, BATTERY)?;
         let folder = self.folder(&conversation);
         match fs::remove_dir_all(&folder) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(LinesError::at(&folder)(error)),
@@ -84,19 +96,28 @@ impl Lines {
         if let Some(role) = role {
             self.write(&conversation, ROLE, role)?;
         }
+        if on_battery {
+            self.mark(&conversation, BATTERY)?;
+        }
         Ok(())
     }
 
-    /// What to add for `calls`: the line the last reply owes `conversation`, then the one of each call. A table that
-    /// does not read adds nothing, logged.
-    pub fn added(&self, build: &Build, conversation: &Conversation, calls: &[&ToolCall], disk: &Path) -> Vec<String> {
+    /// What to add for `calls`: the line the last reply owes `conversation`, the one `mac`'s power does, then
+    /// the one of each call. A table that does not read adds nothing, logged.
+    pub fn added(&self, build: &Build, conversation: &Conversation, calls: &[&ToolCall], mac: &Mac<'_>) -> Vec<String> {
         let mut added: Vec<String> = self.owed(conversation).into_iter().collect();
         if calls.is_empty() {
             return added;
         }
         if let Some(table) = self.table(build, conversation) {
+            if let Some(power) = &mac.power {
+                match self.power(&table, conversation, power) {
+                    Ok(line) => added.extend(line),
+                    Err(error) => tracing::warn!(%error, "co hook: the battery's mark did not write"),
+                }
+            }
             for call in calls {
-                if let Some(line) = self.take(&table, conversation, call, disk) {
+                if let Some(line) = self.take(&table, conversation, call, mac.disk) {
                     added.push(line);
                     continue;
                 }
@@ -145,6 +166,28 @@ impl Lines {
     /// disk space is that of `disk`.
     pub fn take(&self, table: &Table, conversation: &Conversation, call: &ToolCall, disk: &Path) -> Option<String> {
         self.first(conversation, table.said_on(call, disk))
+    }
+
+    /// What `power` owes `conversation`: on the battery, the line of the step it is at, once each outage; with power,
+    /// that it is back, once and only after a line about the battery.
+    pub fn power(
+        &self,
+        table: &Table,
+        conversation: &Conversation,
+        power: &PowerTold,
+    ) -> Result<Option<String>, LinesError> {
+        let Some(outage) = &power.outage else {
+            let told = self.clear(conversation, BATTERY)?;
+            return Ok(table.power_back().filter(|_| told).map(str::to_owned));
+        };
+        let Some((step, line)) = table.at_battery(outage.percent) else {
+            return Ok(None);
+        };
+        if !self.mark(conversation, &format!("battery.{}.{step}", outage.since.as_second()))? {
+            return Ok(None);
+        }
+        self.mark(conversation, BATTERY)?;
+        Ok(Some(format!("{line} {outage}")))
     }
 
     /// The first line of `said`, rules by name with their lines, that `conversation` was not told yet, now told. A mark

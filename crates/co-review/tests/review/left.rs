@@ -7,7 +7,7 @@ use co_review::plan::HandFile;
 use co_store::roster::CLAUDE;
 use co_store::task::{Step, Tasks};
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{Desk, Outcome, Refused, STUCK};
 use crate::new::{self, PIN};
 
 /// The staffed task, on which `local_before` holds a role beside `local_<heir>`: both were hired as `name`, and
@@ -58,7 +58,7 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
     let mut before = desk.co("before");
     let refused = [
         before.step(task, Step::Knowledge, "").refused(),
-        before.block(task, "stuck", &[], "wait", None).refused(),
+        before.block(task, &STUCK).refused(),
         before.learned(task, Learned { note: None }).refused(),
         before
             .plan(&desk.rewrite(HandFile::Plan, "# theirs\n", Some(&base)))
@@ -71,7 +71,7 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
     assert_eq!(desk.held("plan.md")?, base);
 
     let mut now = desk.co("team-lead");
-    now.block(task, "stuck", &[], "wait", None)?;
+    now.block(task, &STUCK)?;
     now.plan(&desk.rewrite(HandFile::Plan, "# mine\n", Some(&base)))?;
     assert_eq!(now.step(task, Step::Knowledge, "")?.step(), Step::Knowledge);
     Ok(())
@@ -123,7 +123,7 @@ fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_
         desk.file("plan.md")
             .contains("| A. the gate | dev-1 (took; was free (developer)) |")
     );
-    now.block(task, "stuck", &[], "wait", None)?;
+    now.block(task, &STUCK)?;
     Ok(())
 }
 
@@ -151,7 +151,7 @@ fn a_manager_that_left_opens_no_task_and_hands_none_over() -> Outcome {
 #[test]
 fn a_member_the_staff_never_held_writes_on() -> Outcome {
     let desk = Desk::open()?;
-    desk.co("developer").block(&desk.task, "stuck", &[], "wait", None)?;
+    desk.co("developer").block(&desk.task, &STUCK)?;
     assert_eq!(desk.store().load(&desk.task)?.blockers.len(), 1);
     Ok(())
 }

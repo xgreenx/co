@@ -244,7 +244,7 @@ impl Write<'_> {
     ) -> Result<Task, LoadError> {
         let task_id = self.spelt(task_id)?.to_owned();
         let event = Event {
-            at: At::from(self.store.clock.now()),
+            at: At::from(self.now()),
             session: writer.session.id.clone(),
             body,
         };

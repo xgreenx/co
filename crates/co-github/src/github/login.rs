@@ -4,25 +4,22 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 pub use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 
 /// A first line that starts "Changes requested".
-static CHANGES_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^[#*>_\s-]*changes requested").expect("a valid pattern"));
+static CHANGES_LINE: LazyLock<Regex> = pattern!(r"(?i)^[#*>_\s-]*changes requested");
 /// The first line of a review an agent posted as the owner, in the forms agents post: an approval's basis, "<verb> by
 /// the <position> agent:" at the start, or the `co pr` summary line. A person's line that only mentions an agent is
 /// none.
-static AGENT_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"^(?:Approve at [0-9a-f]{7,40}: automatic review by the [a-z][a-z, -]* agents?\b.*",
-        r"|[A-Z][\w-]*(?: [\w-]+)* by the [a-z][a-z-]* agent:.*",
-        r"|Approved at [0-9a-f]{7,40} by the [a-z][a-z, -]* agents?\.)$"
-    ))
-    .expect("a valid pattern")
-});
+static AGENT_LINE: LazyLock<Regex> = pattern!(concat!(
+    r"^(?:Approve at [0-9a-f]{7,40}: automatic review by the [a-z][a-z, -]* agents?\b.*",
+    r"|[A-Z][\w-]*(?: [\w-]+)* by the [a-z][a-z-]* agent:.*",
+    r"|Approved at [0-9a-f]{7,40} by the [a-z][a-z, -]* agents?\.)$"
+));
 
 /// A GitHub login in any of its spellings: `app/acme`, `acme[bot]` and the GraphQL `acme` are
 /// one account, and equal. It prints and stores as GitHub spelled it.

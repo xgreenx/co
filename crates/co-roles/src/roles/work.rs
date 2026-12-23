@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PyLines, Realpath, System};
+use co_core::{Command, CommandRunner, Env, PyLines, Realpath, System, pattern};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;
@@ -21,18 +21,15 @@ use thiserror::Error;
 const REMOTE: Duration = Duration::from_secs(60);
 /// A git in the folder that runs this long is hung.
 const LOCAL: Duration = Duration::from_secs(3600);
-static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").expect("a valid pattern"));
+static NAME: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9._-]*$");
 /// What a build tool's cache starts its CACHEDIR.TAG with: cargo's downloads and targets, scarb's targets.
 const CACHE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 /// What git keeps in a repository's own folder besides `modules` and `worktrees`.
 const INTERNAL: [&str; 7] = ["branches", "hooks", "info", "lfs", "logs", "objects", "refs"];
 /// What a clone's config holds that names no command; an unpacked tree's folder may look bare and name one.
-static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^(?:core\.(bare|filemode|ignorecase|precomposeunicode|repositoryformatversion|symlinks)|remote\..+\.(fetch|mirror|tagopt|url)|branch\..+\.(merge|remote)|user\.(email|name))$",
-    )
-    .expect("a valid pattern")
-});
+static PLAIN: LazyLock<Regex> = pattern!(
+    r"^(?:core\.(bare|filemode|ignorecase|precomposeunicode|repositoryformatversion|symlinks)|remote\..+\.(fetch|mirror|tagopt|url)|branch\..+\.(merge|remote)|user\.(email|name))$"
+);
 
 /// Why a work folder stays.
 #[derive(Debug, Error)]

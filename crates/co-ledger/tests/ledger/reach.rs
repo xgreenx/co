@@ -8,10 +8,10 @@ use co_core::company::OWNER;
 use co_core::{Approvals, Body, Build, Config, Projects, Refusal};
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{AT, REPO, TaskFolder, session, step};
-use co_ledger::Day;
 use co_ledger::decisions::{
     CheckError, Decision, Draft, Ends, Held, Hold, Ledger, Level, Moment, Over, Reach, ReachError, Sorting,
 };
+use co_ledger::{Day, Signature};
 use co_store::store::CURRENT;
 use co_store::task::{Step, Task};
 
@@ -100,8 +100,10 @@ impl Office {
         let line = self.ledger()?.sort(
             decision.id,
             Sorting { reach, settles },
-            BY,
-            AT.parse()?,
+            Signature {
+                by: BY,
+                at: AT.parse()?,
+            },
             &self.approvals,
         )?;
         self.write(&line);
@@ -109,7 +111,15 @@ impl Office {
     }
 
     fn end(&mut self, decision: &Decision, why: &str) -> Outcome {
-        let line = self.ledger()?.end(decision.id, why, BY, AT.parse()?, &self.approvals)?;
+        let line = self.ledger()?.end(
+            decision.id,
+            why,
+            Signature {
+                by: BY,
+                at: AT.parse()?,
+            },
+            &self.approvals,
+        )?;
         self.write(&line);
         Ok(())
     }

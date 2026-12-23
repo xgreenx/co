@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -31,12 +31,16 @@ fn a_deadline_that_passes_with_no_input_is_due() {
 fn with_no_deadline_the_loop_waits_for_its_next_input() {
     let mut watch = Watch::<&str>::new();
     let sender = watch.sender();
-    let sending = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
-        sender.send(Input::Exited(7)).unwrap();
-    });
-    assert_eq!(watch.next(), Some(Next::Input(Input::Exited(7))));
-    sending.join().unwrap();
+    let (heard, next) = mpsc::channel();
+    let waiting = thread::spawn(move || heard.send(watch.next()).unwrap());
+    assert_eq!(
+        next.recv_timeout(Duration::from_millis(50)),
+        Err(RecvTimeoutError::Timeout),
+        "nothing to hear yet"
+    );
+    sender.send(Input::Exited(7)).unwrap();
+    assert_eq!(next.recv().unwrap(), Some(Next::Input(Input::Exited(7))));
+    waiting.join().unwrap();
 }
 
 #[test]

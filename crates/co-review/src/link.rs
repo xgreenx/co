@@ -22,11 +22,11 @@ pub struct Link {
     pub pr: PullRequest,
     /// Every path it changes, which decides the review groups it needs.
     pub files: Vec<String>,
-    /// Its repo's default branch, the one base where only the owner's account moves bases; empty where
+    /// Its repo's default branch, the one base where only the owner's account moves bases; none where
     /// `Company::base_rule` says the PR needs none.
-    pub default: String,
-    /// The checkout the member runs `co pr link` in.
-    pub checkout: Checkout,
+    pub default: Option<String>,
+    /// Where the member runs `co pr link`.
+    pub from: LinkedFrom,
 }
 
 /// A link's outcome: the task after the steps the link decided, and whether the link gave it co's own route.
@@ -49,29 +49,29 @@ pub enum Linking {
     Again,
 }
 
-/// A local checkout: its branch, empty when detached, and its head commit, empty when unread.
+/// What the checkout a PR is linked from stands on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Checkout {
-    /// Its branch.
-    pub branch: String,
-    /// Its head commit.
-    pub head: String,
+pub struct LinkedFrom {
+    /// Its branch; none when detached.
+    pub branch: Option<String>,
+    /// Its head commit; none before the first one.
+    pub head: Option<String>,
 }
 
-impl Checkout {
+impl LinkedFrom {
     /// Refused unless it is on `pr`'s own branch, whose member is the PR's author. A review's checkout is detached at
     /// the head: it links only a PR of an outside author, which makes nobody here its author.
     fn links(&self, pr: &PullRequest) -> Result<(), Refusal> {
-        let detached_at_head = self.branch.is_empty() && !pr.head_sha.is_empty() && self.head == pr.head_sha;
+        let detached_at_head = self.branch.is_none() && self.head.as_ref() == Some(&pr.head_sha);
         let outside = pr.outside();
-        if pr.head_branch == self.branch || (outside && detached_at_head) {
+        if self.branch.as_ref() == Some(&pr.head_branch) || (outside && detached_at_head) {
             return Ok(());
         }
         let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_owned();
-        let on = match (self.branch.as_str(), self.head.as_str()) {
-            ("", "") => "no branch at an unknown commit".to_owned(),
-            ("", head) => format!("no branch at {}", short(head)),
-            (branch, _) => branch.to_owned(),
+        let on = match (&self.branch, &self.head) {
+            (Some(branch), _) => branch.clone(),
+            (None, Some(head)) => format!("no branch at {}", short(head)),
+            (None, None) => "no branch at an unknown commit".to_owned(),
         };
         let (pr, branch, head) = (&pr.reference, &pr.head_branch, short(&pr.head_sha));
         Err(Refusal::new(match outside {
@@ -103,7 +103,7 @@ impl Company<'_> {
             if linking == Linking::Again {
                 return Ok(Linked { task, routed: false });
             }
-            link.checkout.links(&link.pr)?;
+            link.from.links(&link.pr)?;
             self.unstacked(task_id, link)?;
             let outside = link.pr.outside();
             if !outside {
@@ -354,15 +354,16 @@ impl Company<'_> {
     fn unstacked(&self, task_id: &str, link: &Link) -> Result<(), Refusal> {
         let pr = &link.pr;
         let repo = pr.reference.repo.as_str();
-        let stacked = !link.default.is_empty() && pr.base != link.default;
-        if stacked && self.base_rule(pr) {
+        if let Some(default) = &link.default
+            && pr.base != *default
+            && self.base_rule(pr)
+        {
             return Err(Refusal::new(format!(
                 "{url} is based on {base}, and only {OWNER}'s account moves a base in {repo}, so nothing is stacked \
                  there: open it from {default}; the team lead orders its merge after another PR with co pr hold \
                  {task_id} {url} --until <that PR>.",
                 url = pr.reference,
                 base = pr.base,
-                default = link.default
             )));
         }
         Ok(())

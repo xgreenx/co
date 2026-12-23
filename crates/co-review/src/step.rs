@@ -3,10 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use co_core::{
-    Body, LearnedOwed, MANAGER, Plan, PrOutside, PrSettled, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD,
-};
-use co_github::PrState;
+use co_core::{Body, LearnedOwed, MANAGER, Plan, PrSettled, PrState, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD};
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};
 use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
@@ -29,18 +26,10 @@ const DIRECT: [Step; 6] = [
 /// The steps of a task with no route yet.
 const UNROUTED: [Step; 2] = [Step::Intake, Step::Triage];
 
-/// A linked PR's states on GitHub that settle it: no one's turn after either.
-const SETTLED: [&str; 2] = ["merged", "closed"];
-
-/// What GitHub says of a task's linked PRs, by link: each one's state, `open`, `merged` or `closed`, and the login of
-/// each one's opener outside the company. A PR it gives no state settles nothing and holds its task's merge step.
+/// The state of each of a task's linked PRs on GitHub, by link. A PR without one settles nothing and holds its task's
+/// merge step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen {
-    /// Each PR's state.
-    pub states: HashMap<String, String>,
-    /// The login of each PR's opener outside the company.
-    pub openers: HashMap<String, String>,
-}
+pub struct Seen(HashMap<String, PrState>);
 
 impl Seen {
     /// GitHub's word on some of `task`'s linked PRs, by the task's spelling of each link, over the settles the task
@@ -49,24 +38,19 @@ impl Seen {
         let recorded = task
             .settled
             .iter()
-            .map(|(url, settled)| (url.clone(), settled.body.state.clone()));
-        let read = states
-            .into_iter()
-            .map(|(url, state)| (url.to_owned(), state.to_string()));
-        Seen {
-            states: recorded.chain(read).collect(),
-            openers: HashMap::new(),
-        }
+            .map(|(url, settled)| (url.clone(), settled.body.state));
+        let read = states.into_iter().map(|(url, state)| (url.to_owned(), state));
+        Seen(recorded.chain(read).collect())
     }
 
     /// The PR's state, when GitHub gave one.
-    fn state(&self, url: &str) -> Option<&str> {
-        self.states.get(url).map(String::as_str)
+    fn state(&self, url: &str) -> Option<PrState> {
+        self.0.get(url).copied()
     }
 
     /// Whether the PR is merged or closed on GitHub.
     fn settles(&self, url: &str) -> bool {
-        self.state(url).is_some_and(|state| SETTLED.contains(&state))
+        matches!(self.state(url), Some(PrState::Merged | PrState::Closed))
     }
 }
 
@@ -200,8 +184,8 @@ impl Company<'_> {
     }
 
     /// Takes, as this session, each step the task's events already decided, with an `auto:` note; with `seen`, each
-    /// linked PR merged or closed on GitHub is recorded settled, a settled one open again reopened, and an outside
-    /// opener recorded (`decided`). Any session may take these steps; a manager's `co step` still moves the task.
+    /// linked PR merged or closed on GitHub is recorded settled, and a settled one open again reopened
+    /// (`decided`). Any session may take these steps; a manager's `co step` still moves the task.
     pub fn advance(&self, task_id: &str, seen: &Seen) -> Result<Task, CompanyError> {
         self.store.write(|write| self.advanced(write, task_id, seen))
     }
@@ -230,27 +214,13 @@ impl Company<'_> {
     fn decided(&self, write: &Write<'_>, task: &Task, seen: &Seen) -> Result<Option<Body>, CompanyError> {
         let prs: Vec<&str> = task.prs.keys().map(String::as_str).collect();
         for url in &prs {
-            let settled = task.settled.contains_key(*url) || seen.settles(url);
-            if let Some(author) = seen.openers.get(*url)
-                && !author.is_empty()
-                && !settled
-                && !task.outside.contains_key(*url)
-            {
-                let outside = PrOutside {
-                    url: (*url).to_owned(),
-                    author: author.clone(),
-                };
-                return Ok(Some(outside.into()));
-            }
-        }
-        for url in &prs {
             let held = task.settled.contains_key(*url);
             if let Some(state) = seen.state(url)
-                && (seen.settles(url) && !held || state == "open" && held)
+                && held == (state == PrState::Open)
             {
                 let settled = PrSettled {
                     url: (*url).to_owned(),
-                    state: state.to_owned(),
+                    state,
                 };
                 return Ok(Some(settled.into()));
             }
@@ -266,7 +236,7 @@ impl Company<'_> {
         let merged: Vec<&str> = prs
             .iter()
             .copied()
-            .filter(|url| seen.state(url) == Some("merged"))
+            .filter(|url| seen.state(url) == Some(PrState::Merged))
             .collect();
         let late = task.linked_since_step();
         let step = task.step();

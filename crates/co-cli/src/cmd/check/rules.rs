@@ -79,7 +79,8 @@ impl Added {
         }
     }
 
-    fn holds(&self, line: usize) -> bool {
+    /// Whether it adds the line of this number, counted from 1.
+    pub fn holds(&self, line: usize) -> bool {
         match self {
             Added::Every => true,
             Added::Lines(ranges) => ranges.iter().any(|range| range.contains(&line)),

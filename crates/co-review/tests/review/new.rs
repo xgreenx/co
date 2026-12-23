@@ -1,11 +1,11 @@
 //! `co task new`: the manager of an open task opens another, pinned to a commit on origin's main, and an empty store
-//! takes its first task from any session; each refusal Python's `new_task` and `_merged_pin` give writes nothing.
+//! takes its first task from any session; each refusal writes nothing.
 
 use std::path::Path;
 
 use co_core::{Assigned, MANAGER};
 use co_fixtures::github::FakeGitHub;
-use co_review::company::{CompanyError, Pin};
+use co_review::company::{CompanyError, NewTask, Pin};
 use co_review::plan::{HandFile, Rewrite};
 use co_store::task::{Task, TaskFile, Tasks};
 
@@ -34,13 +34,12 @@ fn repos(names: &[&str]) -> Vec<String> {
 
 /// `key` opening "Postcards" on [`SECOND_REPO`] at `pin`.
 pub(crate) fn open(desk: &Desk, key: &str, pin: &str) -> Result<Task, CompanyError> {
-    desk.co(key).new_task(
-        "Postcards",
-        &repos(&["Acme/Infra"]),
-        &pin.parse::<Pin>()?,
-        &github(),
-        Path::new("main"),
-    )
+    let new = NewTask {
+        title: "Postcards",
+        repos: &repos(&["Acme/Infra"]),
+        pin: &pin.parse::<Pin>()?,
+    };
+    desk.co(key).new_task(&new, &github(), Path::new("main"))
 }
 
 /// How many tasks the store holds.
@@ -93,7 +92,7 @@ fn a_pin_short_off_main_or_unknown_is_refused() -> Outcome {
     let desk = Desk::open()?;
     assert_eq!(
         open(&desk, "manager", "0123456").refused(),
-        "a pin is a full 40-character company commit, not '0123456'"
+        "a pin is a full 40-character company commit, not \"0123456\""
     );
     assert_eq!(
         open(&desk, "manager", BRANCH).refused(),

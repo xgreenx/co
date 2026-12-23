@@ -228,14 +228,17 @@ pub struct Recipient {
     pub name: MemberName,
     /// Its session.
     pub session: CompanySession,
-    /// Whether its session had a `co msg wait` parked in the daemon as the send was answered. That wait looks at the
-    /// message then and ends once it is due, a quiet window later. Only a message that prompts now counts, not one that
-    /// rides with the session's next wake, and from `msg.send` none that the owner's hold, a person's stop or a watcher's
-    /// wake keeps from the wait; `co msg send` prints these as `rang the session of …`.
+    /// Whether its session had a `co msg wait` parked in the daemon as the send was answered, for a message due now.
+    /// Only a message that prompts now counts, not one that rides with the session's next wake, and from `msg.send` none
+    /// that the owner's hold, a person's stop, a watcher's wake or its quiet window keeps from the wait; `co msg send`
+    /// prints these as `rang the session of …`.
     pub rang: bool,
+    /// When its quiet window ends, where that alone keeps the message from its parked wait; `co msg send` prints it as
+    /// `wakes … at …`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<At>,
     /// What the sender reads for a recipient that hears nothing yet, printed as `<name> was <this>`: co-session's
-    /// `Stopped::deaf` for a person's stop, its usage pause's `deaf` text (`paused until … usage limit`), never the
-    /// pause's `held: …` line, or that it left the staff.
+    /// `Stopped::deaf` for a person's stop, or that it left the staff.
     pub deaf: Option<String>,
 }
 

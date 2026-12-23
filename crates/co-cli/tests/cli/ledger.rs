@@ -18,9 +18,9 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Login, SearchHit, SearchKind};
-use co_ledger::Day;
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
-use co_ledger::notes::{self, Form, Move, Needed, Notes, Source, Topic, Without};
+use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
+use co_ledger::{Day, Signature};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_store::store::Writer;
 use co_store::task::{LoadError, NoCarry};
@@ -435,7 +435,7 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
         &desk.decisions_md,
         format!(
             "# Company decisions\n\n- **D-122 The tea break** ({OWNER}, 2026-11-01): \"please switch the \
-         kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, nit\".\n- **D-023 \
+         kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, nit\".\n- **D-002 \
          Other** ({OWNER}, 2026-11-02): \"x\".\n"
         ),
     )?;
@@ -681,7 +681,7 @@ fn resting(text: &str, question: &str, source: Source) -> Form {
 /// A source no decision is.
 fn flow() -> Source {
     Source::File {
-        repository: "ada/company".into(),
+        repository: "ada/company".parse().expect("a repo"),
         path: "docs/flow.md".into(),
         quote: "a hold".into(),
     }
@@ -699,13 +699,15 @@ impl Desk {
             .write(|write| write.add_lines(notes::LOG.folder, &[first], "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
-            Move::Live {
-                topic: None,
-                text: None,
+            Moving {
+                to: Move::Live {
+                    topic: None,
+                    found: None,
+                    text: None,
+                },
+                because: "it holds",
             },
-            "it holds",
-            "reader",
-            now,
+            Signature { by: "reader", at: now },
             &self.config.approvals,
         )?;
         self.folder
@@ -805,8 +807,9 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     Ok(())
 }
 
-/// A live note answers whoever asks, nearest first, with its roles and its source, beside the owner's decisions; its topic
-/// stands in the list of its roles' members alone; one that waits answers nobody. Break: look at the asker's roles.
+/// A live note answers whoever asks, nearest first, with its roles and its source, before the owner's decisions; its topic
+/// stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at the asker's roles, or
+/// print the decisions first.
 #[test]
 fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
@@ -860,13 +863,18 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
                     let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
                     let (_, line) = known.move_to(
                         standing.note.id,
-                        Move::Live {
-                            topic: None,
-                            text: None,
+                        Moving {
+                            to: Move::Live {
+                                topic: None,
+                                found: None,
+                                text: None,
+                            },
+                            because: "read",
                         },
-                        "read",
-                        "reader-1",
-                        now,
+                        Signature {
+                            by: "reader-1",
+                            at: now,
+                        },
                         &desk.config.approvals,
                     )?;
                     write.add_lines(notes::LOG.folder, &[line], "note")?;
@@ -876,11 +884,13 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         })
         .map_err(Refusal::from)?;
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
-    let (_, answer) = printed.split_once("is no answer:\n").ok_or("no notes")?;
+    let notes = printed.strip_prefix("notes of members, nearest first; one that does not answer is no answer:\n");
+    let (answer, decisions) = notes.and_then(|notes| notes.split_once("\n\n")).ok_or("no notes")?;
+    assert!(!decisions.is_empty(), "{printed}");
     let source = "  source: D-004, docs/decisions.md";
     assert_eq!(
         answer,
-        format!("N-0001 (manager) {disk}\n{source}\nN-0002 A full disk stops every build.\n{source}\n"),
+        format!("N-0001 (manager) {disk}\n{source}\nN-0002 A full disk stops every build.\n{source}"),
         "the parser's note shares `disk` alone"
     );
     assert!(
@@ -911,7 +921,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";
     for (unknown, said) in [("kubernetes", again), ("P-0002", "No note names it.")] {
         let printed = desk.recall(&[unknown], false)?;
-        assert!(printed.ends_with(&format!("\n\n{said}\n")), "{printed}");
+        assert!(printed.starts_with(&format!("{said}\n\n")), "{printed}");
     }
     Ok(())
 }
@@ -989,9 +999,9 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
         );
     }
     for settles in [
-        "when the e2e tests log: now",
-        "When access is given, no second ask",
-        "Whose approval we want is asked as a reviewer.",
+        "when the lunch bell rings: at noon",
+        "When the kettle boils, no second cup",
+        "Whose cup is chipped is asked to bring another.",
     ] {
         let add = DecisionAdd {
             settles: settles.into(),

@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
     Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, Plan, PrHeld, PrLinked, PrOutside,
-    PrSettled, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
+    PrSettled, PrState, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
 };
 use co_github::{MergeStatus, ReviewDecision};
-use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, PrState, Staffing, Step, Task};
+use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
 use indexmap::IndexMap;
 
 const REPO: &str = "ada/company";
@@ -330,7 +330,7 @@ fn a_step_of_a_task_with_no_team_lead_falls_to_the_managers() {
 fn merged() -> Vec<(&'static str, Body)> {
     let settled = PrSettled {
         url: URL.into(),
-        state: "merged".into(),
+        state: PrState::Merged,
     };
     vec![(MGR, settled.into())]
 }
@@ -560,7 +560,7 @@ fn a_pr_at_merge_is_its_leads_unless_the_owner_merges_it() {
 #[test]
 fn a_covered_pr_the_owner_merges_asks_the_manager_for_its_covers_approve() {
     let covered = Verdict {
-        checks: vec!["covers:P-0123".into()],
+        checks: vec!["covers:P-0003".into()],
         ..verdict(URL, "security-auditor", Decision::Approve)
     };
     let reviewed_ = || reviewed(&[(AUDIT, "security-auditor"), (LEAD, "team-lead")]);
@@ -582,7 +582,7 @@ fn a_covered_pr_the_owner_merges_asks_the_manager_for_its_covers_approve() {
         asked[0].1
     );
     let mine = Verdict {
-        checks: vec!["covers:P-0123".into()],
+        checks: vec!["covers:P-0003".into()],
         ..verdict(URL, "manager", Decision::Approve)
     };
     let bodies = steps(&[Step::Execution])

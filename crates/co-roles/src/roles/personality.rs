@@ -16,7 +16,7 @@ use std::process;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PyLines, PythonJson, Replace as _, RunError, System};
+use co_core::{Command, CommandRunner, Env, PyLines, PythonJson, Replace as _, RunError, System, pattern};
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -38,9 +38,8 @@ pub const KEEP: &str = ".keep";
 pub const PROMPTS: &str = ".agents";
 /// Under the SessionStart hook's 120 s, so a stuck fetch fails with a message instead of being killed.
 const DEADLINE: Duration = Duration::from_secs(90);
-static GITHUB_SSH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:git@github\.com:|ssh://git@github\.com/)").expect("a valid pattern"));
-static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}$").expect("a valid pattern"));
+static GITHUB_SSH: LazyLock<Regex> = pattern!(r"^(?:git@github\.com:|ssh://git@github\.com/)");
+static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 
 /// Why a personality export, a keep list or a task pin cannot be served.
 #[derive(Debug, Error)]

@@ -9,8 +9,8 @@ use co_adapters::config::HarnessToml;
 use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, Unanswered};
 use co_core::{
-    Build, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal, SessionRecords,
-    StaffRoute, Unwound,
+    Build, Clock, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal,
+    SessionRecords, StaffRoute, Unwound,
 };
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
 use co_messages::queue::{Item, QueueCheck, Stop};
@@ -37,7 +37,7 @@ use crate::cmd::daemon::hearing::StoreHearing;
 use crate::cmd::env_file::EnvFile;
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::rules::Rules;
-use crate::cmd::msg::{ANSWER, BodyFile, Sent};
+use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::staff::manager::ManagerCard;
 use crate::main_head::MainHead;
 use crate::{Checked, Command as CliCommand, Company, Context};
@@ -226,9 +226,7 @@ impl CliCommand for StaffArgs {
                     "lifted the stop of {}: message their sessions in the app, for nothing else starts a turn there\n",
                     lift.members.join(", ")
                 );
-                ctx.out
-                    .write_all(line.as_bytes())
-                    .map_err(|e| Refusal::new(e.to_string()))?;
+                ctx.out.print(line)?;
                 Ok(ExitCode::SUCCESS)
             }
         }
@@ -270,6 +268,8 @@ struct Words<'w> {
     directory: Directory,
     /// The prompts typed into the manager's current conversation, oldest first.
     typed: Vec<Prompted>,
+    /// What stamps the change.
+    clock: Arc<dyn Clock + Send + Sync>,
     /// The hearing over the store, the session records and the transcripts, which tells a member's stop.
     hearing: StoreHearing,
 }
@@ -309,6 +309,7 @@ impl<'w> Words<'w> {
             store,
             directory,
             typed,
+            clock: company.clock(),
             hearing,
         })
     }
@@ -327,7 +328,7 @@ impl<'w> Words<'w> {
         self.store
             .log(FOLDER, kind, |log| {
                 let roster: Roster = log.parse()?;
-                let change = make(&roster, &self.typed, Timestamp::now())?;
+                let change = make(&roster, &self.typed, self.clock.now())?;
                 let line = Change::from(change.clone()).line()?;
                 made = Some(change);
                 Ok::<_, LedgerError>(vec![line])
@@ -389,9 +390,7 @@ impl<'w> Words<'w> {
                 .to_string(),
             );
         }
-        ctx.out
-            .write_all(text.as_bytes())
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        ctx.out.print(text)?;
         change?;
         told?;
         Ok(ExitCode::SUCCESS)

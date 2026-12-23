@@ -137,6 +137,12 @@ pub enum RankError {
     Store(#[from] StoreError),
 }
 
+impl From<RankError> for Refusal {
+    fn from(error: RankError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 /// The version of the ranks log's lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]

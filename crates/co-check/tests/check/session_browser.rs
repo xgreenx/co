@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 
 use co_check::{LiveToml, SessionBrowser};
-use co_core::{At, Build, Command, CommandRunner, Done, RunError};
+use co_core::{At, Build, Command, CommandRunner, Done, PrState, RunError};
 use co_fixtures::github::FakeGitHub;
-use co_github::{ActionsRun, Conclusion, Job, ListedPr, Login, PrState};
+use co_github::{ActionsRun, Conclusion, ListedPr, Login, RunEvent, RunStatus};
 use jiff::{SignedDuration, Timestamp};
 
 const REPO: &str = "acme-labs/browser-tests";
@@ -52,7 +52,7 @@ fn base_pr(number: u64, head: &str, opened: Timestamp) -> ListedPr {
             .parse()
             .expect("a PR link"),
         author: Login::from("app/dependabot"),
-        head_sha: head.into(),
+        head_sha: head.parse().expect("a sha"),
         files: vec!["README.md".into(), "session-browser/Dockerfile".into()],
         state: PrState::Open,
         opened: At::from(opened),
@@ -125,24 +125,17 @@ impl Testnet {
                 path: ".github/workflows/session-browser.yml".into(),
                 head_repo: REPO.into(),
                 head_branch: "main".into(),
-                head_sha: (*commit).into(),
-                status: "completed".into(),
+                head_sha: commit.parse().expect("a sha"),
+                status: RunStatus::Completed,
                 conclusion: Some(Conclusion::Success),
-                event: "push".into(),
+                event: RunEvent::Other,
                 id,
                 attempt: 1,
             };
             github.head_runs_at.insert((REPO.into(), (*commit).into()), vec![run]);
             // One job builds and the other is skipped: GitHub lists no steps for it and keeps no log.
             let [built, skipped] = [10 * id, 10 * id + 1];
-            let job = |id, name: &str| Job {
-                id,
-                name: name.into(),
-                status: "completed".into(),
-            };
-            github
-                .jobs
-                .insert((REPO.into(), id), vec![job(skipped, "check"), job(built, "push")]);
+            github.jobs.insert((REPO.into(), id), vec![skipped, built]);
             github.steps.insert((REPO.into(), skipped), BTreeMap::new());
             let steps = BTreeMap::from([("Build".to_owned(), "success".to_owned())]);
             github.steps.insert((REPO.into(), built), steps);

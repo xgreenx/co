@@ -167,6 +167,11 @@ impl World {
 
     /// `co <args>` as a member runs it in the company checkout on the task store.
     fn co(&self, args: &[&str]) -> Outcome<Done> {
+        self.co_in(&self.root, args)
+    }
+
+    /// `co <args>` of the company checkout as a member runs it in `folder`.
+    fn co_in(&self, folder: &Path, args: &[&str]) -> Outcome<Done> {
         let output = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(args)
             .env_clear()
@@ -175,7 +180,7 @@ impl World {
             .env("CO_CHECKOUT", &self.root)
             .env("COMPANY_TASKS", self.tasks.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
-            .current_dir(&self.root)
+            .current_dir(folder)
             .output()?;
         Done::of(output)
     }
@@ -340,6 +345,65 @@ fn a_second_sync_at_the_same_pin_starts_no_git_process_and_writes_nothing() -> O
     assert_eq!(second.stdout, held, "{second}");
     assert_eq!(world.gits()?, Vec::<String>::new());
     assert_eq!(snapshot(&world.root)?, before);
+    Ok(())
+}
+
+/// `co roles check` and `co roles gen` work on the checkout they are called in, though the main one's `bin/co` starts
+/// them; outside the company's repository they take the main one. Break: read `CO_CHECKOUT` alone.
+#[test]
+fn check_and_gen_take_the_checkout_they_are_called_in() -> Outcome {
+    let world = World::open()?;
+    let first = world.sync()?;
+    assert_eq!(first.code, Some(0), "{first}");
+    let tree = fs::canonicalize(world.dir.path())?.join("branch");
+    world
+        .root
+        .run(&["worktree", "add", "-q", "-b", "branch", &tree.display().to_string()]);
+    let card = tree.join(".claude/agents/developer.md");
+    let composed = fs::read_to_string(&card)?;
+    write(&card, &format!("{composed}<<<<<<< a conflict mark\n"))?;
+
+    let drifted = world.co_in(&tree.join("docs"), &["roles", "check"])?;
+    assert_eq!(drifted.code, Some(1), "{drifted}");
+    assert!(
+        drifted
+            .stdout
+            .starts_with(&format!("company checkout: {}\n", tree.display())),
+        "{drifted}"
+    );
+    assert!(drifted.stdout.contains("developer.md"), "{drifted}");
+
+    let written = world.co_in(&tree, &["roles", "gen"])?;
+    assert_eq!(written.code, Some(0), "{written}");
+    assert_eq!(fs::read_to_string(&card)?, composed);
+    let clean = world.co_in(&tree, &["roles", "check"])?;
+    assert_eq!(clean.code, Some(0), "{clean}");
+
+    write(&card, "drifted again\n")?;
+    let outside = world.co_in(world.dir.path(), &["roles", "check"])?;
+    assert_eq!(outside.code, Some(0), "{outside}");
+    let main = format!("company checkout: {}\n", world.root.display());
+    assert!(outside.stdout.starts_with(&main), "{outside}");
+    Ok(())
+}
+
+/// `co roles show` reads the checkout of its `bin/co` and names it on standard error to a caller who stands in another
+/// one, its output unchanged. Break: drop the line; the caller takes the file for its branch's.
+#[test]
+fn show_names_the_checkout_it_reads_to_a_caller_in_another() -> Outcome {
+    let world = World::open()?;
+    let tree = fs::canonicalize(world.dir.path())?.join("branch");
+    world
+        .root
+        .run(&["worktree", "add", "-q", "-b", "branch", &tree.display().to_string()]);
+    let show = ["roles", "show", "agents/developer.md"];
+    let here = world.co(&show)?;
+    assert_eq!((here.code, here.stderr.as_str()), (Some(0), ""), "{here}");
+    let there = world.co_in(&tree, &show)?;
+    assert_eq!((there.code, &there.stdout), (Some(0), &here.stdout), "{there}");
+    let (read, own) = (world.root.display(), tree.display());
+    let told = format!("co roles: this reads {read}; for {own}, where you stand, run {own}/bin/co\n");
+    assert_eq!(there.stderr, told);
     Ok(())
 }
 

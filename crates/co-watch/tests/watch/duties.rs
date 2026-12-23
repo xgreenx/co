@@ -9,7 +9,6 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::{DAILY_ALERT, OWNER};
@@ -534,11 +533,10 @@ fn a_duty_s_thread_takes_its_first_turn_at_once_and_ends_when_stopped() {
     desk.clusters.fire("acme-mainnet", vec![RawAlert::of("a1")]);
     let mut running = Running::default();
     running.start(&desk.duties, desk.alerts()).unwrap();
-    let start = Instant::now();
-    while desk.messages() == 0 {
-        assert!(start.elapsed() < BOUND, "no turn within {BOUND:?}");
-        thread::sleep(Duration::from_millis(20));
-    }
+    let first = desk.room.wait(Instant::now() + BOUND, |mailroom| {
+        (mailroom.seq().0 > desk.started).then_some(())
+    });
+    assert_eq!(first, Some(()), "no turn within {BOUND:?}");
     running.stop();
     assert_eq!(desk.messages(), 1);
 }

@@ -1,7 +1,7 @@
 //! `co pr diff`: a PR's change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
-use co_core::{PythonText, Refusal, Tags};
+use co_core::{Refusal, Tags};
 use co_github::PullRequest;
 
 use crate::change::{ChangeError, Checkout};
@@ -67,9 +67,7 @@ impl Company<'_> {
             start = read.measure(task, clone)?.sha;
             lines.push(format!("since: {start}, the head of your last {role} verdict"));
         }
-        let files = clone
-            .files(&start, &head)
-            .map_err(|why| Refusal::new(why.to_string()))?;
+        let files = clone.files(&start, &head).map_err(Refusal::from)?;
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
         if let Some(Reviewer { task, member, role }) = &reviewer {
             let before = task.prior(&url, member, role);
@@ -95,10 +93,6 @@ impl Company<'_> {
     /// One finding of a seat's last `changes` as `co pr diff` lists it: its number, place and text, a later line of the
     /// text indented under the first.
     fn held(n: usize, found: &Tags) -> String {
-        format!(
-            "{n}. {}: {}",
-            found.place,
-            found.text.trim_python().replace('\n', "\n   ")
-        )
+        format!("{n}. {}: {}", found.place, found.text.trim().replace('\n', "\n   "))
     }
 }

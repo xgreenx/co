@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, At, Decision, PrHeld, PullRequestRef, Verdict};
-use co_fixtures::github::FakeGitHub;
+use co_core::{AskedMethod, At, Decision, PrHeld, PrState, PullRequestRef, Sha, Verdict};
+use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
 use co_github::{
-    Activity, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PrState, ReviewState,
-    RollupState,
+    Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
+    ReviewState, RollupState,
 };
 use co_review::merge::MergeRequest;
 
@@ -25,7 +25,7 @@ const FAR_AHEAD: &str = "2100-01-01T00:00:00+00:00";
 
 /// GitHub with PR 9 open at [`HEAD`], its one check passed and nothing said.
 fn github() -> FakeGitHub {
-    let mut ci = Ci::at(HEAD, Some(RollupState::Success), "feature", "main");
+    let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
     ci.passed = vec!["tests".to_owned()];
     let merge = MergeState {
         status: MergeStatus::Clean,
@@ -82,7 +82,7 @@ fn review(id: u64, state: ReviewState) -> GitHubReview {
         body: String::new(),
         state,
         author: "bo".to_owned(),
-        association: "MEMBER".to_owned(),
+        association: Association::Member,
         bot: false,
         id,
     }
@@ -99,10 +99,18 @@ impl Merge<'_> {
     /// The method GitHub was asked to merge by when the member `key` asks, or why it was refused.
     fn by(&self, key: &str) -> Outcome<Result<MergeMethod, String>> {
         let Merge { desk, github, read } = *self;
-        let (pr, sha): (PullRequestRef, &str) = (URL.parse()?, HEAD);
+        let (pr, sha): (PullRequestRef, Sha) = (URL.parse()?, HEAD.parse()?);
         let co = desk.co(key);
         let state = co.state(github, &pr)?;
-        let refused = match co.mergeable(github, MergeRequest { pr: &pr, sha, read }, &state) {
+        let refused = match co.mergeable(
+            github,
+            MergeRequest {
+                pr: &pr,
+                sha: &sha,
+                read,
+            },
+            &state,
+        ) {
             Ok(mergeable) => {
                 mergeable.merge(github)?;
                 None
@@ -453,7 +461,7 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         let state = co.state(&github, &pr)?;
         let request = MergeRequest {
             pr: &pr,
-            sha: HEAD,
+            sha: &HEAD.parse()?,
             read: true,
         };
         let why = co.mergeable(&github, request, &state).err().ok_or("a refusal")?;

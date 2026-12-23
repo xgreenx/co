@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::CommandRunner;
-use co_github::{GitHub, ListedPr, PrState};
+use co_core::{CommandRunner, PrState, Repo, Sha, pattern};
+use co_github::{GitHub, ListedPr};
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 
@@ -65,7 +65,7 @@ impl SessionBrowser<'_> {
             served: pods.served(DEPLOYMENT),
             images: repository.images(),
             base_prs: self.base_prs(),
-            source: self.place.repository.as_str(),
+            source: &self.place.repository,
             github: self.github,
         };
         Report(vec![
@@ -89,7 +89,7 @@ impl SessionBrowser<'_> {
 
     /// Dependabot's PRs that move the base image, oldest first.
     fn base_prs(self) -> Result<Vec<ListedPr>, Unread> {
-        let mut prs = self.github.newest_prs(self.place.repository.as_str())?;
+        let mut prs = self.github.newest_prs(&self.place.repository)?;
         prs.retain(|pr| pr.author.same(DEPENDABOT) && pr.files.iter().any(|path| path == BASE));
         prs.sort_by_key(|pr| pr.opened);
         Ok(prs)
@@ -106,7 +106,7 @@ struct Seen<'a> {
     /// The base PRs, oldest first.
     base_prs: Result<Vec<ListedPr>, Unread>,
     /// The repository that builds the image.
-    source: &'a str,
+    source: &'a Repo,
     github: &'a dyn GitHub,
 }
 
@@ -144,7 +144,7 @@ impl Seen<'_> {
             };
             let commit = self.served_commit()?;
             let served = self
-                .built(commit)?
+                .built(&commit)?
                 .ok_or_else(|| Unread::new(format!("the build at {commit} prints no Chrome")))?;
             return Ok(match brought <= served {
                 true => CURRENT.to_owned(),
@@ -164,7 +164,7 @@ impl Seen<'_> {
     }
 
     /// The commit the pods' image was built at: ECR tags each image with it.
-    fn served_commit(&self) -> Result<&str, Unread> {
+    fn served_commit(&self) -> Result<Sha, Unread> {
         let served = self.served()?;
         let tags: Vec<&String> = self
             .images()?
@@ -173,13 +173,15 @@ impl Seen<'_> {
             .flat_map(|image| &image.tags)
             .collect();
         match tags[..] {
-            [commit] => Ok(commit),
+            [tag] => tag
+                .parse()
+                .map_err(|e| Unread::new(format!("the tag {tag} of {served} in ECR: {e}"))),
             _ => Err(Unread::new(format!("{served} has {} tags in ECR", tags.len()))),
         }
     }
 
     /// The Chrome of the image built at `commit`, as its newest completed run prints it; none when it prints none.
-    fn built(&self, commit: &str) -> Result<Option<Chrome>, Unread> {
+    fn built(&self, commit: &Sha) -> Result<Option<Chrome>, Unread> {
         let run = self
             .github
             .head_runs(self.source, commit)?
@@ -190,10 +192,10 @@ impl Seen<'_> {
         let mut found = BTreeSet::new();
         for job in self.github.run_jobs(self.source, run.id)? {
             // GitHub keeps no log of a skipped job, which has no steps.
-            if self.github.job_steps(self.source, job.id)?.is_empty() {
+            if self.github.job_steps(self.source, job)?.is_empty() {
                 continue;
             }
-            found.extend(Chrome::all(&self.github.job_log(self.source, job.id)?));
+            found.extend(Chrome::all(&self.github.job_log(self.source, job)?));
         }
         match Vec::from_iter(found)[..] {
             [] => Ok(None),
@@ -225,8 +227,7 @@ struct Chrome([u32; 4]);
 impl Chrome {
     /// Each Chrome whose version `log` prints, as `Google Chrome 158.0.8127.36`.
     fn all(log: &str) -> impl Iterator<Item = Chrome> {
-        static PRINTED: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"\bGoogle Chrome (\d+)\.(\d+)\.(\d+)\.(\d+)\b").expect("a valid pattern"));
+        static PRINTED: LazyLock<Regex> = pattern!(r"\bGoogle Chrome (\d+)\.(\d+)\.(\d+)\.(\d+)\b");
         PRINTED.captures_iter(log).filter_map(|printed| {
             let (_, parts) = printed.extract::<4>();
             let mut version = [0; 4];

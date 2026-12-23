@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use co_core::{At, Decision, VerdictText};
+use co_core::{At, Decision, VerdictText, pattern};
 use co_store::store::{Store, StoreError};
 use co_store::task::Task;
 use regex::Regex;
@@ -11,15 +11,12 @@ use serde::Serialize;
 
 /// A rule id from the cards or the decision log (`AB-01`, `TH§1.1`, `TH:A1`, `D-001`), in group 1, with the
 /// start or the character before it and the end or the character after it, neither a word character nor a hyphen.
-static RULE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^\w-])([A-Z]{2}-\d{2,3}|D-\d{3}|TH(?:§\d+(?:\.\d+)?|:[A-Z]\d+))(?:[^\w-]|$)")
-        .expect("a valid pattern")
-});
+static RULE: LazyLock<Regex> =
+    pattern!(r"(?:^|[^\w-])([A-Z]{2}-\d{2,3}|D-\d{3}|TH(?:§\d+(?:\.\d+)?|:[A-Z]\d+))(?:[^\w-]|$)");
 /// A finding's trigger, as the review brief asks for it: `Trigger: crafted`.
-static CRAFTED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?im)^\W*Trigger\W*:\W*crafted\b").expect("a valid pattern"));
+static CRAFTED: LazyLock<Regex> = pattern!(r"(?im)^\W*Trigger\W*:\W*crafted\b");
 /// The cost of a finding's fix, as the review brief asks for it: `Fix: costly`.
-static COSTLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^\W*Fix\W*:\W*costly\b").expect("a valid pattern"));
+static COSTLY: LazyLock<Regex> = pattern!(r"(?im)^\W*Fix\W*:\W*costly\b");
 /// The rounds a PR may take.
 const ROUNDS: usize = 3;
 

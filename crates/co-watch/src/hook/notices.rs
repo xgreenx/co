@@ -14,7 +14,7 @@
 //! the next.
 
 use crate::event::{GitHubEvent, GitHubRoute};
-use crate::hook::delivery::{Kind, Sha};
+use crate::hook::delivery::Kind;
 use crate::hook::logged::Logged;
 use crate::hook::pushed::Pushed;
 use crate::hook::reach::Reach;
@@ -22,8 +22,8 @@ use crate::hook::released::{Approved, Ended};
 use crate::hook::reports::{Reports, Watch};
 use crate::hook::requests::{Requests, Reviews};
 use co_core::daemon::Serves;
-use co_core::{At, Clock, Home, MANAGER, PullRequestRef, Refusal, Repo, StaffLimits, TEAM_LEAD};
-use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, PrState, ReviewState, Settlement};
+use co_core::{At, Clock, Home, MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha, StaffLimits, TEAM_LEAD};
+use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, Settlement};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Merge, Record, Wake};
@@ -462,7 +462,7 @@ impl<G: GitHub> Teller<G> {
         if approved.is_empty() {
             return Ok(());
         }
-        let runs = self.github.head_runs(repo.as_str(), &sha.to_string()).map_err(|e| {
+        let runs = self.github.head_runs(repo, sha).map_err(|e| {
             tracing::warn!(%repo, %sha, error = %e, "co watch.github: a release's runs were not read");
             Untold
         })?;
@@ -915,7 +915,7 @@ impl Linked {
 fn recorded(linking: &[(Task, String)], state: PrState) -> bool {
     let held = |(task, url): &(Task, String)| {
         let settled = task.settled.get(url);
-        settled.is_some_and(|settled| settled.session == WATCHER && settled.body.state == state.to_string())
+        settled.is_some_and(|settled| settled.session == WATCHER && settled.body.state == state)
     };
     !linking.is_empty() && linking.iter().all(held)
 }

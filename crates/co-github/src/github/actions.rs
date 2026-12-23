@@ -3,13 +3,10 @@
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::At;
-use serde::Deserialize;
+use co_core::{At, Sha};
+use serde::{Deserialize, Deserializer};
 
 use crate::github::stamp::Stamp;
-
-/// The conclusions of a completed run that fail nothing.
-const PASSED: [Conclusion; 3] = [Conclusion::Success, Conclusion::Skipped, Conclusion::Neutral];
 
 /// What GitHub's annotation says on a job it did not start because of the account's billing.
 const BILLING: [&str; 2] = ["spending limit", "account payments have failed"];
@@ -24,13 +21,13 @@ pub struct ActionsRun {
     /// The branch it ran from.
     pub head_branch: String,
     /// Its commit.
-    pub head_sha: String,
+    pub head_sha: Sha,
     /// Its latest attempt's status.
-    pub status: String,
+    pub status: RunStatus,
     /// Once completed, its conclusion.
     pub conclusion: Option<Conclusion>,
-    /// The event that started it: `pull_request`, `push`, `workflow_dispatch`…
-    pub event: String,
+    /// The event that started it.
+    pub event: RunEvent,
     /// GitHub's id, in the order runs are made.
     pub id: u64,
     /// Its latest attempt, counted from 1.
@@ -40,36 +37,21 @@ pub struct ActionsRun {
 impl ActionsRun {
     /// Whether its latest attempt completed.
     pub fn completed(&self) -> bool {
-        self.status == "completed"
+        self.status == RunStatus::Completed
     }
 
     /// Whether its latest attempt completed with a conclusion that fails nothing.
     pub fn passed(&self) -> bool {
-        self.completed()
-            && self
-                .conclusion
-                .as_ref()
-                .is_some_and(|conclusion| PASSED.contains(conclusion))
+        self.completed() && self.conclusion.as_ref().is_some_and(Conclusion::passed)
     }
 
     /// How it stands, as a refusal or a notice names it: its conclusion once completed, else its status.
     pub fn state(&self) -> String {
         match &self.conclusion {
             Some(conclusion) if self.completed() => conclusion.to_string(),
-            _ => self.status.clone(),
+            _ => self.status.to_string(),
         }
     }
-}
-
-/// A job of a run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Job {
-    /// GitHub's id, which is its check run's.
-    pub id: u64,
-    /// Its name.
-    pub name: String,
-    /// Its status.
-    pub status: String,
 }
 
 /// One attempt at a job of a run.
@@ -105,9 +87,9 @@ pub struct WorkflowRun {
 /// One annotation of a check run.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Annotation {
-    /// `notice`, `warning` or `failure`.
+    /// How grave it is.
     #[serde(rename = "annotation_level")]
-    pub level: String,
+    pub level: AnnotationLevel,
     /// Its message.
     pub message: String,
 }
@@ -117,6 +99,60 @@ impl Annotation {
     pub fn billing(message: &str) -> bool {
         BILLING.iter().any(|words| message.contains(words))
     }
+}
+
+/// How grave an annotation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnnotationLevel {
+    /// `failure`.
+    Failure,
+    /// Any other, such as `warning` or `notice`.
+    #[serde(other)]
+    Lesser,
+}
+
+/// How far a run got, as GitHub's `status` names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub enum RunStatus {
+    /// `completed`.
+    Completed,
+    /// Any other, as GitHub wrote it: `queued`, `in_progress`, `waiting`…
+    Open(String),
+}
+
+impl RunStatus {
+    const COMPLETED: &str = "completed";
+}
+
+impl From<String> for RunStatus {
+    fn from(text: String) -> Self {
+        match text.as_str() {
+            Self::COMPLETED => Self::Completed,
+            _ => Self::Open(text),
+        }
+    }
+}
+
+impl fmt::Display for RunStatus {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Completed => Self::COMPLETED,
+            Self::Open(text) => text,
+        })
+    }
+}
+
+/// What started a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunEvent {
+    /// `pull_request`: a pull request opened or got a commit.
+    PullRequest,
+    /// Any other, such as `push` or `workflow_dispatch`.
+    #[serde(other)]
+    Other,
 }
 
 /// How a completed run ended, as GitHub's `conclusion` names it.
@@ -143,6 +179,27 @@ pub enum Conclusion {
     StartupFailure,
     /// A conclusion this list does not name, as GitHub wrote it.
     Other(String),
+}
+
+impl Conclusion {
+    /// Whether it fails nothing.
+    pub fn passed(&self) -> bool {
+        matches!(self, Self::Success | Self::Skipped | Self::Neutral)
+    }
+
+    /// Whether it turns a pull request's checks red.
+    pub(crate) fn failed(&self) -> bool {
+        matches!(
+            self,
+            Self::Failure | Self::TimedOut | Self::Cancelled | Self::ActionRequired | Self::StartupFailure
+        )
+    }
+
+    /// GraphQL's spelling of it, in uppercase; none for a check that runs.
+    pub(crate) fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Self>, D::Error> {
+        let text = Option::<String>::deserialize(found)?;
+        Ok(text.and_then(|text| text.to_lowercase().parse().ok()))
+    }
 }
 
 /// GitHub gave a run no conclusion: it has not completed.

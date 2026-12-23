@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use co_core::company::OWNER_WORD;
+use co_core::pattern;
 use jiff::civil::Date;
 use regex::Regex;
 use serde::Deserialize;
@@ -38,8 +39,7 @@ const ROLES: [&str; 10] = [
     "curator",
 ];
 
-static KEY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*$").expect("a valid pattern"));
+static KEY: LazyLock<Regex> = pattern!(r"^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*$");
 
 /// Why a file under the knowledge root is no record.
 #[derive(Debug, Error)]

@@ -1,19 +1,21 @@
 //! `roles`: sync the pinned personality, compose the role agents, check them, print session and review briefs.
 
 use std::cell::OnceCell;
+use std::env;
 use std::fmt;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, Refusal};
-use co_github::{Gh, GitHub, PinState};
+use co_core::{Build, GitDir, PullRequestRef, Refusal, Sha, TaskId};
+use co_github::{Git, GitReads, PinState};
 use co_messages::queue::QueueCheck;
 use co_roles::roles::{
     Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
     Roles, TaskPin,
 };
+use co_staff::wake::HOST;
 use co_store::task::Tasks;
 
 use crate::cmd::msg::Print;
@@ -21,8 +23,6 @@ use crate::{Checked, Command, Company, Context};
 
 /// The variable `bin/co` sets to the checkout it runs from, whose role files `co roles` serves.
 pub(crate) const CHECKOUT: &str = "CO_CHECKOUT";
-/// The variable naming the Claude Code session a brief's manager defaults to.
-const HOST_SESSION: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 
 /// `roles`: role cards and their exports.
 #[derive(Debug, Subcommand)]
@@ -68,9 +68,9 @@ pub enum CatalogAction {
         #[arg(long, value_name = "NAME", group = "what")]
         work: Option<String>,
     },
-    /// Write .claude/agents/<role>.md from build/roles.toml and this checkout's pin.
+    /// Write .claude/agents/<role>.md from build/roles.toml and its pin, in the company checkout you stand in.
     Gen,
-    /// Fail when an export, a task's prompts or .claude/agents/ are wrong.
+    /// Fail when an export, a task's prompts or .claude/agents/ are wrong in the company checkout you stand in.
     Check,
     /// How far the pin trails the personality repository's main, from GitHub.
     Outdated,
@@ -88,7 +88,7 @@ pub enum CatalogAction {
         role: String,
         /// Task id: `T-` and its number.
         #[arg(long)]
-        task: String,
+        task: TaskId,
         /// The session's name, also its clone folder.
         #[arg(long)]
         name: String,
@@ -105,7 +105,7 @@ pub enum CatalogAction {
     /// Print the brief for one review of a ready PR.
     Review {
         /// The PR's full link.
-        pr: String,
+        pr: PullRequestRef,
         /// The reviewing session's name.
         #[arg(long)]
         name: String,
@@ -132,6 +132,29 @@ pub struct SessionArgs {
     pin: String,
 }
 
+/// The checkout an action works on, where the caller stands in another one than its `bin/co`.
+enum Reads {
+    /// The one the caller stands in.
+    Own,
+    /// That of its `bin/co`, which it names on standard error: its output is read or handed on as a whole.
+    Named,
+    /// That of its `bin/co`.
+    Started,
+}
+
+impl CatalogAction {
+    fn reads(&self) -> Reads {
+        match self {
+            CatalogAction::Gen | CatalogAction::Check => Reads::Own,
+            CatalogAction::Outdated
+            | CatalogAction::Show { .. }
+            | CatalogAction::Brief { .. }
+            | CatalogAction::Review { .. } => Reads::Named,
+            CatalogAction::Sync { .. } | CatalogAction::Release { .. } => Reads::Started,
+        }
+    }
+}
+
 impl Command for RolesArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Read
@@ -142,7 +165,7 @@ impl Command for RolesArgs {
         let root = ctx.company.checkout();
         let merged = Merged {
             company: &ctx.company,
-            gh: OnceCell::new(),
+            git: OnceCell::new(),
         };
         let command = match command {
             Action::Hook => {
@@ -151,6 +174,28 @@ impl Command for RolesArgs {
                 return Ok(ExitCode::SUCCESS);
             }
             Action::Catalog(command) => command,
+        };
+        let own = || {
+            env::current_dir()
+                .map(|folder| ctx.company.checkout_at(&folder))
+                .map_err(|e| Run::refuse(format_args!("no working folder: {e}")))
+        };
+        let root = match command.reads() {
+            Reads::Own => {
+                let root = own()?;
+                ctx.out.print(format_args!("company checkout: {}\n", root.display()))?;
+                root
+            }
+            Reads::Named => {
+                let own = own()?;
+                if own.canonicalize().ok() != root.canonicalize().ok() {
+                    let (read, own) = (root.display(), own.display());
+                    let told = format!("co roles: this reads {read}; for {own}, where you stand, run {own}/bin/co");
+                    writeln!(io::stderr(), "{told}").ok();
+                }
+                root
+            }
+            Reads::Started => root,
         };
         let catalog = Catalog::load(&Build::at(root.join("build"))).map_err(Run::refuse)?;
         let personality = Personality::new(&root, catalog.pin.clone(), None);
@@ -166,23 +211,26 @@ impl Command for RolesArgs {
     }
 }
 
-/// GitHub's answer on whether a task pin is merged, its client built on the first question: a serve with nothing new
+/// The checkout's answer on whether a task pin is merged, its reader built on the first question: a serve with nothing new
 /// asks none, and starts no git.
 struct Merged<'r, 'c> {
     company: &'r Company<'c>,
-    gh: OnceCell<Gh>,
+    git: OnceCell<Git>,
 }
 
 impl Merged<'_, '_> {
     fn pin_state(&self, root: &Path, commit: &str) -> Result<PinState, PinStateError> {
-        let gh = match self.gh.get() {
-            Some(gh) => gh,
+        let Ok(commit) = commit.parse::<Sha>() else {
+            return Ok(PinState::Unknown);
+        };
+        let git = match self.git.get() {
+            Some(git) => git,
             None => {
-                let gh = self.company.github().map_err(PinStateError::NoClient)?;
-                self.gh.get_or_init(|| gh)
+                let git = self.company.git().map_err(PinStateError::NoClient)?;
+                self.git.get_or_init(|| git)
             }
         };
-        Ok(gh.pin_state(root, commit)?)
+        Ok(git.pin_state(root, &commit)?)
     }
 }
 
@@ -306,7 +354,7 @@ impl Run<'_, '_> {
             } => {
                 let role = self.catalog.role(&role).map_err(Run::refuse)?;
                 let members = self.members()?;
-                let task = members.store.load(&task_id).map_err(Run::refuse)?;
+                let task = members.store.load(task_id.as_str()).map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self.pins(&states).of(&session.pin, Some(&task)).map_err(Run::refuse)?;
                 pin.require(&[&role.key]).map_err(Run::refuse)?;
@@ -316,7 +364,7 @@ impl Run<'_, '_> {
                     .map_err(Run::refuse)?
                     .unwrap_or_else(|| manager.clone());
                 let member = Member {
-                    task: &task_id,
+                    task: task_id.as_str(),
                     name: &name,
                     manager: &manager,
                     reports: &reports,
@@ -338,13 +386,13 @@ impl Run<'_, '_> {
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
-                    .of(&session.pin, listing.task_of(&pr))
+                    .of(&session.pin, listing.task_of(&pr.to_string()))
                     .map_err(Run::refuse)?;
                 pin.require(&[&role.key, "reviewer"]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
                 let personality = pin.personality().map_err(Run::refuse)?;
                 let reviewer = Reviewer {
-                    pr: &pr,
+                    pr: &pr.to_string(),
                     name: &name,
                     manager: &manager,
                     runs: session.runs,
@@ -428,7 +476,7 @@ impl Run<'_, '_> {
     /// The manager's session: `--manager`, else this Claude Code session's.
     fn manager(&self, given: Option<String>) -> Result<String, Refusal> {
         given
-            .or_else(|| self.company.var(HOST_SESSION).map(|s| s.to_string_lossy().into_owned()))
+            .or_else(|| self.company.var(HOST).map(|s| s.to_string_lossy().into_owned()))
             .ok_or_else(|| Run::refuse("no manager session id: pass --manager local_…"))
     }
 }
@@ -440,6 +488,15 @@ impl Company<'_> {
         match self.var(CHECKOUT) {
             Some(root) => PathBuf::from(root),
             None => self.build().path().join(".."),
+        }
+    }
+
+    /// The checkout of the company's repository that holds `folder`; for a folder outside one, [`Company::checkout`].
+    fn checkout_at(&self, folder: &Path) -> PathBuf {
+        let started = self.checkout();
+        match (GitDir::of(folder), GitDir::of(&started)) {
+            (Some(here), Some(company)) if here.same_repository(&company) => here.checkout().to_path_buf(),
+            _ => started,
         }
     }
 }

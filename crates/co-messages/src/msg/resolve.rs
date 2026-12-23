@@ -45,12 +45,12 @@ impl Sending {
         let sender = self
             .room
             .read(|mailroom| mailroom.inbox(member).ask(item).map(|ask| ask.sender.clone()));
-        let reach = self.staff.reach(self.now())?;
+        let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let asker = match sender {
-            Some(sender) => Some(Asker { item, sender, member }.named(to, directory)?),
+            Some(sender) => Some(Asker { item, sender, member }.named(&answer.address, directory)?),
             // One member's address is the one an answer has, so the same answer sent again is told as a repeat.
-            None => match directory.resolve(to)?.as_slice() {
+            None => match directory.resolve(&answer.address)?.as_slice() {
                 [one] => Some(one.clone()),
                 _ => None,
             },
@@ -79,7 +79,7 @@ impl Sending {
         let sender = self
             .room
             .read(|mailroom| mailroom.open_ask(member, item).map(|ask| ask.sender.clone()))?;
-        let reach = self.staff.reach(self.now())?;
+        let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let named = directory.resolve(to)?;
         let taker = match named.as_slice() {

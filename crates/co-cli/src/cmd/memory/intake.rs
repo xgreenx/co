@@ -13,7 +13,7 @@ use co_core::company::OWNER;
 use co_ledger::decisions::Decision;
 use co_memory::{
     Flag, Flagged, Memory, MemoryFile, MemoryFolders, MemoryQueue, MemoryToml, Origin, OriginKind, SourceRef,
-    SourceTime, SourceTimeError,
+    SourceTime,
 };
 use jiff::Timestamp;
 
@@ -30,10 +30,8 @@ pub struct Intake {
 impl Intake {
     /// The curator's queue while `company`'s build has the intake live; none while it is off.
     pub fn live(company: &Company<'_>) -> Result<Option<Intake>, Refusal> {
-        let toml = MemoryToml::of(company.build()).map_err(|e| Refusal::new(e.to_string()))?;
-        let intake = toml
-            .intake(company.home()?.path())
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let toml = MemoryToml::of(company.build())?;
+        let intake = toml.intake(company.home()?.path())?;
         Ok(intake.map(|intake| Intake {
             queue: intake.queue,
             folders: intake.folders,
@@ -63,11 +61,7 @@ impl Intake {
 
     /// Sends one of the owner's decisions as `co decision add` recorded it, word for word: whether it was queued.
     pub fn decision(&self, decision: &Decision) -> Result<bool, Refusal> {
-        let said: SourceTime = decision
-            .said
-            .to_string()
-            .parse()
-            .map_err(|e: SourceTimeError| Refusal::new(e.to_string()))?;
+        let said: SourceTime = decision.said.to_string().parse()?;
         let id = decision.id.to_string();
         let source = SourceRef::Decision(id.clone());
         let text = format!(
@@ -118,7 +112,7 @@ impl Intake {
     /// queued. It reaches the files a session writes by a tool other than Write or Edit.
     pub fn memory_files(&self, who: &str) -> Result<Vec<SourceRef>, Refusal> {
         let mut sent = Vec::new();
-        for file in self.folders.files().map_err(|e| Refusal::new(e.to_string()))? {
+        for file in self.folders.files()? {
             if self.memory_file(&file, Some(who.to_owned()))? {
                 sent.push(file.source);
             }

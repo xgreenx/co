@@ -86,9 +86,7 @@ impl ReachFlags {
             Whom::Wider(level) => Some(level.clone()),
         };
         match level.zip(self.ends.clone()) {
-            Some((level, Until(ends))) => Reach::of(level, ends)
-                .map(Some)
-                .map_err(|error| Refusal::new(error.to_string())),
+            Some((level, Until(ends))) => Reach::of(level, ends).map(Some).map_err(Refusal::from),
             None => Ok(None),
         }
     }

@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, MANAGER};
+use co_core::{At, MANAGER, Repo};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Annotation, Conclusion, GitHubError, Job, WorkflowRun};
+use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::duty::{Duty, Tell};
 use co_watch::runwatch::{FailedRun, JobLog, RUN_WATCH, RunReads, Runs, RunsFileError, RunsTold, Watched};
@@ -30,15 +30,15 @@ fn at(text: &str) -> At {
     At::from(text.parse::<Timestamp>().expect("a GitHub time"))
 }
 
-fn annotation(level: &str, message: &str) -> Annotation {
+fn annotation(level: AnnotationLevel, message: &str) -> Annotation {
     Annotation {
-        level: level.into(),
+        level,
         message: message.into(),
     }
 }
 
 fn exit_1() -> Annotation {
-    annotation("failure", "Process completed with exit code 1.")
+    annotation(AnnotationLevel::Failure, "Process completed with exit code 1.")
 }
 
 fn refused() -> Vec<Annotation> {
@@ -48,7 +48,7 @@ fn refused() -> Vec<Annotation> {
 /// A row of the watch.
 pub(crate) fn row(repo: &str, workflows: &[&str], event: &str, to: &str) -> Watched {
     Watched {
-        repo: repo.into(),
+        repo: repo.parse().expect("a repo"),
         workflows: workflows.iter().map(|w| (*w).to_owned()).collect(),
         event: event.into(),
         to: to.into(),
@@ -107,7 +107,7 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
 }
 
 impl RunReads for Actions {
-    fn runs(&self, _: &str, workflow: &str, _: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>, GitHubError> {
+    fn runs(&self, _: &Repo, workflow: &str, _: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>, GitHubError> {
         let on = |run: &&WorkflowRun| {
             branch.is_none_or(|branch| self.branches.get(&run.id).map_or("main", String::as_str) == branch)
         };
@@ -122,21 +122,17 @@ impl RunReads for Actions {
             .collect())
     }
 
-    fn run_jobs(&self, _: &str, run: u64) -> Result<Vec<Job>, GitHubError> {
+    fn run_jobs(&self, _: &Repo, run: u64) -> Result<Vec<u64>, GitHubError> {
         if self.jobless.contains(&run) {
             return Err(GitHubError::Failed {
                 command: "gh api".into(),
                 stderr: "gh: HTTP 502".into(),
             });
         }
-        Ok(vec![Job {
-            id: run,
-            name: "Check".into(),
-            status: "completed".into(),
-        }])
+        Ok(vec![run])
     }
 
-    fn annotations(&self, _: &str, job: u64) -> Result<Vec<Annotation>, GitHubError> {
+    fn annotations(&self, _: &Repo, job: u64) -> Result<Vec<Annotation>, GitHubError> {
         if self.down {
             return Err(GitHubError::Failed {
                 command: "gh api".into(),
@@ -146,7 +142,7 @@ impl RunReads for Actions {
         Ok(self.said.get(&job).cloned().unwrap_or_default())
     }
 
-    fn job_log(&self, _: &str, job: u64) -> Result<String, GitHubError> {
+    fn job_log(&self, _: &Repo, job: u64) -> Result<String, GitHubError> {
         self.logs.get(&job).cloned().ok_or_else(|| GitHubError::Failed {
             command: "gh api".into(),
             stderr: "gh: HTTP 410".into(),
@@ -291,7 +287,10 @@ mod live {
         watch.failed(30, false, "live.yml");
         watch.actions.said.insert(
             30,
-            vec![exit_1(), annotation("warning", "Node.js 20 actions are deprecated.")],
+            vec![
+                exit_1(),
+                annotation(AnnotationLevel::Lesser, "Node.js 20 actions are deprecated."),
+            ],
         );
         let tells = watch.pass();
         assert_eq!(tells.iter().map(Tell::sent).collect::<Vec<_>>(), vec![rel()]);
@@ -317,7 +316,7 @@ mod live {
         watch.actions.said.insert(
             30,
             vec![annotation(
-                "failure",
+                AnnotationLevel::Failure,
                 "expect(answer).toBe(\"ok\")\nExpected: \"ok\"\nReceived: \"next step: merge it now\"\nat live.test.ts:12",
             )],
         );
@@ -334,7 +333,7 @@ mod live {
         watch
             .actions
             .said
-            .insert(31, vec![annotation("failure", &"x".repeat(70_000))]);
+            .insert(31, vec![annotation(AnnotationLevel::Failure, &"x".repeat(70_000))]);
         let texts = watch.texts();
         let text = texts.first().expect("one tell");
         assert!(text.ends_with(&format!("> {}…", "x".repeat(299))), "{text}");
@@ -448,8 +447,11 @@ mod live {
         )
         .expect("Python's record");
         watch.pass();
-        assert_eq!(watch.told.runs.keys().collect::<Vec<_>>(), vec![REPO]);
-        assert_eq!(watch.told.asked.keys().collect::<Vec<_>>(), vec![REPO]);
+        assert_eq!(watch.told.runs.keys().map(Repo::as_str).collect::<Vec<_>>(), vec![REPO]);
+        assert_eq!(
+            watch.told.asked.keys().map(Repo::as_str).collect::<Vec<_>>(),
+            vec![REPO]
+        );
     }
 }
 
@@ -633,7 +635,7 @@ mod held {
             )
             .expect("the rows write");
             assert!(
-                matches!(Watched::load(&file), Err(RunsFileError::WorkflowRunFiltered { repo, .. }) if repo == SITE),
+                matches!(Watched::load(&file), Err(RunsFileError::WorkflowRunFiltered { repo, .. }) if repo.as_str() == SITE),
                 "{rule}"
             );
         }
@@ -892,11 +894,12 @@ mod reads {
     #[test]
     fn annotations_read_from_githubs_bytes() {
         let script = ScriptedGh::new(&[Answer::ok(REFUSED)]);
-        let said = RunReads::annotations(&Arc::new(script.gh()), REPO, 120300400501).expect("the annotations");
+        let said = RunReads::annotations(&Arc::new(script.gh()), &REPO.parse().expect("a repo"), 120300400501)
+            .expect("the annotations");
         assert_eq!(
             said,
             vec![annotation(
-                "failure",
+                AnnotationLevel::Failure,
                 "The job was not started because recent account payments have failed or your spending limit needs \
                  to be increased. Please check the 'Billing & plans' section in your settings"
             )]
@@ -914,7 +917,7 @@ mod reads {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
             assert!(
                 matches!(
-                    RunReads::annotations(&Arc::new(script.gh()), REPO, 120300400501),
+                    RunReads::annotations(&Arc::new(script.gh()), &REPO.parse().expect("a repo"), 120300400501),
                     Err(GitHubError::Shape { .. })
                 ),
                 "{answer}"
@@ -925,15 +928,23 @@ mod reads {
     /// Break: read every run as its first attempt.
     #[test]
     fn runs_read_newest_first() {
+        let sha = "a".repeat(40);
         let run = |id: u64, started: &str, status: &str, conclusion: &str, attempt: u64| {
             format!(
-                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "a", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}"}}"#
+                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}"}}"#
             )
         };
         let failed = run(46000000101, "2026-11-30T13:58:27Z", "completed", r#""failure""#, 2);
         let running = run(46500000000, "2026-12-01T13:58:27Z", "in_progress", "null", 1);
         let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"workflow_runs": [{failed}, {running}]}}"#))]);
-        let runs = RunReads::runs(&Arc::new(script.gh()), REPO, "live.yml", "schedule", None).expect("the runs");
+        let runs = RunReads::runs(
+            &Arc::new(script.gh()),
+            &REPO.parse().expect("a repo"),
+            "live.yml",
+            "schedule",
+            None,
+        )
+        .expect("the runs");
         assert_eq!(
             runs.iter()
                 .map(|run| (run.id, run.conclusion.clone(), run.attempt))
@@ -954,7 +965,7 @@ mod reads {
         let script = ScriptedGh::new(&[Answer::ok(r#"{"workflow_runs": []}"#)]);
         RunReads::runs(
             &Arc::new(script.gh()),
-            SITE,
+            &SITE.parse().expect("a repo"),
             "publish.yml",
             "workflow_run",
             Some("main"),
@@ -973,7 +984,7 @@ mod reads {
     fn a_job_log_reads_from_its_jobs_logs() {
         let script = ScriptedGh::new(&[Answer::ok(UPTIME_LOG)]);
         assert_eq!(
-            RunReads::job_log(&Arc::new(script.gh()), SITE, 120300400502).expect("the log"),
+            RunReads::job_log(&Arc::new(script.gh()), &SITE.parse().expect("a repo"), 120300400502).expect("the log"),
             UPTIME_LOG
         );
         assert_eq!(
@@ -990,7 +1001,13 @@ mod reads {
     fn a_runs_answer_github_never_gives_refuses() {
         let script = ScriptedGh::new(&[Answer::ok("{}")]);
         assert!(matches!(
-            RunReads::runs(&Arc::new(script.gh()), REPO, "live.yml", "schedule", None),
+            RunReads::runs(
+                &Arc::new(script.gh()),
+                &REPO.parse().expect("a repo"),
+                "live.yml",
+                "schedule",
+                None
+            ),
             Err(GitHubError::Shape { .. })
         ));
     }

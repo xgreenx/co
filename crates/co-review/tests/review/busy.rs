@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::PrLinked;
+use co_core::{PrLinked, PrState};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::{name, pr};
-use co_github::{GitHub, PrState};
+use co_github::GitHub;
 use co_store::roster::Roster;
 
 use crate::fixture::{Desk, Outcome};

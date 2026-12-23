@@ -2,13 +2,10 @@
 //! person, a failed check, a hold, a head that moved.
 
 use std::fmt::{self, Display, Formatter};
-use std::iter;
 
 use co_core::company::OWNER;
-use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal};
-use co_github::{
-    GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrFile, PrState, RollupState,
-};
+use co_core::{Decision, GateName, MANAGER, MergedBy, PrState, PullRequestRef, Refusal, Sha};
+use co_github::{FileDiff, GitHub, GitHubReview, MergeMethod, MergeStatus, Merger, Note, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
@@ -21,7 +18,7 @@ pub struct MergeRequest<'a> {
     /// The PR.
     pub pr: &'a PullRequestRef,
     /// The head to merge.
-    pub sha: &'a str,
+    pub sha: &'a Sha,
     /// Whether its merger read the points and the checks a call without it stopped on.
     pub read: bool,
 }
@@ -69,12 +66,11 @@ impl Guarded {
     }
 
     /// Why a PR's `files`, by their new and old paths, stop its merge until read: a line for each kind it changes.
-    fn stops(files: &[PrFile]) -> impl Iterator<Item = String> {
+    fn stops(files: &[FileDiff]) -> impl Iterator<Item = String> {
         [Guarded::Reviewers, Guarded::Ci].into_iter().filter_map(|kind| {
             let paths: Vec<&str> = files
                 .iter()
-                .flat_map(|PrFile(path, old)| iter::once(path).chain(old))
-                .map(String::as_str)
+                .flat_map(FileDiff::paths)
                 .filter(|path| Guarded::of(path) == Some(kind))
                 .collect();
             (!paths.is_empty()).then(|| format!("{kind}: {}", paths.join(", ")))
@@ -170,7 +166,7 @@ impl Company<'_> {
         if merge.state != PrState::Open {
             return refused(format!("{pr} is {}.", merge.state));
         }
-        if ci.head != sha {
+        if ci.head != sha.as_str() {
             return refused(format!("{pr} is at {}, not {sha}: read what changed first.", ci.head));
         }
         if ci.draft {
@@ -195,8 +191,7 @@ impl Company<'_> {
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {
             return refused(format!("{pr} does not merge: {blocked}."));
         }
-        let failed = |e: GitHubError| Refusal::new(e.to_string());
-        let reviews = github.reviews(pr).map_err(failed)?;
+        let reviews = github.reviews(pr)?;
         let vetoers = GitHubReview::vetoers(&reviews);
         if !vetoers.is_empty() {
             return refused(format!(
@@ -217,7 +212,7 @@ impl Company<'_> {
                     .map(|reviewers| format!("changes asked, with no verdict since: {reviewers}")),
             );
             why.extend(state.owed_checks());
-            let files = github.pr_files(pr).map_err(failed)?;
+            let files = github.pr_files(pr)?;
             why.extend(Guarded::stops(&files));
             if !why.is_empty() {
                 return refused(format!(
@@ -226,7 +221,7 @@ impl Company<'_> {
                 ));
             }
         }
-        let methods = github.merge_methods(repo.as_str()).map_err(failed)?;
+        let methods = github.merge_methods(repo)?;
         let asked = self.config.approvals.merge.method_of(repo);
         match methods.choose(asked, merge.rebaseable) {
             Some(method) => Ok(Mergeable { request, method }),

@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{MANAGER, Row, TEAM_LEAD};
+use co_core::{MANAGER, PrState, Row, TEAM_LEAD};
 use co_github::{MergeStatus, ReviewDecision};
 use indexmap::{IndexMap, IndexSet};
 
-use super::{Carries, MergeState, PrState, Step, Turn, Turns, Who};
+use super::{Carries, MergeState, Step, Turn, Turns, Who};
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
 /// step, a blocker to the owner, or PRs that wait on the owner's merge or an outside author; empty while nobody owns a

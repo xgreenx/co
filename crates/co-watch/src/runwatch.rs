@@ -15,9 +15,9 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PyLines, PythonText};
+use co_core::{MANAGER, PyLines, PythonText, Repo, pattern};
 use co_github::github::GitHub;
-use co_github::{Annotation, Conclusion, GitHubError, Job, WorkflowRun};
+use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, WorkflowRun};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -31,26 +31,24 @@ use co_messages::messages::record::Wake;
 pub const RUN_WATCH: Duration = Duration::from_secs(900);
 /// The conclusions of a failed run.
 const FAILED: [Conclusion; 3] = [Conclusion::Failure, Conclusion::TimedOut, Conclusion::StartupFailure];
-/// The level of an annotation a job failed with.
-const FAILURE: &str = "failure";
 /// The output lines quoted from the end of each failing step, and from all of a run's failing steps.
 const STEP_LINES: usize = 5;
 const RUN_LINES: usize = 20;
 /// What a held row's failure adds: its alert holds over several runs and has no task yet.
 /// A job log line's timestamp prefix, as GitHub writes it.
-static STAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?").expect("a regex"));
+static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
 /// The colour codes a step printed.
-static COLOUR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("a regex"));
+static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
 /// What a held row compares between failures: a count that moved is the same alert.
-static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").expect("a regex"));
+static DIGITS: LazyLock<Regex> = pattern!(r"\d+");
 
 /// A row of `build/runs.toml`: one repository's workflow files whose runs of one event are read, and the address told
 /// of a failed one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Watched {
-    /// `owner/name`.
-    pub repo: String,
+    /// The repository.
+    pub repo: Repo,
     /// The workflow files, by file name.
     pub workflows: Vec<String>,
     /// The event whose runs are read, such as `schedule`.
@@ -101,7 +99,7 @@ pub enum RunsFileError {
         /// The file.
         path: PathBuf,
         /// The row's repository.
-        repo: String,
+        repo: Repo,
     },
 }
 
@@ -280,13 +278,13 @@ pub struct RunsTold {
     /// Each run attempt counted as told, by workflow and event: a held row's every completed run, another row's
     /// failed ones.
     #[serde(default)]
-    pub runs: BTreeMap<String, BTreeMap<RunKey, BTreeSet<Attempt>>>,
+    pub runs: BTreeMap<Repo, BTreeMap<RunKey, BTreeSet<Attempt>>>,
     /// The start of the run whose billing block was last asked about; none once a later run succeeded.
     #[serde(default)]
-    pub asked: BTreeMap<String, Start>,
+    pub asked: BTreeMap<Repo, Start>,
     /// The alert a held row last told, by workflow and event.
     #[serde(default)]
-    pub alerts: BTreeMap<String, BTreeMap<RunKey, Held>>,
+    pub alerts: BTreeMap<Repo, BTreeMap<RunKey, Held>>,
 }
 
 /// The GitHub reads a run watch makes.
@@ -294,24 +292,24 @@ pub trait RunReads {
     /// The newest runs of a workflow file that `event` started, on `branch` where named, newest first.
     fn runs(
         &self,
-        repo: &str,
+        repo: &Repo,
         workflow: &str,
         event: &str,
         branch: Option<&str>,
     ) -> Result<Vec<WorkflowRun>, GitHubError>;
-    /// The jobs of a run's latest attempt.
-    fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>, GitHubError>;
+    /// The id of each job of a run's latest attempt.
+    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>, GitHubError>;
     /// The annotations of a job's check run.
-    fn annotations(&self, repo: &str, job: u64) -> Result<Vec<Annotation>, GitHubError>;
+    fn annotations(&self, repo: &Repo, job: u64) -> Result<Vec<Annotation>, GitHubError>;
     /// A job's log, each line led by its timestamp.
-    fn job_log(&self, repo: &str, job: u64) -> Result<String, GitHubError>;
+    fn job_log(&self, repo: &Repo, job: u64) -> Result<String, GitHubError>;
 }
 
 /// GitHub shared with the daemon's other readers, through its `gh`.
 impl<G: GitHub + ?Sized> RunReads for Arc<G> {
     fn runs(
         &self,
-        repo: &str,
+        repo: &Repo,
         workflow: &str,
         event: &str,
         branch: Option<&str>,
@@ -319,15 +317,15 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
         GitHub::runs(&**self, repo, workflow, event, branch)
     }
 
-    fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>, GitHubError> {
+    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>, GitHubError> {
         GitHub::run_jobs(&**self, repo, run)
     }
 
-    fn annotations(&self, repo: &str, job: u64) -> Result<Vec<Annotation>, GitHubError> {
+    fn annotations(&self, repo: &Repo, job: u64) -> Result<Vec<Annotation>, GitHubError> {
         GitHub::annotations(&**self, repo, job)
     }
 
-    fn job_log(&self, repo: &str, job: u64) -> Result<String, GitHubError> {
+    fn job_log(&self, repo: &Repo, job: u64) -> Result<String, GitHubError> {
         GitHub::job_log(&**self, repo, job)
     }
 }
@@ -631,19 +629,19 @@ impl<R: RunReads> Runs<R> {
         for job in jobs {
             let said: Vec<String> = self
                 .github
-                .annotations(&watched.repo, job.id)?
+                .annotations(&watched.repo, job)?
                 .into_iter()
-                .filter(|annotation| annotation.level == FAILURE)
+                .filter(|annotation| annotation.level == AnnotationLevel::Failure)
                 .map(|annotation| annotation.message)
                 .collect();
             if said.is_empty() {
                 continue;
             }
             annotations.extend(said);
-            match self.github.job_log(&watched.repo, job.id) {
+            match self.github.job_log(&watched.repo, job) {
                 Ok(log) => lines.extend(JobLog(&log).failing_lines()),
                 Err(e) => tracing::warn!(
-                    job = job.id,
+                    job,
                     url = %run.url,
                     error = %e,
                     "run watch: the log of a failed run's job did not read"
@@ -702,21 +700,21 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
             told.asked.insert(watched.repo.clone(), read.asked);
             told.alerts.entry(watched.repo.clone()).or_default().extend(read.alerts);
         }
-        let mut named: BTreeMap<&str, BTreeSet<RunKey>> = BTreeMap::new();
+        let mut named: BTreeMap<&Repo, BTreeSet<RunKey>> = BTreeMap::new();
         for watched in &self.rows {
             named
                 .entry(&watched.repo)
                 .or_default()
                 .extend(watched.workflows.iter().map(|workflow| watched.key(workflow)));
         }
-        told.runs.retain(|repo, _| named.contains_key(repo.as_str()));
-        told.asked.retain(|repo, _| named.contains_key(repo.as_str()));
-        told.alerts.retain(|repo, _| named.contains_key(repo.as_str()));
+        told.runs.retain(|repo, _| named.contains_key(repo));
+        told.asked.retain(|repo, _| named.contains_key(repo));
+        told.alerts.retain(|repo, _| named.contains_key(repo));
         for (repo, keys) in &mut told.runs {
-            keys.retain(|key, _| named.get(repo.as_str()).is_some_and(|named| named.contains(key)));
+            keys.retain(|key, _| named.get(repo).is_some_and(|named| named.contains(key)));
         }
         for (repo, keys) in &mut told.alerts {
-            keys.retain(|key, _| named.get(repo.as_str()).is_some_and(|named| named.contains(key)));
+            keys.retain(|key, _| named.get(repo).is_some_and(|named| named.contains(key)));
         }
         Ok(tells)
     }

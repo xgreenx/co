@@ -294,7 +294,7 @@ fn rule_and_decision_ids_come_from_the_files_that_own_them() -> Outcome {
     fs::write(w.base().join("rules.jsonl"), serde_json::to_string(&line)? + "\n")?;
     fs::write(
         w.base().join("decisions.md"),
-        "## Log\n\n- **D-122 Findings (the owner, 2026-11-03).** See D-021.\n",
+        "## Log\n\n- **D-122 Findings (the owner, 2026-11-03).** See D-002.\n",
     )?;
     let rules = [w.base().join("*.jsonl").to_string_lossy().into_owned()];
     let texts = [w.base().join("decisions.md").to_string_lossy().into_owned()];

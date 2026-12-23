@@ -1,8 +1,14 @@
-//! Task actions: assignments, plan rows, routes, steps, PR links, verdicts, blocks and run leases.
+//! Task actions: assignments, plan rows, routes, steps, PR links, verdicts and blocks.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 pub mod block;
 pub mod change;
@@ -16,7 +22,6 @@ pub mod live;
 pub mod merge;
 pub mod plan;
 pub mod program;
-pub mod run;
 pub mod state;
 pub mod step;
 pub mod take;

@@ -6,11 +6,11 @@ use std::fs;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use co_core::company::{APP_LOGIN, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_WORD};
-use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PullRequestRef, Resolved, Verdict};
+use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Activity, Login, MergeState, MergeStatus, Note, PrState, ReviewDecision, SearchHit, SearchKind};
+use co_github::{Activity, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
 use co_ledger::needs::{Blocked, Item, Needs, OWNERS, Project, Question, Reads};
 use co_ledger::reminders::{LOG, Reminders};
 use co_store::store::{Store, Writer};
@@ -575,6 +575,23 @@ mod approved_ours {
         Ok(())
     }
 
+    /// Break: read the approvals from the store alone, and the parked one stays the lead's to merge.
+    #[test]
+    fn a_parked_one_is_not_listed() -> Outcome {
+        let mut case = Case::new();
+        case.to_merge()?;
+        case.github.states.insert(URL.into(), PrState::Open);
+        for (labels, listed) in [(vec![], 1), (vec!["parked"], 0)] {
+            case.found(
+                SearchKind::Prs,
+                &format!("--author={APP_LOGIN}"),
+                hits([hit(URL, 30.0, 28.0).labelled(&labels)]),
+            );
+            assert_eq!(after(&case, 60)?.approved.len(), listed, "{labels:?}");
+        }
+        Ok(())
+    }
+
     /// test_the_leads_merges_list_oldest_first_with_their_wait
     ///
     /// Breaks: `Approved::listed` newest first, or no hours in the wait, and A, B and C swap or lose their wait.
@@ -878,13 +895,13 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
 fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not() -> Outcome {
     let case = Case::new();
     let questions = "# questions\n\n\
-        ## Q1 Phone\n\n- **Situation**: the pane is desktop only.\n- **Choice**: a\n- **Example**: b\n\
-        - **Answer**: desktop only.\n\n\
-        ## Q2 Labels\n\n- **Situation**: no repo marks mainnet blockers.\n- **Choice**: label them mainnet and P0-P2\n\
+        ## Q1 Lamp\n\n- **Situation**: the lamp is for indoors only.\n- **Choice**: a\n- **Example**: b\n\
+        - **Answer**: indoors only.\n\n\
+        ## Q2 Crates\n\n- **Situation**: no crate says which way is up.\n- **Choice**: paint an arrow on each\n\
         - **Example**: b\n- **Answer**:\n\n\
         ## Q3\n\n- **Situation**:\n- **Choice**:\n- **Example**:\n- **Answer**:\n";
     fs::write(case.folder.root().join(&case.task).join("questions.md"), questions)?;
-    case.block("manager", "Mainnet deploy key", OWNER_WORD, "rotate it")?;
+    case.block("manager", "Shed door key", OWNER_WORD, "rotate it")?;
     case.block("manager", "Old question", OWNER_WORD, "drop it")?;
     case.resolve(2)?;
     case.block("developer", "Which crate", "team-lead", "serde")?;
@@ -912,14 +929,14 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
             (
                 "company".to_owned(),
                 task,
-                "Q2 Labels",
-                "no repo marks mainnet blockers.",
-                "label them mainnet and P0-P2"
+                "Q2 Crates",
+                "no crate says which way is up.",
+                "paint an arrow on each"
             ),
             (
                 "company".to_owned(),
                 task,
-                "B1: Mainnet deploy key",
+                "B1: Shed door key",
                 "",
                 "recommended: rotate it"
             ),
@@ -945,14 +962,14 @@ fn a_question_waits_since_its_utc_day() -> Outcome {
         project: Project::Company,
         task: "T-0001".to_owned(),
         task_title: "Board".to_owned(),
-        what: "Q1 Phone".to_owned(),
+        what: "Q1 Lamp".to_owned(),
         situation: String::new(),
         choice: String::new(),
         example: String::new(),
         since: at("2026-12-17T23:30:00-05:00"),
     }];
     let text = needs.text();
-    assert!(text.contains("\n  company  T-0001  Q1 Phone  2026-12-18\n"), "{text}");
+    assert!(text.contains("\n  company  T-0001  Q1 Lamp  2026-12-18\n"), "{text}");
     Ok(())
 }
 
@@ -963,8 +980,8 @@ fn a_question_the_owner_answered_on_a_later_answer_line_leaves() -> Outcome {
     let questions = &format!(
         "# questions\n\n\
         ## Q4 Courier door-bell\n\n- **Situation**: a new neighbour has no bell.\n- **Choice**: A or B\n\
-        - **Example**: b\n- **Answer**:\n- **{OWNER} (2026-11-26 ~21:45 UTC, chat):** \"a new bell can be hung, no?\"\n\
-        - **Answer ({OWNER}, 2026-11-26 ~22:35 UTC):** \"Yes, let's ask the porter\".\n\n\
+        - **Example**: b\n- **Answer**:\n- **{OWNER} (2026-11-26 ~09:15 UTC, chat):** \"a new bell can be hung, no?\"\n\
+        - **Answer ({OWNER}, 2026-11-26 ~10:05 UTC):** \"Yes, let's ask the porter\".\n\n\
         ## Q5 Open\n\n- **Situation**: still open.\n- **Choice**: a\n- **Example**: b\n- **Answer**:\n\
         - **Answer ({OWNER}):**\n"
     );

@@ -15,20 +15,21 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Body, CompanySession, Decision, DecisionId, Home, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords,
-    System, SystemClock, TEAM_LEAD, Verdict,
+    Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords, Sha,
+    Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
-use co_github::{Carry, Gh, GitHub, GitHubError, Known, Merger};
+use co_github::{Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop};
+use co_review::block::Block;
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::link::{self, Link, Linking};
+use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::MergeRequest;
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
@@ -69,7 +70,7 @@ pub enum ForwardArgs {
     /// Give a session a role on a task (manager).
     Assign {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The role.
         role: String,
         /// The session: a local_… id from the desktop app, or a headless session's id.
@@ -87,7 +88,7 @@ pub enum ForwardArgs {
     /// Take an open plan row whose owner cell reads `free (<your role>)`.
     Take {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
         #[arg(required = true, num_args = 1..)]
         row: Vec<String>,
@@ -95,7 +96,7 @@ pub enum ForwardArgs {
     /// End one member's role on a running task (manager).
     Unassign {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The member's session id or name.
         member: String,
     },
@@ -110,7 +111,7 @@ pub enum ForwardArgs {
     /// owner's words (its manager).
     Plan {
         /// The task.
-        id: String,
+        id: TaskId,
         /// plan.md, discovery.md, threat-model.md or intake.md.
         file: HandFile,
         /// The whole text; - reads standard input.
@@ -123,7 +124,7 @@ pub enum ForwardArgs {
     /// Record the triage answers (manager).
     Route {
         /// The task.
-        id: String,
+        id: TaskId,
         /// Comma-separated keys answered yes; the rest are no.
         #[arg(long, default_value = "")]
         yes: Keys,
@@ -131,7 +132,7 @@ pub enum ForwardArgs {
     /// Move the task to its next step (manager, team lead).
     Step {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The step it moves to.
         step: Step,
         /// With done: closes a stopped or finished task from any step; after `stopped: …` nobody is
@@ -145,7 +146,7 @@ pub enum ForwardArgs {
 #[derive(Debug, Args)]
 pub struct BlockArgs {
     /// The task.
-    id: String,
+    id: TaskId,
     /// What blocks.
     what: String,
     /// An option to choose from; once per option.
@@ -163,7 +164,7 @@ pub struct BlockArgs {
 #[derive(Debug, Args)]
 pub struct ResolveArgs {
     /// The task.
-    id: String,
+    id: TaskId,
     /// The blocker, B1, B2, ….
     blocker: String,
     /// The decision.
@@ -219,7 +220,7 @@ impl Command for ForwardArgs {
                 reviews,
             } => {
                 let assignment = Assignment {
-                    task_id: &id,
+                    task_id: id.as_str(),
                     role: &role,
                     member: &session,
                     name: &name,
@@ -227,15 +228,15 @@ impl Command for ForwardArgs {
                     reviews: reviews.as_deref(),
                 };
                 let task = co.assign(&assignment)?;
-                Post { place }.joined(&co, &task, &session, &name, out);
+                Post { place, out }.joined(&co, &task, &session, &name);
             }
             ForwardArgs::Take { id, row } => {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
-                let roster = Roster::of(store).map_err(|e| Refusal::new(e.to_string()))?;
-                let (task, row) = co.take(&id, &row.join(" "))?;
-                let questions = Question::open(store, &[&task]).map_err(|e| Refusal::new(e.to_string()))?;
+                let roster = Roster::of(store)?;
+                let (task, row) = co.take(id.as_str(), &row.join(" "))?;
+                let questions = Question::open(store, &[&task])?;
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
                     taker,
@@ -246,10 +247,10 @@ impl Command for ForwardArgs {
                     questions: &questions,
                 })?;
                 let what = format!("the message that {} row {} is taken", task.id, row.id());
-                Post::landed(Post { place }.taken(&co, &task, &row, taker, out), what);
+                Post::landed(Post { place, out }.taken(&co, &task, &row, taker), what);
             }
             ForwardArgs::Unassign { id, member } => {
-                let task = store.load(&id).map_err(|e| Refusal::new(e.to_string()))?;
+                let task = store.load(id.as_str())?;
                 let named = task
                     .names
                     .iter()
@@ -257,14 +258,14 @@ impl Command for ForwardArgs {
                 let gone = named
                     .map_or(member.as_str(), |(session, _)| session.as_str())
                     .to_owned();
-                let (said, planned) = co.unassign(&id, &member)?;
+                let (said, planned) = co.unassign(id.as_str(), &member)?;
                 out.print(format_args!("{said}\n"))?;
-                Post { place }.offer_freed(&co, &id, &planned, Some(&gone), out);
+                Post { place, out }.offer_freed(&co, id.as_str(), &planned, Some(&gone));
             }
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
                 // command's choosing.
-                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+                let user = crate::Company::user_home()?;
                 let moved = co.handover(&old, &new, &SessionRecords(user.claude_sessions()))?;
                 match moved.is_empty() {
                     true => out.print(format_args!("{old} manages no open task\n"))?,
@@ -279,7 +280,7 @@ impl Command for ForwardArgs {
             } => {
                 let (text, base) = (body_file.read()?, base_file.read()?);
                 let rewrite = Rewrite {
-                    task_id: &id,
+                    task_id: id.as_str(),
                     file,
                     text: &text,
                     base: Some(&base),
@@ -302,20 +303,19 @@ impl Command for ForwardArgs {
                 let dated = planned.dated(today);
                 out.print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                 if file == HandFile::Plan && !diff.is_empty() {
-                    let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
-                    let task = store.load(&id).map_err(|e| unread(&e))?;
-                    let roster = Roster::of(store).map_err(|e| unread(&e))?;
+                    let task = store.load(id.as_str())?;
+                    let roster = Roster::of(store)?;
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
-                    let post = Post { place };
-                    post.brief_changed(&co, &id, &planned, out)?;
-                    post.offer_freed(&co, &id, &planned, None, out);
-                    let ended = post.rows_ended(&co, &id, &planned, out);
+                    let mut post = Post { place, out };
+                    post.brief_changed(&co, id.as_str(), &planned)?;
+                    post.offer_freed(&co, id.as_str(), &planned, None);
+                    let ended = post.rows_ended(&co, id.as_str(), &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                 }
             }
             ForwardArgs::Route { id, yes } => {
-                let task = co.route(&id, &yes.set())?;
+                let task = co.route(id.as_str(), &yes.set())?;
                 let route = task
                     .route
                     .as_ref()
@@ -327,7 +327,7 @@ impl Command for ForwardArgs {
                 out.print(format_args!("{}: {}{agree}\n", task.id, route.name))?;
             }
             ForwardArgs::Step { id, step, note } => {
-                co.step(&id, step, &note)?;
+                co.step(id.as_str(), step, &note)?;
             }
         }
         Ok(ExitCode::SUCCESS)
@@ -349,7 +349,15 @@ impl Command for BlockArgs {
             recommend,
             topic,
         } = self;
-        let task = co.block(&id, &what, &options, &recommend, topic.as_deref())?;
+        let task = co.block(
+            id.as_str(),
+            &Block {
+                what: &what,
+                options: &options,
+                recommend: &recommend,
+                topic: topic.as_deref(),
+            },
+        )?;
         let blocker = task
             .blockers
             .values()
@@ -369,7 +377,7 @@ impl Command for ResolveArgs {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let mut co = place.acting(place.store(&checked)?)?;
-        co.resolve(&self.id, &self.blocker, &self.decision)?;
+        co.resolve(self.id.as_str(), &self.blocker, &self.decision)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -393,13 +401,13 @@ impl Command for VerdictArgs {
         let Item::Ask { review: Some(ask), .. } = item else {
             return false;
         };
-        if self.subject.parse().ok() != Some(ask.pr.clone()) {
+        if !matches!(&self.subject, Subject::PullRequest(pr) if *pr == ask.pr) {
             return false;
         }
         let Ok(store) = company.reader() else {
             return false;
         };
-        store.load(&self.id).is_ok_and(|task| {
+        store.load(self.id.as_str()).is_ok_and(|task| {
             let asked = Asked {
                 task: &task,
                 pr: &ask.pr,
@@ -537,9 +545,9 @@ impl fmt::Display for BeforeCode<'_> {
 #[derive(Debug, Args)]
 pub struct VerdictArgs {
     /// The task.
-    pub id: String,
+    pub id: TaskId,
     /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`.
-    pub subject: String,
+    pub subject: Subject,
     /// approve or changes; none with --findings, which holds it.
     pub decision: Option<Decision>,
     /// The judged commit, full 40 characters.
@@ -587,19 +595,13 @@ impl VerdictArgs {
             None => None,
         };
         let text = self.body_file.as_ref().map(BodyFile::read).transpose()?;
-        let pr = match self.subject.starts_with("https://") {
-            true => Some(
-                self.subject
-                    .parse::<PullRequestRef>()
-                    .map_err(|e| Refusal::new(e.to_string()))?,
-            ),
-            false => None,
+        let pr = match &self.subject {
+            Subject::PullRequest(pr) => Some(pr),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         };
-        let subject = pr
-            .as_ref()
-            .map_or_else(|| self.subject.clone(), PullRequestRef::to_string);
+        let subject = self.subject.to_string();
         let config = place.config()?;
-        let live = match (&pr, &self.sha) {
+        let live = match (pr, &self.sha) {
             (Some(pr), Some(sha)) => Live::read(github, config, pr, Some(sha)),
             _ => None,
         };
@@ -608,7 +610,7 @@ impl VerdictArgs {
             ..place.acting(store)?
         };
         let task = co.verdict(&Judgment {
-            task_id: &self.id,
+            task_id: self.id.as_str(),
             subject: &subject,
             decision: self.decision,
             sha: self.sha.as_deref(),
@@ -630,7 +632,7 @@ impl VerdictArgs {
             return Ok(());
         }
         let thread = Task::thread_path(&subject).unwrap_or_default();
-        let roster = Roster::of(store).map_err(|e| Refusal::new(e.to_string()))?;
+        let roster = Roster::of(store)?;
         let written = Written {
             task: &task,
             url: &subject,
@@ -638,18 +640,18 @@ impl VerdictArgs {
             roster: &roster,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
-        let post = Post { place };
+        let mut post = Post { place, out };
         // A verdict at any other commit leaves the head without a review, so the ask for one stays open.
         let at_head = live.as_ref().is_some_and(|live| self.sha.as_ref() == Some(&live.head));
         if let Some(pr) = pr.as_ref().filter(|_| at_head) {
             let asked = Asked { task: &task, pr };
             Post::landed(
-                post.answer(&asked, task.member_id(&recorded.session), &recorded.body, out),
+                post.answer(&asked, task.member_id(&recorded.session), &recorded.body),
                 format!("the answer to the ask for a review of {pr}"),
             );
         }
         // The verdict is recorded: what fails from here on is only said, so nobody gives it a second time.
-        let round = written.round(co.carry.as_mut(), &post, out);
+        let round = written.round(co.carry.as_mut(), &mut post);
         Post::landed(round, format!("telling whose move {subject} is"));
         Ok(())
     }
@@ -677,7 +679,7 @@ pub enum PrArgs {
         url: PullRequestRef,
         /// The head to merge, in full.
         #[arg(long)]
-        at: String,
+        at: Sha,
         /// You read what a call without it stopped on.
         #[arg(long)]
         read: bool,
@@ -686,7 +688,7 @@ pub enum PrArgs {
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
     Link {
         /// The task.
-        id: String,
+        id: TaskId,
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
         /// The checkout's commit, with --branch, as a harness member's client reads them inside its sandbox; read from
@@ -694,14 +696,14 @@ pub enum PrArgs {
         #[arg(long)]
         head: Option<String>,
         /// The checkout's branch, empty when detached; goes with --head.
-        #[arg(long, default_value = "")]
-        branch: String,
+        #[arg(long, requires = "head")]
+        branch: Option<String>,
     },
     /// Hold an approved PR back from its merge until another PR settles (team lead, manager): a landing order across
     /// repos or onto a base only the owner retargets, which stacking one branch on the other cannot express.
     Hold {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The PR held back.
         url: PullRequestRef,
         /// The PR that lands first; an open task links it.
@@ -729,7 +731,7 @@ pub enum PrArgs {
 #[derive(Debug, Args)]
 pub struct DiffArgs {
     /// PR link.
-    pr: String,
+    pr: PullRequestRef,
     /// A clone of the PR's repository holding its head; default: the current directory.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
@@ -769,29 +771,28 @@ impl Command for PrArgs {
             carry: Box::new(place.carry(&github)?),
             ..place.acting(place.store(&checked)?)?
         };
-        self.act(&mut co, Post { place }, &github, &cwd, &mut *ctx.out)?;
+        let out = &mut *ctx.out;
+        self.act(&mut co, Post { place, out }, &github, &cwd)?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl PrArgs {
-    /// Runs it in `co`, reading the PR and the checkout in the folder `cwd` through `github` and sending its messages
-    /// through `post`; what it prints goes to `out`.
+    /// Runs it in `co`, reading the PR through `github` from the checkout in the folder `cwd`, and sending its messages
+    /// through `post`, which prints too.
     fn act(
         self,
         co: &mut Company<'_>,
-        post: Post<'_, '_>,
+        mut post: Post<'_, '_>,
         github: &(impl GitHub + Merger),
         cwd: &Path,
-        out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let read = |e: GitHubError| Refusal::new(e.to_string());
         match self {
-            PrArgs::Diff(diff) => out.print(diff.diff(co, github, cwd)?)?,
-            PrArgs::State { url } => out.print(co.state(github, &url)?)?,
+            PrArgs::Diff(diff) => post.out.print(diff.diff(co, github, cwd)?)?,
+            PrArgs::State { url } => post.out.print(co.state(github, &url)?)?,
             PrArgs::Merge { url, at, read } => {
                 let state = co.state(github, &url)?;
-                out.print(&state)?;
+                post.out.print(&state)?;
                 let request = MergeRequest {
                     pr: &url,
                     sha: &at,
@@ -800,44 +801,51 @@ impl PrArgs {
                 let mergeable = co.mergeable(github, request, &state)?;
                 let method = mergeable.method();
                 mergeable.merge(github)?;
-                out.print(format_args!("merged {url} at {at} by {method}\n"))?;
+                post.out.print(format_args!("merged {url} at {at} by {method}\n"))?;
             }
             PrArgs::Link { id, url, head, branch } => {
-                let linking = co.may_link(&id, &url)?;
+                let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
-                    out.print(format_args!("{url} is linked to {id} already, by you.\n"))?;
+                    post.out
+                        .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
                     return Ok(());
                 }
-                let checkout = match head {
-                    Some(head) => link::Checkout { branch, head },
-                    None if !branch.is_empty() => return Err(Refusal::new("--branch goes with --head")),
-                    None => link::Checkout {
-                        branch: github.current_branch(cwd).map_err(read)?,
-                        head: github.commit(cwd, "HEAD").map_err(read)?.unwrap_or_default(),
+                let named = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
+                let from = match head {
+                    Some(head) => LinkedFrom {
+                        branch: branch.and_then(named),
+                        head: Some(head),
                     },
+                    None => {
+                        let git = post.place.git()?;
+                        LinkedFrom {
+                            branch: named(git.current_branch(cwd)?),
+                            head: git.commit(cwd, "HEAD")?.map(String::from),
+                        }
+                    }
                 };
-                let pr = github.pull_request(Some(&url.to_string()), None, cwd).map_err(read)?;
+                let pr = github.pull_request(Some(&url.to_string()), None, cwd)?;
                 let default = if co.base_rule(&pr) {
-                    github.repo_default_branch(pr.reference.repo.as_str()).map_err(read)?
+                    Some(github.repo_default_branch(&pr.reference.repo)?)
                 } else {
-                    String::new()
+                    None
                 };
                 let linked = Link {
-                    files: github.changed_files(&pr).map_err(read)?,
+                    files: github.changed_files(&pr)?,
                     default,
                     pr,
-                    checkout,
+                    from,
                 };
-                let linked = co.link(&id, &linked)?;
+                let linked = co.link(id.as_str(), &linked)?;
                 let task = &linked.task;
                 if linked.routed {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
-                    post.routed(task, &url, linker, out)?;
+                    post.routed(task, &url, linker)?;
                 }
                 if let Linking::Corrects(before) = linking {
                     let name = |member: &str| task.names.get(member).cloned().unwrap_or_else(|| member.to_owned());
                     let (was, author) = (name(&before), name(task.member_id(&co.session.id)));
-                    out.print(format_args!(
+                    post.out.print(format_args!(
                         "{url} is linked to {id} by you now, no longer by {was}: a verdict {was} gave there does not \
                          count; it records its review again.\n"
                     ))?;
@@ -847,26 +855,26 @@ impl PrArgs {
                          `co pr link {id} {url}` from the checkout of its branch before {author} self-reviews it."
                     );
                     Post::landed(
-                        post.tell(&before, text, Kind::Notice, out),
+                        post.tell(&before, text, Kind::Notice),
                         format!("the notice to {before}"),
                     );
                 }
             }
             PrArgs::Hold { id, url, until } => {
-                let task = co.hold(&id, &url, &until)?;
+                let task = co.hold(id.as_str(), &url, &until)?;
                 let then = task
                     .holds
                     .get(&url.to_string())
                     .map_or(until.to_string(), String::clone);
-                out.print(format_args!("{url} waits on {then}\n"))?;
+                post.out.print(format_args!("{url} waits on {then}\n"))?;
             }
             PrArgs::Tag { url, importance } => {
                 let task = co.tag(&url, &importance)?;
-                out.print(Tagged { url: &url, task: &task })?;
+                post.out.print(Tagged { url: &url, task: &task })?;
             }
             PrArgs::Untag { url, importance } => {
                 let task = co.untag(&url, &importance)?;
-                out.print(Tagged { url: &url, task: &task })?;
+                post.out.print(Tagged { url: &url, task: &task })?;
             }
         }
         Ok(())
@@ -882,9 +890,7 @@ impl DiffArgs {
             since,
             on_behalf,
         } = self;
-        let pull = github
-            .pull_request(Some(&pr), None, cwd)
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let asked = DiffAsk {
             pr: &pull,
             clone: &Checkout::at(clone),
@@ -927,15 +933,24 @@ impl crate::Company<'_> {
         })
     }
 
-    /// GitHub through the main checkout's own `gh` and `git`, never a member's shims.
+    /// GitHub through the main checkout's own `gh`, never a member's shim.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
+        Ok(Gh::new(self.real_tool("gh")?))
+    }
+
+    /// A checkout through the main checkout's own `git`, never a member's shim.
+    pub(crate) fn git(&self) -> Result<Git, Refusal> {
+        Ok(Git::new(self.real_tool("git")?))
+    }
+
+    /// The program `name` the main checkout finds past the company's shims.
+    fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
         let main = self
             .build()
             .main_checkout(&System::default())
             .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
         let real = self.env().clone().real();
-        let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-        Ok(Gh::new(tool("gh"), tool("git")))
+        Ok(real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name)))
     }
 
     /// The GitHub a read of PR states asks: none on a `COMPANY_TASKS` folder, whose PRs GitHub does not hold.
@@ -983,22 +998,23 @@ impl crate::Company<'_> {
 
     fn write_note_tasks(&self, store: &Store, out: &mut dyn Write) -> Result<(), Refusal> {
         let co = self.acting(store)?;
-        let Some(id) = co.build.notes_task().map_err(|e| Refusal::new(e.to_string()))? else {
+        let Some(id) = co.build.notes_task()? else {
             return Ok(());
         };
         let planned = co.note_tasks(&id)?;
         out.print(planned.diff())?;
-        let post = Post { place: self };
-        post.brief_changed(&co, &id, &planned, out)?;
-        post.offer_freed(&co, &id, &planned, None, out);
+        let mut post = Post { place: self, out };
+        post.brief_changed(&co, id.as_str(), &planned)?;
+        post.offer_freed(&co, id.as_str(), &planned, None);
         Ok(())
     }
 }
 
 /// The messages a write sends as the caller's own over `msg.send`, once it landed: each rings a live session and
-/// waits in a down one's inbox.
+/// waits in a down one's inbox. What came of them is printed to `out`.
 struct Post<'p, 'c> {
     place: &'p crate::Company<'c>,
+    out: &'p mut dyn Write,
 }
 
 impl Post<'_, '_> {
@@ -1015,9 +1031,9 @@ impl Post<'_, '_> {
     }
 
     /// Sends `text` to `member` as `kind` and prints who got it.
-    fn tell(&self, member: &str, text: String, kind: Kind, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn tell(&mut self, member: &str, text: String, kind: Kind) -> Result<(), Refusal> {
         let sent = self.send(member, text, kind)?;
-        out.print(Sent {
+        self.out.print(Sent {
             address: member,
             sent: &sent,
         })
@@ -1025,7 +1041,7 @@ impl Post<'_, '_> {
 
     /// Answers each open ask `asked` holds with `verdict`, in a notice to its sender, and prints which it settled. An
     /// approve of what `reviewer` had asked to change also asks for a note.
-    fn answer(&self, asked: &Asked<'_>, reviewer: &str, verdict: &Verdict, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn answer(&mut self, asked: &Asked<'_>, reviewer: &str, verdict: &Verdict) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
         if asked.task.corrected(&asked.pr.to_string(), reviewer, &verdict.role) {
             text.push_str("Would one line have saved this round? `co memory propose`");
@@ -1050,7 +1066,7 @@ impl Post<'_, '_> {
                 notice: true,
             };
             ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
-            out.print(format_args!(
+            self.out.print(format_args!(
                 "settled: ask {id} from {from}; if it asks more than this review, answer that too\n",
                 from = from.0
             ))?;
@@ -1060,11 +1076,11 @@ impl Post<'_, '_> {
 
     /// Briefs `member`, who joined `task` under `name`, with an ask, and tells each other team lead of the task in a
     /// notice. The assignment has landed, so a message that fails is only said.
-    fn joined(&self, co: &Company<'_>, task: &Task, member: &str, name: &str, out: &mut dyn Write) {
+    fn joined(&mut self, co: &Company<'_>, task: &Task, member: &str, name: &str) {
         let briefed = co
             .brief(&task.id, member, None)
             .map_err(Refusal::from)
-            .and_then(|text| self.tell(member, text, Kind::Ask, out));
+            .and_then(|text| self.tell(member, text, Kind::Ask));
         Post::landed(briefed, format!("the brief to {member} on {}", task.id));
         let role = task.members.get(member).map_or("", String::as_str);
         let leads = task
@@ -1074,7 +1090,7 @@ impl Post<'_, '_> {
         for (lead, _) in leads {
             let text = format!("{name} joined {} as {role}.", task.id);
             Post::landed(
-                self.tell(lead, text, Kind::Notice, out),
+                self.tell(lead, text, Kind::Notice),
                 format!("the notice to {lead} that {name} joined {}", task.id),
             );
         }
@@ -1082,8 +1098,8 @@ impl Post<'_, '_> {
 
     /// Tells the task's team leads but `taker`, else its managers, as `co`'s directory names them, that `taker` took
     /// `row`.
-    fn taken(&self, co: &Company<'_>, task: &Task, row: &Row, taker: &str, out: &mut dyn Write) -> Result<(), Refusal> {
-        let directory = Directory::load(co.store).map_err(|e| Refusal::new(e.to_string()))?;
+    fn taken(&mut self, co: &Company<'_>, task: &Task, row: &Row, taker: &str) -> Result<(), Refusal> {
+        let directory = Directory::load(co.store)?;
         let holding = |role: &str| -> Vec<&str> {
             let members = task
                 .members
@@ -1098,14 +1114,14 @@ impl Post<'_, '_> {
         };
         for member in to {
             let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
-            self.tell(member, text, Kind::Notice, out)?;
+            self.tell(member, text, Kind::Notice)?;
         }
         Ok(())
     }
 
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but
     /// `linker`, how its manager sets another. The link has landed, so a message that fails is only said.
-    fn routed(&self, task: &Task, url: &PullRequestRef, linker: &str, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn routed(&mut self, task: &Task, url: &PullRequestRef, linker: &str) -> Result<(), Refusal> {
         let Some(route) = &task.route else {
             return Ok(());
         };
@@ -1116,7 +1132,7 @@ impl Post<'_, '_> {
              its own route before learning with `co route {id} --yes <keys>` ({keys}).",
             name = route.name
         );
-        out.print(format_args!("{text}\n"))?;
+        self.out.print(format_args!("{text}\n"))?;
         let holding = |role: &str| -> Vec<&str> {
             let members = task
                 .members
@@ -1131,7 +1147,7 @@ impl Post<'_, '_> {
         };
         for member in to {
             Post::landed(
-                self.tell(member, text.clone(), Kind::Notice, out),
+                self.tell(member, text.clone(), Kind::Notice),
                 format!("the notice to {member} that {url} routed {id}"),
             );
         }
@@ -1148,18 +1164,18 @@ impl Post<'_, '_> {
 
     /// Tells each member of the task `id` but the writer that a row the `plan.md` write added or changed names, with
     /// those rows: its brief, an ask, when a row is new to it, else a notice. A brief that fails is only said.
-    fn brief_changed(&self, co: &Company<'_>, id: &str, planned: &Planned, out: &mut dyn Write) -> Result<(), Refusal> {
-        let task = co.store.load(id).map_err(|e| Refusal::new(e.to_string()))?;
+    fn brief_changed(&mut self, co: &Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
+        let task = co.store.load(id)?;
         for changed in planned.changed(&task, task.member_of(&co.session)) {
             let sent = match changed.new {
                 true => co
                     .brief(id, &changed.member, Some(&changed.rows))
                     .map_err(Refusal::from)
-                    .and_then(|text| self.tell(&changed.member, text, Kind::Ask, out)),
+                    .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
                 false => co
                     .rows_changed(&task, &changed.rows)
                     .map_err(Refusal::from)
-                    .and_then(|text| self.tell(&changed.member, text, Kind::Notice, out)),
+                    .and_then(|text| self.tell(&changed.member, text, Kind::Notice)),
             };
             Post::landed(sent, format!("the brief to {} on {id}", changed.member));
         }
@@ -1168,16 +1184,15 @@ impl Post<'_, '_> {
 
     /// Asks each owner of a row the write closed as done for a note and its clean-up, and names the rows free for it:
     /// in a notice, or in a line of this command's output for the writer.
-    fn rows_ended(&self, co: &Company<'_>, id: &str, planned: &Planned, out: &mut dyn Write) -> Result<(), Refusal> {
-        let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
-        let task = co.store.load(id).map_err(|e| unread(&e))?;
-        let roster = Roster::of(co.store).map_err(|e| unread(&e))?;
-        let limits = co.build.limits().map_err(|e| unread(&e))?;
+    fn rows_ended(&mut self, co: &Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
+        let task = co.store.load(id)?;
+        let roster = Roster::of(co.store)?;
+        let limits = co.build.limits()?;
         for ended in planned.ended(&task, &roster, &limits) {
             let text = format!("{id} {ended}");
             match ended.member == co.session.id {
-                true => out.print(format_args!("{text}\n"))?,
-                false => self.tell(&ended.member, text, Kind::Notice, out)?,
+                true => self.out.print(format_args!("{text}\n"))?,
+                false => self.tell(&ended.member, text, Kind::Notice)?,
             }
         }
         Ok(())
@@ -1185,45 +1200,34 @@ impl Post<'_, '_> {
 
     /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
     /// writer, `gone` an unassign removed, a member busy with an open PR or a taken open row ([`Company::busy`]), and
-    /// a member a person stopped or its usage limit paused, naming the row and its take line; a row citing a
+    /// a member a person stopped, naming the row and its take line; a row citing a
     /// decision the owner took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A
     /// row that reaches nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a
     /// failure is only said.
-    fn offer_freed(&self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>, out: &mut dyn Write) {
-        let offered = self.offers(co, id, planned, gone, out);
+    fn offer_freed(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) {
+        let offered = self.offers(co, id, planned, gone);
         Post::landed(offered, format!("the messages that {id}'s rows are free"));
     }
 
-    fn offers(
-        &self,
-        co: &Company<'_>,
-        id: &str,
-        planned: &Planned,
-        gone: Option<&str>,
-        out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
-        let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
-        let roster = Roster::of(co.store).map_err(|e| unread(&e))?;
-        let task = co.store.load(id).map_err(|e| unread(&e))?;
-        let skip: Vec<&str> = [co.session.id.as_str()].into_iter().chain(gone).collect();
-        let limits = co.build.limits().map_err(|e| unread(&e))?;
-        let freed = planned.freed(&task, &roster, || Post::asked(co.store), &skip, &limits);
+    fn offers(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) -> Result<(), Refusal> {
+        let roster = Roster::of(co.store)?;
+        let task = co.store.load(id)?;
+        let limits = co.build.limits()?;
+        let freed = planned.freed(&task, &roster, || self.asked(co.store), &limits);
         if freed.is_empty() {
             return Ok(());
         }
         let github = self.place.pr_states()?;
-        let busy = co
-            .busy(&roster, github.as_ref().map(|gh| gh as &dyn GitHub))
-            .map_err(|e| unread(&e))?;
+        let busy = co.busy(&roster, github.as_ref().map(|gh| gh as &dyn GitHub))?;
         let home = self.place.home()?;
         // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
-        let machine = Machine::of(home.clone(), kept, Arc::new(SystemClock));
+        let machine = Machine::of(home.clone(), kept, self.place.clock());
         let cuts = machine.cuts();
-        let paused = roster.pauses(Timestamp::now());
         let stood = |member: &Member| {
-            busy.contains(&member.session)
-                || paused.contains_key(member.session.as_str())
+            member.session == co.session.id
+                || gone == Some(member.session.as_str())
+                || busy.contains(&member.session)
                 || match member.session.parse::<CompanySession>() {
                     Ok(session) => cuts.cut(&session),
                     Err(_) => true,
@@ -1232,11 +1236,11 @@ impl Post<'_, '_> {
         for one in &freed {
             let (row, free_for) = (one.row.id(), &one.free_for);
             for over in &one.passed_over {
-                out.print(format_args!("{id} row {row} passes over {over}.\n"))?;
+                self.out.print(format_args!("{id} row {row} passes over {over}.\n"))?;
             }
             let takers: Vec<&Member> = match &one.takers {
                 Err(why) => {
-                    out.print(format_args!(
+                    self.out.print(format_args!(
                         "{id} row {row} is free for a {free_for}, and `co take` refuses it to anyone: {why}\n"
                     ))?;
                     continue;
@@ -1244,7 +1248,7 @@ impl Post<'_, '_> {
                 Ok(takers) => takers.iter().filter(|member| !stood(member)).collect(),
             };
             if takers.is_empty() {
-                out.print(format_args!(
+                self.out.print(format_args!(
                     "{id} row {row} is free for a {free_for}, and no standing Claude Code member can take it: send it \
                      to one.\n"
                 ))?;
@@ -1257,7 +1261,7 @@ impl Post<'_, '_> {
             }
             .to_string();
             for member in takers {
-                let sent = self.tell(&member.session, text.clone(), Kind::Offer, out);
+                let sent = self.tell(&member.session, text.clone(), Kind::Offer);
                 Post::landed(
                     sent,
                     format!("the message that {id} row {row} is free to {}", member.name),
@@ -1269,8 +1273,8 @@ impl Post<'_, '_> {
 
     /// The ids of the decisions the owner took in the last [`ASKED`], with those they replaced. A ledger that does not
     /// read marks no offer and is said, since the offers matter more than their order.
-    fn asked(store: &Store) -> BTreeSet<DecisionId> {
-        let now = Timestamp::now();
+    fn asked(&self, store: &Store) -> BTreeSet<DecisionId> {
+        let now = self.place.now();
         match Ledger::of(store) {
             Ok(ledger) => ledger.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now),
             Err(e) => {
@@ -1350,19 +1354,14 @@ struct Written<'t> {
 impl Written<'_> {
     /// The task as it stood before the event at `index`, read with the same carry.
     fn before(&self, index: usize) -> Result<Task, Refusal> {
-        Task::fold(&self.task.id, self.task.events[..index].to_vec()).map_err(|e| Refusal::new(e.to_string()))
+        Task::fold(&self.task.id, self.task.events[..index].to_vec()).map_err(Refusal::from)
     }
 
     /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
     /// approvals are in; then prints whom the writer wakes.
-    fn round(
-        &self,
-        carry: &mut dyn Carries<Error = CarryError>,
-        post: &Post<'_, '_>,
-        out: &mut dyn Write,
-    ) -> Result<(), Refusal> {
+    fn round(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<(), Refusal> {
         let told = match self.send_back(carry)? {
-            Some((to, text)) => match post.tell(&to, text, Kind::Prompt, out) {
+            Some((to, text)) => match post.tell(&to, text, Kind::Prompt) {
                 Ok(()) => vec![to],
                 Err(e) => {
                     // The developer finds the findings in the thread, which `co next` names.
@@ -1370,9 +1369,9 @@ impl Written<'_> {
                     Vec::new()
                 }
             },
-            None => self.tell_leads(carry, post, out)?,
+            None => self.tell_leads(carry, post)?,
         };
-        self.notify(carry, &told, out)
+        self.notify(carry, &told, post.out)
     }
 
     /// Once every seat has answered the head, the PR's developer and the prompt naming the PR, the head,
@@ -1475,8 +1474,7 @@ impl Written<'_> {
     fn tell_leads(
         &self,
         carry: &mut dyn Carries<Error = CarryError>,
-        post: &Post<'_, '_>,
-        out: &mut dyn Write,
+        post: &mut Post<'_, '_>,
     ) -> Result<Vec<String>, Refusal> {
         let (task, url) = (self.task, self.url);
         let entries = task.thread(url);
@@ -1504,7 +1502,7 @@ impl Written<'_> {
                  the manager.",
                 task.id
             );
-            match post.tell(member, text, Kind::Notice, out) {
+            match post.tell(member, text, Kind::Notice) {
                 Ok(()) => told.push(member.to_owned()),
                 Err(e) => {
                     let what = "the message to the team lead that every required approval is in";

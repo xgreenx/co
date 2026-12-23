@@ -2,7 +2,7 @@
 //! of its mail, what it may not read, what of it and of the lessons it owes holds its forward steps, and that the staff
 //! is read with the mailroom's lock let go.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -65,7 +65,7 @@ struct Fixed {
 }
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         if let Some((entered, release)) = self.gate.lock().unwrap_or_else(|e| panic!("{e}")).take() {
             entered.send(()).unwrap_or_else(|e| panic!("{e}"));
             release.recv().unwrap_or_else(|e| panic!("{e}"));
@@ -169,7 +169,6 @@ impl Desk {
         let staff = Arc::new(Fixed {
             reach: Reach {
                 directory: Arc::new(directory()),
-                paused: BTreeMap::new(),
             },
             gate: Mutex::new(None),
         });

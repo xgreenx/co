@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use indexmap::IndexMap;
+use jiff::Timestamp;
 
 use super::files::OnDisk;
 use super::fold::Fold;
@@ -41,6 +42,11 @@ impl<'s> Write<'s> {
             status: IndexMap::new(),
             kinds: Vec::new(),
         }
+    }
+
+    /// Now, as the store's clock tells it for each event.
+    pub fn now(&self) -> Timestamp {
+        self.store.now()
     }
 
     /// A file as this write has it: as it first read it, with what it added.

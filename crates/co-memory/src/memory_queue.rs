@@ -87,6 +87,7 @@ enum Keep {
 }
 
 impl Mask {
+    #[expect(clippy::expect_used, reason = "only the masks of this file come here")]
     fn new(pattern: &str, stand_in: &'static str, keep: Keep) -> Mask {
         Mask {
             pattern: Regex::new(pattern).expect("a valid pattern"),

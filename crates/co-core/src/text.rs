@@ -3,6 +3,8 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
+use crate::pattern;
+
 /// Python's `str.splitlines`: every line boundary it knows, `\r\n` as one.
 pub trait PyLines {
     /// Each line with the boundary that ends it, empty for the last line without one.
@@ -72,8 +74,7 @@ impl Fold for str {
 
 /// The characters Python does not print: every "Other" (control, format, private use, unassigned) and every
 /// "Separator" but the space.
-static UNPRINTABLE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[\p{C}\p{Z}&&[^ ]]").expect("the category pattern compiles"));
+static UNPRINTABLE: LazyLock<Regex> = pattern!(r"[\p{C}\p{Z}&&[^ ]]");
 
 /// A text cut at Python's whitespace: Unicode's, and the ASCII file, group, record and unit separators.
 pub trait PythonText {

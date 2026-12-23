@@ -5,11 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, Build, Config, DecisionId, Env, System};
+use co_core::{Approvals, At, Build, Config, DecisionId, Env, PrState, System};
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::{Program as _, Suite};
 use co_github::github::pull_request::Account;
-use co_github::{Head, Login, PrState, SearchHit, SearchKind};
+use co_github::{Head, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{Draft, Ledger};
 use co_reader::{Server, World};
 use co_store::store::{CURRENT, Store};
@@ -235,6 +235,21 @@ fn a_pull_request_shows_its_state_and_a_file_s_change() {
     let pull = desk.answer(&format!(r#"{{"name": "pull", "arguments": {{"link": "{PR}"}}}}"#));
     assert_eq!(pull, format!("#1\n{PR} is open\nchanges src/run.rs\n"));
     desk.refusal(r#"{"name": "pull", "arguments": {"link": "https://github.com/else/where/pull/7"}}"#);
+}
+
+/// Break: a renamed file's old path shown as its change.
+#[test]
+fn a_file_of_a_pull_request_shows_its_patch() {
+    let mut desk = Desk::open();
+    let patch = "@@ -2 +2 @@\n-    wait(10);\n+    wait(30);";
+    let run = "src/run.rs".to_owned();
+    desk.github.patches.insert(run.clone(), patch.to_owned());
+    desk.github.renamed.insert(run, "src/old.rs".to_owned());
+
+    let file = desk.answer(&format!(
+        r#"{{"name": "pull", "arguments": {{"link": "{PR}", "path": "src/run.rs"}}}}"#
+    ));
+    assert_eq!(file, format!("#1\n{PR} is open\nsrc/run.rs\n{patch}\n"));
 }
 
 #[test]

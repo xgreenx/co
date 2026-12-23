@@ -3,12 +3,12 @@
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::RunError;
+use co_core::{RunError, pattern};
 use co_github::GitHubError;
 use regex::Regex;
 
 /// What an error may carry and a report must not: an endpoint with its key, an AWS account.
-static PRIVATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+://\S+|\b\d{12}\b").expect("a valid pattern"));
+static PRIVATE: LazyLock<Regex> = pattern!(r"\w+://\S+|\b\d{12}\b");
 
 /// Why a value could not be read, with every endpoint and AWS account taken out.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

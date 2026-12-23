@@ -14,8 +14,8 @@ use std::time::SystemTime;
 use clap::Args;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, CompanySession, Config, Home, MANAGER, Pid, Refusal, SessionRecord, SessionRecords, Sessions,
-    StaffLimits, System, SystemClock,
+    Build, Clock, CompanySession, Config, Home, MANAGER, Pid, Refusal, SessionRecord, SessionRecords, Sessions,
+    StaffLimits, System, SystemClock, Wakes,
 };
 use co_messages::members::{KeptStaff, Members};
 use co_session::conversation::Reads;
@@ -28,7 +28,6 @@ use co_store::store::{CURRENT, Store};
 use co_watch::ring::{Cuts, Ports, Processes, RingState, Ringer, Staff, Staffed};
 use co_watch::ringing::Ringing;
 use co_watch::state::StateError;
-use jiff::Timestamp;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use serde::Deserialize;
 
@@ -40,9 +39,6 @@ const LOCK: &str = "ring.lock";
 
 /// The model a wake runs on.
 const WAKE_MODEL: &str = "claude-opus-5-6";
-
-/// Where each wake prints its result, `<member>.json`, in the watcher's folder.
-const WAKES: &str = "ring-wakes";
 
 /// `co msg ring`: rings and wakes members for the co daemon's messages until stopped; launchd keeps it running.
 #[derive(Debug, Args)]
@@ -70,7 +66,7 @@ impl Ring {
         let resume = Resume {
             co: home.co().display().to_string(),
             model: WAKE_MODEL.to_owned(),
-            folder: home.watcher().join(WAKES),
+            folder: Wakes::of(&home).0,
             home: home.clone(),
             env: std::env::vars_os().collect(),
             deadline: WAKE_DEADLINE,
@@ -79,7 +75,7 @@ impl Ring {
         // reading again only the logs that changed.
         let kept = Arc::new(KeptStaff::of(store.clone()));
         let limits = build.limits().map_err(|e| refused(&e))?;
-        let company = Company::of(store.clone(), kept.clone(), clock.clone(), limits);
+        let company = Company::of(store.clone(), kept.clone(), limits);
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
         let follow = [company.log()];
@@ -133,24 +129,13 @@ impl Ring {
 pub struct Company {
     store: Arc<Store>,
     kept: Arc<KeptStaff>,
-    clock: Arc<dyn Clock + Send + Sync>,
     limits: StaffLimits,
 }
 
 impl Company {
     /// The staff of `store`, whose tasks and roster `kept` reads and whose members never take what `limits` list.
-    pub fn of(
-        store: Arc<Store>,
-        kept: Arc<KeptStaff>,
-        clock: Arc<dyn Clock + Send + Sync>,
-        limits: StaffLimits,
-    ) -> Company {
-        Company {
-            store,
-            kept,
-            clock,
-            limits,
-        }
+    pub fn of(store: Arc<Store>, kept: Arc<KeptStaff>, limits: StaffLimits) -> Company {
+        Company { store, kept, limits }
     }
 
     /// The staff log: the file the roster reads, where `co hold` appends the owner's hold.
@@ -177,7 +162,6 @@ impl Staff for Company {
             directory,
             roster,
             limits: &self.limits,
-            now: self.clock.now(),
         })
     }
 }
@@ -187,7 +171,6 @@ struct Read<'c> {
     directory: Option<Arc<Directory>>,
     roster: Option<Arc<Roster>>,
     limits: &'c StaffLimits,
-    now: Timestamp,
 }
 
 impl Staffed for Read<'_> {
@@ -210,27 +193,6 @@ impl Staffed for Read<'_> {
             .as_ref()
             .and_then(|roster| roster.by_session(session.as_str()))
             .is_some_and(|member| self.limits.off(&member.name).is_some())
-    }
-
-    fn paused(&self, session: &CompanySession) -> bool {
-        self.roster
-            .as_ref()
-            .is_none_or(|roster| roster.pauses(self.now).contains_key(session.as_str()))
-    }
-
-    fn pause_ended(&self, session: &CompanySession) -> Option<At> {
-        let roster = self.roster.as_ref()?;
-        let member = roster.by_session(session.as_str())?;
-        roster.resumed.get(&member.name).copied()
-    }
-
-    fn pause_ends(&self) -> Option<Timestamp> {
-        self.roster
-            .as_ref()?
-            .pauses(self.now)
-            .values()
-            .map(|pause| Timestamp::from(pause.until))
-            .min()
     }
 
     fn held(&self) -> Option<bool> {
@@ -304,7 +266,7 @@ impl Machine {
 
     /// Claude Code's projects folder under `home`, which holds each conversation's transcript.
     fn projects(home: &Home) -> PathBuf {
-        home.claude_sessions().with_file_name("projects")
+        home.claude_projects()
     }
 
     /// The transcript files of `conversation`, one per project folder it is in.

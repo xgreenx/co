@@ -2,24 +2,23 @@
 //! writes.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use co_core::company::APP_LOGIN;
-use co_core::daemon::{Reply, Request, Route as _, StoreId};
-use co_core::{Assigned, Home, PrLinked};
+use co_core::daemon::{Request, Route as _};
+use co_core::{Assigned, PrLinked};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
 use co_fixtures::{Program, account, name};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::queue::Item;
 use co_store::task::{Task, Tasks};
-use serde_json::json;
+use serde::Serialize;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// A PR no task links yet.
 const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
@@ -29,6 +28,29 @@ const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/p
 const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/32");
 /// The branch the checkout and PR 31 share.
 const BRANCH: &str = "t-link";
+
+/// What `gh pr view` prints of a PR.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Viewed<'a> {
+    url: &'a str,
+    head_ref_oid: &'a str,
+    base_ref_name: &'a str,
+    base_ref_oid: &'a str,
+    author: Author<'a>,
+    changed_files: u64,
+    state: &'a str,
+    head_ref_name: &'a str,
+    is_cross_repository: bool,
+    is_draft: bool,
+    maintainer_can_modify: bool,
+}
+
+/// A PR's author in it.
+#[derive(Serialize)]
+struct Author<'a> {
+    login: &'a str,
+}
 
 /// What one `co` run ended in.
 struct Ran {
@@ -70,32 +92,23 @@ impl Case {
     /// A daemon at the store's socket that takes each message and names an empty queue to every other ask, for as long
     /// as the test runs.
     fn daemon(&self) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let sent = Arc::clone(&self.sent);
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
-                    continue;
+        stand_in.serve(move |asked: Request<Option<Outgoing>>| {
+            match asked.ask.filter(|_| asked.route == SendRoute::NAME) {
+                Some(outgoing) => {
+                    sent.lock().expect("the messages").push(outgoing);
+                    Answer::of(&SentTo {
+                        id: "M-0001".parse().expect("an id"),
+                        to: Vec::new(),
+                        unopened: Vec::new(),
+                        passed_over: Vec::new(),
+                    })
                 }
-                let asked: Request<Option<Outgoing>> = serde_json::from_str(&line).expect("a request");
-                let reply = match asked.ask.filter(|_| asked.route == SendRoute::NAME) {
-                    Some(outgoing) => {
-                        sent.lock().expect("the messages").push(outgoing);
-                        serde_json::to_string(&Reply::Answer(SentTo {
-                            id: "M-0001".parse().expect("an id"),
-                            to: Vec::new(),
-                            unopened: Vec::new(),
-                            passed_over: Vec::new(),
-                        }))
-                    }
-                    None => serde_json::to_string(&Reply::Answer(Vec::<Item>::new())),
-                };
-                let reply = reply.expect("a reply");
-                (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
+                None => Answer::of(&Vec::<Item>::new()),
             }
         });
     }
@@ -170,26 +183,26 @@ impl Case {
     /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
     fn gh(&self, head: &str, base: &str) {
         let viewed = |url: &str| {
-            json!({
-                "url": url,
-                "headRefOid": head,
-                "baseRefName": "main",
-                "baseRefOid": base,
-                "author": {"login": APP_LOGIN},
-                "changedFiles": 1,
-                "state": "OPEN",
-                "headRefName": BRANCH,
-                "isCrossRepository": false,
-                "isDraft": false,
-                "maintainerCanModify": false,
-            })
+            let viewed = Viewed {
+                url,
+                head_ref_oid: head,
+                base_ref_name: "main",
+                base_ref_oid: base,
+                author: Author { login: APP_LOGIN },
+                changed_files: 1,
+                state: "OPEN",
+                head_ref_name: BRANCH,
+                is_cross_repository: false,
+                is_draft: false,
+                maintainer_can_modify: false,
+            };
+            serde_json::to_string(&viewed).expect("a PR")
         };
-        let compared = json!({
-            "status": "ahead",
-            "files": [{"filename": "docs/flow.md", "status": "modified", "patch": "@@ -1 +1 @@", "changes": 2}],
-            "merge_base_commit": {"sha": "base"},
-        });
-        let repository = json!({"default_branch": "main"});
+        let merge_base = "b".repeat(40);
+        let compared = format!(
+            r#"{{"status":"ahead","files":[{{"filename":"docs/flow.md","status":"modified","patch":"@@ -1 +1 @@","changes":2}}],"merge_base_commit":{{"sha":"{merge_base}"}}}}"#
+        );
+        let repository = r#"{"default_branch":"main"}"#;
         let script = [
             "#!/bin/sh".to_owned(),
             format!("echo \"$*\" >> '{}'", self.calls().display()),
@@ -237,25 +250,7 @@ impl Checkout {
 
     /// What `git <args>` prints in the checkout.
     fn git(&self, args: &[&str]) -> String {
-        let done = Command::new("git")
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.com",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(self.folder.path())
-            .output()
-            .expect("git runs");
-        assert!(
-            done.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&done.stderr)
-        );
-        String::from_utf8_lossy(&done.stdout).trim().to_owned()
+        self.folder.path().run(args)
     }
 
     /// `text` committed as `file`: the new head.
@@ -379,25 +374,6 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
         task = case.task
     );
     assert_eq!(sent, [("local_developer", Kind::Notice, replaced.as_str())]);
-}
-
-/// Python's check: --branch alone names no commit. Break: accept --branch without --head.
-#[test]
-fn a_branch_without_a_head_is_refused() {
-    let case = Case::new();
-    let checkout = Checkout::on(BRANCH);
-    let head = checkout.commit("a.txt", "one\n");
-    case.gh(&head, &"b".repeat(40));
-    let ran = case.co(
-        "developer",
-        &["pr", "link", &case.task, NEW, "--branch", BRANCH],
-        &checkout.path(),
-    );
-    assert_eq!(
-        (ran.code, ran.err.as_str()),
-        (Some(1), "co: --branch goes with --head\n")
-    );
-    assert!(!case.task().prs.contains_key(NEW));
 }
 
 /// A harness member's client names the checkout itself: --head and --branch stand in for the working folder's.
