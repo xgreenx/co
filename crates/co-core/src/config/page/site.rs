@@ -6,6 +6,8 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
+use crate::config::SignIn;
+
 /// Where the owner's page stands, and the headers by which its proxy says who asks for what address.
 ///
 /// The proxy writes each of these headers itself, whatever the sender put there.
@@ -22,6 +24,8 @@ pub struct Site {
     pub login: HeaderName,
     /// The header that only a request from the open internet carries.
     pub outside: HeaderName,
+    /// How the owner signs in; none for a page whose browsers are let in by a code.
+    pub sign_in: Option<SignIn>,
 }
 
 /// A host or a login: visible ASCII with no `/`, never empty.
@@ -44,6 +48,22 @@ pub enum SiteError {
     /// It is no header's name.
     #[error("{0:?} is no header's name")]
     Header(String),
+    /// It is no address of a provider.
+    #[error("{0:?} is no address: write https://, the host and the path, without a login, a query or a fragment")]
+    Address(String),
+    /// The numbers of proofs let everybody in, or nobody.
+    #[error(
+        "a new browser shows {new} proofs and a known one {known}: a known one shows at least 1, a new one at least as \
+         many, and there are {kinds} kinds, passkeys and each provider"
+    )]
+    Proofs {
+        /// How many a new browser shows.
+        new: usize,
+        /// How many a known one shows.
+        known: usize,
+        /// How many kinds there are.
+        kinds: usize,
+    },
 }
 
 impl FromStr for SiteName {

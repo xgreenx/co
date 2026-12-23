@@ -379,6 +379,25 @@ export interface Marks {
   quiet: number
 }
 
+/**
+ * Every route the page asks, with its answer. The page's server answers one only where `Question` in
+ * `crates/co-web/src/question.rs` names it too.
+ */
+export interface Routes {
+  'page.tasks': Tasks
+  'page.waits': Waits
+  'page.members': Members
+  'page.notes': Notes
+  'page.roles': Roles
+  'page.wishes': Wishes
+  'page.look': PageLook
+  'versions.read': Versions
+  'msg.traffic': Moves
+  'page.day': Day
+  'page.follow': Marks
+  'press.ask': ReadyList
+}
+
 /** A part of the page: its answer, or none when its route gave none. */
 export interface Parts {
   tasks?: Tasks | null
@@ -391,7 +410,35 @@ export interface Parts {
   missed?: Missed | null
   notes?: Notes | null
   roles?: Roles | null
+  wishes?: Wishes | null
   look?: PageLook | null
+}
+
+/** `page.wishes`: what the owner wished for, in the list's order. */
+export interface Wishes {
+  wishes: Wish[]
+  /** How many plans that a wish names can't be read; such a wish keeps its written state. */
+  unread: number
+}
+
+export interface Wish {
+  number: number | null
+  /** An action is something the owner does on the page. */
+  kind: 'action' | 'wish'
+  /** The heading it stands under. */
+  section: string | null
+  wish: string
+  what: string | null
+  /** When the owner said it, in the list's words. */
+  said: string | null
+  /** How far it is, in the list's words; a dropped one says why. */
+  state: string
+  /** The list's own state, where the rows say otherwise; the same as `state` where every row is done. */
+  written: string | null
+  rows: { task: string; row: string; state: 'waiting' | 'held' | 'done' | 'dropped' }[]
+  /** The rows the list names and no plan has. */
+  lost: { task: string; row: string }[]
+  prs: Pick<TaskPr, 'owner' | 'repo' | 'number'>[]
 }
 
 /** `page.look`: how the page draws the company. The page looks each word up in a list of its own. */
@@ -469,8 +516,6 @@ export interface Shape {
 
 /** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
 export type AtDoor =
-  /** It gets no code: a member could drive it. */
-  | { is: 'driven' }
   /** The code to show, and the pass that asks whether it was typed. */
   | { is: 'code'; code: string; pass: string; until: string }
   | { is: 'waits'; until: string }

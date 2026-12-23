@@ -14,6 +14,7 @@ use crate::answer::{Answer, Asking};
 use crate::button::list::{PressedList, ReadyList};
 use crate::button::{Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
+use crate::word::{WordMail, Worded};
 
 /// What the owner's browser sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +26,7 @@ pub struct FromBrowser {
     pub sent: Sent,
 }
 
-/// What a press became by the time it is answered. The two shapes share no field.
+/// What a press became by the time it is answered. No two shapes share a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Became {
@@ -33,9 +34,11 @@ pub enum Became {
     One(Stand),
     /// How far the list came.
     List(PressedList),
+    /// What the owner's word became.
+    Word(Worded),
 }
 
-/// The owner presses a button or several, or says how a list goes on; none for a pass that no browser holds.
+/// The owner presses a button or several, says how a list goes on, or says a word; none for a pass that no browser holds.
 pub struct PressRoute;
 
 impl Route for PressRoute {
@@ -72,12 +75,17 @@ pub struct Presses {
     pub door: Arc<Door>,
     /// What a press does.
     pub pressing: Pressing,
+    /// Where the owner's words go.
+    pub words: Arc<WordMail>,
 }
 
 impl Presses {
-    /// Goes on with what was pressed: reads again what became of each press that more is to come of, then runs the list as
-    /// far as that lets it go.
+    /// Goes on with what came from the page: sends each word that has no message yet, reads again what became of each
+    /// press that more is to come of, then runs the list as far as that lets it go.
     pub fn tend(&self) {
+        if let Err(error) = self.words.deliver() {
+            tracing::error!(%error, "a word of the owner's waits: it did not go out as a message");
+        }
         self.pressing.read_again();
         self.run_list();
     }
@@ -99,6 +107,8 @@ impl Presses {
             return Ok(None);
         };
         let begun = match sent {
+            Sent::Ask { word } => return Ok(Some(Became::Word(self.words.ask(word)))),
+            Sent::Word(form) => return Ok(Some(Became::Word(self.words.say(&browser.name.to_string(), form)))),
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;
                 let stand = begun.stand();

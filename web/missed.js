@@ -25,7 +25,7 @@ export async function happened(since, signal) {
   let all = { events: [], titles: {}, unread: 0, next: asked(since) }
   for (let i = 0; i < MOST_READS && all.next; i++) {
     /** @type {Day} */
-    const day = await read(`page.day?${new URLSearchParams({ since: all.next })}`, signal)
+    const day = await read('page.day', signal, { since: all.next })
     all = { ...day, events: [...all.events, ...day.events], titles: { ...all.titles, ...day.titles } }
   }
   return { ...all, until }

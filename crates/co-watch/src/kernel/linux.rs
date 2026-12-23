@@ -181,14 +181,20 @@ impl Notify {
         Ok(heard)
     }
 
-    /// Every inotify event waiting, by watch.
+    /// Every inotify event waiting, by watch. A write to an entry of a followed folder, or a change of its attributes,
+    /// is none of the folder's, as kqueue has it.
     fn events(&self) -> io::Result<Vec<(i32, ReadFlags)>> {
         let mut buffer = [MaybeUninit::uninit(); EVENTS_READ];
         let mut events = inotify::Reader::new(&self.inotify, &mut buffer);
         let mut read = Vec::new();
         loop {
             match events.next() {
-                Ok(event) => read.push((event.wd(), event.events())),
+                Ok(event) => {
+                    let of_an_entry = event.file_name().is_some();
+                    if !(of_an_entry && event.events().intersects(ReadFlags::MODIFY | ReadFlags::ATTRIB)) {
+                        read.push((event.wd(), event.events()));
+                    }
+                }
                 Err(Errno::AGAIN) => return Ok(read),
                 Err(Errno::INTR) => {}
                 Err(error) => return Err(error.into()),

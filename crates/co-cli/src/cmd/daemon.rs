@@ -37,11 +37,11 @@ use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
-use co_messages::word::WordMail;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
 use co_review::step::Seen;
+use co_run::Runs as Queue;
 use co_session::conversation::Reads;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
@@ -66,6 +66,7 @@ use co_watch::power::{Pmset, Power};
 use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
+use co_watch::runends::RunEnds;
 use co_watch::runwatch::{MainRow, Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
@@ -196,8 +197,6 @@ pub struct Started {
     missed: Option<Missed>,
     /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
     tended: Option<Tended>,
-    /// What sends the owner's words that no message carries yet, once the log is open.
-    word_mail: WordMail,
 }
 
 impl Started {
@@ -219,7 +218,6 @@ impl Started {
             tally,
             missed,
             tended,
-            word_mail,
         } = self;
         let (ended, end) = mpsc::channel();
         let unopened = ended.clone();
@@ -236,9 +234,6 @@ impl Started {
                         tended
                             .follow()
                             .map_err(|e| Refusal::new(format!("co daemon: the presses' thread: {e}")))?;
-                    }
-                    if let Err(error) = word_mail.deliver() {
-                        tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
                     }
                     if let Some(missed) = missed {
                         thread::Builder::new()
@@ -431,7 +426,6 @@ impl Daemon {
             tally,
             missed: self.missed(Signals { arrived, missed }),
             tended,
-            word_mail: routes.word_mail(),
         })
     }
 
@@ -757,6 +751,13 @@ impl Daemon {
                 },
             )
             .map_err(started)?;
+        match Queue::home(&self.home) {
+            Ok(runs) => {
+                let staff = Arc::clone(&kept);
+                running.start(&duties, RunEnds { runs, staff }).map_err(started)?;
+            }
+            Err(error) => tracing::error!(%error, "co daemon: no member is told how its run ended"),
+        }
         running
             .start(&duties, DueRows { staff: kept, store })
             .map_err(started)?;

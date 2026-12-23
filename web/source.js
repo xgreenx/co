@@ -7,16 +7,20 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
+/** @import { Marks, Moves, Press, PressedList, ReadyList, Routes, Sent, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
  * shows the door.
- * @param {string} route
+ * @template {keyof Routes} R
+ * @param {R} route
  * @param {AbortSignal} signal
+ * @param {Record<string, string>} [fields] of its ask
+ * @returns {Promise<Routes[R]>}
  */
-export async function read(route, signal) {
-  const answer = await fetch(`/answers/${route}`, { signal })
+export async function read(route, signal, fields = {}) {
+  const query = `${new URLSearchParams(fields)}`
+  const answer = await fetch(`/answers/${route}${query && `?${query}`}`, { signal })
   if (answer.status === 403) location.reload()
   if (!answer.ok) throw new Error(`${route}: ${answer.status}`)
   return answer.json()
@@ -35,7 +39,7 @@ const LATELY_MS = 30 * 60_000
  */
 export async function lately(signal) {
   const since = moment(Date.now() - LATELY_MS)
-  return { ...(await read(`msg.traffic?${new URLSearchParams({ since })}`, signal)), since }
+  return { ...(await read('msg.traffic', signal, { since })), since }
 }
 
 /**
@@ -45,8 +49,8 @@ export async function lately(signal) {
  * @returns {Promise<Marks>}
  */
 export function follow(held, signal) {
-  const query = held ? `?${new URLSearchParams(Object.entries(held).map(([k, v]) => [k, `${v}`]))}` : ''
-  return read(`page.follow${query}`, AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]))
+  const fields = Object.fromEntries(Object.entries(held ?? {}).map(([mark, at]) => [mark, `${at}`]))
+  return read('page.follow', AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]), fields)
 }
 
 /**
@@ -76,4 +80,4 @@ export const press = (press) => send({ send: 'press', ...press })
 export const pressList = (sent) => send(sent)
 
 /** The question for several, in the order they run. @param {number[]} items @returns {Promise<ReadyList>} */
-export const askList = (items) => read(`press.ask?items=${items.join(',')}`, AbortSignal.timeout(PRESS_MS))
+export const askList = (items) => read('press.ask', AbortSignal.timeout(PRESS_MS), { items: items.join(',') })
