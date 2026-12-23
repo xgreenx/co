@@ -1,9 +1,10 @@
 //! The decisions that hold for a task or a wider level, those that are over, and the task's page of them.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{EveryLine, Projects, Repo};
+use co_core::{EveryLine, Projects, Repo, TaskId};
 use co_store::task::{Task, TaskFile, Tasks};
 
 use super::{Decision, Hold, Ledger, Level, Moment, Over, Reach, RowName};
@@ -76,6 +77,20 @@ impl Ledger {
             }
         }
         holding
+    }
+
+    /// The decisions that hold at `moment` for one task or some of its rows, by task, in the order they were recorded.
+    pub fn held_by_task<'l>(&'l self, moment: &Moment<'_, impl Tasks + ?Sized>) -> BTreeMap<&'l TaskId, Vec<Held<'l>>> {
+        let mut held: BTreeMap<&TaskId, Vec<Held<'_>>> = BTreeMap::new();
+        for decision in self.current() {
+            if let Some(reach) = &decision.reach
+                && let Level::Task { task, .. } = reach.level()
+                && self.hold(decision, moment) == Hold::Holds
+            {
+                held.entry(task).or_default().push(Held { decision, reach });
+            }
+        }
+        held
     }
 
     /// The decisions of `level` alone at `moment`: a repository, a project, the company, or a task's same rows.
