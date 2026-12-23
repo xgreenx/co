@@ -70,6 +70,35 @@ test('all are chosen at once, read in full in one question, and sent with one pr
   await page.screenshot({ path: info.outputPath('runs.png') })
 })
 
+test('a read that changes nothing here leaves the boxes and buttons in place', async ({ company, page }) => {
+  three(company)
+  await company.open('/#waits')
+  await several(page).getByLabel('Order new paper').check()
+  const press = await several(page).getByRole('button', { name: 'Read 1 and press once' }).elementHandle()
+  company.answers['page.waits']!.hidden = 7
+  company.move('waits')
+  await expect(page.locator('#waits')).toContainText('7 more wait whose words are not shown here.')
+  expect(await press!.evaluate((button) => button.isConnected)).toBe(true)
+})
+
+test('a read between a press and its answer leaves no word of a change', async ({ company, page }) => {
+  three(company)
+  const answer = Promise.withResolvers<PressedList>()
+  company.press = () => {
+    for (const item of company.answers['page.waits']!.items) item.stand = listed
+    company.move('waits')
+    return answer.promise
+  }
+  await company.open('/#waits')
+  await several(page).getByLabel('All of them').check()
+  await several(page).getByRole('button', { name: 'Read 3 and press once' }).click()
+  await question(page).getByRole('button', { name: 'Yes: run all 3' }).click()
+  await expect(several(page)).toContainText('changed, and no longer chosen.')
+  answer.resolve(pressed({ is: 'runs' }, listed, listed, listed))
+  await expect(several(page)).toContainText('0 of 3 done, it runs')
+  await expect(several(page)).not.toContainText('no longer chosen')
+})
+
 test('some are chosen, in the order of the list; one that changes is chosen no longer', async ({ company, page }) => {
   three(company)
   await company.open('/#waits')
