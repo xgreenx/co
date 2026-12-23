@@ -20,6 +20,9 @@ const PARTS = /** @type {const} */ ([
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
 ])
+/** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
+const PACE_MS = 10_000
+const BEHIND_MS = 60_000
 /** So far back a shape that shows the members asks for what happened: nothing older is played. */
 const DAY_MS = 60_000
 /** The wait after a lost connection, which nothing announces the end of. */
@@ -348,6 +351,31 @@ function readBeside(part, route) {
     })
 }
 
+/** When the tasks were last read for a change, and whether they changed since. */
+let paced = -Infinity
+let late = false
+/** Ends the wait of late tasks early. @type {AbortController | undefined} */
+let rest
+
+const left = () => Math.max(0, paced + (document.hasFocus() ? PACE_MS : BEHIND_MS) - performance.now())
+addEventListener('focus', () => rest?.abort())
+
+/** The next marks; those held once more when late tasks may be read. @param {AbortSignal} signal */
+async function moves(signal) {
+  if (!late || !marks) return follow(marks, signal)
+  const over = new AbortController()
+  rest = over
+  const timer = setTimeout(() => over.abort(), left())
+  try {
+    return await follow(marks, AbortSignal.any([signal, over.signal]))
+  } catch (error) {
+    if (signal.aborted || !over.signal.aborted) throw error
+    return marks
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** The reading of what the owner missed that is on its way. @type {AbortController | undefined} */
 let missing
 
@@ -373,7 +401,7 @@ async function readMissed() {
 async function live(signal) {
   while (!signal.aborted) {
     try {
-      const next = await follow(marks, signal)
+      const next = await moves(signal)
       const held = marks
       told = next
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
@@ -392,9 +420,13 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
+      const changed = !!parts.tasks && (late || moved.some(([part]) => part === 'tasks'))
+      late = changed && left() > 0
+      if (changed && !late) paced = performance.now()
+      const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
       readOpened()
       await Promise.all([
-        ...moved.map(([part, route]) => take(part, route, signal)),
+        ...now.map(([part, route]) => take(part, route, signal)),
         takeDay(signal, marks?.store !== next.store),
       ])
       marks = next
