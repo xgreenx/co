@@ -42,12 +42,22 @@ pub(crate) struct Count {
     pub(crate) total_count: u64,
 }
 
-/// An author with its type, `User`, `Bot`, `Organization`…, which the REST API names `type`.
+/// What GitHub makes of an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+enum AuthorKind {
+    /// `Bot`: an App's account.
+    Bot,
+    /// Any other, such as `User` or `Organization`.
+    #[serde(other)]
+    Person,
+}
+
+/// An author with its kind, which GraphQL names `__typename` and the REST API `type`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Author {
     pub(crate) login: Login,
     #[serde(rename = "__typename", alias = "type")]
-    kind: String,
+    kind: AuthorKind,
 }
 
 impl Author {
@@ -55,12 +65,12 @@ impl Author {
     fn ghost() -> Self {
         Self {
             login: Login::ghost(),
-            kind: "User".into(),
+            kind: AuthorKind::Person,
         }
     }
 
     pub(crate) fn bot(&self) -> bool {
-        self.kind == "Bot"
+        self.kind == AuthorKind::Bot
     }
 }
 
