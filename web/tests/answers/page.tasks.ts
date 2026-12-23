@@ -93,7 +93,8 @@ export const tasks: Tasks = {
           "text": "The shop opens in one country first."
         }
       ],
-      "blockers": []
+      "blockers": [],
+      "last": "2026-05-04T09:40:00+00:00"
     },
     {
       "id": "T-0002",
@@ -206,7 +207,8 @@ export const tasks: Tasks = {
           "to": "owner",
           "since": "2026-05-04T10:30:00+00:00"
         }
-      ]
+      ],
+      "last": "2026-05-04T10:30:00+00:00"
     },
     {
       "id": "T-0003",
@@ -222,7 +224,8 @@ export const tasks: Tasks = {
       },
       "prs": [],
       "decisions": [],
-      "blockers": []
+      "blockers": [],
+      "last": "2026-05-03T08:00:00+00:00"
     },
     {
       "id": "T-0004",
@@ -260,7 +263,8 @@ export const tasks: Tasks = {
       },
       "prs": [],
       "decisions": [],
-      "blockers": []
+      "blockers": [],
+      "last": "2026-05-04T08:00:00+00:00"
     },
     {
       "id": "T-0005",
@@ -273,7 +277,8 @@ export const tasks: Tasks = {
       "filled": null,
       "prs": [],
       "decisions": [],
-      "blockers": []
+      "blockers": [],
+      "last": "2026-05-01T07:00:00+00:00"
     }
   ],
   "unread": 1
