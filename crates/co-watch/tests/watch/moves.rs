@@ -150,6 +150,7 @@ fn a_list_taken_away_and_written_anew_moves_what_is_unnamed_each_time() {
     drop(moves);
 }
 
+/// Break: leave the quiet file out of the followed files.
 #[test]
 fn a_machine_that_goes_quiet_and_back_moves_quiet_each_time() {
     let company = Company::open();

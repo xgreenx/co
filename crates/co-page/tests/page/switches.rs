@@ -44,15 +44,16 @@ fn all_work_is_stopped_from_the_owners_stop_until_it_is_lifted() {
         words: "Go on.".into(),
         stops: None,
     };
-    let stands = |changes: &[Change]| {
-        page.staff(changes);
+    let changes = [held, lifted];
+    let stands = |count: usize| {
+        page.staff(&changes[..count]);
         page.switched(None).serve(()).expect("an answer")
     };
     let answer = |stopped| Switches { stopped, quiet: None };
 
-    assert_eq!(stands(&[]), answer(None));
-    assert_eq!(stands(&[held.clone()]), answer(Some(at(60))));
-    assert_eq!(stands(&[held, lifted]), answer(None));
+    assert_eq!(stands(0), answer(None));
+    assert_eq!(stands(1), answer(Some(at(60))));
+    assert_eq!(stands(2), answer(None));
 }
 
 /// Break: answer full speed for a file that cannot be looked at.
