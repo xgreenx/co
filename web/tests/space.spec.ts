@@ -182,6 +182,28 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
   expect(states).toEqual([['work'], ['work', 'way']])
 })
 
+test('the members start at their tasks also when their answer comes first', async ({ company, page }) => {
+  await company.open()
+  const { 'page.tasks': tasks, 'page.members': members } = company.answers
+  const states = await page.evaluate(async ({ tasks, members }) => {
+    const files = ['/space/space.js', '/space/look/plain.js', '/three/three.js']
+    const [{ space }, { plain }, { Group }] = await Promise.all(files.map((file) => import(file)))
+    const seen = new Set<string>()
+    const flock = () => ({ object: new Group(), frame: (fliers: { state: string }[]) => fliers.forEach(({ state }) => seen.add(state)), close() {} })
+    const place = document.body.appendChild(document.createElement('div'))
+    place.style.cssText = 'position:fixed;inset:0'
+    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    shape.update({ members })
+    await new Promise((done) => setTimeout(done, 300))
+    shape.update({ members, tasks })
+    await new Promise((done) => setTimeout(done, 1000))
+    shape.close()
+    return [...seen]
+  }, { tasks, members })
+  expect(states).toContain('work')
+  expect(states).not.toContain('way')
+})
+
 test('the choice stays, and the flat map is one press away', async ({ company, page }) => {
   await company.open()
   await enter(page)

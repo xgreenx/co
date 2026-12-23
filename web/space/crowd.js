@@ -26,8 +26,9 @@ export function crowd(flock, spot) {
   let life = {}
 
   function stand() {
-    const nobody = { members: [] }
-    all.stand(standings(parts.members ?? nobody, parts.tasks ?? { tasks: [], unread: 0 }, life.moves ?? { asks: [], messages: [], more: false }))
+    const { members: staff, tasks } = parts
+    // Without the tasks nobody has a place yet, and all would start at the sun.
+    all.stand(staff && tasks ? standings(staff, tasks, life.moves ?? { asks: [], messages: [], more: false }) : [])
   }
 
   return {

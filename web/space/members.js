@@ -18,6 +18,8 @@
  * @property {number} seat its angle round that place
  * @property {Spot} at
  * @property {Spot} to
+ * @property {{ at: Spot, radius: number } | undefined} stood where its place was last, for one whose planet is gone
+ * @property {string | undefined} visit the task an act sends it to, until it sets out
  * @property {{ from: Spot, since: number, takes: number } | undefined} flight
  * @property {{ whom: string | null, until: number } | undefined} speech whom: null for the owner
  * @property {number} until it stays where an act brought it, up to this second
@@ -46,8 +48,15 @@ export function members(spot) {
   let known
   let clock = 0
 
-  /** Its place, or the sun when its task has no planet. @param {Member} one */
-  const home = ({ place }) => spot(place) ?? spot(null)
+  /** The task when it has a planet, else the sun. @param {string | null} task */
+  const placed = (task) => (spot(task) ? task : null)
+
+  /** Its place; where that was once its planet is gone. @param {Member} one */
+  function home(one) {
+    const here = spot(one.place)
+    if (here) one.stood = { at: { x: here.at.x, y: here.at.y, z: here.at.z }, radius: here.radius }
+    return here ?? one.stood
+  }
 
   /** Where it hovers. @param {Member} one @returns {Spot} */
   function hover(one) {
@@ -73,7 +82,7 @@ export function members(spot) {
   function send(one, place) {
     if (one.place === place) return
     const seat = free(place)
-    Object.assign(one, { place, seat })
+    Object.assign(one, { place, seat, stood: undefined })
     const goal = hover(one)
     const far = Math.hypot(goal.x - one.at.x, goal.y - one.at.y, goal.z - one.at.z)
     one.flight = { from: one.at, since: clock, takes: Math.min(FLIGHT.most, Math.max(FLIGHT.least, far / FLIGHT.speed)) }
@@ -94,8 +103,8 @@ export function members(spot) {
         }
         /** @type {Member} */
         const fresh = {
-          now, place: now.task, seat: free(now.task), at: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 },
-          flight: undefined, speech: undefined, until: 0,
+          now, place: placed(now.task), seat: free(placed(now.task)), at: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 },
+          stood: undefined, visit: undefined, flight: undefined, speech: undefined, until: 0,
         }
         fresh.at = hover(fresh)
         all.set(now.name, fresh)
@@ -112,17 +121,21 @@ export function members(spot) {
         const one = act.act === 'fly' ? all.get(act.who) : act.act === 'say' ? all.get(act.from) : undefined
         if (!one) continue
         if (act.act === 'say') one.speech = { whom: act.to[0] ?? null, until: clock + SPEECH }
-        if (act.act === 'fly' && spot(act.task)) {
-          one.until = clock + FLIGHT.most + VISIT
-          if (flying() < AT_ONCE) send(one, act.task)
-        }
+        if (act.act === 'fly') one.visit = act.task
       }
     },
 
     /** @param {number} dt seconds @param {boolean} [still] each is where it belongs at once @returns {Flier[]} */
     step(dt, still = false) {
       clock += dt
-      for (const one of all.values()) if (!one.flight && clock >= one.until && (still || flying() < AT_ONCE)) send(one, one.now.task)
+      for (const one of all.values()) {
+        if (one.flight || (!still && flying() >= AT_ONCE)) continue
+        if (one.visit && spot(one.visit)) {
+          one.until = clock + FLIGHT.most + VISIT
+          send(one, one.visit)
+        } else if (clock >= one.until || !spot(one.place)) send(one, placed(one.now.task))
+        one.visit = undefined
+      }
       return [...all.values()].map((one) => {
         const { name, role, state } = one.now
         const goal = hover(one)
