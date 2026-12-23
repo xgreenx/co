@@ -3,7 +3,7 @@
 
 use co_core::{At, PullRequestRef};
 use co_github::{MergeState, MergeStatus, Note, ReviewDecision, SearchHit};
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::fmt;
 
 use crate::blank;
@@ -128,6 +128,30 @@ impl fmt::Display for Blocked {
     }
 }
 
+/// The title of a PR or an issue, as the board shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Title {
+    /// One of the repository's own people, the App or the owner opened it: its text.
+    Inside(String),
+    /// Anyone else did: the board says so in the text's place.
+    Outside,
+}
+
+impl fmt::Display for Title {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Title::Inside(text) => text,
+            Title::Outside => "from outside",
+        })
+    }
+}
+
+impl Serialize for Title {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(self)
+    }
+}
+
 /// An open PR or issue as `gh search` gives it, with whom it is assigned to, the task that links it, the comment on
 /// our PR that waits on our answer, and what keeps a PR to merge from merging now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,7 +159,7 @@ pub struct Item {
     /// Its page.
     pub url: String,
     /// Its title.
-    pub title: String,
+    pub title: Title,
     /// Who opened it.
     pub author: String,
     /// When it was opened.
@@ -183,10 +207,15 @@ impl Item {
 
 impl From<SearchHit> for Item {
     fn from(hit: SearchHit) -> Self {
+        let inside = hit.opened_inside();
         let labels: Vec<String> = hit.labels.into_iter().map(|label| label.name).collect();
         Item {
             url: hit.url,
-            title: hit.title,
+            title: if inside {
+                Title::Inside(hit.title)
+            } else {
+                Title::Outside
+            },
             author: hit.author.login.to_string(),
             created: hit.created_at,
             updated: hit.updated_at,
@@ -209,7 +238,7 @@ impl From<SearchHit> for Item {
 #[derive(Serialize)]
 pub(crate) struct Row<'i> {
     url: &'i str,
-    title: &'i str,
+    title: &'i Title,
     author: &'i str,
     created: At,
     updated: At,

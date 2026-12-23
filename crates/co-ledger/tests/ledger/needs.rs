@@ -10,8 +10,8 @@ use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, Pu
 use co_fixtures::github::{Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Activity, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
-use co_ledger::needs::{Blocked, Item, Needs, OWNERS, Project, Question, Reads};
+use co_github::{Activity, Association, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
+use co_ledger::needs::{Blocked, Item, Needs, OWNERS, Project, Question, Reads, Title};
 use co_ledger::reminders::{LOG, Reminders};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
@@ -223,6 +223,7 @@ fn hit(url: &str, created: f64, updated: f64) -> Hit {
         author: Account {
             login: Login::from(OWNER_LOGIN),
         },
+        author_association: Association::Member,
         created_at: ago(created),
         updated_at: ago(updated),
         labels: Vec::new(),
@@ -237,6 +238,11 @@ struct Hit(SearchHit);
 impl Hit {
     fn by(mut self, author: &str) -> Hit {
         self.0.author.login = Login::from(author);
+        self
+    }
+
+    fn outside(mut self) -> Hit {
+        self.0.author_association = Association::Outside;
         self
     }
 
@@ -1020,5 +1026,36 @@ fn a_reminder_shows_on_the_board() -> Outcome {
     )?;
     fs::write(log.join("events.jsonl"), format!("{line}\n"))?;
     assert_eq!(case.needs()?.reminders, [reminder]);
+    Ok(())
+}
+
+/// Break: take each title as it comes, or tell the App and the owner by their tie to the repository.
+#[test]
+fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
+    let mut case = Case::new();
+    let review = [
+        hit(REVIEW_NEW, 1.0, 1.0).by("someone").outside(),
+        hit(REVIEW_OLD, 208.0, 100.0).by("someone").outside(),
+        hit(STALE_PR, 1.0, 1.0).by("cy"),
+        hit(OTHER_PR, 1.0, 1.0).by(APP).outside(),
+        hit(STACKED, 1.0, 1.0).by(OWNER_LOGIN).outside(),
+    ];
+    case.found(
+        SearchKind::Prs,
+        &format!("--review-requested={OWNER_LOGIN}"),
+        hits(review),
+    );
+    let needs = case.needs()?;
+    let outside: Vec<&str> = needs
+        .review
+        .iter()
+        .chain(&needs.old_review)
+        .filter(|item| item.title == Title::Outside)
+        .map(|item| item.url.as_str())
+        .collect();
+    assert_eq!(outside, [REVIEW_NEW, REVIEW_OLD]);
+    let text = needs.text();
+    assert_eq!(text.matches("from outside").count(), 2, "{text}");
+    assert_eq!(text.matches("title of").count(), 3, "{text}");
     Ok(())
 }

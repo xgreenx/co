@@ -40,7 +40,7 @@ mod reads {
 
     #[test]
     fn a_search_hit_reads_github_s_z_times() {
-        let answer = r#"[{"url": "https://github.com/o/r/pull/1", "title": "t", "author": {"login": "a"},
+        let answer = r#"[{"url": "https://github.com/o/r/pull/1", "title": "t", "author": {"login": "a"}, "authorAssociation": "NONE",
             "createdAt": "2026-11-02T16:00:00Z", "updatedAt": "2026-11-03T08:30:00Z", "labels": [], "assignees": [],
             "isDraft": false}]"#;
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
