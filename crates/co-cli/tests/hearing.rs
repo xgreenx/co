@@ -269,14 +269,14 @@ fn a_hold_appended_since_the_last_look_is_heard_at_once() {
 }
 
 #[test]
-fn a_manager_waits_out_its_quiet_window_and_every_other_member_a_minute() {
+fn a_manager_waits_out_its_quiet_window_and_every_other_member_none() {
     let company = Company::new();
     let hearing = company.hearing();
     assert_eq!(
         hearing.look().quiet(&Company::session(MANAGER)),
         Duration::from_secs(300)
     );
-    assert_eq!(hearing.look().quiet(&Company::session(DEV)), Duration::from_secs(60));
+    assert_eq!(hearing.look().quiet(&Company::session(DEV)), Duration::ZERO);
 }
 
 #[test]

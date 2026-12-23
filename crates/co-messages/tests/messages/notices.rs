@@ -269,6 +269,7 @@ fn recipient(key: &str, name: &str) -> Recipient {
         name: MemberName(name.to_owned()),
         session: session(key),
         rang: false,
+        due: None,
         deaf: None,
     }
 }

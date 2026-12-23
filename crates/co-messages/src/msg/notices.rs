@@ -423,6 +423,7 @@ impl WatcherNotice {
                     .map(|session| Recipient {
                         name: MemberName(directory.label(session.as_str()).to_owned()),
                         rang: sent.prompts() && room.parked(session.as_str()),
+                        due: None,
                         session,
                         deaf: None,
                     })

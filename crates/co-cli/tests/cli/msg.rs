@@ -207,6 +207,7 @@ fn recipient(name: &str, rang: bool) -> Recipient {
         name: MemberName(name.to_owned()),
         session: session(&format!("local_{name}")),
         rang,
+        due: None,
         deaf: None,
     }
 }
@@ -234,10 +235,14 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
 }
 
 #[test]
-fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_and_whose_session_rang() {
+fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_rang_and_when_another_wakes() {
+    let later = Recipient {
+        due: Some("2026-12-17T16:31:38+00:00".parse().expect("a moment")),
+        ..recipient("dev-4", false)
+    };
     let sent = SentTo {
         id: id("M-74007"),
-        to: vec![recipient("dev-3", true), recipient("dev-4", false)],
+        to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
         passed_over: Vec::new(),
     };
@@ -254,7 +259,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_and_whose_session
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
         ran.out,
-        "sent M-74007 to developer: dev-3, dev-4; rang the session of dev-3\n"
+        "sent M-74007 to developer: dev-3, dev-4; rang the session of dev-3; wakes dev-4 at 16:31:38Z\n"
     );
     assert_eq!(ran.code, ExitCode::SUCCESS);
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);

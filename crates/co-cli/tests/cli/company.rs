@@ -111,6 +111,7 @@ impl Post {
             name: MemberName(outgoing.address.replace("local_", "dry-")),
             session: outgoing.address.parse().expect("a session"),
             rang: true,
+            due: None,
             deaf: None,
         };
         SentTo {
