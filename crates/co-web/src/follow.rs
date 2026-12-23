@@ -33,15 +33,22 @@ struct State {
     asking: bool,
     /// How many asks have ended.
     asks: u64,
-    /// Why the last ask brought nothing.
+    /// Why the last ask that ended brought nothing.
     failed: Option<NoAnswer>,
+}
+
+impl State {
+    /// The marks, once they are others than the `known` ones.
+    fn news(&self, known: Option<Marks>) -> Option<Marks> {
+        self.marks.filter(|marks| known != Some(*marks))
+    }
 }
 
 impl Follower {
     /// Other marks than the `known` ones once there are any, or the same when the daemon's wait ends.
     pub(crate) fn follow(&self, known: Option<Marks>, daemon: &dyn Daemon) -> Result<Marks, NoAnswer> {
         let mut state = self.lock();
-        if let Some(marks) = state.marks.filter(|marks| known != Some(*marks)) {
+        if let Some(marks) = state.news(known) {
             return Ok(marks);
         }
         if state.pages >= PAGES {
@@ -56,40 +63,17 @@ impl Follower {
                 .unwrap_or_else(PoisonError::into_inner);
         } else {
             state.asking = true;
-            state.failed = Some(NoAnswer::Silent);
+            let (held, moved) = (state.marks, state.moved);
             drop(state);
-            let asking = Asking(self);
-            self.ask(daemon);
-            drop(asking);
+            Asking::of(self).ask(held, moved, daemon);
             state = self.lock();
         }
         state.pages -= 1;
-        match state.failed {
-            Some(reason) => Err(reason),
-            None => state.marks.ok_or(NoAnswer::Silent),
-        }
-    }
-
-    /// Asks the daemon once for all the pages, and keeps what came of it.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "it sets the pace of the asks; it waits for nothing"
-    )]
-    fn ask(&self, daemon: &dyn Daemon) {
-        let (known, moved) = {
-            let state = self.lock();
-            (state.marks, state.moved)
-        };
-        if let Some(moved) = moved {
-            thread::sleep(PACE.saturating_sub(moved.elapsed()));
-        }
-        let poll = FollowRoute::POLL;
-        let answer = daemon::ask::<FollowRoute>(daemon, &Follow { known, poll }, DEADLINE);
-        let mut state = self.lock();
-        state.failed = answer.as_ref().err().map(NoAnswer::from);
-        if let Ok(Followed::Marks(marks)) = answer {
-            state.marks = Some(marks);
-            state.moved = Some(Instant::now());
+        // A page may wake after a later ask has failed: what its own ask brought still counts.
+        match (state.news(known), state.failed) {
+            (Some(marks), _) => Ok(marks),
+            (None, Some(reason)) => Err(reason),
+            (None, None) => state.marks.ok_or(NoAnswer::Silent),
         }
     }
 
@@ -98,14 +82,49 @@ impl Follower {
     }
 }
 
-/// The ask that runs for all the pages. Its end wakes them, however it ends.
-struct Asking<'f>(&'f Follower);
+/// The ask that runs for all the pages. Its end keeps what came of it and wakes them, after a panic too.
+struct Asking<'f> {
+    follower: &'f Follower,
+    outcome: Result<Followed, NoAnswer>,
+}
+
+impl Asking<'_> {
+    /// An ask that has no answer yet.
+    fn of(follower: &Follower) -> Asking<'_> {
+        Asking {
+            follower,
+            outcome: Err(NoAnswer::Silent),
+        }
+    }
+
+    /// Asks the daemon for other marks than the `held` ones, which moved at `moved`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "it sets the pace of the asks; it waits for nothing"
+    )]
+    fn ask(mut self, held: Option<Marks>, moved: Option<Instant>, daemon: &dyn Daemon) {
+        if let Some(moved) = moved {
+            thread::sleep(PACE.saturating_sub(moved.elapsed()));
+        }
+        let ask = Follow {
+            known: held,
+            poll: FollowRoute::POLL,
+        };
+        let answer = daemon::ask::<FollowRoute>(daemon, &ask, DEADLINE);
+        self.outcome = answer.map_err(|unanswered| NoAnswer::from(&unanswered));
+    }
+}
 
 impl Drop for Asking<'_> {
     fn drop(&mut self) {
-        let mut state = self.0.lock();
+        let mut state = self.follower.lock();
+        state.failed = self.outcome.err();
+        if let Ok(Followed::Marks(marks)) = self.outcome {
+            state.marks = Some(marks);
+            state.moved = Some(Instant::now());
+        }
         state.asking = false;
         state.asks += 1;
-        self.0.ended.notify_all();
+        self.follower.ended.notify_all();
     }
 }
