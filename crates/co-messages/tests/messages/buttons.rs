@@ -20,6 +20,7 @@ use jiff::Timestamp;
 
 use crate::door::Desk;
 use crate::press::{HEAD, Page, merge, runs};
+use crate::word_mail::Post;
 
 /// A pull request no button is about.
 const OTHER: u64 = 13;
@@ -260,6 +261,7 @@ fn a_refused_press_has_its_button_read_again_soon() {
         door: desk.door.clone(),
         pressing: list.page.pressing.clone(),
         buttons: list.buttons.clone(),
+        words: Post::new().mail,
     };
     list.after(Duration::ZERO);
     let LastStand::Read(Stand::Ready(ready)) = list.stand(1) else {

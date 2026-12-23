@@ -12,6 +12,7 @@ use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
 use co_review::company::{Company as Review, NewTask, Pin};
+use co_review::holds::Untold;
 use co_store::board::{BoardRoute, Form};
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
@@ -91,6 +92,7 @@ impl NewArgs {
             store,
             session: company.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
         };
         let new = NewTask {
             title: &self.title,
@@ -133,6 +135,7 @@ impl ReposArgs {
             store,
             session: company.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
         };
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
@@ -228,6 +231,7 @@ impl MoveArgs {
             store,
             session: company.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
         };
         co.place(self.id.as_str(), self.to)?;
         Ok(())

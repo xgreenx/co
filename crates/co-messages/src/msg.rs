@@ -9,6 +9,7 @@ pub mod gate;
 pub mod held;
 pub mod moved;
 pub mod notices;
+pub mod pr_hold;
 pub mod press;
 pub mod prompt;
 pub mod reads;

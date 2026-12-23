@@ -141,6 +141,13 @@ pub(crate) struct Shared {
     copies: Copies,
 }
 
+impl Shared {
+    /// Forgets what the pages read: something was written.
+    pub(crate) fn forget(&self) {
+        self.copies.forget();
+    }
+}
+
 /// The answer of a route that only reads.
 fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
     within::<R>(ask, daemon, DEADLINE)

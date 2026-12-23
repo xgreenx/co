@@ -23,7 +23,7 @@ use thiserror::Error;
 
 use crate::store::{Store, StoreError};
 use crate::task::{Staffing, Task};
-use proof::Proven;
+use proof::{Proven, Unlifted};
 
 mod directory;
 mod hire;
@@ -88,7 +88,7 @@ pub enum Change {
     Held {
         /// When.
         at: At,
-        /// The prompt that says it.
+        /// The prompt that says it, or the number of the owner's word.
         entry: String,
         /// Its words.
         words: String,
@@ -222,7 +222,7 @@ pub struct Member {
 pub struct Hold {
     /// When it was recorded.
     pub at: At,
-    /// The prompt.
+    /// The prompt, or the number of the owner's word.
     pub entry: String,
     /// Its words.
     pub words: String,
@@ -304,10 +304,9 @@ impl fmt::Display for Left<'_> {
 }
 
 /// Who is on the staff now: each hire, less each fire, in the order hired; the sessions that left it and were not hired
-/// again; the name each session was last hired under; the hold that stands; the prompts
-/// that lifted a hold or a stop; by
-/// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not; and each
-/// revoke the watcher read in a member's conversation.
+/// again; the name each session was last hired under; the hold that stands; the prompts that lifted a hold or a stop; by
+/// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not, and what each
+/// was said with; how this machine's builds go; and each revoke the watcher read in a member's conversation.
 #[derive(Clone, Default, PartialEq)]
 pub struct Roster {
     members: Vec<Member>,
@@ -315,8 +314,10 @@ pub struct Roster {
     names: BTreeMap<String, String>,
     /// The sessions fired, or replaced by the hire of another under their name, that hold no other place on the staff.
     pub fired: BTreeSet<String>,
-    /// The hold that stands.
+    /// The hold that stands, as the owner said it last.
     pub hold: Option<Hold>,
+    /// The newest holds that no lift has ended.
+    unlifted: Unlifted,
     /// Each word on how this machine's builds go, the last one the one that stands; empty before the first.
     pub quiet: Vec<Quieted>,
     /// The prompts that lifted a hold or a stop.
@@ -327,6 +328,8 @@ pub struct Roster {
     pub revokes: Vec<Prompted>,
     /// When the owner's latest hold began, lifted or not.
     last_held: Option<At>,
+    /// The prompts and the words that said a hold, lifted or not.
+    holds: BTreeSet<String>,
 }
 
 impl FromStr for Roster {
@@ -394,8 +397,13 @@ impl Roster {
                 }
             }
             Change::Held { at, entry, words } => {
-                self.hold = Some(Hold { at, entry, words });
-                self.last_held = Some(at);
+                self.holds.insert(entry.clone());
+                if self.hold.is_none() {
+                    self.last_held = Some(at);
+                }
+                let hold = Hold { at, entry, words };
+                self.unlifted.add(&hold);
+                self.hold = Some(hold);
             }
             Change::Quiet(quieted) => self.quiet.push(quieted),
             Change::Revoked { at, entry, words } => {
@@ -415,7 +423,10 @@ impl Roster {
                 self.lifts.insert(entry);
                 match stops {
                     Some(Stops { said, members }) => self.lifted.extend(members.into_iter().map(|m| (m, said))),
-                    None => self.hold = None,
+                    None => {
+                        self.hold = None;
+                        self.unlifted = Unlifted::default();
+                    }
                 }
             }
             Change::Other => {}
@@ -484,12 +495,13 @@ impl Roster {
         self.members.iter().find(|m| m.session == session)
     }
 
-    /// The owner's hold of all work at `now`, on `proof`. A hold that stands refuses a second with its own line.
+    /// The owner's hold of all work at `now`, on `proof`, also while one stands, so that nothing the owner said before
+    /// lifts it. A hold that stands refuses, with its own line, words that said a hold already.
     pub fn hold(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Hold, Refusal> {
-        if let Some(stands) = &self.hold {
+        let Proven { entry, words, .. } = proof.any()?;
+        if let Some(stands) = self.hold.as_ref().filter(|_| self.held_by(&entry)) {
             return Err(Refusal::new(stands.to_string()));
         }
-        let Proven { entry, words, .. } = proof.any()?;
         Ok(Hold {
             at: At::exact(now),
             entry,
@@ -497,12 +509,12 @@ impl Roster {
         })
     }
 
-    /// The hold's end at `now`, on `proof`, said after the hold began; each prompt or word lifts once.
+    /// The hold's end at `now`, on `proof`, said after the hold; each prompt or word lifts once.
     pub fn lift(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Change, Refusal> {
         let Some(hold) = &self.hold else {
             return Err(Refusal::new("no hold stands"));
         };
-        let Proven { entry, words, .. } = proof.after(Timestamp::from(hold.at), "hold", &self.lifts)?;
+        let Proven { entry, words, .. } = proof.after_hold(hold, self.unlifted, &self.lifts)?;
         Ok(Change::Lifted {
             at: At::exact(now),
             entry,
@@ -536,9 +548,14 @@ impl Roster {
         })
     }
 
-    /// When the owner's latest hold began, lifted or not.
+    /// When the owner's latest hold began, lifted or not, however often it was said again since.
     pub fn last_held(&self) -> Option<At> {
         self.last_held
+    }
+
+    /// Whether the prompt or the word `entry` said a hold, lifted or not.
+    pub fn held_by(&self, entry: &str) -> bool {
+        self.holds.contains(entry)
     }
 
     /// The sessions no work or notice goes to: the fired, and the members `limits` keep off.
