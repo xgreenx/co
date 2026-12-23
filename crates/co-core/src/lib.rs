@@ -39,6 +39,7 @@ mod replace;
 mod role;
 mod row_id;
 mod sha;
+pub mod shell;
 pub mod shlex;
 mod staff;
 mod subject;
@@ -55,11 +56,13 @@ pub use config::{
     PathRule, ProgramFile, ProjectName, ProjectNameError, Projects, Question, RoleSettings, Route, Routing, Ruling,
     Screens, StaffLimits, Stored, UnknownWord, Unnamed, UnnamedError, VersionsReport, WakeServers, Work,
 };
+pub use config::{Front, Lane, Lanes};
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
-    Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, Message, Moved, Pinned, PrHeld, PrLinked,
-    PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved, Resolved, RouteName, Routed, RunGranted,
-    Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Verdict, WindowGranted, json_lines,
+    Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message, Moved, Paused,
+    Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved, Resolved,
+    Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Verdict,
+    WindowGranted, json_lines,
 };
 pub use git_dir::GitDir;
 pub use globs::Globs;

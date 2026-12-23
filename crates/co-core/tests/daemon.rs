@@ -606,7 +606,8 @@ fn a_line_of_another_build_is_refused_even_when_its_request_does_not_parse() {
         "{refused}"
     );
     assert!(
-        refused.contains(&format!("{LAUNCHD_PREFIX}.daemon")) && refused.contains("bin/co harness reload"),
+        refused.contains(&format!("{LAUNCHD_PREFIX}.daemon"))
+            && refused.contains(&format!("{LAUNCHD_PREFIX}.harness.<member>")),
         "{refused}"
     );
 }

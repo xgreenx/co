@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Body, Line, Moved, Orbit};
+use co_core::{Body, Line, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
 use co_page::tasks::{Filled, OpenTask, OpenTasks};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
@@ -129,6 +129,29 @@ fn the_open_tasks_come_by_orbit() {
     assert!(tasks.iter().all(|task| task.filled.is_none() && task.goal.is_none()));
     let last: Vec<_> = tasks.iter().map(|task| task.last).collect();
     assert_eq!(last, [at(1), at(0)]);
+}
+
+/// Break: count the pause from its second word, or answer a task nobody set as one whose merges need the owner.
+#[test]
+fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner() {
+    let word = |id: &str| id.parse().expect("a word");
+    let paused = |id| -> Body { Paused { word: word(id) }.into() };
+    let resumed = || -> Body { Resumed { word: word("W-0003") }.into() };
+    let set = |on| -> Body { MergesWithoutOwner { on, decision: None }.into() };
+    let after = |bodies: Vec<Body>| {
+        let page = Page::open();
+        for (second, body) in (1..).zip(bodies) {
+            page.log("T-0001", second, "local_manager", body);
+        }
+        let task = page.standing().remove(0);
+        (task.paused, task.merges_without_owner)
+    };
+
+    assert_eq!(after(Vec::new()), (None, true));
+    let twice = || vec![paused("W-0001"), paused("W-0002"), set(false)];
+    assert_eq!(after(twice()), (Some(at(1)), false));
+    let on_again = [twice(), vec![resumed(), set(true)]].concat();
+    assert_eq!(after(on_again), (None, true));
 }
 
 /// A listed task, a listed row and a row that names either leave no trace, not in the counts either. Break: count a row

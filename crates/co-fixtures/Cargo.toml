@@ -4,6 +4,7 @@ description = "Test drivers the co crates' suites share: a temporary task store,
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]

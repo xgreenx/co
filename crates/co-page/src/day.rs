@@ -298,6 +298,9 @@ impl Reader {
                 (Did::Resolved, vec![blocker.as_str(), decision.as_str()])
             }
             Body::Unassigned(_)
+            | Body::Paused(_)
+            | Body::Resumed(_)
+            | Body::MergesWithoutOwner(_)
             | Body::Joined(_)
             | Body::Routed(_)
             | Body::LearnedOwed(_)

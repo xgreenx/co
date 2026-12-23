@@ -16,8 +16,6 @@ use crate::stamp::UtcDay;
 use crate::tokens::{Tokens, round4};
 use crate::turn::Turn;
 
-/// The roles whose work on a task is a review.
-const REVIEW_ROLES: [&str; 3] = ["reviewer", "code-owner", "security-auditor"];
 /// The manager's role: its turns cover every task, so one naming none is tied to none.
 const MANAGER: &str = "manager";
 
@@ -236,6 +234,8 @@ pub struct Charge<'a> {
     pub member: &'a Member,
     /// What for.
     pub kind: Use,
+    /// The tasks it gave a verdict on: there it was a review.
+    pub verdicts: &'a [String],
     /// The tokens.
     pub tokens: &'a Tokens,
     /// The UTC day its USD goes to; none for spend with no time, which no day counts.
@@ -288,6 +288,7 @@ impl Ledger {
             tasks,
             member,
             kind,
+            verdicts,
             tokens,
             day,
             agent,
@@ -310,7 +311,7 @@ impl Ledger {
             // A standing member on a task that does not list it is there to review, unless its role is on a brief.
             let here = if held.is_none() && self.briefed.contains(&role) {
                 role.clone()
-            } else if held.is_none() || REVIEW_ROLES.contains(&role.as_str()) {
+            } else if held.is_none() || verdicts.contains(task) {
                 Use::Review.to_string()
             } else {
                 kind.to_string()
