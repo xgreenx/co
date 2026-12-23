@@ -21,6 +21,7 @@ use crate::subject::Repo;
 
 mod approvals;
 mod guides;
+mod lanes;
 mod limits;
 mod merge;
 mod notes;
@@ -33,6 +34,7 @@ use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
 pub use guides::Guide;
 use guides::RecallFile;
+pub use lanes::{Front, Lane, Lanes};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
 pub use notes::ClosedTasks;
@@ -63,6 +65,8 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows.
 const PAGE: &str = "page.toml";
+/// What the machine's queue of builds and tests may start.
+const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
@@ -288,6 +292,11 @@ impl Build {
             read => read?,
         };
         Ok(listed.read(&self.checkout()))
+    }
+
+    /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
+    pub fn lanes(&self) -> Result<Lanes, ConfigError> {
+        self.toml(LANES)
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.

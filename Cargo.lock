@@ -426,6 +426,7 @@ dependencies = [
  "co-reader",
  "co-review",
  "co-roles",
+ "co-run",
  "co-session",
  "co-staff",
  "co-store",
@@ -663,6 +664,22 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "co-run"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "co-sys",
+ "jiff",
+ "nix",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

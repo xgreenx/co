@@ -1,0 +1,162 @@
+//! A run's own process: it waits for its turn, runs its command and records how that ended.
+
+use std::fs::File;
+use std::io;
+use std::os::fd::AsFd;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+
+use co_core::{Clock, Pid, Refusal};
+use jiff::Timestamp;
+
+use crate::entry::{End, Entry};
+use crate::runs::{Runs, RunsError};
+use crate::tree::Files;
+
+/// The owner's stop of all work, which holds the queue too.
+pub trait Stop {
+    /// Whether it holds. One that cannot be read holds.
+    fn holds(&self) -> bool;
+    /// Waits until it may have been lifted.
+    fn lifted(&self) -> Result<(), Refusal>;
+}
+
+/// Why a run's process gave up.
+#[derive(Debug, thiserror::Error)]
+pub enum TurnError {
+    /// The queue's folder.
+    #[error(transparent)]
+    Runs(#[from] RunsError),
+    /// Its place was not handed to it.
+    #[error("run {0} has no place here: `co run add` starts it")]
+    NoPlace(u64),
+    /// Its lock.
+    #[error("the run's lock: {0}")]
+    Lock(io::Error),
+    /// The stop's end cannot be heard.
+    #[error("{0}")]
+    Stop(Refusal),
+}
+
+impl From<TurnError> for Refusal {
+    fn from(error: TurnError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
+/// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
+#[derive(Debug)]
+pub struct Turn {
+    runs: Runs,
+    entry: Entry,
+    lock: File,
+}
+
+impl Turn {
+    /// Takes the place that [`Place::hand_to`](crate::Place::hand_to) gave this process: `place` is its lock.
+    pub fn take(runs: Runs, entry: Entry, place: impl AsFd) -> Result<Turn, TurnError> {
+        let lock = File::from(place.as_fd().try_clone_to_owned().map_err(TurnError::Lock)?);
+        if !runs.is_place(entry.id, &lock)? || lock.try_lock().is_err() {
+            return Err(TurnError::NoPlace(entry.id));
+        }
+        let process = Pid::own().read().map(|process| process.start());
+        let turn = Turn {
+            runs,
+            entry: Entry { process, ..entry },
+            lock,
+        };
+        turn.runs.write(&turn.entry)?;
+        Ok(turn)
+    }
+
+    /// Waits for the run's turn: until none it takes turns with runs or goes first, and no stop holds. False when
+    /// somebody took it out meanwhile.
+    pub fn wait(&mut self, stop: &impl Stop, clock: &impl Clock) -> Result<bool, TurnError> {
+        loop {
+            if self.runs.taken_out(self.entry.id)?.is_some() {
+                return Ok(false);
+            }
+            if let Some(other) = self.runs.ahead(&self.entry)? {
+                self.runs.gone(&other)?;
+                continue;
+            }
+            if stop.holds() {
+                stop.lifted().map_err(TurnError::Stop)?;
+                continue;
+            }
+            let order = self.runs.order()?;
+            let first = self.runs.ahead(&self.entry)?.is_none() && !stop.holds();
+            if first && self.runs.taken_out(self.entry.id)?.is_none() {
+                self.entry.started = Some(clock.now().into());
+                self.runs.write(&self.entry)?;
+                return Ok(true);
+            }
+            drop(order);
+        }
+    }
+
+    /// Runs the command, through `script` where its repository has one, and records how it ended.
+    pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<End, TurnError> {
+        let end = if self.entry.what.command.is_empty() {
+            self.hold(clock)
+        } else {
+            self.command(script)?
+        };
+        self.entry.ended = Some(clock.now().into());
+        self.entry.end = Some(end.clone());
+        self.runs.write(&self.entry)?;
+        drop(self.lock);
+        Ok(end)
+    }
+
+    /// Holds the queue until the hold's time; without one, until somebody takes it out.
+    fn hold(&self, clock: &impl Clock) -> End {
+        // Nothing is ever sent: the wait ends at the time, or with the process.
+        let (never, time) = mpsc::channel::<()>();
+        match self.entry.what.until {
+            Some(until) => {
+                let left = Timestamp::from(until).duration_since(clock.now());
+                drop(time.recv_timeout(left.try_into().unwrap_or_default()));
+            }
+            None => drop(time.recv()),
+        }
+        drop(never);
+        End::Released
+    }
+
+    fn command(&self, script: Option<PathBuf>) -> Result<End, TurnError> {
+        let what = &self.entry.what;
+        let mut command = match (script, &what.tree) {
+            (Some(script), Some(tree)) => {
+                let mut command = Command::new(script);
+                command
+                    .arg("--tree")
+                    .arg(tree.as_str())
+                    .arg(&what.clone)
+                    .arg("--")
+                    .args(&what.command);
+                command
+            }
+            _ => {
+                match Files::of(&what.clone) {
+                    Ok(now) if Some(&now.tree) == what.tree.as_ref() => {}
+                    Ok(_) => return Ok(End::Moved),
+                    Err(error) => return Ok(End::Unstarted(error.to_string())),
+                }
+                let mut command = Command::new(&what.command[0]);
+                command.args(&what.command[1..]);
+                command
+            }
+        };
+        // What the command starts holds this lock too, so the queue waits for it should this process be killed. As the
+        // standard input it goes with a server the command leaves behind, which closes its own.
+        let build = self.runs.build(self.entry.id)?;
+        let ended = command.current_dir(&what.clone).stdin(Stdio::from(build)).status();
+        Ok(match ended {
+            Ok(status) if status.success() => End::Passed,
+            Ok(status) => End::Failed(status.code()),
+            Err(error) => End::Unstarted(error.to_string()),
+        })
+    }
+}
