@@ -127,15 +127,15 @@ impl<D: Daemon + Sync> Server<D> {
         let Some(question) = Question::named(name) else {
             return Ok(Answer::NotFound);
         };
-        match door.lets(false)? {
-            Ok(true) => {}
-            Ok(false) => return Ok(Answer::Forbidden),
-            Err(reason) => return Ok(Answer::Without(reason)),
+        if let Some(shut) = door.shut()? {
+            return Ok(shut);
         }
         let answer = question.ask(query, &self.daemon, &self.follower);
         // A wait for a change is long enough for the browser to be taken out meanwhile.
-        if matches!(question, Question::Follow) && !matches!(door.lets(false)?, Ok(true)) {
-            return Ok(Answer::Forbidden);
+        if matches!(question, Question::Follow)
+            && let Some(shut) = door.shut()?
+        {
+            return Ok(shut);
         }
         Ok(answer.map_or_else(
             |reason| {

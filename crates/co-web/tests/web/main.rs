@@ -28,6 +28,7 @@ use tempfile::TempDir;
 #[derive(Clone, Default)]
 struct Door {
     shut: Arc<AtomicBool>,
+    silent: Arc<AtomicBool>,
     looks: Arc<Mutex<Vec<Look>>>,
 }
 
@@ -48,7 +49,15 @@ impl Door {
         looks.into_iter().map(|look| look.uses).collect()
     }
 
+    /// Answers no look from now on, as a daemon that starts anew.
+    fn falls_silent(&self) {
+        self.silent.store(true, Ordering::SeqCst);
+    }
+
     fn answer(&self, ask: &RawValue) -> Result<Box<RawValue>, Unanswered> {
+        if self.silent.load(Ordering::SeqCst) {
+            return Err(Unanswered::NotRunning);
+        }
         let look: Look = serde_json::from_str(ask.get()).expect("the route's own ask");
         let inside = look.pass == Door::pass() && !self.shut.load(Ordering::SeqCst);
         self.looks.lock().expect("the looks").push(look);
@@ -466,23 +475,25 @@ fn a_load_of_the_page_is_a_use_and_a_question_is_none() {
     assert_eq!(company.door.uses(), [true, false]);
 }
 
-/// Break: look only as the wait begins, and a browser taken out meanwhile hears of the next change.
+/// Break: look only as the wait begins, and a browser taken out meanwhile hears of the next change; or take a daemon that
+/// starts anew for a no, and its page goes to a door that nobody opens.
 #[test]
-fn a_browser_taken_out_while_it_waits_hears_of_no_change() {
-    let (daemon, asks, reply) = Waits::new();
-    let door = daemon.door.clone();
-    let page = Page::of(daemon);
-    thread::scope(|scope| {
-        let waits = scope.spawn(|| page.get("/answers/page.follow"));
-        asks.recv().expect("the ask");
-        door.shut();
-        reply.send(Reply::Answer(Followed::Marks(marks(1)))).expect("a reply");
-        let answer = waits.join().expect("the page");
-        assert_eq!(
-            (answer.status.as_str(), answer.body.as_str()),
-            ("HTTP/1.1 403 Forbidden", "")
-        );
-    });
+fn a_wait_ends_with_another_look() {
+    for (meanwhile, status) in [
+        (Door::shut as fn(&Door), "HTTP/1.1 403 Forbidden"),
+        (Door::falls_silent, "HTTP/1.1 502 Bad Gateway"),
+    ] {
+        let (daemon, asks, reply) = Waits::new();
+        let door = daemon.door.clone();
+        let page = Page::of(daemon);
+        thread::scope(|scope| {
+            let waits = scope.spawn(|| page.get("/answers/page.follow"));
+            asks.recv().expect("the ask");
+            meanwhile(&door);
+            reply.send(Reply::Answer(Followed::Marks(marks(1)))).expect("a reply");
+            assert_eq!(waits.join().expect("the page").status, status);
+        });
+    }
 }
 
 /// What the browsers send of themselves.

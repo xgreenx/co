@@ -230,6 +230,9 @@ pub enum DoorError {
     /// The owner did not type it to this manager.
     #[error("nobody typed {0} into your session since that browser asked: a code counts only as the owner types it")]
     Untyped(EntryCode),
+    /// It stands in what the owner sent this manager, but pasted.
+    #[error("{0} was pasted into your session: a code counts only as the owner types it, so ask them to type it")]
+    Pasted(EntryCode),
     /// Another browser has the name.
     #[error("another browser is let in as {0}")]
     Taken(BrowserLabel),
@@ -499,14 +502,15 @@ impl Door {
         self.manages(asking)?;
         let since = self.shown(&code)?;
         let typed = self.chats.typed(asking.member.as_str())?;
-        let prompt = typed
+        let mut shown = typed
             .iter()
-            .find(|prompt| {
-                prompt.person
-                    && Timestamp::try_from(prompt.at).is_ok_and(|at| at >= since)
-                    && code.stands_in(&prompt.own())
-            })
-            .ok_or_else(|| DoorError::Untyped(code.clone()))?;
+            .filter(|prompt| prompt.person && Timestamp::try_from(prompt.at).is_ok_and(|at| at >= since))
+            .filter(|prompt| code.stands_in(&prompt.words));
+        let pasted = shown.clone().next().is_some();
+        let prompt = shown.find(|prompt| code.stands_in(&prompt.own())).ok_or_else(|| {
+            let why = if pasted { DoorError::Pasted } else { DoorError::Untyped };
+            why(code.clone())
+        })?;
 
         let now = self.clock.now();
         let mut guests = self.guests()?;
