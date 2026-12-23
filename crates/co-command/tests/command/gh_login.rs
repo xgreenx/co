@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
+use std::process::Command;
 
 use tempfile::TempDir;
 
@@ -41,7 +42,7 @@ impl Mint for NoInstallation {
     }
 }
 
-/// A folder with a fake gh: the aliases `pc: pr comment`, `v: pr view` and the shell alias `sh`, and `gh repo view`
+/// A folder with a fake gh: the aliases `pc: pr comment`, `v: pr view`, `p: pr`, `w: pr --web` and the shell alias `sh`, and `gh repo view`
 /// answering the folder's repository, or failing where it has none.
 struct GhFolder {
     dir: TempDir,
@@ -57,11 +58,17 @@ impl GhFolder {
             None => "echo 'no git remotes found' >&2; exit 1".to_owned(),
         };
         let script = format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n'alias list') printf '%s\\n' 'pc: pr comment' 'v: pr view' \
+            "#!/bin/sh\ncase \"$1 $2\" in\n'alias list') printf '%s\\n' 'pc: pr comment' 'v: pr view' 'p: pr' 'w: pr --web' \
              \"sh: '!gh pr merge 9'\" ;;\n'repo view') {view} ;;\nesac\n"
         );
         gh.script(&script).expect("the fake gh");
         GhFolder { dir, gh }
+    }
+
+    /// Runs git in the folder.
+    fn git(&self, args: &[&str]) {
+        let ran = Command::new("git").args(args).current_dir(self.dir.path()).status();
+        assert!(ran.expect("git runs").success(), "git {args:?}");
     }
 
     /// The environment the real gh gets for `gh args`, the member's own GH_TOKEN and GH_REPO in `given`.
@@ -174,6 +181,63 @@ fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_th
 }
 
 #[test]
+fn a_folder_whose_remotes_name_one_repository_is_not_asked_of_gh() {
+    let comment = ["pr", "comment", "9", "-b", "x"];
+    let asked_of_gh = "app-token-for-owner/asked";
+    let cases: [(&[(&str, &str)], &str); 9] = [
+        (
+            &[("remote.origin.url", "https://github.com/Ada/Company.git")],
+            "app-token-for-ada/company",
+        ),
+        (
+            &[("remote.origin.url", "git@github.com:ada/company.git")],
+            "app-token-for-ada/company",
+        ),
+        (
+            &[("remote.origin.url", "ssh://git@github.com/ada/company")],
+            "app-token-for-ada/company",
+        ),
+        (
+            &[
+                ("remote.origin.url", "https://github.com/ada/company"),
+                ("remote.origin.gh-resolved", "base"),
+                ("remote.second.url", "https://github.com/ada/company.git"),
+            ],
+            "app-token-for-ada/company",
+        ),
+        (
+            &[
+                ("remote.origin.url", "https://github.com/ada/company"),
+                ("remote.upstream.url", "https://github.com/grace/company"),
+            ],
+            asked_of_gh,
+        ),
+        (
+            &[
+                ("remote.origin.url", "https://github.com/ada/company"),
+                ("remote.origin.gh-resolved", "grace/company"),
+            ],
+            asked_of_gh,
+        ),
+        (
+            &[("remote.origin.url", "https://github.com.example.org/ada/company")],
+            asked_of_gh,
+        ),
+        (&[("remote.origin.url", "/srv/github.com/ada/company")], asked_of_gh),
+        (&[], asked_of_gh),
+    ];
+    for (config, expected) in cases {
+        let folder = GhFolder::new(Some("Owner/Asked"));
+        folder.git(&["init", "-q"]);
+        for (key, value) in config {
+            folder.git(&["config", key, value]);
+        }
+        let env = folder.env(&comment, &[], &App::default()).expect("an environment");
+        assert_eq!(token(&env), Some(OsStr::new(expected)), "{config:?}");
+    }
+}
+
+#[test]
 fn a_write_in_a_folder_gh_names_no_repository_for_gets_no_token() {
     let folder = GhFolder::new(None);
     let app = App::default();
@@ -197,7 +261,7 @@ fn a_repository_the_app_cannot_write_fails_the_call() {
 fn gh_auth_runs_only_as_status_without_a_token_flag() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
-    let forms: [&[&str]; 13] = [
+    let forms: [&[&str]; 14] = [
         &["auth", "token"],
         &["auth", "token", "-h", "github.com"],
         &["auth", "status", "-t"],
@@ -205,6 +269,7 @@ fn gh_auth_runs_only_as_status_without_a_token_flag() {
         &["auth", "status", "--show-token=true"],
         &["auth", "status", "-at"],
         &["auth", "status", "-h", "github.com", "-t"],
+        &["auth", "status", "-h", "-R", "-t"],
         &["auth", "login", "--with-token"],
         &["auth", "refresh", "-s", "repo"],
         &["auth", "setup-git"],
@@ -226,10 +291,11 @@ fn gh_auth_runs_only_as_status_without_a_token_flag() {
         why(&["auth", "status", "-at"]),
         Err(format!("gh auth status with a token flag {reason}"))
     );
-    let statuses: [&[&str]; 4] = [
+    let statuses: [&[&str]; 5] = [
         &["auth", "status"],
         &["auth", "status", "-a"],
         &["auth", "status", "-h", "github.com"],
+        &["auth", "status", "-hgithub.com"],
         &["auth", "status", "--hostname", "github.com"],
     ];
     for args in statuses {
@@ -249,12 +315,9 @@ fn gh_auth_runs_only_as_status_without_a_token_flag() {
 fn gh_config_runs_only_list_and_get_of_the_keys_gh_documents() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
-    let forms: [&[&str]; 19] = [
+    let forms: [&[&str]; 16] = [
         &["config", "get", "oauth_token"],
-        &["config", "--host", "github.com", "get", "oauth_token"],
-        &["config", "-h", "github.com", "get", "oauth_token"],
-        &["config", "-h", "github.com", "get", "user"],
-        &["config", "--host", "github.com", "set", "oauth_token", "x"],
+        &["config", "get", "-R", "oauth_token", "git_protocol"],
         &["config", "get", "--", "oauth_token"],
         &["config", "get"],
         &["config", "get", "-h", "github.com", "oauth_token"],
@@ -299,12 +362,6 @@ fn gh_config_runs_only_list_and_get_of_the_keys_gh_documents() {
             .expect("a documented key's read runs");
         assert_eq!(token(&env), None, "{args:?} runs on the owner's login");
     }
-    assert!(
-        folder
-            .env(&["config", "--host", "github.com", "get", "git_protocol"], &[], &app)
-            .is_ok(),
-        "a documented key runs with the host before the verb"
-    );
 }
 
 /// A gh wrapper the shim takes for the real gh, which calls gh back, runs the shim inside itself without end. Each gh
@@ -335,4 +392,69 @@ fn the_shim_counts_its_nesting_and_stops_at_its_bound() {
         .env(&["pr", "view"], &[(NESTED, at.as_str())], &app)
         .expect_err("refused");
     assert!(refused.to_string().contains("calls gh back"), "{refused}");
+}
+
+/// gh's flags stand after the verb, in a call and in what an alias expands to; `-R`, `--repo` and `--help` may stand
+/// before it. Break: let `GhCall::word` skip any flag.
+#[test]
+fn a_flag_before_the_verb_is_refused() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let app = App::default();
+    let calls: [(&[&str], &str); 18] = [
+        (&["auth", "--hostname", "github.com", "status"], "--hostname"),
+        (&["auth", "-u", "me", "status"], "-u"),
+        (&["--user", "me", "auth", "status"], "--user"),
+        (&["config", "--host", "github.com", "get", "git_protocol"], "--host"),
+        (&["config", "-h", "github.com", "list"], "-h"),
+        (
+            &["pr", "--body", "view", "comment", "5", "--body", "x", "-R", "o/r"],
+            "--body",
+        ),
+        (
+            &["issue", "--title", "list", "create", "--title", "x", "-R", "o/r"],
+            "--title",
+        ),
+        (&["pr", "--body=x", "comment", "5"], "--body"),
+        (&["pr", "--title", "view", "create", "--body", "x"], "--title"),
+        (&["pr", "--body", "merge", "comment", "5"], "--body"),
+        (&["-X", "pr", "api", "repos/o/r"], "-X"),
+        (&["pr", "--version", "view", "comment", "5"], "--version"),
+        (&["-R", "o/r", "pr", "-b", "view", "comment", "5"], "-b"),
+        (&["--", "pr", "comment", "5"], "--"),
+        (&["", "pr", "comment", "5"], ""),
+        (&["pr", "", "comment", "5"], ""),
+        (&["p", "--body", "view", "comment", "5"], "--body"),
+        (&["w", "view", "comment", "5"], "--web"),
+    ];
+    for (args, early) in calls {
+        let refused = folder.env(args, &[], &app);
+        assert!(
+            matches!(&refused, Err(ShimError::EarlyFlag(flag)) if flag == early),
+            "{args:?}: {refused:?}"
+        );
+    }
+    let why = folder
+        .env(&["pr", "--body", "view", "comment", "5"], &[], &app)
+        .expect_err("refused");
+    assert!(why.to_string().starts_with("put the flags after the verb"), "{why}");
+    assert_eq!(
+        app.asked.borrow().as_slice(),
+        [] as [String; 0],
+        "no App token was minted"
+    );
+    let runs: [&[&str]; 10] = [
+        &["-R", "o/r", "pr", "list"],
+        &["-Ro/r", "pr", "list"],
+        &["pr", "-R", "o/r", "list"],
+        &["pr", "--repo=o/r", "merge", "5"],
+        &["pr", "--repo", "o/r", "comment", "5", "--body", "x"],
+        &["p", "-R", "o/r", "list"],
+        &["--version"],
+        &["pr", "--help"],
+        &["api", "-X", "GET", "repos/o/r"],
+        &["api", "--method", "GET", "repos/o/r"],
+    ];
+    for args in runs {
+        assert!(folder.env(args, &[], &app).is_ok(), "{args:?} runs");
+    }
 }

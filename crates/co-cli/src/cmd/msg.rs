@@ -20,9 +20,10 @@ pub use wait::{Timeout, Wait};
 use crate::Company;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{Build, CompanySession, Env, Home, MergeTable, Refusal, System};
+use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, Refusal, System};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
+use co_review::company::Company as Reviews;
 use co_staff::wake::CLAUDE_CHILD;
 use co_store::roster::Session;
 use co_store::store::Store;
@@ -70,11 +71,20 @@ impl Command for MsgArgs {
                 let company = &ctx.company;
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
+                let places = |pr: &PullRequestRef, head: &str| {
+                    let github = company.github()?;
+                    let mut co = Reviews {
+                        carry: Box::new(company.carry(&github)?),
+                        ..company.acting(company.reader()?)?
+                    };
+                    Ok(co.empty_places(&github, pr, head)?)
+                };
                 let daemon = desk.daemon()?;
                 msg.run(&mut Mail {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
+                    places: &places,
                     home: &desk.home,
                     session: &desk.session,
                     filtered: company.filtered(),
@@ -201,6 +211,10 @@ pub type Opener<'a> = dyn Fn() -> Result<Box<dyn GitHub>, Refusal> + 'a;
 /// Reads how each repository merges from approvals.toml, only where a subcommand needs it.
 pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 
+/// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
+/// approve counts there.
+pub type EmptyPlaces<'a> = dyn Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'a;
+
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {
     /// The co daemon.
@@ -209,6 +223,8 @@ pub struct Mail<'a> {
     pub github: &'a Opener<'a>,
     /// Reads the merge method a merge line quotes and the test runs it should name.
     pub merges: &'a Merges<'a>,
+    /// Reads the reviews a merge line's pull request lacks.
+    pub places: &'a EmptyPlaces<'a>,
     /// The member's home: its co command and its wait's record.
     pub home: &'a Home,
     /// The caller's session.

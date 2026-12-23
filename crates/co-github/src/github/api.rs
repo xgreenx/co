@@ -2,12 +2,13 @@
 
 use std::collections::HashSet;
 
-use co_core::{PullRequestRef, Repo};
+use co_core::{Command, PullRequestRef, Repo};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
 use crate::github::error::GitHubError;
 use crate::github::graphql::{Annotated, Answer, Batch, Fragment, Nodes};
+use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::rest::{Jobs, RunJob};
 use crate::github::{ByPr, Result};
@@ -30,12 +31,14 @@ pub(crate) fn quoted_path(text: &str) -> String {
 /// `gh`, asked for text, JSON, REST routes and GraphQL.
 pub(crate) struct Api {
     pub(crate) tool: Tool,
+    pub(crate) pauses: Pauses,
 }
 
 impl Api {
     /// What `gh <args>` prints; an error when it fails.
     pub(crate) fn run(&self, args: &[&str]) -> Result<String> {
-        self.tool.command(args).answer(&self.tool.process)
+        self.pauses
+            .ask(Quota::of(args), || self.tool.command(args).answer(&self.tool.process))
     }
 
     /// What `gh <args>` prints, read as JSON.
@@ -90,7 +93,12 @@ impl Api {
         let fields: Vec<String> = fields.map(|(name, text)| format!("{name}={text}")).collect();
         let args = ["api", "graphql"].into_iter();
         let args: Vec<&str> = args.chain(fields.iter().flat_map(|field| ["-f", field])).collect();
-        let command = self.tool.command(&args);
+        self.pauses
+            .ask(Quota::GraphQl, || self.answered(&self.tool.command(&args)))
+    }
+
+    /// The data of the GraphQL query `command` sends.
+    fn answered<T: DeserializeOwned>(&self, command: &Command<'_>) -> Result<T> {
         let done = command.within(&self.tool.process)?;
         let out = if done.stdout.is_empty() { "{}" } else { &done.stdout };
         let answer: Answer<T> = serde_json::from_str(out).map_err(|e| GitHubError::Failed {

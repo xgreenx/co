@@ -39,13 +39,13 @@ impl State {
 impl Company<'_> {
     /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
     /// `approves` the owner's approval goes first.
-    pub fn merge_of(&self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
+    pub fn merge_of(&mut self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
         let standing = self.state(github, pr)?.standing;
         let request = MergeRequest {
             pr: pr.clone(),
             sha: Self::head(pr, &standing.ci.head)?,
             joint: false,
-            read: true,
+            read: None,
         };
         Ok(Act::Merge {
             how: self.method(&request, &standing.merge)?,
@@ -57,7 +57,7 @@ impl Company<'_> {
     }
 
     /// The approval of `pr` at the commit it ends at now.
-    pub fn approval_of(&self, github: &impl GitHub, pr: &PullRequestRef) -> Result<Act, CompanyError> {
+    pub fn approval_of(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<Act, CompanyError> {
         let standing = self.state(github, pr)?.standing;
         Ok(Act::Approve {
             pr: pr.clone(),
@@ -83,7 +83,7 @@ impl Company<'_> {
     }
 
     /// Any act as the owner reads it before a press, from what `github` tells now.
-    pub fn look_at(&self, github: &Gh, buttons: &Buttons, act: &Act) -> Result<Look, CompanyError> {
+    pub fn look_at(&mut self, github: &Gh, buttons: &Buttons, act: &Act) -> Result<Look, CompanyError> {
         match self.before_press(github, buttons, act)? {
             Some(look) => Ok(look),
             None => Ok(Fixed { github, buttons }.look(act)?),
@@ -91,11 +91,11 @@ impl Company<'_> {
     }
 
     /// `act` as its owner reads it before a press, from what `github` tells now; none for an act that is no pull
-    /// request's. A merge has a button once nothing stops it but what the owner reads there, or the approval that the
-    /// press gives first. An approval has one while the pull request is open at the act's head, and what keeps that
-    /// from merging is read with it.
+    /// request's. A merge has a button once nothing stops it but what the owner reads there, a missing review
+    /// included, or the approval that the press gives first. An approval has one while the pull request is open at the
+    /// act's head, and what keeps that from merging is read with it.
     pub fn before_press(
-        &self,
+        &mut self,
         github: &impl GitHub,
         buttons: &Buttons,
         act: &Act,
@@ -121,7 +121,7 @@ impl Company<'_> {
             pr: pr.clone(),
             sha: head.clone(),
             joint: false,
-            read: true,
+            read: None,
         };
         let stops = match self.stops(github, &request, &state) {
             Err(CompanyError::Unsettled(pr)) => vec![Stop {
@@ -130,9 +130,15 @@ impl Company<'_> {
             }],
             told => told?,
         };
-        let (approval, blocks): (Vec<Stop>, Vec<Stop>) =
-            stops.into_iter().partition(|stop| stop.kind == StopKind::Approval);
-        let blocks = blocks.into_iter().map(|stop| stop.why);
+        let (mut approval, mut reviews, mut blocks) = (Vec::new(), Vec::new(), Vec::new());
+        for Stop { kind, why } in stops {
+            match kind {
+                StopKind::Approval => approval.push(why),
+                StopKind::Review => reviews.push(why),
+                StopKind::ToRead => {} // a note below, also while GitHub works the merge out
+                StopKind::ForGood => blocks.push(why),
+            }
+        }
 
         let files = match github.pr_files(pr) {
             Err(GitHubError::Capped { .. }) => {
@@ -146,8 +152,10 @@ impl Company<'_> {
         let mut notes = Vec::new();
         if approvers.is_empty() {
             notes.push("No reviewer approved this commit.".to_owned());
+        } else {
+            notes.extend(reviews);
         }
-        notes.extend(state.unread());
+        notes.extend(state.unread(None));
         let mut why = Vec::new();
         match merges {
             Some((base, how)) => {
@@ -158,7 +166,7 @@ impl Company<'_> {
                     ));
                 }
                 why.extend(blocks);
-                why.extend(approval.into_iter().filter(|_| !approves).map(|stop| stop.why));
+                why.extend(approval.into_iter().filter(|_| !approves));
                 why.extend(state.refuses(pr, how));
                 if approves && by_itself {
                     why.push(format!(
@@ -194,7 +202,7 @@ impl Company<'_> {
         if !approvers.is_empty() {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
-        if let Ruling::Owner(why) = self.ruling(pr, head, &files, &state) {
+        if let Ruling::Owner(why) = self.ruling(pr, &files, &state) {
             more.push(ShownPart::new("It needs you for", Self::plain(why)));
         }
         more.extend(meaning.says().map(|says| ShownPart::new("What it does", says)));

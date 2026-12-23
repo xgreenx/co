@@ -3,10 +3,10 @@
 
 use std::fmt;
 
-use co_core::{At, Decision, PrState, PullRequestRef, Refusal};
+use co_core::{At, Decision, Group, PrState, PullRequestRef, Refusal, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
-use co_store::task::{Task, Tasks};
+use co_store::task::{OwnChecks, Task, Tasks, Turn};
 use indexmap::IndexMap;
 
 use crate::company::{Company, CompanyError};
@@ -44,10 +44,42 @@ pub struct LastVerdict {
 /// What `co pr state` prints.
 #[derive(Clone, Debug)]
 pub struct State {
+    /// When it was read, by the store's clock, before the first answer: `co pr merge --read` takes it back.
+    pub at: At,
     /// The PR as GitHub has it.
     pub standing: Standing,
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     pub reviews: Option<(String, Vec<LastVerdict>)>,
+    /// What the approves that count at the head come to, given there or carried to it.
+    pub approved: Approved,
+}
+
+/// What the approves that count at a PR's head come to.
+#[derive(Clone, Debug, Default)]
+pub struct Approved {
+    /// Each check that a role's last verdict there says, where it approves, by the role.
+    checks: Vec<(String, String)>,
+    /// The review groups the PR needs that none of them meets; none while they do not name what it needs.
+    pub missing: Option<Vec<Group>>,
+}
+
+impl Approved {
+    /// Whether an approve of `role` carries `check`.
+    pub fn say(&self, role: &str, check: &str) -> bool {
+        self.checks.iter().any(|(by, said)| by == role && said == check)
+    }
+
+    /// Why `pr` lacks a review its change needs, if it does.
+    pub fn lacks(&self, pr: &PullRequestRef) -> Option<String> {
+        match self.missing.as_deref() {
+            Some([]) => None,
+            Some(groups) => {
+                let positions = Turn::positions(groups);
+                Some(format!("{pr} has no approve of {positions} that counts at its head."))
+            }
+            None => Some(format!("{pr} has no approve that counts at its head.")),
+        }
+    }
 }
 
 impl Standing {
@@ -181,12 +213,66 @@ impl LastVerdict {
 
 impl Company<'_> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
-    pub fn state(&self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
-        let reviews = self.reviews(pr)?;
+    pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+        let at = At::from(self.store.now());
+        let standing = Standing::read(github, pr)?;
         Ok(State {
-            standing: Standing::read(github, pr)?,
-            reviews,
+            at,
+            approved: self.approved(github, pr, &standing.ci.head)?,
+            reviews: self.reviews(pr)?,
+            standing,
         })
+    }
+
+    /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
+    pub(crate) fn approved(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &str,
+    ) -> Result<Approved, CompanyError> {
+        let (url, listing) = (pr.to_string(), self.store.tasks()?);
+        let Some(task) = listing.task_of(&url) else {
+            return Ok(Approved::default());
+        };
+        let links = listing.tasks.iter().filter(|task| task.prs.contains_key(&url));
+        let own = OwnChecks {
+            config: self.config,
+            github,
+            allowed: OwnChecks::<()>::allowed(&self.config.approvals.merge, pr, links),
+        };
+        let mut turns = task.turns(self.carry.as_mut());
+        let missing = turns.missing(pr, head, &own)?;
+        let last: IndexMap<&str, &Verdict> = turns
+            .ballots(&url, Some(head), None)?
+            .into_iter()
+            .map(|((_, role), verdict)| (role, verdict))
+            .collect();
+        let approves = last.into_iter().filter(|(_, last)| last.decision == Decision::Approve);
+        let checks = approves
+            .flat_map(|(role, last)| last.checks.iter().map(move |check| (role.to_owned(), check.clone())))
+            .collect();
+        Ok(Approved { checks, missing })
+    }
+
+    /// The review groups `pr` needs with no approve that counts at `head`, its author's own left out; none while no task
+    /// links it, or no approve counts there.
+    pub fn empty_places(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &str,
+    ) -> Result<Option<Vec<Group>>, CompanyError> {
+        let listing = self.store.tasks()?;
+        let Some(task) = listing.task_of(&pr.to_string()) else {
+            return Ok(None);
+        };
+        let own = OwnChecks {
+            config: self.config,
+            github,
+            allowed: false,
+        };
+        Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
 
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task

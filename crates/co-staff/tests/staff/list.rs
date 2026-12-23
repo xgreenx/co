@@ -98,6 +98,7 @@ impl Staff {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: None,
