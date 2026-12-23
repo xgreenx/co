@@ -1442,6 +1442,7 @@ fn only_the_files_the_services_read_once_restart_them() {
     assert_eq!(
         others,
         [
+            "buttons.toml",
             "harness.toml",
             "memory.toml",
             "notes.toml",
