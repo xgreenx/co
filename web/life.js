@@ -20,7 +20,7 @@ export function standings({ members }, { tasks }, { asks }) {
   const first = firstTasks(tasks)
   return members.map(({ name, role, state }) => {
     const working = state === 'working'
-    const ask = working ? undefined : last(asks.filter((ask) => ask.from === name))
+    const ask = working ? undefined : last(asks.filter((ask) => ask.from === name && ask.state === 'waiting'))
     const now = working ? 'work' : ask ? 'wait' : 'rest'
     return { name, role, state: now, task: ask?.task ?? first.get(name)?.id ?? null, to: ask?.to ?? null }
   })
@@ -31,7 +31,7 @@ export function standings({ members }, { tasks }, { asks }) {
  * @param {Moves['asks']} asks
  */
 function last(asks) {
-  return asks.reduce((/** @type {Moves['asks'][number] | undefined} */ a, b) => (a ? a : b), undefined)
+  return asks.reduce((/** @type {Moves['asks'][number] | undefined} */ a, b) => (a && a.since >= b.since ? a : b), undefined)
 }
 
 /**
@@ -41,7 +41,7 @@ function last(asks) {
  * @returns {Act[]}
  */
 export function acts(events, messages) {
-  return [...events.flatMap((e, i) => did(e).map((act) => ({ ...act, id: `${i} ${act.id}` }))), ...messages.map(said)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  return [...events.flatMap(did), ...messages.map(said)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
 
 /**
@@ -61,7 +61,7 @@ function did(event) {
   const { at, task, by } = event
   const id = [at, task, event.kind, 'pr' in event ? event.pr : 'to' in event ? event.to : ''].join(' ')
   /** @param {string | null} who @returns {Act[]} */
-  const fly = (who) => (who ? [{ id: `${id} fly`, at, act: 'fly', who, task }] : [])
+  const fly = (who) => [{ id: `${id} fly`, at, act: 'fly', who: who ?? 'nobody', task }]
   switch (event.kind) {
     case 'created':
       return [{ id, at, act: 'planet', task, what: 'born' }]
