@@ -511,30 +511,44 @@ fn a_prs_commits_come_whole_from_every_page() {
     assert!(call.contains(&format!("repos/{repo}/pulls/114/commits?per_page=100")));
 }
 
-/// Break: take an open PR, whose `merge_commit_sha` is GitHub's trial merge, or another repository's for one.
+/// Break: take an open PR, another repository's or the PR itself for one below, or name one once a commit.
 #[test]
-fn a_commit_names_the_merged_prs_that_hold_it() {
-    let when = r#""2026-12-23T18:26:40Z""#;
-    let repo = &reference(READABLE).repo;
-    let pr = |number: u64, of: &str, merged_at: &str| {
+fn the_merged_prs_a_pr_stands_on_come_from_its_commits() {
+    let pr = reference(READABLE);
+    let holder = |number: u64, of: &str, merged: bool| {
+        let landed = match merged {
+            true => format!(r#"{{"oid": "{OLD}"}}"#),
+            false => "null".to_owned(),
+        };
         format!(
-            r#"{{"number": {number}, "head": {{"sha": "{HEAD}"}}, "base": {{"ref": "main", "repo": {{"full_name": "{of}"}}}}, "merged_at": {merged_at}, "merge_commit_sha": "{OLD}"}}"#
+            r#"{{"number": {number}, "merged": {merged}, "headRefOid": "{HEAD}", "baseRefName": "main", "baseRepository": {{"nameWithOwner": "{of}"}}, "mergeCommit": {landed}}}"#
         )
     };
-    let listed = [
-        pr(8, repo.as_str(), "null"),
-        pr(9, "else/where", when),
-        pr(7, repo.as_str(), when),
+    let repo = pr.repo.as_str();
+    let commit = |holders: &[String]| {
+        let holders = holders.join(", ");
+        format!(r#"{{"commit": {{"associatedPullRequests": {{"nodes": [{holders}]}}}}}}"#)
+    };
+    let commits = [
+        commit(&[
+            holder(8, repo, false),
+            holder(9, "else/where", true),
+            holder(7, repo, true),
+        ]),
+        commit(&[holder(7, repo, true), holder(pr.number, repo, true)]),
     ];
-    let script = ScriptedGh::new(&[Answer::ok(format!("[{}]", listed.join(", ")))]);
+    let answer = format!(
+        r#"{{"data": {{"p0": {{"pullRequest": {{"commits": {{"nodes": [{}]}}}}}}}}}}"#,
+        commits.join(", ")
+    );
+    let script = ScriptedGh::new(&[Answer::ok(answer)]);
     let merged = Merged {
         number: 7,
         head: sha(HEAD),
         base: "main".into(),
         landed: sha(OLD),
     };
-    assert_eq!(script.gh().merged_with(repo, &sha(OLD)).expect("the PRs"), [merged]);
-    assert!(script.calls()[0].contains(&format!("repos/{repo}/commits/{OLD}/pulls?per_page=100")));
+    assert_eq!(script.gh().merged_below(&pr).expect("the PRs"), [merged]);
 }
 
 /// GitHub sends a null commit once a force-push dropped it, and a null user for a deleted account. Break: the fields

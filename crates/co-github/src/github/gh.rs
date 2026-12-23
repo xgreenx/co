@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::iter;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, MergedBelowRaw, SettledRaw, StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::process::{Run, Tool};
@@ -22,8 +23,8 @@ use crate::github::pull_request::{
     Merged, Note, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, HoldingPr, ListedIssue, MergeBase, Pull, Repository,
-    Review, Runs, Side, Standing, Written,
+    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Repository, Review, Runs,
+    Side, Standing, Written,
 };
 use crate::github::{ByPr, GitHub, Merger, Result};
 
@@ -340,26 +341,9 @@ impl GitHub for Gh {
         Ok(commits.into_iter().map(|commit| commit.sha).collect())
     }
 
-    fn merged_with(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Merged>> {
-        let holding: Vec<HoldingPr> = self
-            .api
-            .list(&format!("repos/{repo}/commits/{sha}/pulls?per_page=100"))?;
-        Ok(holding
-            .into_iter()
-            .filter(|pr| pr.merged_at.is_some())
-            .filter(|pr| {
-                let of = pr.base.repo.as_ref();
-                of.is_some_and(|of| of.full_name.eq_ignore_ascii_case(repo.as_str()))
-            })
-            .filter_map(|pr| {
-                Some(Merged {
-                    number: pr.number,
-                    head: pr.head.sha,
-                    base: pr.base.name,
-                    landed: pr.merge_commit_sha?,
-                })
-            })
-            .collect())
+    fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>> {
+        let mut read = self.api.pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?;
+        Ok(read.remove(pr).map(|raw| raw.others(pr)).unwrap_or_default())
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {

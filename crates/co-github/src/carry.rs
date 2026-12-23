@@ -383,14 +383,7 @@ impl<'a> Carry<'a> {
     /// The head `merge` carries on `pr`, or None.
     fn carried(&mut self, pr: &PullRequestRef, merge: &Sha) -> Result<Option<Sha>> {
         let repo = &pr.repo;
-        let parents = match self.known.parents(repo, merge) {
-            Some(parents) => parents,
-            None => {
-                let parents = self.github.parents(repo, merge)?;
-                self.known.keep_parents(repo, merge, &parents);
-                parents
-            }
-        };
+        let parents = self.parents(repo, merge)?;
         let [head, merged] = parents.as_slice() else {
             return Ok(None);
         };
@@ -500,32 +493,37 @@ impl<'a> Carry<'a> {
         Ok(fits == 1)
     }
 
-    /// The PRs merged into `base` that hold the first commit of `pr`: one that stood on another begins with that one's
-    /// commits.
+    /// The other PRs merged into `base` that commits of `pr` belong to: a PR holds the commits of one it stood on.
     fn below(&mut self, pr: &PullRequestRef, base: &Base, head: &str) -> Result<Vec<Below>> {
         let key = (pr.clone(), head.to_owned(), base.tip.clone());
         if let Some(kept) = self.read.below.get(&key) {
             return Ok(kept.clone());
         }
-        let commits = self.github.pr_commits(pr)?;
-        let merged = match commits.first() {
-            Some(first) => self.github.merged_with(&pr.repo, first)?,
-            None => Vec::new(),
-        };
         let mut below = Vec::new();
-        for other in merged.into_iter().filter(|other| other.base == base.branch) {
-            let parents = self.github.parents(&pr.repo, &other.landed)?;
-            let Some(onto) = parents.into_iter().next() else {
+        for other in self.github.merged_below(pr)? {
+            if other.base != base.branch {
                 continue;
-            };
-            below.push(Below {
-                head: other.head,
-                landed: other.landed,
-                onto,
-            });
+            }
+            if let Some(onto) = self.parents(&pr.repo, &other.landed)?.into_iter().next() {
+                below.push(Below {
+                    head: other.head,
+                    landed: other.landed,
+                    onto,
+                });
+            }
         }
         self.read.below.put(key, below.clone());
         Ok(below)
+    }
+
+    /// The parents of `sha`, kept for every process once read.
+    fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
+        if let Some(parents) = self.known.parents(repo, sha) {
+            return Ok(parents);
+        }
+        let parents = self.github.parents(repo, sha)?;
+        self.known.keep_parents(repo, sha, &parents);
+        Ok(parents)
     }
 
     /// The PR's base branch and its tip, read once per `FRESH` unless held, so every comparison of a pass uses one tip.

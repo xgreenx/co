@@ -71,8 +71,8 @@ pub trait GitHub {
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha>;
     /// The PR's commits, oldest first; GitHub lists at most 250.
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>>;
-    /// The repository's own merged PRs whose commits hold commit `sha`.
-    fn merged_with(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Merged>>;
+    /// The other merged PRs of its repository that the PR's last 100 commits belong to.
+    fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>>;
     /// The PR's GitHub reviews, oldest first.
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>>;
     /// The comments on the PR's conversation, oldest first.

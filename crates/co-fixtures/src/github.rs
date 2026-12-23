@@ -86,7 +86,7 @@ pub struct FakeGitHub {
     pub main: BTreeSet<String>,
     /// Each PR's GitHub reviews by its link.
     pub posted: BTreeMap<String, Vec<GitHubReview>>,
-    /// The merged PRs, each holding the commits `clone` has before its head.
+    /// The merged PRs that commits of each other one belong to.
     pub landed: Vec<Merged>,
     /// Each PR's commits older than its head.
     pub older: BTreeMap<String, Vec<String>>,
@@ -734,12 +734,8 @@ impl GitHub for FakeGitHub {
         commits.iter().map(|sha| Self::sha(sha)).collect()
     }
 
-    fn merged_with(&self, _repo: &RepoName, sha: &Sha) -> Result<Vec<Merged>> {
-        let holds = |pr: &&Merged| {
-            let clone = self.clone.as_deref();
-            clone.is_some_and(|clone| Self::ancestor(clone, sha.as_str(), pr.head.as_str()))
-        };
-        Ok(self.landed.iter().filter(holds).cloned().collect())
+    fn merged_below(&self, _pr: &PullRequestRef) -> Result<Vec<Merged>> {
+        Ok(self.landed.clone())
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {

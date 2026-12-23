@@ -385,7 +385,7 @@ mod landed {
         case.git(&["checkout", "-q", "-b", "below"]);
         case.change(GATE_PY, 1, "the other PR's line", "the PR below");
         case.write(OTHER, &lines(&["its file"]));
-        let first = case.commit("its file");
+        case.commit("its file");
         case.on("feature");
         case.git(&["merge", "-q", "--ff-only", "below"]);
         let a = case.change(GATE_PY, 9, "x = 1", "the PR's line");
@@ -395,7 +395,6 @@ mod landed {
             a,
         };
         pair.head(&pair.a.clone());
-        pair.case.github.older.insert(URL.to_owned(), vec![first]);
         pair
     }
 
@@ -403,9 +402,7 @@ mod landed {
         /// The PR's head is `b`, with trunk at its tip now.
         fn head(&mut self, b: &str) {
             let tip = self.case.git(&["rev-parse", TRUNK]);
-            let older = self.case.github.older.clone();
             self.case.based(b, &tip);
-            self.case.github.older = older;
         }
 
         /// `below` lands on trunk as one commit, after `edit`.
