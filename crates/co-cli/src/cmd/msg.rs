@@ -13,6 +13,7 @@ pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
 pub use list::{List, Since};
 pub(crate) use send::Sent;
 pub use send::{BodyFile, Send};
+pub(crate) use wait::ANSWER_MARGIN;
 pub use wait::{Timeout, Wait};
 
 use crate::Company;

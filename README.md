@@ -9,7 +9,7 @@ Each member is a [Claude Code](https://code.claude.com/docs) session with a name
 | Tasks | one folder per task with its history, plan and blockers, on a git branch of the company's repository | `co task`, `co assign`, `co step`, `co plan`, `co block` |
 | Messages | an inbox for each member; a question stays open until it is answered, handed on or parked | `co msg`, `co next` |
 | Reviews | each reviewer's verdict on a pull request at one commit, and the merge | `co pr`, `co verdict`, `co queue` |
-| Decisions | the owner's words, found again before somebody asks twice | `co decision`, `co recall`, `co needs` |
+| Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
 | Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |

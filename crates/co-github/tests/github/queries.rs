@@ -293,6 +293,7 @@ fn a_dismissed_request_for_changes_holds_nothing() {
         association: Association::Member,
         bot: false,
         id: 1,
+        at: None,
     };
     assert_eq!(GitHubReview::vetoers(&[review(ReviewState::ChangesRequested)]), ["bo"]);
     assert!(GitHubReview::vetoers(&[review(ReviewState::Dismissed)]).is_empty());
@@ -303,7 +304,7 @@ fn a_dismissed_request_for_changes_holds_nothing() {
 fn a_review_keeps_a_line_break_of_unicode() {
     for mark in BREAKS {
         let line = format!(
-            r#"[{{"commit_id": "{HEAD}", "body": "a{mark}b", "state": "COMMENTED", "user": {{"login": "{BOT_LOGIN}", "type": "Bot"}}, "author_association": "NONE", "id": 1}}]"#
+            r#"[{{"commit_id": "{HEAD}", "body": "a{mark}b", "state": "COMMENTED", "user": {{"login": "{BOT_LOGIN}", "type": "Bot"}}, "author_association": "NONE", "id": 1, "submitted_at": "2026-12-17T10:00:00Z"}}]"#
         );
         let script = ScriptedGh::new(&[Answer::ok(line)]);
         let reviews = script.gh().reviews(&reference(READABLE)).expect("the reviews");
@@ -315,6 +316,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
             association: Association::Outside,
             bot: true,
             id: 1,
+            at: Some("2026-12-17T10:00:00+00:00".parse().expect("a moment")),
         };
         assert_eq!(reviews, [review], "{}", mark.escape_unicode());
     }

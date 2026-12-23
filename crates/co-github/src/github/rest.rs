@@ -121,6 +121,8 @@ pub(crate) struct Review {
     /// None once GitHub dropped the commit after a force-push.
     commit_id: Option<String>,
     state: ReviewState,
+    /// None for a pending review.
+    submitted_at: Option<Stamp>,
     #[serde(flatten)]
     written: Written,
 }
@@ -137,6 +139,7 @@ impl From<Review> for GitHubReview {
             association: writer.association(),
             author: writer.user.map(|user| user.login.to_string()).unwrap_or_default(),
             id: review.id,
+            at: review.submitted_at.map(|stamp| stamp.0),
         }
     }
 }

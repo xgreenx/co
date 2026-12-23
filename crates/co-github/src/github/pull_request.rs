@@ -291,9 +291,16 @@ pub struct GitHubReview {
     pub bot: bool,
     /// GitHub's id, in the order reviews are made.
     pub id: u64,
+    /// When it was submitted; none for one still pending.
+    pub at: Option<At>,
 }
 
 impl GitHubReview {
+    /// Whether the owner approved with it: his own word, neither an agent's under his login nor one he dismissed.
+    pub fn owner_approves(&self) -> bool {
+        self.author == OWNER_LOGIN && self.state == ReviewState::Approved && !self.from_agent()
+    }
+
     /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.
     pub fn from_agent(&self) -> bool {
         self.author == BOT_LOGIN || (self.author == OWNER_LOGIN && FirstLine::of(&self.body).signed_by_agent())

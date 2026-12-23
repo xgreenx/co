@@ -10,7 +10,7 @@ use std::time::Instant;
 use co_core::{At, PullRequestRef};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Merge, MessageId, Record};
+use super::record::{Ending, Merge, MessageId, Record};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -132,6 +132,13 @@ impl Room {
             |_, logged| logged,
         )
         .map_err(Unappended::flat)
+    }
+
+    /// Logs that `ending` of `pr` came at `at`, which takes each item waiting on it off the owner's list and tells the
+    /// managers who added them. A pull request no item waits on logs nothing.
+    pub fn end_items(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Result<(), MailroomError> {
+        self.append(|mailroom| Ok((mailroom.ending(pr, ending, at), ())), |_, ()| ())
+            .map_err(Unappended::flat)
     }
 
     /// Appends `records` as they are.

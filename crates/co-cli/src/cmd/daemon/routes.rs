@@ -8,6 +8,7 @@ use co_core::daemon::Handler;
 use co_core::{LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, Known};
 use co_messages::answer::Served;
+use co_messages::awaited;
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -157,7 +158,11 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<GateRoute, _>::of(sending, identify.clone())),
+            Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::AddRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::FollowRoute, _>::of(sending, identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),

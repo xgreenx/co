@@ -1,6 +1,6 @@
 //! The lines of the messages log: a message sent, a read mark, a meeting called and decided, an ask parked, a pull
-//! request an ask waits on settled, the ask gate switched, and the genesis line the daemon's own file starts with. Each
-//! line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
+//! request an ask waits on settled, the ask gate switched, an item put on the owner's list and taken off it, and the
+//! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
 use std::collections::BTreeSet;
@@ -371,6 +371,80 @@ pub struct Switch {
     pub at: At,
 }
 
+/// What a manager recommends the owner to answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Recommend {
+    /// Do it.
+    Yes,
+    /// Leave it.
+    No,
+}
+
+impl fmt::Display for Recommend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Recommend::Yes => "yes",
+            Recommend::No => "no",
+        })
+    }
+}
+
+/// An item a manager put on the owner's list: what waits on the owner now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Awaited {
+    /// Its number, 1 on, never used twice.
+    pub n: u32,
+    /// The manager's session.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// What the owner is asked to do.
+    pub what: String,
+    /// What the manager recommends.
+    pub recommend: Recommend,
+    /// The pull request that ends the item once it merges, closes or gets the owner's approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<PullRequestRef>,
+}
+
+/// What took an item off the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ending {
+    /// Its pull request merged, by this GitHub login; empty where GitHub names none.
+    Merged(String),
+    /// Its pull request closed unmerged.
+    Closed,
+    /// The owner, by this GitHub login, approved its pull request.
+    Approved(String),
+    /// The manager with this session took it off.
+    Removed(String),
+}
+
+impl fmt::Display for Ending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ending::Merged(by) if by.is_empty() => f.write_str("was merged"),
+            Ending::Merged(by) => write!(f, "was merged by {by}"),
+            Ending::Closed => f.write_str("was closed unmerged"),
+            Ending::Approved(by) => write!(f, "was approved by {by}"),
+            Ending::Removed(by) => write!(f, "was taken off by {by}"),
+        }
+    }
+}
+
+/// An item taken off the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedDone {
+    /// The item.
+    pub n: u32,
+    /// When what ended it came.
+    pub at: At,
+    /// What ended it.
+    pub ending: Ending,
+}
+
 /// One line of the messages log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -396,10 +470,24 @@ pub enum Record {
     Gated(Switch),
     /// The ask gate turned off.
     Ungated(Switch),
+    /// An item put on the owner's list.
+    Awaited(Awaited),
+    /// An item taken off it.
+    #[serde(rename = "awaited_done")]
+    AwaitedDone(AwaitedDone),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.
     Imported(Imported),
+    /// A line of a kind this co does not know, which a later one wrote: read past, and never written.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// The kind of a line, whichever it is.
+#[derive(Deserialize)]
+pub(crate) struct KindOf {
+    pub(crate) kind: String,
 }
 
 /// A record's line: the format's version, the record's kind and fields, then in the daemon's own file its chain, in the

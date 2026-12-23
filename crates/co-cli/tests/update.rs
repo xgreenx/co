@@ -33,7 +33,7 @@ use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
 use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::Sent;
+use co_messages::messages::record::{Ending, Sent};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard as Hears, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
@@ -1620,8 +1620,8 @@ impl Secrets for Counted {
 struct OpenPrs;
 
 impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<bool, Refusal> {
-        Ok(false)
+    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
+        Ok(None)
     }
 }
 
