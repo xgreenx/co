@@ -756,7 +756,7 @@ macro_rules! bodies {
             fn read(kind: &str, line: &str) -> Result<Option<Body>, serde_json::Error> {
                 Ok(Some(match kind {
                     $($kind => Body::$variant(serde_json::from_str(line)?),)*
-                    _ => return Ok(None),
+                    _ => return Err(serde::de::Error::custom("an unknown kind")),
                 }))
             }
 

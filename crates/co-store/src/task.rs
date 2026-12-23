@@ -446,7 +446,7 @@ impl Task {
     /// a place, then the closed ones. Tasks that tie go by id.
     pub fn by_orbit(&self, other: &Task) -> Ordering {
         let key = |task: &Task| (!task.open(), task.place().is_none(), task.place());
-        key(self).cmp(&key(other)).then_with(|| self.id.cmp(&other.id))
+        self.id.cmp(&other.id).then_with(|| key(self).cmp(&key(other)))
     }
 
     /// The link of each PR of it that neither merged nor closed.
