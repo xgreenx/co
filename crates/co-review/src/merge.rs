@@ -397,7 +397,7 @@ impl Company<'_> {
 
     /// How `request`'s PR merges: by a merge commit for a joint request, else as `build/approvals.toml` asks. Refused
     /// where its repo allows no such merge.
-    fn method(&self, request: &MergeRequest, merge: &MergeState) -> Result<MergeMethod, Refusal> {
+    pub(crate) fn method(&self, request: &MergeRequest, merge: &MergeState) -> Result<MergeMethod, Refusal> {
         let repo = &request.pr.repo;
         let (asked, by) = match request.joint {
             true => (AskedMethod::Merge, "a joint request"),
