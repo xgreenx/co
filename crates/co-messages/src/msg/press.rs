@@ -155,6 +155,14 @@ impl Drop for Held {
     }
 }
 
+/// Where a press comes from.
+struct Origin<'a> {
+    /// The browser that sent it, by the name it was let in under.
+    browser: &'a str,
+    /// The step of the pressed list that takes it; none for a press on its button alone.
+    moved: Option<Moved>,
+}
+
 /// A press that was written down and not started yet. Dropped, it starts nothing, and [`Pressing::read_again`] tells what
 /// stands there.
 #[must_use = "its act starts in `finish`"]
@@ -224,21 +232,14 @@ impl Pressing {
         if ready.shown.again.is_some() && !press.again {
             return Err(NotPressed::Asks(n));
         }
-        self.begin(item, ready, browser, None, held)
+        self.begin(item, ready, Origin { browser, moved: None }, held)
     }
 
-    /// Writes down the first step of what `ready` shows of `item`, for the list's step `moved` or for a press on it alone.
-    fn begin(
-        &self,
-        item: Item,
-        ready: Ready,
-        browser: &str,
-        moved: Option<Moved>,
-        held: Held,
-    ) -> Result<Begun, NotPressed> {
+    /// Writes down the first step of what `ready` shows of `item`, as a press from `origin`.
+    fn begin(&self, item: Item, ready: Ready, origin: Origin<'_>, held: Held) -> Result<Begun, NotPressed> {
         let first = ready.shown.act.steps().into_iter().next();
         let act = first.ok_or(NotPressed::NoButton(item.n))?;
-        let step = self.write_down(&item, browser, 0, act, moved)?;
+        let step = self.write_down(&item, origin, 0, act)?;
         Ok(Begun {
             pressing: self.clone(),
             item,
@@ -300,14 +301,8 @@ impl Pressing {
     /// Reads what stands there before `act`, the step `step` of the press on `item`, and writes it down, while the item
     /// stands on the list as the owner read it. The manager who added it is told of the first step, but for one that a
     /// pressed list takes: of that list they were told whole.
-    fn write_down(
-        &self,
-        item: &Item,
-        browser: &str,
-        step: usize,
-        act: Act,
-        moved: Option<Moved>,
-    ) -> Result<Step, NotPressed> {
+    fn write_down(&self, item: &Item, origin: Origin<'_>, step: usize, act: Act) -> Result<Step, NotPressed> {
+        let Origin { browser, moved } = origin;
         let doer = self.acts.of_press(act.kind(), act.repo()).clone();
         let before = self.acting.before(&act, &doer)?;
         let n = item.n;
@@ -490,7 +485,8 @@ impl Pressing {
         match self.looks.after_a_step(act).map_err(NotPressed::Unread)? {
             Look::Ready(shown) => match shown.unread(read) {
                 unread if unread.is_empty() => {
-                    self.write_down(item, &browser.unwrap_or_default(), step, act.clone(), None)
+                    let browser = &browser.unwrap_or_default();
+                    self.write_down(item, Origin { browser, moved: None }, step, act.clone())
                 }
                 unread => Err(NotPressed::Unseen(unread.join(" "))),
             },

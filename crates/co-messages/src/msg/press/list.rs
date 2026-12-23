@@ -7,7 +7,7 @@ use std::iter;
 use co_core::At;
 use co_github::{Act, Before, Seen};
 
-use super::{Begun, Held, NotPressed, Pressing};
+use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
 use crate::button::list::{Chosen, ListPress, ListShown, MOST, NoList, NotNow, PressedList, ReadyList};
 use crate::button::{Press, Ready, Stand};
@@ -112,7 +112,8 @@ impl Pressing {
         let mut to = from.clone();
         to.list.go_on(press, now, self.now())?;
         let ready = ready.ok_or(NotNow::Changed(n))?;
-        self.begin(item, ready, browser, Some(Moved { from, to }), held)
+        let moved = Some(Moved { from, to });
+        self.begin(item, ready, Origin { browser, moved }, held)
     }
 
     /// Leaves the item the list stopped at as it stands. [`Pressing::run_list`] goes on with the next.
@@ -202,9 +203,11 @@ impl Pressing {
             (Some(item), Stand::Ready(ready)) if Some(&ready.mark) == read_at.as_ref() => {
                 let mut to = from.clone();
                 to.list.start(n, Stand::Ready(ready.clone()), self.now())?;
-                let browser = from.browser.clone();
-                let moved = Moved { from: from.clone(), to };
-                match self.begin(item, ready, &browser, Some(moved), held) {
+                let origin = Origin {
+                    browser: &from.browser,
+                    moved: Some(Moved { from: from.clone(), to }),
+                };
+                match self.begin(item, ready, origin, held) {
                     Ok(begun) => return Ok(Some(begun)),
                     Err(why @ (NotPressed::ListMoved | NotPressed::Unlogged(_))) => return Err(why),
                     Err(why) => Self::stopped(&why),

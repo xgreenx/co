@@ -62,11 +62,14 @@ impl KeptList {
     /// stands.
     pub(crate) fn told(&self, before: &KeptList) -> Option<String> {
         let number = self.list.list;
-        let head = match (self.list.stand, before.list.stand) {
-            (now, before) if now == before => return None,
-            (ListStand::Runs { .. }, _) => return None,
-            (ListStand::Stopped { item, .. }, _) => format!("The owner's list {number} stopped at item {item}:"),
-            (ListStand::Ended { .. }, _) => format!("The owner's list {number} ended:"),
+        let same = self.list.stand == before.list.stand;
+        let head = match self.list.stand {
+            ListStand::Runs { .. } => return None,
+            // What it stopped at may end meanwhile.
+            ListStand::Stopped { item, .. } if same && self.list.item(item) == before.list.item(item) => return None,
+            ListStand::Stopped { item, .. } => format!("The owner's list {number} stopped at item {item}:"),
+            ListStand::Ended { .. } if same => return None,
+            ListStand::Ended { .. } => format!("The owner's list {number} ended:"),
         };
         let items = self.list.items.iter().map(|listed| {
             let stands = match &listed.stand {

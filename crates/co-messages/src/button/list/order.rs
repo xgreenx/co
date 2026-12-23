@@ -130,6 +130,11 @@ impl PressedList {
         self.stand == ListStand::Runs { item } || self.stopped(item)
     }
 
+    /// The item `item` as it stands in it.
+    pub fn item(&self, item: u32) -> Option<&ListItem> {
+        self.items.iter().find(|listed| listed.item == item)
+    }
+
     /// Its number, where `item` waits for its turn in it.
     pub fn waiting(&self, item: u32) -> Option<u32> {
         let waits = |listed: &&ListItem| listed.item == item && listed.is_waiting();
