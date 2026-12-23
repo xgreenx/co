@@ -26,7 +26,7 @@ use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
-use co_messages::msg::press::routes::{Presses, ReadsList};
+use co_messages::msg::press::routes::Presses;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
@@ -309,7 +309,6 @@ impl<'d> Routes<'d> {
         };
         let through: Handlers = match presses {
             Some(presses) => vec![
-                Arc::new(ReadsList(presses.pressing.clone())),
                 Arc::new(Served::<PutOutRoute, _>::of(presses.clone(), identify.clone())),
                 Arc::new(presses),
             ],

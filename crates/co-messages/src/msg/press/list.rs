@@ -10,11 +10,12 @@ use co_store::roster::Roster;
 
 use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
-use crate::button::list::{Chosen, ListPress, ListShown, MOST, NoList, NotNow, PressedList, ReadyList};
-use crate::button::{Press, Ready, Stand};
+use crate::button::list::{ListPress, NotNow, Pick, PressedList};
+use crate::button::{Mark, Press, Ready, Stand};
 use crate::door::Browser;
 use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
+use crate::messages::presses::PressedAct;
 use crate::messages::record::Record;
 
 /// A list before and after one of its steps. The step is written only while the log still holds the list as it was
@@ -27,7 +28,7 @@ pub(crate) struct Moved {
 impl Moved {
     /// Refused where the log holds another state of the list than the step began at.
     pub(crate) fn check(&self, mailroom: &Mailroom) -> Result<(), NotPressed> {
-        match mailroom.list() {
+        match mailroom.list(self.from.list.list) {
             Some(kept) if *kept == self.from => Ok(()),
             Some(_) | None => Err(NotPressed::ListMoved),
         }
@@ -53,49 +54,53 @@ impl Moved {
 }
 
 impl Pressing {
-    /// What the owner reads before pressing the items `numbers` in this order. Refused where one of them takes no press.
-    pub fn read_list(&self, numbers: &[u32]) -> Result<ReadyList, NotPressed> {
-        self.choose(numbers).map(|(ready, _)| ready)
-    }
-
-    /// Checks a press on a list that the owner's browser sent, and writes it down. Nothing starts before
-    /// [`Pressing::run_list`].
-    pub fn press_list(&self, press: &ListPress, browser: &Browser) -> Result<(), NotPressed> {
-        let (ready, items) = self.choose(&press.items)?;
-        if ready.mark != press.mark {
-            return Err(NotPressed::ListChanged);
-        }
+    /// Checks a press on a list that the owner's browser sent, and writes it down. One item that takes no press, or whose
+    /// button does something else than when it was read, refuses the whole list. Nothing of it is read from GitHub or
+    /// started before [`Pressing::run_list`] with the list's number, which this gives: there each item is compared once
+    /// more at its turn.
+    pub fn press_list(&self, press: &ListPress, browser: &Browser) -> Result<u32, NotPressed> {
+        press.check()?;
         let at = self.now();
         let staged = |mailroom: &Mailroom| {
-            if mailroom.list().is_some_and(|kept| !kept.list.is_ended()) {
-                return Err(NotPressed::ListRuns);
-            }
+            let (mut items, mut acts) = (Vec::new(), Vec::new());
             let mut by = BTreeSet::new();
-            for item in &items {
-                Self::takes_a_press(mailroom, item)?;
-                by.extend(mailroom.adder(item.n).map(str::to_owned));
+            for Pick { item: n, mark } in &press.items {
+                let item = Self::item(mailroom, *n)?;
+                self.takes_a_press(mailroom, &item)?;
+                if mailroom.lists().any(|kept| kept.list.holds(*n)) {
+                    return Err(NotPressed::InList(*n));
+                }
+                let act = item.button.clone().ok_or(NotPressed::NoButton(*n))?;
+                if Mark::of_button(&act, mailroom.press(*n).and_then(PressedAct::failed))? != *mark {
+                    return Err(NotPressed::Changed(*n));
+                }
+                acts.push(act);
+                by.extend(mailroom.adder(*n).map(str::to_owned));
+                items.push(item);
             }
+            let n = mailroom.next_list();
             let kept = KeptList {
-                list: PressedList::of(mailroom.next_list(), at, &ready.shown)?,
+                list: PressedList::of(n, at, press.items.iter().cloned().zip(acts.iter().cloned())),
                 browser: browser.clone(),
+                went_on: None,
                 by: by.into_iter().collect(),
-                acts: items.iter().filter_map(|item| item.button.clone()).collect(),
+                acts,
             };
             let head = format!("The owner pressed these in {}, one after the other:", browser.name);
             let lines = items.iter().map(|item| format!("item {}: {}", item.n, item.what));
             let text = iter::once(head).chain(lines).collect::<Vec<_>>().join("\n");
             let notices = Self::to_each(mailroom, &kept.by, &text, at);
-            Ok((iter::once(Moved::line(kept, at)).chain(notices).collect(), ()))
+            Ok((iter::once(Moved::line(kept, at)).chain(notices).collect(), n))
         };
         self.room
-            .append(staged, |_, ()| ())
+            .append(staged, |_, n| n)
             .map_err(|e| e.or(NotPressed::Unlogged))
     }
 
-    /// Runs the list from the item whose turn it is, until one runs on, stops it or was the last. It is for every step
+    /// Runs list `list` from the item whose turn it is, until one runs on, stops it or was the last. It is for every step
     /// that lets a list go on: its press, an end told of by [`Pressing::read_again`], a skip, the daemon's start.
-    pub fn run_list(&self) {
-        while let Some(begun) = self.next_of_list() {
+    pub fn run_list(&self, list: u32) {
+        while let Some(begun) = self.next_of_list(list) {
             begun.finish();
         }
     }
@@ -112,8 +117,10 @@ impl Pressing {
             _ => None,
         };
         let mut to = from.clone();
+        let at = self.now();
         to.browser = browser.clone();
-        to.list.go_on(press, now, self.now())?;
+        to.went_on = Some(at);
+        to.list.go_on(press, now, at)?;
         let ready = ready.ok_or(NotNow::Changed(n))?;
         let origin = Origin {
             browser: &browser.name.to_string(),
@@ -124,22 +131,24 @@ impl Pressing {
 
     /// Leaves the item that list `list` stopped at as it stands. [`Pressing::run_list`] goes on with the next.
     pub fn skip(&self, list: u32, item: u32) -> Result<(), NotPressed> {
-        self.step_list(list, |pressed, at| pressed.skip(item, at))
+        self.step_list(list, |kept, at| {
+            kept.went_on = Some(at);
+            kept.list.skip(item, at)
+        })
     }
 
     /// Starts no more of list `list`; what runs goes on.
     pub fn end_list(&self, list: u32) -> Result<(), NotPressed> {
-        self.step_list(list, PressedList::end)
+        self.step_list(list, |kept, at| kept.list.end(at))
     }
 
-    /// Starts no more of the list where `is` picks the browser that pressed it.
-    pub(crate) fn end_list_of(&self, is: impl FnOnce(&Browser) -> bool) {
-        let Some(kept) = self.list().filter(|kept| !kept.list.is_ended() && is(&kept.browser)) else {
-            return;
-        };
-        match self.end_list(kept.list.list) {
-            Ok(()) | Err(NotPressed::NotNow(NotNow::Ended)) => {}
-            Err(error) => tracing::error!(%error, "the list of a browser that was taken out goes on"),
+    /// Starts no more of each list that a browser pressed which `is` picks.
+    pub(crate) fn end_lists_of(&self, is: impl Fn(&Browser) -> bool) {
+        for kept in self.open_lists().into_iter().filter(|kept| is(&kept.browser)) {
+            match self.end_list(kept.list.list) {
+                Ok(()) | Err(NotPressed::NotNow(NotNow::Ended)) => {}
+                Err(error) => tracing::error!(%error, "the list of a browser that was taken out goes on"),
+            }
         }
     }
 
@@ -147,13 +156,13 @@ impl Pressing {
     fn step_list(
         &self,
         list: u32,
-        step: impl FnOnce(&mut PressedList, At) -> Result<(), NotNow>,
+        step: impl FnOnce(&mut KeptList, At) -> Result<(), NotNow>,
     ) -> Result<(), NotPressed> {
         let at = self.now();
         let staged = |mailroom: &Mailroom| {
             let from = Self::numbered(mailroom, list)?;
             let mut to = from.clone();
-            step(&mut to.list, at)?;
+            step(&mut to, at)?;
             Ok((Moved { from, to }.records(mailroom, at), ()))
         };
         self.room
@@ -161,45 +170,32 @@ impl Pressing {
             .map_err(|e| e.or(NotPressed::Unlogged))
     }
 
-    /// What the owner reads of the items `numbers`, and the items.
-    fn choose(&self, numbers: &[u32]) -> Result<(ReadyList, Vec<Item>), NotPressed> {
-        if numbers.len() > MOST {
-            return Err(NoList::Many(numbers.len()).into());
-        }
-        let items = self.room.read(|mailroom| {
-            let items = numbers.iter().map(|n| Self::item(mailroom, *n));
-            items.collect::<Result<Vec<_>, _>>()
-        })?;
-        let mut chosen = Vec::with_capacity(items.len());
-        for item in &items {
-            chosen.push(Chosen {
-                item: item.n,
-                shown: *self.ready(item)?.shown,
-            });
-        }
-        let shown = ListShown::of(chosen)?;
-        let mark = shown.mark()?;
-        Ok((ReadyList { shown, mark }, items))
-    }
-
-    /// The list `list`, which a page may still show after another one was pressed.
+    /// The list `list`; one that is gone has ended.
     fn numbered(mailroom: &Mailroom, list: u32) -> Result<KeptList, NotPressed> {
-        let kept = mailroom.list().filter(|kept| kept.list.list == list);
-        Ok(kept.cloned().ok_or(NotNow::Ended)?)
+        Ok(mailroom.list(list).cloned().ok_or(NotNow::Ended)?)
     }
 
-    pub(crate) fn list(&self) -> Option<KeptList> {
-        self.room.read(|mailroom| mailroom.list().cloned())
+    /// The list `list` as the log holds it.
+    pub(crate) fn list(&self, list: u32) -> Option<KeptList> {
+        self.room.read(|mailroom| mailroom.list(list).cloned())
     }
 
-    /// The next item's act, written down and not started yet; none once the list waits, stopped or ended.
-    fn next_of_list(&self) -> Option<Begun> {
+    /// The lists that have not ended.
+    pub(crate) fn open_lists(&self) -> Vec<KeptList> {
+        self.room.read(|mailroom| {
+            let open = mailroom.lists().filter(|kept| !kept.list.is_ended());
+            open.cloned().collect()
+        })
+    }
+
+    /// The act of the next item of `list`, written down and not started yet; none once the list waits, stopped or ended.
+    fn next_of_list(&self, list: u32) -> Option<Begun> {
         loop {
             let waits = |kept: &KeptList| Some(kept.list.turn()?.clone()).filter(|listed| listed.is_waiting());
-            let n = waits(&self.list()?)?.item;
+            let n = waits(&self.list(list)?)?.item;
             let held = self.busy.wait(n);
             // Another thread may have taken the turn meanwhile.
-            let from = self.list()?;
+            let from = self.list(list)?;
             if waits(&from)?.item != n {
                 continue;
             }
@@ -215,16 +211,16 @@ impl Pressing {
         }
     }
 
-    /// Reads the item `n` anew at its turn in `from`: its act, written down, where it is still what the owner read. None
+    /// Reads the item `n` anew at its turn in `from`: its act, written down, where its button still does what was pressed. None
     /// where it is done already or can't be started, which is written down.
     fn take_turn(&self, from: KeptList, n: u32, held: Held) -> Result<Option<Begun>, NotPressed> {
         let read_at = from.list.turn().map(|listed| listed.mark.clone());
-        let (item, now) = match self.room.read(|mailroom| Self::item(mailroom, n)) {
+        let item = self
+            .may_start(&from)
+            .and_then(|()| Ok(self.room.read(|mailroom| Self::item(mailroom, n))?));
+        let (item, now) = match item {
             Ok(item) => {
-                let now = match self.may_start() {
-                    Ok(()) => self.at_its_turn(&item),
-                    Err(why) => Self::stopped(&why),
-                };
+                let now = self.at_its_turn(&item);
                 (Some(item), now)
             }
             Err(gone) => (None, Self::stopped(&gone)),
@@ -264,11 +260,12 @@ impl Pressing {
         Ok(None)
     }
 
-    /// Refuses while the owner has stopped all work, and where that can't be read.
-    fn may_start(&self) -> Result<(), NotPressed> {
+    /// Refuses the next item of `kept` where the owner stopped all work after he last let the list run, and where that
+    /// can't be read. A list that he lets run while the stop stands goes on: his later word counts.
+    fn may_start(&self, kept: &KeptList) -> Result<(), NotPressed> {
         match Roster::of(&self.store)?.hold {
-            Some(_) => Err(NotPressed::AllStopped),
-            None => Ok(()),
+            Some(hold) if hold.at >= kept.said_at() => Err(NotPressed::AllStopped),
+            Some(_) | None => Ok(()),
         }
     }
 
@@ -288,7 +285,7 @@ impl Pressing {
         }
     }
 
-    /// The item `n` as done, where its merge happened at the commit and into the branch the owner read.
+    /// The item `n` as done, where its merge happened at the commit and into the branch that were pressed.
     fn done_by_another(&self, from: &KeptList, n: u32) -> Option<Stand> {
         let act = from.act(n)?.steps().pop()?;
         let Act::Merge { base, .. } = &act else {
@@ -311,10 +308,10 @@ impl Pressing {
         }
     }
 
-    /// What a press on `item` does now, where it takes one.
+    /// What a press on `item` does now, where GitHub lets it. The write of the press looks for holds and lists.
     pub(crate) fn ready(&self, item: &Item) -> Result<Ready, NotPressed> {
         let n = item.n;
-        match self.stand(item)?.ok_or(NotPressed::NoButton(n))? {
+        match self.ready_or_not(item)?.ok_or(NotPressed::NoButton(n))? {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
