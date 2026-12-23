@@ -110,10 +110,10 @@ impl Case {
         self.folder.store().load(&self.staffed).expect("the task").repos
     }
 
-    /// Where the staffed task stands now.
+    /// Where the staffed task's last move placed it.
     fn orbit(&self) -> Option<Orbit> {
         let task = self.folder.store().load(&self.staffed).expect("the task");
-        task.place().map(|place| place.orbit)
+        task.moved.map(|place| place.orbit)
     }
 }
 
