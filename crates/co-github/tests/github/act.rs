@@ -97,7 +97,7 @@ fn a_merge_with_an_approval_is_two_acts() {
 /// line lacks, or refuse one that a newer line has.
 #[test]
 fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
-    let at = r#""at":"2026-12-03T08:00:00Z""#;
+    let at = r#""at":"2026-12-03T08:00:00+00:00""#;
     let bare: Before = serde_json::from_str(&format!("{{{at}}}")).expect("an older line");
     assert_eq!(
         (&bare.by, bare.newest, bare.approvals.len(), &bare.base),
