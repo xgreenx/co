@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, FieldList, RunError};
+use co_core::{Command, CommandRunner, Env, FieldList, RunError, pattern};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -36,8 +36,7 @@ const EXPECTED: &str = "expected";
 const HAPPENED: &str = "happened";
 
 /// What a report may name somebody by: a handle after its `@`, a mail address, and the last part of a link.
-static NAMES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"@([\w.-]+)|([\w.+-]+)@|\w\.\w+/(?:[\w.-]+/)*([\w.-]+)").expect("a valid pattern"));
+static NAMES: LazyLock<Regex> = pattern!(r"@([\w.-]+)|([\w.+-]+)@|\w\.\w+/(?:[\w.-]+/)*([\w.-]+)");
 
 /// A report as its page holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
