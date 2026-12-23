@@ -135,7 +135,21 @@ export function ring(place, open) {
     // Whoever sits stays there as long as nobody comes or goes.
     if (seated.length !== names.length || !seated.every((name) => names.includes(name))) seated = order(names, tied)
     const width = circle.clientWidth
-    const { places, owner: head, height, largest } = seats(seated.length, width, innerHeight - 150)
+    for (const [name, seat] of buttons) {
+      if (names.includes(name)) continue
+      seat.remove()
+      buttons.delete(name)
+      if (pressed === name) pressed = undefined
+      if (under === name) under = undefined
+    }
+    for (const [i, name] of seated.entries()) {
+      const seat = buttons.get(name) ?? button(name)
+      buttons.set(name, seat)
+      if (people.children[i] !== seat) people.insertBefore(seat, people.children[i] ?? null)
+    }
+    const widest = Math.max(0, ...[...buttons.values()].map((seat) => seat.lastElementChild?.scrollWidth ?? 0))
+    const { places, owner: head, height, largest, room } = seats(seated.length, width, innerHeight - 150, widest)
+    people.style.setProperty('--room', `${room}px`)
     circle.style.height = `${height}px`
     picture.setAttribute('viewBox', `0 0 ${width} ${height}`)
     const middle = { x: width / 2, y: height / 2 }
@@ -146,8 +160,8 @@ export function ring(place, open) {
       const waits = links.asks.filter(({ from, to }) => from === name || to === name).length + (links.onOwner.includes(name) ? 1 : 0)
       const r = waits ? Math.min(largest, 8 + 2.2 * Math.sqrt(waits)) : 6
       balls.set(name, { x, y, r })
-      const seat = buttons.get(name) ?? button(name)
-      buttons.set(name, seat)
+      const seat = buttons.get(name)
+      if (!seat) continue
       const member = links.members.find((one) => one.name === name)
       seat.classList.toggle('left', !right)
       seat.classList.toggle('still', !member?.working && !waits && !load(tied.get(name)))
@@ -157,14 +171,6 @@ export function ring(place, open) {
       seat.style.top = `${y}px`
       seat.style.left = right ? `${x}px` : ''
       seat.style.right = right ? '' : `${width - x}px`
-      if (people.children[i] !== seat) people.insertBefore(seat, people.children[i] ?? null)
-    }
-    for (const [name, seat] of buttons) {
-      if (balls.has(name)) continue
-      seat.remove()
-      buttons.delete(name)
-      if (pressed === name) pressed = undefined
-      if (under === name) under = undefined
     }
 
     const top = { ...head, r: 44 }

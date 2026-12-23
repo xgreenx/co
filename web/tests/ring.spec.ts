@@ -50,6 +50,7 @@ test('a new message is read alone, and the member pressed stays', async ({ compa
 
 test('the names of a big company never meet and never leave the page', async ({ company, page }, info) => {
   const names = Array.from({ length: 27 }, (_, i) => `${['developer', 'reviewer', 'lead'][i % 3]}-${i + 1}`)
+  names[13] = 'the-developer-with-a-very-long-name-14'
   company.answers['page.members'] = names.map((name, i) => ({ name, role: 'member', working: i % 4 > 0, since: '2026-05-04T10:00:00Z' }))
   const at = '2026-05-04T10:20:00Z'
   const messages: Moved[] = Array.from({ length: 90 }, (_, i) => ({

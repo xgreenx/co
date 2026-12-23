@@ -16,8 +16,9 @@
 .one .line:not(.its) { opacity: 0.08; }
 .one .line.its { opacity: 1; }
 
-.seat { position: absolute; display: flex; align-items: center; min-height: var(--touch); margin-left: calc(var(--touch) / -2); padding: 0 0.4rem 0 0; border: 0; background: none; color: var(--ink); font: 600 var(--t-small) / 1 var(--font); white-space: nowrap; cursor: pointer; transform: translateY(-50%); }
-.seat.left { flex-direction: row-reverse; margin: 0 calc(var(--touch) / -2) 0 0; padding: 0 0 0 0.4rem; }
+.seat { position: absolute; display: flex; align-items: center; min-height: var(--touch); margin-left: calc(var(--touch) / -2); padding: 0; border: 0; background: none; color: var(--ink); font: 600 var(--t-small) / 1 var(--font); white-space: nowrap; cursor: pointer; transform: translateY(-50%); }
+.seat.left { flex-direction: row-reverse; margin: 0 calc(var(--touch) / -2) 0 0; }
+.seat span { overflow: hidden; max-width: var(--room); padding: 0.2rem 0; text-overflow: ellipsis; }
 .seat .ball { flex: none; position: relative; width: calc(var(--r) * 2); height: calc(var(--r) * 2); margin: 0 calc(var(--touch) / 2 - var(--r)); border: 1.5px solid var(--rim); border-radius: 50%; background: linear-gradient(color-mix(in srgb, var(--work) 14%, var(--hollow)), color-mix(in srgb, var(--work) 70%, var(--hollow))); }
 /* The glow is a gradient behind the ball, not a blur. */
 .seat .ball::before { content: ""; position: absolute; inset: -90%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--work) var(--glow), transparent) 30%, transparent); pointer-events: none; }
