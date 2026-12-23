@@ -87,7 +87,7 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
 fn a_pr_github_cannot_resolve_drops_alone() {
     let pr = r#"{"author": {"login": "APP", "__typename": "Bot"}, "authorAssociation": "NONE", "commits": {"nodes": [{"commit": {"committedDate": "2026-10-28T16:00:00Z", "url": "c", "message": "fix", "author": {"user": {"login": "OWNER"}}, "parents": {"totalCount": 1}}}]}, "reviews": {"nodes": []}, "comments": {"nodes": []}}"#
         .replace("APP", APP_LOGIN.trim_start_matches("app/"))
-        .replace("OWNER", OWNER_LOGIN);
+        .replace("OWNER", &OWNER_LOGIN);
     let script = ScriptedGh::new(&[unresolved(format!(
         r#"{{"data": {{"p0": {{"pullRequest": {pr}}}, "p1": null}}}}"#
     ))]);
@@ -121,7 +121,7 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         deleted_base: Some("t010-reqwatch".into()),
         asked: vec![
             Asked {
-                of: Login::from(OWNER_LOGIN),
+                of: Login::from(&*OWNER_LOGIN),
                 at: Some("2026-12-22T04:17:31+00:00".parse().expect("co's form of a time")),
             },
             Asked {
@@ -334,7 +334,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
             commit: HEAD.into(),
             body: format!("a{mark}b"),
             state: ReviewState::Commented,
-            author: BOT_LOGIN.into(),
+            author: BOT_LOGIN.to_owned(),
             association: Association::Outside,
             bot: true,
             id: 1,
@@ -460,7 +460,7 @@ fn a_pr_reads_its_state_and_its_head_branch() {
 fn a_prs_texts_stand_apart_by_who_wrote_them() {
     let namesake = BOT_LOGIN.trim_end_matches("[bot]");
     let comments = [
-        comment(BOT_LOGIN, "Bot", "NONE", "from the app"),
+        comment(&BOT_LOGIN, "Bot", "NONE", "from the app"),
         comment("bo", "User", "MEMBER", "from a member"),
         comment("eve", "User", "NONE", "from outside"),
         comment(namesake, "User", "NONE", "from a namesake"),
@@ -616,7 +616,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
         comment("bo", "User", "COLLABORATOR", "Why this order?"),
         comment("github-actions[bot]", "Bot", "NONE", " "),
         comment(
-            OWNER_LOGIN,
+            &OWNER_LOGIN,
             "User",
             "OWNER",
             "Answered by the developer agent: see the diff.",
@@ -634,7 +634,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
     };
     let agent = Note {
         agent: true,
-        ..comment_note(OWNER_LOGIN, "Answered by the developer agent: see the diff.")
+        ..comment_note(&OWNER_LOGIN, "Answered by the developer agent: see the diff.")
     };
     assert_eq!(notes, [comment_note("bo", "Why this order?"), bot, agent]);
     let asks: Vec<bool> = notes.iter().map(Note::asks).collect();

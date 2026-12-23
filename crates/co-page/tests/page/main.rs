@@ -4,4 +4,6 @@ mod day;
 mod follow;
 mod members;
 mod parts;
+mod roles;
 mod tasks;
+mod waits;

@@ -1,20 +1,27 @@
 //! A question of the page to the daemon: a route on a closed list, and its ask from the address's query.
 
 use std::collections::BTreeMap;
+use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route, Unanswered};
+use co_messages::envelope::Seq;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
+use co_page::follow::{FollowRoute, Marks};
 use co_page::tasks::TasksRoute;
+use co_page::waits::WaitsRoute;
 use percent_encoding::percent_decode_str;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use crate::follow::Follower;
 
 /// How long the daemon has for one answer.
 const DEADLINE: Duration = Duration::from_secs(10);
 
 /// Why a question has no answer. No reason carries a word of the question or of the daemon's.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, thiserror::Error)]
 pub(crate) enum NoAnswer {
     /// The route's ask has no such field, needs another, or cannot read a value.
     #[error("the question does not fit its route")]
@@ -25,10 +32,13 @@ pub(crate) enum NoAnswer {
     /// The daemon did not answer, or not with what the route answers.
     #[error("the daemon gave no answer")]
     Silent,
+    /// As many pages wait for a change as may.
+    #[error("too many pages wait")]
+    Full,
 }
 
-impl From<Unanswered> for NoAnswer {
-    fn from(unanswered: Unanswered) -> NoAnswer {
+impl From<&Unanswered> for NoAnswer {
+    fn from(unanswered: &Unanswered) -> NoAnswer {
         match unanswered {
             Unanswered::Refused(_) => NoAnswer::Refused,
             Unanswered::NotRunning
@@ -45,10 +55,14 @@ impl From<Unanswered> for NoAnswer {
 pub(crate) enum Question {
     /// The open tasks.
     Tasks,
+    /// What waits on the owner.
+    Waits,
     /// What happened in the tasks.
     Day,
     /// Who wrote to whom.
     Traffic,
+    /// Which parts of the page changed.
+    Follow,
 }
 
 impl Question {
@@ -56,19 +70,23 @@ impl Question {
     pub(crate) fn named(name: &str) -> Option<Question> {
         match name {
             TasksRoute::NAME => Some(Question::Tasks),
+            WaitsRoute::NAME => Some(Question::Waits),
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
+            FollowRoute::NAME => Some(Question::Follow),
             _ => None,
         }
     }
 
     /// The daemon's answer as JSON to the ask that `query` holds, the text behind the address's `?`.
-    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
+    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
         let fields = Fields::read(query)?;
         match self {
             Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon)),
+            Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon)),
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
+            Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
         }
     }
 }
@@ -76,8 +94,11 @@ impl Question {
 /// The answer of a route that only reads.
 fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
     const { assert!(!R::WRITES, "a page asks no route that writes") };
-    let answer = daemon::ask::<R>(daemon, ask, DEADLINE)?;
-    serde_json::to_string(&answer).map_err(|_| NoAnswer::Silent)
+    json(&daemon::ask::<R>(daemon, ask, DEADLINE).map_err(|unanswered| NoAnswer::from(&unanswered))?)
+}
+
+fn json(answer: &impl Serialize) -> Result<String, NoAnswer> {
+    serde_json::to_string(answer).map_err(|_| NoAnswer::Silent)
 }
 
 /// The fields of a query, each named once.
@@ -106,6 +127,29 @@ impl Fields {
     /// The ask of a route that takes no field.
     fn none(self) -> Result<(), NoAnswer> {
         self.0.is_empty().then_some(()).ok_or(NoAnswer::Unfit)
+    }
+
+    /// The marks a page holds, or none where it names none.
+    fn marks(mut self) -> Result<Option<Marks>, NoAnswer> {
+        if self.0.is_empty() {
+            return Ok(None);
+        }
+        let marks = Marks {
+            started: self.take("started")?,
+            mail: Seq(self.take("mail")?),
+            store: self.take("store")?,
+            staff: self.take("staff")?,
+            waits: self.take("waits")?,
+            prs: self.take("prs")?,
+            unnamed: self.take("unnamed")?,
+        };
+        self.none().map(|()| Some(marks))
+    }
+
+    /// Takes out the value of the field `name`, which has to be there.
+    fn take<T: FromStr>(&mut self, name: &str) -> Result<T, NoAnswer> {
+        let value = self.0.remove(name).ok_or(NoAnswer::Unfit)?;
+        value.parse().map_err(|_| NoAnswer::Unfit)
     }
 
     /// The ask with these fields, through JSON, which an ask reads its optional fields from.
