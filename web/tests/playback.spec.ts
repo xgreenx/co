@@ -74,3 +74,13 @@ test('a playback ends with Stop, and with another view', async ({ company, page 
     await expect(page.locator('[data-told]')).toHaveCount(0)
   }
 })
+
+// Break: mark a planet alone.
+test('what happened to an ended task is told at the sun', async ({ company, page }, { project }) => {
+  test.skip(project.name !== 'laptop', 'A phone plays it on the flat map, which has no sun.')
+  company.answers['page.day'] = { events: [{ at: at(500), task: 'T-0009', by, kind: 'resolved' }], titles: { 'T-0009': 'Town map' }, next: null, unread: 0 }
+  await away(page, () => company.open())
+  await play(page)
+  await expect(page.locator('.playback')).toContainText('Town map')
+  await expect(page.locator('.space-sun')).toHaveAttribute('data-told')
+})

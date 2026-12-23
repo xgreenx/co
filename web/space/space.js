@@ -87,12 +87,11 @@ export function space(place, open, lost, look = plain) {
   const sunTitle = el('a', 'space-title space-sun', count, words)
   sunTitle.href = '#waits'
   sunTitle.draggable = false
-  /** Rings the planet that a playback tells of; an ended task has none and is told at the sun. */
-  const beacon = el('i', 'space-beacon')
-  beacon.hidden = true
-  /** @type {string | undefined} */
+  const layer = el('div', 'space-titles', sunTitle)
+  /** The task that a playback tells of: its planet alone shines. An ended one is told at the sun. @type {string | undefined} */
   let told
-  const layer = el('div', 'space-titles', beacon, sunTitle)
+  /** @param {Body} one */
+  const shines = (one) => (told === undefined ? one.awake : one.id === told)
   const outside = arrows()
   const home = el('button', 'button space-home', 'Whole space')
   home.type = 'button'
@@ -253,7 +252,7 @@ export function space(place, open, lost, look = plain) {
     }
     if (!lively) join()
     floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: PLANET * 1.24 })
-    const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: one.awake }))
+    const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: shines(one) }))
     small.frame(lights, V.eye, V.size.h, clock)
     const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
@@ -322,9 +321,6 @@ export function space(place, open, lost, look = plain) {
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
       ...named(fliers, V),
     ]
-    const rung = order.find(({ id }) => id === told) ?? sun
-    beacon.hidden = told === undefined || !inside(rung)
-    beacon.style.translate = `${rung.x}px ${rung.y}px`
     const covered = [homeBox()]
     const written = setTitles(shown, covered)
 
@@ -405,7 +401,7 @@ export function space(place, open, lost, look = plain) {
       one.share = task.filled ? task.filled.done / task.filled.all : 0
       one.awake = awake(task, one.asks)
       one.planet.part(one.share)
-      one.planet.wake(one.awake)
+      one.planet.wake(shines(one))
       one.ring.set(one.share, one.awake)
       const share = task.filled ? `${Math.floor(one.share * 100)}%` : 'no plan to count'
       const waits = one.asks ? [el('em', '', `${one.asks} ${one.asks === 1 ? 'waits' : 'wait'} on you`)] : []
@@ -542,9 +538,11 @@ export function space(place, open, lost, look = plain) {
     tell(beat) {
       told = beat?.task
       sky.classList.toggle('space-telling', !!beat)
-      for (const { id, title } of order) title.toggleAttribute('data-told', id === told)
-      // Its pulse begins anew.
-      beacon.replaceWith(beacon)
+      for (const one of order) {
+        one.title.toggleAttribute('data-told', one.id === told)
+        one.planet.wake(shines(one))
+      }
+      sunTitle.toggleAttribute('data-told', !!beat && !order.some(({ id }) => id === told))
       if (beat) crew.again(beat.acts)
       ask()
     },
