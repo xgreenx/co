@@ -31,10 +31,13 @@ fn company() -> Reach {
 
 impl Page {
     fn every_decision(&self) -> EveryDecision {
+        let build = self.home.path().join("build");
+        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         EveryDecision {
             store: Arc::new(Store::folder(self.home.path().join("tasks"))),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
+            build: Build::at(build),
         }
     }
 
@@ -168,8 +171,9 @@ fn a_long_list_comes_in_pieces() {
     assert_eq!((ids(&rest), rest.next), (vec![recorded[0]], None));
 }
 
-/// Break: judge the shown texts alone, read a bare number by the task that recorded the decision alone, or show a
-/// decision whose replacement is held as one that holds.
+/// Break: judge the shown texts alone, read a bare number by the task that recorded the decision alone and not by the
+/// repository or the project it holds for or the task it is quoted from, or show a decision whose replacement is held
+/// as one that holds.
 #[test]
 fn a_decision_that_names_a_held_thing_is_missing_with_what_it_replaced() {
     let page = Page::open();
@@ -181,29 +185,27 @@ fn a_decision_that_names_a_held_thing_is_missing_with_what_it_replaced() {
         words: "Do as T-0008 does.".into(),
         ..cart()
     }]);
+    fs::write(page.home.path().join("tasks/T-0001/intake.md"), "Yes, red.\n").expect("a file");
+    let shop = || Level::Repository("acme/shop".parse().expect("a repository"));
+    let numbered = |level, source: &str| Draft {
+        settles: "The cart is as in #71.".into(),
+        task: None,
+        source: source.parse().expect("a source"),
+        reach: Reach::of(level, Ends::Replaced).ok(),
+        ..cart()
+    };
     page.says([
         Draft {
-            reach: Reach::of(
-                Level::Repository("acme/shop".parse().expect("a repository")),
-                Ends::When("T-0008 is done".into()),
-            )
-            .ok(),
-            ..cart()
-        },
-        Draft {
-            settles: "The cart is as in #71.".into(),
-            task: None,
-            reach: Reach::of(
-                Level::Repository("acme/shop".parse().expect("a repository")),
-                Ends::Replaced,
-            )
-            .ok(),
+            reach: Reach::of(shop(), Ends::When("T-0008 is done".into())).ok(),
             ..cart()
         },
         Draft {
             task: Some("T-0008".into()),
             ..cart()
         },
+        numbered(shop(), "chat:1"),
+        numbered(Level::Project("shop".parse().expect("a project")), "chat:1"),
+        numbered(Level::Company, ".tasks/T-0001/intake.md:1"),
     ]);
 
     let all = page.decisions(Ask::default());
@@ -211,14 +213,21 @@ fn a_decision_that_names_a_held_thing_is_missing_with_what_it_replaced() {
     assert_eq!((all.decisions, all.next, all.unread), (Vec::new(), None, 0));
 }
 
-/// Without a task's log nobody knows whose pull request a bare number is. Break: show the decision, or count none.
+/// Without a task's log nobody knows whose pull request a bare number is. Break: show the decision, count none, or count
+/// only what was recorded in that task, and not what a decision of it replaced.
 #[test]
-fn a_decision_of_a_task_that_does_not_read_is_counted_alone() {
+fn a_decision_of_a_task_that_does_not_read_is_counted_with_what_it_replaced() {
     let page = Page::open();
-    page.says([cart(), Draft { task: None, ..cart() }]);
+    let nowhere = || Draft { task: None, ..cart() };
+    let ids = page.says([nowhere(), nowhere()]);
+    page.says([Draft {
+        supersedes: Some(ids[0]),
+        ..cart()
+    }]);
     fs::write(page.home.path().join("tasks/T-0001").join(CURRENT), "{\n").expect("a broken log");
 
     let all = page.decisions(Ask::default());
 
-    assert_eq!((all.decisions.len(), all.unread), (1, 1));
+    let shown: Vec<_> = all.decisions.iter().map(|said| said.id).collect();
+    assert_eq!((shown, all.unread), (vec![ids[1]], 2));
 }

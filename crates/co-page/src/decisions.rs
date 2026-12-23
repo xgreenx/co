@@ -1,16 +1,17 @@
 //! `page.decisions`: every decision of the owner, and what replaced it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::iter;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{DecisionId, Line, Refusal, Repo, Screens, TaskId};
+use co_core::{Build, DecisionId, Line, Projects, PullRequestRef, Refusal, Repo, Screens, TaskId};
 use co_ledger::Day;
 use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
 use co_store::store::Store;
+use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
 use crate::reader::{Reader, repos};
@@ -47,7 +48,8 @@ pub struct Decisions {
     pub decisions: Vec<OwnerSaid>,
     /// The `before` of the ask that goes on where this answer ends; none when it holds the first decision.
     pub next: Option<DecisionId>,
-    /// How many of those asked for are missing, since the log of a task they name cannot be read.
+    /// How many of those asked for are missing, since the log of a task that they or their replacement name cannot be
+    /// read.
     pub unread: usize,
 }
 
@@ -76,6 +78,8 @@ pub struct EveryDecision {
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
+    /// The company's settings, for the repositories of a project.
+    pub build: Build,
 }
 
 impl Serves for EveryDecision {
@@ -87,27 +91,30 @@ impl Serves for EveryDecision {
     fn serve(&self, ask: Ask) -> Result<Decisions, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let ledger = Ledger::of(&*self.store)?;
+        let projects = self.build.projects()?;
         self.staff.read(|index, _| {
-            let places = Places::of(index);
+            let places = Places::of(index, projects);
             let asked: Vec<(&Decision, Option<&Decision>)> = ledger
                 .history()
                 .into_iter()
                 .filter(|(decision, _)| ask.task.as_ref().is_none_or(|task| concerns(decision, task)))
                 .collect();
-            let shows = |decision: &Decision| {
-                let repos = places.of_decision(decision)?;
-                (!reader.hides(decision, decision.reach.as_ref(), &repos)).then_some(repos)
+            let reads = |decision: &Decision| places.of_decision(decision).is_some();
+            let held = |decision: &Decision| {
+                let repos = places.of_decision(decision).unwrap_or_default();
+                reader.hides(decision, decision.reach.as_ref(), &repos)
             };
             let mut shown = asked
                 .iter()
                 .filter(|(decision, _)| ask.before.is_none_or(|before| decision.id < before))
-                .filter(|(_, by)| by.is_none_or(|by| shows(by).is_some()))
-                .filter_map(|(decision, by)| Some(reader.said(decision, *by, &shows(decision)?)));
+                .filter(|(decision, by)| !held(decision) && by.is_none_or(|by| reads(by) && !held(by)))
+                .filter_map(|(decision, by)| Some(reader.said(decision, *by, &places.of_decision(decision)?)));
             let decisions: Vec<OwnerSaid> = shown.by_ref().take(DecisionsRoute::MOST).collect();
             let next = shown.next().and(decisions.last()).map(|last| last.id);
-            let unread = asked.iter().filter(|(decision, _)| {
-                places.of_decision(decision).is_none() && !reader.hides(decision, decision.reach.as_ref(), &[])
-            });
+            let unread = asked
+                .iter()
+                .filter(|(decision, by)| !reads(decision) || by.is_some_and(|by| !reads(by)))
+                .filter(|(decision, by)| !held(decision) && !by.is_some_and(held));
             Decisions {
                 decisions,
                 next,
@@ -117,24 +124,43 @@ impl Serves for EveryDecision {
     }
 }
 
-/// The repositories of each task whose log reads.
-struct Places<'t>(HashMap<&'t str, Vec<Repo>>);
+/// Where the pull requests lie that a decision's texts name by a bare number.
+struct Places<'t> {
+    /// The repositories of each task whose log reads.
+    tasks: HashMap<&'t str, Vec<Repo>>,
+    /// Those and the repositories of every pull request a task links.
+    known: BTreeSet<Repo>,
+    projects: Projects,
+}
 
 impl<'t> Places<'t> {
-    fn of(index: &'t Index) -> Places<'t> {
-        Places(index.tasks().map(|task| (task.id.as_str(), repos(task))).collect())
+    fn of(index: &'t Index, projects: Projects) -> Places<'t> {
+        let tasks: HashMap<&str, Vec<Repo>> = index.tasks().map(|task| (task.id.as_str(), repos(task))).collect();
+        let linked = index.tasks().flat_map(Task::subjects);
+        let linked = linked.filter_map(|subject| Some(subject.parse::<PullRequestRef>().ok()?.repo));
+        let known = tasks.values().flatten().cloned().chain(linked).collect();
+        Places { tasks, known, projects }
     }
 
-    /// The repositories of the tasks `decision` was recorded in and holds for, and the one it holds for: a bare `#7`
-    /// in its texts is a pull request of one of them. None where one of the tasks does not read.
+    /// The repositories of the tasks `decision` was recorded in, holds for and is quoted from, and those of the
+    /// repository or project it holds for: a bare `#7` in its texts is a pull request of one of them. None where one of
+    /// the tasks does not read.
     fn of_decision(&self, decision: &Decision) -> Option<Vec<Repo>> {
         let tasks = decision.task.as_deref().into_iter().chain(decision.reaches_only());
-        let own: Vec<&Vec<Repo>> = tasks.map(|id| self.0.get(id)).collect::<Option<_>>()?;
-        let reach = match decision.reach.as_ref().map(Reach::level) {
-            Some(Level::Repository(repo)) => Some(repo),
-            _ => None,
-        };
-        Some(own.into_iter().flatten().chain(reach).cloned().collect())
+        let tasks = tasks.chain(decision.source.task());
+        let mut places: Vec<Repo> = Vec::new();
+        for task in tasks {
+            places.extend_from_slice(self.tasks.get(task)?);
+        }
+        match decision.reach.as_ref().map(Reach::level) {
+            Some(Level::Repository(repo)) => places.push(repo.clone()),
+            Some(Level::Project(project)) => {
+                let part = |repo: &&Repo| self.projects.of_repo(repo).any(|name| name == project);
+                places.extend(self.known.iter().filter(part).cloned());
+            }
+            Some(Level::Task { .. } | Level::Company) | None => {}
+        }
+        Some(places)
     }
 }
 

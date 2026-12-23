@@ -324,6 +324,7 @@ impl<'d> Routes<'d> {
             store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
         };
         let learned = LiveNotes {
             store: store.clone(),
