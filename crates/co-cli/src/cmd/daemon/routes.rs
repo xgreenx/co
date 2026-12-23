@@ -42,6 +42,7 @@ use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
+use co_page::words::OwnerWords;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -376,6 +377,12 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let words = OwnerWords {
+            words: self.words.clone(),
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let wishes = WishList {
             build: self.daemon.build.clone(),
             store: store.clone(),
@@ -406,6 +413,7 @@ impl<'d> Routes<'d> {
             Arc::new(open),
             Arc::new(switched),
             Arc::new(waits),
+            Arc::new(words),
         ]
     }
 }

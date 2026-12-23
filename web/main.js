@@ -3,6 +3,7 @@
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
+import { notes } from './notes.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
 import { question } from './question.js'
@@ -58,6 +59,7 @@ const list = waitsPage(byId('waits'), acts, several)
 const ranks = priorities(byId('priorities'), open)
 const circle = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
+const known = notes(byId('notes'))
 const setups = roles(byId('roles'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
@@ -68,6 +70,7 @@ const VIEWS = /** @type {const} */ ([
   ['ring', 'to-ring'],
   ['versions', 'to-versions'],
   ['missed', 'to-missed'],
+  ['notes', 'to-notes'],
   ['roles', 'to-roles'],
 ])
 /** @type {string} */
@@ -108,6 +111,7 @@ function draw() {
   circle.update(parts)
   pins.update(parts)
   news?.update(parts, since)
+  known.update(parts)
   drawRole()
   drawView()
   drawCard()
@@ -175,11 +179,11 @@ function drawView() {
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
-    const to = byId(link)
-    const chosen = place === view && to.ariaCurrent !== 'page'
-    to.ariaCurrent = place === view ? 'page' : null
-    // On a phone the row of views is wider than the screen.
-    if (chosen) to.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const tab = byId(link)
+    const opens = place === view && !tab.ariaCurrent
+    tab.ariaCurrent = place === view ? 'page' : null
+    // On a phone the tabs are one row wider than the screen.
+    if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
@@ -251,6 +255,7 @@ async function take(part, route, signal) {
  */
 function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
+  if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
   if (view === 'missed' && !parts.missed) void readMissed()
 }
