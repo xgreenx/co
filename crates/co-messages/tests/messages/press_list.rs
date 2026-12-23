@@ -10,6 +10,7 @@ use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::list::{ListPress, ListStand, NotNow, PressedList};
 use co_messages::button::{Press, Shown, Stand};
+use co_messages::door::Browser;
 use co_messages::messages::lists::ListLine;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
@@ -19,7 +20,14 @@ use tempfile::TempDir;
 
 use crate::press::{Noon, Password, warned};
 
-const BROWSER: &str = "the laptop";
+/// The browser that presses.
+fn laptop() -> Browser {
+    Browser {
+        name: "the laptop".parse().expect("a name"),
+        since: Noon.now().into(),
+    }
+}
+
 const BOSS: &str = "local_boss";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 
@@ -212,7 +220,9 @@ impl Page {
 
     /// Presses `items` as the owner reads them now, and runs the list as far as it goes.
     fn pressed(&self, items: &[u32]) {
-        self.pressing.press_list(&self.press(items), BROWSER).expect("a press");
+        self.pressing
+            .press_list(&self.press(items), &laptop())
+            .expect("a press");
         self.pressing.run_list();
     }
 
@@ -286,7 +296,7 @@ fn a_list_runs_in_its_order_and_its_manager_hears_of_it_twice() {
     assert!(matches!(list.list().stand, ListStand::Ended { .. }));
     let told = list.told();
     assert_eq!(told.len(), 2, "{told:?}");
-    assert!(told[0].contains(BROWSER) && told[0].contains("item 2: Merge part 2\nitem 4: Merge part 4\nitem 3:"));
+    assert!(told[0].contains("the laptop") && told[0].contains("item 2: Merge part 2\nitem 4: Merge part 4\nitem 3:"));
     assert!(told[1].contains("list 1 ended") && told[1].contains(&page(3)));
 }
 
@@ -296,7 +306,7 @@ fn a_press_on_another_list_than_the_one_read_starts_nothing() {
     let list = Page::new();
     let mut press = list.press(&[2, 3]);
     press.items.reverse();
-    let refused = list.pressing.press_list(&press, BROWSER);
+    let refused = list.pressing.press_list(&press, &laptop());
     assert!(matches!(refused, Err(NotPressed::ListChanged)), "{refused:?}");
     list.pressing.run_list();
     assert_eq!(list.started(), pages(&[]));
@@ -310,11 +320,17 @@ fn while_a_list_has_not_ended_its_items_take_no_other_press() {
     let (second, one, other) = (list.press(&[3, 4]), list.alone(2), list.alone(4));
     list.starts(1, runs(false));
     list.pressed(&[1, 2]);
-    let again = list.pressing.press_list(&second, BROWSER);
+    let again = list.pressing.press_list(&second, &laptop());
     assert!(matches!(again, Err(NotPressed::ListRuns)), "{again:?}");
     assert!(matches!(list.stand(2), Stand::Listed { list: 1 }));
-    assert!(matches!(list.pressing.press(&one, BROWSER), Err(NotPressed::InList(2))));
-    list.pressing.press(&other, BROWSER).expect("it is in no list").finish();
+    assert!(matches!(
+        list.pressing.press(&one, "the laptop"),
+        Err(NotPressed::InList(2))
+    ));
+    list.pressing
+        .press(&other, "the laptop")
+        .expect("it is in no list")
+        .finish();
     assert_eq!(list.started(), pages(&[1, 4]));
 }
 
@@ -331,13 +347,13 @@ fn a_failure_stops_the_list_until_the_owner_presses_it_again() {
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[1].contains("stopped at item 1") && told[1].contains("failed: A check is red."));
 
-    let refused = list.pressing.go_on(1, &first, BROWSER).err();
+    let refused = list.pressing.go_on(1, &first, &laptop()).err();
     assert!(
         matches!(refused, Some(NotPressed::NotNow(NotNow::Changed(1)))),
         "{refused:?}"
     );
     let next = list.alone(1);
-    list.pressing.go_on(1, &next, BROWSER).expect("a press").finish();
+    list.pressing.go_on(1, &next, &laptop()).expect("a press").finish();
     list.pressing.run_list();
     assert_eq!(list.started(), pages(&[1, 1, 2]));
     assert!(matches!(list.list().stand, ListStand::Ended { .. }));
@@ -381,7 +397,7 @@ fn a_run_that_fails_while_the_list_waits_for_it_is_told() {
 fn an_item_is_read_anew_at_its_turn() {
     let list = Page::new();
     list.pressing
-        .press_list(&list.press(&[1, 2, 3, 4]), BROWSER)
+        .press_list(&list.press(&[1, 2, 3, 4]), &laptop())
         .expect("a press");
     let edited = AwaitedEdited {
         n: 1,
@@ -414,7 +430,7 @@ fn an_item_is_read_anew_at_its_turn() {
 fn a_merge_that_somebody_else_did_counts_only_as_the_owner_read_it() {
     let list = Page::new();
     list.pressing
-        .press_list(&list.press(&[1, 2, 3]), BROWSER)
+        .press_list(&list.press(&[1, 2, 3]), &laptop())
         .expect("a press");
     list.leaves(1);
     list.leaves(2);
@@ -431,7 +447,7 @@ fn a_merge_that_somebody_else_did_counts_only_as_the_owner_read_it() {
 fn a_list_goes_on_after_a_restart() {
     let list = Page::new();
     list.pressing
-        .press_list(&list.press(&[1, 2]), BROWSER)
+        .press_list(&list.press(&[1, 2]), &laptop())
         .expect("a press");
     let list = list.restarts();
     list.pressing.read_again();
@@ -456,7 +472,7 @@ fn an_item_nobody_can_tell_the_end_of_is_never_started_again() {
         mark: list.list().item(1).expect("it is in the list").mark.clone(),
         again: true,
     };
-    assert!(list.pressing.go_on(1, &press, BROWSER).is_err());
+    assert!(list.pressing.go_on(1, &press, &laptop()).is_err());
     list.pressing.skip(1, 1).expect("it stopped there");
     list.pressing.run_list();
     assert_eq!(list.started(), pages(&[1, 2]));
@@ -492,7 +508,10 @@ fn an_ended_list_starts_no_more_and_still_tells_of_what_runs() {
 fn an_ended_list_goes_once_one_of_its_items_is_pressed_alone() {
     let list = Page::new();
     list.pressed(&[1]);
-    list.pressing.press(&list.alone(2), BROWSER).expect("a press").finish();
+    list.pressing
+        .press(&list.alone(2), "the laptop")
+        .expect("a press")
+        .finish();
     assert!(
         matches!(list.list().stand, ListStand::Ended { .. }),
         "item 2 was not in it"
@@ -500,7 +519,10 @@ fn an_ended_list_goes_once_one_of_its_items_is_pressed_alone() {
     list.starts(3, not_done("A check is red."));
     list.pressed(&[3]);
     list.pressing.end_list(2).expect("it stopped");
-    list.pressing.press(&list.alone(3), BROWSER).expect("a press").finish();
+    list.pressing
+        .press(&list.alone(3), "the laptop")
+        .expect("a press")
+        .finish();
     assert_eq!(list.pressing.room.read(|mailroom| mailroom.list().cloned()), None);
 }
 
@@ -515,7 +537,7 @@ fn a_step_on_an_older_list_leaves_the_one_that_runs() {
     let ended = |step: Result<(), NotPressed>| matches!(step, Err(NotPressed::NotNow(NotNow::Ended)));
     assert!(ended(list.pressing.end_list(1)));
     assert!(ended(list.pressing.skip(1, 2)));
-    assert!(ended(list.pressing.go_on(1, &press, BROWSER).map(drop)));
+    assert!(ended(list.pressing.go_on(1, &press, &laptop()).map(drop)));
     assert!(list.is_stopped_at(2));
 }
 

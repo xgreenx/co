@@ -11,6 +11,7 @@ use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
 use crate::button::list::{Chosen, ListPress, ListShown, MOST, NoList, NotNow, PressedList, ReadyList};
 use crate::button::{Press, Ready, Stand};
+use crate::door::Browser;
 use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::Record;
@@ -58,7 +59,7 @@ impl Pressing {
 
     /// Checks a press on a list that the owner's browser sent, and writes it down. Nothing starts before
     /// [`Pressing::run_list`].
-    pub fn press_list(&self, press: &ListPress, browser: &str) -> Result<(), NotPressed> {
+    pub fn press_list(&self, press: &ListPress, browser: &Browser) -> Result<(), NotPressed> {
         let (ready, items) = self.choose(&press.items)?;
         if ready.mark != press.mark {
             return Err(NotPressed::ListChanged);
@@ -75,11 +76,11 @@ impl Pressing {
             }
             let kept = KeptList {
                 list: PressedList::of(mailroom.next_list(), at, &ready.shown)?,
-                browser: browser.to_owned(),
+                browser: browser.clone(),
                 by: by.into_iter().collect(),
                 acts: items.iter().filter_map(|item| item.button.clone()).collect(),
             };
-            let head = format!("The owner pressed these in {browser}, one after the other:");
+            let head = format!("The owner pressed these in {}, one after the other:", browser.name);
             let lines = items.iter().map(|item| format!("item {}: {}", item.n, item.what));
             let text = iter::once(head).chain(lines).collect::<Vec<_>>().join("\n");
             let notices = Self::to_each(mailroom, &kept.by, &text, at);
@@ -99,7 +100,7 @@ impl Pressing {
     }
 
     /// The owner's press on the item that list `list` stopped at. After [`Begun::finish`] comes [`Pressing::run_list`].
-    pub fn go_on(&self, list: u32, press: &Press, browser: &str) -> Result<Begun, NotPressed> {
+    pub fn go_on(&self, list: u32, press: &Press, browser: &Browser) -> Result<Begun, NotPressed> {
         let n = press.item;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
         let from = self.room.read(|mailroom| Self::numbered(mailroom, list))?;
@@ -110,10 +111,14 @@ impl Pressing {
             _ => None,
         };
         let mut to = from.clone();
+        to.browser = browser.clone();
         to.list.go_on(press, now, self.now())?;
         let ready = ready.ok_or(NotNow::Changed(n))?;
-        let moved = Some(Moved { from, to });
-        self.begin(item, ready, Origin { browser, moved }, held)
+        let origin = Origin {
+            browser: &browser.name.to_string(),
+            moved: Some(Moved { from, to }),
+        };
+        self.begin(item, ready, origin, held)
     }
 
     /// Leaves the item that list `list` stopped at as it stands. [`Pressing::run_list`] goes on with the next.
@@ -124,6 +129,17 @@ impl Pressing {
     /// Starts no more of list `list`; what runs goes on.
     pub fn end_list(&self, list: u32) -> Result<(), NotPressed> {
         self.step_list(list, PressedList::end)
+    }
+
+    /// Starts no more of the list where `is` picks the browser that pressed it.
+    pub(super) fn end_list_of(&self, is: impl FnOnce(&Browser) -> bool) {
+        let Some(kept) = self.list().filter(|kept| !kept.list.is_ended() && is(&kept.browser)) else {
+            return;
+        };
+        match self.end_list(kept.list.list) {
+            Ok(()) | Err(NotPressed::NotNow(NotNow::Ended)) => {}
+            Err(error) => tracing::error!(%error, "the list of a browser that was taken out goes on"),
+        }
     }
 
     /// Writes down a step of the owner's that starts nothing.
@@ -171,7 +187,7 @@ impl Pressing {
         Ok(kept.cloned().ok_or(NotNow::Ended)?)
     }
 
-    fn list(&self) -> Option<KeptList> {
+    pub(super) fn list(&self) -> Option<KeptList> {
         self.room.read(|mailroom| mailroom.list().cloned())
     }
 
@@ -214,7 +230,7 @@ impl Pressing {
                 let mut to = from.clone();
                 to.list.start(n, Stand::Ready(ready.clone()), self.now())?;
                 let origin = Origin {
-                    browser: &from.browser,
+                    browser: &from.browser.name.to_string(),
                     moved: Some(Moved { from: from.clone(), to }),
                 };
                 match self.begin(item, ready, origin, held) {

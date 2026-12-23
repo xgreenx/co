@@ -1,7 +1,7 @@
 //! A press on a button of the owner's list: checked against what stands on GitHub now, written down before anything
 //! starts, then started once.
 //!
-//! No route leads here: whoever serves a press proves first that the owner's own browser sent it.
+//! [`routes`] alone leads here, and proves first that the owner's own browser sent the press.
 
 use std::collections::BTreeSet;
 use std::iter;
@@ -23,6 +23,7 @@ use crate::messages::room::Room;
 use crate::send::Secrets;
 
 mod list;
+pub mod routes;
 
 use list::Moved;
 
@@ -176,6 +177,8 @@ pub struct Begun {
 
 /// A step that was written down.
 struct Step {
+    /// When.
+    at: At,
     act: Act,
     doer: Doer,
     before: Before,
@@ -345,7 +348,7 @@ impl Pressing {
         self.room
             .append(staged, |_, ()| ())
             .map_err(|e| e.or(NotPressed::Unlogged))?;
-        Ok(Step { act, doer, before })
+        Ok(Step { at, act, doer, before })
     }
 
     /// Writes down what became of the last step of the press on item `n`, and tells the manager who added the item once
@@ -445,6 +448,14 @@ impl Pressing {
 }
 
 impl Begun {
+    /// Where its button stands until something is known of its act.
+    pub fn stand(&self) -> Stand {
+        Stand::Pressed {
+            at: self.step.at,
+            link: None,
+        }
+    }
+
     /// Starts the act once, step by step, and writes down what each shows. The next step is read again after the one
     /// before: what stops it, and what the owner has not read of it, leaves it not started.
     pub fn finish(self) {
