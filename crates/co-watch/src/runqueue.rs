@@ -100,6 +100,12 @@ impl Asked<'_> {
 
     fn of(&self, run: RunRef, jobs: &BTreeMap<String, JobAttempt>, github: &dyn GitHub) -> Result<Said, GitHubError> {
         let check = jobs.get(&self.ci.check).and_then(|job| job.conclusion.as_ref());
+        if check == Some(&Conclusion::Success) {
+            return Ok(Said::Answered(Answer {
+                run,
+                failed: Vec::new(),
+            }));
+        }
         // Its log tells a test that passed from one that no job ran.
         let named = NamedTests::of(self.command);
         if let (Some(named), Some(tests)) = (&named, self.tests(jobs)) {
@@ -114,12 +120,6 @@ impl Asked<'_> {
                 }
                 Some(_) => return Ok(Said::Silent(run)),
             }
-        }
-        if check == Some(&Conclusion::Success) {
-            return Ok(Said::Answered(Answer {
-                run,
-                failed: Vec::new(),
-            }));
         }
         if check.is_none() {
             return Ok(Said::Going(run));
