@@ -1,13 +1,16 @@
 //! The owner's words as messages: whom each reaches, and the answer that alone goes back to the owner.
 
-use std::sync::Arc;
+use std::fs;
+use std::sync::{Arc, Mutex};
 
-use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, WordId};
+use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
+use co_fixtures::tasks::TaskFolder;
 use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Resolve, Resolved};
-use co_messages::word::{Company, Word, WordMail, Words};
+use co_messages::word::{Came, Company, PauseNotices, Word, WordMail, Words};
+use co_store::task::{Task, Tasks as _};
 use tempfile::TempDir;
 
 use crate::resolve::{BOSS, Desk, ME};
@@ -34,12 +37,23 @@ impl Company for Everybody {
     fn open(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
     }
+
+    fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
+    /// The first task has a team lead.
+    fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
+        Ok((task.to_string() == "T-0001").then(|| ME.to_owned()))
+    }
 }
 
 /// The desk's mailroom, and the owner's words that go into it.
-struct Post {
+pub(crate) struct Post {
     desk: Desk,
-    mail: WordMail,
+    pub(crate) mail: Arc<WordMail>,
+    /// The tasks, of which `T-0001` is staffed.
+    pub(crate) tasks: TaskFolder,
     folder: TempDir,
 }
 
@@ -48,18 +62,34 @@ impl Post {
         let folder = tempfile::tempdir().expect("a folder");
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let clock = desk.sending.clock.clone();
+        let tasks = TaskFolder::open();
+        tasks.staffed();
         let words = Words::open(folder.path(), Arc::new(Everybody), approvals, clock.clone());
         let mail = WordMail {
             words: Arc::new(words),
             room: Arc::clone(&desk.room),
             staff: Arc::clone(&desk.sending.staff),
             limits: Arc::clone(&desk.sending.limits),
+            pause: PauseNotices {
+                room: Arc::clone(&desk.room),
+                staff: Arc::clone(&desk.sending.staff),
+                store: Arc::clone(tasks.shared()),
+                clock: clock.clone(),
+                turn: Mutex::default(),
+            },
+            routing: tasks.routing().clone(),
             clock,
         };
-        Post { desk, mail, folder }
+        let mail = Arc::new(mail);
+        Post {
+            desk,
+            mail,
+            tasks,
+            folder,
+        }
     }
 
-    fn new() -> Post {
+    pub(crate) fn new() -> Post {
         Post::of(Desk::new())
     }
 
@@ -70,8 +100,35 @@ impl Post {
         self.messages(said.id)
     }
 
+    /// The words as the next daemon opens them.
+    fn next(&self) -> WordMail {
+        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let clock = self.desk.sending.clock.clone();
+        let words = Words::open(self.folder.path(), Arc::new(Everybody), approvals, clock);
+        WordMail {
+            words: Arc::new(words),
+            room: Arc::clone(&self.mail.room),
+            staff: Arc::clone(&self.mail.staff),
+            limits: Arc::clone(&self.mail.limits),
+            pause: PauseNotices {
+                room: Arc::clone(&self.mail.room),
+                staff: Arc::clone(&self.mail.staff),
+                store: Arc::clone(self.tasks.shared()),
+                clock: self.mail.clock.clone(),
+                turn: Mutex::default(),
+            },
+            routing: self.mail.routing.clone(),
+            clock: self.mail.clock.clone(),
+        }
+    }
+
+    /// The staffed task as it stands.
+    pub(crate) fn task(&self) -> Task {
+        self.tasks.store().load("T-0001").expect("the task")
+    }
+
     /// The messages of the word `word`, in the order logged.
-    fn messages(&self, word: WordId) -> Vec<Sent> {
+    pub(crate) fn messages(&self, word: WordId) -> Vec<Sent> {
         let ids = self.desk.room.read(|mailroom| {
             mailroom
                 .traffic()
@@ -101,14 +158,21 @@ impl Post {
     }
 }
 
-fn line(to: &str, text: &str) -> Word {
+pub(crate) fn line(to: &str, text: &str) -> Word {
     Word::Line {
         to: to.parse().expect("a name"),
         text: text.to_owned(),
     }
 }
 
-fn pause() -> Word {
+fn about(task: &str, text: &str) -> Word {
+    Word::About {
+        task: task.parse().expect("a task"),
+        text: text.to_owned(),
+    }
+}
+
+pub(crate) fn pause() -> Word {
     Word::Pause {
         task: "T-0001".parse().expect("a task"),
         on: true,
@@ -144,18 +208,36 @@ fn a_word_the_last_daemon_wrote_down_goes_out_with_the_next() {
     let post = Post::new();
     let said = post.mail.words.press(SAFARI, 1, line("me", "hello")).expect("a word");
     assert_eq!(post.messages(said.id), []);
-    let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
-    let clock = post.desk.sending.clock.clone();
-    let words = Words::open(post.folder.path(), Arc::new(Everybody), approvals, clock);
-    let next = WordMail {
-        words: Arc::new(words),
-        ..post.mail
-    };
+    let next = post.next();
     next.deliver().expect("it goes");
     let to = next
         .room
         .read(|mailroom| mailroom.inbox(ME).unread().map(|sent| sent.word()).collect::<Vec<_>>());
     assert_eq!(to, [Some(said.id)]);
+}
+
+/// Break: skip a word whose form does not read, and what the owner said with a form of a later co reaches nobody.
+#[test]
+fn a_word_with_a_form_of_a_later_co_asks_the_managers() {
+    let post = Post::new();
+    let said = post
+        .mail
+        .words
+        .press(SAFARI, 1, about("T-0001", "hello"))
+        .expect("a word");
+    let log = post.folder.path().join("words.jsonl");
+    let written = fs::read_to_string(&log).expect("the log");
+    let later = written.replace(r#""says":"about""#, r#""says":"sing""#);
+    assert_ne!(later, written);
+    fs::write(&log, later).expect("the log");
+    post.next().deliver().expect("it goes");
+    let sent = post.messages(said.id);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].text, "About T-0001: hello");
+    assert_eq!(
+        (sent[0].to.as_slice(), sent[0].notice),
+        ([BOSS.to_owned()].as_slice(), false)
+    );
 }
 
 /// Break: make every word an ask, and a manager has to answer what the program did.
@@ -170,12 +252,54 @@ fn a_word_to_nobody_goes_to_the_managers_who_answer_what_the_program_does_not_do
         (2, line("manager", "good morning"), false),
         (3, pause(), true),
         (4, Word::Stop, true),
+        (5, Word::GoOn, true),
     ] {
         let sent = post.say(form, word);
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert_eq!(sent[0].to, [BOSS], "{sent:?}");
         assert_eq!(sent[0].notice, notice, "{sent:?}");
     }
+}
+
+/// Breaks: ask the managers, who would answer beside the team lead; leave their copy out; or ask nobody about a task
+/// that has no team lead.
+#[test]
+fn a_sentence_about_a_task_asks_its_team_lead_or_else_the_managers() {
+    let post = Post::new();
+    let sent = post.say(1, about("T-0001", "is the oven off?"));
+    let to: Vec<_> = sent
+        .iter()
+        .map(|sent| (sent.address.as_str(), sent.to.as_slice(), sent.notice))
+        .collect();
+    let (lead, boss) = ([ME.to_owned()], [BOSS.to_owned()]);
+    assert_eq!(to, [("me", lead.as_slice(), false), ("manager", boss.as_slice(), true)]);
+    assert!(sent.iter().all(|sent| sent.text == "About T-0001: is the oven off?"));
+    let sent = post.say(2, about("T-0002", "is the oven off?"));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!((sent[0].to.as_slice(), sent[0].notice), (boss.as_slice(), false));
+}
+
+/// Break: tell the sentence alone, and its reader takes a yes from the internet for one from inside.
+#[test]
+fn a_word_from_the_internet_says_so_to_its_reader() {
+    let post = Post::new();
+    let words = &post.mail.words;
+    let word = line("me", "yes, open the shop");
+    let mark = words.ask(word.clone()).expect("a sentence").mark;
+    let form = "2".repeat(32).parse().expect("a form's number");
+    let came = Came {
+        browser: SAFARI,
+        way: Way::Internet,
+    };
+    let said = words.say(came, form, &mark, word).expect("written");
+    post.mail.deliver().expect("it goes");
+    let sent = post.messages(said.id);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        sent.iter()
+            .all(|sent| sent.text == "Over the internet: To me: yes, open the shop"),
+        "{sent:?}"
+    );
 }
 
 /// Break: refuse a line whose member is off, and the word stands on the page and reaches nobody.

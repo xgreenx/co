@@ -17,7 +17,7 @@ use co_cli::cmd::msg::ring::Company;
 use co_cli::cmd::staff::StaffArgs;
 use co_core::company::OWNER;
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, Home, StaffLimits, SystemClock, WordId};
+use co_core::{At, Build, Env, Home, StaffLimits, SystemClock, Way, WordId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_fixtures::transcript::StopMark;
@@ -424,6 +424,7 @@ fn said(id: &str, at: &str, word: Word) -> Said {
         form: "1".repeat(32).parse().expect("a form's number"),
         at: at.parse().expect("a moment"),
         browser: "this Mac, Safari".to_owned(),
+        way: Way::Inside,
         sentence: "as the page showed it".to_owned(),
         word: Some(word),
     }
@@ -444,25 +445,25 @@ fn a_word_from_the_page_holds_and_lifts() {
     };
     let after = "2099-01-01T00:00:00+00:00";
     let words = vec![
-        said("W-0001", "2026-12-17T10:31:00+00:00", stop),
-        said("W-0002", after, line("ada")),
-        said("W-0003", after, Word::Stop),
-        said("W-0004", "2026-12-17T10:32:00+00:00", line("manager")),
+        said("W-0001", "2026-12-17T10:31:00+00:00", line("manager")),
+        said("W-0002", "2026-12-17T10:32:00+00:00", stop),
+        said("W-0003", after, line("ada")),
+        said("W-0004", after, Word::Stop),
         said("W-0005", after, line("manager")),
     ];
     case.daemon_of(None, words);
     let staff = |key: &str, act: &str, word: &str| case.co(key, &["staff", act, "--word", word], "");
-    let member = staff("developer", "hold", "W-0001");
+    let member = staff("developer", "hold", "W-0002");
     assert_eq!(member.err, "co: a hold belongs to the manager\n");
     assert_eq!(case.roster().hold, None);
-    let held = staff("manager", "hold", "W-0001");
+    let held = staff("manager", "hold", "W-0002");
     assert_eq!((held.code, held.err.as_str()), (Some(0), ""));
     let hold = case.roster().hold.expect("a hold");
-    assert_eq!((hold.entry.as_str(), hold.words.as_str()), ("W-0001", "stop all work"));
+    assert_eq!((hold.entry.as_str(), hold.words.as_str()), ("W-0002", "stop all work"));
     for (word, why) in [
-        ("W-0002", "W-0002 is a line to ada: only one to the manager lifts"),
-        ("W-0003", "W-0003 was pressed, not typed: its sentence is the program's"),
-        ("W-0004", "a word lifts only what began before it"),
+        ("W-0003", "W-0003 is a line to ada: only one to the manager lifts"),
+        ("W-0004", "W-0004 was pressed, not typed: its sentence is the program's"),
+        ("W-0001", "a word lifts only what began before it"),
         ("W-0009", "no word W-0009 is in this Mac's own log"),
     ] {
         let refused = staff("manager", "lift", word);

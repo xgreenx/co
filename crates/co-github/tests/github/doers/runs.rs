@@ -48,7 +48,7 @@ fn run(id: u64, head: &str, attempt: u32, by: &str, ended: Option<&str>) -> Stri
         r#"{{"id":{id},"html_url":"https://github.com/acme/site/actions/runs/{id}","path":".github/workflows/roll.yml",
             "head_repository":{{"full_name":"acme/site"}},"head_branch":"main","head_sha":"{head}",
             "event":"workflow_dispatch","status":"{status}","conclusion":{conclusion},"run_attempt":{attempt},
-            "run_started_at":"2026-12-03T08:00:05Z","display_title":"Roll testnet",
+            "run_started_at":"2026-12-03T08:00:05Z","updated_at":"2026-12-03T08:00:05Z","display_title":"Roll testnet",
             "triggering_actor":{{"login":"{by}","type":"User"}}}}"#
     )
 }

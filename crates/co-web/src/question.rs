@@ -7,15 +7,20 @@ use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route, Unanswered};
 use co_messages::envelope::Seq;
-use co_messages::msg::press::routes::ReadListRoute;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
+use co_page::decisions::DecisionsRoute;
 use co_page::follow::{FollowRoute, Marks};
+use co_page::look::LookRoute;
 use co_page::members::MembersRoute;
+use co_page::notes::NotesRoute;
+use co_page::roles::RolesRoute;
 use co_page::switches::SwitchesRoute;
+use co_page::talk::TalkRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
-use co_page::words::WordsRoute;
+use co_page::wishes::WishesRoute;
+use co_watch::versions::VersionsRoute;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -27,7 +32,7 @@ use crate::text::Text;
 /// How long the daemon has for one answer.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
 
-/// How long it has where it reads GitHub first, for a list one item after the other.
+/// How long it has where it reads GitHub first.
 pub(crate) const GITHUB_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Why a question has no answer. No reason carries a word of the question or of the daemon's.
@@ -75,12 +80,22 @@ pub(crate) enum Question {
     Traffic,
     /// How the company's own switches stand.
     Switches,
-    /// What the owner said, and what came back.
-    Words,
+    /// What was said about a task.
+    Talk,
+    /// What the members learned.
+    Notes,
+    /// What the owner decided.
+    Decisions,
+    /// How each role is set up.
+    Roles,
+    /// Which versions the networks pin.
+    Versions,
+    /// How the page draws and names the company.
+    Look,
+    /// What the owner wished for.
+    Wishes,
     /// Which parts of the page changed.
     Follow,
-    /// What to read before one press on several buttons.
-    ReadList,
 }
 
 impl Question {
@@ -93,9 +108,14 @@ impl Question {
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
-            WordsRoute::NAME => Some(Question::Words),
+            TalkRoute::NAME => Some(Question::Talk),
+            NotesRoute::NAME => Some(Question::Notes),
+            DecisionsRoute::NAME => Some(Question::Decisions),
+            RolesRoute::NAME => Some(Question::Roles),
+            VersionsRoute::NAME => Some(Question::Versions),
+            LookRoute::NAME => Some(Question::Look),
+            WishesRoute::NAME => Some(Question::Wishes),
             FollowRoute::NAME => Some(Question::Follow),
-            ReadListRoute::NAME => Some(Question::ReadList),
             _ => None,
         }
     }
@@ -107,8 +127,7 @@ impl Question {
             Ok(Arc::new(Text::from(json)))
         };
         match self {
-            // What is read before a press is read anew: a copy could carry the mark that a press was just refused for.
-            Question::Follow | Question::ReadList => read(),
+            Question::Follow => read(),
             _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
         }
     }
@@ -127,9 +146,14 @@ impl Question {
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
-            Question::Words => fields.none().and_then(|ask| answer::<WordsRoute>(&ask, daemon)),
+            Question::Talk => fields.ask().and_then(|ask| answer::<TalkRoute>(&ask, daemon)),
+            Question::Notes => fields.none().and_then(|ask| answer::<NotesRoute>(&ask, daemon)),
+            Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
+            Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
+            Question::Versions => fields.none().and_then(|ask| answer::<VersionsRoute>(&ask, daemon)),
+            Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
+            Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
-            Question::ReadList => within::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }
     }
 }
@@ -141,15 +165,17 @@ pub(crate) struct Shared {
     copies: Copies,
 }
 
-/// The answer of a route that only reads.
-fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
-    within::<R>(ask, daemon, DEADLINE)
+impl Shared {
+    /// Forgets what the pages read: something was written.
+    pub(crate) fn forget(&self) {
+        self.copies.forget();
+    }
 }
 
-/// The answer of a route that only reads, and that has `deadline` for it.
-fn within<R: Route>(ask: &R::Ask, daemon: &dyn Daemon, deadline: Duration) -> Result<String, NoAnswer> {
+/// The answer of a route that only reads.
+fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
     const { assert!(!R::WRITES, "a page asks no route that writes") };
-    json(&daemon::ask::<R>(daemon, ask, deadline).map_err(|unanswered| NoAnswer::from(&unanswered))?)
+    json(&daemon::ask::<R>(daemon, ask, DEADLINE).map_err(|unanswered| NoAnswer::from(&unanswered))?)
 }
 
 /// What a browser reads.
@@ -201,14 +227,6 @@ impl Fields {
             quiet: self.take("quiet")?,
         };
         self.none().map(|()| Some(marks))
-    }
-
-    /// The numbers of the items a page asks about, parted by commas.
-    fn items(mut self) -> Result<Vec<u32>, NoAnswer> {
-        let items: String = self.take("items")?;
-        self.none()?;
-        let numbers = items.split(',').map(str::parse).collect::<Result<_, _>>();
-        numbers.map_err(|_| NoAnswer::Unfit)
     }
 
     /// Takes out the value of the field `name`, which has to be there.

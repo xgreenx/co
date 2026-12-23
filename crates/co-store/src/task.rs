@@ -1,6 +1,7 @@
 //! A task: its log of events, its turns and who moves next.
 
 mod file;
+mod judge;
 mod judged;
 mod missing;
 mod owners;
@@ -16,7 +17,7 @@ use std::str::FromStr;
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
-    Row, TEAM_LEAD, Verdict, WordId,
+    Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -27,6 +28,7 @@ use crate::roster::Session;
 
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
+pub use judge::{Judge, KeptFiles, Said};
 pub(crate) use judged::Judged;
 pub use missing::{MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
@@ -265,6 +267,13 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether the log tells how `attempt` of `run` ended.
+    pub fn ran(&self, run: &RunRef, attempt: u64) -> bool {
+        let tells =
+            |event: &Event| matches!(&event.body, Body::Deployed(told) if told.run == *run && told.attempt == attempt);
+        self.events.iter().any(tells)
+    }
+
     /// Whether the pull requests of a task merge without the owner before somebody sets it.
     pub const MERGES_WITHOUT_OWNER: bool = true;
 
@@ -447,6 +456,7 @@ impl Task {
             | Body::Ran(_)
             | Body::WindowGranted(_)
             | Body::DispatchStarted(_)
+            | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::PrHeld(_)
             | Body::LastRows(_)

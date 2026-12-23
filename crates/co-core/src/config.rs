@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::home::Home;
-use crate::process::{Command, CommandRunner, Env, RunError};
+use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
 use crate::role::MANAGER;
@@ -23,6 +23,7 @@ use crate::subject::Repo;
 mod acts;
 mod approvals;
 mod buttons;
+mod disk;
 mod guides;
 mod lanes;
 mod limits;
@@ -37,20 +38,20 @@ mod wake;
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use buttons::{Buttons, Doing, Meaning};
+pub use buttons::{Buttons, Doing};
+pub use disk::{Cache, DiskRules};
 pub use guides::Guide;
 use guides::RecallFile;
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{
-    Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
-};
+use merge::MergeFile;
+pub use merge::{Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
 pub use page::{
-    HeaderName, PageList, PageLook, PageScreen, Screens, Site, SiteError, SiteName, Stored, Unnamed, UnnamedError,
-    VersionsReport,
+    HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, Shows, SignIn, Site,
+    SiteError, SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
 };
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
@@ -65,11 +66,11 @@ pub type Group = Vec<String>;
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
 const LAUNCHER_FILES: [&str; 7] = [
     "app.toml",
-    "approvals.toml",
+    APPROVALS,
     "harness.toml",
     REVIEWS,
     "roles.toml",
-    "routing.toml",
+    ROUTING,
     ORG,
 ];
 /// The review seats and the standing review task.
@@ -78,6 +79,8 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
+/// What may go from the machine's disk.
+const DISK: &str = "disk.toml";
 /// What the machine's queue of builds and tests may start.
 const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
@@ -86,6 +89,10 @@ const PROJECTS: &str = "projects.toml";
 const LIMITS: &str = "limits.toml";
 /// The company's own texts that `co recall` searches.
 const RECALL: &str = "recall.toml";
+/// The roles and gates.
+const APPROVALS: &str = "approvals.toml";
+/// The table of who reviews which path.
+const ROUTING: &str = "routing.toml";
 /// The tool servers of a woken member.
 const WAKE: &str = "wake.toml";
 /// What the acts behind the buttons of the owner's page do.
@@ -344,6 +351,25 @@ impl Build {
         Ok(self.toml::<PageFile>(PAGE)?.site)
     }
 
+    /// [`Build::site`] as origin's main last held `page.toml`: a line of the working tree alone names nobody who vouches
+    /// for the owner.
+    pub fn site_on_main(&self, runner: &dyn CommandRunner) -> Result<Option<Site>, Refusal> {
+        Ok(self.on_main::<PageFile>(PAGE, runner)?.site)
+    }
+
+    /// The build file `name` as origin's main last held it.
+    fn on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
+        let argv = ["git", "show", &format!("refs/remotes/origin/main:./{name}")].map(String::from);
+        let command = Command::new(argv, GIT_DEADLINE)
+            .cwd(&self.root)
+            .env(Env::current().real().for_repo());
+        let shown = runner
+            .run(&command)
+            .and_then(Done::checked)
+            .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
+        Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
+    }
+
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
     pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
         let listed: RecallFile = match self.toml(RECALL) {
@@ -351,6 +377,11 @@ impl Build {
             read => read?,
         };
         Ok(listed.read(&self.checkout()))
+    }
+
+    /// What may go from the machine's disk, as `disk.toml` lists it.
+    pub fn disk(&self) -> Result<DiskRules, ConfigError> {
+        self.toml(DISK)
     }
 
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
@@ -487,9 +518,23 @@ pub struct Config {
 impl Config {
     /// Loads and checks both tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
-        let routing = Routing::try_from(build.toml::<RoutingFile>("routing.toml")?)?;
-        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>("approvals.toml")?)?;
+        let routing = Routing::try_from(build.toml::<RoutingFile>(ROUTING)?)?;
+        let mut approvals = Approvals::try_from(build.toml::<ApprovalsFile>(APPROVALS)?)?;
+        approvals.merge.route(&routing)?;
         let config = Config { routing, approvals };
+        config.check()?;
+        Ok(config)
+    }
+
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit. `routing`, the
+    /// text of that commit's routing.toml, gives the paths of the importances its rows name, and nothing else.
+    pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
+        let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
+        let (gate, mut merge) = file.gate.merge.split();
+        merge.route(&Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?)?;
+        let mut config = self.clone();
+        config.approvals.gates.insert(GateName::Merge, gate);
+        config.approvals.merge = merge;
         config.check()?;
         Ok(config)
     }

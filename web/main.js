@@ -1,17 +1,17 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
 import { fill } from './card.js'
-import { clock, el } from './dom.js'
+import { clock, el, redraw } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
-import { question } from './question.js'
-import { askList, follow, lately, press, pressList, read } from './source.js'
+import { forms } from './say/say.js'
+import { askWord, follow, lately, press, pressList, read, say } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Life, Marks, Parts } from './answers.js' */
+/** @import { Life, Marks, Parts, Routes } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -19,6 +19,7 @@ const PARTS = /** @type {const} */ ([
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
+  ['switches', 'page.switches', ['store', 'quiet']],
   ['look', 'page.look', []],
 ])
 /** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
@@ -30,12 +31,13 @@ const DAY_MS = 60_000
 const AGAIN_MS = 5_000
 /** How long the list may take after a press without an answer. */
 const LOOK_MS = 10_000
+/** The longest a timer here waits: a browser fires one of 25 days at once. */
+const LONGEST_MS = 24 * 60 * 60_000
 
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 let shape = map(byId('shape'), open)
-const second = question()
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
@@ -43,6 +45,15 @@ const look = () =>
     parts = { ...parts, waits: null }
     draw()
   })
+/** When the next thing put off comes back, which moves no mark. @type {ReturnType<typeof setTimeout> | undefined} */
+let returns
+/** @param {Parts['waits']} waits */
+function awaitNext(waits) {
+  clearTimeout(returns)
+  const [next] = waits?.later ?? []
+  // No sooner than a while from now, for a clock here that is ahead of the server's.
+  if (next) returns = setTimeout(look, Math.min(Math.max(Date.parse(next.until) - Date.now(), AGAIN_MS), LONGEST_MS))
+}
 /** How many reads began, and the last of them that is too old to be drawn. */
 let began = 0
 let old = 0
@@ -53,10 +64,12 @@ const answered = (press) =>
   })
 /** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
 const sending = new Set()
-const acts = buttons((sent) => answered(press(sent)), look, draw, second, sending)
+const acts = buttons((sent) => answered(press(sent)), look, draw, sending)
 const several = el('div', 'several')
-const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
-const list = waitsPage(byId('waits'), acts, several)
+const lists = together(several, (sent) => answered(pressList(sent)), look, draw, sending, acts.stand)
+const says = forms(askWord, (sent) => answered(say(sent)))
+byId('say').append(...says.company)
+const list = waitsPage(byId('waits'), acts, several, says)
 
 /** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
 
@@ -84,7 +97,7 @@ const LATER = {
   missed: async (place) =>
     (await import('./missed.js')).missed(place, open, () => since, () => void readMissed()),
   notes: async (place) => (await import('./notes.js')).notes(place),
-  roles: async (place) => (await import('./roles.js')).roles(place),
+  roles: async (place) => (await import('./roles.js')).roles(place, says),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
@@ -138,10 +151,10 @@ function draw() {
   link.href = first ? `#waits/${first.key}` : ''
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
+  says.update(parts)
   acts.update(waits?.items ?? [])
   lists.update(waits)
   list.update(parts, named())
-  second.check()
   for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
@@ -231,11 +244,13 @@ function drawCard() {
     // No text of a task that may no longer be shown stays in the page.
     return card.replaceChildren()
   }
-  // A new answer must not take the keyboard's place away: the card's one button gets it back.
-  const focused = card.contains(document.activeElement) && document.activeElement !== card
-  fill(card, task, parts, close)
+  const draw = () => {
+    fill(card, task, parts, close)
+    card.append(says.task(task, parts))
+  }
+  // The card's first button closes it.
+  redraw(card, draw, () => card.querySelector('button'))
   if (!card.open) card.showModal()
-  else if (focused) card.querySelector('button')?.focus({ preventScroll: true })
 }
 
 /** @param {string} task */
@@ -269,7 +284,7 @@ addEventListener('popstate', () => {
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  * @param {AbortSignal} signal
  */
 async function take(part, route, signal) {
@@ -279,6 +294,7 @@ async function take(part, route, signal) {
   if (part === 'waits') {
     if (mine <= old) return take(part, route, signal)
     old = mine
+    awaitNext(/** @type {Parts['waits']} */ (answer))
   }
   // An equal answer leaves the long text, and what is marked in it, as it is.
   const same = part === 'roles' && JSON.stringify(answer) === JSON.stringify(parts.roles)
@@ -305,7 +321,7 @@ async function takeDay(signal, moved = true) {
   const own = AbortSignal.any([asking.signal, signal])
   // The server reads a moment in whole seconds, with its offset.
   const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
-  const answer = await read(`page.day?${new URLSearchParams({ since })}`, own).catch(() => null)
+  const answer = await read('page.day', own, { since }).catch(() => null)
   if (own.aborted) return
   day = answer
   play()
@@ -335,7 +351,7 @@ let asked
  * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
  * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  */
 function readBeside(part, route) {
   if (!running || (asked?.part === part && !asked.signal.aborted)) return

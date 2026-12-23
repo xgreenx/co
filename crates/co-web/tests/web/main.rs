@@ -10,20 +10,27 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::Site;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_core::{PageLook, Site};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
-use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
+use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
+use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
+use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::look;
 use co_page::members::{Crew, MembersRoute};
+use co_page::notes::{Learned, NotesRoute};
+use co_page::roles::{RolesRoute, Setups};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
+use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
-use co_page::words::{Heard, WordsRoute};
+use co_page::wishes::{Wishes, WishesRoute};
+use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, PAGES, Server};
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -227,6 +234,7 @@ impl Page {
             asked: "Proxy-Host".parse().expect("a header"),
             login: "Proxy-Login".parse().expect("a header"),
             outside: "Proxy-Outside".parse().expect("a header"),
+            sign_in: None,
         };
         thread::spawn(move || Server::new(site, company).serve(&listener));
         Page {
@@ -545,16 +553,19 @@ fn a_wait_ends_with_another_look() {
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
-/// Breaks, each in turn: take the browser's name from `User-Agent` alone, and Chrome passes for Brave; or read the brands
-/// of what calls itself Chrome alone, and a script in Chrome that writes another `User-Agent` gets a code.
+/// Break: take the browser's name from `User-Agent` alone, and Brave passes for Chrome, or Chrome for Safari.
 #[test]
-fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
+fn a_browser_that_knocks_is_named_and_gets_a_code() {
     let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
     let page = Page::of(company.clone());
     let brave = format!("{CHROME}Sec-CH-UA: \"Brave\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
+    let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
+    let posing = format!("{SAFARI}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     for (headers, name) in [
         (SAFARI, "Safari, Mac"),
+        (posing.as_str(), "Chrome, Mac"),
         (brave.as_str(), "Brave, Mac"),
+        (chrome.as_str(), "Chrome, Mac"),
         (
             "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0\r\n",
             "Firefox, Windows",
@@ -571,17 +582,6 @@ fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
         };
         assert_eq!(company.asked::<KnockRoute>(), [knock]);
     }
-    let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
-    let driven = format!("{CHROME}Sec-CH-UA: \"Chromium\";v=\"143\"\r\n");
-    let renamed = format!("{SAFARI}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
-    for headers in [CHROME, &chrome, &driven, &renamed] {
-        assert_eq!(
-            at_door(&page.post("/door/knock", headers, "")),
-            AtDoor::Driven,
-            "{headers}"
-        );
-    }
-    assert!(company.asked::<KnockRoute>().is_empty());
 }
 
 /// The answer of the door.
@@ -652,8 +652,8 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
     assert!(company.asked::<KnockRoute>().is_empty());
 }
 
-/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; or answer a press that the daemon
-/// refused as one that is on its way.
+/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; answer a press that the daemon
+/// refused as one that is on its way; or read no more than 1 KB, and the owner's longest text does not arrive.
 #[test]
 fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let at = "2026-05-04T12:00:00+00:00".parse().expect("a moment");
@@ -665,8 +665,10 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let own = format!("{}Press-Pass: {pass}\r\n", cookie());
     let mark = "e".repeat(64);
     let end = r#"{"send":"end","list":3}"#;
+    let longest = "\u{1f3a8}".repeat(LONGEST);
     for body in [
-        &format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#),
+        &format!(r#"{{"send":"ask","word":{{"says":"task","text":"{longest}"}}}}"#),
+        &format!(r#"{{"send":"press","item":4,"mark":"{mark}"}}"#),
         end,
     ] {
         let answer = page.post("/press", &own, body);
@@ -715,28 +717,6 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     }
 }
 
-/// Break: sort the numbers, or drop one that is none, and the owner reads another list than he chose.
-#[test]
-fn the_items_of_a_list_are_asked_about_in_the_order_they_were_chosen() {
-    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
-    let company = Company::default().replies::<ReadListRoute>(&refused);
-    let page = Page::of(company.clone());
-    page.get("/answers/press.ask?items=4%2C2,7");
-    assert_eq!(company.asked::<ReadListRoute>(), [[4, 2, 7]]);
-    for query in [
-        "",
-        "?items=",
-        "?items=4,x",
-        "?items=4,,2",
-        "?items=-1",
-        "?items=4&mark=a",
-    ] {
-        let answer = page.get(&format!("/answers/press.ask{query}"));
-        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{query}");
-    }
-    assert!(company.asked::<ReadListRoute>().is_empty());
-}
-
 /// Break: send the headers with the files alone, and a refusal can be framed or cached.
 #[test]
 fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
@@ -774,7 +754,10 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let waits = OnOwner {
         items: Vec::new(),
         blockers: Vec::new(),
+        lists: Vec::new(),
         hidden: 3,
+        later: Vec::new(),
+        later_hidden: 0,
         unread: 4,
     };
     let moves = Moves {
@@ -786,12 +769,13 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         stopped: day.next,
         quiet: Some(Quiet { since: None }),
     };
-    let heard = Heard {
-        words: Vec::new(),
+    let talk = Talk {
+        entries: Vec::new(),
+        next: Some("2026-05-04T09:30:00/W-0001".parse().expect("a place")),
         hidden: 5,
     };
     let company = Company::default()
-        .replies::<WordsRoute>(&Reply::Answer(heard.clone()))
+        .replies::<TalkRoute>(&Reply::Answer(talk.clone()))
         .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
         .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
@@ -842,9 +826,100 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let answer = page.get("/answers/page.switches");
     let read: Switches = serde_json::from_str(&answer.body).expect("the answer");
     assert_eq!(read, switches);
+    assert_eq!(company.asked::<SwitchesRoute>(), [()]);
 
-    let answer = page.get("/answers/page.words");
-    assert_eq!(serde_json::from_str::<Heard>(&answer.body).expect("the answer"), heard);
+    let answer = page.get("/answers/page.talk?task=T-0001&before=2026-05-04T09%3A30%3A00%2FW-0001");
+    assert_eq!(serde_json::from_str::<Talk>(&answer.body).expect("the answer"), talk);
+    let ask = talk::Ask {
+        task: Some("T-0001".parse().expect("a task")),
+        before: talk.next,
+    };
+    assert_eq!(company.asked::<TalkRoute>(), [ask]);
+}
+
+/// Break: leave the route of a view out of the questions, and the view opens empty.
+#[test]
+fn each_view_that_loads_by_itself_gets_its_answer() {
+    let learned = Learned {
+        notes: Vec::new(),
+        waiting: 1,
+        unread: 2,
+    };
+    let decided = Decisions {
+        decisions: Vec::new(),
+        next: Some("P-0007".parse().expect("a decision")),
+        unread: 3,
+    };
+    let setups = Setups {
+        roles: Vec::new(),
+        unread: 4,
+    };
+    let versions = Document {
+        report: None,
+        failed: Some(Failed { why: None }),
+    };
+    let look = PageLook {
+        creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+        orbits: BTreeMap::new(),
+    };
+    let wishes = Wishes {
+        wishes: Vec::new(),
+        unread: 5,
+    };
+    let company = Company::default()
+        .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
+        .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
+        .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
+        .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
+        .replies::<look::LookRoute>(&Reply::Answer(look.clone()))
+        .replies::<WishesRoute>(&Reply::Answer(wishes.clone()));
+    let page = Page::of(company.clone());
+
+    let answer = page.get("/answers/page.notes");
+    assert_eq!(
+        serde_json::from_str::<Learned>(&answer.body).expect("the answer"),
+        learned
+    );
+    assert_eq!(company.asked::<NotesRoute>(), [()]);
+
+    let answer = page.get("/answers/page.decisions?task=T-0001&before=P-0009");
+    assert_eq!(
+        serde_json::from_str::<Decisions>(&answer.body).expect("the answer"),
+        decided
+    );
+    let ask = decisions::Ask {
+        task: Some("T-0001".parse().expect("a task")),
+        before: Some("P-0009".parse().expect("a decision")),
+    };
+    assert_eq!(company.asked::<DecisionsRoute>(), [ask]);
+
+    let answer = page.get("/answers/page.roles");
+    assert_eq!(
+        serde_json::from_str::<Setups>(&answer.body).expect("the answer"),
+        setups
+    );
+    assert_eq!(company.asked::<RolesRoute>(), [()]);
+
+    let answer = page.get("/answers/versions.read");
+    assert_eq!(
+        serde_json::from_str::<Document>(&answer.body).expect("the answer"),
+        versions
+    );
+    assert_eq!(company.asked::<VersionsRoute>(), [()]);
+
+    let answer = page.get("/answers/page.look");
+    assert_eq!(
+        serde_json::from_str::<PageLook>(&answer.body).expect("the answer"),
+        look
+    );
+    assert_eq!(company.asked::<look::LookRoute>(), [()]);
+
+    let answer = page.get("/answers/page.wishes");
+    assert_eq!(
+        serde_json::from_str::<Wishes>(&answer.body).expect("the answer"),
+        wishes
+    );
+    assert_eq!(company.asked::<WishesRoute>(), [()]);
 }
 
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.
@@ -959,17 +1034,14 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 }
 
 /// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
-/// or copy what is read before a press, and one that was refused as changed is offered the same mark again.
+/// or keep the copies when the page sent something, and it reads its own word as not there.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
     let standing = Standing {
         tasks: Vec::new(),
         unread: 0,
     };
-    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
-    let company = Company::default()
-        .replies::<TasksRoute>(&Reply::Answer(standing))
-        .replies::<ReadListRoute>(&refused);
+    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let (daemon, asks, reply) = Waits::new(company.clone());
     let page = Page::of(daemon);
     let reads = || {
@@ -981,6 +1053,8 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         company.asked::<TasksRoute>().len()
     };
     thread::scope(|scope| {
+        // Gone with a failed check too, so that no page waits on for a reply.
+        let reply = reply;
         assert_eq!(reads(), 3, "no marks yet, so nobody knows how old a copy is");
         let first = scope.spawn(|| page.get("/answers/page.follow"));
         asks.recv().expect("the ask");
@@ -990,9 +1064,12 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         let woken = scope.spawn(|| page.get(&follows(1)));
         asks.recv().expect("the next ask");
         assert_eq!(reads(), 1);
-        page.get("/answers/press.ask?items=4");
-        page.get("/answers/press.ask?items=4");
-        assert_eq!(company.asked::<ReadListRoute>().len(), 2);
+        let own = format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64));
+        page.post("/press", &cookie(), r#"{"send":"end","list":3}"#);
+        assert_eq!(reads(), 0, "a sender without a pass makes nobody read again");
+        page.post("/press", &own, r#"{"send":"end","list":3}"#);
+        assert_eq!(company.asked::<PressRoute>().len(), 1);
+        assert_eq!(reads(), 1, "read again after the page sent something");
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
         woken.join().expect("a page");
         assert_eq!(reads(), 1, "read again after the change");

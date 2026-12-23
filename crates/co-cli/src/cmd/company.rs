@@ -16,8 +16,8 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    At, Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords,
-    Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
+    At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row,
+    SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
@@ -53,6 +53,7 @@ use crate::cmd::awaited::{DetailsArgs, Hinted};
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::reading::AppReads;
+use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
 
 /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
@@ -709,12 +710,13 @@ pub enum PrArgs {
         url: PullRequestRef,
     },
     /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
-    /// one at the head you name. Each merges by its repo's method in build/approvals.toml, a joint request by a merge
-    /// commit, and its merge answers its line. It stops on what the repo's people wrote since the last approval, a
-    /// reviewer's changes and a failed or running check, until --read names the moment it printed: what came since stops
-    /// it again. It stops always at a moved head, a conflict, a person's changes request, a base that is not the default
-    /// branch, a review the change needs with no approve that counts at the head, or for a change build/approvals.toml
-    /// leaves to the owner. An unread message holds it, unless it is a notice.
+    /// one at the head you name. Each merges by its repo's method in build/approvals.toml as origin/main has it now, a
+    /// joint request by a merge commit, and its merge answers its line. It stops on what the repo's people wrote since
+    /// the last approval, a reviewer's changes and a failed or running check, until --read names the moment it printed:
+    /// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
+    /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
+    /// leaves to the owner, and for every PR while the owner's stop of all work stands. It names the reviews the change
+    /// needs and lacks, and merges. An unread message holds it, unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -917,7 +919,16 @@ impl Command for PrArgs {
         }
         let github = place.github()?.with_reserve();
         let cwd = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        let merged = match self {
+            PrArgs::Merge(_) => Some(place.gated()?),
+            _ => None,
+        };
+        let config = match &merged {
+            Some(config) => config,
+            None => place.config()?,
+        };
         let mut co = Company {
+            config,
             carry: Box::new(place.carry(&github)?),
             ..place.acting(place.store(&checked)?)?
         };
@@ -1086,6 +1097,11 @@ impl crate::Company<'_> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(DaemonHolds(self)),
         })
+    }
+
+    /// This call's config with the merge gate as origin/main holds it: what decides a merge.
+    pub(crate) fn gated(&self) -> Result<Config, Refusal> {
+        MainHead::of(self.env(), &self.main_checkout()?).gated(self.config()?)
     }
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.

@@ -13,6 +13,7 @@
 mod at;
 mod clock;
 pub mod company;
+mod conclusion;
 mod config;
 pub mod daemon;
 pub mod details;
@@ -47,22 +48,24 @@ mod template;
 mod text;
 mod tool_use;
 mod verdict;
+mod way;
 
 pub use at::{At, AtError};
 pub use clock::{Clock, SystemClock};
+pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
 pub use event::{
-    ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
-    Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message, Moved, Paused,
-    Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved, Resolved,
-    Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Unplaced,
-    Verdict, WindowGranted, json_lines,
+    ActGranted, Assigned, Blocker, Body, Created, Decision, Deployed, DispatchStarted, Dispatched, Event, EventError,
+    Fix, Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message, Moved,
+    Paused, Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved,
+    Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned,
+    Unplaced, Verdict, WindowGranted, json_lines,
 };
 pub use git_dir::GitDir;
 pub use globs::Globs;
 pub use home::Home;
 pub use hook_room::HookRoom;
-pub use ids::{CompanySession, IdError, MemberName, TaskId};
+pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
@@ -94,3 +97,4 @@ pub use template::{Template, TemplateError};
 pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
+pub use way::Way;

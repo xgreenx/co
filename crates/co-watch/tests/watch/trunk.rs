@@ -18,6 +18,10 @@ const REPAIR: SignedDuration = SignedDuration::from_mins(30);
 /// What nextest prints of a failed test up to its name, after GitHub's timestamp.
 const FAILED: &str = "2026-12-23T18:05:10.123Z         FAIL [   0.011s] (2788/2792) co-web::web ";
 
+/// What Playwright prints of a page's test that failed in five runs of a real branch, after GitHub's timestamp.
+const PAGE: &str = "2026-12-23T19:52:41.118Z   1) [android] › tests/map.spec.ts:26:1 › the first view shows what is \
+                    on now, and the sun counts what waits\n";
+
 /// How the jobs of a run ended.
 #[derive(Clone, Copy)]
 enum Jobs {
@@ -27,6 +31,8 @@ enum Jobs {
     SecondTry,
     /// These tests failed.
     Red(&'static [&'static str]),
+    /// The page's test of [`PAGE`] failed.
+    RedPage,
     /// None got a machine.
     NoMachine,
     /// A newer push came before any started.
@@ -40,7 +46,7 @@ impl Jobs {
     fn conclusion(self) -> Conclusion {
         match self {
             Jobs::Passed => Conclusion::Success,
-            Jobs::SecondTry | Jobs::Red(_) | Jobs::NoMachine | Jobs::OldRed => Conclusion::Failure,
+            Jobs::SecondTry | Jobs::Red(_) | Jobs::RedPage | Jobs::NoMachine | Jobs::OldRed => Conclusion::Failure,
             Jobs::Cancelled => Conclusion::Cancelled,
         }
     }
@@ -62,7 +68,7 @@ impl Jobs {
                 job("Tests, second try", true, Conclusion::Success),
                 job("ci", true, Conclusion::Success),
             ],
-            Jobs::Red(_) | Jobs::OldRed => vec![
+            Jobs::Red(_) | Jobs::RedPage | Jobs::OldRed => vec![
                 job("Tests", true, Conclusion::Failure),
                 job("ci", true, Conclusion::Failure),
             ],
@@ -90,7 +96,7 @@ fn pr(n: u64) -> PullRequestRef {
 }
 
 /// A watched main branch whose runs end one after another, each of the pull request of its number: the staffed task's
-/// developer linked 9, its peer 10 and 12, and nobody any other.
+/// developer linked 9, its peer 10, 12, 14 and 16, and nobody any other.
 struct Branch {
     folder: TaskFolder,
     task: String,
@@ -102,7 +108,7 @@ impl Branch {
     fn of(runs: &[(u64, Jobs)], repair: SignedDuration) -> Branch {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
-        for n in [10, 12] {
+        for n in [10, 12, 14, 16] {
             let linked = PrLinked {
                 url: pr(n).to_string(),
                 author: String::new(),
@@ -117,6 +123,7 @@ impl Branch {
                 let lines: Vec<String> = tests.iter().map(|test| format!("{FAILED}{test}\n")).collect();
                 Some(((REPO.to_owned(), *n), lines.concat()))
             }
+            Jobs::RedPage => Some(((REPO.to_owned(), *n), PAGE.to_owned())),
             _ => None,
         };
         let landed = |(n, _): &(u64, Jobs)| Landed {
@@ -142,6 +149,18 @@ impl Branch {
         branch
     }
 
+    /// Has the branch hold `commits`, newest first, each of the pull request of its number.
+    fn holds(&mut self, commits: &[(Sha, u64)]) {
+        let landed = |(commit, n): &(Sha, u64)| Landed {
+            commit: commit.clone(),
+            pr: Some(pr(*n)),
+        };
+        let github = Arc::get_mut(&mut self.ground.github).expect("no daemon reads it yet");
+        github
+            .merged_in
+            .insert(REPO.to_owned(), commits.iter().map(landed).collect());
+    }
+
     /// Has GitHub list `runs`, newest first, each at its first attempt.
     fn list(&self, runs: &[(u64, Jobs)]) {
         self.list_at(1, runs);
@@ -155,6 +174,7 @@ impl Branch {
             head: commit(*n),
             url: link(*n),
             started: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
+            changed: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
             conclusion: Some(jobs.conclusion()),
             attempt,
         };
@@ -276,6 +296,85 @@ fn a_failure_is_told_to_who_brought_it_though_main_was_red_already() {
     assert_eq!(heard.iter().filter(|(to, ..)| to == "local_team-lead").count(), 2);
 }
 
+/// Break: blame the change that a test's second failure ran on, though the branch passed between, and three authors
+/// repair a page none of them touched.
+#[test]
+fn a_test_that_failed_before_and_passed_since_is_told_to_the_lead_alone() {
+    let runs = [
+        (9, Jobs::RedPage),
+        (10, Jobs::Passed),
+        (12, Jobs::RedPage),
+        (13, Jobs::Passed),
+        (14, Jobs::RedPage),
+        (15, Jobs::Passed),
+        (16, Jobs::RedPage),
+    ];
+    let branch = Branch::of(&runs, REPAIR);
+    branch.list(&runs[..1]);
+    let daemon = branch.daemon();
+    let first = daemon.next_to(2);
+    assert_eq!(first.keys().collect::<Vec<_>>(), ["local_developer", "local_team-lead"]);
+    for (listed, n, before, repaired) in [(3, 12, 9, 2), (5, 14, 12, 1), (7, 16, 14, 1)] {
+        branch.list(&runs[..listed]);
+        daemon.run_ends();
+        let passes = daemon.next_to(repaired);
+        assert!(
+            passes.values().all(|(text, _)| text.contains("passes again")),
+            "{passes:?}"
+        );
+        let flaky = format!(
+            "`ci` is red on main of {REPO}, {}: tests/map.spec.ts in android (red in {} too). main passed between, so \
+             likely flaky. {} is not blamed.",
+            link(n),
+            link(before),
+            pr(n)
+        );
+        assert_eq!(daemon.next(), ("local_team-lead".to_owned(), flaky, Wake::Now));
+    }
+    daemon.quiet();
+    branch.daemon().quiet();
+}
+
+/// Break: keep a whole red run from its author for one flaky test in it, and what the change did break stays; or ask for
+/// both.
+#[test]
+fn a_red_run_with_a_flaky_test_asks_its_author_for_the_other_alone() {
+    let runs = [
+        (6, Jobs::Red(&["flaky"])),
+        (8, Jobs::Passed),
+        (9, Jobs::Red(&["flaky", "second"])),
+    ];
+    let branch = Branch::of(&runs, REPAIR);
+    let red = format!(
+        "`ci` is red on main of {REPO}, {}: co-web::web second. {} brought it. Likely flaky, for main passed between: \
+         co-web::web flaky (red in {} too). Repair it, or tell your team lead whose it is.",
+        link(9),
+        pr(9),
+        link(6)
+    );
+    assert_eq!(
+        branch.daemon().next_to(2),
+        told(&["developer", "team-lead"], &red, Wake::Now)
+    );
+}
+
+/// A pull request merged without a squash lands as many commits. Break: name each commit's pull request, and one stands
+/// there five times, or beside itself as what brought the failure.
+#[test]
+fn a_pull_request_that_landed_as_many_commits_is_named_once() {
+    let mut branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::Red(&["first"]))], REPAIR);
+    let landed = [(9, 9), (90, 9), (91, 10), (92, 10), (93, 12), (8, 8)];
+    branch.holds(&landed.map(|(n, pr)| (commit(n), pr)));
+    let heard = branch.daemon().next_to(2);
+    let also = format!(
+        "{} brought it. Also merged since the last pass: {}, {}. ",
+        pr(9),
+        pr(10),
+        pr(12)
+    );
+    assert!(heard["local_developer"].0.contains(&also), "{heard:?}");
+}
+
 /// Break: count a run without a machine as red, and its author hunts a failure that is none; as passed, and what was red
 /// before it is told as repaired.
 #[test]
@@ -359,7 +458,7 @@ fn a_red_run_whose_second_attempt_passes_is_told_as_passing_and_never_as_standin
 }
 
 /// Break: read each red run's log, and one GitHub no longer has keeps every later red run from its author; or drop such
-/// a run, and the branch it leaves red is told to nobody.
+/// a run, and the branch it leaves red is told to nobody; or take a job red twice for flaky, and no author hears.
 #[test]
 fn a_red_run_without_a_log_is_named_by_its_job_and_stops_no_other() {
     let runs = [(8, Jobs::OldRed), (9, Jobs::Passed), (10, Jobs::Red(&["first"]))];
@@ -371,6 +470,13 @@ fn a_red_run_without_a_log_is_named_by_its_job_and_stops_no_other() {
     let branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::OldRed)], REPAIR);
     let heard = branch.daemon().next_to(2);
     assert!(heard["local_developer"].0.contains(": Tests. "), "{heard:?}");
+
+    let runs = [(8, Jobs::OldRed), (9, Jobs::Passed), (10, Jobs::OldRed)];
+    let heard = Branch::of(&runs, REPAIR).daemon().next_to(2);
+    assert!(
+        heard["local_peer"].0.contains(": Tests. "),
+        "a job is no test that fails now and then: {heard:?}"
+    );
 }
 
 /// Break: look for the pull request in the open tasks alone, and one whose merge closed its task has no author; tell

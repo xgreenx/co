@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::daemon::Route;
-use co_core::{At, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, WordId};
+use co_core::{At, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -20,7 +20,7 @@ mod tell;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Company, NotSaid, Words};
+pub use said::{Came, Company, LONGEST, NotSaid, Words};
 pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
@@ -46,6 +46,13 @@ pub enum Word {
         /// The member.
         to: MemberName,
         /// The line.
+        text: String,
+    },
+    /// Says something about a task, open or closed.
+    About {
+        /// The task.
+        task: TaskId,
+        /// What it is.
         text: String,
     },
     /// Asks for one worker of a kind more or less.
@@ -78,6 +85,8 @@ pub enum Word {
     },
     /// Stops all work.
     Stop,
+    /// Lets all work go on after a stop.
+    GoOn,
     /// Puts an item of the owner's list off.
     Later {
         /// The item's number.
@@ -115,14 +124,38 @@ impl Word {
     /// text.
     pub fn typed(&self) -> Option<&str> {
         match self {
-            Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } => Some(text),
+            Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } | Word::About { text, .. } => {
+                Some(text)
+            }
             Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Free { .. }
             | Word::Orbit { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Later { .. }
             | Word::Pause { .. }
+            | Word::Quiet { .. }
+            | Word::Undo { .. } => None,
+        }
+    }
+
+    /// The task it names; none for a form without one, which may still belong to the task of its item or of the word it
+    /// takes back.
+    pub fn task(&self) -> Option<&TaskId> {
+        match self {
+            Word::About { task, .. }
+            | Word::Assign { task, .. }
+            | Word::Free { task, .. }
+            | Word::Orbit { task, .. }
+            | Word::Pause { task, .. } => Some(task),
+            Word::Answer { .. }
+            | Word::Task { .. }
+            | Word::Line { .. }
+            | Word::Staff { .. }
+            | Word::Stop
+            | Word::GoOn
+            | Word::Later { .. }
             | Word::Quiet { .. }
             | Word::Undo { .. } => None,
         }
@@ -137,16 +170,18 @@ impl Word {
             Word::Answer { .. }
             | Word::Task { .. }
             | Word::Line { .. }
+            | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Undo { .. } => false,
         }
     }
 
     /// Whether the program does what it says, so that nobody has to answer it.
     pub fn by_program(&self) -> bool {
-        self.undoable() || matches!(self, Word::Stop | Word::Undo { .. })
+        self.undoable() || matches!(self, Word::Stop | Word::GoOn | Word::Undo { .. })
     }
 
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
@@ -156,6 +191,7 @@ impl Word {
             Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {text}"),
             Word::Task { text } => format!("A new task: {text}"),
             Word::Line { to, text } => format!("To {to}: {text}"),
+            Word::About { task, text } => format!("About {task}: {text}"),
             Word::Staff { role, more: true } => format!("One more {}.", Kind(role)),
             Word::Staff { role, more: false } => format!("One {} fewer.", Kind(role)),
             Word::Assign { member, task } => format!("{member} goes to {task}."),
@@ -163,6 +199,7 @@ impl Word {
             Word::Free { task, on: false } => format!("I see every request of {task} first."),
             Word::Orbit { task, to } => format!("{task} goes to {}.", Place(*to)),
             Word::Stop => "Stop all work.".to_owned(),
+            Word::GoOn => "Go on with all work.".to_owned(),
             Word::Later { item, until } => {
                 format!(
                     "Item {item} comes back on {}.",
@@ -252,6 +289,9 @@ pub struct Said {
     pub at: At,
     /// The browser it came from, by the name the owner let it in under.
     pub browser: String,
+    /// The way it came in.
+    #[serde(default, deserialize_with = "Way::known")]
+    pub way: Way,
     /// The sentence the owner sent.
     pub sentence: String,
     /// The form's fields; none for a form that a later `co` wrote.
@@ -281,14 +321,21 @@ impl Said {
         }
     }
 
-    /// What the owner typed, where it can end a hold or a stop: a line to a member never does.
+    /// What the owner typed, where it can end a hold or a stop: a line to a member never does, nor a sentence about a
+    /// task.
     pub fn lifts(&self) -> Result<&str, NoQuote> {
-        match self.reader() {
-            Some(to) => Err(NoQuote::ToMember {
+        if let Some(to) = self.reader() {
+            return Err(NoQuote::ToMember {
                 id: self.id,
                 to: to.clone(),
+            });
+        }
+        match &self.word {
+            Some(Word::About { task, .. }) => Err(NoQuote::About {
+                id: self.id,
+                task: task.clone(),
             }),
-            None => self.quote(),
+            _ => self.quote(),
         }
     }
 }
@@ -309,6 +356,14 @@ pub enum NoQuote {
         id: WordId,
         /// The member.
         to: MemberName,
+    },
+    /// It is about one task.
+    #[error("{id} is about {task}: only a line to the {MANAGER} lifts")]
+    About {
+        /// The word.
+        id: WordId,
+        /// The task.
+        task: TaskId,
     },
 }
 
@@ -334,6 +389,37 @@ impl Asked {
         let mark = Mark::of(&(word, &sentence))?;
         Ok(Asked { sentence, mark })
     }
+}
+
+/// A word as the page sends it, once the owner read its sentence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Form {
+    /// The number the page drew for the form.
+    pub form: FormId,
+    /// The word.
+    pub word: Word,
+    /// The mark of the sentence that was read.
+    pub mark: Mark,
+}
+
+/// What a word from the page became.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Worded {
+    /// Its sentence, for the owner to read.
+    Ask(Asked),
+    /// It is written down.
+    Said {
+        /// Its number.
+        id: WordId,
+        /// Its sentence.
+        sentence: String,
+        /// Whether the owner can take it back.
+        undoable: bool,
+    },
+    /// It is written nowhere, for this reason. The reason repeats nothing the owner typed.
+    Refused(String),
 }
 
 /// `word.ask`: the sentence a form makes, as the owner reads it before it is said. It writes nothing, and refuses what

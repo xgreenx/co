@@ -13,6 +13,7 @@ use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
+use co_watch::deploys::DeployRow;
 use co_watch::pace::Budget;
 use co_watch::runwatch::{MainRow, Watched};
 use co_watch::weekly::WeeklyRuns;
@@ -69,6 +70,8 @@ pub enum Setting {
     Buttons,
     /// The company's own checks.
     Checks,
+    /// The workflows whose runs deploy something.
+    Deploys,
     /// The members that run another vendor's program.
     Harness,
     /// The issues somebody is told of.
@@ -105,13 +108,14 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 22] = [
+    pub const ALL: [Setting; 23] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Budget,
         Setting::Buttons,
         Setting::Checks,
+        Setting::Deploys,
         Setting::Harness,
         Setting::Issues,
         Setting::Limits,
@@ -139,6 +143,7 @@ impl Setting {
             Setting::Budget => "budget.toml",
             Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
+            Setting::Deploys => "deploys.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
             Setting::Limits => "limits.toml",
@@ -204,6 +209,7 @@ impl Setting {
             Setting::Budget => drop(Budget::load(&path)?),
             Setting::Buttons => drop(build.buttons()?),
             Setting::Checks => drop(Check::load(&path)?),
+            Setting::Deploys => drop(DeployRow::load(&path)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
             Setting::Limits => drop(build.limits()?),

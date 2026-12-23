@@ -5,9 +5,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use co_core::{At, Build, Clock, Config, MemberName, Orbit, Refusal, TaskId, WordId};
+use co_core::{At, Build, Clock, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use co_messages::awaited::Item;
-use co_messages::word::{Company, FormId, NotSaid, Said, Word, Words};
+use co_messages::word::{Came, Company, FormId, NotSaid, Said, Word, Words};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
@@ -34,6 +34,15 @@ impl Company for Studio {
 
     fn open(&self, task: &TaskId) -> Result<bool, Refusal> {
         Ok(task.to_string() == "T-0001")
+    }
+
+    /// The second is closed.
+    fn known(&self, task: &TaskId) -> Result<bool, Refusal> {
+        Ok(["T-0001", "T-0002"].contains(&task.to_string().as_str()))
+    }
+
+    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -105,7 +114,15 @@ pub(crate) trait Press {
 impl Press for Words {
     fn press(&self, browser: &str, form: u8, word: Word) -> Result<Said, NotSaid> {
         let asked = self.ask(word.clone())?;
-        self.say(browser, self::form(form), &asked.mark, word)
+        self.say(inside(browser), self::form(form), &asked.mark, word)
+    }
+}
+
+/// From `browser`, inside the company's network.
+pub(crate) fn inside(browser: &str) -> Came<'_> {
+    Came {
+        browser,
+        way: Way::Inside,
     }
 }
 
@@ -159,6 +176,13 @@ fn line(text: &str) -> Word {
     }
 }
 
+fn about(id: &str, text: &str) -> Word {
+    Word::About {
+        task: task(id),
+        text: text.to_owned(),
+    }
+}
+
 fn next() -> Word {
     Word::Orbit {
         task: task("T-0001"),
@@ -201,6 +225,11 @@ fn each_form_makes_its_sentence() {
     assert_eq!(desk.sentence(9, next()), "T-0001 goes to Next.");
     *desk.clock.0.lock().expect("the clock") += SignedDuration::from_mins(2);
     assert_eq!(desk.sentence(10, Word::Stop), "Stop all work.");
+    assert_eq!(
+        desk.sentence(18, about("T-0001", " The oven is hot. ")),
+        "About T-0001: The oven is hot."
+    );
+    assert_eq!(desk.sentence(17, Word::GoOn), "Go on with all work.");
     let later = Word::Later {
         item: 5,
         until: at("2026-12-24T09:00:00+01:00"),
@@ -245,15 +274,17 @@ fn the_same_form_sent_twice_is_written_once() {
     let desk = Desk::open();
     let blue = || answer("Which colour?", "Blue.");
     let read = desk.words.ask(blue()).expect("a sentence").mark;
-    let first = desk.words.say(SAFARI, form(1), &read, blue()).expect("written");
+    let first = desk.words.say(inside(SAFARI), form(1), &read, blue()).expect("written");
     *desk.studio.item.lock().expect("the item") = None;
     for words in [&desk.words, &desk.again()] {
-        let again = words.say(SAFARI, form(1), &read, blue()).expect("the same word");
+        let again = words
+            .say(inside(SAFARI), form(1), &read, blue())
+            .expect("the same word");
         assert_eq!(again, first);
     }
     assert_eq!(desk.log().lines().count(), 1);
     for (browser, word) in [(SAFARI, line("Something else.")), ("a phone, Safari", blue())] {
-        let other = desk.words.say(browser, form(1), &read, word);
+        let other = desk.words.say(inside(browser), form(1), &read, word);
         assert!(matches!(other, Err(NotSaid::Sent(sent)) if sent == first.id));
     }
 }
@@ -264,13 +295,13 @@ fn a_word_goes_only_as_the_owner_read_it() {
     let desk = Desk::open();
     let read = desk.words.ask(line(" Look here. ")).expect("a sentence");
     assert_eq!(read.sentence, "To ada: Look here.");
-    let other = desk.words.say(SAFARI, form(1), &read.mark, line("Look there."));
+    let other = desk.words.say(inside(SAFARI), form(1), &read.mark, line("Look there."));
     assert!(matches!(other, Err(NotSaid::Reworded)));
-    let stop = desk.words.say(SAFARI, form(1), &read.mark, Word::Stop);
+    let stop = desk.words.say(inside(SAFARI), form(1), &read.mark, Word::Stop);
     assert!(matches!(stop, Err(NotSaid::Reworded)));
     assert_eq!(desk.log(), "");
     desk.words
-        .say(SAFARI, form(1), &read.mark, line("Look here."))
+        .say(inside(SAFARI), form(1), &read.mark, line("Look here."))
         .expect("as read");
 }
 
@@ -462,4 +493,48 @@ fn a_form_of_a_later_co_keeps_its_number_and_its_sentence() {
     let said = desk.again().get(id("W-0001")).expect("the word");
     assert_eq!(said.sentence, "Stop all work.");
     assert_eq!((said.word.clone(), said.typed()), (None, None));
+}
+
+/// Break: ask for an open task, and nothing can be said about one that ended too early; or ask for none, and a sentence
+/// goes to a task that isn't there.
+#[test]
+fn a_sentence_is_about_any_task_there_is() {
+    let desk = Desk::open();
+    assert_eq!(
+        desk.sentence(1, about("T-0002", "Still broken.")),
+        "About T-0002: Still broken."
+    );
+    let refused = desk.say(2, about("T-0009", "Hello?")).expect_err("no such task");
+    assert_eq!(refused.to_string(), "there is no task T-0009");
+    assert!(matches!(desk.say(3, about("T-0001", " ")), Err(NotSaid::Empty)));
+}
+
+/// Breaks: take a line without a way, or with one this co does not know, for one from inside; or drop the way on the
+/// way to the log.
+#[test]
+fn a_word_that_names_no_way_it_knows_came_over_the_internet() {
+    let desk = Desk::open();
+    desk.say(1, line("Look here.")).expect("written");
+    let way = |log: String| {
+        fs::write(desk.folder.path().join("words.jsonl"), log).expect("the log");
+        desk.again().get(id("W-0001")).expect("the word").way
+    };
+    let written = desk.log();
+    assert_eq!(way(written.clone()), Way::Inside);
+    let field = r#""way":"inside","#;
+    assert!(written.contains(field), "{written}");
+    assert_eq!(way(written.replace(field, "")), Way::Internet);
+    assert_eq!(way(written.replace(field, r#""way":"a tunnel","#)), Way::Internet);
+}
+
+/// Breaks: let a sentence about a task end a hold; or refuse to put one on record.
+#[test]
+fn a_sentence_about_a_task_ends_no_hold() {
+    let desk = Desk::open();
+    let sentence = desk.say(1, about("T-0001", "Go on.")).expect("written");
+    assert_eq!(sentence.quote(), Ok("Go on."));
+    assert_eq!(
+        sentence.lifts().map_err(|why| why.to_string()),
+        Err("W-0001 is about T-0001: only a line to the manager lifts".to_owned())
+    );
 }

@@ -22,6 +22,10 @@ export interface Task {
   orbit: Orbit | null
   /** Since when it is on that orbit. */
   placed: string | null
+  /** Since when nothing new starts in it; none while it goes on. */
+  paused: string | null
+  /** Whether only its critical requests need the owner. */
+  merges_without_owner: boolean
   rows: Row[]
   /** How many rows of its plan are done; none for a plan without rows. */
   filled: { done: number; all: number } | null
@@ -94,10 +98,14 @@ export interface Blocker {
 export interface Waits {
   items: Item[]
   blockers: OwnersBlocker[]
-  /** What was pressed together, until its items are gone. */
-  lists?: PressedList[]
+  /** What was pressed together last, until one of its items is pressed alone. */
+  lists: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** What the owner put off, the next to come back first: none of it waits. */
+  later: (Item & { until: string })[]
+  /** How many more are put off whose words stay out. */
+  later_hidden: number
   /** How many tasks have a log that cannot be read: more may wait there. */
   unread: number
 }
@@ -113,12 +121,16 @@ export interface Item {
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** The digest of the item as it is now: an answer in words to one that was written anew carries another. */
+  mark: string
   /** Where its button stands; none for an item that no press ends. */
-  stand?: Stand | null
+  stand: Stand | null
 }
 
 /** Where a button stands. */
 export type Stand =
+  /** GitHub has not said yet, or not for long. */
+  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
@@ -140,30 +152,66 @@ export interface Ready {
 export interface Shown {
   /** The button's words. */
   words: string
-  /** Every part of what the press does. */
+  /** Every part of what the press does. A long one goes on in the next of the same name. */
   facts: { name: string; text: string }[]
-  /** What still has to be read, as a red check. */
+  /** What is good to know before a press, as a red check. */
   notes: string[]
-  /** The second question, where one press isn't enough. */
-  again: string | null
+  /** When its last press failed. */
+  failed?: string | null
 }
 
 /** What the page sends; each names the item it is about. */
 export type Sent =
   | ({ send: 'press' } & Press)
-  /** Several at once, in this order. */
-  | { send: 'press_list'; items: number[]; mark: string }
+  /** Several at once, in this order, each at the mark of what was read. */
+  | { send: 'press_list'; items: { item: number; mark: string }[] }
   /** Run the item a list stopped at, as it was read now, then the rest. */
   | { send: 'go_on'; list: number; press: Press }
+  /** The sentence of a word; nothing is written down. */
+  | { send: 'ask'; word: Word }
+  | ({ send: 'word' } & WordSent)
   /** Leave the item a list stopped at, and run the rest. */
   | { send: 'skip'; list: number; item: number }
   /** Start no more of a list. */
   | { send: 'end'; list: number }
 
-/** `press.ask`: the question for several, with each of them in full, in the order they run. */
-export interface ReadyList {
-  shown: { again: string; items: { item: number; shown: Shown }[] }
+/** What the owner says with a form. */
+export type Word =
+  | { says: 'answer'; item: number; mark: string; text: string }
+  | { says: 'task'; text: string }
+  | { says: 'line'; to: string; text: string }
+  | { says: 'staff'; role: string; more: boolean }
+  | { says: 'assign'; member: string; task: string }
+  | { says: 'orbit'; task: string; to: Orbit }
+  | { says: 'stop' }
+  /** Ends a stop of all work. */
+  | { says: 'go_on' }
+  | { says: 'later'; item: number; until: string }
+  /** Whether only critical requests of the task need the owner. */
+  | { says: 'free'; task: string; on: boolean }
+  | { says: 'pause'; task: string; on: boolean }
+  /** Whether this machine builds one thing at a time. */
+  | { says: 'quiet'; on: boolean }
+  /** Sets back what stood there before the named word. */
+  | { says: 'undo'; word: string }
+
+/** A word as it goes out, with the mark of the sentence the server gave for it. */
+export interface WordSent {
+  /** The number this page drew for the form. */
+  form: string
+  word: Word
+  /** The digest of that sentence. */
   mark: string
+}
+
+/** A refusal is one line for the owner. */
+export type AskedWord = { ask: { sentence: string; mark: string } } | Refused
+/** `undoable`: whether it can be taken back; the others have reached somebody by then. */
+export type SaidWord = { said: { id: string; sentence: string; undoable: boolean } } | Refused
+
+/** A press that began nothing, and why. */
+export interface Refused {
+  refused: string
 }
 
 /** Several that were pressed at once: one runs after the other, and the first that is not done stops them. */
@@ -178,8 +226,6 @@ export interface Press {
   item: number
   /** The mark of what was read. */
   mark: string
-  /** Whether the second question had a yes. */
-  again: boolean
 }
 
 /** An open blocker to the owner. */
@@ -250,6 +296,14 @@ export interface Member {
   state: 'working' | 'idle' | 'headless' | 'down' | 'off'
   /** Since when it works or idles. */
   since: string | null
+}
+
+/** `page.switches`: what the owner turned off for the whole company. */
+export interface Switches {
+  /** Since when all work stands still; none while it goes on. */
+  stopped: string | null
+  /** Since when this machine builds one thing at a time; none at all where it can't. */
+  quiet: { since: string | null } | null
 }
 
 /** `page.notes`: what the members learned. */
@@ -379,9 +433,29 @@ export interface Marks {
   quiet: number
 }
 
+/**
+ * Every route the page asks, with its answer. The page's server answers one only where `Question` in
+ * `crates/co-web/src/question.rs` names it too.
+ */
+export interface Routes {
+  'page.tasks': Tasks
+  'page.waits': Waits
+  'page.members': Members
+  'page.notes': Notes
+  'page.roles': Roles
+  'page.switches': Switches
+  'page.wishes': Wishes
+  'page.look': PageLook
+  'versions.read': Versions
+  'msg.traffic': Moves
+  'page.day': Day
+  'page.follow': Marks
+}
+
 /** A part of the page: its answer, or none when its route gave none. */
 export interface Parts {
   tasks?: Tasks | null
+  switches?: Switches | null
   waits?: Waits | null
   members?: Members | null
   /** The messages, and since when they are counted. */
@@ -495,8 +569,6 @@ export interface Shape {
 
 /** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
 export type AtDoor =
-  /** It gets no code: a member could drive it. */
-  | { is: 'driven' }
   /** The code to show, and the pass that asks whether it was typed. */
   | { is: 'code'; code: string; pass: string; until: string }
   | { is: 'waits'; until: string }

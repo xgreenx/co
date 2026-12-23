@@ -1,5 +1,6 @@
 //! What the owner's words change in a task's log, each once, and what takes them back.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,6 +40,14 @@ impl Company for Open {
 
     fn open(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
+    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -513,6 +522,34 @@ fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
     assert!(matches!(refused, NotChanged::Word(NotSaid::Gone(_))), "{refused}");
 }
 
+/// Break: lift nothing; lift on a word said before the stop; or write a line again for a word that lifted, or where no
+/// hold stands.
+#[test]
+fn a_go_on_lifts_the_stop_before_it_once() {
+    let desk = Desk::open();
+    let roster = || Roster::of(desk.tasks.store()).expect("the staff log");
+    let said = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let work = |said: &Said, held| assert_eq!(desk.applied(said).expect("a change"), Applied::Work { held });
+
+    let idle = said(1, Word::GoOn);
+    work(&idle, false);
+    assert_eq!(roster().lifts, BTreeSet::new(), "nothing to lift");
+
+    work(&said(2, Word::Stop), true);
+    let before = desk.applied(&idle).expect_err("a refusal");
+    assert!(matches!(before, NotChanged::Lift(_)), "{before}");
+    assert!(roster().hold.is_some());
+
+    let go_on = said(3, Word::GoOn);
+    work(&go_on, false);
+    assert_eq!(roster().hold, None);
+    assert_eq!(roster().lifts, BTreeSet::from(["W-0003".to_owned()]));
+
+    work(&said(4, Word::Stop), true);
+    work(&go_on, true);
+    assert!(roster().hold.is_some(), "a word lifts once");
+}
+
 /// `hours` after [`AT`].
 fn at(hours: u64) -> At {
     AT.parse::<At>().expect("a moment") + Duration::from_secs(3600 * hours)
@@ -521,7 +558,7 @@ fn at(hours: u64) -> At {
 /// Break: hold again for a word whose hold was lifted, and a form the browser sends twice stops all work anew; or write
 /// nothing for a word while a hold stands, and what the owner typed before it lifts it.
 #[test]
-fn a_stop_holds_all_work_once_and_no_word_takes_it_back() {
+fn a_stop_holds_all_work_once_and_is_not_taken_back() {
     let desk = Desk::open();
     let store = desk.tasks.store();
     let hold = || Roster::of(store).expect("the staff log").hold;

@@ -53,16 +53,15 @@ test('a code that has run out goes, and another can be asked for', async ({ comp
   await expect(page.getByText(CODE.code)).toHaveCount(0)
 })
 
-test('a browser that gets no code is told which do, and one without an answer can ask again', async ({ company, page }) => {
+test('a browser without an answer can ask again', async ({ company, page }) => {
   company.inside = false
   await company.open()
   await page.getByRole('button', { name: 'Ask for a code' }).click()
   const again = page.getByRole('button', { name: 'Ask again' })
   await expect(again).toBeVisible()
-  company.door = () => ({ is: 'driven' })
+  company.door = () => CODE
   await again.click()
-  await expect(page.getByText('Open this page in Safari')).toBeVisible()
-  await expect(page.getByRole('button')).toHaveCount(0)
+  await expect(page.getByText(CODE.code)).toBeVisible()
 })
 
 // Break: leave the page as it stands, and a browser that was taken out goes on showing what it read.
@@ -82,7 +81,7 @@ test('a browser without its pass for presses is let in anew', async ({ company, 
   await page.evaluate(async () => {
     localStorage.removeItem('press')
     const { press } = await import('/source.js' as string)
-    await press({ item: 1, mark: 'a', again: false }).catch(() => {})
+    await press({ item: 1, mark: 'a' }).catch(() => {})
   })
   await page.getByRole('button', { name: 'Ask for a code' }).click()
   await expect(page.getByRole('navigation', { name: 'Views' })).toBeVisible()

@@ -21,9 +21,11 @@ use crate::row_id::DecisionId;
 use crate::subject::{PullRequestRef, Repo};
 
 mod shapes;
+mod sign_in;
 mod site;
 
 use shapes::Shapes;
+pub use sign_in::{HttpsAddress, Identity, Provider, Shows, SignIn};
 pub use site::{HeaderName, Site, SiteError, SiteName};
 
 /// No letter or digit before what follows.

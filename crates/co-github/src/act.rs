@@ -314,6 +314,12 @@ pub(crate) trait OnGitHub {
     /// is asked for `again`.
     fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError>;
 
+    /// Brings what the act is done on where GitHub takes it, on the account of `sign`, right before [`OnGitHub::send`];
+    /// gives why the act still can't be done.
+    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>) -> Result<Option<String>, GitHubError> {
+        Ok(None)
+    }
+
     /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
     fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError>;
 

@@ -389,6 +389,7 @@ mod times {
         let note = |when: &str| Note {
             author: Login::from(&*OWNER_LOGIN),
             at: at(when),
+            edited: None,
             url: URL.into(),
             bot: false,
             says: true,

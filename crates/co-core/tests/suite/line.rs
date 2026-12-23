@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use co_core::{
-    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, Repo, Site, Stored, TaskId,
+    Build, Command, CommandRunner, Config, ConfigError, Done, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage,
+    ProviderId, Repo, RunError, Shows, Site, Stored, TaskId,
 };
 use co_fixtures::logs::Warnings;
 
@@ -372,6 +373,30 @@ fn a_line_is_one_plain_line_of_bounded_length() {
     assert!(cut.ends_with("é…"), "{cut}");
 }
 
+/// Break: cut a long text as a line is cut, or judge its pieces alone, and the owner answers for words that were never
+/// shown, or a name split over two pieces goes out.
+#[test]
+fn a_whole_text_loses_no_word_and_is_judged_as_one() {
+    let screen = screen();
+    let whole = |text: &str| Line::whole(text, &screen, &[]);
+    let long = "deliver on Sunday ".repeat(60);
+    let text = format!("Two changes:\n\n{long}\n{}", "x".repeat(LONGEST_TEXT + 1));
+    let lines = whole(&text).expect("the lines");
+    let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let shown: Vec<String> = lines.iter().map(Line::to_string).collect();
+    assert_eq!(shown[0], "Two changes:");
+    assert_eq!(words(&shown[1..4].join(" ")), words(&long));
+    assert_eq!(shown[4..].concat(), "x".repeat(LONGEST_TEXT + 1));
+    for line in &lines {
+        let wire = serde_json::to_string(line).expect("it writes");
+        assert_eq!(serde_json::from_str::<Line>(&wire).expect("it reads"), *line);
+    }
+    assert_eq!(whole(" \n"), Ok(Vec::new()));
+
+    let split = format!("{}T-0008", "x ".repeat(LONGEST_TEXT / 2 - 1));
+    assert_eq!(whole(&split), Err(Held::Unnamed));
+}
+
 /// Break: derive the reader, and a text that was never a line comes in over the socket.
 #[test]
 fn only_a_line_reads_back_as_one() {
@@ -429,6 +454,7 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
             asked: id(asked),
             login: id(login),
             outside: id(outside),
+            sign_in: None,
         })
     );
     for refused in [
@@ -444,6 +470,93 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
     ] {
         assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
     }
+}
+
+/// Breaks, each in turn: take `known = 0`, and whoever once signed in needs no proof; take a known browser that shows
+/// more than a new one; count the providers alone, and one provider with a passkey is refused; or take an address with a
+/// login in it, whose host is the text after the `@`. Or take a provider that says nothing of its nonce for one that sends
+/// none.
+#[test]
+fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    const SITE: &str = "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
+                        login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n";
+    let sign_in = |new: usize, known: usize, provider: &str| {
+        let text = format!("{SITE}[site.sign_in]\nnew = {new}\nknown = {known}\n{provider}");
+        fs::write(folder.path().join("page.toml"), text).expect("the file");
+        build
+            .site()
+            .map(|site| site.expect("a site").sign_in.expect("a sign-in"))
+    };
+    let provider = |id: &str, token: &str| {
+        format!(
+            "[site.sign_in.providers.{id}]\nname = \"Example\"\nissuer = \"https://id.example\"\n\
+             authorize = \"https://id.example/o/v2/auth\"\ntoken = {token:?}\nclient = \"12-ab.id.example\"\n"
+        )
+    };
+    const TOKEN: &str = "https://id.example/token";
+    let one = provider("example", TOKEN);
+
+    let read = sign_in(2, 1, &one).expect("the settings read");
+    assert_eq!((read.new, read.known), (2, 1));
+    let vouches = &read.providers[&id::<ProviderId>("example")];
+    assert_eq!(&*vouches.token, TOKEN);
+    assert_eq!((vouches.shows, vouches.nonce), (None, true));
+    let read = sign_in(2, 1, &format!("{one}shows = \"email\"\nnonce = false\n")).expect("the settings read");
+    let vouches = &read.providers[&id::<ProviderId>("example")];
+    assert_eq!((vouches.shows, vouches.nonce), (Some(Shows::Email), false));
+    assert_eq!(sign_in(1, 1, "").expect("a passkey alone").providers.len(), 0);
+
+    for (new, known) in [(0, 0), (1, 0), (1, 2), (3, 1)] {
+        let refused = sign_in(new, known, &one);
+        assert!(
+            matches!(refused, Err(ConfigError::Toml { .. })),
+            "{new} {known}: {refused:?}"
+        );
+    }
+    for token in [
+        "http://id.example/token",
+        "https://",
+        "https:///token",
+        "https://id.example@other.example/token",
+        "https://id.example/token?a=b",
+        "https://id.example/to\"ken",
+        "https://id.example/to\nken",
+    ] {
+        let refused = sign_in(2, 1, &provider("example", token));
+        assert!(
+            matches!(refused, Err(ConfigError::Toml { .. })),
+            "{token:?}: {refused:?}"
+        );
+    }
+    let refused = sign_in(2, 1, &provider("Example", TOKEN));
+    assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+}
+
+/// git, whose origin's main holds one text of `page.toml`.
+struct OriginMain(&'static str);
+
+impl CommandRunner for OriginMain {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        assert_eq!(command.argv(), ["git", "show", "refs/remotes/origin/main:./page.toml"]);
+        Ok(Done {
+            program: "git".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: self.0.into(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// Break: read the working tree, and whoever writes there names who vouches for the owner.
+#[test]
+fn who_vouches_for_the_owner_is_read_from_origin_s_main() {
+    let folder = tempfile::tempdir().expect("a folder");
+    fs::write(folder.path().join("page.toml"), "unnamed = []\n[site]\n").expect("the file");
+    let site = Build::at(folder.path()).site_on_main(&OriginMain("unnamed = []"));
+    assert_eq!(site.expect("the settings read"), None);
 }
 
 /// Without its list the page shows nothing. Break: read a missing file as an empty list.

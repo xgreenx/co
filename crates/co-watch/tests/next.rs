@@ -2,20 +2,25 @@
 //! their head, and the PRs GitHub did not tell, on co-fixtures' staffed task, whose developer linked PR 9.
 
 use std::convert::Infallible;
+use std::slice;
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, Body, Config, Decision, PrSettled, PrState, Refusal, StaffLimits, TaskId, Verdict};
+use co_core::{
+    At, Body, Clock as _, Config, Decision, PrSettled, PrState, Refusal, Ruling, StaffLimits, TaskId, Verdict,
+};
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{HEAD, Stopped, TaskFolder, URL, session, verdict_of};
 use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
+use co_messages::msg::taken::{TakenBy, Takers};
 use co_messages::queue::{Item, OpenRoute};
 use co_store::queue::Queues;
-use co_store::task::{Carries, NoCarry};
+use co_store::task::{Carries, Judge, KeptFiles, NoCarry, Said};
 use co_watch::next::{Move, Next, NextError, NextRoute, Nexts, Reads, Unknown, Unread};
 use tempfile::TempDir;
 
@@ -74,6 +79,7 @@ impl Desk {
             store: self.folder.store(),
             merge: &self.config.approvals.merge,
             github,
+            files: &KeptFiles::default(),
         };
         Next::of(&format!("local_{key}"), &reads, carry, Vec::new())
     }
@@ -107,6 +113,7 @@ fn github(ci: Ci) -> FakeGitHub {
     };
     FakeGitHub {
         merge_state: [(URL.to_owned(), state)].into(),
+        files: [(URL.to_owned(), vec!["src/lib.rs".to_owned()])].into(),
         ci: [(URL.to_owned(), ci)].into(),
         ..FakeGitHub::default()
     }
@@ -209,6 +216,20 @@ fn every() -> Next {
                 unknown: Unknown::Ci,
             },
         ],
+        taken: vec![
+            taken("M-0009", "dev-9"),
+            taken("M-0010", "dev-4"),
+            taken("M-0011", "dev-9"),
+        ],
+    }
+}
+
+/// The mark `by` left on the message `id`.
+fn taken(id: &str, by: &str) -> TakenBy {
+    TakenBy {
+        id: id.parse().expect("an id"),
+        by: by.to_owned(),
+        at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
     }
 }
 
@@ -226,7 +247,8 @@ fn the_report_prints_a_line_each() {
          CI red: https://github.com/o/r/pull/9\n\
          unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
          another's\n\
-         unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n"
+         unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
+         taken: dev-9 M-0009, M-0011; dev-4 M-0010\n"
     );
     assert_eq!(
         Next::default().to_string(),
@@ -338,6 +360,40 @@ fn a_pr_github_did_not_tell_is_unread() {
     assert_eq!((next.moves, next.unread), (Vec::new(), vec![unread]));
 }
 
+/// Break: judge by the repo alone, and the manager is told to merge what the owner merges; take files GitHub did not
+/// list for the company's, or for the owner's, and the report guesses; read them for a member who merges nothing; or
+/// judge without the checks its approves say, and nobody merges what the auditor cleared.
+#[test]
+fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
+    let desk = Desk::open();
+    desk.at_merge();
+    let next = |files: Option<&str>, key: &str| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        github.files = files
+            .map(|path| (URL.to_owned(), vec![path.to_owned()]))
+            .into_iter()
+            .collect();
+        desk.next(key, Some(&github), &mut NoCarry).expect("the moves")
+    };
+    let merge = desk.on_pr(&format!("your merge, under {OWNER}'s window"));
+    assert_eq!(next(Some("src/lib.rs"), "manager").moves, slice::from_ref(&merge));
+    assert_eq!(next(Some("build/routing.toml"), "manager"), Next::default());
+    let unlisted = next(None, "manager");
+    let unread = Unread {
+        task: desk.task.clone(),
+        pr: URL.to_owned(),
+        unknown: Unknown::Files,
+    };
+    assert_eq!((unlisted.moves, unlisted.unread), (Vec::new(), vec![unread]));
+    assert_eq!(next(None, "developer"), Next::default());
+    let cleared = Verdict {
+        checks: vec!["not-critical".to_owned()],
+        ..verdict_of("security-auditor", Decision::Approve)
+    };
+    desk.write("security-auditor", cleared);
+    assert_eq!(next(Some("build/routing.toml"), "manager").moves, [merge]);
+}
+
 /// A PR whose carry GitHub does not tell prints as unread to its author and is nobody's move. Break: take the failed
 /// read for nothing carried, and the auditor is asked for a verdict it gave.
 #[test]
@@ -373,6 +429,15 @@ impl Answer<OpenRoute> for Items {
     }
 }
 
+/// What the daemon reads of the marks on a member's messages.
+struct Taken(Vec<TakenBy>);
+
+impl Takers for Taken {
+    fn taken(&self, _: &str) -> Result<Vec<TakenBy>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
 /// The daemon answers `co next` as a process with a carry of its own reads it, and compares two commits once: neither a
 /// second `co next` nor a `co queue` after it compares them again. Break: a new carry for each ask.
 #[test]
@@ -389,7 +454,7 @@ fn a_second_ask_makes_no_compare() {
         }),
         ..github(ci(MERGED, RollupState::Success, &[]))
     };
-    github.add(URL, MERGED, &[]);
+    github.add(URL, MERGED, &["src/lib.rs"]);
     let github = Arc::new(github);
     let cache = TempDir::new().expect("a folder");
     let known = Known::new(cache.path());
@@ -405,12 +470,14 @@ fn a_second_ask_makes_no_compare() {
         asked.iter().filter(|one| matches!(one, Asked::Compare(..))).count()
     };
     let carry = Arc::new(KeptCarry::new(github.clone(), known));
-    let nexts = Nexts {
+    let mut nexts = Nexts {
         store: desk.folder.shared().clone(),
         merge: desk.config.approvals.merge.clone(),
         github: github.clone(),
         carry: carry.clone(),
+        files: KeptFiles::default(),
         items: Arc::new(Items(vec![item("M-0008", true)])),
+        taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
     };
     let queues = Queues {
         store: desk.folder.shared().clone(),
@@ -422,15 +489,48 @@ fn a_second_ask_makes_no_compare() {
         member: "local_manager".parse().expect("a session"),
         session: "local_manager".parse().expect("a session"),
     };
-    let next = || Answer::<NextRoute>::answer(&nexts, &manager, ()).expect("the moves");
+    let next = |nexts: &Nexts| Answer::<NextRoute>::answer(nexts, &manager, ()).expect("the moves");
     let before = compares();
-    let first = next();
+    let first = next(&nexts);
     assert_eq!((&first.moves, first.asks.len()), (&alone.moves, 1));
+    assert_eq!(first.taken, [taken("M-0009", "dev-9")]);
     let after = compares();
     assert!(after > before, "the first ask compares");
-    assert_eq!(next(), first);
+    assert_eq!(next(&nexts), first);
     assert!(queues.queue().expect("the queue").lines.is_empty());
     assert_eq!(compares(), after);
+    let mut unlisted = self::github(ci(MERGED, RollupState::Success, &[]));
+    unlisted.files.clear();
+    nexts.github = Arc::new(unlisted);
+    assert_eq!(next(&nexts), first, "it reads the files once");
+}
+
+/// Breaks, each in turn: keep no list; keep it at another head, or past the hour; keep a list that was not read.
+#[test]
+fn a_prs_files_are_read_once_for_a_head_and_an_hour() {
+    let table = Desk::open().config.approvals.merge;
+    let pr = URL.parse().expect("a PR link");
+    let kept = KeptFiles::default();
+    let company = |files: Option<&str>, head: &str, minute: u64| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        github.files = files
+            .map(|path| (URL.to_owned(), vec![path.to_owned()]))
+            .into_iter()
+            .collect();
+        let judge = Judge {
+            table: &table,
+            github: &github,
+        };
+        let now = Stopped.now() + Duration::from_secs(60 * minute);
+        let ruling = kept.ruling(&judge, (&pr, Some(head)), &Said::default(), now);
+        ruling.ok().map(|ruling| ruling == Ruling::Company)
+    };
+    let (ours, owners) = (Some("src/lib.rs"), Some("build/routing.toml"));
+    assert_eq!(company(None, HEAD, 0), None);
+    assert_eq!(company(ours, HEAD, 0), Some(true));
+    assert_eq!(company(owners, HEAD, 59), Some(true));
+    assert_eq!(company(owners, HEAD, 60), Some(false));
+    assert_eq!(company(ours, MERGED, 60), Some(true));
 }
 
 /// A PR GitHub reports merged waits on co's sync, and one the task records settled is nobody's: neither is a move.
@@ -506,6 +606,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         store: desk.folder.store(),
         merge: &desk.config.approvals.merge,
         github: None,
+        files: &KeptFiles::default(),
     };
     let learned = Item::Learned { task: task("T-0073") };
     let queue = vec![item("M-0007", false), item("M-0008", true), learned];

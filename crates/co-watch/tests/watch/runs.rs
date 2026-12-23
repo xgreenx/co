@@ -13,7 +13,9 @@ use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::duty::{Duty, Tell};
-use co_watch::runwatch::{FailedRun, JobLog, RUN_WATCH, Results, RunReads, Runs, RunsFileError, RunsTold, Watched};
+use co_watch::runwatch::{
+    FailedRun, Failure, JobLog, RUN_WATCH, Results, RunReads, Runs, RunsFileError, RunsTold, Watched,
+};
 use jiff::Timestamp;
 
 /// A made-up answer in GitHub's shape: the annotations of a job it refused to start for billing.
@@ -104,6 +106,7 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
         workflow: workflow.into(),
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
+        changed: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
         conclusion: conclusion.parse().ok(),
         attempt: 1,
     }
@@ -374,6 +377,7 @@ mod live {
             "live.yml".into(),
             vec![WorkflowRun {
                 started: at("2026-11-30T15:00:00Z"),
+                changed: at("2026-11-30T15:00:00Z"),
                 attempt: 2,
                 ..live_run(30, "failure", "live.yml")
             }],
@@ -517,6 +521,7 @@ mod held {
                 workflow,
                 url: format!("https://github.com/{SITE}/actions/runs/{i}"),
                 started: at(&format!("2026-12-04T{i:02}:21:00Z")),
+                changed: at(&format!("2026-12-04T{i:02}:21:00Z")),
                 conclusion: conclusion.parse().ok(),
                 attempt: 1,
             });
@@ -594,14 +599,15 @@ mod held {
             2026-12-23T18:05:10.1234567Z   = help: for further information visit \
             https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#too_many_arguments\n\
             2026-12-23T18:05:10.1234567Z error: test run failed\n";
-        let named = [
+        let tests = [
             "co-watch waits",
             "co-web::web served::whole",
             "links::name_a_link",
             "tests/map.spec.ts in android",
-            "too_many_arguments",
         ];
-        assert_eq!(JobLog(log).failures(), named.map(str::to_owned).into());
+        let mut named = BTreeSet::from(tests.map(|test| Failure::Test(test.to_owned())));
+        named.insert(Failure::Check("too_many_arguments".to_owned()));
+        assert_eq!(JobLog(log).failures(), named);
     }
 
     /// Break: count the words of a failed test that nextest rarely prints as no end, and one passed test beside it hides it.
@@ -619,7 +625,7 @@ mod held {
             let log = format!("{status:>12} [   0.006s] (1/2) engine::suite turns::first\n");
             assert_eq!(
                 JobLog(&log).failures(),
-                ["engine::suite turns::first".to_owned()].into(),
+                [Failure::Test("engine::suite turns::first".to_owned())].into(),
                 "{status}"
             );
         }
@@ -694,12 +700,12 @@ mod held {
             (test \"review\") due to 1 previous error\n";
         assert_eq!(
             JobLog(unbuilt).failures(),
-            ["co-review does not compile".to_owned()].into()
+            [Failure::Check("co-review does not compile".to_owned())].into()
         );
         let lint = "2026-12-23T19:42:09.1234567Z https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unused_self\n";
         assert_eq!(
             JobLog(&format!("{lint}{unbuilt}")).failures(),
-            ["unused_self".to_owned()].into()
+            [Failure::Check("unused_self".to_owned())].into()
         );
     }
 
@@ -714,6 +720,7 @@ mod held {
                 workflow: "uptime.yml".into(),
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),
+                changed: at("2026-12-04T20:21:00Z"),
                 conclusion: Some(Conclusion::Failure),
                 attempt: 1,
             },
@@ -1026,6 +1033,7 @@ mod held {
             .cloned();
         let rerun = WorkflowRun {
             started: at("2026-12-04T20:50:00Z"),
+            changed: at("2026-12-04T20:50:00Z"),
             conclusion: Some(Conclusion::Success),
             attempt: 2,
             ..first.expect("run 20")
@@ -1164,7 +1172,7 @@ mod reads {
         let sha = "a".repeat(40);
         let run = |id: u64, started: &str, status: &str, conclusion: &str, attempt: u64| {
             format!(
-                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}"}}"#
+                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}", "updated_at": "{started}"}}"#
             )
         };
         let failed = run(46000000101, "2026-11-30T13:58:27Z", "completed", r#""failure""#, 2);

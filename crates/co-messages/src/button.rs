@@ -1,8 +1,8 @@
 //! A button on the owner's page: the one act it does, all the owner reads before a press, and what became of the press.
 //!
 //! The daemon reads a [`Shown`] from GitHub, the page draws it, and a [`Press`] sends back its [`Mark`] alone: a press on
-//! anything that has changed since carries another mark. No text comes from the page. Several pressed at once are a
-//! [`list`].
+//! a button that does something else since carries another mark. Several pressed at once are a [`list`].
+//! What the owner says in words comes as a [`Word`], and starts no button.
 
 use std::fmt;
 
@@ -11,8 +11,8 @@ pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::awaited::Item;
 use crate::button::list::ListPress;
+use crate::word::{Form, Word};
 
 pub mod fixed;
 pub mod list;
@@ -155,23 +155,28 @@ pub struct Shown {
     pub words: String,
     /// Every part of the act, then what else GitHub says, as the author and the title of a pull request.
     pub facts: Vec<ShownPart>,
-    /// What still has to be read, as a red check: it stops nothing.
+    /// What is good to know before, as a red check: it stops nothing.
     pub notes: Vec<String>,
-    /// The second question, where one press isn't enough.
-    pub again: Option<String>,
-    /// The mark of the item the button stands at, whose words the owner read with it; none outside the list.
-    pub item: Option<Mark>,
+    /// When its last press failed; none where none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<At>,
 }
 
-/// The digest of all the owner read.
+/// The digest of what a press does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Mark(String);
 
 impl Mark {
-    /// The mark of `read`: another one as soon as any part of it differs.
+    /// The mark of `read`: another one as soon as any part of that differs.
     pub fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
         Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(read)?))))
+    }
+
+    /// The mark of a button that does `act` and whose last press failed at `failed`: another one for another act, and
+    /// after a press that failed, so that the press before, sent twice, starts nothing.
+    pub(crate) fn of_button(act: &Act, failed: Option<At>) -> Result<Mark, serde_json::Error> {
+        Mark::of(&(act, failed))
     }
 }
 
@@ -182,64 +187,60 @@ impl fmt::Display for Mark {
 }
 
 impl Shown {
-    /// `act` in words, with what else GitHub says of it in `more`.
-    pub fn of(act: Act, more: Vec<ShownPart>, notes: Vec<String>, again: Option<String>) -> Shown {
+    /// `act` in words, with what else GitHub says of it in `more`, and what it does as `says` tells, where somebody wrote
+    /// that down.
+    pub fn of(act: Act, more: Vec<ShownPart>, says: Option<String>, notes: Vec<String>) -> Shown {
         let mut facts = act.facts();
         facts.extend(more);
+        let says = says.unwrap_or_else(|| "Nobody wrote down what this does.".to_owned());
+        facts.push(ShownPart::new("What it does", says));
         Shown {
             words: act.words().to_owned(),
             act,
             facts,
             notes,
-            again,
-            item: None,
+            failed: None,
         }
     }
 
-    /// What an owner who read `read` has not read of this: a fact, a note or a second question that was not there. The
-    /// parts of the act itself are left out, since a step of an act is told apart from the whole.
-    pub fn unread(&self, read: &Shown) -> Vec<String> {
-        let own = self.act.facts();
-        let facts = self
-            .facts
-            .iter()
-            .filter(|part| !own.contains(part) && !read.facts.contains(part));
-        let facts = facts.map(|part| format!("{}: {}", part.name, part.text));
-        let notes = self.notes.iter().filter(|note| !read.notes.contains(note)).cloned();
-        let again = self.again.iter().filter(|_| self.again != read.again).cloned();
-        facts.chain(notes).chain(again).collect()
+    /// Each text of it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
+        let notes = self.notes.iter().map(String::as_str);
+        [self.words.as_str()].into_iter().chain(facts).chain(notes)
     }
 
-    /// The same as it stands at `item`: its mark covers the item's own words too.
-    pub fn at(self, item: &Item) -> Result<Shown, serde_json::Error> {
-        Ok(Shown {
-            item: Some(Mark::of(item)?),
-            ..self
-        })
-    }
-
-    /// Its mark: another one as soon as any part differs.
+    /// Its mark. What else the owner reads, as a note, changes none.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
-        Mark::of(self)
+        Mark::of_button(&self.act, self.failed)
     }
 }
 
-/// A press: the item it stands at, what was read, and the answer to the second question.
+/// A press: the item it stands at, and what its button did when it was read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Press {
     /// The item's number on the owner's list.
     pub item: u32,
-    /// The mark of what the owner read.
+    /// The mark of the button.
     pub mark: Mark,
-    /// Whether the owner said yes to the second question.
+    /// Read and ignored: a page that was open before the last update still sends it.
+    #[serde(default, skip_serializing)]
     pub again: bool,
 }
 
-/// All a page can send: one press each. It names the item it is about, so a press on an old page moves no other one.
+/// All a page can send: one press each, or one word. A press names the item it is about, so one on an old page moves no
+/// other item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "send", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Sent {
+    /// The sentence of a word, as the owner reads it before it goes; nothing is written down.
+    Ask {
+        /// The word.
+        word: Word,
+    },
+    /// A word, once its sentence was read.
+    Word(Form),
     /// One button.
     Press(Press),
     /// Several at once.
@@ -263,6 +264,18 @@ pub enum Sent {
         /// The list's number.
         list: u32,
     },
+}
+
+impl Sent {
+    /// The items it is about.
+    pub fn items(&self) -> Vec<u32> {
+        match self {
+            Sent::Press(press) | Sent::GoOn { press, .. } => vec![press.item],
+            Sent::PressList(press) => press.items.iter().map(|pick| pick.item).collect(),
+            Sent::Skip { item, .. } => vec![*item],
+            Sent::Ask { .. } | Sent::Word(_) | Sent::End { .. } => Vec::new(),
+        }
+    }
 }
 
 /// What the owner can press now.
@@ -323,4 +336,21 @@ pub enum Stand {
         /// The page on GitHub to look at.
         link: String,
     },
+}
+
+impl Stand {
+    /// Each text of it, the links among them.
+    pub fn texts(&self) -> Vec<&str> {
+        match self {
+            Stand::Ready(ready) => ready.shown.texts().collect(),
+            Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
+            Stand::Listed { .. } => Vec::new(),
+            Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),
+            Stand::Done { link, .. } | Stand::Unanswered { link, .. } => vec![link],
+            Stand::Failed { why, link, next, .. } => {
+                let next = next.iter().flat_map(|next| next.shown.texts());
+                [why.as_str()].into_iter().chain(link.as_deref()).chain(next).collect()
+            }
+        }
+    }
 }
