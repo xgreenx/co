@@ -193,8 +193,8 @@ fn a_browser_is_let_in_once_on_the_code_the_owner_typed() {
     assert!(matches!(again, DoorError::NoCode(_)), "{again}");
 }
 
-/// Breaks: take a prompt the app wrote, a pasted text or say of one that nobody typed it, one from before the knock or one to another member; or find the
-/// code inside a longer word.
+/// Breaks: take a prompt the app wrote, a pasted text, one from before the knock or one to another member; say of a
+/// pasted code that nobody typed it; or find the code inside a longer word.
 #[test]
 fn a_code_counts_only_as_the_owner_types_it_to_the_manager_who_uses_it() {
     let desk = Desk::new();
