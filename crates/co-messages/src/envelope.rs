@@ -1,6 +1,7 @@
 //! What travels between co and its daemon about messages: a message and its envelope, and the routes that send and read
 //! them. The log's own lines are [`Record`](crate::messages::record::Record)'s.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::Not;
 use std::path::PathBuf;
@@ -145,6 +146,9 @@ pub struct Received {
     pub message: Message,
     /// Each of its recipients as the staff names it now, in `to`'s order: a member's name, else its session.
     pub labels: Vec<String>,
+    /// The member an ask moved from unbegun, as the staff names it now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
 }
 
 impl Received {
@@ -180,6 +184,7 @@ impl Received {
             Kind::Ask
         };
         Ok(Received {
+            moved_from: sent.moved_from.as_deref().map(&label),
             at: sent.at,
             message: Message {
                 envelope: Envelope {
@@ -462,6 +467,9 @@ pub struct PostAsk {
     pub conversation: Option<SessionId>,
     /// The room left for them in the hook's text.
     pub room: HookRoom,
+    /// The numbers of the pull requests the tool call names, each of which begins the member's asks about it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub requests: BTreeSet<u64>,
 }
 
 /// What `msg.post` answers: the messages it posted, and how far into its log the daemon read them, so a caller that

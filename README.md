@@ -228,7 +228,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
       bin/co pr state <link>
       bin/co pr merge <link> --at <the head>
       ```
-      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read`.
+      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again.
 10. **Search by meaning** (optional): `co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
 
 ## Test

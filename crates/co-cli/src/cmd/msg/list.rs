@@ -94,7 +94,9 @@ struct Line<'a> {
 
 impl fmt::Display for Line<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Received { at, message, labels } = self.message;
+        let Received {
+            at, message, labels, ..
+        } = self.message;
         let mut lines = message
             .text
             .every_line()
