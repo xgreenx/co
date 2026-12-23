@@ -3,7 +3,7 @@
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, DEVELOPER, GateName, Group, MANAGER, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, TEAM_LEAD,
+    Account, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, TEAM_LEAD,
 };
 use co_github::PullRequest;
 use co_store::roster::{FOLDER, Roster};
