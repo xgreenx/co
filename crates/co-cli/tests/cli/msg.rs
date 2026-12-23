@@ -954,7 +954,7 @@ fn a_send_with_no_deadline_asks_with_it() {
 #[test]
 fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() {
     let sent = || SentTo {
-        id: id("M-74012"),
+        id: id("M-0002"),
         to: vec![recipient("lead-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
@@ -966,7 +966,7 @@ fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() 
             body_file: body("answer", "main"),
             notice: false,
             no_deadline: false,
-            re: Some(id("M-74001")),
+            re: Some(id("M-0001")),
             ask,
             merge: None,
             sha: None,
@@ -986,7 +986,7 @@ fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() 
     assert_eq!(answer(Resolved::Sent(sent()), true), Vec::<String>::new());
     assert_eq!(
         answer(Resolved::Plain(sent()), false),
-        ["M-74001 is no message of lead-1's to you, so it went as a new message"]
+        ["M-0001 is no message of lead-1's to you, so it went as a new message"]
     );
 }
 

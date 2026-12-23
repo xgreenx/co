@@ -963,8 +963,8 @@ fn the_same_answer_sent_again_is_the_first_one() {
     assert_eq!(desk.open(LEAD), [], "an answer asks nothing");
 }
 
-/// An answer to what its reader wrote, here an answer already, closes as it is read: 4,500 a day opened an ask each and
-/// held turns with nothing left to say. Break: send it as a message of its own, and the lead owes it an answer.
+/// An answer to what its reader wrote, here an answer already, closes as it is read. Break: send it as a message of its
+/// own, and its reader owes it an answer.
 #[test]
 fn an_answer_to_its_reader_s_own_message_wakes_the_reader_and_closes_once_read() {
     let desk = Desk::new();
