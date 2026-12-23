@@ -67,6 +67,9 @@ pub fn ci_at(head: impl Into<String>, state: Option<RollupState>, branch: &str, 
     }
 }
 
+/// What a test has happen while the fake answers a read.
+pub type Meanwhile = Box<dyn FnOnce() + Send>;
+
 /// A GitHub answered from maps a test fills: each read answers from its map, a missing entry as GitHub answers an
 /// unknown one. With `clone`, a commit's parents and every compare are read from that local repository, as GitHub
 /// computes them.
@@ -144,6 +147,8 @@ pub struct FakeGitHub {
     pub failing_once: Mutex<BTreeSet<Batch>>,
     /// What the first read of the PRs' states answers, in place of `settled`.
     pub settled_first: Mutex<Option<BTreeMap<String, Settlement>>>,
+    /// What happens once, while a read of the PRs' states is in flight.
+    pub while_settling: Mutex<Option<Meanwhile>>,
     /// Each commit's parents, answered before `clone`'s for every sha it names.
     pub parents_of: BTreeMap<String, Vec<String>>,
     /// Whether every parents read fails.
@@ -619,6 +624,14 @@ impl GitHub for FakeGitHub {
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
+        let meanwhile = self
+            .while_settling
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         let first = self.settled_first.lock().unwrap_or_else(PoisonError::into_inner).take();
         self.by_pr(Batch::Settlements, first.as_ref().unwrap_or(&self.settled), prs)
     }
