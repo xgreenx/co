@@ -29,7 +29,7 @@ use co_messages::msg::stands::Standing;
 use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
-use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
+use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::word::{self, WordMail, Words};
@@ -275,6 +275,9 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::AddRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),

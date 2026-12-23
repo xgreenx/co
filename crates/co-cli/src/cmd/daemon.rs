@@ -39,6 +39,7 @@ use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
+use co_review::holds::Untold;
 use co_review::step::Seen;
 use co_session::conversation::Reads;
 use co_staff::harness::Launchers;
@@ -120,6 +121,7 @@ impl TaskSettles for StoreSettles {
                 claude: None,
             },
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
