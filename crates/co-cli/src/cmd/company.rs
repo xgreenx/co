@@ -773,20 +773,19 @@ impl Command for PrArgs {
             ..place.acting(place.store(&checked)?)?
         };
         let out = &mut *ctx.out;
-        self.act(&mut co, Post { place, out }, &github, &place.git()?, &cwd)?;
+        self.act(&mut co, Post { place, out }, &github, &cwd)?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl PrArgs {
-    /// Runs it in `co`, reading the PR through `github` and the checkout in the folder `cwd` through `git`, and sending
-    /// its messages through `post`, which prints too.
+    /// Runs it in `co`, reading the PR through `github` from the checkout in the folder `cwd`, and sending its messages
+    /// through `post`, which prints too.
     fn act(
         self,
         co: &mut Company<'_>,
         mut post: Post<'_, '_>,
         github: &(impl GitHub + Merger),
-        git: &Git,
         cwd: &Path,
     ) -> Result<(), Refusal> {
         let read = |e: GitHubError| Refusal::new(e.to_string());
@@ -819,10 +818,13 @@ impl PrArgs {
                         branch: branch.and_then(named),
                         head: Some(head),
                     },
-                    None => LinkedFrom {
-                        branch: named(git.current_branch(cwd).map_err(read)?),
-                        head: git.commit(cwd, "HEAD").map_err(read)?.map(String::from),
-                    },
+                    None => {
+                        let git = post.place.git()?;
+                        LinkedFrom {
+                            branch: named(git.current_branch(cwd).map_err(read)?),
+                            head: git.commit(cwd, "HEAD").map_err(read)?.map(String::from),
+                        }
+                    }
                 };
                 let pr = github.pull_request(Some(&url.to_string()), None, cwd).map_err(read)?;
                 let default = if co.base_rule(&pr) {
