@@ -1598,6 +1598,7 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
             role: "developer".to_owned(),
             hired: String::new(),
             state: Presence::Idle,
+            since: None,
             unread: 0,
             woke: None,
             limits: Vec::new(),

@@ -4,11 +4,54 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
+use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_messages::traffic::{Moves, Start, TrafficRoute};
+use co_page::day::{Ask, Day, DayRoute};
+use co_page::tasks::{Standing, TasksRoute};
+use co_page::waits::{OnOwner, WaitsRoute};
 use co_web::Server;
 use regex::Regex;
+use serde_json::value::RawValue;
 use tempfile::TempDir;
+
+/// A daemon that gives each route one reply and keeps what it was asked.
+#[derive(Clone, Default)]
+struct Company {
+    replies: BTreeMap<&'static str, String>,
+    asked: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl Company {
+    /// This company, whose daemon replies `reply` to a route.
+    fn replies<R: Route>(mut self, reply: &Reply<R::Answer>) -> Company {
+        let reply = serde_json::to_string(reply).expect("a reply is JSON");
+        self.replies.insert(R::NAME, reply);
+        self
+    }
+
+    /// The asks of a route since the last call.
+    fn asked<R: Route>(&self) -> Vec<R::Ask> {
+        let asked = std::mem::take(&mut *self.asked.lock().expect("the asks"));
+        let of = |(route, ask): (String, String)| {
+            assert_eq!(route, R::NAME);
+            serde_json::from_str(&ask).expect("the route's own ask")
+        };
+        asked.into_iter().map(of).collect()
+    }
+}
+
+impl Daemon for Company {
+    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+        let mut asked = self.asked.lock().expect("the asks");
+        asked.push((route.to_owned(), ask.get().to_owned()));
+        let reply = self.replies.get(route).ok_or(Unanswered::NotRunning)?;
+        Ok(RawValue::from_string(reply.clone())?)
+    }
+}
 
 /// A server on a socket of its own, until the test ends.
 struct Page {
@@ -25,10 +68,15 @@ struct Answered {
 
 impl Page {
     fn open() -> Page {
+        Page::of(Company::default())
+    }
+
+    /// The page of a company.
+    fn of(company: Company) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
-        thread::spawn(move || Server::default().serve(&listener));
+        thread::spawn(move || Server::new(company).serve(&listener));
         Page {
             socket,
             _folder: folder,
@@ -128,7 +176,10 @@ fn nothing_else_is_served() {
         "/%6cook.css",
         "//look.css",
         "/look.css/",
-        "/answers/page.tasks",
+        "/answers/",
+        "/answers/page.tasks/",
+        "/answers/page.none",
+        "/answers/msg.send",
         "*",
     ] {
         let answer = page.get(path);
@@ -139,8 +190,10 @@ fn nothing_else_is_served() {
         );
     }
     for method in ["POST", "HEAD", "get"] {
-        let answer = page.send(&format!("{method} / HTTP/1.1\r\n\r\n"));
-        assert_eq!(answer.status, "HTTP/1.1 404 Not Found", "{method}");
+        for path in ["/", "/answers/page.tasks"] {
+            let answer = page.send(&format!("{method} {path} HTTP/1.1\r\n\r\n"));
+            assert_eq!(answer.status, "HTTP/1.1 404 Not Found", "{method} {path}");
+        }
     }
     assert_eq!(page.get("/look.css?v=2").status, "HTTP/1.1 200 OK");
 }
@@ -177,4 +230,110 @@ fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
         assert_eq!(answer.headers["Cross-Origin-Resource-Policy"], "same-origin");
         assert_eq!(answer.headers["Referrer-Policy"], "no-referrer");
     }
+}
+
+/// Break: ask the daemon without the query, and a page that names a moment gets everything.
+#[test]
+fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
+    let day = Day {
+        events: Vec::new(),
+        next: Some("2026-05-04T10:00:00+00:00".parse().expect("a moment")),
+        unread: 1,
+    };
+    let standing = Standing {
+        tasks: Vec::new(),
+        unread: 2,
+    };
+    let waits = OnOwner {
+        items: Vec::new(),
+        blockers: Vec::new(),
+        hidden: 3,
+        unread: 4,
+    };
+    let moves = Moves {
+        asks: Vec::new(),
+        messages: Vec::new(),
+        more: true,
+    };
+    let company = Company::default()
+        .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
+        .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
+        .replies::<DayRoute>(&Reply::Answer(day.clone()))
+        .replies::<TrafficRoute>(&Reply::Answer(moves.clone()));
+    let page = Page::of(company.clone());
+
+    let tasks = page.get("/answers/page.tasks");
+    assert_eq!(tasks.status, "HTTP/1.1 200 OK");
+    assert_eq!(tasks.headers["Content-Type"], "application/json");
+    assert_eq!(
+        serde_json::from_str::<Standing>(&tasks.body).expect("the answer"),
+        standing
+    );
+    assert_eq!(company.asked::<TasksRoute>(), [()]);
+
+    let answer = page.get("/answers/page.waits");
+    assert_eq!(
+        serde_json::from_str::<OnOwner>(&answer.body).expect("the answer"),
+        waits
+    );
+    assert_eq!(company.asked::<WaitsRoute>(), [()]);
+
+    let since = "2026-05-04T09:30:00+00:00".parse().expect("a moment");
+    let answer = page.get("/answers/page.day?since=2026-05-04T09%3A30%3A00%2B00%3A00&task=T-0001");
+    assert_eq!(serde_json::from_str::<Day>(&answer.body).expect("the answer"), day);
+    let task = Some("T-0001".parse().expect("a task"));
+    let asks = company.asked::<DayRoute>();
+    assert_eq!(
+        asks,
+        [Ask {
+            task,
+            since: Some(since)
+        }]
+    );
+    page.get("/answers/page.day");
+    assert_eq!(company.asked::<DayRoute>(), [Ask::default()]);
+
+    let answer = page.get("/answers/msg.traffic?since=2026-05-04T09:30:00%2B00:00");
+    assert_eq!(serde_json::from_str::<Moves>(&answer.body).expect("the answer"), moves);
+    assert_eq!(company.asked::<TrafficRoute>(), [Start::Since(since)]);
+}
+
+/// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.
+#[test]
+fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
+    let company = Company::default();
+    let page = Page::of(company.clone());
+    for question in [
+        "page.tasks?task=T-0001",
+        "page.waits?task=T-0001",
+        "page.day?secret=1",
+        "page.day?since=secret",
+        "page.day?since=2026-05-04T09:30:00Z",
+        "page.day?since",
+        "page.day?task=T-0001&task=T-0002",
+        "page.day?task=T-0001&%74ask=T-0002",
+        "page.day?task=%FF",
+        "msg.traffic",
+        "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
+    ] {
+        let answer = page.get(&format!("/answers/{question}"));
+        assert_eq!(
+            (answer.status.as_str(), answer.body.as_str()),
+            ("HTTP/1.1 400 Bad Request", "the question does not fit its route"),
+            "{question}"
+        );
+    }
+    assert!(company.asked::<DayRoute>().is_empty());
+}
+
+/// Break: hand the daemon's own words on, and a refusal tells the browser what the page may not show.
+#[test]
+fn a_daemon_without_an_answer_is_told_apart_and_not_quoted() {
+    let page = Page::of(Company::default().replies::<TasksRoute>(&Reply::Refused("secret".to_owned())));
+    let refused = page.get("/answers/page.tasks");
+    assert_eq!(refused.status, "HTTP/1.1 502 Bad Gateway");
+    assert_eq!(refused.body, "the daemon refused the question");
+    let silent = page.get("/answers/page.day");
+    assert_eq!(silent.status, "HTTP/1.1 502 Bad Gateway");
+    assert_eq!(silent.body, "the daemon gave no answer");
 }

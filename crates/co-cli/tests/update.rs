@@ -912,7 +912,7 @@ fn a_commit_of_another_repository_is_not_built() {
         step: Step::Unproven,
     };
     assert_eq!(ran.told(), [stopped], "{}", ran.err);
-    assert!(ran.err.contains(PROGRAM_REPOSITORY), "{}", ran.err);
+    assert!(ran.err.contains(&*PROGRAM_REPOSITORY), "{}", ran.err);
     assert_eq!(checkout.builds(), 0);
 }
 
@@ -1442,6 +1442,7 @@ fn only_the_files_the_services_read_once_restart_them() {
     assert_eq!(
         others,
         [
+            "buttons.toml",
             "harness.toml",
             "memory.toml",
             "notes.toml",

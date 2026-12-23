@@ -339,7 +339,7 @@ impl Case {
 
     /// The offer of row `id`, written `line`, `ask` its opening.
     fn offer(&self, ask: &str, id: &str, line: &str) -> String {
-        let co = self.home.path().join(CHECKOUT).join("bin/co");
+        let co = self.home.path().join(&*CHECKOUT).join("bin/co");
         format!(
             "{ask}{task} row {id} is free for a developer: run `{} take {task} {id}`.\n{line}",
             co.display(),
@@ -382,7 +382,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     let post = case.daemon();
     case.hire("dev-9", "developer");
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
-    fs::write(case.path("questions.md"), QUESTIONS.replace("OWNER", OWNER)).expect("questions");
+    fs::write(case.path("questions.md"), QUESTIONS.replace("OWNER", &OWNER)).expect("questions");
     let unread = Item::Unread {
         id: "M-0012".parse::<MessageId>().expect("an id"),
         from: member_name("manager"),

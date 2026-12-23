@@ -452,6 +452,7 @@ fn merge(number: u64, head: char) -> Act {
             .parse()
             .expect("a PR"),
         head: head.to_string().repeat(40).parse().expect("a sha"),
+        base: "main".to_owned(),
         how: MergeMethod::Squash,
         approves: true,
     }

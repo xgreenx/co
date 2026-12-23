@@ -60,7 +60,7 @@ use cmd::{
     roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
     update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
 };
-use co_core::company::SAMPLE;
+use co_core::company::Settings;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
 use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
 use co_messages::members::KeptStaff;
@@ -456,11 +456,10 @@ impl<'a> Company<'a> {
         Ok(self.main.get_or_init(|| main).clone())
     }
 
-    /// Whether this binary may open a company's own store. One of the sample's settings
-    /// is refused: its owner is no word
+    /// Whether this binary may open a company's own store. One that serves the sample is refused: its owner is no word
     /// of that store, so it would read the company's rows wrongly and write wrong ones.
     pub fn serves_one() -> Result<(), Refusal> {
-        match SAMPLE {
+        match Settings::sample() {
             true => Err(Refusal::new(
                 "this co is built with the sample's settings and opens no company's store: name a copy in CO_STORE, \
                  or run the co that `co update` installed",
@@ -657,6 +656,10 @@ impl Cli {
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
+        if let Err(e) = Settings::check() {
+            writeln!(io::stderr(), "co: {e}").ok();
+            return ExitCode::FAILURE;
+        }
         let env = Env::current();
         let mut out = io::stdout();
         let mut ctx = Context {
