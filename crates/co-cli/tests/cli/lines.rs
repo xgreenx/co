@@ -1,8 +1,9 @@
 //! The lines the trigger rules say in a running conversation: what fires each kind of condition and what does not,
 //! once per conversation, and the line a reply to the owner owes when it names a pull request without its link.
 
+use std::convert::Infallible;
 use std::error::Error;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,7 +13,11 @@ use co_cli::cmd::hook::post::Conversation;
 use co_cli::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::hook::shell::{Ran, Then};
 use co_cli::cmd::hook::triggers::Table;
+use co_core::daemon::StoreId;
 use co_core::{Build, Home, HookRoom, MANAGER};
+use co_watch::duty::{Duty, News, Records};
+use co_watch::power::{Charge, Power, PowerTold, Supply};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// The conversation the calls belong to.
@@ -462,6 +467,165 @@ fn the_hooks_say_the_lines() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// A Mac whose power a test sets.
+struct Scripted(Charge);
+
+impl Supply for Scripted {
+    type Error = Infallible;
+
+    fn charge(&self) -> Result<Charge, Infallible> {
+        Ok(self.0)
+    }
+
+    fn news(&self) -> io::Result<Box<dyn News>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// The power duty over it, and what each conversation is told of its record.
+struct Outages {
+    desk: Desk,
+    told: PowerTold,
+    passes: i64,
+}
+
+impl Outages {
+    /// What a call adds to `conversation` once the Mac holds `percent`, on its battery or not.
+    fn told(
+        &mut self,
+        conversation: &str,
+        battery: bool,
+        percent: Option<u8>,
+    ) -> Result<Option<String>, Box<dyn Error>> {
+        let supply = Scripted(Charge {
+            battery,
+            percent,
+            minutes: None,
+        });
+        self.passes += 60;
+        Power { supply }.pass(&mut self.told, Timestamp::from_second(self.passes)?)?;
+        let conversation = conversation.parse().map_err(|_| "no conversation")?;
+        Ok(self.desk.lines().power(&self.desk.table, &conversation, &self.told)?)
+    }
+}
+
+/// From 100% to 5% and back, each number read once more after the next lower one. Break: mark the percent for the step.
+#[test]
+fn a_conversation_hears_each_step_of_the_battery_once_and_that_power_is_back() -> Result<(), Box<dyn Error>> {
+    let mut mac = Outages {
+        desk: Desk::open(Table::of(&Build::compiled())?),
+        told: PowerTold::default(),
+        passes: 0,
+    };
+    assert_eq!(mac.told(CONVERSATION, false, Some(100))?, None, "with power");
+    let mut heard = Vec::new();
+    for percent in (5..=100).rev() {
+        for read in [percent, percent + 1, percent] {
+            heard.extend(mac.told(CONVERSATION, true, Some(read.min(100)))?);
+        }
+    }
+    let said = |line: &str, percent: u8| format!("The Mac runs on its battery{line} {percent}% is left.");
+    let low = ": push what is committed and stop.";
+    let half = ": start no long run.";
+    let steps = [
+        (".", 100),
+        (".", 90),
+        (".", 80),
+        (".", 70),
+        (half, 60),
+        (half, 50),
+        (half, 40),
+        (low, 30),
+        (low, 20),
+        (low, 10),
+    ];
+    assert_eq!(heard, steps.map(|(line, percent)| said(line, percent)));
+    assert_eq!(
+        mac.told("late", true, Some(5))?,
+        Some(said(low, 5)),
+        "the step it is at, and none before it"
+    );
+    let back = "The Mac has power again: go on as before.";
+    assert_eq!(mac.told(CONVERSATION, false, Some(5))?.as_deref(), Some(back));
+    assert_eq!(mac.told(CONVERSATION, false, Some(6))?, None, "once");
+    assert_eq!(mac.told("unaware", false, Some(6))?, None, "never told of the battery");
+    assert_eq!(
+        mac.told(CONVERSATION, true, Some(57))?,
+        Some(said(half, 57)),
+        "the next outage"
+    );
+    Ok(())
+}
+
+/// A compacted conversation hears the step again, and that power is back even where that comes first. Break: let `renew`
+/// drop the battery's mark; a session told to stop is never told to go on.
+#[test]
+fn a_compacted_conversation_still_hears_that_power_is_back() -> Result<(), Box<dyn Error>> {
+    let mut mac = Outages {
+        desk: Desk::open(Table::of(&Build::compiled())?),
+        told: PowerTold::default(),
+        passes: 0,
+    };
+    let low = "The Mac runs on its battery: push what is committed and stop. 9% is left.";
+    assert_eq!(mac.told(CONVERSATION, true, Some(9))?.as_deref(), Some(low));
+    mac.desk.lines().renew(CONVERSATION, None)?;
+    assert_eq!(mac.told(CONVERSATION, true, Some(9))?.as_deref(), Some(low), "again");
+    mac.desk.lines().renew(CONVERSATION, None)?;
+    let back = "The Mac has power again: go on as before.";
+    assert_eq!(mac.told(CONVERSATION, false, Some(9))?.as_deref(), Some(back));
+    mac.desk.lines().renew(CONVERSATION, None)?;
+    assert_eq!(mac.told(CONVERSATION, false, Some(9))?, None, "once");
+    Ok(())
+}
+
+/// A battery that gives no percent is at the first step. Break: read it as empty.
+#[test]
+fn a_battery_without_a_percent_is_told_once() -> Result<(), Box<dyn Error>> {
+    let mut mac = Outages {
+        desk: Desk::open(Table::of(&Build::compiled())?),
+        told: PowerTold::default(),
+        passes: 0,
+    };
+    let line = "The Mac runs on its battery. What is left is not known.";
+    assert_eq!(mac.told(CONVERSATION, true, None)?.as_deref(), Some(line));
+    assert_eq!(mac.told(CONVERSATION, true, None)?, None);
+    Ok(())
+}
+
+/// `co hook post` and `co hook failed` read the record the store's daemon saved. A record that does not read says
+/// nothing, that power is back least of all. Break: take an unread record for power.
+#[test]
+fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    let records = Records::of(&Home::at(desk.home.path()), &StoreId::of(desk.home.path())?);
+    fs::create_dir_all(&records.folder)?;
+    let save = |record: &str| fs::write(records.folder.join("power.json"), record);
+    let call = |event: &str, answer: &str| {
+        format!(
+            r#"{{"session_id":"{CONVERSATION}","hook_event_name":"{event}","tool_name":"Bash","tool_input":{{"command":"ls"}},{answer}}}"#
+        )
+    };
+    let post = call("PostToolUse", r#""tool_response":{"stdout":""}"#);
+    let failed = call("PostToolUseFailure", r#""error":"Exit code 1\nno""#);
+    let outage = |percent: u8| {
+        format!(r#"{{"told":{{"outage":{{"since":"2026-12-23T02:05:00Z","percent":{percent},"minutes":70}}}}}}"#)
+    };
+    assert_eq!(desk.hook("post", &post)?, "", "no record");
+    save(&outage(57))?;
+    let told = desk.hook("post", &post)?;
+    assert!(told.contains("start no long run. 57% is left, about 1:10 h."), "{told}");
+    assert_eq!(desk.hook("post", &post)?, "", "once");
+    save(&outage(29))?;
+    let told = desk.hook("failed", &failed)?;
+    assert!(told.contains("push what is committed and stop. 29% is left"), "{told}");
+    save("{")?;
+    assert_eq!(desk.hook("post", &post)?, "", "unread");
+    save(r#"{"told":{"outage":null}}"#)?;
+    let told = desk.hook("post", &post)?;
+    assert!(told.contains("The Mac has power again"), "{told}");
+    Ok(())
+}
+
 /// Claude Code's transcript of one conversation, as its hooks name it.
 struct Recorded {
     desk: Desk,
@@ -480,6 +644,13 @@ impl Recorded {
     fn answer(command: &str, error: bool) -> String {
         format!(
             r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"Permission to use Bash with command {command} has been denied.","is_error":{error},"tool_use_id":"toolu_01"}}]}}}}"#
+        ) + "\n"
+    }
+
+    /// The line that answers a failed call with `text`, as JSON writes it.
+    fn failed(text: &str) -> String {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{text}","is_error":true,"tool_use_id":"toolu_02"}}]}}}}"#
         ) + "\n"
     }
 
@@ -533,6 +704,21 @@ fn a_refused_first_call_is_told() -> Result<(), Box<dyn Error>> {
     let conversation = Recorded::open()?;
     assert_eq!(conversation.next()?, "", "no transcript yet");
     conversation.write(&Recorded::answer("sed -n 5p .tasks/T-0071/plan.md", true))?;
+    let told = conversation.next()?;
+    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    Ok(())
+}
+
+/// Break: read the first wording alone; the call refused for its path is told nothing. Break: take each answer that ends
+/// so; the output of a failed command is told as a refusal.
+#[test]
+fn a_call_refused_for_a_path_is_told_too() -> Result<(), Box<dyn Error>> {
+    let conversation = Recorded::open()?;
+    assert_eq!(conversation.next()?, "", "no transcript yet");
+    let answer = "sed to '/home/ada/company/plan.md' was blocked by a deny rule.";
+    conversation.write(&Recorded::failed(&format!("Exit code 1\\n{answer}")))?;
+    assert_eq!(conversation.next()?, "", "printed by a command that failed");
+    conversation.write(&Recorded::failed(answer))?;
     let told = conversation.next()?;
     assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
     Ok(())

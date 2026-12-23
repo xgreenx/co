@@ -20,13 +20,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Decision, Fix, PyLines, PythonText, Scope, Tags, Trigger, VerdictText};
+use co_core::{Decision, Fix, Scope, Tags, Trigger, VerdictText};
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
 /// What separates the paths a `where` names, besides white space: `a.py:12, b.py:30 (its caller)`.
 const SEPARATORS: &str = ",;()`'\"";
+/// The characters after which Unicode begins a new line.
+const BREAKS: [char; 7] = ['\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
 /// The tags the thread prints under a finding's text, which a line of the text must not forge.
 const TAGS: [&str; 2] = ["Trigger:", "Fix:"];
 
@@ -76,8 +78,8 @@ pub enum TextError {
     Tag(String),
 }
 
-/// A text the thread prints on one line of its own, so a line break there, any of Python's `splitlines` boundaries,
-/// would read as another finding or tag.
+/// A text the thread prints on one line of its own, so a line break there, any of [`BREAKS`], would read as another
+/// finding or tag.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Line(String);
@@ -87,7 +89,7 @@ impl TryFrom<String> for Line {
 
     fn try_from(value: String) -> Result<Line, TextError> {
         let Text(value) = Text::try_from(value)?;
-        if value.lines_with_ends().iter().any(|(_, end)| !end.is_empty()) {
+        if value.contains(BREAKS) {
             return Err(TextError::Break);
         }
         Ok(Line(value))
@@ -100,14 +102,14 @@ impl fmt::Display for Line {
     }
 }
 
-/// A text that is not blank, as Python's `str.strip()` reads it.
+/// A text that holds more than white space and control characters.
 struct Text(String);
 
 impl TryFrom<String> for Text {
     type Error = TextError;
 
     fn try_from(value: String) -> Result<Text, TextError> {
-        if value.trim_python().is_empty() {
+        if value.chars().all(|c| c.is_whitespace() || c.is_control()) {
             return Err(TextError::Blank);
         }
         Ok(Text(value))
@@ -128,12 +130,11 @@ impl TryFrom<String> for Body {
         if let Some(fence) = VerdictText::new(&value).unpaired() {
             return Err(TextError::Unpaired(fence.trim_end().to_owned()));
         }
-        let lines = value.py_lines();
-        if let Some(line) = lines
-            .iter()
+        if let Some(line) = value
+            .split(BREAKS)
             .find(|line| TAGS.iter().any(|tag| line.trim_start().starts_with(tag)))
         {
-            return Err(TextError::Tag((*line).to_owned()));
+            return Err(TextError::Tag(line.to_owned()));
         }
         Ok(Body(value))
     }
@@ -142,7 +143,8 @@ impl TryFrom<String> for Body {
 impl Body {
     /// The text as the thread prints it: trimmed, each line after the first indented under the finding's number.
     fn indented(&self) -> String {
-        self.0.trim_python().py_lines().join("\n   ")
+        let text = self.0.trim().replace("\r\n", "\n");
+        text.split(BREAKS).collect::<Vec<_>>().join("\n   ")
     }
 }
 
@@ -183,7 +185,7 @@ impl Place<'_> {
         named.min_by_key(|(at, _)| *at).map(|(_, file)| file)
     }
 
-    /// Its first word before a `:line`, as findings.py's `_files` splits it.
+    /// Its first word before a `:line`.
     fn word(&self) -> Option<&str> {
         let separates = |c: char| c.is_whitespace() || SEPARATORS.contains(c);
         let word = self.0.split(separates).find(|word| !word.is_empty())?;
@@ -316,9 +318,9 @@ impl Findings {
         for (number, finding) in (1..).zip(&self.findings) {
             if !finding.reaches(files) {
                 return Some(format!(
-                    "finding {number}: where {} names no file of the diff: name the file:line, or the file of the \
+                    "finding {number}: where {:?} names no file of the diff: name the file:line, or the file of the \
                      diff whose caller reaches the code",
-                    finding.place.0.repr()
+                    finding.place.0
                 ));
             }
         }

@@ -9,6 +9,7 @@
 pub mod failed;
 pub mod heard;
 pub mod lines;
+pub mod mac;
 pub mod notes;
 pub mod post;
 pub mod refused;
@@ -25,10 +26,10 @@ use co_messages::envelope::{EndedRoute, PostAsk, PostRoute, StandsRoute};
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use serde::{Deserialize, Serialize};
-use std::fmt;
 use std::io::{self, Read as _, Write as _};
 use std::process::ExitCode;
 use std::time::Duration;
+use thiserror::Error;
 
 use crate::cmd::hook::failed::FailedHook;
 use crate::cmd::hook::lines::Lines;
@@ -118,40 +119,28 @@ struct Block {
 }
 
 /// Why the hook let a turn end without the caller's queue.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum Allowed {
     /// Standard input did not read.
-    Unread(io::Error),
+    #[error("standard input did not read: {0}")]
+    Unread(#[source] io::Error),
     /// Standard input is no Stop hook input.
-    Garbled(serde_json::Error),
+    #[error("standard input is no Stop hook input: {0}")]
+    Garbled(#[source] serde_json::Error),
     /// Standard input names another conversation than the one the process walk finds.
+    #[error("standard input names conversation {given}, but this process runs in {walked}")]
     Elsewhere {
         /// The conversation standard input names.
         given: String,
         /// The conversation the walk finds.
         walked: String,
     },
-    /// No store or session names the caller's daemon: why.
-    Unplaced(String),
+    /// No store or session names the caller's daemon.
+    #[error(transparent)]
+    Unplaced(#[from] Refusal),
     /// The daemon did not answer.
-    Unanswered(Unanswered),
-}
-
-impl fmt::Display for Allowed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Allowed::Unread(e) => write!(f, "standard input did not read: {e}"),
-            Allowed::Garbled(e) => write!(f, "standard input is no Stop hook input: {e}"),
-            Allowed::Elsewhere { given, walked } => {
-                write!(
-                    f,
-                    "standard input names conversation {given}, but this process runs in {walked}"
-                )
-            }
-            Allowed::Unplaced(why) => write!(f, "{why}"),
-            Allowed::Unanswered(e) => write!(f, "the daemon did not say what your queue holds: {e}"),
-        }
-    }
+    #[error("the daemon did not say what your queue holds: {0}")]
+    Unanswered(#[source] Unanswered),
 }
 
 impl StopHook {
@@ -218,12 +207,8 @@ impl StopHook {
                 .and_then(|records| records.conversation(&Pid::own().ancestors()));
             input.matches(walked.as_deref())?;
         }
-        let unplaced = |e: &dyn fmt::Display| Allowed::Unplaced(e.to_string());
-        let desk = Desk::of(ctx.company.env(), ctx.company.build()).map_err(|e| unplaced(&e))?;
-        let daemon = desk
-            .daemon()
-            .map_err(|e| unplaced(&e))?
-            .restarting_within(Duration::ZERO);
+        let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+        let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
         // This turn ended normally, so its plan answers: the ringer rings again the sessions a usage limit stopped, and
         // no ring wakes this one for a message the turn read. A daemon that cannot count it fails the queue's ask below
         // too, which says so.

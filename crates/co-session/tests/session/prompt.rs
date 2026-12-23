@@ -1,7 +1,6 @@
 //! A transcript's prompts and cut markers, read line by line as Claude Code writes them, and read again from a place.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -385,46 +384,19 @@ fn a_removed_transcript_holds_nothing_and_keeps_its_place() {
 }
 
 /// A read that ends inside a line may say it does not parse, or read it when only its newline is missing; its place
-/// stays before the line, so the next read takes it whole. Linux shows a reader part of one write, macOS all of it or
-/// none. Break: a place past the unfinished line.
+/// stays before the line, so the next read takes it whole. Break: a place past the unfinished line.
 #[test]
-fn a_line_finished_during_a_read_is_read_whole_by_the_next() {
-    let asked = Asked::new();
-    asked.write(&[], "");
-    let lines = 2_000;
-    let written = AtomicBool::new(false);
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            let mut file = OpenOptions::new().append(true).open(asked.transcript_path()).unwrap();
-            // Each line in two writes a moment apart, so reads end inside it; only its second half says it may be
-            // a prompt.
-            for line in 0..lines {
-                let head = format!(r#"{{"uuid":"{UUID}","timestamp":"{AT}","message":{{"content":"w{line}"}},"#);
-                file.write_all(head.as_bytes()).unwrap();
-                thread::sleep(Duration::from_micros(20));
-                file.write_all(b"\"type\":\"user\",\"origin\":{\"kind\":\"human\"}}\n")
-                    .unwrap();
-            }
-            written.store(true, Ordering::Release);
-        });
-        // Nothing announces a half-written line, so the reads race the writes until the last line is written.
-        let (mut place, mut typed, mut passed) = (None, Vec::new(), 0);
-        loop {
-            let done = written.load(Ordering::Acquire);
-            let read = asked.read(place.as_ref());
-            typed.extend(read.typed().map(|prompted| prompted.words.clone()));
-            let past = read.place.as_ref().map_or(0, |place| place.offset);
-            passed += read.unparsed.iter().filter(|line| done || line.offset < past).count();
-            place = read.place;
-            if done {
-                break;
-            }
-        }
-        typed.dedup();
-        let whole: Vec<String> = (0..lines).map(|line| format!("w{line}")).collect();
-        assert_eq!(typed, whole, "each prompt read, in its order");
-        assert_eq!(passed, 0, "no half line passed");
-    });
+fn a_line_cut_anywhere_is_read_whole_once_finished() {
+    let first = String::from(&Fields::person(Shape::text("first")));
+    let line = String::from(&Fields::person(Shape::text("second")));
+    for cut in 1..=line.len() {
+        let asked = Asked::new();
+        asked.write(&[&first], &line[..cut]);
+        let place = asked.read(None).place.expect("a place");
+        asked.append(&[&line[cut..]]);
+        let read = asked.read(Some(&place));
+        assert_eq!(Asked::seen(&read), [Seen::typed("second")], "cut at {cut}");
+    }
 }
 
 #[test]

@@ -5,26 +5,26 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::symlink;
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::thread;
 
 use clap::Parser;
 use co_cli::cmd::hook::post::PostHook;
 use co_cli::cmd::hook::rules::{ToolCall, ToolInput};
 use co_cli::{Area, Company, Context};
 use co_core::company::OWNER;
-use co_core::daemon::{Reply, StoreId};
-use co_core::{Build, Env, Home, Refusal, SystemClock};
+use co_core::daemon::Request;
+use co_core::{Build, Env, Refusal, SystemClock};
 use co_fixtures::tasks::TaskFolder;
 use co_memory::{FactLevel, Memory, Origin, OriginKind, SourceRef, SourceTime};
 use co_messages::queue::Item;
 use jiff::Timestamp;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// The curator's queue under the home, as the test build's `memory.toml` names it.
 const QUEUE: &str = "curator/queue.jsonl";
@@ -93,19 +93,11 @@ impl Live {
 
     /// A daemon at the store's socket that names no open item to every caller, for as long as the test runs.
     fn daemon(&self) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_ok() {
-                    let reply = serde_json::to_string(&Reply::Answer(Vec::<Item>::new())).expect("a reply");
-                    (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
-                }
-            }
-        });
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
     }
 
     /// The environment of the member `local_<key>` on this company's store and home.

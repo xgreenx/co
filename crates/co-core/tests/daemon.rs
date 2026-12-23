@@ -23,6 +23,8 @@ use tempfile::TempDir;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
 const SHORT: Duration = Duration::from_millis(300);
+/// A deadline that runs out on the reply alone: a loaded machine has sent the whole ask well before it.
+const LATE: Duration = Duration::from_secs(2);
 const LONG: Duration = Duration::from_secs(10);
 /// How long the test's daemon takes from its stop to its bind.
 const START: Duration = Duration::from_millis(200);
@@ -263,33 +265,33 @@ fn a_daemon_that_never_answers_the_whole_ask_is_late() {
         told
     });
     let started = Instant::now();
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), SHORT).expect_err("no answer");
+    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LATE).expect_err("no answer");
     let took = started.elapsed();
     release.send(()).ok();
     assert!(server.join().expect("the server ran"), "the ask ended first");
     assert!(
-        matches!(unanswered, Unanswered::Late(deadline) if deadline == SHORT),
+        matches!(unanswered, Unanswered::Late(deadline) if deadline == LATE),
         "{unanswered:?}"
     );
-    assert!(took >= SHORT, "{took:?}");
+    assert!(took >= LATE, "{took:?}");
 }
 
 /// Break: poll with the whole deadline before each read rather than the time left, and the dripped reply arrives
-/// after some 2.5 s and answers.
+/// after some 10 s and answers.
 #[test]
 fn a_reply_dripped_past_the_deadline_runs_it_out() {
     let fake = Fake::new();
     let server = fake.serve(|stream| {
         let mut line = String::new();
         BufReader::new(&stream).read_line(&mut line).expect("a request line");
-        for byte in Fake::line(&Reply::Answer(said("x"))).bytes() {
+        for byte in Fake::line(&Reply::Answer(said(&"x".repeat(75)))).bytes() {
             if (&stream).write_all(&[byte]).is_err() {
                 return;
             }
             thread::sleep(Duration::from_millis(100));
         }
     });
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), SHORT).expect_err("no answer in time");
+    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LATE).expect_err("no answer in time");
     assert!(matches!(unanswered, Unanswered::Late(_)), "{unanswered:?}");
     server.join().expect("the server ran");
 }

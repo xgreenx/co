@@ -11,7 +11,7 @@ use clap::Parser;
 use co_cli::cmd::fidelity::FidelityArgs;
 use co_cli::{Company, Context};
 use co_core::company::OWNER;
-use co_core::{Build, Decision, Env, SystemClock, Verdict};
+use co_core::{Build, Decision, Env, Home, SystemClock, Verdict};
 use co_fidelity::judge::{Day, Folder};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{TaskFolder, session, verdict_of};
@@ -116,14 +116,6 @@ impl Desk {
             (OsString::from("COMPANY_TASKS"), tasks.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.into_os_string()),
             (OsString::from("PATH"), path),
-            (
-                OsString::from("FIDELITY_FOLDER"),
-                scratch.path().join("fidelity").into_os_string(),
-            ),
-            (
-                OsString::from("FIDELITY_PROJECTS"),
-                scratch.path().join("none").into_os_string(),
-            ),
         ]));
         Desk {
             _tasks: tasks,
@@ -180,7 +172,7 @@ impl Desk {
     }
 
     fn folder(&self) -> PathBuf {
-        self.scratch.path().join("fidelity")
+        Home::at(self.scratch.path().join("home")).work().join(".fidelity")
     }
 }
 

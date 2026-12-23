@@ -22,6 +22,7 @@ pub mod cmd {
     pub mod note;
     pub mod prs;
     pub mod roles;
+    pub mod settings;
     pub mod shims;
     pub mod staff;
     pub mod task;
@@ -52,8 +53,9 @@ use cmd::daemon::hearing::StoreHearing;
 use cmd::{
     agent::AgentArgs, check::CheckArgs, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
     hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, live::LiveArgs,
-    memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, shims::ShimsArgs, staff::StaffArgs,
-    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs,
+    staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs,
+    watch::WatchArgs,
 };
 use co_core::company::SAMPLE;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
@@ -358,6 +360,11 @@ impl<'a> Company<'a> {
         &self.build
     }
 
+    /// The clock the company's time and its store's are told by.
+    pub(crate) fn clock(&self) -> Arc<dyn Clock + Send + Sync> {
+        Arc::clone(&self.clock)
+    }
+
     /// Now.
     pub fn now(&self) -> Timestamp {
         self.clock.now()
@@ -370,9 +377,14 @@ impl<'a> Company<'a> {
         }
         let home = match self.var("HOME") {
             Some(home) => Home::at(home),
-            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?,
+            None => Company::user_home()?,
         };
         Ok(self.home.get_or_init(|| home))
+    }
+
+    /// The home the user database names, whatever `HOME` says.
+    pub(crate) fn user_home() -> Result<Home, Refusal> {
+        Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))
     }
 
     /// The main checkout, whose `.tasks` is the company's store: found once per call.
@@ -426,7 +438,7 @@ impl<'a> Company<'a> {
         let session = match self.copy()? {
             Some(_) => Session::from_env(self.env, None),
             None => {
-                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+                let user = Company::user_home()?;
                 Session::of_process(&user)
             }
         }
@@ -440,7 +452,7 @@ impl<'a> Company<'a> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+        let user = Company::user_home()?;
         Ok(SessionRecords(user.claude_sessions()).conversation(&Pid::own().ancestors()))
     }
 
@@ -454,13 +466,13 @@ impl<'a> Company<'a> {
             .to_owned())
     }
 
-    /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation, as
-    /// Python's `process.RECORDS` reads them: `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a
-    /// command cannot redirect by setting `HOME`.
+    /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation:
+    /// `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a command cannot redirect by setting
+    /// `HOME`.
     pub fn records_home(&self) -> Result<Home, Refusal> {
         match self.copy()? {
             Some(_) => Ok(self.home()?.clone()),
-            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}"))),
+            None => Company::user_home(),
         }
     }
 
@@ -566,8 +578,8 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Runs the command: the exit code it ended with (`co wait` exits 2 on a timeout, `fenced run` its child's
-    /// code), or 1 with `co: <why>` on standard error when co refused it.
+    /// Runs the command: the exit code it ended with (`co msg wait` exits 2 on a timeout), or 1 with `co: <why>` on
+    /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         let env = Env::current();
         let mut out = io::stdout();
@@ -625,6 +637,9 @@ pub enum Area {
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
     Commands(CommandsArgs),
+    /// The settings the services read at their start, each read as they read it, which `co update` asks before a restart.
+    #[command(hide = true)]
+    Settings(SettingsArgs),
     /// `staff`, `harness` and `join`: members and their sessions.
     #[command(flatten)]
     Staff(StaffArgs),
@@ -670,6 +685,7 @@ impl Command for Area {
             Area::Check(args) => args.queue(),
             Area::Update(args) => args.queue(),
             Area::Commands(args) => args.queue(),
+            Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
             Area::Roles(args) => args.queue(),
             Area::Knowledge(args) => args.queue(),
@@ -704,6 +720,7 @@ impl Command for Area {
             Area::Check(args) => checked.hand(ctx, args),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
+            Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
             Area::Roles(args) => checked.hand(ctx, args),
             Area::Knowledge(args) => checked.hand(ctx, args),

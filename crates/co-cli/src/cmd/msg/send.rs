@@ -4,9 +4,10 @@ use super::{ANSWER, Mail, Opener, Print as _, asks::Unexpected};
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, MergeTable, PullRequestRef, Refusal};
-use co_github::{GitHubError, PrFile};
+use co_github::{FileDiff, GitHubError};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
+use jiff::Timestamp;
 use std::convert::Infallible;
 use std::fmt;
 use std::fs;
@@ -169,12 +170,15 @@ impl Send {
         let Some((pr, sha)) = self.merge.clone().zip(self.sha.clone()) else {
             return Ok(None);
         };
-        let tested_on = github()?.merge_base(pr.repo.as_str(), MAIN, &sha).map_err(|e| {
-            Refusal::new(format!(
-                "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
-                pr.repo
-            ))
-        })?;
+        let tested_on = github()?
+            .merge_base(&pr.repo, MAIN, &sha)
+            .map(String::from)
+            .map_err(|e| {
+                Refusal::new(format!(
+                    "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
+                    pr.repo
+                ))
+            })?;
         Ok(Some(MergeAsk { pr, sha, tested_on }))
     }
 }
@@ -213,7 +217,7 @@ impl Unnamed {
         }
         Ok(match github()?.pr_files(pr) {
             Ok(files) => {
-                let paths: Vec<&str> = files.iter().flat_map(PrFile::paths).collect();
+                let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
                 Unnamed::Runs(table.unnamed_runs(&pr.repo, &paths, text))
             }
             Err(e) => Unnamed::Unread(e),
@@ -240,9 +244,9 @@ impl fmt::Display for Unnamed {
     }
 }
 
-/// The line `co msg send` prints: the id, the address, who got it, whose session rang and who cannot hear it; then a
-/// line for each member its limits kept it from, and one naming the messages it cites that its sender or a recipient
-/// cannot open.
+/// The line `co msg send` prints: the id, the address, who got it, whose session rang, when a quiet window lets it wake
+/// the others and who cannot hear it; then a line for each member its limits kept it from, and one naming the messages it
+/// cites that its sender or a recipient cannot open.
 pub(crate) struct Sent<'a> {
     /// The address it was sent to.
     pub(crate) address: &'a str,
@@ -265,6 +269,9 @@ impl fmt::Display for Sent<'_> {
         let rang = names(true);
         if !rang.is_empty() {
             write!(f, "; rang the session of {rang}")?;
+        }
+        for (name, due) in self.sent.to.iter().filter_map(|r| Some((&r.name.0, r.due?))) {
+            write!(f, "; wakes {name} at {}", Timestamp::from(due).strftime("%H:%M:%SZ"))?;
         }
         for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name.0, r.deaf.as_ref()?))) {
             write!(f, "; {name} was {deaf}")?;

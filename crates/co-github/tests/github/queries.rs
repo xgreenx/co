@@ -12,6 +12,8 @@ use co_github::{
     ReviewDecision, ReviewState, RollupState,
 };
 
+use crate::{repo, sha};
+
 const READABLE: &str = "https://github.com/acme/tools/pull/114";
 const HIDDEN: &str = "https://github.com/acme/site/pull/7";
 const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -53,27 +55,30 @@ fn quoted(name: &str) -> String {
     name.replace('\n', "\\n")
 }
 
-/// The compare's `--jq` output: each file a path and the old path of a rename.
-fn compared(entries: &[(&str, Option<&str>)]) -> String {
+/// GitHub's list of files, each a path and the old path of a rename.
+fn listed(entries: &[(&str, Option<&str>)]) -> String {
     let rows: Vec<String> = entries
         .iter()
         .map(|(name, old)| {
-            let (status, old) = old.map_or(("modified", "null".to_owned()), |o| ("renamed", format!(r#""{o}""#)));
-            format!(r#"["{}", "{status}", {old}, "@@ -1 +1 @@\n-a\n+b", 2]"#, quoted(name))
+            let (status, old) = old.map_or(("modified", String::new()), |old| {
+                ("renamed", format!(r#""previous_filename": "{old}", "#))
+            });
+            format!(
+                r#"{{"filename": "{}", {old}"status": "{status}", "patch": "@@ -1 +1 @@\n-a\n+b", "changes": 2}}"#,
+                quoted(name)
+            )
         })
         .collect();
-    format!(r#"["ahead", [{}], "{}"]"#, rows.join(", "), "f".repeat(40)) + "\n"
+    format!("[{}]", rows.join(", "))
 }
 
-/// A PR's own file list as the `--jq` of `pr_files` prints it, a line per file.
-fn listed(entries: &[(&str, Option<&str>)]) -> String {
-    entries
-        .iter()
-        .map(|(name, old)| {
-            let old = old.map_or_else(|| "null".to_owned(), |o| format!(r#""{o}""#));
-            format!(r#"["{}", {old}]"#, quoted(name)) + "\n"
-        })
-        .collect()
+/// GitHub's compare over the files of `entries`.
+fn compared(entries: &[(&str, Option<&str>)]) -> String {
+    format!(
+        r#"{{"status": "ahead", "files": {}, "merge_base_commit": {{"sha": "{}"}}}}"#,
+        listed(entries),
+        "f".repeat(40)
+    )
 }
 
 /// Break: read the batch's data only from a call that exits 0.
@@ -262,7 +267,7 @@ fn a_fork_s_pr_from_a_branch_of_the_same_name_heads_no_stack() {
     assert_eq!(
         script
             .gh()
-            .head_of(&"acme/tools".parse().expect("a repo"), "failure-close")
+            .head_of(&repo("acme/tools"), "failure-close")
             .expect("the head"),
         Some(reference("https://github.com/acme/tools/pull/279"))
     );
@@ -270,7 +275,7 @@ fn a_fork_s_pr_from_a_branch_of_the_same_name_heads_no_stack() {
     assert_eq!(
         script
             .gh()
-            .head_of(&"acme/tools".parse().expect("a repo"), "failure-close")
+            .head_of(&repo("acme/tools"), "failure-close")
             .expect("the head"),
         None
     );
@@ -292,14 +297,14 @@ fn a_dismissed_request_for_changes_holds_nothing() {
     assert!(GitHubReview::vetoers(&[review(ReviewState::Dismissed)]).is_empty());
 }
 
-/// Break: split the reviews' lines on every Unicode line break.
+/// Break: read an answer line by line, and split it on every Unicode line break.
 #[test]
 fn a_review_keeps_a_line_break_of_unicode() {
     for mark in BREAKS {
         let line = format!(
-            r#"{{"commit": "{HEAD}", "body": "a{mark}b", "state": "COMMENTED", "author": "{BOT_LOGIN}", "association": "NONE", "bot": true, "id": 1}}"#
+            r#"[{{"commit_id": "{HEAD}", "body": "a{mark}b", "state": "COMMENTED", "user": {{"login": "{BOT_LOGIN}", "type": "Bot"}}, "author_association": "NONE", "id": 1}}]"#
         );
-        let script = ScriptedGh::new(&[Answer::ok(line + "\n")]);
+        let script = ScriptedGh::new(&[Answer::ok(line)]);
         let reviews = script.gh().reviews(&reference(READABLE)).expect("the reviews");
         let review = GitHubReview {
             commit: HEAD.into(),
@@ -314,7 +319,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
     }
 }
 
-/// Break: a `--jq` that prints names raw, one per line.
+/// Break: read the answer line by line.
 #[test]
 fn a_prs_file_name_is_whole_whatever_it_holds() {
     let names: Vec<String> = BREAKS
@@ -326,10 +331,8 @@ fn a_prs_file_name_is_whole_whatever_it_holds() {
     let count = names.len() as u64;
     let script = ScriptedGh::new(&[Answer::ok(compared(&entries))]);
     assert_eq!(script.gh().changed_files(&at_head(count)).expect("the files"), names);
-    assert!(script.calls()[0].last().expect("the filter").ends_with("| @json"));
     let script = ScriptedGh::new(&[Answer::ok(listed(&entries))]);
     assert_eq!(script.gh().changed_files(&merged(count)).expect("the files"), names);
-    assert!(script.calls()[0].last().expect("the filter").ends_with("| @json"));
 }
 
 /// Between the head read and the file read, another push can make the PR's files docs only: compare at the head still
@@ -383,24 +386,25 @@ fn a_merged_prs_files_are_its_own_list() {
     assert!(calls[0].contains(&"--paginate".to_owned()));
 }
 
-/// A merge base is the compare's `merge_base_commit`, asked of main by its full ref; an answer that is no commit, as
-/// jq prints a missing one, is refused. Break: read `.merge_base_commit` whole, or pass `null` on as a commit.
+/// A merge base is the compare's `merge_base_commit`, asked of main by its full ref; an answer without one is
+/// refused. Break: pass a missing commit on as an empty one.
 #[test]
 fn a_merge_base_is_the_compares_merge_base_commit_and_no_commit_is_refused() {
-    let script = ScriptedGh::new(&[Answer::ok(format!("{OLD}\n")), Answer::ok("null\n")]);
+    let script = ScriptedGh::new(&[
+        Answer::ok(format!(r#"{{"merge_base_commit": {{"sha": "{OLD}"}}}}"#)),
+        Answer::ok(r#"{"merge_base_commit": null}"#),
+    ]);
     let gh = script.gh();
-    let base = gh.merge_base("o/r", "refs/heads/main", HEAD).expect("the merge base");
-    assert_eq!(base, OLD);
+    let base = gh
+        .merge_base(&repo("o/r"), "refs/heads/main", HEAD)
+        .expect("the merge base");
+    assert_eq!(base, sha(OLD));
     let refused = gh
-        .merge_base("o/r", "refs/heads/main", HEAD)
+        .merge_base(&repo("o/r"), "refs/heads/main", HEAD)
         .expect_err("null is no commit");
-    assert!(
-        matches!(&refused, GitHubError::Shape { answer, .. } if answer == "null"),
-        "{refused}"
-    );
+    assert!(matches!(&refused, GitHubError::Shape { .. }), "{refused}");
     let calls = script.calls();
     assert!(calls[0].contains(&format!("repos/o/r/compare/refs/heads/main...{HEAD}")));
-    assert!(calls[0].contains(&".merge_base_commit.sha".to_owned()));
 }
 
 /// Break: `pull_request` not asking or reading `state`, `is_bot` or `headRefName`.
@@ -427,23 +431,35 @@ fn a_pr_reads_its_state_and_its_head_branch() {
 /// The members write through our App, which GitHub calls no member of the repository. Break: ask for the association
 /// alone.
 #[test]
-fn a_prs_text_holds_what_our_app_wrote_there() {
-    let answers = ["title\n", "diff\n", "a comment\n", "", ""].map(Answer::ok);
+fn a_prs_text_holds_what_our_app_and_the_repos_people_wrote_there() {
+    let namesake = BOT_LOGIN.trim_end_matches("[bot]");
+    let comments = [
+        comment(BOT_LOGIN, "Bot", "NONE", "from the app"),
+        comment("bo", "User", "MEMBER", "from a member"),
+        comment("eve", "User", "NONE", "from outside"),
+        comment(namesake, "User", "NONE", "from a namesake"),
+    ];
+    let pull =
+        format!(r#"{{"title": "the title", "body": null, "head": {{"sha": "{HEAD}"}}, "base": {{"ref": "main"}}}}"#);
+    let answers = [
+        pull,
+        "the change".to_owned(),
+        format!("[{}]", comments.join(", ")),
+        r#"[{"user": null, "author_association": "MEMBER", "body": null}]"#.to_owned(),
+        "[]".to_owned(),
+    ]
+    .map(Answer::ok);
     let script = ScriptedGh::new(&answers);
     let text = script.gh().pr_text(&reference(READABLE)).expect("the text");
-    assert!(text.contains("a comment"), "{text}");
-    let ours = r#"or .user.login == ""#;
-    for call in &script.calls()[2..] {
-        assert!(call.iter().any(|arg| arg.contains(ours)), "{call:?}");
-    }
+    assert_eq!(text, "the title\n\nthe change\nfrom the app\nfrom a member");
 }
 
 #[test]
 fn a_prs_commits_come_whole_from_every_page() {
-    let script = ScriptedGh::new(&[Answer::ok(format!("{OLD}\n{HEAD}\n"))]);
+    let script = ScriptedGh::new(&[Answer::ok(format!(r#"[{{"sha": "{OLD}"}}][{{"sha": "{HEAD}"}}]"#))]);
     assert_eq!(
         script.gh().pr_commits(&reference(READABLE)).expect("the commits"),
-        [OLD, HEAD]
+        [sha(OLD), sha(HEAD)]
     );
     let call = &script.calls()[0];
     let repo = &reference(READABLE).repo;
@@ -455,8 +471,8 @@ fn a_prs_commits_come_whole_from_every_page() {
 /// read as plain `String`, so one such review fails the whole list.
 #[test]
 fn a_review_with_a_null_commit_or_author_reads_as_empty() {
-    let line = r#"{"commit": null, "body": null, "state": "COMMENTED", "author": null, "association": "NONE", "bot": false, "id": 3}"#;
-    let script = ScriptedGh::new(&[Answer::ok(format!("{line}\n"))]);
+    let line = r#"[{"commit_id": null, "body": null, "state": "COMMENTED", "user": null, "author_association": "NONE", "id": 3}]"#;
+    let script = ScriptedGh::new(&[Answer::ok(line)]);
     let reviews = script.gh().reviews(&reference(READABLE)).expect("the reviews");
     assert_eq!(
         (reviews[0].commit.as_str(), reviews[0].author.as_str(), reviews[0].id),
@@ -469,8 +485,8 @@ fn a_review_with_a_null_commit_or_author_reads_as_empty() {
 fn a_compare_route_encodes_its_branch() {
     let script = ScriptedGh::new(&[Answer::failed("HTTP 404"), Answer::failed("HTTP 404")]);
     let github = script.gh();
-    let _ = github.compare("o/r", "refs/heads/fix#1?x", HEAD);
-    let _ = github.contains("o/r", HEAD, "refs/heads/a%b");
+    let _ = github.compare(&repo("o/r"), "refs/heads/fix#1?x", HEAD);
+    let _ = github.contains(&repo("o/r"), &sha(HEAD), "refs/heads/a%b");
     let calls = script.calls();
     assert!(
         calls[0].contains(&format!("repos/o/r/compare/refs/heads/fix%231%3Fx...{HEAD}")),
@@ -484,20 +500,21 @@ fn a_compare_route_encodes_its_branch() {
     );
 }
 
-/// A token without admin rights reads `allow_rebase_merge` as null, so jq's line starts with a tab. Break: the line
-/// trimmed of that tab.
+/// GitHub shows a merge setting only to a token with admin rights. Break: a hidden one refused.
 #[test]
-fn a_hidden_first_merge_method_reads_as_off() {
-    let script = ScriptedGh::new(&[Answer::ok("\ttrue\ttrue\n")]);
-    let methods = script.gh().merge_methods("o/r").expect("the methods");
+fn a_hidden_merge_method_reads_as_off() {
+    let script = ScriptedGh::new(&[Answer::ok(
+        r#"{"default_branch": "main", "allow_merge_commit": true, "allow_squash_merge": true}"#,
+    )]);
+    let methods = script.gh().merge_methods(&repo("o/r")).expect("the methods");
     assert_eq!((methods.rebase, methods.merge, methods.squash), (false, true, true));
 }
 
-/// A comment on READABLE's conversation as `conversation`'s jq prints it: by `author`, a GitHub account of `kind`
-/// tied to the repo as `association`, saying `body`.
-fn comment_line(author: &str, kind: &str, association: &str, body: &str) -> String {
+/// A comment on READABLE's conversation: by `author`, a GitHub account of `kind` tied to the repo as `association`,
+/// saying `body`.
+fn comment(author: &str, kind: &str, association: &str, body: &str) -> String {
     format!(
-        r#"{{"author": {{"login": "{author}", "__typename": "{kind}"}}, "authorAssociation": "{association}", "createdAt": "2026-12-18T04:47:44Z", "url": "{READABLE}#issuecomment-1", "body": "{body}"}}"#
+        r#"{{"user": {{"login": "{author}", "type": "{kind}"}}, "author_association": "{association}", "created_at": "2026-12-18T04:47:44Z", "html_url": "{READABLE}#issuecomment-1", "body": "{body}"}}"#
     )
 }
 
@@ -522,16 +539,16 @@ fn comment_note(author: &str, text: &str) -> Note {
 #[test]
 fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
     let lines = [
-        comment_line("bo", "User", "COLLABORATOR", "Why this order?"),
-        comment_line("github-actions", "Bot", "NONE", " "),
-        comment_line(
+        comment("bo", "User", "COLLABORATOR", "Why this order?"),
+        comment("github-actions", "Bot", "NONE", " "),
+        comment(
             OWNER_LOGIN,
             "User",
             "OWNER",
             "Answered by the developer agent: see the diff.",
         ),
     ];
-    let script = ScriptedGh::new(&[Answer::ok(lines.join("\n") + "\n")]);
+    let script = ScriptedGh::new(&[Answer::ok(format!("[{}]", lines.join(", ")))]);
 
     let notes = script.gh().conversation(&reference(READABLE)).expect("the comments");
 
@@ -562,9 +579,9 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
 #[test]
 fn a_comment_by_a_deleted_account_is_the_ghost_s() {
     let line = format!(
-        r#"{{"author": null, "authorAssociation": "NONE", "createdAt": "2026-12-18T04:47:44Z", "url": "{READABLE}#issuecomment-1", "body": "gone"}}"#
+        r#"[{{"user": null, "author_association": "NONE", "created_at": "2026-12-18T04:47:44Z", "html_url": "{READABLE}#issuecomment-1", "body": "gone"}}]"#
     );
-    let script = ScriptedGh::new(&[Answer::ok(line + "\n")]);
+    let script = ScriptedGh::new(&[Answer::ok(line)]);
 
     let notes = script.gh().conversation(&reference(READABLE)).expect("the comments");
 
@@ -575,12 +592,12 @@ fn a_comment_by_a_deleted_account_is_the_ghost_s() {
     assert_eq!(notes, [ghost]);
 }
 
-/// Break: split the comments' lines on every Unicode line break.
+/// Break: read an answer line by line, and split it on every Unicode line break.
 #[test]
 fn a_comment_keeps_a_line_break_of_unicode() {
     for mark in BREAKS {
-        let line = comment_line("bo", "User", "COLLABORATOR", &format!("a{mark}b"));
-        let script = ScriptedGh::new(&[Answer::ok(line + "\n")]);
+        let line = comment("bo", "User", "COLLABORATOR", &format!("a{mark}b"));
+        let script = ScriptedGh::new(&[Answer::ok(format!("[{line}]"))]);
 
         let notes = script.gh().conversation(&reference(READABLE)).expect("the comments");
 
@@ -699,7 +716,7 @@ fn a_repos_newest_prs_carry_their_paths_and_when_each_merged() {
     let pr = |url: &str, state, merged: Option<&str>| ListedPr {
         reference: reference(url),
         author: Login::from("app/dependabot"),
-        head_sha: HEAD.into(),
+        head_sha: sha(HEAD),
         files: vec!["a".into(), "b/c".into()],
         state,
         opened: at("2026-12-14T06:46:16+00:00"),
@@ -709,14 +726,20 @@ fn a_repos_newest_prs_carry_their_paths_and_when_each_merged() {
         pr(READABLE, PrState::Merged, Some("2026-12-14T15:19:53+00:00")),
         pr(HIDDEN, PrState::Closed, None),
     ];
-    assert_eq!(script.gh().newest_prs("Acme/Tools").expect("a list"), prs);
+    assert_eq!(script.gh().newest_prs(&repo("Acme/Tools")).expect("a list"), prs);
 }
 
-/// GitHub's link keeps the repo's own case, while co names it lowercase. Break: the link compared with case.
+/// GitHub lists a labelled PR among the issues, and its link keeps the repo's own case, while co names it lowercase. Break: the link compared with case.
 #[test]
 fn an_issue_of_a_repo_named_in_capitals_is_read() {
-    let script = ScriptedGh::new(&[Answer::ok("7\thttps://github.com/Acme/Tools/issues/7\n")]);
-    let issues = script.gh().issues("acme/tools", "red-team", "app").expect("the issues");
+    let script = ScriptedGh::new(&[Answer::ok(
+        r#"[{"number": 8, "html_url": "https://github.com/Acme/Tools/pull/8", "pull_request": {"url": "https://api.github.com/repos/Acme/Tools/pulls/8"}},
+            {"number": 7, "html_url": "https://github.com/Acme/Tools/issues/7"}]"#,
+    )]);
+    let issues = script
+        .gh()
+        .issues(&repo("acme/tools"), "red-team", "app")
+        .expect("the issues");
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].number, 7);
 }
@@ -726,8 +749,8 @@ fn an_issue_of_a_repo_named_in_capitals_is_read() {
 fn an_issue_number_past_its_range_is_a_shape_error() {
     let past = "123456789012345678901";
     let script = ScriptedGh::new(&[Answer::ok(format!(
-        "{past}\thttps://github.com/Acme/Tools/issues/{past}\n"
+        r#"[{{"number": {past}, "html_url": "https://github.com/Acme/Tools/issues/{past}"}}]"#
     ))]);
-    let issues = script.gh().issues("acme/tools", "red-team", "app");
+    let issues = script.gh().issues(&repo("acme/tools"), "red-team", "app");
     assert!(matches!(issues, Err(GitHubError::Shape { .. })), "{issues:?}");
 }

@@ -1,7 +1,6 @@
 //! Task stores a test writes and reads back, for the suites of every crate that reads the store: a work tree of a
 //! `tasks` branch with one commit, and clones of one origin, as the company's main checkout and a clone beside it.
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,33 +18,27 @@ const IDENTITY: [(&str, &str); 4] = [
     ("GIT_COMMITTER_EMAIL", "t@t"),
 ];
 
-/// The variables by which a caller's git would name another repository.
-const REPOSITORY: [&str; 4] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"];
+/// What a person's configuration may ask of git and a test may not have: a signature, which can prompt for a key, and
+/// upkeep left running behind a command, whose lock file comes and goes in a folder a test looks at.
+const QUIET: [&str; 3] = ["commit.gpgsign=false", "tag.gpgsign=false", "maintenance.auto=false"];
 
-/// The real git in `cwd`, not a company shim, naming no other repository, its commits made by the test's identity.
+/// The real git in `cwd`, not a company shim, naming no other repository, its commits made by the test's identity and
+/// unsigned.
 pub fn command(cwd: &Path) -> Command {
     let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).envs(IDENTITY);
-    if let Some(path) = Env::current().real().0.get(OsStr::new("PATH")) {
-        command.env("PATH", path);
-    }
-    for name in REPOSITORY {
-        command.env_remove(name);
-    }
+    command
+        .arg("-C")
+        .arg(cwd)
+        .args(QUIET.iter().flat_map(|setting| ["-c", setting]))
+        .env_clear()
+        .envs(Env::current().real().for_repo().0)
+        .envs(IDENTITY);
     command
 }
 
 /// git's standard output for `args` in `cwd`, run as a person at the terminal runs it; a failure ends the test.
 pub fn git(cwd: &Path, args: &[&str]) -> String {
-    let done = command(cwd).args(args).output().expect("git runs");
-    assert!(
-        done.status.success(),
-        "git {} in {}: {}",
-        args.join(" "),
-        cwd.display(),
-        String::from_utf8_lossy(&done.stderr)
-    );
-    String::from_utf8_lossy(&done.stdout).into_owned()
+    cwd.git(args).unwrap_or_else(|e| panic!("in {}: {e}", cwd.display()))
 }
 
 /// Makes `at` a repository on the branch `tasks`, whose one commit holds only `.gitignore`: a copy of one prepared

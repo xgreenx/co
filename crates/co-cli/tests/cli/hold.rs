@@ -5,19 +5,20 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
+use clap::Parser;
+use co_cli::Context;
 use co_cli::cmd::daemon::hearing::StoreHearing;
 use co_cli::cmd::msg::ring::Company;
+use co_cli::cmd::staff::StaffArgs;
 use co_core::company::OWNER;
-use co_core::daemon::{Reply, Request, Route as _, StoreId};
+use co_core::daemon::{Request, Route as _};
 use co_core::{At, Build, Env, Home, MemberName, StaffLimits, SystemClock};
-use co_fixtures::tasks::TaskFolder;
+use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
 use co_store::roster::{Change, FOLDER, Roster};
@@ -26,6 +27,8 @@ use co_watch::ring::Staff as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// The manager's Claude conversation.
 const CLAUDE: &str = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
@@ -64,21 +67,14 @@ impl Case {
 
     /// A stand-in daemon at the store's socket that answers `msg.held` with `told` and records each route asked.
     fn daemon(&self, told: Option<Told>) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        let reply = serde_json::to_string(&Reply::Answer(told)).expect("a reply");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let asked = Arc::clone(&self.asked);
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_ok() {
-                    let request: Request<IgnoredAny> = serde_json::from_str(&line).expect("a request");
-                    asked.lock().expect("the routes").push(request.route);
-                    (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
-                }
-            }
+        stand_in.serve(move |request: Request<IgnoredAny>| {
+            asked.lock().expect("the routes").push(request.route);
+            Answer::of(&told)
         });
     }
 
@@ -181,14 +177,9 @@ impl Case {
     /// The ringer's view of the company: whether it reads the owner's hold, as it does before ending each running wake.
     fn ringer_held(&self) -> Option<bool> {
         let store = Arc::new(Store::folder(self.folder.root()));
-        Company::of(
-            store.clone(),
-            Arc::new(KeptStaff::of(store)),
-            Arc::new(SystemClock),
-            StaffLimits::default(),
-        )
-        .read()
-        .held()
+        Company::of(store.clone(), Arc::new(KeptStaff::of(store)), StaffLimits::default())
+            .read()
+            .held()
     }
 }
 
@@ -223,6 +214,42 @@ fn a_hold_from_words_typed_in_the_manager_s_session_stands() {
         "the ringer ends the running wakes on it"
     );
     assert_eq!(case.asked(), [HeldRoute::NAME]);
+}
+
+/// `co`'s staff commands alone.
+#[derive(Parser)]
+struct Line {
+    #[command(subcommand)]
+    staff: StaffArgs,
+}
+
+/// Break: stamp the hold with the machine's time.
+#[test]
+fn a_hold_is_stamped_by_the_company_s_clock() {
+    let case = Case::new();
+    case.daemon(None);
+    case.conversation(&[(
+        "0a1b2c3d-0000-4000-8000-000000000002",
+        "2026-12-17T09:59:00.000Z",
+        "stop all work",
+    )]);
+    let words = case.home.path().join("words");
+    fs::write(&words, "stop all work\n").expect("the words");
+    let env = Env(BTreeMap::from([
+        ("HOME".into(), case.home.path().into()),
+        ("COMPANY_TASKS".into(), case.folder.root().into()),
+        ("CLAUDE_CODE_HOST_SESSION_ID".into(), "local_manager".into()),
+        ("CLAUDE_CODE_SESSION_ID".into(), CLAUDE.into()),
+    ]));
+    let mut context = Context {
+        company: co_cli::Company::new(&env, Build::compiled(), Stopped),
+        out: &mut Vec::new(),
+    };
+    let words = words.to_str().expect("a UTF-8 path");
+    let line = Line::try_parse_from(["co", "staff", "hold", "--body-file", words]).expect("the command");
+    assert_eq!(context.run(line.staff), Ok(ExitCode::SUCCESS));
+    let hold = case.roster().hold.expect("the hold stands");
+    assert_eq!(hold.at, AT.parse().expect("a moment"));
 }
 
 /// The hold hears what a person typed into the manager's conversation under the records home: `HOME`'s beside a
@@ -295,6 +322,7 @@ fn a_lift_clears_the_hold() {
                 name: MemberName(name.to_owned()),
                 session: session.parse().expect("a session"),
                 rang,
+                due: None,
                 deaf: None,
             })
             .to_vec(),

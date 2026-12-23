@@ -1,4 +1,4 @@
-//! test_handover.py: the old manager session leaves each open task the new one manages too, and each closed one whose
+//! `co handover`: the old manager session leaves each open task the new one manages too, and each closed one whose
 //! answer it still owes, which the new one then owes; what it wrote stays its own, and the conversations the
 //! owner's words to it are read from stay the task's aliases for it.
 
@@ -14,7 +14,7 @@ use crate::fixture::{Desk, Outcome, Refused, member};
 const OLD: &str = "local_manager";
 const NEW: &str = "local_successor";
 
-/// Python's `Handover.setUp`: the owner assigned the new manager beside the old one by hand; the old
+/// The owner assigned the new manager beside the old one by hand; the old
 /// manager's first write kept its conversation, and the app's record of its running session is on disk.
 struct Moved {
     desk: Desk,
@@ -73,7 +73,7 @@ impl Moved {
     }
 }
 
-/// test_the_new_session_manages_the_task_and_the_old_one_holds_no_role, and the line it prints.
+/// The new session manages the task and the old one holds no role, and the line it prints.
 #[test]
 fn the_new_session_manages_the_task_and_the_old_one_holds_no_role() -> Outcome {
     let moved = Moved::open()?;
@@ -95,7 +95,7 @@ fn the_new_session_manages_the_task_and_the_old_one_holds_no_role() -> Outcome {
     Ok(())
 }
 
-/// test_a_closed_task_keeps_its_old_member.
+/// A closed task keeps its old member.
 #[test]
 fn a_closed_task_keeps_its_old_member() -> Outcome {
     let moved = Moved::open()?;
@@ -166,7 +166,7 @@ fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -
     Ok(())
 }
 
-/// test_a_second_run_changes_nothing.
+/// A second run changes nothing.
 #[test]
 fn a_second_run_changes_nothing() -> Outcome {
     let moved = Moved::open()?;
@@ -177,7 +177,7 @@ fn a_second_run_changes_nothing() -> Outcome {
     Ok(())
 }
 
-/// test_a_handover_others_cannot_run_or_of_a_team_member_or_to_a_non_manager_writes_nothing.
+/// A handover others cannot run or of a team member or to a non manager writes nothing.
 #[test]
 fn a_handover_others_cannot_run_or_of_a_team_member_or_to_a_non_manager_writes_nothing() -> Outcome {
     let moved = Moved::open()?;
@@ -233,7 +233,7 @@ fn a_handover_others_cannot_run_or_of_a_team_member_or_to_a_non_manager_writes_n
     Ok(())
 }
 
-/// test_the_old_manager_s_conversations_stay_its_aliases_after_its_record_goes.
+/// The old manager's conversations stay its aliases after its record goes.
 #[test]
 fn the_old_managers_conversations_stay_its_aliases_after_its_record_goes() -> Outcome {
     let moved = Moved::open()?;
@@ -252,7 +252,7 @@ fn the_old_managers_conversations_stay_its_aliases_after_its_record_goes() -> Ou
     Ok(())
 }
 
-/// test_a_handover_of_an_ended_session_keeps_the_conversation_it_wrote_from.
+/// A handover of an ended session keeps the conversation it wrote from.
 #[test]
 fn a_handover_of_an_ended_session_keeps_the_conversation_it_wrote_from() -> Outcome {
     let moved = Moved::open()?;
@@ -267,7 +267,7 @@ fn a_handover_of_an_ended_session_keeps_the_conversation_it_wrote_from() -> Outc
     Ok(())
 }
 
-/// test_a_handover_of_a_manager_that_never_wrote_runs_and_says_none_was_recorded.
+/// A handover of a manager that never wrote runs and says none was recorded.
 #[test]
 fn a_handover_of_a_manager_that_never_wrote_runs_and_says_none_was_recorded() -> Outcome {
     let moved = Moved::open()?;
@@ -329,7 +329,7 @@ fn a_handover_keeps_the_conversations_the_old_manager_ran_before() -> Outcome {
     Ok(())
 }
 
-/// test_a_conversation_already_joined_is_not_recorded_twice.
+/// A conversation already joined is not recorded twice.
 #[test]
 fn a_conversation_already_joined_is_not_recorded_twice() -> Outcome {
     let moved = Moved::open()?;
@@ -342,7 +342,7 @@ fn a_conversation_already_joined_is_not_recorded_twice() -> Outcome {
     Ok(())
 }
 
-/// test_a_manager_s_conversation_is_kept_from_its_first_write_to_the_task: the new manager's unassign of the old one
+/// The new manager's unassign of the old one
 /// keeps its own conversation first, and the old manager's conversations stay the old one's. Breaks: drop the keep,
 /// and the task holds no alias for the new manager; join the old conversations as the caller.
 #[test]
