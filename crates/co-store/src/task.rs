@@ -479,7 +479,7 @@ impl Task {
 
     /// Whether it works in the company's own repositories alone.
     fn on_own_tools(&self) -> bool {
-        let own = |repo: &String| [REPOSITORY, PROGRAM_REPOSITORY].contains(&repo.as_str());
+        let own = |repo: &String| [&*REPOSITORY, &*PROGRAM_REPOSITORY].contains(&repo.as_str());
         !self.repos.is_empty() && self.repos.iter().all(own)
     }
 

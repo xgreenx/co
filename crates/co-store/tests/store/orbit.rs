@@ -85,10 +85,10 @@ fn a_task_on_the_company_s_own_tools_begins_on_the_second_orbit() -> Result<(), 
         let task = task_in(repos, "T-0001", moves)?;
         Ok::<_, Box<dyn Error>>(task.place().map(|place| place.orbit))
     };
-    let own = [REPOSITORY, PROGRAM_REPOSITORY];
+    let own = [&*REPOSITORY, &*PROGRAM_REPOSITORY];
     assert_eq!(orbit(&own, &[])?, Some(Orbit::Next));
     assert_eq!(orbit(&own[1..], &[])?, Some(Orbit::Next));
-    assert_eq!(orbit(&[PROGRAM_REPOSITORY, "acme/shop"], &[])?, None);
+    assert_eq!(orbit(&[&*PROGRAM_REPOSITORY, "acme/shop"], &[])?, None);
     assert_eq!(orbit(&own, &[("10:01:00", to(Orbit::Later))])?, Some(Orbit::Later));
     assert_eq!(orbit(&own, &[("10:01:00", step("done"))])?, None);
 
