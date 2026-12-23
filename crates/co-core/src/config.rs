@@ -281,6 +281,11 @@ impl Build {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?.unnamed))
     }
 
+    /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
+    pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.wishes)
+    }
+
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
     pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
         let listed: RecallFile = match self.toml(RECALL) {

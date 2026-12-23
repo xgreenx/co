@@ -4,3 +4,4 @@ mod day;
 mod parts;
 mod roles;
 mod tasks;
+mod wishes;

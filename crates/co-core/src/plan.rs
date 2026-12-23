@@ -180,7 +180,7 @@ impl Row {
 
     /// Whether it waits for `other`, a row of its plan: it says so, or names that row beside it and is not named back,
     /// as two rows that run side by side name each other.
-    fn waits_for(&self, other: &Row) -> bool {
+    pub fn waits_for(&self, other: &Row) -> bool {
         self.comes_after(other) || self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
     }
 
@@ -286,12 +286,19 @@ impl Row {
 
     /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: the row stays open.
     pub fn half_closed(&self) -> bool {
+        CLOSED.iter().any(|closed| self.opens_with(closed))
+    }
+
+    /// Whether it is half closed as done.
+    pub fn half_done(&self) -> bool {
+        self.opens_with(DONE)
+    }
+
+    /// Whether its state opens with `closed` and holds more.
+    fn opens_with(&self, closed: &str) -> bool {
         let state = self.standing();
-        CLOSED.iter().any(|closed| {
-            state
-                .strip_prefix(closed)
-                .is_some_and(|more| more.starts_with(|c| !name_char(c)))
-        })
+        let more = state.strip_prefix(closed);
+        more.is_some_and(|more| more.starts_with(|c| !name_char(c)))
     }
 
     /// Whether it is closed as done.
@@ -351,6 +358,32 @@ struct Table {
     rule: usize,
     header: Vec<String>,
     body: Vec<(usize, String)>,
+}
+
+/// A line of a table, its cells by the heading of their column.
+#[derive(Clone, Debug)]
+pub struct TableLine<'p> {
+    table: &'p Table,
+    text: &'p str,
+    cells: Vec<String>,
+}
+
+impl TableLine<'_> {
+    /// The cell under `heading`, in lower case; none in a table without that column.
+    pub fn cell(&self, heading: &str) -> Option<&str> {
+        let at = self.table.header.iter().position(|name| name == heading)?;
+        self.cells.get(at).map(String::as_str)
+    }
+
+    /// The heading its table stands under, as written; empty above the first.
+    pub fn under(&self) -> &str {
+        self.table.under.as_deref().unwrap_or_default()
+    }
+
+    /// The whole line.
+    pub fn text(&self) -> &str {
+        self.text
+    }
 }
 
 /// A plan's text, its tables read.
@@ -414,6 +447,17 @@ impl From<&str> for Plan {
 }
 
 impl Plan {
+    /// Every line of its tables, in order.
+    pub fn lines(&self) -> impl Iterator<Item = TableLine<'_>> {
+        self.tables.iter().flat_map(|table| {
+            table.body.iter().map(move |(_, text)| TableLine {
+                table,
+                text,
+                cells: cells(text),
+            })
+        })
+    }
+
     /// Every row of its tables that have an `owner` column.
     pub fn rows(&self) -> Vec<Row> {
         let mut found = Vec::new();

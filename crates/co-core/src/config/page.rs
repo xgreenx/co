@@ -35,6 +35,8 @@ const AFTER: &str = r"(?:(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?#?[0-9]+)*";
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageFile {
     pub(crate) unnamed: Vec<Unnamed>,
+    /// The file among the tasks that lists the owner's wishes.
+    pub(crate) wishes: Option<String>,
 }
 
 /// One thing the page never shows, as `page.toml` spells it.

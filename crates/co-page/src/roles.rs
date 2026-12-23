@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub use parts::PromptPart;
 
+use crate::link::PrLink;
 use crate::reader::Reader;
 
 /// The branch whose prompts the page shows: what merged, not what the checkout's files say.
@@ -128,18 +129,7 @@ pub struct Changed {
     /// What the change does.
     pub subject: Option<Line>,
     /// The pull request it came with.
-    pub pr: Option<ChangePr>,
-}
-
-/// The pull request a change came with.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChangePr {
-    /// The account its repository belongs to.
-    pub owner: String,
-    /// Its repository, without the account.
-    pub repo: String,
-    /// Its number.
-    pub number: u64,
+    pub pr: Option<PrLink>,
 }
 
 /// The daemon's answer to `page.roles`.
@@ -376,7 +366,7 @@ impl Source {
     fn changed(&self, file: &str) -> Option<Changed> {
         let change = self.changes.get(file)?;
         let repo = self.repos.first();
-        let pr = repo.zip(change.number).map(|(repo, number)| ChangePr {
+        let pr = repo.zip(change.number).map(|(repo, number)| PrLink {
             owner: repo.owner().to_owned(),
             repo: repo.name().to_owned(),
             number,

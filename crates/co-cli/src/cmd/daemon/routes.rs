@@ -32,6 +32,7 @@ use co_messages::server::{Limits, Server};
 use co_page::day::Days;
 use co_page::roles::RoleSetups;
 use co_page::tasks::OpenTasks;
+use co_page::wishes::WishList;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::profile::HIGH_EFFORT;
@@ -289,6 +290,12 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let wishes = WishList {
+            build: self.daemon.build.clone(),
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         vec![
             Arc::new(boards),
             Arc::new(queues),
@@ -296,6 +303,7 @@ impl<'d> Routes<'d> {
             Arc::new(days),
             Arc::new(open),
             Arc::new(setups),
+            Arc::new(wishes),
         ]
     }
 }
