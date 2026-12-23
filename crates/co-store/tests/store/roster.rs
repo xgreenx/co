@@ -277,6 +277,16 @@ fn a_hold_said_again_is_lifted_only_by_what_was_said_after_it() {
     assert!(roster.held_by("W-0001") && roster.held_by("W-0003") && !roster.held_by("W-0002"));
 }
 
+/// Break: compare a word with when the hold was written, and one said after a stop that was carried out late lifts
+/// nothing.
+#[test]
+fn of_two_words_the_later_number_wins_whenever_the_hold_was_written() {
+    let roster = [held("2026-12-17T11:00:00+00:00", "W-0002")].roster();
+    let now = moment("2026-12-17T12:00:00Z");
+    assert!(roster.lift(&word("W-0003", "2026-12-17T10:00:00+00:00"), now).is_ok());
+    assert!(roster.lift(&word("W-0001", "2026-12-17T11:30:00+00:00"), now).is_err());
+}
+
 #[test]
 fn a_revoke_read_twice_is_one_prompt_in_its_first_place() {
     let revoked = |when: &str, entry: &str, words: &str| Change::Revoked {

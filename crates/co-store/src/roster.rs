@@ -502,12 +502,12 @@ impl Roster {
         })
     }
 
-    /// The hold's end at `now`, on `proof`, said after the hold began; each prompt or word lifts once.
+    /// The hold's end at `now`, on `proof`, said after the hold; each prompt or word lifts once.
     pub fn lift(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Change, Refusal> {
         let Some(hold) = &self.hold else {
             return Err(Refusal::new("no hold stands"));
         };
-        let Proven { entry, words, .. } = proof.after(Timestamp::from(hold.at), "hold", &self.lifts)?;
+        let Proven { entry, words, .. } = proof.after_hold(hold, &self.lifts)?;
         Ok(Change::Lifted {
             at: At::exact(now),
             entry,
