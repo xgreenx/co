@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::Kind;
-use co_github::{Act, Before, MergeMethod, RunApproval};
+use co_github::{Act, Before, MergeMethod, RunApproval, Seen};
 
 use crate::{repo, sha};
 
@@ -28,13 +28,13 @@ fn approve() -> Act {
 }
 
 /// A run that waits is let on by an approval. Break: call it an apply, and whoever may start a deployment may approve a
-/// protected environment.
+/// protected environment; or name the repository's page for each.
 #[test]
-fn an_act_has_a_kind_and_a_repository() {
+fn an_act_has_a_kind_a_repository_and_a_page() {
     let run = || RUN.parse().expect("a run");
     let acts = [
-        (merge(false), Kind::Merge),
-        (approve(), Kind::Approve),
+        (merge(false), Kind::Merge, PR),
+        (approve(), Kind::Approve, PR),
         (
             Act::ApproveRun {
                 run: run(),
@@ -43,6 +43,7 @@ fn an_act_has_a_kind_and_a_repository() {
                 head: sha(HEAD),
             },
             Kind::Approve,
+            RUN,
         ),
         (
             Act::StartWorkflow {
@@ -53,6 +54,7 @@ fn an_act_has_a_kind_and_a_repository() {
                 inputs: BTreeMap::new(),
             },
             Kind::Apply,
+            "https://github.com/acme/deployment/actions/workflows/roll.yml",
         ),
         (
             Act::Rerun {
@@ -61,6 +63,7 @@ fn an_act_has_a_kind_and_a_repository() {
                 head: sha(HEAD),
             },
             Kind::Apply,
+            RUN,
         ),
         (
             Act::PublishRelease {
@@ -73,13 +76,13 @@ fn an_act_has_a_kind_and_a_repository() {
                 files: BTreeMap::new(),
             },
             Kind::Release,
+            "https://github.com/acme/deployment/releases",
         ),
     ];
-    for (act, kind) in acts {
+    for (act, kind, page) in acts {
         assert_eq!((act.kind(), act.repo()), (kind, &repo("acme/deployment")), "{act:?}");
-        if act != merge(false) {
-            assert_eq!(act.steps(), [act]);
-        }
+        assert_eq!(act.page(), page);
+        assert_eq!(act.steps(), [act]);
     }
 }
 
@@ -111,4 +114,18 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
     };
     let line = serde_json::to_string(&whole).expect("a line");
     assert_eq!(serde_json::from_str::<Before>(&line).expect("the same"), whole);
+}
+
+/// What was seen is stored as it is. Break: rename a kind, or leave the wait for an approval out.
+#[test]
+fn what_was_seen_is_one_line_of_json() {
+    let runs = Seen::Runs {
+        link: RUN.into(),
+        waits: true,
+    };
+    let line = format!(r#"{{"is":"runs","link":"{RUN}","waits":true}}"#);
+    assert_eq!(serde_json::to_string(&runs).expect("a line"), line);
+    assert_eq!(serde_json::from_str::<Seen>(&line).expect("the same"), runs);
+    let not_done: Seen = serde_json::from_str(r#"{"is":"not_done","why":"closed"}"#).expect("a line");
+    assert_eq!(not_done, Seen::NotDone { why: "closed".into() });
 }

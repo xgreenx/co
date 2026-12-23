@@ -40,6 +40,11 @@ impl Press {
         }
     }
 
+    /// Whether its last step did not happen, so that its item takes another press.
+    pub(crate) fn is_failed(&self) -> bool {
+        matches!(self.seen.as_ref().map(|read| &read.seen), Some(Seen::NotDone { .. }))
+    }
+
     /// Whether all of it is done.
     pub(crate) fn is_done(&self) -> bool {
         matches!(self.seen.as_ref().map(|read| &read.seen), Some(Seen::Done { .. })) && !self.goes_on()
@@ -77,7 +82,7 @@ impl Press {
             },
             Seen::NotDone { why } => Stand::Failed {
                 at: *at,
-                why: why.clone(),
+                why: self.failure(why),
                 link: Some(page()),
                 next,
             },
@@ -85,6 +90,14 @@ impl Press {
                 at: self.since,
                 link: page(),
             },
+        }
+    }
+
+    /// `why` its last step failed, with what an earlier one did: an approval stands though its merge failed.
+    pub(crate) fn failure(&self, why: &str) -> String {
+        match self.step.step {
+            0 => why.to_owned(),
+            _ => format!("The approval is given. {why}"),
         }
     }
 
@@ -111,7 +124,10 @@ impl Presses {
 
     /// Folds in a step: the first of a press replaces the press before.
     pub(crate) fn started(&mut self, step: &Pressed) {
-        let since = self.of(step.n).filter(|_| step.step > 0).map_or(step.at, |press| press.since);
+        let since = self
+            .of(step.n)
+            .filter(|_| step.step > 0)
+            .map_or(step.at, |press| press.since);
         let press = Press {
             since,
             step: step.clone(),

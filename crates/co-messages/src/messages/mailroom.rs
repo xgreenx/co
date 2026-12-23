@@ -1147,7 +1147,11 @@ impl Index {
             }
             Record::PressSeen(read) => {
                 self.list_changes += 1;
-                let done = self.presses.seen(read).filter(|press| press.is_done()).and_then(Press::act);
+                let done = self
+                    .presses
+                    .seen(read)
+                    .filter(|press| press.is_done())
+                    .and_then(Press::act);
                 // A press that is done ends its item, whatever the item waits on, and its manager was told so.
                 if let Some(act) = done
                     && let Some(Awaited { by, .. }) = self.items.remove(&read.n)

@@ -15,6 +15,7 @@ use crate::awaited::{
 };
 use crate::button::Act;
 use crate::messages::mailroom::Mailroom;
+use crate::messages::presses::Press;
 use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding};
 use crate::send::Sending;
 
@@ -181,6 +182,12 @@ impl Answer<EditRoute> for Sending {
                 .cloned()
                 .ok_or(NotListed(edit.n))?;
             mailroom.listed(edit.details.held_items())?;
+            if mailroom.press(edit.n).is_some_and(Press::is_open) {
+                return Err(Refusal::new(format!(
+                    "the owner pressed the button of item {}, and its act runs: write the item anew once that ended",
+                    edit.n
+                )));
+            }
             if let Some(button) = &edit.button {
                 Link::fits(Item::from(&item).link.as_ref(), button)?;
             }

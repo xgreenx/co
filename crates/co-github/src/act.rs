@@ -157,6 +157,19 @@ impl Act {
         }
     }
 
+    /// The page on GitHub to look at where nothing gave a link to what became of it: the pull request, the run, the
+    /// workflow's runs, the repository's releases.
+    pub fn page(&self) -> String {
+        match self {
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } => pr.to_string(),
+            Act::Rerun { run, .. } | Act::ApproveRun { run, .. } => run.to_string(),
+            Act::StartWorkflow { repo, workflow, .. } => {
+                format!("https://github.com/{repo}/actions/workflows/{workflow}")
+            }
+            Act::PublishRelease { repo, .. } => format!("https://github.com/{repo}/releases"),
+        }
+    }
+
     /// What is started for it, one after the other: a merge with an approval is two acts, each with a doer of its own.
     pub fn steps(&self) -> Vec<Act> {
         match self {
@@ -211,7 +224,8 @@ pub struct RunApproval {
 }
 
 /// What GitHub shows of an act after its start.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
 pub enum Seen {
     /// It is done.
     Done {
