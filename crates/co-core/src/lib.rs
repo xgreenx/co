@@ -39,6 +39,7 @@ mod replace;
 mod role;
 mod row_id;
 mod sha;
+pub mod shell;
 pub mod shlex;
 mod staff;
 mod subject;
