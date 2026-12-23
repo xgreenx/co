@@ -4,6 +4,7 @@
 //! starts copies of its binary.
 
 mod answer;
+mod button;
 mod due;
 mod folds;
 mod held;
@@ -25,6 +26,7 @@ mod sender;
 mod server;
 mod session;
 mod stands;
+mod traffic;
 mod wait;
 mod whoami;
 mod wire;
