@@ -14,8 +14,8 @@ const OWNER = 'owner'
  */
 export function standings(members, moves) {
   return members.map(({ name, role, working, said }) => {
-    const ask = last(moves.asks.filter((ask) => ask.from === name && ask.state === 'waiting'))
-    const state = ask ? 'wait' : working ? 'work' : 'rest'
+    const ask = working ? undefined : last(moves.asks.filter((ask) => ask.from === name && ask.state === 'waiting'))
+    const state = working ? 'work' : ask ? 'wait' : 'rest'
     return { name, role, state, task: ask?.task ?? said?.task ?? null, to: ask?.to ?? null }
   })
 }
@@ -25,7 +25,7 @@ export function standings(members, moves) {
  * @param {Moves['asks']} asks
  */
 function last(asks) {
-  return asks.reduce((/** @type {Moves['asks'][number] | undefined} */ a, b) => (a && a.since >= b.since ? a : b), undefined)
+  return asks.reduce((/** @type {Moves['asks'][number] | undefined} */ a, b) => (a ? a : b), undefined)
 }
 
 /**
@@ -35,7 +35,7 @@ function last(asks) {
  * @returns {Act[]}
  */
 export function acts(events, messages) {
-  return [...events.flatMap(did), ...messages.map(said)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  return [...events.flatMap(did), ...messages.map(said)]
 }
 
 /**
@@ -65,13 +65,13 @@ function did(event) {
       return [{ id, at, act: 'planet', task, what: 'stepped' }]
     case 'blocked': {
       /** @type {Act[]} */
-      const asks = by ? [{ id: `${id} say`, at, act: 'say', from: by, to: [null], what: 'ask', task }] : []
+      const asks = by && event.to === OWNER ? [{ id, at, act: 'say', from: by, to: [null], what: 'ask', task }] : []
       return [{ id, at, act: 'planet', task, what: 'blocked' }, ...asks]
     }
     case 'resolved':
       return [{ id, at, act: 'planet', task, what: 'freed' }]
     case 'assigned':
-      return fly(by)
+      return fly(event.to)
     case 'taken':
       return fly(by)
     case 'linked':
@@ -79,7 +79,7 @@ function did(event) {
     case 'settled':
       return [{ id, at, act: 'moon', task, pr: event.pr, what: event.state }]
     case 'judged': {
-      const what = 'approved'
+      const what = event.decision === 'approve' ? 'approved' : 'returned'
       return [...fly(by), ...(event.pr ? [/** @type {Act} */ ({ id, at, act: 'moon', task, pr: event.pr, what })] : [])]
     }
     default:

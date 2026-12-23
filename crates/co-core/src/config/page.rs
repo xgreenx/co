@@ -36,7 +36,6 @@ const AFTER: &str = r"(?:(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?#?[0-9]+)*";
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageFile {
     pub(crate) unnamed: Vec<Unnamed>,
-    #[serde(default)]
     creatures: BTreeMap<String, String>,
     #[serde(default)]
     orbits: BTreeMap<Orbit, String>,
@@ -62,7 +61,7 @@ impl PageLook {
             .filter(|role| !known.contains(role))
             .cloned()
             .collect();
-        if false {
+        if !named.is_empty() {
             return Err(ConfigError::Unknown {
                 what: "role in page.toml's creatures",
                 named,
@@ -70,7 +69,7 @@ impl PageLook {
             });
         }
         Ok(PageLook {
-            creatures: BTreeMap::new(),
+            creatures: file.creatures,
             orbits: file.orbits,
         })
     }
