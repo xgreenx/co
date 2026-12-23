@@ -1,6 +1,6 @@
 //! How a command meets its caller's queue, which the daemon names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clap::Parser;
+use clap::{CommandFactory as _, Parser};
 use co_cli::{Area, Checked, Command, Company, Context};
 use co_core::daemon::Request;
 use co_core::{At, Build, Env, MemberName, PrLinked, Refusal, SystemClock, TaskId};
@@ -521,122 +521,218 @@ struct Words {
     area: Area,
 }
 
-/// Each served command meets the queue as its own `queue` says. A msg send and `co memory learned`, which clears a closed
-/// task's owed row, resolve, and the other msg commands read; gh-app, staff card, recall and needs read; the
-/// daemon, hook-listen and msg ring, servers launchd starts, never wait on one; a decision or reminder written to the
-/// ledger, every `pr` task action, an approve and the manager's task order are forward steps. Break: answer
-/// `Forward` for the msg area, `co memory learned`, the daemon, hook-listen, msg ring or staff card, or `Read` for the
-/// ledger's writes, `pr` or `task rank`.
+/// The commands of a command line, each by its words.
+trait Paths {
+    /// Every command that has none under it.
+    fn paths(&self) -> Vec<String>;
+    /// The command `words` name, their first the program's.
+    fn path(&self, words: &[&str]) -> String;
+}
+
+impl Paths for clap::Command {
+    fn paths(&self) -> Vec<String> {
+        let under = |command: &clap::Command| -> Vec<String> {
+            let name = command.get_name();
+            match command.has_subcommands() {
+                true => command.paths().iter().map(|path| format!("{name} {path}")).collect(),
+                false => vec![name.to_owned()],
+            }
+        };
+        self.get_subcommands().flat_map(under).collect()
+    }
+
+    fn path(&self, words: &[&str]) -> String {
+        let mut at = self;
+        let mut path = Vec::new();
+        for word in &words[1..] {
+            let Some(under) = at.find_subcommand(word) else { break };
+            path.push(*word);
+            at = under;
+        }
+        path.join(" ")
+    }
+}
+
+/// Each command meets the queue as its own `queue` says. Whatever answers or hands on an ask resolves it; what reads, a
+/// hook, and a server launchd starts never wait on one; a write to the store or the ledger is a forward step. Break:
+/// answer `Forward` for `msg send`, `memory learned`, the daemon or `staff card`, or `Read` for `decision add` or
+/// `task rank`; or take a row away, and its command is named as having none.
 #[test]
-fn each_served_command_meets_the_queue_as_it_says() {
-    for (words, check) in [
+fn each_command_meets_the_queue_as_it_says() {
+    let mut met = BTreeSet::new();
+    let table = [
         (
-            &["co", "msg", "send", "dev-2", "--body-file", "-"][..],
             QueueCheck::Resolve,
+            &[
+                "msg send dev-2 --body-file -",
+                "msg hand M-0001 dev-2 --body-file -",
+                "msg park M-0001 --until M-0002 --reason later",
+                "resolve T-0001 B-1 done",
+                "memory learned T-0001 nothing",
+                "memory read N-0001",
+                "memory propose --body-file -",
+            ][..],
         ),
-        (&["co", "msg", "inbox"][..], QueueCheck::Read),
-        (&["co", "msg", "unread"][..], QueueCheck::Read),
-        (&["co", "msg", "show", "M-0001"][..], QueueCheck::Read),
-        (&["co", "msg", "read", "M-0001"][..], QueueCheck::Read),
-        (&["co", "msg", "wait"][..], QueueCheck::Read),
-        (&["co", "msg", "ring"][..], QueueCheck::Read),
-        (&["co", "gh-app", "token", "ada/company"][..], QueueCheck::Read),
-        (&["co", "timeout", "30", "gh", "pr", "merge", "1"][..], QueueCheck::Read),
         (
-            &["co", "gh-app", "gh", "pr", "comment", "1", "--body", "b"][..],
             QueueCheck::Read,
-        ),
-        (&["co", "daemon"][..], QueueCheck::Read),
-        (&["co", "hook-listen"][..], QueueCheck::Read),
-        (&["co", "staff", "card", "--hook"][..], QueueCheck::Read),
-        (&["co", "staff", "list", "--json"][..], QueueCheck::Read),
-        (&["co", "task", "list"][..], QueueCheck::Read),
-        (&["co", "task", "rank", "feature", "T-0001"][..], QueueCheck::Forward),
-        (
-            &["co", "task", "repos", "T-0001", "add", "a/b"][..],
-            QueueCheck::Forward,
-        ),
-        (
-            &["co", "task", "new", "Postcards", "--repo", "a/b"][..],
-            QueueCheck::Forward,
-        ),
-        (
-            &["co", "assign", "T-0001", "team-lead", "local_x", "--name", "x"][..],
-            QueueCheck::Forward,
-        ),
-        (&["co", "recall", "release"][..], QueueCheck::Read),
-        (
-            &["co", "memory", "learned", "T-0001", "nothing"][..],
-            QueueCheck::Resolve,
-        ),
-        (
             &[
-                "co",
-                "verdict",
-                "T-0001",
-                "https://github.com/ada/company/pull/9",
-                "approve",
-                "--body-file",
-                "-",
+                "msg inbox",
+                "msg unread",
+                "msg show M-0001",
+                "msg prompt",
+                "msg read M-0001",
+                "msg wait",
+                "msg ring",
+                "next",
+                "hook-listen",
+                "hook stop",
+                "hook post",
+                "hook failed",
+                "hook prompt",
+                "hook write",
+                "hook triggers --transcript a.jsonl",
+                "gh-app token ada/company",
+                "gh-app git-credential get",
+                "gh-app gh pr comment 1 --body b",
+                "timeout 30 gh pr merge 1",
+                "shims",
+                "cut",
+                "daemon",
+                "check",
+                "update",
+                "commands",
+                "settings",
+                "staff card --hook",
+                "staff list --json",
+                "harness run dev-2",
+                "harness usage",
+                "task list",
+                "queue",
+                "publish",
+                "recall release",
+                "needs",
+                "decision list T-0001",
+                "decision show P-0001",
+                "pr diff https://github.com/ada/company/pull/9",
+                "pr state https://github.com/ada/company/pull/9",
+                "roles hook",
+                "roles sync",
+                "roles release --task T-0001",
+                "roles gen",
+                "roles check",
+                "roles outdated",
+                "roles show agents/developer.md",
+                "roles brief developer --task T-0001 --name dev --pin 0123456789abcdef0123456789abcdef01234567",
+                "roles review https://github.com/ada/company/pull/9 --name peer --pin 0123456789abcdef0123456789abcdef01234567",
+                "knowledge check",
+                "knowledge pairs",
+                "knowledge status",
+                "knowledge load",
+                "fidelity judge",
+                "fidelity misses --since 2026-12-18",
+                "fidelity spot",
+                "fidelity mark c1 agree",
+                "fidelity gold",
+                "usage --json",
+                "prs --json",
+                "agent",
+                "live session-browser",
+                "memory flag F1 --reason w",
+                "memory flags",
+                "memory look",
+                "memory propose --kind knowledge --body-file -",
+                "memory queue a.jsonl",
+                "memory write --budget 1",
+                "memory store --folder a",
+                "memory check --store a",
             ][..],
-            QueueCheck::Forward,
         ),
-        (&["co", "needs"][..], QueueCheck::Read),
         (
+            QueueCheck::Forward,
             &[
-                "co",
-                "decision",
-                "add",
-                "--said",
-                "2026-12-18",
-                "--source",
-                "a.md:1",
-                "--settles",
-                "s",
-                "--words",
-                "w",
+                "task rank feature T-0001",
+                "task repos T-0001 add a/b",
+                "task new Postcards --repo a/b",
+                "assign T-0001 team-lead local_x --name x",
+                "take T-0001 Core",
+                "unassign T-0001 local_x",
+                "handover local_x local_y",
+                "plan T-0001 plan.md --body-file - --base-file a.md",
+                "route T-0001",
+                "step T-0001 done",
+                "verdict T-0001 https://github.com/ada/company/pull/9 approve --body-file -",
+                "decision add --said 2026-12-18 --source a.md:1 --settles s --words w",
+                "decision fix P-0001 --said 2026-12-18",
+                "decision sort P-0001",
+                "decision end P-0001 --why w",
+                "remind add 2026-12-19 ask",
+                "remind move R-0001 2026-12-20",
+                "remind done R-0001",
+                "note recheck N-0001 --because w",
+                "note end N-0001 --why wrong --because w",
+                "pr link T-0001 https://github.com/ada/company/pull/9",
+                "pr hold T-0001 https://github.com/ada/company/pull/9 --until https://github.com/ada/company/pull/8",
+                "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
+                "pr tag https://github.com/ada/company/pull/9 security",
+                "pr untag https://github.com/ada/company/pull/9 security",
             ][..],
-            QueueCheck::Forward,
+        ),
+        (QueueCheck::Stop(Stop::Gate), &["msg gate on"][..]),
+        (QueueCheck::Stop(Stop::Block), &["block T-0001 w --recommend r"][..]),
+        (
+            QueueCheck::Stop(Stop::Changes),
+            &["verdict T-0001 https://github.com/ada/company/pull/9 changes --body-file -"][..],
         ),
         (
-            &["co", "remind", "add", "2026-12-19", "ask the owner"][..],
-            QueueCheck::Forward,
+            QueueCheck::Stop(Stop::Hold),
+            &["staff hold --body-file -", "staff lift --body-file -"][..],
+        ),
+    ];
+    for (check, lines) in table {
+        for line in lines {
+            let words: Vec<&str> = ["co"].into_iter().chain(line.split(' ')).collect();
+            let parsed = Words::try_parse_from(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
+            assert_eq!(parsed.area.queue(), check, "{line}");
+            met.insert(Words::command().path(&words));
+        }
+    }
+    let unmet: Vec<String> = Words::command()
+        .paths()
+        .into_iter()
+        .filter(|path| !met.contains(path))
+        .collect();
+    assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
+}
+
+/// A day, a place or a commit that does not read, and a pin with no task to keep it, are refused as the command line is
+/// read. Break: take one of them as text, and it reaches the ledger or the checkout.
+#[test]
+fn a_misspelt_day_place_or_pin_is_no_command() {
+    for (line, why) in [
+        (
+            "decision add --said today --source a.md:1 --settles s --words w",
+            "no date or time",
         ),
         (
-            &["co", "remind", "move", "R-0001", "2026-12-20"][..],
-            QueueCheck::Forward,
+            "decision add --said 2026-12-18 --source a.md --settles s --words w",
+            "no file:line",
         ),
-        (&["co", "remind", "done", "R-0001"][..], QueueCheck::Forward),
+        ("remind add tomorrow ask", "invalid value 'tomorrow'"),
         (
-            &["co", "note", "recheck", "N-0001", "--because", "w"][..],
-            QueueCheck::Forward,
-        ),
-        (
-            &["co", "pr", "link", "T-0001", "https://github.com/ada/company/pull/9"][..],
-            QueueCheck::Forward,
+            "roles brief developer --task T-0001 --name dev --pin 0a1b2c3",
+            "a full 40-character company commit",
         ),
         (
-            &[
-                "co",
-                "pr",
-                "hold",
-                "T-0001",
-                "https://github.com/ada/company/pull/9",
-                "--until",
-                "https://github.com/ada/company/pull/8",
-            ][..],
-            QueueCheck::Forward,
+            "roles show agents/developer.md --personality 0a1b2c3",
+            "invalid value '0a1b2c3'",
         ),
         (
-            &["co", "pr", "tag", "https://github.com/ada/company/pull/9", "security"][..],
-            QueueCheck::Forward,
-        ),
-        (
-            &["co", "pr", "untag", "https://github.com/ada/company/pull/9", "security"][..],
-            QueueCheck::Forward,
+            "roles sync --pin 0123456789abcdef0123456789abcdef01234567",
+            "--task <TASK>",
         ),
     ] {
-        let parsed = Words::try_parse_from(words).unwrap_or_else(|e| panic!("{words:?}: {e}"));
-        assert_eq!(parsed.area.queue(), check, "{words:?}");
+        let refused = Words::try_parse_from(["co"].into_iter().chain(line.split(' ')));
+        let said = refused.err().map(|e| e.to_string());
+        assert!(said.as_ref().is_some_and(|said| said.contains(why)), "{line}: {said:?}");
     }
 }

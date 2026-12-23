@@ -374,7 +374,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
 #[test]
 fn a_take_reads_the_row_s_name_from_every_word_after_the_task() {
     let case = Case::new();
-    let _post = case.daemon();
+    case.daemon();
     case.hire("dev-9", "developer");
     let plan = concat!(
         "| row | owner | files | state |\n|---|---|---|---|\n| **alert: the fee page** | free (developer) | ",

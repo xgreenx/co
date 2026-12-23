@@ -121,6 +121,16 @@ impl Build {
         &self.root
     }
 
+    /// The checkout the folder stands in.
+    pub fn checkout(&self) -> PathBuf {
+        self.root.join("..")
+    }
+
+    /// The checkout's `docs/decisions.md`, the rulings by their `D-…` ids.
+    pub fn decisions_md(&self) -> PathBuf {
+        self.checkout().join("docs").join("decisions.md")
+    }
+
     fn read(name: &str, path: &Path) -> Result<String, ConfigError> {
         fs::read_to_string(path).map_err(|source| ConfigError::Read {
             name: name.to_owned(),
