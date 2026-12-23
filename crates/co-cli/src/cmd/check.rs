@@ -307,13 +307,14 @@ impl Checkout {
         let mut read = |file: &Path, added: Result<Added, Unread>| -> Result<(), Refusal> {
             let told = |e: Unread| unread(&format!("{}: {e}", file.display()));
             let added = added.map_err(told)?;
-            if !file.starts_with(self.workspace) || added.is_empty() {
+            if !file.starts_with(self.workspace) {
                 return Ok(());
             }
             match fs::read(self.root.join(file)) {
+                // A new file that is empty or binary adds no line, and its path may still hold a name.
                 Ok(text) => found.extend(names.read(file, &String::from_utf8_lossy(&text), &added)),
-                // Deleted, and git still lists it.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                // Deleted, or another repository's folder, of which git lists the folder alone.
+                Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::IsADirectory) => {}
                 Err(e) => return Err(told(e.into())),
             }
             Ok(())

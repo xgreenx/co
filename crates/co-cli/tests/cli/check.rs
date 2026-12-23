@@ -339,6 +339,29 @@ fn a_change_that_names_the_company_is_refused_before_any_step() {
     assert!(ran.err.contains(&told), "{}", ran.err);
 }
 
+/// Break: read the paths of files with added lines alone, and an empty file's name passes. Break: read a folder as a
+/// file; a clone inside the checkout ends the check.
+#[test]
+fn a_new_file_without_lines_is_searched_and_another_repository_is_not() {
+    let checkout = Checkout::open();
+    let inner = checkout.root().join("build/rust/crates/base/inner");
+    fs::create_dir_all(&inner).expect("a folder");
+    git(&inner, &["init", "-q"]);
+    checkout.held("crates/base/inner/a.txt", NAME);
+    checkout.library("base", &SOUND.replace("A library.", "Another library."));
+    let beside = checkout.check(&["base"]);
+    assert_eq!(beside.code, Some(0), "{}{}", beside.out, beside.err);
+
+    let path = format!("crates/base/{NAME}.txt");
+    checkout.held(&path, "");
+    git(checkout.root(), &["add", &format!("build/rust/{path}")]);
+    let ran = checkout.check(&["base"]);
+
+    assert_ne!(ran.code, Some(0));
+    let told = format!("nothing ran:\n  build/rust/{path}: {NAME}\nA name belongs");
+    assert!(ran.err.contains(&told), "{}", ran.err);
+}
+
 /// Break: search only a change git can tell, and a clone without origin/main passes with a name in it.
 #[test]
 fn without_a_merge_base_every_file_is_searched_for_names() {
