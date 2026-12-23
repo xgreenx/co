@@ -215,15 +215,18 @@ impl Case {
         };
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
-        // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the ids; every other route
-        // asks nothing.
+        let tasks = self.folder.root().to_owned();
+        // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
+        // ids, an open question's the task; every other route asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
-                (question::OpenRoute::NAME, Some(Written::Task(_)), _) => Answer::of(&Vec::<QuestionId>::new()),
+                (question::OpenRoute::NAME, Some(Written::Task(task)), _) if tasks.join(task.as_str()).is_dir() => {
+                    Answer::of(&Vec::<QuestionId>::new())
+                }
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
                     let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
@@ -883,8 +886,8 @@ fn a_brief_that_fails_is_said_and_the_plan_stays() {
     assert_eq!(case.file("plan.md"), OWNED);
 }
 
-/// Breaks: print `B1` with no addressee, and the member does not learn who answers; check the queue for a blocker or
-/// its answer, and neither runs while the daemon is down.
+/// Breaks: print `B1` with no addressee, and the member does not learn who answers; leave out the line of `co ask`;
+/// check the queue for a blocker or its answer, and neither runs while the daemon is down.
 #[test]
 fn a_blocker_names_its_addressee_and_it_and_its_answer_run_with_no_daemon() {
     let case = Case::new();
@@ -902,7 +905,10 @@ fn a_blocker_names_its_addressee_and_it_and_its_answer_run_with_no_daemon() {
     let ran = case.co("developer", &args, "");
     assert_eq!(
         (ran.code, ran.out.as_str()),
-        (Some(0), "B1 to team-lead\n"),
+        (
+            Some(0),
+            "B1 to team-lead\nA question of a task goes with `co ask`: its answer comes back to you by itself.\n"
+        ),
         "{}",
         ran.err
     );
