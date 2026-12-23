@@ -2,7 +2,7 @@
 
 use co_core::daemon::Serves as _;
 use co_core::{At, Clock, Line, PrSettled, PrState, PullRequestRef};
-use co_fixtures::github::{Batch, FakeGitHub, ci_at};
+use co_fixtures::github::{Answer, Batch, FakeGitHub, ScriptedGh, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
 use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
@@ -42,6 +42,9 @@ impl Clock for Hands {
     }
 }
 
+/// The failed checks of [`URL`]: one names a listed task, one holds a mark that turns text.
+const RED: [&str; 3] = ["Tests", "Follow T-0008", "Lint\u{202e}s"];
+
 /// The route over a task whose developer linked [`URL`], with the GitHub it reads and its clock.
 struct Board {
     folder: TaskFolder,
@@ -80,7 +83,7 @@ impl Board {
             github.settled.insert(url.to_owned(), settlement);
         }
         let red = Ci {
-            failing: vec!["Tests".into()],
+            failing: RED.map(String::from).into(),
             ..checks(HEAD, Some(RollupState::Failure))
         };
         github.ci = [
@@ -215,7 +218,7 @@ fn a_board_s_prs_are_read_together() {
     let prs = [
         (
             pr(URL),
-            standing(PrState::Open, Some(title(URL)), Checks::Failing, &["Tests"]),
+            standing(PrState::Open, Some(title(URL)), Checks::Failing, &["Tests", "Lints"]),
         ),
         (
             pr(OPEN),
@@ -419,7 +422,11 @@ fn a_failed_read_keeps_the_last_answer_with_its_time() {
             };
             assert_eq!(kept.prs[&pr(url)], expected, "{batch:?}");
         }
-        let failed = kept.failed.expect("why GitHub did not answer");
+        assert!(kept.failed.is_some());
+        let failed = board
+            .ask(&[URL, OPEN], false)
+            .failed
+            .expect("why GitHub did not answer");
         assert!(failed.contains("HTTP 502"), "{failed}");
 
         board.asked(Batch::Settlements);
@@ -428,6 +435,41 @@ fn a_failed_read_keeps_the_last_answer_with_its_time() {
         board.clock.pass(PERIOD);
         assert_eq!(board.draw(&[URL, OPEN]), told, "{batch:?}");
     }
+}
+
+/// A read that ran past its deadline over a hidden PR too is told to the page without that PR. Break: give the page
+/// GitHub's own words.
+#[test]
+fn a_failed_read_names_no_hidden_pr_to_the_page() {
+    let folder = TaskFolder::open();
+    let script = ScriptedGh::new(&[Answer::hung(30)]);
+    let github = Arc::new(script.gh().with_deadline(Duration::from_millis(300)));
+    let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
+    let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+    let prs = Prs::of(staff, github, Arc::new(Judge::sample()), clock);
+    let board = Ask {
+        prs: vec![pr(OPEN), pr(HIDDEN)],
+        titles: false,
+    };
+    prs.serve(board).expect("an answer");
+    let page = Ask {
+        prs: vec![pr(OPEN)],
+        titles: true,
+    };
+    let failed = prs.serve(page).expect("an answer").failed;
+    assert_eq!(failed.as_deref(), Some("GitHub did not answer"));
+}
+
+/// The page gets a failed check's name as it gets a title, and a board without titles as GitHub wrote it. Break: give
+/// the page the names unjudged, or without its list.
+#[test]
+fn the_page_gets_only_the_checks_names_it_may_show() {
+    let board = Board::open();
+    assert_eq!(board.draw(&[URL]).prs[&pr(URL)].failing, ["Tests", "Lints"]);
+    assert_eq!(board.ask(&[URL], false).prs[&pr(URL)].failing, RED);
+    board.judge.loses_the_list();
+    let unjudged = &board.draw(&[URL]).prs[&pr(URL)];
+    assert_eq!((unjudged.ci, unjudged.failing.len()), (Checks::Failing, 0));
 }
 
 /// A first read that fails names no PR and says why. Break: leave `failed` out for a PR never read.

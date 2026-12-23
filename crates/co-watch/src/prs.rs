@@ -20,6 +20,8 @@ use std::time::Duration;
 pub const VERSION: u32 = 1;
 /// How long a read stands with no event: a commit status, and a repository no webhook covers, announce nothing.
 pub const PERIOD: Duration = Duration::from_secs(5 * 60);
+/// Why there is no answer, to an ask with titles: GitHub's own words can name each PR of the read, and stand in the log.
+const UNANSWERED: &str = "GitHub did not answer";
 /// The most PRs one ask gets titles for.
 pub const TITLES: usize = 200;
 
@@ -39,7 +41,8 @@ pub struct Ask {
     /// Their links.
     pub prs: Vec<PullRequestRef>,
     /// Whether each PR's title is wanted, for at most [`TITLES`] PRs. A PR the owner's page never shows is then left
-    /// out; where the page's list does not read, no title comes and all else does.
+    /// out, and a failed check's name goes out as a title does. Where the page's list does not read, no title and no
+    /// check's name comes, and all else does.
     #[serde(default)]
     pub titles: bool,
 }
@@ -65,7 +68,7 @@ pub struct Standing {
     pub title: Option<Titled>,
     /// How its head's checks stand; none for a PR not open.
     pub ci: Checks,
-    /// The name of each check that failed.
+    /// The name of each check that failed; with titles, each the owner's page may show, as one plain line.
     pub failing: Vec<String>,
     /// When GitHub told this, where every read since failed.
     pub since: Option<At>,
@@ -125,6 +128,18 @@ impl Standing {
             ci: ci.map(Checks::from).unwrap_or_default(),
             failing: ci.map(|ci| ci.failing.clone()).unwrap_or_default(),
             since: None,
+        }
+    }
+
+    /// This standing of `pr` for the owner's page, with what `screen` lets out of `title` and of the checks' names, which
+    /// a stranger's PR can write; nothing of them without a judge.
+    fn shown(self, title: &Title, pr: &PullRequestRef, screen: Option<&PageScreen>) -> Standing {
+        let line = |name: &String| Line::of(name, screen?, slice::from_ref(&pr.repo)).ok();
+        let failing = self.failing.iter().filter_map(line);
+        Standing {
+            failing: failing.map(|name| name.as_str().to_owned()).collect(),
+            title: screen.map(|screen| Titled::of(title, pr, screen)),
+            ..self
         }
     }
 
@@ -323,10 +338,15 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
                     since: one.failed.as_ref().map(|_| told.at.into()),
                     ..told.standing.clone()
                 });
-                stands.title = screen.as_deref().map(|screen| Titled::of(&told.title, pr, screen));
+                if ask.titles {
+                    *stands = stands.clone().shown(&told.title, pr, screen.as_deref());
+                }
             }
             if document.failed.is_none() {
-                document.failed.clone_from(&one.failed);
+                document.failed = match ask.titles {
+                    true => one.failed.as_ref().map(|_| UNANSWERED.to_owned()),
+                    false => one.failed.clone(),
+                };
             }
         }
         Ok(document)
