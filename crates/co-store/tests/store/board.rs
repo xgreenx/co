@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use co_core::{
     At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, MemberName, Never, PrHeld, PrLinked,
-    PrSettled, PrState, PythonJson, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, Verdict,
+    PrSettled, PrState, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
@@ -360,7 +360,7 @@ fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
     case.at("10:03").verdict("developer", Decision::Approve, HEAD, GROUPS);
     case.at("10:05").block("developer", 1, "Which lock?");
     let listed = Listed::of(&case.task(), &Seating::default(), Some(Rank::Tooling(2)));
-    let json = PythonJson { ascii: false }.write(&listed)?;
+    let json = StoreJson { ascii: false }.write(&listed)?;
     assert_eq!(json, WRITTEN);
     assert_eq!(serde_json::from_str::<Listed>(&json)?, listed);
     Ok(())

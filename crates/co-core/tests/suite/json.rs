@@ -1,44 +1,42 @@
-//! `PythonJson`: the layout of Python's `json.dumps`, with and without `ensure_ascii`.
-//!
-//! `fixtures/json/python-written.jsonl` holds each sample as `json.dumps(sample)`, then as
-//! `json.dumps(sample, ensure_ascii=False)`, written by Python 3.14.
+//! `StoreJson`: the layout of the company's stores, in ASCII alone and with every character as itself.
 
 use std::collections::BTreeMap;
 
-use co_core::{Lenient, Object, PythonJson, json_lines};
+use co_core::{Lenient, Object, StoreJson};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize)]
 struct Sample {
-    text: String,
-    floats: Vec<f64>,
-    ints: Vec<i64>,
-    flag: bool,
-    none: Option<String>,
+    text: &'static str,
+    ints: [i64; 2],
     nested: Vec<Nested>,
-    counts: BTreeMap<String, u32>,
+    counts: BTreeMap<&'static str, u32>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize)]
 struct Nested {
-    name: String,
-    count: u32,
+    name: Option<&'static str>,
 }
 
-/// Each sample comes back as Python wrote it: separators, float `repr`, escapes, and with `ensure_ascii` every
-/// character past `~` as `\uXXXX`, a surrogate pair past the basic plane.
+/// A space follows each comma and colon, and `ascii` alone escapes what stands past `~`, a surrogate pair past the
+/// basic plane. Break: escape by the character, not by its UTF-16 units.
 #[test]
-fn each_sample_comes_back_as_python_wrote_it() {
-    let lines = json_lines(include_str!("../fixtures/json/python-written.jsonl"));
-    assert_eq!(lines.len(), 4);
-    for pair in lines.chunks(2) {
-        let [ascii, raw] = pair else {
-            panic!("a sample is two lines")
-        };
-        let sample: Sample = serde_json::from_str(ascii).expect("a sample");
-        assert_eq!(PythonJson { ascii: true }.write(&sample).expect("it writes"), *ascii);
-        assert_eq!(PythonJson { ascii: false }.write(&sample).expect("it writes"), *raw);
-    }
+fn a_store_s_line_has_a_space_after_each_comma_and_colon() {
+    let sample = Sample {
+        text: "tab\t \"q\" é \u{2028} 🙂 \u{7f}",
+        ints: [0, -7],
+        nested: vec![Nested { name: Some("a") }, Nested { name: None }],
+        counts: BTreeMap::from([("a", 1), ("b", 2)]),
+    };
+    let rest = r#""ints": [0, -7], "nested": [{"name": "a"}, {"name": null}], "counts": {"a": 1, "b": 2}}"#;
+    assert_eq!(
+        StoreJson { ascii: true }.write(&sample).expect("it writes"),
+        format!(r#"{{"text": "tab\t \"q\" \u00e9 \u2028 \ud83d\ude42 \u007f", {rest}"#)
+    );
+    assert_eq!(
+        StoreJson { ascii: false }.write(&sample).expect("it writes"),
+        format!("{{\"text\": \"tab\\t \\\"q\\\" é \u{2028} 🙂 \u{7f}\", {rest}")
+    );
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -46,12 +44,12 @@ struct Said {
     text: String,
 }
 
-/// A lone surrogate escape, which JavaScript writes for a text cut inside a pair, reads as U+FFFD: Python's
-/// `json.loads` keeps it, and a Rust string cannot.
+/// A lone surrogate escape, which JavaScript writes for a text cut inside a pair, reads as U+FFFD, since a
+/// Rust string cannot hold it.
 #[test]
 fn a_lone_surrogate_a_cut_text_leaves_is_read() {
     assert_eq!(
-        PythonJson::loads::<Said>(br#"{"text": "lone \ud83d surrogate"}"#).expect("it reads"),
+        StoreJson::read::<Said>(br#"{"text": "lone \ud83d surrogate"}"#).expect("it reads"),
         Said {
             text: "lone \u{fffd} surrogate".to_owned()
         }
@@ -62,7 +60,7 @@ fn a_lone_surrogate_a_cut_text_leaves_is_read() {
 #[test]
 fn a_surrogate_pair_reads_whole_and_a_stray_low_one_is_lone() {
     assert_eq!(
-        PythonJson::loads::<Said>(br#"{"text": "\ud83d\ude00 \ude00"}"#).expect("it reads"),
+        StoreJson::read::<Said>(br#"{"text": "\ud83d\ude00 \ude00"}"#).expect("it reads"),
         Said {
             text: "\u{1f600} \u{fffd}".to_owned()
         }
@@ -73,7 +71,7 @@ fn a_surrogate_pair_reads_whole_and_a_stray_low_one_is_lone() {
 #[test]
 fn a_high_surrogate_before_another_is_lone() {
     assert_eq!(
-        PythonJson::loads::<Said>(br#"{"text": "\ud83d\ud83d\ude00"}"#).expect("it reads"),
+        StoreJson::read::<Said>(br#"{"text": "\ud83d\ud83d\ude00"}"#).expect("it reads"),
         Said {
             text: "\u{fffd}\u{1f600}".to_owned()
         }
@@ -83,7 +81,7 @@ fn a_high_surrogate_before_another_is_lone() {
 /// A line that is no JSON is refused as a syntax error, whatever surrogates it holds.
 #[test]
 fn a_line_that_is_no_json_is_refused() {
-    let refused = PythonJson::loads::<Said>(br#"{"text": "\ud83d"#).expect_err("it is cut");
+    let refused = StoreJson::read::<Said>(br#"{"text": "\ud83d"#).expect_err("it is cut");
     assert!(refused.is_eof() || refused.is_syntax(), "{refused}");
 }
 
@@ -98,7 +96,7 @@ struct Fields {
 #[test]
 fn a_field_of_another_shape_reads_as_absent() {
     let read = |line: &[u8]| {
-        PythonJson::loads::<Fields>(line)
+        StoreJson::read::<Fields>(line)
             .expect("the line reads")
             .count
             .into_option()
@@ -125,14 +123,14 @@ struct Pair {
 #[test]
 fn a_list_is_no_object() {
     assert_eq!(
-        PythonJson::loads::<Object<Pair>>(br#"{"a": 1, "b": 2}"#)
+        StoreJson::read::<Object<Pair>>(br#"{"a": 1, "b": 2}"#)
             .expect("an object reads")
             .0,
         Pair { a: 1, b: 2 }
     );
     assert!(
-        PythonJson::loads::<Pair>(b"[1, 2]").is_ok(),
+        StoreJson::read::<Pair>(b"[1, 2]").is_ok(),
         "serde reads a list into a struct"
     );
-    assert!(PythonJson::loads::<Object<Pair>>(b"[1, 2]").is_err());
+    assert!(StoreJson::read::<Object<Pair>>(b"[1, 2]").is_err());
 }

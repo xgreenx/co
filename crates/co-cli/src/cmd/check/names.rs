@@ -59,10 +59,16 @@ impl Names {
     /// `owner/name`. Refused without a pattern, and with a blank line, which any text holds.
     pub fn of(words: &str, program: &str) -> Result<Names, ConfigError> {
         if words.is_empty() || words.lines().any(|word| word.trim().is_empty()) {
-            return Err(ConfigError::Invalid(format!("{FILE} is empty or holds a blank line")));
+            return Err(ConfigError::Empty {
+                place: format!("{FILE}, or a line of it,"),
+            });
         }
-        let compiled =
-            |pattern: &str| Regex::new(pattern).map_err(|e| ConfigError::Invalid(format!("{FILE} {pattern:?}: {e}")));
+        let compiled = |pattern: &str| {
+            Regex::new(pattern).map_err(|source| ConfigError::Pattern {
+                place: format!("{FILE} {pattern:?}"),
+                source,
+            })
+        };
         // One by one first, so an error names the line it stands on.
         for word in words.lines() {
             compiled(word)?;

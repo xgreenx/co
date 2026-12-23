@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, Home, MANAGER, PythonJson, REVIEWER, Refusal, Replace as _, StaffLimits,
+    At, Build, ConfigError, DEVELOPER, Home, MANAGER, REVIEWER, Refusal, Replace as _, StaffLimits, StoreJson,
     TEAM_LEAD, json_lines,
 };
 use co_session::place::Place;
@@ -172,7 +172,7 @@ impl Change {
             self,
             Change::Hired { .. } | Change::Persona { .. } | Change::Fired { .. }
         );
-        PythonJson { ascii }.write(&Line {
+        StoreJson { ascii }.write(&Line {
             v: VERSION,
             change: self,
         })
@@ -678,7 +678,7 @@ impl RevokesMark {
                         seal: hex::encode(&place.seal),
                     })
                     .collect();
-                PythonJson { ascii: true }.write(&Marked {
+                StoreJson { ascii: true }.write(&Marked {
                     at: mark.at,
                     places: placed,
                 })?

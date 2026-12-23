@@ -9,7 +9,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::{CompanySession, Home, PythonJson};
+use co_core::{CompanySession, Home, StoreJson};
 use co_messages::messages::Ring;
 #[cfg(target_vendor = "apple")]
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
@@ -74,7 +74,7 @@ impl Doorbell {
             v: RING_VERSION,
             to: session.as_str(),
         };
-        let rung = (PythonJson { ascii: true })
+        let rung = (StoreJson { ascii: true })
             .write(&bell)
             .map_err(io::Error::other)
             .and_then(|line| self.open(session)?.write_all((line + "\n").as_bytes()));

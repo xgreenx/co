@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::PythonJson;
 use crate::daemon::Route;
+use crate::{Presence, StoreJson};
 
 /// `staff.list`: the staff list, which the board and each session's title read, so it names no caller.
 pub struct StaffRoute;
@@ -36,8 +36,8 @@ pub struct StaffRow {
     pub role: String,
     /// When it was hired.
     pub hired: String,
-    /// `working`, `idle`, `headless`, `down`, or its launcher's state in another harness.
-    pub state: String,
+    /// What it does now.
+    pub state: Presence,
     /// The messages waiting for it.
     pub unread: usize,
     /// When its last wake ended.
@@ -57,8 +57,8 @@ impl StaffList {
         self.staff
             .iter()
             .map(|m| {
-                let woke = match (m.state.as_str(), &m.woke) {
-                    ("headless", Some(woke)) => format!(", woke {woke}"),
+                let woke = match (m.state, &m.woke) {
+                    (Presence::Headless, Some(woke)) => format!(", woke {woke}"),
                     _ => String::new(),
                 };
                 let limits: String = m.limits.iter().map(|limit| format!(", {limit}")).collect();
@@ -72,6 +72,6 @@ impl StaffList {
 
     /// The list as `co staff list --json` prints it.
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        PythonJson { ascii: false }.write(self)
+        StoreJson { ascii: false }.write(self)
     }
 }

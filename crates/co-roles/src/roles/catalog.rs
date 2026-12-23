@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, PyLines, Refusal, pattern};
+use co_core::{Build, ConfigError, Refusal, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -92,7 +92,7 @@ impl Position {
     /// The positions of `org`'s table that name a card, by name, in table order.
     pub fn table(org: &str) -> IndexMap<String, Position> {
         let mut found = IndexMap::new();
-        for row in org.py_lines().into_iter().filter_map(|line| ROW.captures(line)) {
+        for row in org.lines().filter_map(|line| ROW.captures(line)) {
             let cards: Vec<String> = CARD.captures_iter(&row["cards"]).map(|c| c[1].to_owned()).collect();
             if cards.is_empty() {
                 continue;

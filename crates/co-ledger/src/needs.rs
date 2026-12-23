@@ -12,7 +12,7 @@ pub use item::{Asked, Blocked, Item, Owner, Priority};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
-use co_core::{At, PrState, PullRequestRef, PythonJson, Refusal, SubjectError, pattern};
+use co_core::{At, PrState, PullRequestRef, Refusal, StoreJson, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
@@ -351,7 +351,7 @@ impl Needs {
 
     /// The board as the pane reads it: `json.dumps` of every section, field by field.
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        PythonJson { ascii: false }.write(&Board::from(self))
+        StoreJson { ascii: false }.write(&Board::from(self))
     }
 
     /// The board as lines for a chat: a summary, then each section that has anything, then the message logs' size.

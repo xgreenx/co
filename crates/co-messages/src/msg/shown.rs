@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{HookRoom, PyLines};
+use co_core::{EveryLine, HookRoom};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{Kind, Received};
@@ -46,7 +46,7 @@ struct Quoted<'a>(&'a str);
 
 impl fmt::Display for Quoted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for line in self.0.trim_end().py_lines() {
+        for line in self.0.trim_end().every_line() {
             write!(f, "\n> {line}")?;
         }
         Ok(())

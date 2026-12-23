@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PyLines, Realpath, System, pattern};
+use co_core::{Command, CommandRunner, Env, Realpath, System, pattern};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;
@@ -168,7 +168,7 @@ impl Repo {
             "--is-bare-repository",
         ];
         let out = path.git(&args)?;
-        let lines = out.py_lines();
+        let lines: Vec<&str> = out.lines().collect();
         let [git_dir, common, bare] = lines[..] else {
             return Err(WorkError::Git {
                 cwd: path.to_path_buf(),
@@ -197,7 +197,7 @@ impl Repo {
                 "--name-only",
                 "--list",
             ])?;
-            if let Some(odd) = names.py_lines().into_iter().find(|name| !PLAIN.is_match(name)) {
+            if let Some(odd) = names.lines().find(|name| !PLAIN.is_match(name)) {
                 return Err(WorkError::Config {
                     path: path.to_path_buf(),
                     name: odd.to_owned(),
@@ -242,7 +242,7 @@ impl Repo {
             "--untracked-files=normal",
             "--ignore-submodules=none",
         ])?;
-        Ok(out.py_lines().into_iter().map(str::to_owned).collect())
+        Ok(out.lines().map(str::to_owned).collect())
     }
 
     fn stashes(&self) -> Result<u64, WorkError> {
@@ -271,8 +271,7 @@ impl Repo {
     fn worktrees(&self) -> Result<Vec<PathBuf>, WorkError> {
         let out = self.git(&["worktree", "list", "--porcelain"])?;
         Ok(out
-            .py_lines()
-            .into_iter()
+            .lines()
             .filter_map(|line| line.strip_prefix("worktree "))
             .map(PathBuf::from)
             .collect())
@@ -282,8 +281,7 @@ impl Repo {
     fn remotes(&self) -> Result<Vec<(String, String)>, WorkError> {
         let names = self.git(&["remote"])?;
         names
-            .py_lines()
-            .into_iter()
+            .lines()
             .map(|name| {
                 Ok((
                     name.to_owned(),
@@ -603,7 +601,7 @@ impl Audit<'_> {
         listed.extend(known[1..].iter().map(String::as_str));
         listed.push("--stdin");
         let out = repo.git_fed(&listed, &at_remote, LOCAL)?;
-        let found = out.py_lines();
+        let found: Vec<&str> = out.lines().collect();
         let Some(newest) = found.first() else {
             return Ok(None);
         };
@@ -626,8 +624,7 @@ impl Audit<'_> {
             .or_insert_with(|| {
                 let out = repo.git_fed(&["ls-remote", "--quiet", "--", name], "", REMOTE).ok()?;
                 Some(
-                    out.py_lines()
-                        .into_iter()
+                    out.lines()
                         .filter_map(|line| line.split('\t').next())
                         .map(str::to_owned)
                         .collect(),

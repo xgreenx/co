@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Exited, HOST_SESSION, Home, PythonText};
+use co_core::{Exited, HOST_SESSION, Home};
 use co_session::summon::Summon;
 use co_store::store::Store;
 use co_sys::NewSession;
@@ -179,7 +179,7 @@ impl Resume {
         let printed = Printed::of(&self.folder, wake.member).unwrap_or_default();
         if code != 0 || printed.is_error() {
             let said = printed.result().unwrap_or_else(|| {
-                let error = error.trim_python();
+                let error = error.trim();
                 let skip = error.chars().count().saturating_sub(300);
                 error.chars().skip(skip).collect()
             });

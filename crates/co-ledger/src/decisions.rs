@@ -23,7 +23,7 @@ pub use said::{Said, SaidError};
 pub use source::{Source, SourceError};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, DecisionId, PyLines, Refusal};
+use co_core::{Approvals, At, DecisionId, Refusal};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -491,8 +491,8 @@ fn clean(approvals: &Approvals, text: &str) -> Result<(), Refusal> {
 fn first(words: &str) -> &str {
     words
         .trim()
-        .py_lines()
-        .first()
+        .lines()
+        .next()
         .map_or("", |line| line.trim())
         .trim_matches(['"', '“', '”'])
 }

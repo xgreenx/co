@@ -5,6 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::Command;
 
+use co_core::Presence;
 use co_usage::{Ask, Document};
 use serde::Serialize;
 
@@ -145,7 +146,7 @@ fn a_kimi_member_mid_turn_reads_the_running_turns_tasks() {
     let record = serde_json::to_string(&Record { busy: true }).unwrap_or_else(|e| panic!("{e}"));
     fs::write(red.company.launcher("ruby-1").join("record.json"), record).unwrap_or_else(|e| panic!("{e}"));
     if let Some(staff) = red.ask.staff.as_mut() {
-        staff[0].state = "working".to_owned();
+        staff[0].state = Presence::Working;
     }
     let live = &red.answer().live["local_ruby-1"];
     assert_eq!((live.busy, &live.focus), (true, &vec!["T-0003".to_owned()]));

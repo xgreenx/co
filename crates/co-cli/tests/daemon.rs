@@ -28,7 +28,8 @@ use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
 use co_core::daemon::{Socket, StoreId, ask};
 use co_core::{
-    At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, StaffList, StaffRow, SystemClock, Unwound,
+    At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, Presence, StaffList, StaffRow, SystemClock,
+    Unwound,
 };
 use co_fixtures::store::GitStore;
 use co_messages::envelope::{
@@ -1553,7 +1554,7 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
             name: "peer".to_owned(),
             role: "developer".to_owned(),
             hired: String::new(),
-            state: "idle".to_owned(),
+            state: Presence::Idle,
             unread: 0,
             woke: None,
             limits: Vec::new(),

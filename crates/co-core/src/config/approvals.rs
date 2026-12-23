@@ -50,10 +50,14 @@ impl FromStr for GateName {
     type Err = ConfigError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        GateName::ALL.into_iter().find(|g| g.word() == text).ok_or_else(|| {
-            let names: Vec<&str> = GateName::ALL.iter().map(|g| g.word()).collect();
-            ConfigError::Invalid(format!("unknown gate {text:?}; gates: {names:?}"))
-        })
+        GateName::ALL
+            .into_iter()
+            .find(|g| g.word() == text)
+            .ok_or_else(|| ConfigError::Unknown {
+                what: "gate",
+                named: vec![text.to_owned()],
+                known: GateName::ALL.iter().map(|g| g.word().to_owned()).collect(),
+            })
     }
 }
 
@@ -126,10 +130,16 @@ impl Refused {
     /// Its patterns, `table` named in an error; an empty list would let every credential pass.
     fn patterns(&self, table: &str) -> Result<Vec<Regex>, ConfigError> {
         if self.refuse.is_empty() {
-            return Err(ConfigError::Invalid(format!("[{table}] refuse is empty")));
+            return Err(ConfigError::Empty {
+                place: format!("[{table}] refuse"),
+            });
         }
-        let compiled =
-            |p: &String| Regex::new(p).map_err(|e| ConfigError::Invalid(format!("[{table}] refuse {p:?}: {e}")));
+        let compiled = |p: &String| {
+            Regex::new(p).map_err(|source| ConfigError::Pattern {
+                place: format!("[{table}] refuse {p:?}"),
+                source,
+            })
+        };
         self.refuse.iter().map(compiled).collect()
     }
 }

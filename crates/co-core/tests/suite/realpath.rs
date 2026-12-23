@@ -1,4 +1,4 @@
-//! `Realpath`: links resolve as Python's non-strict `os.path.realpath` resolves them.
+//! `Realpath`: each link of a path is followed, to a target that does not exist too.
 
 use std::fs;
 use std::os::unix::fs::symlink;

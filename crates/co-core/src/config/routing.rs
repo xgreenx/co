@@ -80,9 +80,11 @@ impl Routing {
         let keys: Vec<&str> = self.questions.iter().map(|q| q.key.as_str()).collect();
         let unknown: Vec<&String> = yes.iter().filter(|y| !keys.contains(&y.as_str())).collect();
         if !unknown.is_empty() {
-            return Err(ConfigError::Invalid(format!(
-                "no triage question {unknown:?}; questions: {keys:?}"
-            )));
+            return Err(ConfigError::Unknown {
+                what: "triage question",
+                named: unknown.into_iter().cloned().collect(),
+                known: keys.into_iter().map(str::to_owned).collect(),
+            });
         }
         let answers: IndexMap<String, bool> = self
             .questions
@@ -124,9 +126,13 @@ impl Routing {
     pub fn escalate(&self, role: &str, topic: Option<&str>) -> Result<String, ConfigError> {
         if let Some(topic) = topic {
             return self.topic.get(topic).cloned().ok_or_else(|| {
-                let mut topics: Vec<&String> = self.topic.keys().collect();
+                let mut topics: Vec<String> = self.topic.keys().cloned().collect();
                 topics.sort();
-                ConfigError::Invalid(format!("no escalation topic {topic:?}; topics: {topics:?}"))
+                ConfigError::Unknown {
+                    what: "escalation topic",
+                    named: vec![topic.to_owned()],
+                    known: topics,
+                }
             });
         }
         Ok(self.next.get(role).cloned().unwrap_or_else(|| OWNER_WORD.to_owned()))
@@ -176,8 +182,10 @@ impl TryFrom<RoutingFile> for Routing {
             .path
             .into_iter()
             .map(|p| {
-                let globs =
-                    Globs::new(p.globs).map_err(|e| ConfigError::Invalid(format!("a review path glob: {e}")))?;
+                let globs = Globs::new(p.globs).map_err(|source| ConfigError::Glob {
+                    place: "a review path".to_owned(),
+                    source,
+                })?;
                 Ok(PathRule {
                     repo: p.repo.to_lowercase(),
                     globs,

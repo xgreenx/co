@@ -9,7 +9,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-use co_core::{Event, IdError, PythonJson, json_lines};
+use co_core::{Event, IdError, StoreJson, json_lines};
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use thiserror::Error;
 
@@ -356,7 +356,7 @@ impl Index {
     /// Refuses when a log that does not load names `name` as a JSON string, written with its characters as they are
     /// or with each past ASCII escaped, as the log's older lines are.
     fn none_unread_name(&self, store: &Store, name: &str) -> Result<(), IndexError> {
-        let spellings = [serde_json::to_string(name)?, PythonJson { ascii: true }.write(name)?];
+        let spellings = [serde_json::to_string(name)?, StoreJson { ascii: true }.write(name)?];
         for (task_id, error) in &self.broken {
             let log = store.text(task_id, TaskFile::Log)?;
             if spellings.iter().any(|spelt| log.contains(spelt.as_str())) {
