@@ -63,7 +63,7 @@ fn waits_for(environment: &str, approvable: bool) -> Answer {
 /// The draft of v1.4.0 with one file of `digest`.
 fn draft(text: &str, digest: &str) -> Answer {
     Answer::ok(format!(
-        r#"{{"tag_name": "v1.4.0", "name": "Spring", "body": "{text}", "draft": true, "prerelease": false, "assets": [{{"name": "site.tar.gz", "digest": {digest}}}]}}"#
+        r#"{{"tag_name": "v1.4.0", "name": "Spring", "body": "{text}", "target_commitish": "main", "draft": true, "prerelease": false, "assets": [{{"name": "site.tar.gz", "digest": {digest}}}]}}"#
     ))
 }
 
@@ -132,22 +132,74 @@ fn a_branch_that_moved_stops_the_start() {
 #[test]
 fn a_run_is_offered_again_at_the_attempt_that_was_read() {
     let ended = |attempt| run_at(HEAD, "acme/deployment", "push", attempt, "completed");
-    assert!(matches!(Desk::open(&[ended(1)]).look(&rerun()), Look::Ready(_)));
-    let desk = Desk::open(&[ended(2)]);
+    assert!(matches!(
+        Desk::open(&[ended(1), commit(HEAD)]).look(&rerun()),
+        Look::Ready(_)
+    ));
+    let desk = Desk::open(&[ended(2), commit(HEAD)]);
     assert!(matches!(desk.look(&rerun()), Look::Stopped(why) if why.len() == 1));
     let goes_on = run_at(HEAD, "acme/deployment", "push", 1, "in_progress");
-    assert!(matches!(Desk::open(&[goes_on]).look(&rerun()), Look::Stopped(why) if why.len() == 1));
+    assert!(matches!(Desk::open(&[goes_on, commit(HEAD)]).look(&rerun()), Look::Stopped(why) if why.len() == 1));
 }
 
 /// Break: take any environment the run waits for.
 #[test]
 fn an_approval_is_for_an_environment_the_run_waits_for() {
     let waiting = || run_at(HEAD, "acme/deployment", "workflow_dispatch", 1, "waiting");
-    let desk = Desk::open(&[waiting(), waits_for("testnet", true)]);
+    let desk = Desk::open(&[waiting(), waits_for("testnet", true), commit(HEAD)]);
     assert!(matches!(desk.look(&approve_run("testnet")), Look::Ready(_)));
     for waits in [waits_for("mainnet", true), waits_for("testnet", false)] {
-        let desk = Desk::open(&[waiting(), waits]);
+        let desk = Desk::open(&[waiting(), waits, commit(HEAD)]);
         assert!(matches!(desk.look(&approve_run("testnet")), Look::Stopped(why) if why.len() == 1));
+    }
+}
+
+/// GitHub's compare of two commits that share `sha`.
+fn shared(sha: &str) -> Answer {
+    Answer::ok(format!(r#"{{"merge_base_commit": {{"sha": "{sha}"}}}}"#))
+}
+
+/// Break: compare the attempt alone, and an older state goes over
+/// a newer one with one press.
+#[test]
+fn a_run_older_than_its_branch_is_asked_twice() {
+    let says = "Testnet gets the image.";
+    let shown = |answers: [Answer; 2]| {
+        let [last, compare] = answers;
+        let run = run_at(HEAD, "acme/deployment", "push", 1, "waiting");
+        let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
+        desk.shown(&approve_run("testnet")).again
+    };
+    assert_eq!(shown([commit(HEAD), shared(HEAD)]), None);
+    let behind = shown([commit(LATER), shared(HEAD)]).expect("a second question");
+    assert!(behind.starts_with(says) && behind.contains(LATER), "{behind}");
+}
+
+/// GitHub gives a tag's name as the run's branch, and the workflow is that of the tag's commit. Break: compare the
+/// branch's name alone.
+#[test]
+fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
+    let no_branch = Answer::failed("gh: No commit found for SHA: heads/main (HTTP 422)");
+    for [last, compare] in [[commit(LATER), shared(LATER)], [no_branch, shared(HEAD)]] {
+        let run = run_at(HEAD, "acme/deployment", "push", 1, "waiting");
+        let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
+        let again = desk.shown(&approve_run("testnet")).again;
+        assert_eq!(again.as_deref(), Some("I don't know what this does."));
+    }
+}
+
+/// Break: ask once, and the owner never reads which image it is.
+#[test]
+fn a_run_started_by_hand_is_asked_twice() {
+    for event in ["workflow_dispatch", "repository_dispatch"] {
+        let run = run_at(HEAD, "acme/deployment", event, 1, "waiting");
+        let desk = Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]);
+        let again = desk.shown(&approve_run("testnet")).again;
+        let told = "Testnet gets the image. GitHub doesn't tell what the run was started with.";
+        assert_eq!(again.as_deref(), Some(told), "{event}");
+        let ended = run_at(HEAD, "acme/deployment", event, 1, "completed");
+        let again = Desk::open(&[ended, commit(HEAD)]).shown(&rerun()).again;
+        assert_eq!(again.as_deref(), Some("I don't know what this does."), "{event}");
     }
 }
 
@@ -157,7 +209,7 @@ fn an_approval_is_for_an_environment_the_run_waits_for() {
 fn a_run_from_a_fork_is_unknown() {
     let shown = |from| {
         let run = run_at(HEAD, from, "pull_request", 1, "waiting");
-        Desk::open(&[run, waits_for("testnet", true)]).shown(&approve_run("testnet"))
+        Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]).shown(&approve_run("testnet"))
     };
     assert_eq!(shown("acme/deployment").again, None);
     let fork = shown("passer-by/deployment");
@@ -174,7 +226,7 @@ fn a_run_from_a_fork_is_unknown() {
 fn a_release_is_asked_twice_and_says_what_it_becomes() {
     let none = || Answer::failed("gh: No commit found for SHA: tags/v1.4.0 (HTTP 422)");
     let as_read = || draft("Seeds by weight.", r#""sha256:aa""#);
-    let shown = Desk::open(&[as_read(), none()]).shown(&publish());
+    let shown = Desk::open(&[as_read(), none(), commit(HEAD)]).shown(&publish());
     let again = shown.again.expect("a release is asked twice");
     assert!(
         again.starts_with("This publishes v1.4.0 of acme/deployment as the latest release"),
@@ -182,15 +234,16 @@ fn a_release_is_asked_twice_and_says_what_it_becomes() {
     );
 }
 
-/// Break: leave the text, a file or the tag out of the comparison.
+/// Break: leave the text, a file, the tag, or where GitHub would make it out of the comparison.
 #[test]
 fn a_draft_that_changed_is_stopped() {
     let none = || Answer::failed("gh: No commit found for SHA: tags/v1.4.0 (HTTP 422)");
     for answers in [
-        [draft("Seeds by colour.", r#""sha256:aa""#), none()],
-        [draft("Seeds by weight.", r#""sha256:bb""#), none()],
-        [draft("Seeds by weight.", "null"), none()],
-        [draft("Seeds by weight.", r#""sha256:aa""#), commit(LATER)],
+        [draft("Seeds by colour.", r#""sha256:aa""#), none(), commit(HEAD)],
+        [draft("Seeds by weight.", r#""sha256:bb""#), none(), commit(HEAD)],
+        [draft("Seeds by weight.", "null"), none(), commit(HEAD)],
+        [draft("Seeds by weight.", r#""sha256:aa""#), commit(LATER), commit(HEAD)],
+        [draft("Seeds by weight.", r#""sha256:aa""#), none(), commit(LATER)],
     ] {
         let look = Desk::open(&answers).look(&publish());
         assert!(matches!(&look, Look::Stopped(why) if why.len() == 1), "{look:?}");

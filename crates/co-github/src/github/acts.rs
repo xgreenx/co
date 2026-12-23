@@ -29,6 +29,9 @@ pub struct Release {
     /// The tag it has, or gets.
     #[serde(rename = "tag_name")]
     pub tag: String,
+    /// Where GitHub makes the tag while there is none: a branch or a commit.
+    #[serde(rename = "target_commitish")]
+    pub target: String,
     /// Its title.
     pub name: Option<String>,
     /// What it says of itself.
@@ -58,6 +61,23 @@ struct Pending {
     current_user_can_approve: bool,
 }
 
+/// Where a commit stands to a branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placed {
+    /// It is the branch's last.
+    Last,
+    /// The branch holds it, and has moved on to this one.
+    Behind(Sha),
+    /// The branch doesn't hold it, or there is no such branch.
+    Elsewhere,
+}
+
+/// The commit that two others share.
+#[derive(Deserialize)]
+struct Shared {
+    merge_base_commit: CommitName,
+}
+
 /// An environment by its number and name.
 #[derive(Deserialize)]
 struct Environment {
@@ -78,15 +98,33 @@ impl Api {
 }
 
 impl Gh {
-    /// The commit `branch` ends at.
-    pub fn branch_head(&self, repo: &Repo, branch: &str) -> Result<Sha> {
-        let route = format!("repos/{repo}/commits/heads/{}", quoted_path(branch));
-        Ok(self.api.seen::<CommitName>(&route)?.sha)
+    /// The commit `branch` ends at; none while there is no such branch.
+    pub fn branch_head(&self, repo: &Repo, branch: &str) -> Result<Option<Sha>> {
+        self.head_of(repo, "heads", branch)
+    }
+
+    /// Where `commit` stands to `branch`.
+    pub fn placed(&self, repo: &Repo, branch: &str, commit: &Sha) -> Result<Placed> {
+        let last = match self.branch_head(repo, branch)? {
+            None => return Ok(Placed::Elsewhere),
+            Some(last) if last == *commit => return Ok(Placed::Last),
+            Some(last) => last,
+        };
+        let shared: Shared = self.api.seen(&format!("repos/{repo}/compare/{commit}...{last}"))?;
+        Ok(match shared.merge_base_commit.sha == *commit {
+            true => Placed::Behind(last),
+            false => Placed::Elsewhere,
+        })
     }
 
     /// The commit `tag` names; none while there is no such tag.
     pub fn tag_head(&self, repo: &Repo, tag: &str) -> Result<Option<Sha>> {
-        let route = format!("repos/{repo}/commits/tags/{}", quoted_path(tag));
+        self.head_of(repo, "tags", tag)
+    }
+
+    /// The commit the ref `name` of `kind` stands at; none while there is no such ref.
+    fn head_of(&self, repo: &Repo, kind: &str, name: &str) -> Result<Option<Sha>> {
+        let route = format!("repos/{repo}/commits/{kind}/{}", quoted_path(name));
         match self.api.seen::<CommitName>(&route) {
             Ok(commit) => Ok(Some(commit.sha)),
             Err(error @ GitHubError::Failed { .. }) if error.answered() => Ok(None),

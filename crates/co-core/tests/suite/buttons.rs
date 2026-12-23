@@ -70,11 +70,26 @@ fn a_start_is_known_with_the_very_inputs_and_branch_of_its_entry() {
     assert_eq!(start("fix", &[("network", "testnet"), image]), Meaning::Unknown);
 }
 
-/// Break: trust the entry's `once`.
+/// Break: trust the entry's `once`, or look at the inputs alone.
 #[test]
 fn an_act_that_names_mainnet_is_asked_twice_whatever_its_entry_says() {
     let start = start("main", &[("network", "Mainnet"), ("image", "shop")]);
     assert!(matches!(start, Meaning::Twice(_)), "{start:?}");
+    let folder = tempfile::tempdir().expect("a folder");
+    for (site, says) in [("acme/site", "Mainnet gets it."), ("acme/mainnet-site", "It runs.")] {
+        let entry = format!(
+            "[[act]]\ndoes = \"rerun\"\nrepository = \"{site}\"\nworkflow = \"roll.yml\"\nbranch = \"main\"\n\
+             once = true\nsays = \"{says}\"\n"
+        );
+        fs::write(folder.path().join("buttons.toml"), entry).expect("the file");
+        let rerun = Doing::Rerun {
+            repo: &repo(site),
+            workflow: "roll.yml",
+            branch: "main",
+        };
+        let meaning = Build::at(folder.path()).buttons().expect("one entry").meaning(rerun);
+        assert_eq!(meaning, Meaning::Twice(says.into()));
+    }
 }
 
 /// Break: compare the repository and the workflow alone.

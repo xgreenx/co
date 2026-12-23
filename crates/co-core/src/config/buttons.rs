@@ -218,6 +218,13 @@ impl Doing<'_> {
     /// Whether one of its parts names mainnet.
     fn on_mainnet(self) -> bool {
         let named = |text: &str| text.to_lowercase().contains(MAINNET);
+        let (Doing::Merge { repo, .. }
+        | Doing::StartWorkflow { repo, .. }
+        | Doing::Rerun { repo, .. }
+        | Doing::ApproveRun { repo, .. }) = self;
+        if named(repo.as_str()) {
+            return true;
+        }
         match self {
             Doing::Merge { paths, .. } => paths.iter().any(|path| named(path)),
             Doing::StartWorkflow { workflow, inputs, .. } => {
@@ -238,7 +245,7 @@ impl Buttons {
     }
 
     /// What `doing` does: the sentence of each entry that covers it, in the file's order. It is asked twice where one
-    /// of them is, or it names mainnet. A merge with a path that no entry holds is unknown whole.
+    /// of them is, or it or a sentence names mainnet. A merge with a path that no entry holds is unknown whole.
     pub fn meaning(&self, doing: Doing<'_>) -> Meaning {
         let entries: Vec<&Entry> = self.acts.iter().filter(|entry| entry.covers(doing)).collect();
         let whole = match doing {
@@ -261,7 +268,8 @@ impl Buttons {
             }
         }
         let says = says.join(" ");
-        match doing.on_mainnet() || entries.iter().any(|entry| !entry.once()) {
+        let mainnet = doing.on_mainnet() || says.to_lowercase().contains(MAINNET);
+        match mainnet || entries.iter().any(|entry| !entry.once()) {
             true => Meaning::Twice(says),
             false => Meaning::Once(says),
         }
