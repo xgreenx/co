@@ -108,10 +108,7 @@ impl Desk {
 
     /// The passkey of [`Phone`], just made.
     fn made(&self) -> NewProof {
-        let phone = Phone {
-            kind: "webauthn.create",
-            ..Phone::new()
-        };
+        let phone = Phone::making();
         NewProof::Passkey(Made {
             passkey: phone.passkey(),
             told: phone.told(&self.page.challenge(&Purpose::Join).expect("a challenge")),

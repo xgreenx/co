@@ -25,7 +25,7 @@ pub(crate) struct Phone {
     key: SigningKey,
     origin: &'static str,
     host: &'static str,
-    pub(crate) kind: &'static str,
+    kind: &'static str,
     inside_another: bool,
     flags: u8,
 }
@@ -39,6 +39,14 @@ impl Phone {
             kind: "webauthn.get",
             inside_another: false,
             flags: CHECKED,
+        }
+    }
+
+    /// One that makes its passkey now.
+    pub(crate) fn making() -> Phone {
+        Phone {
+            kind: "webauthn.create",
+            ..Phone::new()
         }
     }
 
