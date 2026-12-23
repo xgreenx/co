@@ -301,9 +301,10 @@ impl Checkout {
         self.update_by(&self.env, &heard, 0, github)
     }
 
-    /// GitHub, whose `program` repository has this checkout's history and the checks `runs` of `rev`.
+    /// GitHub, whose `program` repository has this checkout's history and the checks `runs` of `rev`, and its passed run on macOS.
     fn github(&self, rev: &str, runs: Vec<ActionsRun>) -> FakeGitHub {
         let mut github = FakeGitHub::cloned(&self.root);
+        let runs: Vec<_> = runs.into_iter().chain([on_macos(rev)]).collect();
         for run in &runs {
             github
                 .attempts
@@ -477,9 +478,22 @@ fn checked(rev: &str) -> ActionsRun {
     }
 }
 
-/// The jobs of `run`, which end as it did: one of its tests, and `ci` after it.
+/// The passed run of `rev` on macOS, on main too.
+fn on_macos(rev: &str) -> ActionsRun {
+    ActionsRun {
+        path: ".github/workflows/macos.yml".to_owned(),
+        id: MACOS,
+        ..checked(rev)
+    }
+}
+
+/// The jobs of `run`, which end as it did: one of its tests, and its gate after it.
 fn jobs(run: &ActionsRun) -> Vec<JobAttempt> {
-    ["Tests on Linux", "ci"]
+    let gate = match run.path.as_str() {
+        ".github/workflows/macos.yml" => "macos",
+        _ => "ci",
+    };
+    ["Its tests", gate]
         .map(|name| JobAttempt {
             name: name.to_owned(),
             attempt: run.attempt,
@@ -558,7 +572,7 @@ fn a_new_pin_serves_its_own_commit() {
     assert_eq!(checkout.serves(), format!("built {}", checkout.pinned(&second)));
 }
 
-/// Break: leave out a condition of `Pin::checks` or of `Pin::prove`, and its case builds.
+/// Break: leave out a condition of `Checks::among` or of `Pin::passed`, and its case builds.
 #[test]
 fn a_commit_without_main_s_passed_checks_is_not_built() {
     let checkout = Checkout::open();
@@ -667,6 +681,8 @@ struct Squashed {
 const ON_MAIN: u64 = 7;
 /// The pull request's.
 const REQUESTED: u64 = 5;
+/// The run on macOS, on main.
+const MACOS: u64 = 3;
 
 impl Squashed {
     fn open() -> Squashed {
@@ -717,6 +733,13 @@ impl Squashed {
         self.github.head_runs_at.entry(at).or_default()
     }
 
+    /// The commit's run on macOS.
+    fn macos(&mut self) -> &mut ActionsRun {
+        let rev = self.rev.clone();
+        let found = self.runs(&rev).iter_mut().find(|run| run.id == MACOS);
+        found.expect("a run on macOS")
+    }
+
     /// The jobs of `run`: the attempt, the name, whether it got a machine, and how it ended, empty while it has not.
     fn tries(&mut self, run: u64, jobs: &[(u64, &str, bool, &str)]) {
         let jobs = jobs.iter().map(|&(attempt, name, machine, ended)| JobAttempt {
@@ -756,7 +779,7 @@ fn a_passed_request_of_the_same_files_proves_a_commit_whose_own_run_has_no_red()
     }
     let mut unborn = Squashed::open();
     let rev = unborn.rev.clone();
-    unborn.runs(&rev).clear();
+    unborn.runs(&rev).retain(|run| run.id == MACOS);
     assert_eq!(unborn.update().result, Ok(()));
 }
 
@@ -881,6 +904,50 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
         }),
     ];
     for (case, why, change) in cases {
+        let mut scene = Squashed::open();
+        change(&mut scene);
+        let ran = scene.update();
+        let stopped = scene.checkout.pinned(&scene.rev).failed(Step::Unproven);
+        assert_eq!(ran.told(), [stopped], "{case}: {}", ran.err);
+        assert!(ran.err.contains(why), "{case}: {}", ran.err);
+        assert_eq!(scene.checkout.builds(), 0, "{case}");
+    }
+}
+
+/// The run on macOS decides as the one on Linux does. Break: ask Linux alone, and each of the refused is built.
+#[test]
+fn a_commit_needs_its_passed_run_on_macos_too() {
+    const MAC: &str = "Lints and tests on macOS";
+    let waits = "macos.yml on main that ended in success, the newest: queued";
+    let newer = "take a newer commit that has one";
+    type Change = fn(&mut Squashed);
+    let refused: [(&str, &str, Change); 6] = [
+        ("red", "the job \"Lints and tests on macOS\" failed", |s| {
+            s.tries(MACOS, &[(1, MAC, true, "failure"), (1, "macos", true, "failure")]);
+        }),
+        ("waiting", waits, |s| {
+            s.tries(MACOS, &[(1, MAC, false, "")]);
+            s.macos().status = "queued".to_owned();
+            s.macos().conclusion = None;
+        }),
+        ("no machine", newer, |s| {
+            s.tries(MACOS, &[(1, MAC, false, "cancelled"), (1, "macos", true, "failure")]);
+            s.macos().conclusion = Some(Conclusion::Failure);
+        }),
+        ("dropped for a newer push", newer, |s| {
+            s.tries(MACOS, &[]);
+            s.macos().conclusion = Some(Conclusion::Cancelled);
+        }),
+        ("none", newer, |s| {
+            let rev = s.rev.clone();
+            s.runs(&rev).retain(|run| run.id != MACOS);
+        }),
+        ("by hand on another branch", newer, |s| {
+            s.macos().event = "workflow_dispatch".to_owned();
+            s.macos().head_branch = "side".to_owned();
+        }),
+    ];
+    for (case, why, change) in refused {
         let mut scene = Squashed::open();
         change(&mut scene);
         let ran = scene.update();
