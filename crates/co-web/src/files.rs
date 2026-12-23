@@ -63,6 +63,16 @@ const FILES: &[File] = &[
         text: include_str!("../../../web/dom.js"),
     },
     File {
+        path: "/orbits.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/orbits.js"),
+    },
+    File {
+        path: "/priorities.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/priorities.js"),
+    },
+    File {
         path: "/source.js",
         kind: Kind::Js,
         text: include_str!("../../../web/source.js"),
@@ -78,16 +88,25 @@ const FILES: &[File] = &[
         text: include_str!("../../../web/waits.js"),
     },
     File {
+<<<<<<< HEAD
         path: "/orbits.js",
         kind: Kind::Js,
         text: include_str!("../../../web/orbits.js"),
     },
     File {
-        path: "/priorities.js",
+||||||| merged common ancestors
+        path: "/shapes/bubbles.js",
         kind: Kind::Js,
-        text: include_str!("../../../web/priorities.js"),
+        text: include_str!("../../../web/shapes/bubbles.js"),
     },
     File {
+=======
+        path: "/shapes/bubbles.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/shapes/bubbles.js"),
+    },
+    File {
+>>>>>>> owner-answers
         path: "/versions.js",
         kind: Kind::Js,
         text: include_str!("../../../web/versions.js"),
