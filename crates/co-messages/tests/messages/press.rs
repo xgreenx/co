@@ -17,6 +17,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
 use co_store::roster::Directory;
+use co_store::store::Store;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -220,6 +221,7 @@ impl Page {
         let pressing = Pressing {
             room,
             staff: Arc::new(Crew),
+            store: Arc::new(Store::folder(folder.path().join("store"))),
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),

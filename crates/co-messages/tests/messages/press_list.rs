@@ -2,6 +2,7 @@
 //! was started is never started again.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fs;
 use std::sync::{Arc, Condvar, Mutex};
 
 use co_core::{Acts, Clock, Doer, Refusal};
@@ -16,9 +17,20 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_store::store::Store;
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::press::{Crew, Noon, Password, hold, warned};
+
+/// An hour after [`Noon`].
+struct Hour;
+
+impl Clock for Hour {
+    fn now(&self) -> Timestamp {
+        "2026-05-04T13:00:00Z".parse().expect("a time")
+    }
+}
 
 /// The browser that presses.
 fn laptop() -> Browser {
@@ -29,6 +41,11 @@ fn laptop() -> Browser {
 }
 
 const BOSS: &str = "local_boss";
+/// The owner's stop of all work an hour before [`Noon`], and half an hour after it.
+const STOP_BEFORE: &str =
+    r#"{"v": 1, "kind": "held", "at": "2026-05-04T11:00:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+const STOP_AFTER: &str =
+    r#"{"v": 1, "kind": "held", "at": "2026-05-04T12:30:00+00:00", "entry": "u-1", "words": "stop all"}"#;
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 
 /// The page of the pull request that the button of `item` merges.
@@ -186,6 +203,7 @@ impl Page {
         Pressing {
             room: Arc::new(room),
             staff: Arc::new(Crew),
+            store: Arc::new(Store::folder(folder.path().join("store"))),
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),
@@ -283,6 +301,14 @@ impl Page {
     /// A member holds what the button of `item` merges.
     fn is_held(&self, item: u32) {
         self.pressing.room.add(vec![hold(&page(item))]).expect("the hold");
+    }
+
+    /// The roster's log holds `lines`.
+    fn roster(&self, lines: &[&str]) {
+        let staff = self.folder.path().join("store").join("staff");
+        fs::create_dir_all(&staff).expect("a folder");
+        let log: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(staff.join("events.jsonl"), log).expect("the roster");
     }
 
     /// Where the item stands in the list.
@@ -619,6 +645,50 @@ fn a_step_on_an_older_list_leaves_the_one_that_runs() {
     assert!(ended(list.pressing.skip(1, 2)));
     assert!(ended(list.pressing.go_on(1, &press, &laptop()).map(drop)));
     assert!(list.is_stopped_at(2));
+}
+
+/// Breaks: read the stop only when the list is pressed, and the rest of it runs though the owner said stop; or count the
+/// stop after he let the list go on, and his newer word does nothing.
+#[test]
+fn a_stop_of_all_work_ends_the_turns_of_a_list_pressed_before_it() {
+    let list = Page::new();
+    list.starts(1, runs(true));
+    list.pressed(&[1, 2, 3]);
+    list.roster(&[STOP_AFTER]);
+    list.reads(1, done());
+    list.pressing.read_again();
+    list.runs();
+    assert_eq!(list.started(), pages(&[1]));
+    assert!(list.is_stopped_at(2));
+    assert!(matches!(list.in_list(2), Stand::Stopped { why } if why == ["all work is stopped"]));
+
+    let later = Pressing {
+        clock: Arc::new(Hour),
+        ..list.pressing.clone()
+    };
+    let begun = later.go_on(1, &list.alone(2), &laptop()).expect("a press");
+    begun.finish();
+    later.run_list(1);
+    assert_eq!(list.started(), pages(&[1, 2, 3]));
+}
+
+/// Break: stop at any stop of all work, and the owner's press while one stands does nothing.
+#[test]
+fn a_list_pressed_while_all_work_is_stopped_runs() {
+    let list = Page::new();
+    list.roster(&[STOP_BEFORE]);
+    list.pressed(&[1, 2]);
+    assert_eq!(list.started(), pages(&[1, 2]));
+}
+
+/// Break: take a stop that can't be read for none, and the list runs on whatever the owner has said.
+#[test]
+fn no_item_starts_when_the_stop_of_all_work_cannot_be_read() {
+    let list = Page::new();
+    list.roster(&["not a line of the roster"]);
+    list.pressed(&[1, 2]);
+    assert_eq!(list.started(), pages(&[]));
+    assert!(list.is_stopped_at(1));
 }
 
 /// Break: refuse the line, and a daemon one release back can't open its own log.

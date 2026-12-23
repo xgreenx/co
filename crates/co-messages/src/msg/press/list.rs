@@ -6,6 +6,7 @@ use std::iter;
 
 use co_core::At;
 use co_github::{Act, Before, Seen};
+use co_store::roster::Roster;
 
 use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
@@ -81,6 +82,7 @@ impl Pressing {
             let kept = KeptList {
                 list: PressedList::of(n, at, press.items.iter().cloned().zip(acts.iter().cloned())),
                 browser: browser.clone(),
+                went_on: None,
                 by: by.into_iter().collect(),
                 acts,
             };
@@ -115,8 +117,10 @@ impl Pressing {
             _ => None,
         };
         let mut to = from.clone();
+        let at = self.now();
         to.browser = browser.clone();
-        to.list.go_on(press, now, self.now())?;
+        to.went_on = Some(at);
+        to.list.go_on(press, now, at)?;
         let ready = ready.ok_or(NotNow::Changed(n))?;
         let origin = Origin {
             browser: &browser.name.to_string(),
@@ -127,12 +131,15 @@ impl Pressing {
 
     /// Leaves the item that list `list` stopped at as it stands. [`Pressing::run_list`] goes on with the next.
     pub fn skip(&self, list: u32, item: u32) -> Result<(), NotPressed> {
-        self.step_list(list, |pressed, at| pressed.skip(item, at))
+        self.step_list(list, |kept, at| {
+            kept.went_on = Some(at);
+            kept.list.skip(item, at)
+        })
     }
 
     /// Starts no more of list `list`; what runs goes on.
     pub fn end_list(&self, list: u32) -> Result<(), NotPressed> {
-        self.step_list(list, PressedList::end)
+        self.step_list(list, |kept, at| kept.list.end(at))
     }
 
     /// Starts no more of each list that a browser pressed which `is` picks.
@@ -149,13 +156,13 @@ impl Pressing {
     fn step_list(
         &self,
         list: u32,
-        step: impl FnOnce(&mut PressedList, At) -> Result<(), NotNow>,
+        step: impl FnOnce(&mut KeptList, At) -> Result<(), NotNow>,
     ) -> Result<(), NotPressed> {
         let at = self.now();
         let staged = |mailroom: &Mailroom| {
             let from = Self::numbered(mailroom, list)?;
             let mut to = from.clone();
-            step(&mut to.list, at)?;
+            step(&mut to, at)?;
             Ok((Moved { from, to }.records(mailroom, at), ()))
         };
         self.room
@@ -208,7 +215,10 @@ impl Pressing {
     /// where it is done already or can't be started, which is written down.
     fn take_turn(&self, from: KeptList, n: u32, held: Held) -> Result<Option<Begun>, NotPressed> {
         let read_at = from.list.turn().map(|listed| listed.mark.clone());
-        let (item, now) = match self.room.read(|mailroom| Self::item(mailroom, n)) {
+        let item = self
+            .may_start(&from)
+            .and_then(|()| self.room.read(|mailroom| Self::item(mailroom, n)));
+        let (item, now) = match item {
             Ok(item) => {
                 let now = self.at_its_turn(&item);
                 (Some(item), now)
@@ -248,6 +258,15 @@ impl Pressing {
             .append(staged, |_, ()| ())
             .map_err(|e| e.or(NotPressed::Unlogged))?;
         Ok(None)
+    }
+
+    /// Refuses the next item of `kept` where the owner stopped all work after he last let the list run, and where that
+    /// can't be read. A list that he lets run while the stop stands goes on: his later word counts.
+    fn may_start(&self, kept: &KeptList) -> Result<(), NotPressed> {
+        match Roster::of(&self.store)?.hold {
+            Some(hold) if hold.at >= kept.said_at() => Err(NotPressed::AllStopped),
+            Some(_) | None => Ok(()),
+        }
     }
 
     /// Where the button of `item` stands at its turn: one whose last press failed is ready where it can be pressed again.

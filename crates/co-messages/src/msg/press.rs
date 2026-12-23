@@ -9,6 +9,8 @@ use std::{iter, slice};
 
 use co_core::{Acts, At, Clock, Doer, Refusal};
 use co_github::{Act, ActError, Acting, Before, Seen};
+use co_store::roster::RosterError;
+use co_store::store::Store;
 use thiserror::Error;
 
 use crate::awaited::{Item, NotListed};
@@ -68,6 +70,12 @@ pub enum NotPressed {
     /// Nobody can tell who holds the pull request it merges.
     #[error("the members' names did not read: {0}")]
     Unnamed(Refusal),
+    /// The owner stopped all work after he pressed the list.
+    #[error("all work is stopped")]
+    AllStopped,
+    /// Nobody can tell whether the owner has stopped all work.
+    #[error("it can't be read whether all work is stopped: {0}")]
+    StopUnread(#[from] RosterError),
     /// Something stops the act now.
     #[error("item {0} can't be pressed now: {1}")]
     Stopped(u32, String),
@@ -95,6 +103,8 @@ pub struct Pressing {
     pub room: Arc<Room>,
     /// Who tells the members' names, for the holds they set.
     pub staff: Arc<dyn Staff>,
+    /// Where the owner's stop of all work stands.
+    pub store: Arc<Store>,
     /// The time a press is written down at.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// Who does each kind of act for a press.

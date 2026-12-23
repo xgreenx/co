@@ -173,6 +173,7 @@ impl Daemon {
         Ok(Pressing {
             room: Arc::clone(room),
             staff: Arc::clone(&self.store) as Arc<dyn Staff>,
+            store: Arc::clone(&self.store),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
             looks: Arc::new(looks),

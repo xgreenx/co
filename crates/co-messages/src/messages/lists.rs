@@ -16,6 +16,9 @@ pub struct KeptList {
     pub list: PressedList,
     /// The browser that sent the press, or the last one that let it go on.
     pub browser: Browser,
+    /// When the owner last let it go on after it stopped; none for a list that never did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub went_on: Option<At>,
     /// The managers who added its items, by their addresses.
     pub by: Vec<String>,
     /// What each item's button does, in the list's order: an item somebody else did is off the owner's list by its turn.
@@ -46,6 +49,11 @@ impl ListLine {
 }
 
 impl KeptList {
+    /// When the owner last said that it runs: by its press, or by letting it go on.
+    pub(crate) fn said_at(&self) -> At {
+        self.went_on.unwrap_or(self.list.at)
+    }
+
     /// What the button of `item` does.
     pub(crate) fn act(&self, item: u32) -> Option<&Act> {
         let place = self.list.items.iter().position(|listed| listed.item == item)?;
