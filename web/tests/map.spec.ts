@@ -110,7 +110,7 @@ test('the planets keep their places when the head of the page grows', async ({ c
   const before = await place()
   const high = () => page.locator('.map-sky').evaluate((sky) => sky.clientHeight)
   const sky = await high()
-  await page.locator('header').evaluate((head) => { head.style.minHeight = `${head.offsetHeight + 200}px` })
+  await page.locator('header').evaluate((head) => { head.style.minHeight = `${head.clientHeight + 200}px` })
   await expect.poll(high).toBeLessThan(sky)
   // The map hears of its new size before the next picture.
   await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
