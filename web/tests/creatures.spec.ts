@@ -40,7 +40,7 @@ async function flock() {
   return look
 }
 
-// Break: raise the `fine` of a kind to 1.5.
+// Breaks: raise the `fine` of a kind to 1.5; or leave out how thick a tube is.
 test('every kind has a full body and a light one, within what a picture may cost', async () => {
   const { object } = await flock()
   const all = bodies(object)
@@ -49,6 +49,9 @@ test('every kind has a full body and a light one, within what a picture may cost
     expect(triangles(body)).toBeLessThanOrEqual(i % 2 ? 1150 : 8000)
     for (const name of ['position', 'normal', 'root', 'tissue', 'skin', 'limb'])
       expect(body.geometry.getAttribute(name).array.every(Number.isFinite)).toBe(true)
+    // Its limbs say how thick they are, or no thin one is widened.
+    const limb = body.geometry.getAttribute('limb')
+    expect(Array.from({ length: limb.count }, (_, k) => limb.getW(k)).some((thick) => thick > 0)).toBe(true)
   }
 })
 
