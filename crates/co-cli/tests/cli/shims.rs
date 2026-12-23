@@ -333,7 +333,9 @@ fn a_signal_to_co_timeout_reaches_the_command() -> Result<(), Box<dyn Error>> {
         ("HUP", Signal::HUP),
         ("QUIT", Signal::QUIT),
     ] {
-        let script = format!("trap 'exit 9' {name}; echo up; sleep 20 & wait");
+        // Between two short sleeps the shell runs its trap whenever the signal came; one that comes as `wait` begins
+        // is heard only at the end of what it waits for. The shell's word on each sleep the signal ends is dropped.
+        let script = format!("exec 2>/dev/null; trap 'exit 9' {name}; echo up; while :; do sleep 0.1; done");
         let mut co = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["timeout", "20", "sh", "-c", &script])
             .stdout(Stdio::piped())
