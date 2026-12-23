@@ -2,15 +2,16 @@
 
 use std::sync::{Arc, Mutex};
 
-use co_core::Clock;
 use co_messages::button::Mark;
 use co_messages::door::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{DerSignature, SigningKey};
 use sha2::{Digest as _, Sha256};
 
-const PAGE: &str = "mac.example:8443";
+use crate::door::Hands;
+
+pub(crate) const PAGE: &str = "mac.example:8443";
 /// What stands before the point in a public key as a browser hands it over: the algorithm and the curve, in DER.
 const KEY_AHEAD: [u8; 26] = [
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
@@ -19,26 +20,18 @@ const KEY_AHEAD: [u8; 26] = [
 /// Somebody was there, and the device checked who.
 const CHECKED: u8 = 0b101;
 
-struct Hands(Mutex<Timestamp>);
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().expect("the clock")
-    }
-}
-
 /// A device with one passkey, and what it and its browser say.
-struct Phone {
+pub(crate) struct Phone {
     key: SigningKey,
     origin: &'static str,
     host: &'static str,
-    kind: &'static str,
+    pub(crate) kind: &'static str,
     inside_another: bool,
     flags: u8,
 }
 
 impl Phone {
-    fn new() -> Phone {
+    pub(crate) fn new() -> Phone {
         Phone {
             key: SigningKey::from_slice(&[7; 32]).expect("a key"),
             origin: "https://mac.example:8443",
@@ -49,7 +42,7 @@ impl Phone {
         }
     }
 
-    fn passkey(&self) -> Passkey {
+    pub(crate) fn passkey(&self) -> Passkey {
         let der = [&KEY_AHEAD[..], self.key.verifying_key().to_sec1_point(false).as_bytes()].concat();
         Passkey {
             number: b"one".to_vec().into(),
@@ -74,14 +67,14 @@ impl Phone {
         [&Sha256::digest(self.host)[..], &[self.flags], &[0; 4]].concat()
     }
 
-    fn told(&self, challenge: &Encoded) -> Told {
+    pub(crate) fn told(&self, challenge: &Encoded) -> Told {
         Told {
             client: self.client(challenge).into(),
             device: self.device().into(),
         }
     }
 
-    fn signs(&self, challenge: &Encoded) -> Signed {
+    pub(crate) fn signs(&self, challenge: &Encoded) -> Signed {
         let over = [self.device(), Sha256::digest(self.client(challenge)).to_vec()].concat();
         let signature: DerSignature = self.key.sign(&over);
         Signed {
