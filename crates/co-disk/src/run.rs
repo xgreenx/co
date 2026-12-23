@@ -1,0 +1,141 @@
+//! A run deletes what the owner read of a look. Each thing is examined again right before it goes, moved aside in single
+//! steps under cargo's locks, and stands in the log before it moves.
+
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+
+use co_core::Clock;
+
+use crate::log::{Record, RunLog, Take};
+use crate::look::{Disk, Examined, Goods, Kind, KindName, Stay};
+use crate::size::Size;
+use crate::users::{Users, UsersError};
+
+/// The folder in a thing that takes what goes of it.
+const ASIDE: &str = ".co-disk-goes";
+
+/// A run over the kinds the owner chose.
+pub struct Run<'a> {
+    /// The disk under the rules as they stand now.
+    pub disk: &'a Disk<'a>,
+    /// Where each step is written down first.
+    pub log: &'a RunLog,
+    /// Who uses what at this moment.
+    pub users: &'a dyn Fn() -> Result<Users, UsersError>,
+    /// Whether the owner stopped all work.
+    pub stopped: &'a dyn Fn() -> bool,
+    /// The time.
+    pub clock: &'a dyn Clock,
+}
+
+impl Run<'_> {
+    /// Deletes what `chosen` names and may still go, one thing after the other, until the owner stops all work. What
+    /// `chosen` doesn't name stays.
+    pub fn free(&self, chosen: &[Kind]) -> io::Result<()> {
+        if let Some(keep) = self.disk.lost_keep() {
+            let why = format!("the settings keep {}, which is not there: nothing goes", keep.display());
+            return Err(io::Error::other(why));
+        }
+        self.log.add(&Record::Began {
+            at: self.clock.now().into(),
+            free: Disk::free(self.disk.home)?,
+        })?;
+        self.finish()?;
+        let things = chosen
+            .iter()
+            .flat_map(|kind| kind.goes.iter().map(|thing| (kind.kind, &thing.name)));
+        for (kind, name) in things {
+            if (self.stopped)() {
+                break;
+            }
+            if let Some(why) = self.take(kind, name).unwrap_or_else(|error| Some(error.to_string())) {
+                let name = name.clone();
+                self.log.add(&Record::Stays {
+                    kind,
+                    stay: Stay { name, why },
+                })?;
+            }
+        }
+        self.log.add(&Record::Ended {
+            at: self.clock.now().into(),
+            free: Disk::free(self.disk.home)?,
+        })
+    }
+
+    /// Deletes what an earlier run moved aside and did not delete: only the very folder its log names.
+    fn finish(&self) -> io::Result<()> {
+        for take in self.log.unfinished()? {
+            let left = match fs::symlink_metadata(&take.aside) {
+                Ok(held) if held.is_dir() && (held.dev(), held.ino()) == (take.dev, take.ino) => self.delete(&take),
+                Ok(_) => Err(io::Error::other("another folder stands there")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => self.log.add(&Record::Went {
+                    aside: take.aside.clone(),
+                    bytes: 0,
+                }),
+                Err(error) => Err(error),
+            };
+            // It stays, and the next run tries again.
+            if let Err(error) = left {
+                tracing::warn!(aside = %take.aside.display(), %error, "co disk: what an earlier run moved aside stays");
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the thing `name`, or says why it stays.
+    fn take(&self, kind: KindName, name: &str) -> io::Result<Option<String>> {
+        let folder = self.disk.home.join(name);
+        let used = |folder: &Path| Disk::used(folder, &(self.users)());
+        let Goods { paths, held, .. } = match self.disk.examine(kind, &folder, &used)? {
+            Examined::Nothing => return Ok(None),
+            Examined::Stays(why) => return Ok(Some(why)),
+            Examined::Goes(goods) => goods,
+        };
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let take = self.aside(kind, name, &folder, &paths)?;
+        self.log.add(&Record::Takes(take.clone()))?;
+        for (n, path) in paths.iter().enumerate() {
+            fs::rename(path, take.aside.join(n.to_string()))?;
+        }
+        // What waits for the locks goes on in the folder while the rest is deleted beside it.
+        drop(held);
+        self.delete(&take).map(|()| None)
+    }
+
+    /// An empty folder in `folder` for `paths`, as the log names it.
+    fn aside(&self, kind: KindName, name: &str, folder: &Path, paths: &[PathBuf]) -> io::Result<Take> {
+        let aside = folder.join(ASIDE);
+        match fs::create_dir(&aside) {
+            // One a run made right before it died is empty; any other is not ours to delete.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                fs::remove_dir(&aside)?;
+                fs::create_dir(&aside)?;
+            }
+            made => made?,
+        }
+        let held = fs::symlink_metadata(&aside)?;
+        Ok(Take {
+            kind,
+            name: name.to_owned(),
+            aside,
+            dev: held.dev(),
+            ino: held.ino(),
+            paths: paths.to_vec(),
+        })
+    }
+
+    /// Deletes the folder `take` names with all in it. A link in it goes; what it leads to stays.
+    fn delete(&self, take: &Take) -> io::Result<()> {
+        let mut size = Size::default();
+        size.add(&take.aside)?;
+        fs::remove_dir_all(&take.aside)?;
+        self.log.add(&Record::Went {
+            aside: take.aside.clone(),
+            bytes: size.bytes,
+        })
+    }
+}
