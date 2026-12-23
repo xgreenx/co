@@ -83,7 +83,7 @@ impl Changed {
 
 impl Freed {
     /// Whether `co take` gives `member` the free `row` of `task`.
-    fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
+    pub(crate) fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
         let session = Session {
             id: member.session.clone(),
             claude: None,

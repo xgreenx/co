@@ -310,7 +310,7 @@ impl Command for ForwardArgs {
                     let mut post = Post { place, out };
                     post.brief_changed(&co, id.as_str(), &planned)?;
                     post.offer_freed(&co, id.as_str(), &planned, None);
-                    let ended = post.rows_ended(&co, id.as_str(), &planned);
+                    let ended = post.rows_ended(&mut co, id.as_str(), &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                 }
             }
@@ -844,6 +844,7 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
+                post.last_row(co, id.as_str(), &co.session.id.clone(), &[]);
                 if let Linking::Corrects(before) = linking {
                     let name = |member: &str| task.names.get(member).cloned().unwrap_or_else(|| member.to_owned());
                     let (was, author) = (name(&before), name(task.member_id(&co.session.id)));
@@ -1102,21 +1103,56 @@ impl Post<'_, '_> {
     /// `row`.
     fn taken(&mut self, co: &Company<'_>, task: &Task, row: &Row, taker: &str) -> Result<(), Refusal> {
         let directory = Directory::load(co.store)?;
-        let holding = |role: &str| -> Vec<&str> {
+        let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
+        for member in Post::above(task, &directory, taker) {
+            self.tell(member, text.clone(), Kind::Notice)?;
+        }
+        Ok(())
+    }
+
+    /// The team leads of `task` but `writer`, else its managers, without those who have left.
+    fn above<'t>(task: &'t Task, directory: &Directory, writer: &str) -> Vec<&'t str> {
+        let holding = |role: &str| -> Vec<&'t str> {
             let members = task
                 .members
                 .iter()
-                .filter(|(member, held)| *held == role && *member != taker && !directory.former.contains_key(*member));
+                .filter(|(member, held)| *held == role && *member != writer && !directory.former.contains_key(*member));
             members.map(|(member, _)| member.as_str()).collect()
         };
         let leads = holding(TEAM_LEAD);
-        let to = match leads.is_empty() {
+        match leads.is_empty() {
             true => holding(MANAGER),
             false => leads,
+        }
+    }
+
+    /// Tells the team leads of `id`, else its managers, that `member` has no row left to start, once for its rows: in
+    /// a notice, or in a line of this command's output for a lead who writes. The write before it has landed, so a
+    /// failure is only said.
+    fn last_row(&mut self, co: &mut Company<'_>, id: &str, member: &str, ended: &[String]) {
+        let told = self.tell_last_row(co, id, member, ended);
+        Post::landed(
+            told,
+            format!("the word to the leads of {id} that {member} has no row left"),
+        );
+    }
+
+    fn tell_last_row(&mut self, co: &mut Company<'_>, id: &str, member: &str, ended: &[String]) -> Result<(), Refusal> {
+        let task = co.store.load(id)?;
+        let writer = task.member_of(&co.session).unwrap_or(&co.session.id).to_owned();
+        let leads = matches!(task.members.get(&writer).map(String::as_str), Some(TEAM_LEAD | MANAGER));
+        if leads && writer == member {
+            return Ok(());
+        }
+        let Some(last) = co.last_row(id, member, ended)? else {
+            return Ok(());
         };
-        for member in to {
-            let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
-            self.tell(member, text, Kind::Notice)?;
+        let text = format!("{id}: {last}");
+        if leads {
+            return self.out.print(format_args!("{text}\n"));
+        }
+        for lead in Post::above(&task, &Directory::load(co.store)?, &writer) {
+            self.tell(lead, text.clone(), Kind::Notice)?;
         }
         Ok(())
     }
@@ -1185,8 +1221,8 @@ impl Post<'_, '_> {
     }
 
     /// Asks each owner of a row the write closed as done for a note and its clean-up, and names the rows free for it:
-    /// in a notice, or in a line of this command's output for the writer.
-    fn rows_ended(&mut self, co: &Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
+    /// in a notice, or in a line of this command's output for the writer. The leads of one left without a row hear it.
+    fn rows_ended(&mut self, co: &mut Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
         let task = co.store.load(id)?;
         let roster = Roster::of(co.store)?;
         let limits = co.build.limits()?;
@@ -1196,6 +1232,7 @@ impl Post<'_, '_> {
                 true => self.out.print(format_args!("{text}\n"))?,
                 false => self.tell(&ended.member, text, Kind::Notice)?,
             }
+            self.last_row(co, id, &ended.member, &ended.rows);
         }
         Ok(())
     }
