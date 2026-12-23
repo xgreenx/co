@@ -16,11 +16,11 @@ use tempfile::TempDir;
 use crate::door::{BOSS, DEV, Hands, Office, asking, label};
 use crate::passkey::{PAGE, Phone};
 
-struct Desk {
+pub(crate) struct Desk {
     folder: TempDir,
     clock: Arc<Hands>,
     office: Arc<Office>,
-    page: SignIns,
+    pub(crate) page: Arc<SignIns>,
 }
 
 fn account(provider: &str, number: &str) -> Identity {
@@ -49,7 +49,7 @@ fn safari() -> Knock {
     }
 }
 
-fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>) -> SignIns {
+fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>) -> Arc<SignIns> {
     let passkeys = Passkeys::new(&PAGE.parse().expect("a host"), clock.clone()).expect("random bytes");
     let asks = SignIn {
         new: 2,
@@ -61,7 +61,7 @@ fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>) -> SignIns {
         chats: office.clone(),
         clock: clock.clone(),
     };
-    SignIns::open(file, asks, passkeys, company)
+    Arc::new(SignIns::open(file, asks, passkeys, company))
 }
 
 impl Desk {
@@ -78,7 +78,7 @@ impl Desk {
     }
 
     /// One whose list holds the account `ada-1` at `mail` and the passkey of [`Phone`], and what its browser was given.
-    fn with_two() -> (Desk, Let) {
+    pub(crate) fn with_two() -> (Desk, Let) {
         let desk = Desk::new();
         desk.page.take_new(&asking(BOSS)).expect("open");
         let first = desk.brings(None, mail());
@@ -100,7 +100,7 @@ impl Desk {
         self.page = page(self.file(), &self.clock, &self.office);
     }
 
-    fn wind(&self, by: SignedDuration) {
+    pub(crate) fn wind(&self, by: SignedDuration) {
         *self.clock.0.lock().expect("the clock") += by;
     }
 
@@ -133,6 +133,27 @@ impl Desk {
 
     fn passkey(&self) -> Proven {
         Proven::Passkey(Phone::new().signs(&self.page.challenge(&Purpose::SignIn).expect("a challenge")))
+    }
+
+    /// What a new browser is given that says it is `name`, once it showed both proofs.
+    pub(crate) fn inside(&self, name: &str) -> Let {
+        let knock = Knock {
+            browser: label(name),
+            ..safari()
+        };
+        let sign_in = |holds, shown| self.page.sign_in(knock.clone(), holds, shown);
+        let first = sign_in(&Holds::default(), self.mail()).expect("it is on the list");
+        let Stood::OneMore { halfway, .. } = first else {
+            panic!("one kind is not enough");
+        };
+        let holds = Holds {
+            halfway: Some(halfway),
+            known: None,
+        };
+        let Stood::In { passes, .. } = sign_in(&holds, self.passkey()).expect("it is on the list") else {
+            panic!("two kinds are enough");
+        };
+        passes
     }
 
     fn looks(&self, pass: &Pass, uses: bool) -> bool {
@@ -258,6 +279,23 @@ fn a_proof_joins_on_the_code_the_owner_typed_for_exactly_it() {
     desk.wind(SignedDuration::from_mins(10));
     let late = desk.page.join(safari(), None, mail());
     assert!(matches!(late, Err(SignInError::NotJoining)), "{late:?}");
+}
+
+/// Break: count the browsers that wait whatever their device, and one device that brings five pushes the owner's own out.
+#[test]
+fn a_device_that_brings_proofs_again_and_again_pushes_out_no_other() {
+    let desk = Desk::new();
+    desk.page.take_new(&asking(BOSS)).expect("open");
+    let owner = desk.brings(None, mail());
+    let elsewhere = Knock {
+        device: label("100.64.0.9"),
+        ..safari()
+    };
+    for _ in 0..6 {
+        desk.page.join(elsewhere.clone(), None, mail()).expect("it is taken");
+    }
+    let waits = desk.page.joins(&owner.pass).expect("an answer");
+    assert!(matches!(waits, Joins::Waits { .. }), "{waits:?}");
 }
 
 /// Break: take a passkey for the one on the list by its number alone, and one that somebody else made with that number

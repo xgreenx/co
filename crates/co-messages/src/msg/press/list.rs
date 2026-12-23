@@ -147,7 +147,7 @@ impl Pressing {
         for kept in self.open_lists().into_iter().filter(|kept| is(&kept.browser)) {
             match self.end_list(kept.list.list) {
                 Ok(()) | Err(NotPressed::NotNow(NotNow::Ended)) => {}
-                Err(error) => tracing::error!(%error, "the list of a browser that was taken out goes on"),
+                Err(error) => tracing::error!(%error, "the list of a browser whose sign-in ended goes on"),
             }
         }
     }

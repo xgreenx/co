@@ -4,15 +4,14 @@
 use std::sync::Arc;
 use std::thread;
 
+use co_core::Way;
 use co_core::daemon::{Route, Serves};
-use co_core::{Refusal, Way};
 use serde::{Deserialize, Serialize};
 
 use super::{Begun, NotPressed, Pressing};
-use crate::answer::{Answer, Asking};
 use crate::button::list::{NotNow, PressedList};
 use crate::button::{Sent, Stand};
-use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
+use crate::door::{Browser, Pass, SignInError, SignIns};
 use crate::msg::buttons::KeptButtons;
 use crate::word::{Came, WordMail, Worded};
 
@@ -47,11 +46,11 @@ impl Route for PressRoute {
     type Answer = Option<Became>;
 }
 
-/// The presses of the browsers that the door let in.
+/// The presses of the browsers that signed in.
 #[derive(Clone)]
 pub struct Presses {
-    /// Who may press.
-    pub door: Arc<Door>,
+    /// Who may press; nobody where the settings give the page no sign-in, and then each list waits.
+    pub door: Option<Arc<SignIns>>,
     /// What a press does.
     pub pressing: Pressing,
     /// Where each button stands between two presses.
@@ -73,13 +72,16 @@ impl Presses {
         }
     }
 
-    /// Runs list `list`, or ends that of a browser that was taken out since it pressed.
+    /// Runs list `list`, or ends that of a browser whose sign-in ended since it pressed.
     fn run_list(&self, list: u32) {
         let Some(kept) = self.pressing.list(list) else { return };
-        match self.door.holds(&kept.browser) {
+        let Some(door) = &self.door else { return };
+        match door.holds(&kept.browser) {
             Ok(true) => {}
             Ok(false) => self.pressing.end_lists_of(|browser| *browser == kept.browser),
-            Err(error) => return tracing::error!(%error, "a list waits: nobody can tell whether its browser is let in"),
+            Err(error) => {
+                return tracing::error!(%error, "a list waits: nobody can tell whether its browser is signed in");
+            }
         }
         self.pressing.run_list(list);
     }
@@ -138,24 +140,16 @@ impl Presses {
 /// Any peer of the socket may ask: the pass says whose press it is.
 impl Serves for Presses {
     type Route = PressRoute;
-    type Error = DoorError;
+    type Error = SignInError;
 
-    fn serve(&self, FromBrowser { pass, sent }: FromBrowser) -> Result<Option<Became>, DoorError> {
-        let Some(browser) = self.door.press(&pass)? else {
+    fn serve(&self, FromBrowser { pass, sent }: FromBrowser) -> Result<Option<Became>, SignInError> {
+        let Some(door) = &self.door else { return Ok(None) };
+        let Some(browser) = door.press(&pass)? else {
             return Ok(None);
         };
         Ok(Some(self.take(&browser, &sent).unwrap_or_else(|why| {
             self.buttons.refused(&sent.items());
             Became::Word(Worded::Refused(self.pressing.told(&why)))
         })))
-    }
-}
-
-/// A browser that is taken out ends the lists that it pressed.
-impl Answer<PutOutRoute> for Presses {
-    fn answer(&self, asking: &Asking, name: BrowserLabel) -> Result<BrowserIn, Refusal> {
-        let out = self.door.put_out(asking, &name)?;
-        self.pressing.end_lists_of(|browser| *browser == Browser::from(&out));
-        Ok(out)
     }
 }
