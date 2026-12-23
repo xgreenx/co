@@ -26,6 +26,7 @@ mod reminders;
 mod request;
 mod ring;
 mod ringer;
+mod runqueue;
 mod runs;
 mod safeguards;
 mod state;

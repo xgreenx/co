@@ -2,3 +2,6 @@
 programs = ["cargo test", "cargo check"]
 
 [front.pin]
+
+[repo."ada/engine"]
+ci = { check = "ci", covers = ["cargo test"] }
