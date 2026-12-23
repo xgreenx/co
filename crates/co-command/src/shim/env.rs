@@ -51,10 +51,10 @@ impl ShimEnv for Env {
         self.0.extend(inert());
         self.0
             .insert(OsString::from(NESTED), OsString::from(nested.to_string()));
-        if let Some(token) = token {
-            self.0.insert(OsString::from("GH_TOKEN"), OsString::from(token));
+        match token {
+            Some(token) => self.with_token(token),
+            None => self,
         }
-        self
     }
 
     fn nested(&self) -> u32 {
