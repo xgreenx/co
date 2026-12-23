@@ -273,12 +273,15 @@ fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_th
     assert_eq!(app.asked.borrow().as_slice(), asked);
 }
 
+/// Keys of git's config, each with its value.
+type Config = &'static [(&'static str, &'static str)];
+
 /// Break: ask gh for the folder's repository at a read, a call on the very login the App spares; or take a write's from
 /// the remotes, which keep the old name of a renamed repository.
 #[test]
 fn a_folders_remotes_name_the_account_of_a_read_and_gh_the_repository_of_a_write() {
     let comment = ["pr", "comment", "9", "-b", "x"];
-    let cases: [(&[(&str, &str)], Option<&str>); 9] = [
+    let cases: [(Config, Option<&str>); 9] = [
         (
             &[("remote.origin.url", "https://github.com/Ada/Company.git")],
             Some("reads-ada"),
