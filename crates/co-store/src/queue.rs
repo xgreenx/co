@@ -6,8 +6,7 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Group, StaffLimits};
-use co_github::github::GitHub;
-use co_github::{Carry, Known};
+use co_github::KeptCarry;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -146,23 +145,20 @@ impl fmt::Display for Queue {
     }
 }
 
-/// The daemon's answer to [`QueueRoute`]: its store folded at each ask, with a carry of its own that reads GitHub.
+/// The daemon's answer to [`QueueRoute`]: its store folded at each ask, with the daemon's one carry.
 pub struct Queues {
     /// The store.
     pub store: Arc<Store>,
-    /// Where the carry reads each PR's merges.
-    pub github: Arc<dyn GitHub + Send + Sync>,
-    /// The parents the carry keeps between asks.
-    pub known: Known,
+    /// What the daemon has read of GitHub to tell which earlier verdicts count.
+    pub carry: Arc<KeptCarry>,
     /// What the standing members never take.
     pub limits: StaffLimits,
 }
 
 impl Queues {
-    /// The queue now, read with a carry of this ask's own.
+    /// The queue now.
     pub fn queue(&self) -> Result<Queue, QueueError> {
-        let mut carry = Carry::new(self.github.as_ref(), self.known.clone(), Carry::monotonic());
-        Queue::read(&self.store, &self.limits, &mut carry)
+        self.carry.lend(|carry| Queue::read(&self.store, &self.limits, carry))
     }
 }
 

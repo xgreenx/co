@@ -3,17 +3,59 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
-use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Repo, Row, TaskId};
-use co_github::{ByPr, GitHub};
-use co_messages::queue::Item;
+use co_core::daemon::Route;
+use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Refusal, Repo, Row, TaskId};
+use co_github::{ByPr, GitHub, KeptCarry};
+use co_messages::answer::{Answer, Asking};
+use co_messages::queue::{Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
 use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// `watch.next`: what waits on the caller.
+pub struct NextRoute;
+
+impl Route for NextRoute {
+    const NAME: &'static str = "watch.next";
+    type Ask = ();
+    type Answer = Next;
+    const WRITES: bool = false;
+}
+
+/// The daemon's answer to [`NextRoute`]: its store folded at each ask, with the daemon's one carry.
+pub struct Nexts {
+    /// The store.
+    pub store: Arc<Store>,
+    /// Who merges each repo's PRs.
+    pub merge: MergeTable,
+    /// Where the merge states and CI of the caller's PRs are read.
+    pub github: Arc<dyn GitHub + Send + Sync>,
+    /// What the daemon has read of GitHub to tell which earlier verdicts count.
+    pub carry: Arc<KeptCarry>,
+    /// The caller's open items.
+    pub items: Arc<dyn Answer<OpenRoute>>,
+}
+
+impl Answer<NextRoute> for Nexts {
+    fn answer(&self, asking: &Asking, (): ()) -> Result<Next, Refusal> {
+        let items = self.items.answer(asking, ())?;
+        let reads = Reads {
+            store: &self.store,
+            merge: &self.merge,
+            github: Some(&*self.github),
+        };
+        self.carry
+            .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
+            .map_err(|error| Refusal::new(error.to_string()))
+    }
+}
+
 /// A move a member owes on an open task, on one of its PRs or on the task itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Move {
     /// The task's id.
     pub task: String,
@@ -24,7 +66,8 @@ pub struct Move {
 }
 
 /// What GitHub did not tell of a PR, so `co next` cannot say whether it waits on the member.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Unknown {
     /// Its merge state, which says whether its merge or its author moves next.
     Merge,
@@ -45,7 +88,7 @@ impl fmt::Display for Unknown {
 }
 
 /// A PR of an open task whose state GitHub did not tell.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unread {
     /// The task's id.
     pub task: String,
@@ -58,7 +101,7 @@ pub struct Unread {
 /// A member's next moves, the asks waiting on it, the answers it owes on what it
 /// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Next {
     /// The moves, task by task in id order, each in the order the owner watch lists them.
     pub moves: Vec<Move>,

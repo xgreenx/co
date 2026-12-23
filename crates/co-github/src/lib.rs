@@ -13,7 +13,7 @@
 pub mod carry;
 pub mod github;
 
-pub use carry::{Carries, Carry, CarryError, Known, Lines, NoCarry};
+pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
 pub use github::actions::{
     ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, RunEvent, RunStatus,
     Unconcluded, WorkflowRun,
