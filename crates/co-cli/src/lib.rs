@@ -34,6 +34,7 @@ pub mod cmd {
     pub mod update;
     pub mod usage;
     pub mod watch;
+    pub mod word;
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
@@ -58,7 +59,7 @@ use cmd::{
     agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, hook::HookArgs,
     knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs,
     roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
-    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
@@ -651,6 +652,9 @@ pub enum Area {
     /// The owner's list: what waits on the owner now. A manager adds an item and takes it off.
     #[command(subcommand)]
     Wait(WaitCommand),
+    /// The owner's words from the page, looked up by their number.
+    #[command(subcommand)]
+    Word(WordCommand),
     /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
@@ -703,6 +707,7 @@ impl Command for Area {
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
             Area::Wait(args) => args.queue(),
+            Area::Word(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
@@ -736,6 +741,7 @@ impl Command for Area {
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
             Area::Wait(args) => checked.hand(ctx, args),
+            Area::Word(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),

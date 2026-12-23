@@ -152,7 +152,7 @@ fn a_missing_approval_stops_only_a_merge_that_gives_none() -> Outcome {
 #[test]
 fn an_owner_approves_no_pull_request_of_their_own() -> Outcome {
     let desk = Desk::open()?;
-    let own = with(|ci, _, _| ci.opener = Login::from(OWNER_LOGIN))?;
+    let own = with(|ci, _, _| ci.opener = Login::from(&*OWNER_LOGIN))?;
     for act in [merge(MergeMethod::Squash, true)?, approval()?] {
         let why = desk.stopped(&own, &act)?;
         assert!(why.contains("nobody approve their own"), "{why}");
