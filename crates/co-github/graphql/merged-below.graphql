@@ -8,7 +8,6 @@ fragment MergedBelow on PullRequest {
         associatedPullRequests(first: 20) {
           nodes {
             number
-            merged
             headRefOid
             baseRefName
             baseRepository { nameWithOwner }

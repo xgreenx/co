@@ -511,7 +511,7 @@ fn a_prs_commits_come_whole_from_every_page() {
     assert!(call.contains(&format!("repos/{repo}/pulls/114/commits?per_page=100")));
 }
 
-/// Break: take an open PR, another repository's or the PR itself for one below, or name one once a commit.
+/// An open PR has no merge commit. Break: take another repository's or the PR itself for one below, or name one once a commit.
 #[test]
 fn the_merged_prs_a_pr_stands_on_come_from_its_commits() {
     let pr = reference(READABLE);
@@ -521,7 +521,7 @@ fn the_merged_prs_a_pr_stands_on_come_from_its_commits() {
             false => "null".to_owned(),
         };
         format!(
-            r#"{{"number": {number}, "merged": {merged}, "headRefOid": "{HEAD}", "baseRefName": "main", "baseRepository": {{"nameWithOwner": "{of}"}}, "mergeCommit": {landed}}}"#
+            r#"{{"number": {number}, "headRefOid": "{HEAD}", "baseRefName": "main", "baseRepository": {{"nameWithOwner": "{of}"}}, "mergeCommit": {landed}}}"#
         )
     };
     let repo = pr.repo.as_str();

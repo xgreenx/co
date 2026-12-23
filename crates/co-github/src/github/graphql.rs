@@ -584,7 +584,6 @@ struct Holders {
 #[serde(rename_all = "camelCase")]
 struct Holder {
     number: u64,
-    merged: bool,
     head_ref_oid: Sha,
     base_ref_name: String,
     /// None where that repository is gone.
@@ -618,17 +617,15 @@ impl MergedBelowRaw {
             let of = holder.base_repository.as_ref();
             of.is_some_and(|of| of.name_with_owner.eq_ignore_ascii_case(pr.repo.as_str()))
         });
-        let merged = ours
-            .filter(|holder| holder.merged && holder.number != pr.number)
-            .filter_map(|holder| {
-                let merged = Merged {
-                    number: holder.number,
-                    head: holder.head_ref_oid,
-                    base: holder.base_ref_name,
-                    landed: holder.merge_commit?.oid,
-                };
-                Some((merged.number, merged))
-            });
+        let merged = ours.filter(|holder| holder.number != pr.number).filter_map(|holder| {
+            let merged = Merged {
+                number: holder.number,
+                head: holder.head_ref_oid,
+                base: holder.base_ref_name,
+                landed: holder.merge_commit?.oid,
+            };
+            Some((merged.number, merged))
+        });
         merged.collect::<BTreeMap<_, _>>().into_values().collect()
     }
 }
