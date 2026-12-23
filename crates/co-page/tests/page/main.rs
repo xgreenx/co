@@ -2,6 +2,7 @@
 
 mod day;
 mod follow;
+mod members;
 mod notes;
 mod parts;
 mod tasks;

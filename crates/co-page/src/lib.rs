@@ -13,6 +13,7 @@
 
 pub mod day;
 pub mod follow;
+pub mod members;
 pub mod notes;
 mod reader;
 pub mod tasks;

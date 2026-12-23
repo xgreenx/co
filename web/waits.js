@@ -4,9 +4,13 @@ import { called, el } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
+/** @import { buttons } from './press.js' */
 
-/** @param {HTMLElement} place */
-export function waits(place) {
+/**
+ * @param {HTMLElement} place
+ * @param {ReturnType<typeof buttons>} acts
+ */
+export function waits(place, acts) {
   /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement }>} */
   const drawn = new Map()
   const note = el('p', 'none quiet')
@@ -56,9 +60,13 @@ export function waits(place) {
         what.textContent = wait.what
         const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
         task.textContent = its ? called(its) : ''
-        const fresh = el('div', '', ...whole(wait, parts))
+        const fresh = el('div', '', ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)))
         // The same words stay as they are, and with them the focus on a link.
-        if (!fresh.isEqualNode(body)) body.replaceChildren(...fresh.childNodes)
+        if (!fresh.isEqualNode(body)) {
+          const focused = body.contains(document.activeElement) ? document.activeElement : null
+          body.replaceChildren(...fresh.childNodes)
+          if (focused) (like(focused, body) ?? item.querySelector('summary'))?.focus({ preventScroll: true })
+        }
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
         if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
       })
@@ -71,4 +79,17 @@ export function waits(place) {
       item.scrollIntoView({ block: 'start' })
     },
   }
+}
+
+/**
+ * What takes the focus from one drawn before: a button for a button, and the same link for a link. A link never gives
+ * it to the button, which the space bar would press.
+ * @param {Element} before
+ * @param {HTMLElement} body
+ * @returns {HTMLElement | null | undefined}
+ */
+function like(before, body) {
+  if (before instanceof HTMLButtonElement) return body.querySelector('button')
+  if (!(before instanceof HTMLAnchorElement)) return undefined
+  return [...body.querySelectorAll('a')].find((one) => one.href === before.href && one.textContent === before.textContent)
 }

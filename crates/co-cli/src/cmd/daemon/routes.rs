@@ -31,6 +31,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::Days;
 use co_page::follow::Follows;
+use co_page::members::Crews;
 use co_page::notes::LiveNotes;
 use co_page::tasks::OpenTasks;
 use co_review::company::CompanyError;
@@ -287,6 +288,10 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
         };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
+        let crews = Crews {
+            staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+        };
         let learned = LiveNotes {
             store: store.clone(),
             staff: self.staff.clone(),
@@ -299,6 +304,7 @@ impl<'d> Routes<'d> {
             Arc::new(standings),
             Arc::new(days),
             Arc::new(follows),
+            Arc::new(crews),
             Arc::new(open),
             Arc::new(learned),
         ]
