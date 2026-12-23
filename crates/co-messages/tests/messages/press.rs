@@ -398,6 +398,7 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
 
     let lifted = PrUnhold {
         pr: PR.parse().expect("a pull request"),
+        holder: "local_lead".to_owned(),
         by: "local_lead".to_owned(),
         at: Noon.now().into(),
     };
