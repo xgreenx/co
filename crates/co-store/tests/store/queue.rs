@@ -77,6 +77,14 @@ impl Carries for MainMerge {
         Ok(false)
     }
 
+    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
+    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&str]) {}

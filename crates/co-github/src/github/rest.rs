@@ -80,6 +80,27 @@ pub(crate) struct Pull {
     pub(crate) written: Written,
 }
 
+/// How a PR stands: what a merge or an approval is judged by.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Pulled {
+    /// `open` or `closed`.
+    pub(crate) state: String,
+    pub(crate) merged: bool,
+    /// None while it isn't merged, and for a deleted account.
+    pub(crate) merged_by: Option<Author>,
+    /// What GitHub says of its merge; `unknown` while it works that out.
+    pub(crate) mergeable_state: String,
+    pub(crate) head: CommitName,
+    pub(crate) base: BaseName,
+}
+
+/// The branch a PR goes into.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BaseName {
+    #[serde(rename = "ref")]
+    pub(crate) name: String,
+}
+
 /// What an account wrote on a PR: its description, a review or a comment.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Written {
@@ -194,18 +215,18 @@ struct RepoName {
 /// A workflow run, at its latest attempt.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Run {
-    id: u64,
-    html_url: String,
+    pub(crate) id: u64,
+    pub(crate) html_url: String,
     path: String,
     /// None once the fork it came from is gone.
     head_repository: Option<RepoName>,
     /// None for a run of no branch.
-    head_branch: Option<String>,
-    head_sha: Sha,
+    pub(crate) head_branch: Option<String>,
+    pub(crate) head_sha: Sha,
     event: RunEvent,
     status: RunStatus,
     conclusion: Option<Conclusion>,
-    run_attempt: u64,
+    pub(crate) run_attempt: u64,
     run_started_at: Stamp,
 }
 
@@ -215,6 +236,7 @@ impl Run {
         WorkflowRun {
             id: self.id,
             workflow: workflow.to_owned(),
+            head: self.head_sha,
             url: self.html_url,
             started: self.run_started_at.0,
             conclusion: self.conclusion,
@@ -234,7 +256,7 @@ pub(crate) struct Approval {
 /// What the person said.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum ApprovalState {
+pub(crate) enum ApprovalState {
     Approved,
     Rejected,
     #[serde(other)]
@@ -308,6 +330,7 @@ pub(crate) struct RunJob {
 impl From<RunJob> for JobAttempt {
     fn from(job: RunJob) -> Self {
         Self {
+            id: job.id,
             name: job.name,
             attempt: job.run_attempt,
             machine: job.runner_id.is_some_and(|runner| runner != 0),

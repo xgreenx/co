@@ -4,6 +4,7 @@ description = "A Claude session's transcript: its prompts, cuts, places and the 
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]

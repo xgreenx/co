@@ -352,6 +352,8 @@ impl Queues {
                 | Record::AwaitedEdited(_)
                 | Record::AwaitedDone(_)
                 | Record::AwaitedRunDone(_)
+                | Record::Pressed(_)
+                | Record::PressSeen(_)
                 | Record::RunEnded(_) => {}
             }
         }

@@ -19,6 +19,7 @@ mod released;
 mod reports;
 mod requests;
 mod secret;
+mod trunk;
 
 pub use arrivals::{Arrivals, Misses};
 pub use delivery::{Delivery, Kind, NotADelivery, Unwatched};

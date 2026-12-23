@@ -1,14 +1,14 @@
 //! `co pr merge`: a PR merged at the head its merger names, once what a merge can miss is read: an open point of a
 //! person, a failed check, a hold, a head that moved.
 
-use std::thread;
-use std::time::Duration;
-
 use co_core::company::OWNER;
 use co_core::{
     AskedMethod, Changed, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
 };
-use co_github::{GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState};
+use co_github::{
+    AskAgain, FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note,
+    RollupState,
+};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
@@ -27,44 +27,6 @@ pub struct MergeRequest {
     pub joint: bool,
     /// Whether its merger read the points and the checks a call without it stopped on.
     pub read: bool,
-}
-
-/// How often, and how far apart, GitHub is asked again whether a PR merges while it works that out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AskAgain {
-    /// The most asks after the first.
-    pub times: u32,
-    /// The wait before each.
-    pub apart: Duration,
-}
-
-impl Default for AskAgain {
-    /// Fifteen seconds in all.
-    fn default() -> AskAgain {
-        AskAgain {
-            times: 5,
-            apart: Duration::from_secs(3),
-        }
-    }
-}
-
-impl AskAgain {
-    /// Waits until `github` knows of each of `prs` whether it merges, or the last ask is spent.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "GitHub announces nowhere that it worked out whether a PR merges"
-    )]
-    fn settle(self, github: &impl GitHub, prs: &[PullRequestRef]) {
-        for _ in 0..self.times {
-            thread::sleep(self.apart);
-            let settled = github
-                .merge_states(prs)
-                .is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown));
-            if settled {
-                return;
-            }
-        }
-    }
 }
 
 /// What lifts a [`Stop`].
@@ -201,8 +163,18 @@ impl State {
         })
     }
 
+    /// Why `pr` is no longer open at `head`; none while it is.
+    pub(crate) fn left(&self, pr: &PullRequestRef, head: &Sha) -> Option<String> {
+        let Standing { ci, merge, .. } = &self.standing;
+        match merge.state {
+            PrState::Open if ci.head == head.as_str() => None,
+            PrState::Open => Some(format!("{pr} is at {}, not {head}: read what changed first.", ci.head)),
+            PrState::Merged | PrState::Closed => Some(format!("{pr} is {}.", merge.state)),
+        }
+    }
+
     /// What whoever merges reads first.
-    fn unread(&self) -> impl Iterator<Item = String> {
+    pub(crate) fn unread(&self) -> impl Iterator<Item = String> {
         let points: String = self
             .open_points()
             .into_iter()
@@ -252,7 +224,10 @@ impl Company<'_> {
             .map(|looked| looked.request.pr.clone())
             .collect();
         if !unsettled.is_empty() {
-            again.settle(github, &unsettled);
+            again.until(|| {
+                let states = github.merge_states(&unsettled);
+                states.is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown))
+            });
             looked = self.look(github, requests);
         }
         looked.into_iter().map(|looked| {
@@ -337,11 +312,7 @@ impl Company<'_> {
     ) -> Result<Vec<Stop>, CompanyError> {
         let MergeRequest { pr, sha, read, .. } = request;
         let Standing { ci, merge, .. } = &state.standing;
-        if merge.state != PrState::Open {
-            return Ok(vec![Stop::for_good(format!("{pr} is {}.", merge.state))]);
-        }
-        if ci.head != sha.as_str() {
-            let why = format!("{pr} is at {}, not {sha}: read what changed first.", ci.head);
+        if let Some(why) = state.left(pr, sha) {
             return Ok(vec![Stop::for_good(why)]);
         }
         let mut stops = Vec::new();
@@ -391,7 +362,7 @@ impl Company<'_> {
 
     /// How `request`'s PR merges: by a merge commit for a joint request, else as `build/approvals.toml` asks. Refused
     /// where its repo allows no such merge.
-    fn method(&self, request: &MergeRequest, merge: &MergeState) -> Result<MergeMethod, Refusal> {
+    pub(crate) fn method(&self, request: &MergeRequest, merge: &MergeState) -> Result<MergeMethod, Refusal> {
         let repo = &request.pr.repo;
         let (asked, by) = match request.joint {
             true => (AskedMethod::Merge, "a joint request"),
@@ -410,12 +381,17 @@ impl Company<'_> {
             Err(GitHubError::Capped { .. }) => return Err(owners(Critical::Unlisted).into()),
             read => read?,
         };
-        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let table = &self.config.approvals.merge;
-        match table.ruling(&pr.repo, &changed, |role, check| state.said(sha, role, check)) {
+        match self.ruling(pr, sha, &files, state) {
             Ruling::Company => Ok(()),
             Ruling::Owner(why) => Err(owners(why).into()),
         }
+    }
+
+    /// Whose merge the change of `files` that `pr` makes at `sha` is.
+    pub(crate) fn ruling(&self, pr: &PullRequestRef, sha: &Sha, files: &[FileDiff], state: &State) -> Ruling {
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let table = &self.config.approvals.merge;
+        table.ruling(&pr.repo, &changed, |role, check| state.said(sha, role, check))
     }
 
     /// Refused unless this session holds a position in the PR's task that owns the merge gate.

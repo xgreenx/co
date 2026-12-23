@@ -13,7 +13,7 @@ import { small } from './small.js'
 /** @import { Parts, Shape } from '../answers.js' */
 /** @import { Place, Places } from './places.js' */
 
-/** The orbits lie on a wide screen and stand on a high one. */
+/** The orbits lie in a wide window and stand in a high one, however much of it the head of the page takes. */
 const WIDE = 1.4
 const HIGH = 0.72
 /** What the first view shows beyond the innermost orbit: its planets and their signs. */
@@ -109,8 +109,8 @@ export function map(place, open) {
     return { x: corner.offsetLeft - x + width, y: corner.offsetTop - y + height, width, height }
   }
 
-  /** Puts every planet on its place; the first time it also chooses what is seen. */
-  function lay() {
+  /** Puts every planet on its place; the first time, and in a new size, it also chooses the first view. */
+  function lay(resized = false) {
     const { half } = view
     if (!half.x) return
     const { tasks, waits } = parts
@@ -119,7 +119,7 @@ export function map(place, open) {
     const asks = new Map(shown.map(({ id }) => [id, all.filter((wait) => wait.task === id).length]))
     const first = !spread
     const bodies = shown.map((task) => body(task, asks.get(task.id) ?? 0))
-    const now = places(bodies, half.x < half.y ? HIGH : WIDE, spread)
+    const now = places(bodies, innerWidth < innerHeight ? HIGH : WIDE, spread)
     planets = []
     for (const [id, one] of drawnPlanets) {
       if (now.at.has(id)) continue
@@ -146,9 +146,11 @@ export function map(place, open) {
     view.reaches(reach)
     orbits.update(now)
     overview.update(planets, reach)
-    if (first && shown.length) {
+    if ((first || resized) && shown.length) {
       const inner = now.rings.get('now') ?? 0
-      view.at.zoom = Math.min(1, half.x / (inner * now.wide + ROUND), half.y / (inner + ROUND))
+      const zoom = Math.min(1, half.x / (inner * now.wide + ROUND), half.y / (inner + ROUND))
+      if (first) view.begin(zoom)
+      else view.resize(zoom)
     }
     // Without a task there is no first view yet.
     spread = shown.length ? now : undefined
@@ -160,7 +162,7 @@ export function map(place, open) {
     if (!sky.clientWidth) return
     view.half.x = sky.clientWidth / 2
     view.half.y = sky.clientHeight / 2
-    lay()
+    lay(true)
   })
   sized.observe(sky)
 

@@ -317,7 +317,7 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
             ..sent(1, LEAD, &[ME], "an ask")
         },
         sent(2, WATCHER, &[ME], "a notice"),
-        sent(3, PANEL, &[ME], &format!("from {OWNER}'s panel")),
+        sent(3, &PANEL, &[ME], &format!("from {OWNER}'s panel")),
         sent(4, LEAD, &[OTHER], "not mine"),
         sent(5, LEAD, &[ME], "read already"),
         Sent {
@@ -345,7 +345,7 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
         [
             unread(1, "lead-1", Wake::Now, false),
             unread(2, WATCHER, Wake::Now, false),
-            unread(3, PANEL, Wake::Now, false),
+            unread(3, &PANEL, Wake::Now, false),
             unread(6, LEAD, Wake::Ride, true),
             unread(7, LEAD, Wake::Now, false),
         ]
@@ -371,7 +371,7 @@ fn an_unread_notice_or_offer_holds_neither_a_step_nor_a_turn() {
     };
     let desk = Desk::new(&[
         sent(1, LEAD, &[ME], "an ask"),
-        sent(2, PANEL, &[ME], "the owner's words"),
+        sent(2, &PANEL, &[ME], "the owner's words"),
         Sent {
             answer: true,
             ..sent(3, LEAD, &[ME], "an answer")

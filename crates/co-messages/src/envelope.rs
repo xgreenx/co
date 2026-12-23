@@ -43,7 +43,7 @@ impl FromStr for Sender {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match text {
             WATCHER => Ok(Sender::Watcher),
-            PANEL => Ok(Sender::Panel),
+            panel if panel == PANEL => Ok(Sender::Panel),
             session => session
                 .parse()
                 .map(Sender::Member)
@@ -65,7 +65,7 @@ impl fmt::Display for Sender {
         match self {
             Sender::Member(session) => session.fmt(f),
             Sender::Watcher => f.write_str(WATCHER),
-            Sender::Panel => f.write_str(PANEL),
+            Sender::Panel => f.write_str(&PANEL),
         }
     }
 }

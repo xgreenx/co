@@ -41,5 +41,6 @@ pub mod state;
 pub mod storelink;
 pub mod unbegun;
 pub mod unnamed;
+pub mod versions;
 pub mod watcher;
 pub mod weekly;

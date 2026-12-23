@@ -19,7 +19,6 @@ pub mod post;
 pub mod refused;
 pub mod repaired;
 pub mod settings;
-pub mod shell;
 pub mod triggers;
 pub mod workplace;
 pub mod write;

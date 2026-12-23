@@ -1,5 +1,5 @@
 //! `queue.resolve` and `queue.gate` through their served routes: while a manager's gate stands, each ask
-//! logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a park
+//! logged after it waits in its member's queue until the member answers it, hands it on or parks it; a park
 //! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -406,6 +406,7 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
             recommend: None,
             details,
             button: None,
+            no_button: false,
         };
         Desk::ask::<EditRoute, _>(desk.sending.clone(), who, &edit)
     };
@@ -452,6 +453,7 @@ fn merge(number: u64, head: char) -> Act {
             .parse()
             .expect("a PR"),
         head: head.to_string().repeat(40).parse().expect("a sha"),
+        base: "main".to_owned(),
         how: MergeMethod::Squash,
         approves: true,
     }
@@ -473,23 +475,29 @@ fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_ano
     assert_eq!(added.button, Some(merge(12, 'a')));
     assert_eq!(added.link, Some(Link::PullRequest(PR.parse().expect("a PR"))));
 
-    let edit = |what: Option<&str>, button| {
+    let edit = |what: Option<&str>, button, no_button| {
         let edit = Edit {
             n: 1,
             what: what.map(str::to_owned),
             recommend: None,
             details: Draft::default(),
             button,
+            no_button,
         };
         Desk::ask::<EditRoute, _>(desk.sending.clone(), BOSS, &edit).expect("an edit")
     };
-    assert_eq!(edit(Some("Merge the new menu."), None).button, Some(merge(12, 'a')));
-    let moved = edit(None, Some(merge(12, 'b')));
+    assert_eq!(
+        edit(Some("Merge the new menu."), None, false).button,
+        Some(merge(12, 'a'))
+    );
+    let moved = edit(None, Some(merge(12, 'b')), false);
     assert_eq!(moved.button, Some(merge(12, 'b')));
 
     let opened = Mailroom::open(&desk.folder.path().join("messages")).expect("the log");
     let kept: Vec<_> = opened.awaited_items().map(|item| item.button.clone()).collect();
     assert_eq!(kept, [moved.button]);
+
+    assert_eq!(edit(None, None, true).button, None);
 }
 
 /// Break: leave out the check, and an item that ends with one pull request merges another.
@@ -519,6 +527,7 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             recommend: None,
             details: Draft::default(),
             button: Some(merge(16, 'a')),
+            no_button: false,
         };
         let refused = Desk::ask::<EditRoute, _>(desk.sending.clone(), BOSS, &edit).expect_err("another PR");
         assert_eq!(refused, format!("{other} {ends}"));
@@ -983,9 +992,10 @@ fn lead_s(id: MessageId, at: At) -> Item {
     }
 }
 
-/// Break: filter `queue.open`'s asks on nothing, and the three asks older than the gate hold every forward step.
+/// Break: filter `queue.open`'s asks on nothing, and the three asks older than the gate keep each turn from ending.
+/// Break: hold a step on an ask, and what its member read refuses its next command.
 #[test]
-fn asks_older_than_the_gate_hold_no_step_and_their_member_is_told_them_once_by_id_and_sender() {
+fn asks_older_than_the_gate_hold_nothing_and_their_member_is_told_them_once_by_id_and_sender() {
     let desk = Desk::new();
     let older: Vec<MessageId> = ["the first secret plan", "the second", "the third"]
         .iter()
@@ -1022,7 +1032,9 @@ fn asks_older_than_the_gate_hold_no_step_and_their_member_is_told_them_once_by_i
     );
 
     let new = desk.send(LEAD, "me", "a new one");
-    assert_eq!(desk.open(ME), [lead_s(new, desk.at())]);
+    let open = desk.open(ME);
+    assert_eq!(open, [lead_s(new, desk.at())]);
+    assert!(open.iter().all(|ask| ask.holds_a_turn() && !ask.holds_a_step()));
 }
 
 /// An ask that links one pull request names it with its sender, for a review of it to answer; the merge of that pull
