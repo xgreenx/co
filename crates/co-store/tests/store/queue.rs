@@ -10,7 +10,7 @@ use co_fixtures::Suite;
 use co_store::queue::{Line, Queue, Wait};
 use co_store::roster::{Seating, Session, Sitter};
 use co_store::store::{Store, Writer};
-use co_store::task::{Carries, LoadError, NoCarry};
+use co_store::task::{Carries, LoadError, NoCarry, Tasks as _};
 use jiff::Timestamp;
 
 const REPO: &str = "ada/company";
@@ -158,19 +158,14 @@ impl Case {
         self
     }
 
-    /// `who`'s `decision` in `role` on `url` at `sha`, requiring `required`.
-    fn verdict(
-        &self,
-        who: &str,
-        role: &str,
-        decision: Decision,
-        (url, sha): (&str, &str),
-        required: &[&[&str]],
-    ) -> &Case {
+    /// `who`'s `decision`, in the role it holds on the task, on `url` at `sha`, requiring `required`.
+    fn verdict(&self, who: &str, decision: Decision, (url, sha): (&str, &str), required: &[&[&str]]) -> &Case {
+        let task = self.store.load(&self.task).expect("the task");
+        let role = task.members.get(&id(who)).expect("a member of the task").clone();
         let verdict = Verdict {
             subject: url.into(),
             sha: Some(sha.into()),
-            role: role.into(),
+            role,
             decision,
             checks: Vec::new(),
             note: String::new(),
@@ -191,7 +186,7 @@ impl Case {
 
     /// The author's self-review of `url` at `sha`, requiring `required`.
     fn reviewed(&self, url: &str, sha: &str, required: &[&[&str]]) -> &Case {
-        self.verdict("developer", "developer", Decision::Approve, (url, sha), required)
+        self.verdict("developer", Decision::Approve, (url, sha), required)
     }
 
     /// GitHub's word that `url` is now `state`.
@@ -258,21 +253,11 @@ fn an_approved_or_sent_back_seat_is_not_waiting() {
         line("security-auditor", &[(URL, "10:01")], 0),
     ];
     assert_eq!(case.now().lines, both);
-    case.at("10:05").verdict(
-        "peer",
-        "developer",
-        Decision::Approve,
-        (URL, OLD),
-        DEVELOPER_AND_AUDITOR,
-    );
+    case.at("10:05")
+        .verdict("peer", Decision::Approve, (URL, OLD), DEVELOPER_AND_AUDITOR);
     assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
-    case.at("10:06").verdict(
-        "security-auditor",
-        "security-auditor",
-        Decision::Changes,
-        (URL, OLD),
-        DEVELOPER_AND_AUDITOR,
-    );
+    case.at("10:06")
+        .verdict("security-auditor", Decision::Changes, (URL, OLD), DEVELOPER_AND_AUDITOR);
     assert_eq!(case.now(), Queue::default());
 }
 
@@ -297,13 +282,8 @@ fn a_head_a_merge_of_main_carries_keeps_its_wait() {
 fn a_new_head_after_changes_waits_from_its_own_first_entry() {
     let case = Case::new();
     case.at("10:01").reviewed(URL, OLD, AUDITOR);
-    case.at("10:10").verdict(
-        "security-auditor",
-        "security-auditor",
-        Decision::Changes,
-        (URL, OLD),
-        AUDITOR,
-    );
+    case.at("10:10")
+        .verdict("security-auditor", Decision::Changes, (URL, OLD), AUDITOR);
     assert_eq!(case.now(), Queue::default());
     case.at("10:30").reviewed(URL, NEW, AUDITOR);
     assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:30")], 0)]);
