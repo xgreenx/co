@@ -351,6 +351,7 @@ impl PostHook {
                     conversation: conversation.0.parse().ok(),
                     room,
                     requests,
+                    runs: call.as_ref().map(ToolCall::started).unwrap_or_default(),
                 };
                 match self.post(ctx, &conversation, &home, &asked) {
                     Ok(shown) => {
@@ -393,10 +394,10 @@ impl PostHook {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// The messages `asked` for and the decisions new to the member; none when nothing is new. A call that names pull requests asks the daemon even then,
-    /// since it begins the member's asks about them. The cursor saves the lengths of both logs the daemon read for its
-    /// answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
-    /// says to, which saves no cursor.
+    /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
+    /// since it begins the member's asks about them, and so does one that started a workflow's run. The cursor saves the
+    /// lengths of both logs the daemon read for its answer, so a line appended since moves a log past it and the next
+    /// call asks again; so it does while the answer says to, which saves no cursor.
     fn post(
         &self,
         ctx: &Context<'_>,
@@ -405,7 +406,10 @@ impl PostHook {
         asked: &PostAsk,
     ) -> Result<Shown, Skipped> {
         let saved = home.post_cursors().join(&conversation.0);
-        if asked.requests.is_empty() && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds()) {
+        if asked.requests.is_empty()
+            && asked.runs.is_empty()
+            && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds())
+        {
             return Ok(Shown::default());
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;

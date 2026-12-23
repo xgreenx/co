@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, HookRoom, Refusal, TaskId};
+use co_core::{At, Clock, CompanySession, HookRoom, MemberName, Refusal, RunRef, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{
@@ -26,7 +26,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::decisions::{Decisions, LogEnd};
 use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
-use co_messages::msg::prompt::{DELIVERED, Prompting, WAKE_HOLD};
+use co_messages::msg::prompt::{DELIVERED, Prompting, Starts, WAKE_HOLD};
 use co_messages::msg::reads::Reading;
 use co_messages::msg::wait::{GRACE, Heard, Hearing, Wait};
 use co_messages::queue::{Item, OpenRoute, Owing};
@@ -115,6 +115,13 @@ fn directory() -> Directory {
 }
 
 struct Fixed(Reach);
+
+/// Hears of no run.
+struct Untold;
+
+impl Starts for Untold {
+    fn started(&self, _: &MemberName, _: &BTreeSet<RunRef>) {}
+}
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
@@ -266,6 +273,7 @@ fn post_ask(conversation: &str, room: HookRoom) -> PostAsk {
         conversation: Some(conversation.parse().unwrap_or_else(|e| panic!("{e}"))),
         room,
         requests: BTreeSet::new(),
+        runs: BTreeSet::new(),
     }
 }
 
@@ -345,6 +353,7 @@ impl Desk {
             deliveries: Arc::clone(&self.deliveries),
             begun: Arc::clone(&self.begun),
             decisions: Arc::new(self.decisions.clone()),
+            starts: Arc::new(Untold),
             clock: Arc::new(Stopped(at)),
         }
     }
@@ -948,6 +957,7 @@ fn an_ask_naming_a_session_is_refused() {
             conversation: Some(conversation()),
             room: HookRoom::hook(),
             requests: BTreeSet::new(),
+            runs: BTreeSet::new(),
         },
         session: "local_7d0c1f9e-5b2a-4c3d-8e4f-000000000000",
     };

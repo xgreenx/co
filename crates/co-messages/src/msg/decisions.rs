@@ -38,22 +38,12 @@ impl Route for DecisionsRoute {
 
 /// What `msg.decisions` is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DecisionsAsk {
-    /// Which of them.
-    pub which: Which,
-    /// The room for them in the caller's text.
-    pub room: HookRoom,
-}
-
-/// Which decisions a member is shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Which {
-    /// Those it was not shown: all that hold, for a member nothing was ever shown to. They come as a message.
+pub enum DecisionsAsk {
+    /// Those the caller was not shown: all that hold, for one that nothing was ever shown to. They come as a message.
     New,
-    /// All that hold, for a session that starts without its earlier context.
-    InForce,
+    /// All that hold, for a session that starts without its earlier context, within the room of its text.
+    InForce(HookRoom),
 }
 
 /// A log file and how much of it was read.
@@ -305,11 +295,18 @@ impl Decisions for StoreDecisions {
 
 impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
     fn answer(&self, asking: &Asking, ask: DecisionsAsk) -> Result<Option<String>, Refusal> {
-        match ask.which {
-            Which::New => self.tell(&asking.member).map(|_| None),
-            Which::InForce => self.in_force(&asking.member, ask.room),
+        match ask {
+            DecisionsAsk::New => self.tell(&asking.member).map(|_| None),
+            DecisionsAsk::InForce(room) => self.in_force(&asking.member, room),
         }
     }
+}
+
+/// Which decisions a list holds.
+#[derive(Clone, Copy)]
+enum Which {
+    New,
+    InForce,
 }
 
 /// Decisions under their heading, a line each.

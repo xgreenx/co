@@ -27,7 +27,7 @@ use co_messages::envelope::{
     StandsRoute,
 };
 use co_messages::messages::record::Wake;
-use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute, Which};
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -83,8 +83,8 @@ struct Queue {
     open: Vec<Item>,
     /// Each resolution the daemon took.
     resolved: Vec<Resolve>,
-    /// The owner's decisions new to the caller.
-    decided: Option<String>,
+    /// Whether the caller asked for the owner's decisions new to it.
+    decided: bool,
 }
 
 /// What a route is asked: a message, a resolution of an ask, or the id of a message to show.
@@ -223,8 +223,9 @@ impl Case {
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
-                (DecisionsRoute::NAME, Some(Written::Decisions(asked)), _) if asked.which == Which::New => {
-                    Answer::of(&taken.1.lock().expect("the queue").decided.take())
+                (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
+                    taken.1.lock().expect("the queue").decided = true;
+                    Answer::of(&None::<String>)
                 }
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
@@ -412,8 +413,6 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     );
     assert!(held.out.ends_with("\nFinding 1 stays open.\n"), "{}", held.out);
     assert_eq!(case.file("plan.md"), PLAN);
-    let decided = "1 decision holds:\n- the docs are short";
-    post.1.lock().expect("the queue").decided = Some(decided.to_owned());
     let ran = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let taken = concat!(
@@ -427,7 +426,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     );
     let ask = ask_first();
     let closing = format!(
-        "Open question: Q1 Should the courier pay?\n{ask}{decided}\n\
+        "Open question: Q1 Should the courier pay?\n{ask}\
          sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n"
     );
     assert!(ran.out.starts_with(&opening), "{}", ran.out);
@@ -437,6 +436,10 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     assert!(case.file("plan.md").contains(taken));
     assert_eq!(post.inbox("team-lead"), [format!("{}: dev-9 took row A.", case.task)]);
     assert_eq!(post.waiting(), 0, "only the team lead hears");
+    assert!(
+        post.1.lock().expect("the queue").decided,
+        "it asks for the row's decisions"
+    );
     assert!(
         post.1.lock().expect("the queue").resolved.is_empty(),
         "the ask stays open"

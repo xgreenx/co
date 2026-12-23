@@ -13,7 +13,7 @@ use co_core::{
     SessionRecords, StaffRoute, Unwound, WordId,
 };
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
-use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute, Which};
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{Item, QueueCheck, Stop};
 use co_messages::word::{NoQuote, Said, ShowRoute};
 use co_session::prompt::Prompted;
@@ -802,10 +802,9 @@ impl Stands for Company<'_> {
     }
 
     fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal> {
-        let which = Which::InForce;
         Ok(daemon::ask::<DecisionsRoute>(
             self.daemon()?,
-            &DecisionsAsk { which, room },
+            &DecisionsAsk::InForce(room),
             ANSWER,
         )?)
     }

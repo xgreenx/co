@@ -250,6 +250,7 @@ impl StopHook {
                     conversation: input.session_id.as_deref().and_then(|id| id.parse().ok()),
                     room,
                     requests: BTreeSet::new(),
+                    runs: BTreeSet::new(),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
                 ask::<PostRoute>(&daemon, &asked, DEADLINE).map_or_else(|_| Shown::default(), |posted| posted.shown)

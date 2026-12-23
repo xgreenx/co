@@ -16,7 +16,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    At, Body, CompanySession, Config, Decision, DecisionId, HookRoom, MANAGER, PullRequestRef, Refusal, Routing, Row,
+    At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row,
     SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
@@ -25,7 +25,7 @@ use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
-use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute, Which};
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
@@ -263,16 +263,13 @@ impl Command for ForwardArgs {
                     routing: &co.config.routing,
                     questions: &questions,
                 })?;
-                let which = Which::New;
-                let room = HookRoom::hook();
-                match ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk { which, room }, ANSWER) {
-                    Ok(None) => {}
-                    Ok(Some(decided)) => out.print(format_args!("{decided}\n"))?,
-                    Err(why) => out.print(format_args!(
+                // They come as a message.
+                if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
+                    out.print(format_args!(
                         "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
                         task.id,
                         row.id()
-                    ))?,
+                    ))?;
                 }
                 let what = format!("the message that {} row {} is taken", task.id, row.id());
                 Post::landed(Post { place, out }.taken(&co, &task, &row, taker), what);

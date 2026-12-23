@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, WATCHER, WordId};
+use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, RunRef, WATCHER, WordId};
 use co_session::session::SessionId;
 use co_store::publish::Stall;
 use jiff::Timestamp;
@@ -471,13 +471,16 @@ pub struct PostAsk {
     /// The numbers of the pull requests the tool call names, each of which begins the member's asks about it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub requests: BTreeSet<u64>,
+    /// The workflow runs the tool call started.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub runs: BTreeSet<RunRef>,
 }
 
-/// What `msg.post` answers: the messages it posted and the decisions it showed, and how far into both logs the daemon
-/// read, so a caller that finds neither longer knows nothing came since.
+/// What `msg.post` answers: the messages it posted, and how far into its log and the decisions log the daemon read,
+/// so a caller that finds neither longer knows nothing came since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Posted {
-    /// The messages posted and the decisions shown; none when nothing is new.
+    /// The messages posted; none when nothing is new.
     pub shown: Shown,
     /// Whether to ask again though the log stands: a delivery the transcript has not shown yet, a message that did not
     /// fit, or one a stop, a wake or a hold keeps back.
