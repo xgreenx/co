@@ -29,7 +29,7 @@ use crate::runwatch::MainRow;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
-    At, Clock, Home, MANAGER, MergeTable, MergedBy, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha, StaffLimits,
+    At, Clock, Home, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling, RunRef, Sha, StaffLimits,
     TEAM_LEAD,
 };
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
@@ -40,7 +40,7 @@ use co_messages::messages::room::Room;
 use co_messages::messages::{WATCHER, WatcherNotice};
 use co_messages::send::Settlements;
 use co_store::roster::Roster;
-use co_store::task::Task;
+use co_store::task::{Judge, Said, Task};
 use jiff::{SignedDuration, Timestamp};
 use lru::LruCache;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -991,8 +991,7 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells that `pr` merged or closed, as `settlement` reads it: each member whose open PRs waited on it, naming
     /// them, and of a merge the member `linked` names, unless it is one of those or its merge line's answer told it, as
-    /// `answered` lists. Where the owner alone merges the repo's PRs and he merged this one, the managers hear it first,
-    /// each once.
+    /// `answered` lists. Where the merge was the owner's to make and he made it, the managers hear it first, each once.
     fn settled(
         &mut self,
         pr: &PullRequestRef,
@@ -1015,7 +1014,7 @@ impl<G: GitHub> Teller<G> {
         let wakes = |member: &str| freed.iter().flat_map(BTreeMap::keys).any(|waited| waited.to == member);
         if let Some(linked) = linked
             && settlement.by == OWNER_LOGIN
-            && self.merges.merger_of(&pr.repo) == MergedBy::Owner
+            && self.owners(pr, settlement)?
         {
             for to in self.managers()? {
                 if !wakes(&to) && !answered.contains(&to) {
@@ -1126,6 +1125,27 @@ impl<G: GitHub> Teller<G> {
         if let Err(e) = self.records.settled(task, &[(url, state)]) {
             tracing::warn!(task = %task.id, error = %e, "co watch.github: a linked PR's state was not recorded");
         }
+    }
+
+    /// Whether the merge table makes `pr` the owner's to merge, at the head `settlement` names.
+    fn owners(&self, pr: &PullRequestRef, settlement: &Settlement) -> Result<bool, Untold> {
+        let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        let mut said = Said::default();
+        if let Some((task, url)) = self.linking(&pr.to_string()).first() {
+            said = task.turns(&mut carry).said(url, Some(&settlement.head)).map_err(|e| {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: whose verdicts count at its head was not read");
+                Untold
+            })?;
+        }
+        let judge = Judge {
+            table: &self.merges,
+            github: &*self.github,
+        };
+        let ruling = judge.ruling(pr, &said).map_err(|e| {
+            tracing::warn!(url = %pr, error = %e, "co watch.github: the files of a merged PR were not read");
+            Untold
+        })?;
+        Ok(ruling != Ruling::Company)
     }
 
     /// Each open task linking `url`, in any case, with its own spelling of the link; none when the tasks do not read.

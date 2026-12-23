@@ -74,6 +74,7 @@ impl Merges {
         let mut github = FakeGitHub::new();
         github.add(URL, HEAD, &[]);
         github.head_states.insert(URL.into(), open());
+        github.files.insert(URL.into(), vec!["src/lib.rs".into()]);
         github.merge_state.insert(URL.into(), state(MergeStatus::Clean));
         Merges {
             desk: Desk::planned(&[]),
@@ -176,7 +177,28 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
     );
     merges.github().add(OWNERS, HEAD, &[]);
     merges.github().head_states.insert(OWNERS.into(), open());
+    merges
+        .github()
+        .files
+        .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
     let line = format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
+}
+
+/// Break: judge by the repo alone, and its lead is asked for a merge line; tell it though its files were not read, and a
+/// week passes on a guess.
+#[test]
+fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers_once_its_files_are_read() {
+    let mut merges = Merges::approved();
+    let gate = merges
+        .github()
+        .files
+        .insert(URL.into(), vec!["build/routing.toml".into()]);
+    assert!(gate.is_some());
+    let files = std::mem::take(&mut merges.github().files);
+    assert_eq!(merges.told(DUE), vec![]);
+    merges.github().files = files;
+    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
 }
 

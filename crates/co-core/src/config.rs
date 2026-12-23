@@ -42,9 +42,7 @@ pub use guides::Guide;
 use guides::RecallFile;
 pub use lanes::{Front, Lane, Lanes};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{
-    Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
-};
+pub use merge::{Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
@@ -473,7 +471,8 @@ impl Config {
     /// Loads and checks both tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
         let routing = Routing::try_from(build.toml::<RoutingFile>("routing.toml")?)?;
-        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>("approvals.toml")?)?;
+        let mut approvals = Approvals::try_from(build.toml::<ApprovalsFile>("approvals.toml")?)?;
+        approvals.merge.route(&routing)?;
         let config = Config { routing, approvals };
         config.check()?;
         Ok(config)

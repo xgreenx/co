@@ -11,6 +11,7 @@ use thiserror::Error;
 
 use super::{MergeTable, MergedBy};
 use crate::company::OWNER;
+use crate::config::{ConfigError, PathRule, Routing};
 use crate::globs::Paths;
 use crate::subject::Repo;
 
@@ -60,6 +61,9 @@ pub enum Critical {
     /// `[gate.merge]` holds a key none of its rules has, such as a misspelt `never`.
     #[error("[gate.merge] has a key {0:?} that `co` does not know")]
     UnknownKey(String),
+    /// A row of `[[gate.merge.asked]]` names an importance whose paths are not known.
+    #[error("[[gate.merge.asked]] names the importance {0:?}, whose paths are not known")]
+    UnknownImportance(String),
     /// A path of it.
     #[error("{path}: {why}{}", .reason.as_ref().map(|reason| format!(" ({reason})")).unwrap_or_default())]
     Path {
@@ -169,19 +173,76 @@ struct MarkedRow {
     line: Part,
 }
 
-/// Paths the company merges once an approve of `role` at the head carries `check`; with `lines`, only a change of
-/// whole lines it matches.
-#[derive(Clone, Debug, Deserialize)]
+/// The paths a row of `asked` names.
+#[derive(Clone, Debug)]
+enum Named {
+    /// Those its `globs` hold.
+    Globs(Paths),
+    /// Those routing.toml's `rules` give its `importance`; no rule before the table is read beside routing.toml.
+    Importance { importance: String, rules: Vec<PathRule> },
+}
+
+/// A row that names its paths in no way, or in two.
+#[derive(Debug, Error)]
+#[error("a row of [[gate.merge.asked]] has `globs` or `importance`, one of the two")]
+struct NamedError;
+
+/// A row of `asked` as the file has it.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AskedRow {
+struct AskedFile {
     repos: Vec<Repo>,
-    globs: Paths,
+    globs: Option<Paths>,
+    importance: Option<String>,
     role: String,
     check: String,
     lines: Option<Whole>,
 }
 
+/// Paths the company merges once an approve of `role` at the head carries `check`; with `lines`, only a change of
+/// whole lines it matches.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(try_from = "AskedFile")]
+struct AskedRow {
+    repos: Vec<Repo>,
+    named: Named,
+    role: String,
+    check: String,
+    lines: Option<Whole>,
+}
+
+impl TryFrom<AskedFile> for AskedRow {
+    type Error = NamedError;
+
+    fn try_from(row: AskedFile) -> Result<AskedRow, NamedError> {
+        let named = match (row.globs, row.importance) {
+            (Some(globs), None) => Named::Globs(globs),
+            (None, Some(importance)) => Named::Importance {
+                importance,
+                rules: Vec::new(),
+            },
+            (Some(_), Some(_)) | (None, None) => return Err(NamedError),
+        };
+        Ok(AskedRow {
+            repos: row.repos,
+            named,
+            role: row.role,
+            check: row.check,
+            lines: row.lines,
+        })
+    }
+}
+
 impl AskedRow {
+    /// Whether it names `path` of `repo`.
+    fn names(&self, repo: &Repo, path: &str) -> bool {
+        self.repos.contains(repo)
+            && match &self.named {
+                Named::Globs(globs) => globs.hold(path),
+                Named::Importance { rules, .. } => rules.iter().any(|rule| rule.matches(repo.as_str(), path)),
+            }
+    }
+
     /// What still leaves `file` to the owner, when `said` tells whether an approve of a role at the head carries a
     /// check.
     fn holds(&self, file: &Changed<'_>, said: &impl Fn(&str, &str) -> bool) -> Option<HeldBy> {
@@ -226,6 +287,25 @@ pub(super) struct Rulings {
 }
 
 impl MergeTable {
+    /// Gives each row of `asked` that names an importance the paths `routing` gives it. An error where it gives none.
+    pub(in crate::config) fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
+        for row in &mut self.rulings.asked {
+            let Named::Importance { importance, rules } = &mut row.named else {
+                continue;
+            };
+            let paths = routing.paths.iter();
+            *rules = paths.filter(|rule| rule.importance == *importance).cloned().collect();
+            if rules.is_empty() {
+                return Err(ConfigError::Unknown {
+                    what: "importance of a path rule, in [[gate.merge.asked]]",
+                    named: vec![importance.clone()],
+                    known: routing.paths.iter().map(|rule| rule.importance.clone()).collect(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Whose merge a change of `files` in `repo` is, when `said` tells whether an approve of a role at its head carries
     /// a check. `never` wins over every other row, and a path two rows hold is the owner's until both let it go. What CI
     /// runs and who reviews is the owner's where no row says otherwise, and so is every change while the table has a key
@@ -233,6 +313,13 @@ impl MergeTable {
     pub fn ruling(&self, repo: &Repo, files: &[Changed<'_>], said: impl Fn(&str, &str) -> bool) -> Ruling {
         if let Some(key) = self.rulings.others.keys().find(|key| *key != BY_HAND) {
             return Ruling::Owner(Critical::UnknownKey(key.clone()));
+        }
+        let unread = self.rulings.asked.iter().find_map(|row| match &row.named {
+            Named::Importance { importance, rules } if rules.is_empty() => Some(importance),
+            _ => None,
+        });
+        if let Some(importance) = unread {
+            return Ruling::Owner(Critical::UnknownImportance(importance.clone()));
         }
         if files.is_empty() {
             return Ruling::Owner(Critical::Unlisted);
@@ -276,10 +363,7 @@ impl MergeTable {
         }) {
             return Some(HeldBy::Marked);
         }
-        let mut asks = asked
-            .iter()
-            .filter(|row| row.repos.contains(repo) && row.globs.hold(path))
-            .peekable();
+        let mut asks = asked.iter().filter(|row| row.names(repo, path)).peekable();
         if asks.peek().is_some() {
             return asks.find_map(|row| row.holds(file, said));
         }

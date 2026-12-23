@@ -7,14 +7,24 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, Build, Config, GateName, Group, Groups, MergedBy, ProjectName, PushRef, Repo, RouteName,
-    System,
+    Account, AskedMethod, Build, Changed, Config, GateName, Group, Groups, MergeTable, ProjectName, PushRef, Repo,
+    RouteName, Ruling, System,
 };
 use tempfile::TempDir;
 
 /// The small company's checkout: `build/` and `docs/`.
 fn checkout() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures")
+}
+
+/// Whether `table` leaves a change no row of it names to the company in `repo`.
+fn company_merges(table: &MergeTable, repo: &Repo) -> bool {
+    let plain = Changed {
+        path: "src/lib.rs",
+        previous: None,
+        lines: Some(Vec::new()),
+    };
+    table.ruling(repo, &[plain], |_, _| false) == Ruling::Company
 }
 
 fn build() -> Build {
@@ -208,8 +218,8 @@ fn every_gate_loads() {
     }
     assert!("deploy".parse::<GateName>().is_err());
     let [app, infra, site] = ["Acme/App", "acme/infra", "acme/site"].map(|repo| repo.parse().expect("a repo"));
-    assert_eq!(approvals.merge.merger_of(&infra), MergedBy::Owner);
-    assert_eq!(approvals.merge.merger_of(&app), MergedBy::Company);
+    assert!(!company_merges(&approvals.merge, &infra));
+    assert!(company_merges(&approvals.merge, &app));
     assert_eq!(approvals.merge.method_of(&site), AskedMethod::Squash);
     assert_eq!(approvals.merge.method_of(&app), AskedMethod::Rebase);
 }
@@ -310,7 +320,7 @@ fn tables_that_name_the_owner_read_as_owner() {
 
     let infra: Repo = "acme/infra".parse().expect("a repo");
     let merge = &config.approvals.merge;
-    assert_eq!(merge.merger_of(&infra), MergedBy::Owner);
+    assert!(!company_merges(merge, &infra));
     assert_eq!(merge.opener_of(&infra), Account::Owner);
     assert_eq!(merge.retargeter_of(&infra), Account::Owner);
     let routing = &config.routing;

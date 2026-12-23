@@ -41,7 +41,7 @@ impl TryFrom<String> for Account {
 /// Who merges a repo's PRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
-pub enum MergedBy {
+enum MergedBy {
     /// The company, through the merge gate.
     Company,
     /// The owner.
@@ -201,7 +201,7 @@ impl MergeTable {
     }
 
     /// Who merges the repo's PRs.
-    pub fn merger_of(&self, repo: &Repo) -> MergedBy {
+    fn merger_of(&self, repo: &Repo) -> MergedBy {
         *self.merger.of(repo)
     }
 

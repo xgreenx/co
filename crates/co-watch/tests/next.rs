@@ -107,6 +107,7 @@ fn github(ci: Ci) -> FakeGitHub {
     };
     FakeGitHub {
         merge_state: [(URL.to_owned(), state)].into(),
+        files: [(URL.to_owned(), vec!["src/lib.rs".to_owned()])].into(),
         ci: [(URL.to_owned(), ci)].into(),
         ..FakeGitHub::default()
     }
@@ -338,6 +339,32 @@ fn a_pr_github_did_not_tell_is_unread() {
     assert_eq!((next.moves, next.unread), (Vec::new(), vec![unread]));
 }
 
+/// Break: judge by the repo alone, and the manager is told to merge what the owner merges; take files GitHub did not
+/// list for the company's, or for the owner's, and the report guesses.
+#[test]
+fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
+    let desk = Desk::open();
+    desk.at_merge();
+    let next = |files: Option<&str>, key: &str| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        github.files = files
+            .map(|path| (URL.to_owned(), vec![path.to_owned()]))
+            .into_iter()
+            .collect();
+        desk.next(key, Some(&github), &mut NoCarry).expect("the moves")
+    };
+    let merge = desk.on_pr(&format!("your merge, under {OWNER}'s window"));
+    assert_eq!(next(Some("src/lib.rs"), "manager").moves, [merge]);
+    assert_eq!(next(Some("build/routing.toml"), "manager"), Next::default());
+    let unlisted = next(None, "manager");
+    let unread = Unread {
+        task: desk.task.clone(),
+        pr: URL.to_owned(),
+        unknown: Unknown::Files,
+    };
+    assert_eq!((unlisted.moves, unlisted.unread), (Vec::new(), vec![unread]));
+}
+
 /// A PR whose carry GitHub does not tell prints as unread to its author and is nobody's move. Break: take the failed
 /// read for nothing carried, and the auditor is asked for a verdict it gave.
 #[test]
@@ -389,7 +416,7 @@ fn a_second_ask_makes_no_compare() {
         }),
         ..github(ci(MERGED, RollupState::Success, &[]))
     };
-    github.add(URL, MERGED, &[]);
+    github.add(URL, MERGED, &["src/lib.rs"]);
     let github = Arc::new(github);
     let cache = TempDir::new().expect("a folder");
     let known = Known::new(cache.path());

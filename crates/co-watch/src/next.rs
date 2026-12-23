@@ -1,18 +1,18 @@
 //! A member's next moves on open tasks, the asks it owes an answer, the closed tasks it owes its answer on and its
 //! move PRs red at their head: what `co next` prints, each task read as the owner watch reads it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Refusal, Row, TaskId};
+use co_core::{MergeTable, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
 use co_github::{ByPr, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::queue::{Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
-use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _};
+use co_store::task::{Carries, Judge, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -71,6 +71,8 @@ pub struct Move {
 pub enum Unknown {
     /// Its merge state, which says whether its merge or its author moves next.
     Merge,
+    /// The files it changes, which say whose merge it is.
+    Files,
     /// How CI stands at its head.
     Ci,
     /// Which earlier verdicts count at its head, which says whose move it is.
@@ -81,6 +83,7 @@ impl fmt::Display for Unknown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Unknown::Merge => "GitHub did not tell its merge state, so its move may be another's",
+            Unknown::Files => "GitHub did not list its files, so whose merge it is is not known",
             Unknown::Ci => "GitHub did not tell how CI stands at its head",
             Unknown::Carry => "GitHub did not tell which earlier verdicts count, so whose move it is is not known",
         })
@@ -297,36 +300,37 @@ impl Around<'_> {
 }
 
 /// What GitHub and the merge table tell the owner watch: the merge state of each PR at its merge turn, read in one
-/// batch, and who merges it, by its repo.
-struct Merging<'r> {
-    table: &'r MergeTable,
+/// batch, and who merges it, by the files it changes.
+#[derive(Default)]
+struct Merging {
     states: ByPr<MergeState>,
-    /// The PRs at their merge turn whose merge state GitHub did not tell.
-    untold: BTreeSet<String>,
+    /// Who merges each open one whose files GitHub listed.
+    mergers: BTreeMap<String, Merger>,
+    /// The PRs at their merge turn GitHub did not tell all of, each with what.
+    untold: BTreeMap<String, Unknown>,
 }
 
-impl<'r> Merging<'r> {
+impl Merging {
     /// The merge states of `open`'s PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
     /// whose turn the carry cannot tell is not at it: its task's owners tell it unread.
-    fn read<C: Carries + ?Sized>(reads: &Reads<'r>, open: &[&Task], carry: &mut C) -> Merging<'r> {
-        let mut merging = Merging {
-            table: reads.merge,
-            states: ByPr::new(),
-            untold: BTreeSet::new(),
-        };
+    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, open: &[&Task], carry: &mut C) -> Merging {
+        let mut merging = Merging::default();
         let mut at_merge = Vec::new();
         for task in open {
             let mut turns = task.turns(carry);
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
-                if turns.complete(url).unwrap_or(false) {
-                    at_merge.push(url.clone());
+                let Ok(Some(turn)) = turns.turn(url) else { continue };
+                if turn.who == Who::Merge
+                    && let Ok(said) = turns.said(url, turn.sha.as_deref())
+                {
+                    at_merge.push((url.clone(), said));
                 }
             }
         }
         let Some(github) = reads.github else {
             return merging;
         };
-        let refs: Vec<PullRequestRef> = at_merge.iter().filter_map(|url| url.parse().ok()).collect();
+        let refs: Vec<PullRequestRef> = at_merge.iter().filter_map(|(url, _)| url.parse().ok()).collect();
         if !refs.is_empty() {
             match github.merge_states(&refs) {
                 Ok(states) => merging.states = states,
@@ -335,37 +339,56 @@ impl<'r> Merging<'r> {
                 }
             }
         }
-        let untold = at_merge.into_iter().filter(|url| merging.state(url).is_none());
-        merging.untold = untold.collect();
+        let judge = Judge {
+            table: reads.merge,
+            github,
+        };
+        for (url, said) in at_merge {
+            let Some(state) = merging.state(&url) else {
+                merging.untold.insert(url, Unknown::Merge);
+                continue;
+            };
+            let Ok(pr) = url.parse::<PullRequestRef>() else {
+                continue;
+            };
+            if state.state != PrState::Open {
+                continue;
+            }
+            match judge.ruling(&pr, &said) {
+                Ok(Ruling::Company) => {
+                    merging.mergers.insert(url, Merger::Manager);
+                }
+                Ok(Ruling::Owner(_)) => {
+                    merging.mergers.insert(url, Merger::Owner);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, %url, "co_watch::next::Merging::read: GitHub did not list its files");
+                    merging.untold.insert(url, Unknown::Files);
+                }
+            }
+        }
         merging
     }
 
-    /// The PRs of `task` at their merge turn whose merge state GitHub did not tell.
+    /// The PRs of `task` at their merge turn GitHub did not tell all of.
     fn unread(&self, task: &Task) -> Vec<Unread> {
         task.prs
             .keys()
-            .filter(|url| self.untold.contains(*url))
-            .map(|url| Unread {
+            .filter_map(|url| Some((url, self.untold.get(url)?)))
+            .map(|(url, unknown)| Unread {
                 task: task.id.clone(),
                 pr: url.clone(),
-                unknown: Unknown::Merge,
+                unknown: *unknown,
             })
             .collect()
     }
 }
 
-impl Merges for Merging<'_> {
-    /// The owner where a repo's PRs merge by the owner alone; else the manager, who merges a company repo's PRs on
-    /// their authors' merge lines. A link that names no PR is the owner's, so nobody else is rung for it.
-    fn owner(&self, url: &str, _state: Option<&MergeState>) -> Merger {
-        match url.parse::<PullRequestRef>() {
-            Ok(pr) if self.table.merger_of(&pr.repo) == MergedBy::Owner => Merger::Owner,
-            Ok(_) => Merger::Manager,
-            Err(error) => {
-                tracing::warn!(%error, %url, "co_watch::next::Merging::owner: the link names no PR");
-                Merger::Owner
-            }
-        }
+impl Merges for Merging {
+    /// The owner where the merge table makes it his; else the manager, who merges the company's on their authors' merge
+    /// lines.
+    fn owner(&self, url: &str, _state: Option<&MergeState>) -> Option<Merger> {
+        self.mergers.get(url).copied()
     }
 
     fn state(&self, url: &str) -> Option<MergeState> {

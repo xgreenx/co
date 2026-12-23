@@ -3,7 +3,7 @@
 use std::slice;
 
 use co_core::company::OWNER;
-use co_core::{Build, Changed, Config, Critical, HeldBy, MergeTable, Ruling};
+use co_core::{Build, Changed, Config, ConfigError, Critical, HeldBy, MergeTable, Ruling};
 
 /// Where the owner merges.
 const INFRA: &str = "acme/infra";
@@ -248,5 +248,57 @@ fn what_ci_runs_and_who_reviews_is_the_owners_where_no_row_names_it() {
             held_in(&table, repo, &[edited("docs/CODEOWNERS.md", &["one"])], &[]),
             None
         );
+    }
+}
+
+/// Break: hold the importance's paths of any repo, or none.
+#[test]
+fn a_row_that_names_an_importance_asks_for_the_paths_routing_gives_it() {
+    const COMPANY: &str = "ada/company";
+    let gate = [edited("build/routing.toml", &["next"])];
+    let asked = HeldBy::Asked {
+        role: "security-auditor".to_owned(),
+        check: "not-critical".to_owned(),
+    };
+    assert_eq!(
+        held(COMPANY, &gate, &[]),
+        Some(("build/routing.toml".to_owned(), asked))
+    );
+    assert_eq!(held(COMPANY, &gate, &[("security-auditor", "not-critical")]), None);
+    // The importance `design` holds this one.
+    assert_eq!(held(COMPANY, &[edited("build/roles.toml", &["next"])], &[]), None);
+    assert_eq!(held(ENGINE, &gate, &[]), None);
+}
+
+/// Break: leave the row without paths and go on.
+#[test]
+fn an_importance_no_path_has_does_not_load_and_every_change_is_the_owners_until_routing_is_read() {
+    let table = TWICE.replace(r#"globs = ["docs/*.md"]"#, r#"importance = "gate""#);
+    let alone: MergeTable = toml::from_str(&table).expect("a merge table");
+    let repo = ENGINE.parse().expect("a repo");
+    assert_eq!(
+        alone.ruling(&repo, &[edited("src/lib.rs", &["next"])], |_, _| true),
+        Ruling::Owner(Critical::UnknownImportance("gate".to_owned()))
+    );
+
+    let folder = tempfile::tempdir().expect("a folder");
+    for name in ["routing.toml", "approvals.toml"] {
+        let text = Build::compiled().text(name).expect("the sample's table");
+        let text = text.replace("\nimportance = \"gate\"\nrole", "\nimportance = \"gaet\"\nrole");
+        std::fs::write(folder.path().join(name), text).expect("it writes");
+    }
+    let refused = Config::load(&Build::at(folder.path())).expect_err("no path has it");
+    assert!(
+        matches!(&refused, ConfigError::Unknown { named, .. } if named == &["gaet"]),
+        "{refused}"
+    );
+}
+
+/// Break: let `importance` win over `globs`, or take a row with neither.
+#[test]
+fn an_asked_row_names_its_paths_in_one_way() {
+    let globs = r#"globs = ["docs/*.md"]"#;
+    for row in ["", "globs = [\"docs/*.md\"]\nimportance = \"gate\""] {
+        toml::from_str::<MergeTable>(&TWICE.replace(globs, row)).expect_err(row);
     }
 }
