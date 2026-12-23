@@ -1,0 +1,47 @@
+import { expect, test } from './open.js'
+
+test('each wish stands under its heading with how far it is', async ({ company, page }, info) => {
+  await company.open()
+  await page.getByRole('link', { name: 'Wishes' }).click()
+  const view = page.getByRole('region', { name: 'Wishes' })
+  await expect(view.getByRole('heading')).toHaveText([
+    '2 in work, 1 with you, 1 live, 1 dropped',
+    'What you do on the page',
+    'The shop',
+  ])
+  await expect(view.getByRole('listitem')).toHaveText([
+    'live1. Close a day 2 MayThe calendar shows it grey at once.Pull request 12 of site, Pull request 14 of site',
+    'in work1. A calendar of the days without delivery 1 May, 10:001 of 2 rows done. The list says: planned.',
+    'in work2. Stops by the sea1 of 1 row done. Every row is done, and nobody has called it live yet.',
+    'with you3. A second colourNo plan has its row Colour of Garden shop.',
+    'dropped: nobody asked for one4. A paper catalogue',
+  ])
+  const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  expect(wider).toBe(false)
+  await page.screenshot({ path: info.outputPath('wishes.png'), fullPage: true })
+})
+
+test('wishes are read while their view is open, and a link keeps the focus', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  expect(company.reads()).not.toContain('page.wishes')
+  await page.getByRole('link', { name: 'Wishes' }).click()
+  const link = page.locator('#wishes').getByRole('link').first()
+  await link.focus()
+  company.answers['page.waits']!.hidden = 7
+  company.move('waits')
+  await expect(page.locator('#count')).toContainText('7 of them not shown here')
+  await expect(link).toBeFocused()
+  company.answers['page.wishes']!.unread = 1
+  company.move('store')
+  await expect(page.locator('#wishes')).toContainText('1 plan can\u2019t be read: those wishes stand as the list has them.')
+})
+
+test('an empty list and one without an answer say so', async ({ company, page }) => {
+  company.answers['page.wishes'] = { wishes: [], unread: 0 }
+  await company.open('/#wishes')
+  await expect(page.locator('#wishes')).toHaveText('No wish is on the list.')
+  delete company.answers['page.wishes']
+  company.move('store')
+  await expect(page.locator('#wishes')).toHaveText('Your wishes have no answer now.')
+})

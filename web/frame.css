@@ -47,6 +47,23 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 #versions .apart td { font-weight: 700; }
 #versions a { color: inherit; }
 
+/* The wishes, each with its state first */
+#wishes { max-width: 52rem; margin: 0 auto; }
+#wishes h2 { margin: 0 0 1rem; font-size: var(--t-ask); }
+#wishes h3 { margin: 1.8rem 0 0.2rem; font-size: 1rem; }
+#wishes ul { margin: 0; padding: 0; list-style: none; }
+#wishes li { display: grid; grid-template-columns: 9rem minmax(0, 1fr) max-content; gap: 0 1rem; padding: 0.7rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#wishes li > :nth-child(1) { color: var(--quiet); }
+#wishes li p { grid-column: 2 / -1; margin: 0.2rem 0 0; }
+#wishes li .live, #wishes li .done { color: var(--ink); }
+#wishes li .in-work { color: var(--ink); font-weight: 600; }
+#wishes li .with-you { color: var(--you); font-weight: 600; }
+#wishes a { color: inherit; }
+@media (width < 40rem) {
+  #wishes li { grid-template-columns: minmax(0, 1fr); }
+  #wishes li p { grid-column: 1; }
+}
+
 /* The roles beside the one that is read */
 #roles:not([hidden]) { display: grid; grid-template-columns: 13rem minmax(0, 46rem); justify-content: center; gap: 0 2.5rem; }
 #roles > .none { grid-column: 1 / -1; }

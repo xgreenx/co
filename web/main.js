@@ -12,6 +12,7 @@ import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
+import { wishes } from './wishes.js'
 
 /** @import { Marks, Parts } from './answers.js' */
 
@@ -44,6 +45,7 @@ const list = waitsPage(byId('waits'), acts, several)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
 const setups = roles(byId('roles'))
+const hopes = wishes(byId('wishes'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -52,6 +54,7 @@ const VIEWS = /** @type {const} */ ([
   ['priorities', 'to-priorities'],
   ['versions', 'to-versions'],
   ['roles', 'to-roles'],
+  ['wishes', 'to-wishes'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -87,6 +90,7 @@ function draw() {
   second.check()
   ranks.update(parts)
   pins.update(parts)
+  hopes.update(parts)
   drawRole()
   drawView()
   drawCard()
@@ -174,6 +178,7 @@ async function take(part, route, signal) {
  */
 function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
+  if (view === 'wishes') readBeside('wishes', 'page.wishes')
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
 }
 
