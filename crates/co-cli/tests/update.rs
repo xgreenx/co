@@ -1447,6 +1447,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "notes.toml",
             "projects.toml",
             "recall.toml",
+            "shell.toml",
             "triggers.toml"
         ]
     );

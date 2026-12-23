@@ -17,6 +17,7 @@ use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
 
+use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
@@ -90,6 +91,8 @@ pub enum Setting {
     Routing,
     /// The workflows whose runs are watched.
     Runs,
+    /// The members whose Bash lines are put right where zsh would misread them.
+    Shell,
     /// The hints a session gets at a certain command or output.
     Triggers,
     /// The tool servers of a woken member.
@@ -98,7 +101,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 19] = [
+    pub const ALL: [Setting; 20] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
@@ -116,6 +119,7 @@ impl Setting {
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
+        Setting::Shell,
         Setting::Triggers,
         Setting::Wake,
     ];
@@ -140,6 +144,7 @@ impl Setting {
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
+            Setting::Shell => "shell.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Wake => "wake.toml",
         }
@@ -155,6 +160,7 @@ impl Setting {
                 | Setting::Notes
                 | Setting::Projects
                 | Setting::Recall
+                | Setting::Shell
                 | Setting::Triggers
         )
     }
@@ -198,6 +204,7 @@ impl Setting {
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(Watched::load(&path)?),
+            Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Wake => drop(build.wake_servers()?),
         }
