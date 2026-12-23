@@ -198,11 +198,15 @@ impl Buttons {
             };
             let last = press.seen.as_ref().map(|read| &read.seen);
             let seen = match last {
-                // Its next step was never written down, so it did not start.
-                Some(Seen::Done { .. }) => Seen::NotDone {
+                Some(done @ Seen::Done { .. }) => done.clone(),
+                _ => self.acting.seen(&act, &press.step.before, press.run()),
+            };
+            let seen = match seen {
+                // The step after it was never written down, so it did not start.
+                Seen::Done { .. } if press.goes_on() => Seen::NotDone {
                     why: "The approval is given. The daemon stopped before the merge was started.".to_owned(),
                 },
-                _ => self.acting.seen(&act, &press.step.before, press.run()),
+                seen => seen,
             };
             if last != Some(&seen) {
                 self.tell(n, seen);
@@ -268,7 +272,7 @@ impl Buttons {
             let notice = listed.zip(mailroom.press(n)).and_then(|(item, press)| {
                 let page = press.act().map(|act| act.page()).unwrap_or_default();
                 Some(match &seen {
-                    Seen::Done { link } if !press.goes_on() => {
+                    Seen::Done { link, .. } if !press.goes_on() => {
                         let link = link.as_ref().unwrap_or(&page);
                         Awaited::off(
                             &item.by,
@@ -335,10 +339,13 @@ impl Begun {
             let Some(next) = steps.get(step).filter(|_| done) else {
                 return;
             };
-            match buttons.next(&item, step, next) {
-                Ok(written) => now = written,
-                Err(why) => return buttons.tell(item.n, Seen::NotDone { why: why.to_string() }),
-            }
+            now = match buttons.next(&item, step, next) {
+                Ok(written) => written,
+                Err(why) => {
+                    let why = format!("The approval is given, and the merge was not started: {why}");
+                    return buttons.tell(item.n, Seen::NotDone { why });
+                }
+            };
         }
     }
 }

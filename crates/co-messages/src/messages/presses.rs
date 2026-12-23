@@ -68,11 +68,11 @@ impl Press {
             };
         };
         match seen {
-            Seen::Done { link } if !self.goes_on() => Stand::Done {
+            Seen::Done { link, .. } if !self.goes_on() => Stand::Done {
                 at: *at,
                 link: link.clone().unwrap_or_else(page),
             },
-            Seen::Done { link } => Stand::Pressed {
+            Seen::Done { link, .. } => Stand::Pressed {
                 at: self.since,
                 link: link.clone(),
             },
