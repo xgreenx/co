@@ -28,7 +28,7 @@ co-usage.workspace = true
 hex.workspace = true
 # hmac and sha2: the webhook's HMAC-SHA256 over a delivery's body, checked in constant time.
 hmac.workspace = true
-# httparse: the head of a webhook delivery's HTTP/1.1 request.
+# httparse: the head of an HTTP/1.1 request.
 httparse.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 # libc: the pid_t type, the ESRCH constant, and the open flags O_NOFOLLOW, O_NONBLOCK and O_EVTONLY; the workspace
