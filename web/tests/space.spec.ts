@@ -131,6 +131,16 @@ test('what the members do is read in 3D alone, and only as far as it moved', asy
   await expect.poll(life).toEqual(['msg.traffic'])
 })
 
+test('a member has its name near by, and none from far', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await expect(page.locator('.space-name')).toHaveCount(0)
+  const words = await middle(page, '.space-title[data-task="T-0001"]')
+  await page.mouse.move(words.x, words.y)
+  for (let i = 0; i < 60; i++) await page.mouse.wheel(0, -60)
+  await expect(page.locator('.space-name:not(.space-unseen)', { hasText: 'dev-1' })).toBeVisible()
+})
+
 test('a member flies to the task whose row it takes', async ({ company, page }) => {
   await company.open()
   const { 'page.tasks': tasks, 'page.members': members } = company.answers

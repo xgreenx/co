@@ -2,13 +2,13 @@
 // stands. From far each is a dot, faint until it flies.
 
 import { BufferAttribute, BufferGeometry, Points, ShaderMaterial } from '../../three/three.js'
+import { MEMBER } from '../look.js'
 import { MIXED } from './square.js'
 
 /** @import { Flock } from '../look.js' */
 
 const MOST = 256
-/** Half of a dart's length, and the least of it on the screen, px. */
-const LONG = 1.2
+/** The least half length of a dart on the screen, px. */
 const LEAST = 1.5
 /** Each state's number in the shader. */
 const STATES = { rest: 0, wait: 1, work: 2, way: 3, ask: 4 }
@@ -35,7 +35,7 @@ void main() {
   vec3 ahead = mat3(viewMatrix) * normalize(looks.xyz + vec3(1e-6, 0., 0.));
   way = length(ahead.xy) > .05 ? normalize(ahead.xy) : vec2(1., 0.);
   gl_Position = projectionMatrix * at;
-  px = ${LONG.toFixed(2)} * projectionMatrix[1][1] * high * .5 / gl_Position.w;
+  px = ${MEMBER.toFixed(2)} * projectionMatrix[1][1] * high * .5 / gl_Position.w;
   near = smoothstep(3., 9., px);
   px = max(${LEAST.toFixed(1)}, px);
   state = looks.w;

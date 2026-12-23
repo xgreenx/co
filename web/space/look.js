@@ -50,3 +50,5 @@
 /** From this radius on the screen a planet is drawn itself; at `GONE` its light from far has given way to it. */
 export const FULL = 5
 export const GONE = 12
+/** Half of a member's length; a planet's radius is 10. */
+export const MEMBER = 1.2

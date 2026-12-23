@@ -14,6 +14,7 @@ import { ground } from './ground.js'
 import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
 import { plain } from './look/plain.js'
+import { names } from './names.js'
 import { ring } from './ring.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
@@ -23,6 +24,7 @@ import { view } from './view.js'
 /** @import { Places } from '../map/places.js' */
 /** @import { Thing } from './hands.js' */
 /** @import { Look, Planet } from './look.js' */
+/** @import { Flier } from './members.js' */
 /** @import { Title } from './titles.js' */
 
 /**
@@ -95,6 +97,7 @@ export function space(place, open, lost, look = plain) {
   place.classList.add('space')
   place.append(sky, outside.layer, home, none)
   const setTitles = titles()
+  const named = names(layer)
 
   /** @type {Thing} */
   const sun = { title: sunTitle, at: new Vector3(), seenAt: new Vector3(), radius: SUN, px: 0, x: 0, y: 0, seen: false }
@@ -247,8 +250,8 @@ export function space(place, open, lost, look = plain) {
     const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: one.awake }))
     small.frame(lights, V.eye, V.size.h, clock)
     const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
-    const flown = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
-    write()
+    const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
+    write(members.drawn)
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -256,7 +259,7 @@ export function space(place, open, lost, look = plain) {
     }
     if (blunt) resize()
     if (!travels() || alone > GONE_MS) return
-    const a = alone < TOUCHED_MS || flown ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
+    const a = alone < TOUCHED_MS || members.flies ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
     timer = window.setTimeout(ask, 1000 / a - 10)
   }
 
@@ -271,7 +274,8 @@ export function space(place, open, lost, look = plain) {
     }
   }
 
-  function write() {
+  /** @param {Flier[]} fliers the members in the picture */
+  function write(fliers) {
     const { w, h } = V.size
     /** @param {Thing} thing */
     const inside = ({ seen, x, y }) => seen && x > 0 && x < w && y > 0 && y < h
@@ -310,6 +314,7 @@ export function space(place, open, lost, look = plain) {
     const shown = [
       { element: sunTitle, spots: inside(sun) ? sunSpots : [], discs, always: true },
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
+      ...named(fliers, V),
     ]
     const covered = [homeBox()]
     const written = setTitles(shown, covered)

@@ -44,7 +44,7 @@ export function crowd(flock, spot) {
       if (life.day && life.moves) all.play(acts(life.day.events, life.moves.messages), seen ? Date.now() : Infinity)
     },
     /**
-     * Whether one of them flies.
+     * Who is drawn, and whether one of them flies.
      * @param {number} dt seconds
      * @param {boolean} still each is where it belongs at once
      * @param {Ball[]} balls what may stand before a member
@@ -54,8 +54,9 @@ export function crowd(flock, spot) {
      */
     frame(dt, still, balls, eye, height, seconds) {
       const fliers = all.step(dt, still)
-      flock.frame(fliers.filter(({ at }) => !balls.some((ball) => hides(ball, at, eye.position))), eye, height, seconds)
-      return fliers.some(({ state }) => state === 'way')
+      const drawn = fliers.filter(({ at }) => !balls.some((ball) => hides(ball, at, eye.position)))
+      flock.frame(drawn, eye, height, seconds)
+      return { drawn, flies: fliers.some(({ state }) => state === 'way') }
     },
     close: flock.close,
   }
