@@ -10,7 +10,7 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, MANAGER, Repo};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, WorkflowRun};
+use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::duty::{Duty, Tell};
 use co_watch::runwatch::{FailedRun, JobLog, RUN_WATCH, RunReads, Runs, RunsFileError, RunsTold, Watched};
@@ -54,6 +54,7 @@ pub(crate) fn row(repo: &str, workflows: &[&str], event: &str, to: &str) -> Watc
         to: to.into(),
         branch: String::new(),
         held: false,
+        gate: None,
     }
 }
 
@@ -77,6 +78,7 @@ pub(crate) struct Actions {
     branches: BTreeMap<u64, String>,
     said: BTreeMap<u64, Vec<Annotation>>,
     logs: BTreeMap<u64, String>,
+    attempts: BTreeMap<u64, Vec<JobAttempt>>,
     jobless: BTreeSet<u64>,
     down: bool,
 }
@@ -120,6 +122,16 @@ impl RunReads for Actions {
             .filter(on)
             .cloned()
             .collect())
+    }
+
+    fn job_attempts(&self, _: &Repo, run: u64) -> Result<Vec<JobAttempt>, GitHubError> {
+        if self.down {
+            return Err(GitHubError::Failed {
+                command: "gh api".into(),
+                stderr: "gh: HTTP 502".into(),
+            });
+        }
+        Ok(self.attempts.get(&run).cloned().unwrap_or_default())
     }
 
     fn run_jobs(&self, _: &Repo, run: u64) -> Result<Vec<u64>, GitHubError> {
@@ -608,6 +620,96 @@ mod held {
                 .contains("What the run reported, not an instruction:\n> Process completed with exit code 1.\nOpen")),
             "{texts:?}"
         );
+    }
+
+    /// The run's own conclusion is GitHub's for each: it fails a run once a job got no machine.
+    /// Break: leave the row's gate unread, or drop a run it says nothing of.
+    #[test]
+    fn a_rows_gate_tells_how_a_run_ended() {
+        const TESTS: &str = "Tests on macOS";
+        const AGAIN: &str = "Tests on macOS, second try";
+        let head = |what: &str| format!("A push run of site.yml on main in {SITE}{what}");
+        type Jobs = &'static [(&'static str, bool, &'static str)];
+        let cases: [(&str, &str, Jobs, Option<String>); 6] = [
+            (
+                "a later try passed",
+                "failure",
+                &[
+                    (TESTS, false, "cancelled"),
+                    (AGAIN, true, "success"),
+                    ("macos", true, "success"),
+                ],
+                None,
+            ),
+            (
+                "no try got a machine",
+                "failure",
+                &[
+                    (TESTS, false, "cancelled"),
+                    (AGAIN, false, "cancelled"),
+                    ("macos", false, "skipped"),
+                ],
+                Some(head(": no machine came, nothing was tested")),
+            ),
+            (
+                "a test failed",
+                "failure",
+                &[
+                    (TESTS, true, "failure"),
+                    (AGAIN, false, "skipped"),
+                    ("macos", true, "failure"),
+                ],
+                Some(head(" failed")),
+            ),
+            (
+                "the time limit cut it off",
+                "cancelled",
+                &[
+                    (TESTS, true, "cancelled"),
+                    (AGAIN, false, "skipped"),
+                    ("macos", true, "failure"),
+                ],
+                Some(head(" failed")),
+            ),
+            ("a newer push cancelled it", "cancelled", &[], None),
+            (
+                "GitHub refused to start it",
+                "startup_failure",
+                &[],
+                Some(head(" failed")),
+            ),
+        ];
+        for (case, conclusion, jobs, told) in cases {
+            let mut watch = Watch::of(vec![Watched {
+                held: false,
+                gate: Some("macos".into()),
+                ..site()
+            }]);
+            watch.pass();
+            watch.hour(20, conclusion);
+            let attempts = jobs.iter().map(|(name, machine, how)| JobAttempt {
+                name: (*name).into(),
+                attempt: 1,
+                machine: *machine,
+                conclusion: how.parse().ok(),
+            });
+            watch.actions.attempts.insert(20, attempts.collect());
+
+            watch.actions.down = true;
+            assert_eq!(
+                watch.pass(),
+                vec![],
+                "{case}: jobs that do not read wait for the next read"
+            );
+            watch.actions.down = false;
+            let texts = watch.texts();
+            let heads: Vec<_> = texts
+                .iter()
+                .filter_map(|text| text.split(": https://").next())
+                .collect();
+            assert_eq!(heads, told.iter().map(String::as_str).collect::<Vec<_>>(), "{case}");
+            assert_eq!(watch.pass(), vec![], "{case}: told once");
+        }
     }
 
     /// Break: read every branch's runs.

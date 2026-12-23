@@ -1,0 +1,60 @@
+{
+    "jobs": [
+        {
+            "completed_at": "2026-12-23T06:22:21Z",
+            "conclusion": "cancelled",
+            "id": 158354928983,
+            "name": "Lints and tests on macOS",
+            "run_attempt": 1,
+            "run_id": 51264710235,
+            "runner_id": 1000007603,
+            "started_at": "2026-12-23T06:20:04Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-23T06:22:28Z",
+            "conclusion": "failure",
+            "id": 158356197896,
+            "name": "macos",
+            "run_attempt": 1,
+            "run_id": 51264710235,
+            "runner_id": 1000007608,
+            "started_at": "2026-12-23T06:22:26Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-23T06:22:21Z",
+            "conclusion": "skipped",
+            "id": 158356198956,
+            "name": "Lints and tests on macOS, second try",
+            "run_attempt": 1,
+            "run_id": 51264710235,
+            "runner_id": null,
+            "started_at": "2026-12-23T06:22:22Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-23T06:22:21Z",
+            "conclusion": "skipped",
+            "id": 158356199479,
+            "name": "Lints and tests on macOS, third try",
+            "run_attempt": 1,
+            "run_id": 51264710235,
+            "runner_id": null,
+            "started_at": "2026-12-23T06:22:22Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-23T06:22:22Z",
+            "conclusion": "skipped",
+            "id": 158356200185,
+            "name": "No macOS machine came, nothing was tested",
+            "run_attempt": 1,
+            "run_id": 51264710235,
+            "runner_id": null,
+            "started_at": "2026-12-23T06:22:22Z",
+            "status": "completed"
+        }
+    ],
+    "total_count": 5
+}
