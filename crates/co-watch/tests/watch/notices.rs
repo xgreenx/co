@@ -2285,7 +2285,7 @@ fn comments_from_outside_give_one_link_an_hour_and_no_read() {
 #[test]
 fn a_contributor_is_asked_about_once_and_heard_as_a_member_when_it_is_one() {
     let github = FakeGitHub {
-        by_insiders: [PostId::Comment(1)].into(),
+        by_insiders: [(PostId::Comment(1), true), (PostId::Comment(3), false)].into(),
         conversations: conversation(vec![comment("bo", 1)]),
         ..merged()
     };
@@ -2306,6 +2306,22 @@ fn a_contributor_is_asked_about_once_and_heard_as_a_member_when_it_is_one() {
     watched.event(Kind::IssueComment, Some(9));
     assert_eq!(watched.next(), watched.commented("bo", 5));
     assert_eq!(github.writer_reads.load(Ordering::Relaxed), 2);
+}
+
+/// Break: keep a post whose writer GitHub gives no answer on, and each event after it asks again.
+#[test]
+fn a_contributor_s_deleted_comment_is_linked_and_not_asked_about_again() {
+    let github = FakeGitHub {
+        conversations: conversation(vec![comment("bo", 2)]),
+        ..merged()
+    };
+    let watched = Watched::of(github);
+
+    assert_eq!(watched.ask(&outside(By::Contributor(41), 1)), Reply::Answer(()));
+    assert_eq!(watched.next(), watched.linked(1));
+    watched.event(Kind::IssueComment, Some(9));
+    assert_eq!(watched.next(), watched.commented("bo", 2));
+    assert_eq!(watched.ground.github.writer_reads.load(Ordering::Relaxed), 1);
 }
 
 /// Break: drop news whose GitHub read failed, and the comment is never told.

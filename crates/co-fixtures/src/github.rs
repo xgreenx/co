@@ -82,8 +82,8 @@ pub struct FakeGitHub {
     pub conversations: Mutex<BTreeMap<String, Vec<Note>>>,
     /// How often a conversation was read whole.
     pub conversation_reads: AtomicUsize,
-    /// What the repository's own people posted, of what is asked for alone.
-    pub by_insiders: BTreeSet<PostId>,
+    /// Whether one of the repository's own people wrote each post that is asked for alone; a post not here is deleted.
+    pub by_insiders: BTreeMap<PostId, bool>,
     /// How often one post was asked for its writer.
     pub writer_reads: AtomicUsize,
     /// Each repository's merge methods, lowercase; others allow all three.
@@ -700,7 +700,11 @@ impl GitHub for FakeGitHub {
 
     fn by_insider(&self, _: &PullRequestRef, posted: PostId) -> Result<bool> {
         self.writer_reads.fetch_add(1, Ordering::Relaxed);
-        Ok(self.by_insiders.contains(&posted))
+        let insider = self.by_insiders.get(&posted).copied();
+        insider.ok_or_else(|| GitHubError::Failed {
+            command: "gh api".into(),
+            stderr: "Not Found (HTTP 404)".into(),
+        })
     }
 
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
