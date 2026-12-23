@@ -36,12 +36,14 @@ pub struct Carried {
     pub judged: Mutex<Judged>,
 }
 
-/// The messages judged by one judge, with the tasks' repositories as they stood: a bare number names a pull request of
-/// one of them.
+/// The messages judged by one judge, with the tasks' repositories and the recipients' names as they stood: a bare number
+/// names a pull request of one of the repositories, and a name may itself be what the page never shows.
 #[derive(Default)]
 pub struct Judged {
     by: Option<Arc<PageScreen>>,
     repos: BTreeMap<TaskId, Vec<Repo>>,
+    /// Each recipient's name, by its id.
+    called: BTreeMap<String, String>,
     /// Those of the last answer's window and its open asks, and what they come after that was judged since.
     messages: HashMap<MessageId, Seen>,
 }
@@ -63,6 +65,7 @@ struct Judge<'j> {
     directory: &'j Directory,
     repos: &'j BTreeMap<TaskId, Vec<Repo>>,
     screen: &'j PageScreen,
+    called: &'j mut BTreeMap<String, String>,
     messages: &'j mut HashMap<MessageId, Seen>,
 }
 
@@ -85,6 +88,9 @@ impl Judge<'_> {
             chain.push(sent);
         }
         for sent in chain.into_iter().rev() {
+            for to in &sent.to {
+                self.called.insert(to.clone(), self.directory.label(to).to_owned());
+            }
             hidden = hidden || self.names(&sent);
             let seen = match hidden {
                 true => Seen::Hidden,
@@ -95,7 +101,7 @@ impl Judge<'_> {
         Ok(self.messages.get(&id))
     }
 
-    /// Whether `sent` names what the page never shows in any of its fields.
+    /// Whether `sent` names what the page never shows in any of its fields or a recipient's name.
     fn names(&self, sent: &Sent) -> bool {
         let repos: Vec<Repo> = TaskId::named_in(&sent.text)
             .filter_map(|task| self.repos.get(&task))
@@ -105,7 +111,8 @@ impl Judge<'_> {
         let meeting = sent.meeting.as_ref().map(ToString::to_string);
         let fields = [&sent.text, &sent.address, &sent.name, &sent.sender];
         let texts = fields.into_iter().chain(&sent.to).chain(&meeting);
-        self.screen.names(texts.map(String::as_str), &repos)
+        let called = sent.to.iter().map(|to| self.directory.label(to));
+        self.screen.names(texts.map(String::as_str).chain(called), &repos)
     }
 
     /// The name `text` is; none for a session's id, which a member without a name goes by in the log.
@@ -204,14 +211,21 @@ impl Serves for Carried {
 
         let mut judged = self.judged.lock().unwrap_or_else(PoisonError::into_inner);
         let same = judged.by.as_ref().is_some_and(|by| Arc::ptr_eq(by, &screen));
-        if !same || judged.repos != repos {
+        let renamed = judged.called.iter().any(|(id, name)| directory.label(id) != name);
+        if !same || renamed || judged.repos != repos {
             *judged = Judged {
                 by: Some(Arc::clone(&screen)),
                 repos,
+                called: BTreeMap::new(),
                 messages: HashMap::new(),
             };
         }
-        let Judged { repos, messages, .. } = &mut *judged;
+        let Judged {
+            repos,
+            called,
+            messages,
+            ..
+        } = &mut *judged;
         let asked: HashSet<MessageId> = open.iter().map(|ask| ask.id).chain(all).collect();
         messages.retain(|id, _| asked.contains(id));
         let mut judge = Judge {
@@ -219,6 +233,7 @@ impl Serves for Carried {
             directory: &directory,
             repos,
             screen: &screen,
+            called,
             messages,
         };
         let unread = |error: MailroomError| Refusal::new(format!("a message does not read: {error}"));
