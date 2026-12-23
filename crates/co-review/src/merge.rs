@@ -174,18 +174,17 @@ impl State {
 
     /// What whoever merges reads first, but for what came before the look they `read`.
     pub(crate) fn unread(&self, read: Option<At>) -> impl Iterator<Item = String> {
-        let seen = |at: At| read.is_some_and(|read| at < read);
         let points: String = self
-            .open_points(seen)
+            .open_points(|at| read.is_some_and(|read| at <= read))
             .into_iter()
             .map(|note| Quoted(note).to_string())
             .collect();
         let points = (!points.is_empty()).then(|| format!("open points of the repo's people:\n{}", points.trim_end()));
-        let objections = self.objections(seen);
+        let objections = self.objections(|_| read.is_some());
         let objections = objections.map(|reviewers| format!("changes asked, with no verdict since: {reviewers}"));
         // GitHub gives no time for a check that still runs, nor for a failure it does not name: any look read those.
         let checks = self.owed_checks().filter(|_| match self.standing.ci.last_failed {
-            Some(failed) => !seen(failed),
+            Some(_) => read.is_none(),
             None => read.is_none(),
         });
         let owed = [points, objections, checks];
@@ -275,7 +274,7 @@ impl Company<'_> {
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
             let held = verdict.role == MANAGER && verdict.sha == sha.as_str();
-            let read = look.is_some_and(|look| verdict.at < look);
+            let read = look.is_some();
             verdict.decision == Decision::Changes && (held || !read)
         });
         match stops.next() {

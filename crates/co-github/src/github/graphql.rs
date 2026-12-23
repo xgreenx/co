@@ -482,7 +482,7 @@ impl Ci {
             failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
             refused: first_of_each(contexts.iter().filter(|c| refused(c)).map(Context::name)),
             failed: failed().min(),
-            last_failed: failed().max(),
+            last_failed: failed().min(),
             cancelled: first_of_each(
                 contexts
                     .iter()
