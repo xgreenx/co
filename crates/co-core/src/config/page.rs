@@ -1,4 +1,5 @@
-//! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, and the page's look.
+//! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, the page's look, and the
+//! file that keeps the builds quiet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -56,6 +57,8 @@ pub(crate) struct PageFile {
     creatures: BTreeMap<String, String>,
     #[serde(default)]
     orbits: BTreeMap<Orbit, String>,
+    /// The file that keeps this machine's builds quiet while it stands.
+    pub(crate) quiet: Option<String>,
     /// Where the report of the pinned versions is; none for a company without one.
     pub(crate) versions: Option<VersionsReport>,
 }

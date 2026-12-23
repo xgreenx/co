@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
+use crate::home::Home;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
@@ -163,6 +164,18 @@ fn quoted(names: &[String]) -> String {
         .join(", ")
 }
 
+/// `path` as settings write it, with a `~/` at its start read as the user's home.
+fn expanded(path: String) -> Result<PathBuf, ConfigError> {
+    let Some(rest) = path.strip_prefix("~/") else {
+        return Ok(PathBuf::from(path));
+    };
+    let home = Home::of_user().map_err(|source| ConfigError::Read {
+        name: "the user database".to_owned(),
+        source,
+    })?;
+    Ok(home.path().join(rest))
+}
+
 impl From<ConfigError> for Refusal {
     fn from(error: ConfigError) -> Refusal {
         Refusal::new(error.to_string())
@@ -301,6 +314,16 @@ impl Build {
     pub fn page_look(&self) -> Result<PageLook, ConfigError> {
         let roles = self.toml::<Roles>("roles.toml")?.role;
         PageLook::of(self.toml(PAGE)?, roles.into_keys())
+    }
+
+    /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
+    /// none, and without `page.toml`.
+    pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {
+        let page: PageFile = match self.toml(PAGE) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+            read => read?,
+        };
+        page.quiet.map(expanded).transpose()
     }
 
     /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
