@@ -90,6 +90,7 @@ impl Refused {
             Refused::Request(RequestError::NoLength) => Some("no length"),
             Refused::Request(RequestError::TooLarge(_)) => Some("body too large"),
             Refused::Request(RequestError::Busy(_)) => Some("no room for the body"),
+            Refused::Request(RequestError::Unwanted) => Some("a body not wanted"),
             Refused::Request(RequestError::Trailing) => Some("bytes past the body"),
             Refused::Unsigned => Some("unsigned"),
             Refused::Forged => Some("wrong signature"),
