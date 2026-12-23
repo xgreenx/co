@@ -18,13 +18,13 @@ pub mod state;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use co_core::{PullRequestRef, Repo, Sha};
+use co_core::{PrState, PullRequestRef, Repo, Sha};
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Merged, Note, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Merged, Note, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.

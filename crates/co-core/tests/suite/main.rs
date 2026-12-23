@@ -15,6 +15,7 @@ mod json;
 mod launchd;
 mod launcher;
 mod plan;
+mod pr_state;
 mod realpath;
 mod refusal;
 mod replace;

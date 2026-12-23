@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Blocker, Body, Build, Config, Decision, Group, PrHeld, PrLinked, Resolved, Verdict};
+use co_core::{Blocker, Body, Build, Config, Decision, Group, PrHeld, PrLinked, PrState, Resolved, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, session, verdict_of};
-use co_github::{Head, Known, MergeState, MergeStatus, PrState};
+use co_github::{Head, Known, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_watch::approved::Approved;

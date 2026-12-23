@@ -24,10 +24,10 @@ use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked};
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, Refusal, SessionRecords, StaffLimits, System,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
     SystemClock, Unwound, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, Known, PrState};
+use co_github::{Carry, Gh, Known};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;

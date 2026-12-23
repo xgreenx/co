@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{CommandRunner, Repo, Sha};
-use co_github::{GitHub, ListedPr, PrState};
+use co_core::{CommandRunner, PrState, Repo, Sha};
+use co_github::{GitHub, ListedPr};
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 

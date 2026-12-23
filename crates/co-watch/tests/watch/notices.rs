@@ -5,14 +5,14 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Clock as _, Command, CommandRunner, Decision, Done, Env, FieldList, Home, IssueWatch, Limit,
-    MemberName, Never, PrHeld, PrLinked, PrSettled, PullRequestRef, Refusal, Routing, RunError, StaffLimits,
+    MemberName, Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError, StaffLimits,
     Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, Ci, Compare, GitHubReview, Head, Issue, IssueText, Login, Note, PrState,
+    ActionsRun, Activity, Asked, Association, Ci, Compare, GitHubReview, Head, Issue, IssueText, Login, Note,
     ReviewState, RollupState, RunEvent, RunStatus, SearchHit, SearchKind, Settlement,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
@@ -211,7 +211,7 @@ impl TaskSettles for Recording {
         for &(url, state) in states {
             let settled = PrSettled {
                 url: url.to_owned(),
-                state: state.to_string(),
+                state,
             };
             let writer = Writer {
                 session: &session(WATCHER),
@@ -1206,7 +1206,7 @@ fn a_merge_a_verdict_recorded_is_told_at_its_event() {
     let recorded = |folder: &TaskFolder, task: &Task| {
         let merged = PrSettled {
             url: URL.to_owned(),
-            state: "merged".to_owned(),
+            state: PrState::Merged,
         };
         folder
             .append(&task.id, &session("local_peer"), merged.into(), None)
@@ -1551,7 +1551,7 @@ fn a_reopened_pr_is_recorded_open_in_its_task() {
     let closed = |folder: &TaskFolder, task: &Task| {
         let settled = PrSettled {
             url: URL.to_owned(),
-            state: "closed".to_owned(),
+            state: PrState::Closed,
         };
         folder
             .append(&task.id, &session(WATCHER), settled.into(), None)

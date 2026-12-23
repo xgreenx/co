@@ -20,6 +20,7 @@ mod launchd;
 mod lenient;
 mod okapi;
 mod plan;
+mod pr_state;
 mod process;
 mod realpath;
 mod refusal;
@@ -57,6 +58,7 @@ pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
 pub use plan::{Plan, Row};
+pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HoldError, LauncherRecord, LauncherRoots,
     LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError, SessionRecord, SessionRecords,

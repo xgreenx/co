@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
-    Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PullRequestRef, ReposAdded, Scope, Verdict,
+    Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded, Scope,
+    Verdict,
 };
 use co_fixtures::github::opened;
 use co_fixtures::pr;
@@ -199,7 +200,7 @@ fn a_settled_pr_and_an_outside_author_s_keep_their_entry() -> Outcome {
     assert_eq!(outside.refused(), already(OTHER));
     let settled = PrSettled {
         url: URL.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     };
     desk.write_as("manager", settled)?;
     let merged = desk.co("architect").link(&desk.task, &Pr::at(URL)?);
@@ -530,7 +531,7 @@ fn a_hold_on_a_settled_pr_is_refused() -> Outcome {
     desk.co("developer").link(&desk.task, &Pr::at(OTHER)?)?;
     let settled = PrSettled {
         url: OTHER.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     };
     desk.write_as("manager", settled)?;
     let refusal = desk

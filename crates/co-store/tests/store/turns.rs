@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use indexmap::{IndexMap, IndexSet};
 
 use co_core::{
-    Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, RouteName,
-    Routed, Scope, StepTaken, Tags, Trigger, Unassigned, Verdict,
+    Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, PrState,
+    RouteName, Routed, Scope, StepTaken, Tags, Trigger, Unassigned, Verdict,
 };
 use co_store::roster::{Directory, Roster, Seating, Session};
 use co_store::task::{NoCarry, SinceSize, Task, Turn, Who};
@@ -169,11 +169,8 @@ impl Case {
         self.by(who, linked)
     }
 
-    fn settle(&mut self, url: &str, state: &str) -> &mut Case {
-        let settled = PrSettled {
-            url: url.into(),
-            state: state.into(),
-        };
+    fn settle(&mut self, url: &str, state: PrState) -> &mut Case {
+        let settled = PrSettled { url: url.into(), state };
         self.by("manager", settled)
     }
 
@@ -550,8 +547,8 @@ fn a_pr_a_person_merged_is_no_ones_turn_once_synced() {
     }
     let merging = case.woken("team-lead").map(|(_, turn)| turn.who);
     assert_eq!(merging, Some(Who::Merge), "approved: the team lead merges");
-    case.settle(URL, "merged");
-    let merged = (Who::Settled("merged".into()), Vec::new());
+    case.settle(URL, PrState::Merged);
+    let merged = (Who::Settled(PrState::Merged), Vec::new());
     assert_eq!(case.who(), merged, "merged outside the gate, recorded by the sync");
     assert!(
         case.woken("team-lead").is_none(),
@@ -563,9 +560,9 @@ fn a_pr_a_person_merged_is_no_ones_turn_once_synced() {
 fn a_closed_pr_is_no_ones_turn_once_synced() {
     let mut case = Case::new();
     case.verdict("developer", Decision::Approve, On::pr(HEAD, &[&["developer"]]));
-    case.settle(URL, "closed");
+    case.settle(URL, PrState::Closed);
     assert!(case.woken("peer").is_none(), "a closed PR waits for no review");
-    case.settle(URL, "open");
+    case.settle(URL, PrState::Open);
     let reopened = case.woken("peer").map(|(_, turn)| turn.who);
     assert_eq!(reopened, Some(Who::Reviewers), "reopened: its review turns start again");
 }

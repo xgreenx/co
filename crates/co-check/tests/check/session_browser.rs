@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 
 use co_check::{LiveToml, SessionBrowser};
-use co_core::{At, Build, Command, CommandRunner, Done, RunError};
+use co_core::{At, Build, Command, CommandRunner, Done, PrState, RunError};
 use co_fixtures::github::FakeGitHub;
-use co_github::{ActionsRun, Conclusion, ListedPr, Login, PrState, RunEvent, RunStatus};
+use co_github::{ActionsRun, Conclusion, ListedPr, Login, RunEvent, RunStatus};
 use jiff::{SignedDuration, Timestamp};
 
 const REPO: &str = "acme-labs/browser-tests";

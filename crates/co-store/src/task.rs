@@ -12,8 +12,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, PrSettled, Refusal, Resolved, Route, Row, TEAM_LEAD,
-    Verdict,
+    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, PrSettled, PrState, Refusal, Resolved, Route, Row,
+    TEAM_LEAD, Verdict,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ use thiserror::Error;
 
 use crate::roster::Session;
 
-pub use co_github::{Carries, CarryError, MergeState, NoCarry, PrState};
+pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
 pub(crate) use judged::Judged;
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
@@ -358,7 +358,7 @@ impl Task {
             Body::PrOutside(outside) => {
                 self.outside.insert(outside.url.clone(), outside.author.clone());
             }
-            Body::PrSettled(settled) if settled.state == "open" => {
+            Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
             }
             Body::PrSettled(settled) => {
@@ -433,7 +433,7 @@ impl Task {
     pub fn merged(&self, url: &str) -> bool {
         self.settled
             .get(url)
-            .is_some_and(|settled| settled.body.state.parse() == Ok(PrState::Merged))
+            .is_some_and(|settled| settled.body.state == PrState::Merged)
     }
 
     /// The PRs linked after its last step.
