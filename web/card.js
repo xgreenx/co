@@ -41,6 +41,7 @@ const ICONS = {
   close: 'M6 6l12 12M18 6L6 18',
   status: 'M12 3.5c3.500 2.300 5 5.500 5 9.500l-2.500 3h-5L7 13c0-4 1.500-7.200 5-9.500zM12 9v.01M9.500 19l-1 2M14.500 19l1 2',
   needs: 'M12 5v8M12 18v.01',
+  landed: 'M5 12.500l4.500 4.500L19 7.500',
   decisions: 'M4 6.500A2.500 2.500 0 016.500 4h11A2.500 2.500 0 0120 6.500v7a2.500 2.500 0 01-2.500 2.500H11l-5 4v-4.100M8.500 10l2.500 2.500 4.500-4.500',
   parts: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z',
   team: 'M9 11a3.500 3.500 0 100-7 3.500 3.500 0 000 7zM2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .8 3.200 2.700 3.500 5.500',
@@ -91,11 +92,17 @@ function tile(name, open) {
   const label = el('span', '', TITLES[name])
   const more = el('em', '')
   const body = el('div', 'body')
-  const place = el('section', `tile glass ${name}`, opener, el('div', 'what', icon(name), label, more), body)
+  const head = el('div', 'what', icon(name), label, more)
+  const place = el('section', `tile glass ${name}`, opener, head, body)
   return {
     place,
     opener,
-    label,
+    /** Its sign and its title. @param {keyof typeof ICONS} sign @param {string} title */
+    call(sign, title) {
+      if (label.textContent === title) return
+      label.textContent = title
+      head.firstChild?.replaceWith(icon(sign))
+    },
     more,
     body,
     /** @param {...(Node | string)} lines */
@@ -262,12 +269,15 @@ function urgent(one, acts, says) {
     const drawn = n === undefined ? undefined : acts.of(n, true, 'card')
     what.textContent = wait.what
     why.textContent = wait.details?.why ?? ''
-    const advice = recommend === null || says.answered(wait) ? [] : [el('p', 'advice', `We advise: ${recommend}`)]
+    // The button of the advised choice says so itself.
+    const marked = wait.details?.choices.some(({ say }) => say === recommend)
+    const advice = recommend === null || marked || says.answered(wait) ? [] : [el('p', 'advice', `We advise: ${recommend}`)]
     swap(act, el('div', '', ...(drawn ?? [...advice, ...(link ? ending(link) : []), ...says.wait(wait, 'tile')])), one.opener)
     const more = own.filter((other) => other !== wait && open(other)).length
     one.more.textContent = more ? `${more} more` : ''
     one.place.classList.toggle('landed', !open(wait))
-    one.label.textContent = open(wait) ? TITLES.needs : says.answered(wait) ? 'Answered' : 'You pressed'
+    if (open(wait)) one.call('needs', TITLES.needs)
+    else one.call('landed', says.answered(wait) ? 'Answered' : 'You pressed')
   }
 
   return {

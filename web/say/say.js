@@ -95,7 +95,10 @@ export function forms(ask, send, draw) {
       }
       const choices = (details?.choices ?? []).map(({ say }) => {
         const one = button(brief ? say : `Answer: ${say}`, ({ answer }) => answer(n, mark, wait, keep, brief, say))
-        one.classList.toggle('advise', say === recommend)
+        if (say === recommend) {
+          one.classList.add('advise')
+          if (brief) one.append(el('small', '', 'advised'))
+        }
         return one
       })
       const own = button(choices.length ? 'Another answer' : 'Answer', ({ answer }) => answer(n, mark, wait, keep, brief))
