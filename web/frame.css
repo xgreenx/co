@@ -9,6 +9,8 @@ main { padding: 0 1.25rem 3rem; }
 
 .switch { max-width: 100%; overflow-x: auto; }
 .switch a { flex: none; display: grid; place-content: center; min-height: var(--touch); padding: 0 1.05rem; border-radius: 2rem; color: var(--quiet); font-weight: 600; text-decoration: none; }
+/* The row cuts what stands out of it. */
+.switch a:focus-visible { outline-offset: -3px; }
 .switch [aria-current] { background: var(--soft); color: var(--ink); }
 
 #waits { max-width: 44rem; margin: 0 auto; }
