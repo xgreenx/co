@@ -70,25 +70,16 @@ fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
     assert!(asks());
 }
 
-/// Break: let one of the two keys win, and a list somebody edits decides nothing.
+/// Break: read past a key nobody knows, and `reviews.toml` lists no role without a word.
 #[test]
-fn a_list_of_roles_reads_under_its_former_key_but_not_under_both() {
+fn a_list_of_roles_under_another_key_is_refused() {
     let company = Rewritten::new();
-    let roles = config().approvals.roles;
-    let seats = build().seats().expect("reviews.toml reads");
     company.rewrite("approvals.toml", "\nroles = [", "\npositions = [");
     company.rewrite("reviews.toml", "\nroles = [", "\nseats = [");
-    assert_eq!(Config::load(&company.build()).expect("it loads").approvals.roles, roles);
-    assert_eq!(company.build().seats().expect("it reads"), seats);
-
-    company.rewrite("approvals.toml", "\npositions = [", "\nroles = []\npositions = [");
-    company.rewrite("reviews.toml", "\nseats = [", "\nroles = []\nseats = [");
-    let approvals = Config::load(&company.build()).map(|_| ()).expect_err("two lists");
-    let reviews = company.build().seats().expect_err("two lists");
-    for (error, named) in [(approvals, "positions"), (reviews, "seats")] {
-        let said = error.to_string();
-        assert!(said.contains(named) && said.contains("`roles`"), "{said}");
-    }
+    let approvals = Config::load(&company.build()).map(|_| ()).expect_err("no roles");
+    let reviews = company.build().seats().expect_err("no roles");
+    assert!(approvals.to_string().contains("missing field `roles`"), "{approvals}");
+    assert!(reviews.to_string().contains("unknown field `seats`"), "{reviews}");
 }
 
 /// `reviews.toml` lists the roles that review, developer first.
