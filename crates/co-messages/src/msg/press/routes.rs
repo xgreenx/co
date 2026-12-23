@@ -11,64 +11,37 @@ use thiserror::Error;
 
 use super::{Begun, NotPressed, Pressing};
 use crate::answer::{Answer, Asking};
-use crate::button::list::{ListPress, PressedList, ReadyList};
-use crate::button::{Press, Stand};
+use crate::button::list::{PressedList, ReadyList};
+use crate::button::{Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
 
 /// What the owner's browser sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FromBrowser<T> {
+pub struct FromBrowser {
     /// The pass it presses with.
     pub pass: Pass,
     /// What the owner did.
-    pub sent: T,
+    pub sent: Sent,
 }
 
-/// What the owner does with a list.
+/// What a press became by the time it is answered. The two shapes share no field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "send", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ListStep {
-    /// Presses several buttons at once.
-    PressList(ListPress),
-    /// Presses the item that a list stopped at, then runs the rest.
-    GoOn {
-        /// The list.
-        list: u32,
-        /// The press on the item.
-        press: Press,
-    },
-    /// Leaves the item that a list stopped at, and runs the rest.
-    Skip {
-        /// The list.
-        list: u32,
-        /// The item.
-        item: u32,
-    },
-    /// Starts no more of a list.
-    End {
-        /// The list.
-        list: u32,
-    },
+#[serde(untagged)]
+pub enum Became {
+    /// Where the one button stands.
+    One(Stand),
+    /// How far the list came.
+    List(PressedList),
 }
 
-/// The owner presses one button. The answer is where it stands then; none for a pass that no browser holds.
+/// The owner presses a button or several, or says how a list goes on; none for a pass that no browser holds.
 pub struct PressRoute;
 
 impl Route for PressRoute {
     const NAME: &'static str = "press.send";
-    type Ask = FromBrowser<Press>;
-    type Answer = Option<Stand>;
-}
-
-/// The owner presses several buttons, or says how a list goes on. The answer is the list then; none for a pass that no
-/// browser holds.
-pub struct ListRoute;
-
-impl Route for ListRoute {
-    const NAME: &'static str = "press.list";
-    type Ask = FromBrowser<ListStep>;
-    type Answer = Option<PressedList>;
+    type Ask = FromBrowser;
+    type Answer = Option<Became>;
 }
 
 /// What the owner reads before one press on the buttons of these items, in this order.
@@ -116,36 +89,33 @@ impl Presses {
         self.pressing.run_list();
     }
 
-    fn press(&self, FromBrowser { pass, sent }: &FromBrowser<Press>) -> Result<Option<Stand>, NotTaken> {
-        let Some(browser) = self.door.press(pass)? else {
-            return Ok(None);
-        };
-        let begun = self.pressing.press(sent, &browser.name.to_string())?;
-        let stand = begun.stand();
-        self.run(Some(begun));
-        Ok(Some(stand))
-    }
-
-    fn step(&self, FromBrowser { pass, sent }: &FromBrowser<ListStep>) -> Result<Option<PressedList>, NotTaken> {
+    /// Writes down what `sent` asks for and starts it.
+    fn take(&self, FromBrowser { pass, sent }: &FromBrowser) -> Result<Option<Became>, NotTaken> {
         let Some(browser) = self.door.press(pass)? else {
             return Ok(None);
         };
         let begun = match sent {
-            ListStep::PressList(press) => {
+            Sent::Press(press) => {
+                let begun = self.pressing.press(press, &browser.name.to_string())?;
+                let stand = begun.stand();
+                self.run(Some(begun));
+                return Ok(Some(Became::One(stand)));
+            }
+            Sent::GoOn { list, press } => Some(self.pressing.go_on(*list, press, &browser)?),
+            Sent::PressList(press) => {
                 self.pressing.press_list(press, &browser)?;
                 None
             }
-            ListStep::GoOn { list, press } => Some(self.pressing.go_on(*list, press, &browser)?),
-            ListStep::Skip { list, item } => {
+            Sent::Skip { list, item } => {
                 self.pressing.skip(*list, *item)?;
                 None
             }
-            ListStep::End { list } => {
+            Sent::End { list } => {
                 self.pressing.end_list(*list)?;
                 None
             }
         };
-        let list = self.pressing.list().map(|kept| kept.list);
+        let list = self.pressing.list().map(|kept| Became::List(kept.list));
         self.run(begun);
         Ok(list)
     }
@@ -166,27 +136,13 @@ impl Presses {
     }
 }
 
-/// [`Presses`] for a press on one button, from any peer of the socket: the pass says whose it is.
-pub struct PressesOne(pub Presses);
-
-impl Serves for PressesOne {
+/// Any peer of the socket may ask: the pass says whose press it is.
+impl Serves for Presses {
     type Route = PressRoute;
     type Error = NotTaken;
 
-    fn serve(&self, ask: FromBrowser<Press>) -> Result<Option<Stand>, NotTaken> {
-        self.0.press(&ask)
-    }
-}
-
-/// [`Presses`] for a list, from any peer of the socket: the pass says whose it is.
-pub struct PressesList(pub Presses);
-
-impl Serves for PressesList {
-    type Route = ListRoute;
-    type Error = NotTaken;
-
-    fn serve(&self, ask: FromBrowser<ListStep>) -> Result<Option<PressedList>, NotTaken> {
-        self.0.step(&ask)
+    fn serve(&self, ask: FromBrowser) -> Result<Option<Became>, NotTaken> {
+        self.take(&ask)
     }
 }
 

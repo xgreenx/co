@@ -2,7 +2,7 @@
 //! was started is never started again.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use co_core::{Acts, Clock, Doer, Refusal};
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
@@ -47,11 +47,11 @@ fn merge(item: u32) -> Act {
     }
 }
 
-fn done() -> Seen {
+pub(crate) fn done() -> Seen {
     Seen::Done { link: None, by: None }
 }
 
-fn runs(waits: bool) -> Seen {
+pub(crate) fn runs(waits: bool) -> Seen {
     Seen::Runs {
         link: RUN.to_owned(),
         waits,
@@ -72,14 +72,22 @@ fn unknown() -> Seen {
 /// GitHub: what stops each pull request, and what each start and each later read of it shows. A start without an answer
 /// of its own is done.
 #[derive(Default)]
-struct World {
+pub(crate) struct World {
     stops: Mutex<BTreeMap<String, String>>,
     starts: Mutex<BTreeMap<String, VecDeque<Seen>>>,
     reads: Mutex<BTreeMap<String, Seen>>,
     started: Mutex<Vec<String>>,
+    begins: Condvar,
 }
 
 impl World {
+    /// The items whose acts were started, once they are as many as `many`.
+    pub(crate) fn await_started(&self, many: usize) -> Vec<String> {
+        let started = self.started.lock().expect("the starts");
+        let few = |started: &mut Vec<String>| started.len() < many;
+        self.begins.wait_while(started, few).expect("the starts").clone()
+    }
+
     fn look_at(&self, act: &Act) -> Look {
         match self.stops.lock().expect("the stops").get(&act.page()) {
             Some(why) => Look::Stopped(vec![why.clone()]),
@@ -111,6 +119,7 @@ impl Acting for World {
 
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
         self.started.lock().expect("the starts").push(act.page());
+        self.begins.notify_all();
         let mut starts = self.starts.lock().expect("the answers");
         starts
             .get_mut(&act.page())
@@ -128,14 +137,14 @@ impl Acting for World {
 }
 
 /// A company whose owner's list holds the items 1 to 4, each with a button.
-struct Page {
-    world: Arc<World>,
-    pressing: Pressing,
+pub(crate) struct Page {
+    pub(crate) world: Arc<World>,
+    pub(crate) pressing: Pressing,
     folder: TempDir,
 }
 
 impl Page {
-    fn new() -> Page {
+    pub(crate) fn new() -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let history = History {
             tasks: "9a8b7c".into(),
@@ -196,13 +205,13 @@ impl Page {
     }
 
     /// The first start of `item` shows `seen`.
-    fn starts(&self, item: u32, seen: Seen) {
+    pub(crate) fn starts(&self, item: u32, seen: Seen) {
         let mut starts = self.world.starts.lock().expect("the answers");
         starts.entry(page(item)).or_default().push_back(seen);
     }
 
     /// A later read of `item` shows `seen`.
-    fn reads(&self, item: u32, seen: Seen) {
+    pub(crate) fn reads(&self, item: u32, seen: Seen) {
         self.world.reads.lock().expect("the answers").insert(page(item), seen);
     }
 
@@ -211,7 +220,7 @@ impl Page {
         stops.insert(page(item), why.to_owned());
     }
 
-    fn press(&self, items: &[u32]) -> ListPress {
+    pub(crate) fn press(&self, items: &[u32]) -> ListPress {
         ListPress {
             items: items.to_vec(),
             mark: self.pressing.read_list(items).expect("they take a press").mark,
@@ -226,7 +235,7 @@ impl Page {
         self.pressing.run_list();
     }
 
-    fn list(&self) -> PressedList {
+    pub(crate) fn list(&self) -> PressedList {
         let kept = self.pressing.room.read(|mailroom| mailroom.list().cloned());
         kept.expect("a pressed list").list
     }
@@ -241,7 +250,7 @@ impl Page {
     }
 
     /// Where its button stands on the owner's list.
-    fn stand(&self, item: u32) -> Stand {
+    pub(crate) fn stand(&self, item: u32) -> Stand {
         let read = |mailroom: &Mailroom| mailroom.awaited_items().find(|listed| listed.n == item).map(Item::from);
         let item = self.pressing.room.read(read).expect("it is on the list");
         let stand = self.pressing.stand(&item).expect("GitHub answers");
@@ -249,7 +258,7 @@ impl Page {
     }
 
     /// The press on `item` alone, as the owner reads it now.
-    fn alone(&self, item: u32) -> Press {
+    pub(crate) fn alone(&self, item: u32) -> Press {
         let (Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. }) = self.stand(item) else {
             panic!("item {item} can't be pressed: {:?}", self.stand(item));
         };
@@ -261,7 +270,7 @@ impl Page {
     }
 
     /// The items whose acts were started, in their order.
-    fn started(&self) -> Vec<String> {
+    pub(crate) fn started(&self) -> Vec<String> {
         self.world.started.lock().expect("the starts").clone()
     }
 
@@ -283,7 +292,7 @@ impl Page {
     }
 }
 
-fn pages(items: &[u32]) -> Vec<String> {
+pub(crate) fn pages(items: &[u32]) -> Vec<String> {
     items.iter().copied().map(page).collect()
 }
 
