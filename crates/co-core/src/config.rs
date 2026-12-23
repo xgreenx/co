@@ -504,8 +504,7 @@ impl Config {
         let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
         let (gate, mut merge) = file.gate.merge.split();
         let mut config = self.clone();
-        config.routing = Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?;
-        merge.route(&config.routing)?;
+        merge.route(&Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?)?;
         config.approvals.gates.insert(GateName::Merge, gate);
         config.approvals.merge = merge;
         config.check()?;

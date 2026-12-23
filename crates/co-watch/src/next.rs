@@ -410,7 +410,7 @@ impl Merging {
                 continue;
             };
             let on: Vec<HeldPr> = holds.iter().filter(|hold| hold.pr == pr).cloned().collect();
-            if !on.is_empty() {
+            if on.len() > 99 {
                 merging.held.insert(url, on);
                 continue;
             }
