@@ -1051,16 +1051,17 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
             (result, String::from_utf8_lossy(&err).into_owned())
         });
         let mut first = String::new();
-        while !first.ends_with('\n') {
-            first += &said
-                .recv_timeout(Duration::from_secs(60))
-                .expect("the update says it waits");
+        while !first.ends_with('\n')
+            && let Ok(piece) = said.recv_timeout(Duration::from_secs(60))
+        {
+            first += &piece;
         }
-        assert_eq!(first, "co update: waiting for the update that runs\n");
         let tree = checkout.commit("two");
         lock.unlock().expect("released");
         let (result, err) = waiting.join().expect("the update");
 
+        // Judged once the lock is free: a panic before that leaves the scope waiting for the update for good.
+        assert_eq!(first, "co update: waiting for the update that runs\n");
         assert_eq!(result, Ok(()), "{err}");
         assert_eq!(checkout.current(), format!("co-{tree}"));
     });
