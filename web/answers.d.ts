@@ -14,6 +14,10 @@ export interface Task {
   /** What it is for: its first sentence. */
   goal: string | null
   step: Step
+  /** Since when the owner has it paused; none while it goes on. */
+  paused: string | null
+  /** Whether its pull requests merge without the owner. */
+  merges_without_owner: boolean
   /** Its priority; none until somebody has placed it. */
   orbit: Orbit | null
   /** Since when it is on that orbit. */
@@ -25,6 +29,8 @@ export interface Task {
   /** The task's own that hold, the newest first. */
   decisions: Decision[]
   blockers: Blocker[]
+  /** When its log last grew. */
+  last: string
 }
 
 /** A priority. */
@@ -88,8 +94,8 @@ export interface Blocker {
 export interface Waits {
   items: Item[]
   blockers: OwnersBlocker[]
-  /** What was pressed together, until its items are gone. */
-  lists?: PressedList[]
+  /** What was pressed together last, until one of its items is pressed alone. */
+  lists: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
   /** How many tasks have a log that cannot be read: more may wait there. */
@@ -107,12 +113,16 @@ export interface Item {
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** The digest of the item as it is now: an answer in words to one that was written anew carries another. */
+  mark: string
   /** Where its button stands; none for an item that no press ends. */
-  stand?: Stand | null
+  stand: Stand | null
 }
 
 /** Where a button stands. */
 export type Stand =
+  /** GitHub has not said yet, or not for long. */
+  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
@@ -134,7 +144,7 @@ export interface Ready {
 export interface Shown {
   /** The button's words. */
   words: string
-  /** Every part of what the press does. */
+  /** Every part of what the press does. A long one goes on in the next of the same name. */
   facts: { name: string; text: string }[]
   /** What still has to be read, as a red check. */
   notes: string[]
@@ -288,11 +298,16 @@ export interface Trigger {
 /** `page.day`: what happened in the tasks, oldest first. */
 export interface Day {
   events: Happened[]
+  /** The title of each task they name, an ended one too; one that may not be shown is missing. */
+  titles: Record<string, string>
   /** The `since` that goes on where this answer ends; none when it holds the last event. */
   next: string | null
   /** How many tasks have a log that cannot be read. */
   unread: number
 }
+
+/** The days of one absence as one, read up to `until`. */
+export type Missed = Day & { until: string }
 
 /** One event of a task; `by` is none for a session without a name. */
 export type Happened = { at: string; task: string; by: string | null } & (
@@ -368,6 +383,25 @@ export interface Marks {
   quiet: number
 }
 
+/**
+ * Every route the page asks, with its answer. The page's server answers one only where `Question` in
+ * `crates/co-web/src/question.rs` names it too.
+ */
+export interface Routes {
+  'page.tasks': Tasks
+  'page.waits': Waits
+  'page.members': Members
+  'page.notes': Notes
+  'page.roles': Roles
+  'page.wishes': Wishes
+  'page.look': PageLook
+  'versions.read': Versions
+  'msg.traffic': Moves
+  'page.day': Day
+  'page.follow': Marks
+  'press.ask': ReadyList
+}
+
 /** A part of the page: its answer, or none when its route gave none. */
 export interface Parts {
   tasks?: Tasks | null
@@ -376,8 +410,45 @@ export interface Parts {
   /** The messages, and since when they are counted. */
   traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
+  /** What happened since the visit before this one. */
+  missed?: Missed | null
   notes?: Notes | null
   roles?: Roles | null
+  wishes?: Wishes | null
+  look?: PageLook | null
+}
+
+/** `page.wishes`: what the owner wished for, in the list's order. */
+export interface Wishes {
+  wishes: Wish[]
+  /** How many plans that a wish names can't be read; such a wish keeps its written state. */
+  unread: number
+}
+
+export interface Wish {
+  number: number | null
+  /** An action is something the owner does on the page. */
+  kind: 'action' | 'wish'
+  /** The heading it stands under. */
+  section: string | null
+  wish: string
+  what: string | null
+  /** When the owner said it, in the list's words. */
+  said: string | null
+  /** How far it is, in the list's words; a dropped one says why. */
+  state: string
+  /** The list's own state, where the rows say otherwise; the same as `state` where every row is done. */
+  written: string | null
+  rows: { task: string; row: string; state: 'waiting' | 'held' | 'done' | 'dropped' }[]
+  /** The rows the list names and no plan has. */
+  lost: { task: string; row: string }[]
+  prs: Pick<TaskPr, 'owner' | 'repo' | 'number'>[]
+}
+
+/** `page.look`: how the page draws the company. The page looks each word up in a list of its own. */
+export interface PageLook {
+  /** The kind of creature the members of a role are, by role. */
+  creatures: Record<string, string>
 }
 
 /** `page.roles`: how each role is set up, in the company's order. */
@@ -447,8 +518,6 @@ export interface Shape {
 
 /** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
 export type AtDoor =
-  /** It gets no code: a member could drive it. */
-  | { is: 'driven' }
   /** The code to show, and the pass that asks whether it was typed. */
   | { is: 'code'; code: string; pass: string; until: string }
   | { is: 'waits'; until: string }

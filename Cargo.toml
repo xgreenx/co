@@ -31,6 +31,7 @@ co-store = { path = "crates/co-store" }
 co-sys = { path = "crates/co-sys" }
 co-usage = { path = "crates/co-usage" }
 co-watch = { path = "crates/co-watch" }
+co-web = { path = "crates/co-web" }
 
 base64 = "0.23.1"
 cargo_metadata = "0.23.1"
@@ -40,6 +41,7 @@ candle-nn = "0.11.1"
 candle-transformers = "0.11.1"
 clap = { version = "4.6.7", features = ["derive"] }
 command-fds = "0.3.4"
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 globset = "0.4.22"
 hex = "0.4.3"
 hmac = "0.13.0"
@@ -54,6 +56,7 @@ memmap2 = "0.9.12"
 # nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
 nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
 # `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.

@@ -17,9 +17,11 @@ use crate::answer::{Answer, Asking};
 use crate::members::Staff;
 
 mod pass;
+mod passkey;
 
 use pass::Salt;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
+pub use passkey::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
 
 /// How many browsers wait for their code at once; one more pushes the oldest out.
 const WAITING: usize = 5;
@@ -110,6 +112,25 @@ pub struct BrowserIn {
     pub since: At,
     /// When it was last used, to the day.
     pub used: At,
+}
+
+/// A browser that is let in. When it was let in tells it apart from an earlier one of its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Browser {
+    /// Its name.
+    pub name: BrowserLabel,
+    /// Since when it is let in.
+    pub since: At,
+}
+
+impl From<&BrowserIn> for Browser {
+    fn from(inside: &BrowserIn) -> Browser {
+        Browser {
+            name: inside.name.clone(),
+            since: inside.since,
+        }
+    }
 }
 
 /// A browser that waits for its code, as a manager reads it.
@@ -433,19 +454,39 @@ impl Door {
 
     /// The name of the browser that looks with `pass`; none for a pass no browser holds.
     pub fn look(&self, Look { pass, uses }: &Look) -> Result<Option<BrowserLabel>, DoorError> {
-        let now = self.clock.now();
         let mine = pass.digest();
+        let browser = self.known(*uses, |inside| inside.look == mine)?;
+        Ok(browser.map(|browser| browser.name))
+    }
+
+    /// The browser that presses with `pass`; none for a pass no browser holds. A press is a use.
+    pub fn press(&self, pass: &Pass) -> Result<Option<Browser>, DoorError> {
+        let mine = pass.digest();
+        self.known(true, |inside| inside.press == mine)
+    }
+
+    /// Whether `browser` is still let in.
+    pub fn holds(&self, browser: &Browser) -> Result<bool, DoorError> {
+        let now = self.clock.now();
+        let guests = self.guests()?;
+        let mut inside = guests.inside.iter().filter(|inside| inside.lives(now));
+        Ok(inside.any(|inside| Browser::from(&inside.browser) == *browser))
+    }
+
+    /// The browser let in that `is` picks, once it showed a pass of its own.
+    fn known(&self, uses: bool, is: impl Fn(&Inside) -> bool) -> Result<Option<Browser>, DoorError> {
+        let now = self.clock.now();
         let mut guests = self.guests()?;
-        let Some(at) = guests.inside.iter().position(|inside| inside.look == mine) else {
+        let Some(at) = guests.inside.iter().position(is) else {
             return Ok(None);
         };
         let mut found = guests.inside[at].clone();
         if !found.lives(now) {
             return Ok(None);
         }
-        let name = found.browser.name.clone();
+        let browser = Browser::from(&found.browser);
         let first = found.entry.take().is_some();
-        let again = *uses && now.duration_since(found.browser.used.into()) >= USED_EVERY;
+        let again = uses && now.duration_since(found.browser.used.into()) >= USED_EVERY;
         if again {
             found.browser.used = now.into();
         }
@@ -454,7 +495,7 @@ impl Door {
             inside[at] = found;
             self.keep(&mut guests, inside)?;
         }
-        Ok(Some(name))
+        Ok(Some(browser))
     }
 
     /// The browser that shows `code`, let in under `name`: the owner typed the code into the conversation of the manager

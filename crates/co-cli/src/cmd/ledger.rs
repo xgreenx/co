@@ -12,10 +12,7 @@ use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{self, Daemon, ask};
-use co_core::{
-    At, Build, ClosedTasks, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson,
-    System,
-};
+use co_core::{At, Build, ClosedTasks, Config, Home, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson, System};
 use co_github::{Gh, GitHub};
 use co_ledger::Day;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
@@ -26,7 +23,7 @@ use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
-use co_store::task::{Task, TaskFile, Tasks};
+use co_store::task::{Judge, Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -38,6 +35,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use crate::cmd::reading::AppReads;
 use crate::{Checked, Command, Context};
 
 /// `decision`, `recall`, `needs`, `remind` and `note`.
@@ -217,7 +215,11 @@ impl Command for LedgerArgs {
                     .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
                 let real = company.env().clone().real();
                 let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-                needs.run(&office, &Gh::new(tool("gh")), company.daemon()?)?
+                needs.run(
+                    &office,
+                    &Gh::new(tool("gh")).reading_with(AppReads(company.build().clone())),
+                    company.daemon()?,
+                )?
             }
             LedgerArgs::Remind(remind) => remind.run(&office)?,
             LedgerArgs::Note(note) => note.run(&office)?,
@@ -390,9 +392,12 @@ impl Office<'_> {
         Ok(units)
     }
 
-    /// Whether the owner, rather than a team lead, merges `pr` at its merge turn, by the merge table.
-    fn owner_merges(&self, pr: &PullRequestRef) -> bool {
-        self.config.approvals.merge.merger_of(&pr.repo) == MergedBy::Owner
+    /// The merge table over the files `github` lists.
+    fn judge<'g>(&'g self, github: &'g (dyn GitHub + Sync)) -> Judge<'g, dyn GitHub + Sync + 'g> {
+        Judge {
+            table: &self.config.approvals.merge,
+            github,
+        }
     }
 }
 
@@ -451,8 +456,10 @@ impl NeedsArgs {
             accounts: &BOARD_ACCOUNTS,
         };
         let staffed = Staffed::of(office.store, office.build)?;
-        let needs = Needs::of(&reads, office.now, |pr| office.owner_merges(pr))?
-            .shown(|task| staffed.shows(task, office.session));
+        let needs = Needs::of(&reads, office.now, |pr, said| {
+            Ok(office.judge(github).ruling(pr, said)? != Ruling::Company)
+        })?
+        .shown(|task| staffed.shows(task, office.session));
         let waits = ask::<ListRoute>(daemon, &(), ANSWER)
             .inspect_err(|error| tracing::warn!(%error, "co needs: the owner's list was not read"))
             .ok();

@@ -4,7 +4,7 @@
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{Expanded, GhCall, Prose, Shim, ShimEnv};
 use crate::args::GhArgs;
@@ -166,19 +166,20 @@ impl Shim<'_> {
         let Ok(call) = GhCall::of(&args) else {
             return Ok(Advice::default());
         };
+        let mut lines: Vec<String> = self.unsearched(call).into_iter().collect();
         let Some(Written { place, source }) = call.written() else {
-            return Ok(Advice::default());
+            return Ok(Advice { lines, input: None });
         };
         let mut kept = None;
         let text = match source {
             Source::Argument(text) => text,
             Source::File(name) => match self.body_file(&name) {
                 Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                None => return Ok(Advice::default()),
+                None => return Ok(Advice { lines, input: None }),
             },
             Source::Input => {
                 let Ok(file) = tempfile::tempfile() else {
-                    return Ok(Advice::default());
+                    return Ok(Advice { lines, input: None });
                 };
                 let (file, bytes) = Shim::keep(file, input)?;
                 kept = Some(file);
@@ -186,7 +187,6 @@ impl Shim<'_> {
             }
         };
         let prose = Prose::from(text.as_str());
-        let mut lines = Vec::new();
         let numbers = prose.numbers();
         if place != Place::PullRequest && !numbers.is_empty() {
             lines.push(format!(
@@ -210,11 +210,13 @@ impl Shim<'_> {
     /// The bytes of the body file `name`: a regular file outside `/dev`, as gh would find any other read to its end.
     /// macOS calls `/dev/stdin` regular when it is a heredoc.
     pub(super) fn body_file(&self, name: &str) -> Option<Vec<u8>> {
+        fs::read(self.regular(name)?).ok()
+    }
+
+    /// The path of the regular file `name` outside `/dev`; None for anything else.
+    pub(crate) fn regular(&self, name: &str) -> Option<PathBuf> {
         let path = fs::canonicalize(Path::new(self.cwd).join(name)).ok()?;
-        if path.starts_with("/dev") || !path.is_file() {
-            return None;
-        }
-        fs::read(path).ok()
+        (!path.starts_with("/dev") && path.is_file()).then_some(path)
     }
 
     /// The line on those of `logins` who do not work on the call's repository, as GitHub answers on the owner's login:

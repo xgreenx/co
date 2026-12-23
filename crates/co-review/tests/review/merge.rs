@@ -18,10 +18,10 @@ use co_github::{
 use co_review::merge::{Attempt, MergeRequest, StopKind};
 use co_store::task::{Carries, CarryError, Step, Turn};
 
-use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, approve};
+use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
 
 /// A head PR 9 was at before [`HEAD`].
-const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+pub(crate) const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// Before every verdict a desk writes.
 const LONG_AGO: &str = "2020-01-01T00:00:00+00:00";
 /// After every verdict a desk writes, before [`LATER`].
@@ -513,8 +513,11 @@ fn stops(desk: &Desk, carry: Option<MainMerge>, files: &[&str]) -> Outcome<Vec<S
     Ok(stops.into_iter().map(|stop| stop.why).collect())
 }
 
-/// The carry of a merge of main: [`HEAD`] of PR 9 carries [`OLD`].
-struct MainMerge;
+/// The carry of a merge of main: [`HEAD`] of PR 9 carries [`OLD`]. `on_base`: its base holds the one that each verdict was
+/// given on.
+pub(crate) struct MainMerge {
+    pub(crate) on_base: bool,
+}
 
 impl Carries for MainMerge {
     type Error = CarryError;
@@ -529,7 +532,7 @@ impl Carries for MainMerge {
     }
 
     fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
-        Ok(true)
+        Ok(self.on_base)
     }
 
     fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
@@ -546,15 +549,41 @@ fn lacks(positions: &str) -> [String; 1] {
     [format!("{URL} has no approve of {positions} that counts at its head.")]
 }
 
-/// Break: push no stop of the kind `Review`, and it merges with no auditor's verdict.
+/// Breaks, each in turn: refuse it, tell nothing, or name first what every PR needs.
 #[test]
-fn a_review_the_change_needs_stops_the_merge_until_it_approves() -> Outcome {
+fn a_missing_review_is_told_and_the_pr_merges() -> Outcome {
+    let desk = Desk::open()?;
+    let needs = ["developer", "team-lead", "release-operator"];
+    desk.write_as("peer", approve(URL, "developer", &needs))?;
+    let mut github = github();
+    github.files.insert(URL.to_owned(), vec!["deploy/app.yaml".to_owned()]);
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        read: None,
+    };
+    let mut co = desk.co("manager");
+    let mut attempts = co.merge(&github, slice::from_ref(&request), AT_ONCE);
+    let Attempt { state, merged, .. } = attempts.next().ok_or("the attempt")?;
+    let told = state.ok_or("where it stood")?.to_string();
+    assert!(merged.is_ok(), "{merged:?}");
+    assert!(
+        told.contains("\nmissing: no approve of release-operator, team-lead that counts at its head\n"),
+        "{told}"
+    );
+    Ok(())
+}
+
+/// Break: push no stop of the kind `Review`, and whoever asks for the stops hears of no missing auditor.
+#[test]
+fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
     let desk = Desk::open()?;
     let needs = ["developer", "team-lead", "security-auditor"];
     let none = format!("{URL} has no approve that counts at its head.");
     assert_eq!(stops(&desk, None, &["docs/flow.md"])?, [none]);
     for (key, role, left) in [
-        ("peer", "developer", "team-lead, security-auditor"),
+        ("peer", "developer", "security-auditor, team-lead"),
         ("team-lead", "team-lead", "security-auditor"),
     ] {
         desk.write_as(key, approve(URL, role, &needs))?;
@@ -601,11 +630,14 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
         desk.write_as(key, approve)?;
     }
     assert_eq!(stops(&desk, None, &["docs/flow.md"])?.len(), 1);
-    assert_eq!(stops(&desk, Some(MainMerge), &["docs/flow.md"])?, [""; 0]);
+    assert_eq!(
+        stops(&desk, Some(MainMerge { on_base: true }), &["docs/flow.md"])?,
+        [""; 0]
+    );
     let mut co = desk.co("manager");
-    co.carry = Box::new(MainMerge);
+    co.carry = Box::new(MainMerge { on_base: true });
     let approved = co.state(&github(), &URL.parse()?)?.approved;
-    assert!(approved.say("team-lead", "on-testnet") && !approved.say("architect", "on-testnet"));
+    assert!(approved.said.holds("team-lead", "on-testnet") && !approved.said.holds("architect", "on-testnet"));
     Ok(())
 }
 
@@ -906,8 +938,62 @@ fn a_pr_github_never_works_out_stops_no_other() -> Outcome {
     Ok(())
 }
 
+/// Break: leave the holds out of `stops`, and it merges once read; take no answer for no hold, and it merges while
+/// nobody tells whether it is held.
+#[test]
+fn a_held_pr_merges_once_it_is_let_go_and_never_while_nobody_tells() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let looked = Some(LATER.parse()?);
+    let merge = |read| {
+        let github = github();
+        let merge = Merge {
+            desk: &desk,
+            github: &github,
+            read,
+        };
+        merge.by("team-lead")
+    };
+    desk.holds.0.replace(Some(vec![Told::hold()?]));
+    let refused = merge(looked)?.expect_err("a held PR");
+    let ends = format!("(dev-1 or the manager ends it: co pr unhold {URL})");
+    assert_eq!(refused, format!("{} {ends}", Told::hold()?));
+
+    desk.holds.0.replace(None);
+    let refused = merge(looked)?.expect_err("holds nobody tells");
+    assert!(refused.contains("nobody tells"), "{refused}");
+
+    desk.holds.0.replace(Some(Vec::new()));
+    assert!(merge(None)?.is_ok());
+    Ok(())
+}
+
+/// Break: ask for the holds only as the PRs are read, and one set while the first of several merges is missed.
+#[test]
+fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let github = github();
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        read: Some(LATER.parse()?),
+    };
+    let requests = [request.clone(), request];
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(&github, &requests, AT_ONCE);
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    desk.holds.0.replace(Some(vec![Told::hold()?]));
+    let second = attempts.next().ok_or("the second")?.merged;
+    let refused = second.err().ok_or("a merge of a held PR")?.to_string();
+    assert!(
+        refused.starts_with("Held while the merges ran: dev-1 holds"),
+        "{refused}"
+    );
+    Ok(())
+}
+
 /// Break: check the store only as the PRs are read, and changes recorded while the first of several merges is missed;
-/// count the approves only then, and one taken back is; pass a reviewer's changes for a merger that read any.
+/// pass a reviewer's changes for a merger that read any.
 #[test]
 fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
     let looked = Some(LATER.parse()?);

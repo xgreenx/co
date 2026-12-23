@@ -165,6 +165,22 @@ fn split_reads_quotes_and_escapes() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Go's `google/shlex`: a comment from a `#` where a word may begin, and no backslash left in double quotes. Break: read
+/// it as `split` does.
+#[test]
+fn commented_reads_as_go_does() {
+    for (text, words) in [
+        ("a b # c d", &["a", "b"][..]),
+        ("a # b\nc", &["a", "c"]),
+        ("a#b '#c' \\#d", &["a#b", "#c", "#d"]),
+        (r#""a\$b" '\c'"#, &["a$b", r"\c"]),
+        ("#", &[]),
+    ] {
+        let read: Result<Vec<String>, LexError> = Lexer::commented(text).collect();
+        assert_eq!(read.expect("words"), words, "{text:?}");
+    }
+}
+
 /// The command reader's lexer: a run of punctuation is one word, a newline is punctuation, a quoted empty word
 /// stays. Break: drop the pushback of the character that ends a punctuation run, and `a;b` loses its `b`.
 #[test]

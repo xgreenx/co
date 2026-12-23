@@ -21,8 +21,7 @@ pub struct Now {
 
 impl Company for Now {
     fn item(&self, n: u32) -> Option<Item> {
-        self.room
-            .read(|mailroom| mailroom.awaited_items().find(|item| item.n == n).map(Item::from))
+        self.room.read(|mailroom| mailroom.items().find(|item| item.n == n))
     }
 
     /// A role's name names no member, though one alone may hold it; the manager's is an address of its own.

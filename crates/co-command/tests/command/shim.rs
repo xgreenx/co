@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use tempfile::TempDir;
 
-use co_command::shim::{Expanded, GhAlias, GhCall, Shim, ShimEnv};
+use co_command::shim::{Expanded, GhAlias, GhCall, Shim, ShimEnv, ShimError};
 use co_core::Env;
 use co_fixtures::Program;
 
@@ -31,7 +31,8 @@ impl Pairs for Env {
     }
 }
 
-/// A folder with a fake gh whose aliases are `mm: pr merge`, `m: mm`, a shell alias `sh`, `v: pr view` and `self: self`.
+/// A folder with a fake gh whose aliases are `mm: pr merge`, `m: mm`, a shell alias `sh`, `v: pr view`, `self: self`,
+/// `first: pr $1`, and `pr view` as `pr zz`, `pr lock` and `repo autolink zz`.
 struct Judge {
     dir: TempDir,
     gh: PathBuf,
@@ -41,9 +42,9 @@ impl Judge {
     fn new() -> Judge {
         let dir = tempfile::tempdir().expect("a folder");
         let gh = dir.path().join("gh");
-        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\n";
+        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nfirst: pr \$1\n";
         gh.script(&format!(
-            "#!/bin/sh\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
+            "#!/bin/sh\n[ -z \"$GH_CONFIG_DIR$XDG_CONFIG_HOME\" ] || exit 0\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
         ))
         .expect("the fake gh");
         Judge { dir, gh }
@@ -54,34 +55,28 @@ impl Judge {
     }
 }
 
-/// Judge.test_gh_aliases_are_expanded_and_extensions_refused: gh's alias words, as Python's `_expand` fills them
+/// As gh 2.87 fills an alias: in its text, before the text is split. Break: split the text first, or let a `$1` with no
+/// argument stand.
 #[test]
-fn gh_alias_arguments_fill_as_python_fills_them() {
-    let alias = |text: &[&str], args: &[&str]| GhAlias(words(text)).expand(&words(args));
-    assert_eq!(
-        alias(&["pr", "merge"], &["9", "--rebase"]).expect("expanded"),
-        words(&["pr", "merge", "9", "--rebase"])
-    );
-    assert_eq!(
-        alias(&["pr", "$2", "$1"], &["9", "view", "-w"]).expect("expanded"),
-        words(&["pr", "view", "9", "-w"])
-    );
-    assert_eq!(
-        alias(&["x$3"], &["a"]).expect("expanded"),
-        words(&["x$3", "a"]),
-        "a number past the arguments stays"
-    );
-    assert_eq!(
-        alias(&["$\u{663}"], &["a", "b", "c"]).expect("expanded"),
-        words(&["c", "a", "b"]),
-        "Arabic-Indic 3"
-    );
-    assert_eq!(
-        alias(&["$0"], &["a", "b"]).expect("expanded"),
-        words(&["b", "a", "b"]),
-        "Python's args[-1]"
-    );
-    assert!(alias(&["$0"], &[]).is_err(), "Python's IndexError");
+fn an_alias_fills_as_gh_fills_it() {
+    let alias = |text: &str, args: &[&str]| GhAlias(text.to_owned()).expand(&words(args));
+    for (text, args, expected) in [
+        (
+            "pr merge",
+            &["9", "--rebase"][..],
+            &["pr", "merge", "9", "--rebase"][..],
+        ),
+        ("pr $2 $1", &["9", "view", "-w"], &["pr", "view", "9", "-w"]),
+        ("pr $1", &["view --web", "9"], &["pr", "view", "--web", "9"]),
+        ("pr 'a b'", &["c d"], &["pr", "a b", "c d"]),
+        ("pr $1 $1", &["a"], &["pr", "a", "a"]),
+        ("pr view $1 # -R o/r", &["9"], &["pr", "view", "9"]),
+    ] {
+        assert_eq!(alias(text, args).expect("expanded"), words(expected), "{text}");
+    }
+    for (text, args) in [("x $3", &["a"][..]), ("x $0", &["a"]), ("x $1", &[])] {
+        assert!(matches!(alias(text, args), Err(ShimError::NoArgument(_))), "{text}");
+    }
 }
 
 /// Judge.test_reads_are_a_list_and_everything_else_writes
@@ -187,6 +182,10 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
         ("GH_EDITOR", "x"),
         ("GIT_EDITOR", "x"),
         ("GH_HOST", "evil.example"),
+        ("GH_ENTERPRISE_TOKEN", "mine"),
+        ("GITHUB_ENTERPRISE_TOKEN", "mine"),
+        ("GH_CONFIG_DIR", "/c"),
+        ("XDG_CONFIG_HOME", "/c"),
         ("HOME", "/h"),
     ]);
     let token = format!("app-token-for-{REPO}");
@@ -205,15 +204,16 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
     assert_eq!(given.for_gh(None), owner, "the owner's login: no token at all");
 }
 
-/// Judge.test_gh_aliases_are_expanded_and_extensions_refused: a gh command, alias or extension as gh expands it
+/// Judge.test_gh_aliases_are_expanded_and_extensions_refused: a gh command, alias or extension as gh expands it, with
+/// the settings the call runs with.
 #[test]
 fn gh_expands_its_own_commands_aliases_and_extensions() {
     let judge = Judge::new();
-    let none = Env::default();
+    let given = Env::of(&[("GH_CONFIG_DIR", "/c"), ("XDG_CONFIG_HOME", "/c")]);
     let (gh, cwd) = (judge.gh.display().to_string(), judge.cwd());
     let shim = Shim {
         real: &gh,
-        env: &none,
+        env: &given,
         cwd: &cwd,
         public: None,
     };
@@ -222,6 +222,16 @@ fn gh_expands_its_own_commands_aliases_and_extensions() {
     assert_eq!(expand(&["--help"]), Expanded::Args(words(&["--help"])));
     assert_eq!(expand(&["mm", "9"]), Expanded::Args(words(&["pr", "merge", "9"])));
     assert_eq!(expand(&["m", "9"]), Expanded::Args(words(&["pr", "merge", "9"])));
+    for (args, expected) in [
+        (&["pr", "zz", "9"][..], &["pr", "view", "9"][..]),
+        (&["-R", "o/r", "pr", "zz", "9"], &["pr", "view", "-R", "o/r", "9"]),
+        (&["repo", "autolink", "zz"], &["pr", "view"]),
+        (&["pr", "lock", "9"], &["pr", "lock", "9"]),
+        (&["pr", "yy", "9"], &["pr", "yy", "9"]),
+        (&["first", "view", "9"], &["pr", "view", "9"]),
+    ] {
+        assert_eq!(expand(args), Expanded::Args(words(expected)), "{args:?}");
+    }
     assert_eq!(expand(&["self"]), Expanded::Extension("self".to_owned()));
     assert_eq!(expand(&["sh"]), Expanded::Shell);
     assert_eq!(

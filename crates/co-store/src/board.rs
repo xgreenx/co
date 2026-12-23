@@ -153,7 +153,7 @@ pub struct Listed {
     pub prs: Vec<Pr>,
     /// Its open blockers.
     pub blockers: Vec<OpenBlocker>,
-    /// How soon it is wanted; none while nobody has placed it, or closed.
+    /// How soon it is wanted; none for one without a place, or closed.
     pub orbit: Option<Orbit>,
     /// Since when it stands on its orbit.
     pub placed: Option<At>,

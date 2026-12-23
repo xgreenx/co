@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use co_core::daemon::{Route as _, Serves as _};
+use co_core::daemon::{Route as _, Serves};
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Moved, NoteId, Orbit, PageScreen, PrLinked,
-    Refusal, Screens, StepTaken, Stored, TaskId, Verdict,
+    Assigned, At, AtError, Blocker, Body, Build, Config, Created, Decision, Event, Moved, NoteId, Orbit, PageScreen,
+    PrLinked, Presence, Refusal, Screens, StaffList, StaffRoute, StaffRow, StepTaken, Stored, TaskId, Verdict,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
@@ -20,6 +20,7 @@ use co_ledger::notes::{
     Topic, Without,
 };
 use co_messages::members::KeptStaff;
+use co_page::members::{Crew, Crews, MembersRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_store::roster::{Change, FOLDER as STAFF};
@@ -52,6 +53,7 @@ fn main() -> Outcome<ExitCode> {
     let company = Company::sample()?;
     let mut stale = false;
     for (route, sample) in [
+        (MembersRoute::NAME, typescript("members", "Members", &company.crew()?)?),
         (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
     ] {
@@ -92,6 +94,51 @@ impl Screens for Open {
     }
 }
 
+/// What each member does now, which no log of the company says.
+struct Present;
+
+impl Present {
+    /// The member `name` in `role`, in `state` since then.
+    fn row(name: &str, role: &str, state: Presence, since: Option<&str>) -> Result<StaffRow, Refusal> {
+        Ok(StaffRow {
+            session: format!("local_{name}"),
+            name: name.into(),
+            role: role.into(),
+            hired: "2026-05-01T09:00:00+00:00".into(),
+            state,
+            since: since
+                .map(str::parse)
+                .transpose()
+                .map_err(|error: AtError| Refusal::new(error.to_string()))?,
+            unread: 0,
+            woke: None,
+            limits: Vec::new(),
+        })
+    }
+}
+
+impl Serves for Present {
+    type Route = StaffRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<StaffList, Refusal> {
+        Ok(StaffList {
+            v: StaffList::VERSION,
+            staff: vec![
+                Present::row(
+                    "dev-1",
+                    "developer",
+                    Presence::Working,
+                    Some("2026-05-04T10:00:00+00:00"),
+                )?,
+                Present::row("dev-2", "developer", Presence::Idle, Some("2026-05-02T09:00:00+00:00"))?,
+                Present::row("dev-3", "", Presence::Off, None)?,
+                Present::row("rev-1", "reviewer", Presence::Headless, None)?,
+            ],
+        })
+    }
+}
+
 /// A company in a folder of its own.
 struct Company {
     home: TempDir,
@@ -120,8 +167,8 @@ const TASKS: [Sample; 5] = [
         step: "execution",
         done: 18,
         open: &[
-            ("Calendar", "dev-1"),
-            ("Basket", "dev-2, rev-1"),
+            ("Calendar: days without delivery", "dev-1"),
+            ("Basket: seeds by weight", "dev-2, rev-1"),
             ("Receipt", "free (developer)"),
             ("Search", "free (developer)"),
             ("Labels", "free (developer)"),
@@ -137,7 +184,7 @@ const TASKS: [Sample; 5] = [
         step: "execution",
         done: 9,
         open: &[
-            ("Stops", "rev-1"),
+            ("Stops: the next three buses", "rev-1"),
             ("Routes", "free (developer)"),
             ("Delays", "free (developer)"),
             ("Holidays", "free (developer)"),
@@ -167,7 +214,7 @@ const TASKS: [Sample; 5] = [
         step: "execution",
         done: 3,
         open: &[
-            ("Scans", "free (developer)"),
+            ("Scans: sorted by year", "free (developer)"),
             ("Names", "free (developer)"),
             ("Paper", "free (developer)"),
         ],
@@ -196,7 +243,8 @@ impl Sample {
 }
 
 impl Company {
-    /// The company with its tasks, two pull requests, two decisions and a blocker.
+    /// The company with its tasks, two pull requests, two decisions, a question to the owner and a task whose log does
+    /// not read.
     fn sample() -> Outcome<Company> {
         let company = Company {
             home: tempfile::tempdir()?,
@@ -209,19 +257,22 @@ impl Company {
             company.open(task, n)?;
         }
         company.pull_request("T-0001", "https://github.com/acme/site/pull/12", "local_dev", true)?;
-        company.pull_request("T-0002", "https://github.com/acme/app/pull/7", "local_rev", false)?;
+        company.pull_request("T-0002", "https://github.com/acme/app/pull/7", "local_dev", false)?;
         company.decide("2026-05-02", "The shop opens in one country first.")?;
         company.decide("2026-05-04", "Seeds are sold by weight.")?;
         let blocker = Blocker {
             id: "B1".into(),
             role: "developer".into(),
-            what: "Which paper do the prints use?".into(),
-            to: "team-lead".into(),
+            what: "Which town comes second?".into(),
+            to: "owner".into(),
             options: Vec::new(),
             recommend: String::new(),
             details: None,
         };
-        company.log("T-0004", "2026-05-04T08:00:00+00:00", "local_dev", blocker.into())?;
+        company.log("T-0002", "2026-05-04T10:30:00+00:00", "local_dev2", blocker.into())?;
+        let unreadable = company.tasks().join("T-0006");
+        fs::create_dir(&unreadable)?;
+        fs::write(unreadable.join(CURRENT), "{\n")?;
         Ok(company)
     }
 
@@ -249,12 +300,12 @@ impl Company {
 
     /// Opens `task`, the `nth` of the list, with its members, plan and goal.
     fn open(&self, task: &Sample, nth: usize) -> Outcome {
-        let at = format!("2026-05-01T09:0{nth}:00+00:00");
+        let at = "2026-05-01T07:00:00+00:00";
         let created = Created {
             title: task.title.into(),
             repos: vec!["acme/site".into(), "acme/app".into()],
         };
-        self.log(task.id, &at, LEAD, created.into())?;
+        self.log(task.id, at, LEAD, created.into())?;
         for (role, member, name) in MEMBERS {
             let assigned = Assigned {
                 role: role.into(),
@@ -263,15 +314,16 @@ impl Company {
                 repo: None,
                 reviews: String::new(),
             };
-            self.log(task.id, &at, LEAD, assigned.into())?;
+            self.log(task.id, at, LEAD, assigned.into())?;
         }
         let step = StepTaken {
             step: task.step.into(),
             note: String::new(),
         };
-        self.log(task.id, &at, LEAD, step.into())?;
+        self.log(task.id, at, LEAD, step.into())?;
         if let Some(to) = task.orbit {
-            self.log(task.id, &at, LEAD, Moved { to }.into())?;
+            let placed = format!("2026-05-0{}T08:00:00+00:00", nth + 1);
+            self.log(task.id, &placed, LEAD, Moved { to, word: None }.into())?;
         }
         let folder = self.tasks().join(task.id);
         if let Some(goal) = task.goal {
@@ -306,9 +358,9 @@ impl Company {
             since: None,
             since_bytes: 0,
         };
-        self.log(task, "2026-05-03T10:00:00+00:00", author, verdict("developer").into())?;
+        self.log(task, "2026-05-04T09:30:00+00:00", author, verdict("developer").into())?;
         if approved {
-            self.log(task, "2026-05-03T11:00:00+00:00", LEAD, verdict("team-lead").into())?;
+            self.log(task, "2026-05-04T09:40:00+00:00", LEAD, verdict("team-lead").into())?;
         }
         Ok(())
     }
@@ -468,6 +520,15 @@ impl Company {
             screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
             store,
             shown: self.shown(),
+        };
+        Ok(route.serve(())?)
+    }
+
+    /// What `page.members` answers of it.
+    fn crew(&self) -> Outcome<Crew> {
+        let route = Crews {
+            staff: Present,
+            screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
         };
         Ok(route.serve(())?)
     }

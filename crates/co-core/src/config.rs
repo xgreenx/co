@@ -40,15 +40,17 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
-pub use lanes::{Front, Lane, Lanes};
+pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{
-    Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
-};
+use merge::MergeFile;
+pub use merge::{Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
-pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
+pub use page::{
+    HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, SignIn, Site, SiteError,
+    SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
+};
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
@@ -62,18 +64,18 @@ pub type Group = Vec<String>;
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
 const LAUNCHER_FILES: [&str; 7] = [
     "app.toml",
-    "approvals.toml",
+    APPROVALS,
     "harness.toml",
     REVIEWS,
     "roles.toml",
-    "routing.toml",
+    ROUTING,
     ORG,
 ];
 /// The review seats and the standing review task.
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
-/// What the owner's page never shows.
+/// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
 /// What the machine's queue of builds and tests may start.
 const LANES: &str = "lanes.toml";
@@ -83,6 +85,10 @@ const PROJECTS: &str = "projects.toml";
 const LIMITS: &str = "limits.toml";
 /// The company's own texts that `co recall` searches.
 const RECALL: &str = "recall.toml";
+/// The roles and gates.
+const APPROVALS: &str = "approvals.toml";
+/// The table of who reviews which path.
+const ROUTING: &str = "routing.toml";
 /// The tool servers of a woken member.
 const WAKE: &str = "wake.toml";
 /// What the acts behind the buttons of the owner's page do.
@@ -309,6 +315,13 @@ impl Build {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
     }
 
+    /// How the owner's page draws and names the company, as `page.toml` says. A creature for a role `roles.toml` lacks
+    /// is refused.
+    pub fn page_look(&self) -> Result<PageLook, ConfigError> {
+        let roles = self.toml::<Roles>("roles.toml")?.role;
+        PageLook::of(self.toml(PAGE)?, roles.into_keys())
+    }
+
     /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
     pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
         Ok(self.toml::<PageFile>(PAGE)?.wishes)
@@ -327,6 +340,11 @@ impl Build {
     /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
     pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
         Ok(self.toml::<PageFile>(PAGE)?.versions)
+    }
+
+    /// Where the owner's page stands and who opens it, as `page.toml` says; none where it says nothing of it.
+    pub fn site(&self) -> Result<Option<Site>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.site)
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
@@ -472,9 +490,23 @@ pub struct Config {
 impl Config {
     /// Loads and checks both tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
-        let routing = Routing::try_from(build.toml::<RoutingFile>("routing.toml")?)?;
-        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>("approvals.toml")?)?;
+        let routing = Routing::try_from(build.toml::<RoutingFile>(ROUTING)?)?;
+        let mut approvals = Approvals::try_from(build.toml::<ApprovalsFile>(APPROVALS)?)?;
+        approvals.merge.route(&routing)?;
         let config = Config { routing, approvals };
+        config.check()?;
+        Ok(config)
+    }
+
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit. `routing`, the
+    /// text of that commit's routing.toml, gives the paths of the importances its rows name, and nothing else.
+    pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
+        let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
+        let (gate, mut merge) = file.gate.merge.split();
+        merge.route(&Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?)?;
+        let mut config = self.clone();
+        config.approvals.gates.insert(GateName::Merge, gate);
+        config.approvals.merge = merge;
         config.check()?;
         Ok(config)
     }

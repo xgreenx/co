@@ -9,11 +9,13 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson};
+use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson, WordId};
 use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
+
+use crate::messages::lists::ListLine;
 
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
@@ -382,6 +384,32 @@ pub struct Switch {
     pub at: At,
 }
 
+/// A member's stop of one pull request's merge, at whatever head it is, until a `pr_unheld` line ends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrHold {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The session of the member who holds it.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// Why it must not merge.
+    pub reason: String,
+}
+
+/// The end of one member's hold of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrUnhold {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The session of the member whose hold ends.
+    pub holder: String,
+    /// The session that ended it: the holder's own, or a manager's.
+    pub by: String,
+    /// When.
+    pub at: At,
+}
+
 /// An item a manager put on the owner's list: what waits on the owner now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Awaited {
@@ -598,6 +626,20 @@ pub struct AwaitedDone {
     pub ending: Ending,
 }
 
+/// An item of the owner's list that the owner put off, or took back from there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedLater {
+    /// The item.
+    pub n: u32,
+    /// When it was said.
+    pub at: At,
+    /// When it comes back; none for one that is back at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<At>,
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
 /// One step of a pressed button's act, written down before it starts: a merge with an approval has two.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pressed {
@@ -664,6 +706,12 @@ pub enum Record {
     Gated(Switch),
     /// The ask gate turned off.
     Ungated(Switch),
+    /// A pull request held back from its merge.
+    #[serde(rename = "pr_held")]
+    PrHeld(PrHold),
+    /// The end of a hold.
+    #[serde(rename = "pr_unheld")]
+    PrUnheld(PrUnhold),
     /// An item put on the owner's list.
     Awaited(Awaited),
     /// One whose recommended answer is neither `yes` nor `no`: a `co` that reads only those two in an `awaited` line
@@ -673,6 +721,9 @@ pub enum Record {
     /// An item on it written anew.
     #[serde(rename = "awaited_edited")]
     AwaitedEdited(AwaitedEdited),
+    /// An item on it put off, or taken back.
+    #[serde(rename = "awaited_later")]
+    AwaitedLater(AwaitedLater),
     /// An item taken off it.
     #[serde(rename = "awaited_done")]
     AwaitedDone(AwaitedDone),
@@ -687,6 +738,9 @@ pub enum Record {
     /// What became of it.
     #[serde(rename = "press_seen")]
     PressSeen(PressSeen),
+    /// A step of a pressed list.
+    #[serde(rename = "pressed_list")]
+    PressedList(ListLine),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.

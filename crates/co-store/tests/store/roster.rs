@@ -26,7 +26,7 @@ const PAUSES: [&str; 2] = [
 ];
 
 /// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words as said.
-const WRITTEN: [&str; 8] = [
+const WRITTEN: [&str; 10] = [
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "moss-9", "role": "developer", "harness": "codex"}"#,
     r#"{"v": 1, "kind": "persona", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "manager", "reason": "hired", "text": "You test first, caf\u00e9 \u2028 \u2713."}"#,
@@ -35,6 +35,8 @@ const WRITTEN: [&str; 8] = [
     r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T10:33:00+00:00", "entry": "u-3", "words": "dev-9 go on", "said": "2026-12-17T11:05:00.250000+00:00", "members": ["local_a1"]}"#,
     r#"{"v": 1, "kind": "revoked", "at": "2026-12-17T09:33:20.500000+00:00", "entry": "u-4", "words": "revoke that ✓"}"#,
     r#"{"v": 1, "kind": "fired", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9"}"#,
+    r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": true, "by": "manager"}"#,
+    r#"{"v": 1, "kind": "quiet", "at": "2026-12-17T10:33:00+00:00", "on": false, "by": "owner", "word": "W-0001"}"#,
 ];
 
 /// When each change in these tests was made, but where a test needs its own.
@@ -256,6 +258,47 @@ fn a_hold_stands_until_a_lift_and_a_lift_of_stops_leaves_it() {
     assert_eq!(roster.hold, None);
     assert_eq!(roster.lifts, BTreeSet::from(["u-2".to_owned(), "u-3".to_owned()]));
     assert_eq!(roster.last_held(), Some(hold.at));
+}
+
+/// Break: read a hold said again as nothing new, and what the owner said before it lifts it; or as one that begins anew,
+/// and everybody is told of it twice.
+#[test]
+fn a_hold_said_again_is_lifted_only_by_what_was_said_after_it() {
+    let roster = [
+        held("2026-12-17T10:00:00+00:00", "W-0001"),
+        held("2026-12-17T10:06:00+00:00", "W-0003"),
+    ]
+    .roster();
+    let now = moment("2026-12-17T10:08:00Z");
+    let between = word("W-0002", "2026-12-17T10:05:00+00:00");
+    assert!(roster.lift(&between, now).is_err());
+    assert!(roster.lift(&word("W-0004", "2026-12-17T10:07:00+00:00"), now).is_ok());
+    assert_eq!(roster.last_held(), Some(at("2026-12-17T10:00:00+00:00")));
+    assert!(roster.held_by("W-0001") && roster.held_by("W-0003") && !roster.held_by("W-0002"));
+}
+
+/// Break: compare a word with the hold written last alone, and one that lifts the owner's word lifts what the owner
+/// typed, or said with a newer word, after it.
+#[test]
+fn a_word_lifts_only_when_said_after_every_hold_since_the_last_lift() {
+    let typed = held("2026-12-17T11:00:00+00:00", "u-9");
+    let late = held("2026-12-17T12:00:00+00:00", "W-0002");
+    let newer = held("2026-12-17T11:30:00+00:00", "W-0004");
+    let now = moment("2026-12-17T13:00:00Z");
+    let go_on = word("W-0003", "2026-12-17T10:00:00+00:00");
+    assert!([typed.clone(), late.clone()].roster().lift(&go_on, now).is_err());
+    assert!([newer, late.clone()].roster().lift(&go_on, now).is_err());
+    assert!([typed, lifted("u-10", None), late].roster().lift(&go_on, now).is_ok());
+}
+
+/// Break: compare a word with when the hold was written, and one said after a stop that was carried out late lifts
+/// nothing.
+#[test]
+fn of_two_words_the_later_number_wins_whenever_the_hold_was_written() {
+    let roster = [held("2026-12-17T11:00:00+00:00", "W-0002")].roster();
+    let now = moment("2026-12-17T12:00:00Z");
+    assert!(roster.lift(&word("W-0003", "2026-12-17T10:00:00+00:00"), now).is_ok());
+    assert!(roster.lift(&word("W-0001", "2026-12-17T11:30:00+00:00"), now).is_err());
 }
 
 #[test]
@@ -647,12 +690,32 @@ fn a_hold_on_words_not_typed_is_refused() {
     assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(untyped("")));
 }
 
+/// Break: hold again on a prompt that said the hold, and it gets a line at each try.
 #[test]
-fn a_second_hold_is_refused_with_the_line_of_the_one_that_stands() {
+fn a_prompt_that_said_the_hold_is_refused_with_the_line_of_the_one_that_stands() {
     let roster = [held("2026-12-17T10:40:01.482113+00:00", "u-1")].roster();
-    let said = [typed("u-2", "2026-12-17T10:41:00+00:00", "stop")];
+    let said = [typed("u-1", "2026-12-17T10:39:00+00:00", "stop")];
     let refused = roster.hold(&spoken("stop", &said), moment("2026-12-17T10:42:00Z"));
     assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(standing()));
+}
+
+/// Break: refuse every hold while one stands, and what the owner typed before the last stop lifts it.
+#[test]
+fn a_stop_typed_after_a_go_on_is_not_lifted_by_it() {
+    let said = [
+        typed("u-1", "2026-12-17T10:39:00+00:00", "stop"),
+        typed("u-2", "2026-12-17T10:41:00+00:00", "go on"),
+        typed("u-3", "2026-12-17T10:42:00+00:00", "stop"),
+    ];
+    let first = held("2026-12-17T10:40:00+00:00", "u-1");
+    let again = [first.clone()]
+        .roster()
+        .hold(&spoken("stop", &said), moment("2026-12-17T10:43:00Z"))
+        .expect("a hold");
+    assert_eq!(again.entry, "u-3");
+    let roster = [first, Change::from(again)].roster();
+    let lift = roster.lift(&spoken("go on", &said), moment("2026-12-17T10:44:00Z"));
+    assert!(lift.is_err());
 }
 
 /// A lift takes words typed after the hold began, each prompt once, so a prompt that lifted a member's stop lifts no
