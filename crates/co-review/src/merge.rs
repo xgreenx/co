@@ -294,8 +294,9 @@ impl Company<'_> {
     }
 
     /// Whether this session may merge `request`'s PR now, from `state` and what `github` tells of its reviews and its
-    /// files. Refused for a change the owner merges, for a session that is no owner of the merge gate, and while one of
-    /// its [`Company::stops`] stands but a missing review, which the state it read tells.
+    /// files. Refused for a change the owner merges, for a session that is no owner of the merge gate, while the owner's
+    /// stop of all work stands, and while one of its [`Company::stops`] stands but a missing review, which the state it
+    /// read tells.
     pub fn mergeable<'r>(
         &self,
         github: &impl GitHub,
@@ -410,8 +411,13 @@ impl Company<'_> {
         }
     }
 
-    /// Refused unless this session holds a position in the PR's task that owns the merge gate.
+    /// Refused while the owner's stop of all work stands, and unless this session holds a position in the PR's task that
+    /// owns the merge gate.
     fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
+        let staff = self.staff()?;
+        if let Some(hold) = &staff.hold {
+            return Err(Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into());
+        }
         let url = pr.to_string();
         let listing = self.store.tasks()?;
         let Some(task) = listing.task_of(&url) else {
@@ -423,7 +429,7 @@ impl Company<'_> {
             .gate(GateName::Merge)
             .map(|gate| gate.owners.as_slice());
         let owners: Vec<&str> = owners.unwrap_or_default().iter().map(String::as_str).collect();
-        self.member(task, &owners)?;
+        self.member_in(task, &staff, &owners)?;
         Ok(())
     }
 }
