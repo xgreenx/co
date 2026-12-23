@@ -30,9 +30,11 @@ use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::Days;
+use co_page::roles::RoleSetups;
 use co_page::tasks::OpenTasks;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
+use co_staff::profile::HIGH_EFFORT;
 use co_staff::wake::COMPACT_WINDOW;
 use co_store::board::Boards;
 use co_store::publish::LOG;
@@ -279,12 +281,21 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let setups = RoleSetups {
+            main: self.daemon.main.clone(),
+            routing: self.daemon.config.routing.clone(),
+            high_effort: &HIGH_EFFORT,
+            skills: home.claude_skills(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         vec![
             Arc::new(boards),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(days),
             Arc::new(open),
+            Arc::new(setups),
         ]
     }
 }

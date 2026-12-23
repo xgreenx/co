@@ -6,7 +6,7 @@ use std::fmt::Debug;
 use std::fs;
 use std::str::FromStr;
 
-use co_core::{Build, Config, ConfigError, Held, LONGEST_TEXT, Line, PageScreen, Repo, Stored, TaskId};
+use co_core::{Build, Config, ConfigError, Held, LONGEST_TEXT, Line, PageScreen, Passage, Repo, Stored, TaskId};
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -293,4 +293,18 @@ fn a_missing_or_broken_list_is_refused() {
         fs::write(folder.path().join("page.toml"), text).expect("the file");
         assert!(matches!(build.unnamed(), Err(ConfigError::Toml { .. })), "{text}");
     }
+}
+
+/// Break: keep a mark that turns the text around it, or join the lines.
+#[test]
+fn a_passage_keeps_its_lines_and_no_hidden_mark() {
+    let screen = screen();
+    let shown = |text: &str| Passage::of(text, &[], &screen, &[]).map(String::from);
+    let text = "- a\n  - b\tc\n\n```\nd\n```";
+    assert_eq!(shown(text), Ok(text.to_owned()));
+    assert_eq!(shown("a\u{202e}b\r\nc\u{1b}[31md"), Ok("ab\ncd".to_owned()));
+    assert_eq!(shown("see task\n8"), Err(Held::Unnamed));
+    assert_eq!(shown("a\u{200b}"), Ok("a".to_owned()));
+    let read: Result<Passage, _> = serde_json::from_str("\"a\\u202eb\"");
+    assert!(read.is_err());
 }

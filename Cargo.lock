@@ -595,8 +595,10 @@ name = "co-page"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-fixtures",
  "co-ledger",
  "co-messages",
+ "co-roles",
  "co-store",
  "jiff",
  "serde",

@@ -261,12 +261,16 @@ pub struct Catalog {
 impl Catalog {
     /// The catalog of `build`, or why its `roles.toml` and `docs/org.md` disagree.
     pub fn load(build: &Build) -> Result<Catalog, CatalogError> {
-        let text = build.text(ROLES)?;
-        let raw: RawCatalog = toml::from_str(&text).map_err(|e| ConfigError::Toml {
+        Catalog::of(&build.text(ROLES)?, &build.text(ORG)?)
+    }
+
+    /// The catalog of `roles`, a `roles.toml`, and `org`, a `docs/org.md`, or why they disagree.
+    pub(super) fn of(roles: &str, org: &str) -> Result<Catalog, CatalogError> {
+        let raw: RawCatalog = toml::from_str(roles).map_err(|e| ConfigError::Toml {
             name: ROLES.to_owned(),
             source: Box::new(e),
         })?;
-        let positions = Position::table(&build.text(ORG)?);
+        let positions = Position::table(org);
         if !SHA.is_match(&raw.personality.commit) {
             return Err(CatalogError::Invalid(format!(
                 "personality.commit must be a full 40-character sha, not {:?}",
