@@ -777,6 +777,9 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     let mut desk = Desk::open();
     desk.to_merge(URL)?;
     desk.to_merge(INFRA)?;
+    for (url, path) in [(URL, "src/lib.rs"), (INFRA, "terraform/shop.tf")] {
+        desk.github.files.insert(url.to_owned(), vec![path.to_owned()]);
+    }
     desk.github.found.insert(
         (SearchKind::Prs, format!("--author={APP_LOGIN}")),
         vec![hit(URL, &[])?, hit(INFRA, &[])?],
