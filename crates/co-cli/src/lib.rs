@@ -42,7 +42,6 @@ pub use {co_adapters, co_command, co_core, co_fidelity, co_memory, co_reader, co
 
 mod landing;
 pub mod main_head;
-pub mod retired;
 pub mod wake;
 
 use std::cell::OnceCell;
