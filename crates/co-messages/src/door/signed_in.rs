@@ -224,6 +224,9 @@ pub enum SignInError {
     /// The proof is not the owner's.
     #[error("that is on no list here")]
     Unlisted,
+    /// The list has a passkey of the same number, which its browser chose.
+    #[error("the passkey {0} on the list has the same number: take that one off first")]
+    Listed(u32),
     /// Nobody opened the page for new proofs.
     #[error("new proofs are taken only for ten minutes after a manager opened the page for them")]
     NotJoining,
@@ -337,15 +340,6 @@ impl Proof {
             Proof::Passkey(_) => ProofKind::Passkey,
         }
     }
-
-    /// Whether `other` is the same account, or a passkey of the same number.
-    fn is(&self, other: &Proof) -> bool {
-        match (self, other) {
-            (Proof::Account(one), Proof::Account(other)) => one == other,
-            (Proof::Passkey(one), Proof::Passkey(other)) => one.number == other.number,
-            _ => false,
-        }
-    }
 }
 
 impl From<&Kept> for Listed {
@@ -456,7 +450,15 @@ impl SignIns {
         }
         let proof = match new {
             NewProof::Account(identity) => Proof::Account(identity),
-            NewProof::Passkey(made) => Proof::Passkey(self.passkeys.join(made)?),
+            NewProof::Passkey(made) => {
+                let passkey = self.passkeys.join(made)?;
+                let mut kept = state.file.proofs.iter();
+                let same = |kept: &&Kept| matches!(&kept.proof, Proof::Passkey(own) if own.number == passkey.number);
+                if let Some(kept) = kept.find(same) {
+                    return Err(SignInError::Listed(kept.n));
+                }
+                Proof::Passkey(passkey)
+            }
         };
         let own = Pass::draw().map_err(DoorError::undrawn)?;
         let code = EntryCode::draw().map_err(DoorError::undrawn)?;
@@ -513,7 +515,7 @@ impl SignIns {
         let mut numbers = BTreeSet::new();
         let mut added = Vec::new();
         for proof in &state.joining[at].proofs {
-            if let Some(kept) = file.proofs.iter().find(|kept| kept.proof.is(proof)) {
+            if let Some(kept) = file.proofs.iter().find(|kept| kept.proof == *proof) {
                 numbers.insert(kept.n);
                 continue;
             }

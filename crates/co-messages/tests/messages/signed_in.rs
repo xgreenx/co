@@ -245,6 +245,16 @@ fn a_proof_joins_on_the_code_the_owner_typed_for_exactly_it() {
     assert!(matches!(late, Err(SignInError::NotJoining)), "{late:?}");
 }
 
+/// Break: take a passkey for the one on the list by its number alone, and one that somebody else made with that number
+/// brings its browser in.
+#[test]
+fn a_passkey_whose_number_is_on_the_list_does_not_join() {
+    let (desk, _) = Desk::with_two();
+    desk.page.take_new(&asking(BOSS)).expect("open");
+    let again = desk.page.join(safari(), None, desk.made());
+    assert!(matches!(again, Err(SignInError::Listed(2))), "{again:?}");
+}
+
 /// Break: count a page that asks by itself as used, and one left open stays signed in.
 #[test]
 fn a_sign_in_ends_a_day_after_its_last_use_and_after_seven_days() {
