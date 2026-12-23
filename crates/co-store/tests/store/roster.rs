@@ -260,6 +260,23 @@ fn a_hold_stands_until_a_lift_and_a_lift_of_stops_leaves_it() {
     assert_eq!(roster.last_held(), Some(hold.at));
 }
 
+/// Break: read a hold said again as nothing new, and what the owner said before it lifts it; or as one that begins anew,
+/// and everybody is told of it twice.
+#[test]
+fn a_hold_said_again_is_lifted_only_by_what_was_said_after_it() {
+    let roster = [
+        held("2026-12-17T10:00:00+00:00", "W-0001"),
+        held("2026-12-17T10:06:00+00:00", "W-0003"),
+    ]
+    .roster();
+    let now = moment("2026-12-17T10:08:00Z");
+    let between = word("W-0002", "2026-12-17T10:05:00+00:00");
+    assert!(roster.lift(&between, now).is_err());
+    assert!(roster.lift(&word("W-0004", "2026-12-17T10:07:00+00:00"), now).is_ok());
+    assert_eq!(roster.last_held(), Some(at("2026-12-17T10:00:00+00:00")));
+    assert!(roster.held_by("W-0001") && roster.held_by("W-0003") && !roster.held_by("W-0002"));
+}
+
 #[test]
 fn a_revoke_read_twice_is_one_prompt_in_its_first_place() {
     let revoked = |when: &str, entry: &str, words: &str| Change::Revoked {
