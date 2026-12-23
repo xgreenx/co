@@ -64,6 +64,15 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
   #wishes li p { grid-column: 1; }
 }
 
+#missed { max-width: 44rem; margin: 0 auto; }
+#missed h2 { margin: 0; font-size: var(--t-ask); }
+#missed p { margin: 0.2rem 0 0.6rem; }
+#missed ul { margin: 0; padding: 0; list-style: none; }
+#missed li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; align-items: baseline; padding: 0.45rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#missed .name { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; line-height: var(--touch); text-align: left; }
+#missed button.name { cursor: pointer; }
+#missed li > :last-child { grid-column: 1 / -1; }
+#missed .you > :last-child { color: var(--you); font-weight: 600; }
 #notes { max-width: 44rem; margin: 0 auto; }
 #notes h2 { margin: 0; font-size: var(--t-ask); }
 #notes .way { margin-top: 1.2rem; }
@@ -108,6 +117,7 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 :is(.act, .again, .several) .changed { color: var(--you); font-weight: 600; }
 
 /* Several pressed at once, over the list */
+:is(.ask, .several) { overflow-wrap: anywhere; }
 .several:not(:empty) { margin-bottom: 1.6rem; }
 .several h2 { margin: 0 0 0.6rem; font-size: var(--t-ask); }
 .several label { display: flex; align-items: center; gap: 0.6rem; min-height: 2.2rem; cursor: pointer; }

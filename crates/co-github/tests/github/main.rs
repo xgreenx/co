@@ -10,6 +10,7 @@ mod fake;
 mod gh;
 mod pin;
 mod queries;
+mod reader;
 mod runs;
 
 use co_core::{Repo, Sha};
