@@ -3,7 +3,7 @@
 /** The server ends its wait after 60 s; a longer one hangs on a network that is gone. */
 const LONGEST_WAIT_MS = 75_000
 
-/** @import { Marks } from './answers.js' */
+/** @import { Marks, Traffic } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none.
@@ -14,6 +14,19 @@ export async function read(route, signal) {
   const answer = await fetch(`/answers/${route}`, { signal })
   if (!answer.ok) throw new Error(`${route}: ${answer.status}`)
   return answer.json()
+}
+
+/** How far back the messages between members are read. */
+const LATELY_MS = 30 * 60_000
+
+/**
+ * The open asks and the messages of the last half hour, with the moment it began.
+ * @param {AbortSignal} signal
+ * @returns {Promise<Traffic & { since: string }>}
+ */
+export async function lately(signal) {
+  const since = new Date(Date.now() - LATELY_MS).toISOString()
+  return { ...(await read(`msg.traffic?${new URLSearchParams({ since })}`, signal)), since }
 }
 
 /**

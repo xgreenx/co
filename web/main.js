@@ -4,7 +4,8 @@ import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { priorities } from './priorities.js'
 import { bubbles } from './shapes/bubbles.js'
-import { follow, read } from './source.js'
+import { follow, lately, read } from './source.js'
+import { ring } from './src/ring/ring.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
@@ -15,6 +16,7 @@ const PARTS = /** @type {const} */ ([
   ['waits', 'page.waits', ['waits']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
+  ['traffic', 'msg.traffic', ['mail']],
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
@@ -25,12 +27,14 @@ const card = /** @type {HTMLDialogElement} */ (byId('card'))
 const shape = bubbles(byId('shape'), open)
 const list = waitsPage(byId('waits'))
 const ranks = priorities(byId('priorities'), open)
+const together = ring(byId('ring'), open)
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
+  ['ring', 'to-ring'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -58,6 +62,7 @@ function draw() {
   shape.update(parts)
   list.update(parts, named())
   ranks.update(parts)
+  together.update(parts)
   drawView()
   drawCard()
 }
@@ -133,7 +138,7 @@ async function live(signal) {
       )
       await Promise.all(
         moved.map(async ([part, route]) => {
-          const answer = await read(route, signal).catch(() => null)
+          const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
           signal.throwIfAborted()
           parts = { ...parts, [part]: answer }
           draw()

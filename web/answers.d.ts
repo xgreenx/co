@@ -121,6 +121,41 @@ export interface Member {
   said?: { task: string; text: string }
 }
 
+/** `msg.traffic`: who waits for whom and who wrote to whom, without a word of a message. */
+export interface Traffic {
+  asks: OpenAsk[]
+  messages: Moved[]
+  /** Whether more were sent after the last of them. */
+  more: boolean
+}
+
+/** A message from a member to others. */
+export interface Moved {
+  id: string
+  at: string
+  from: string
+  to: string[]
+  kind: 'ask' | 'answer' | 'offer'
+  /** The message it answers, hands on or follows. */
+  re: string | null
+  task: string | null
+}
+
+/** An ask that nobody has answered. */
+export interface OpenAsk {
+  id: string
+  since: string
+  /** Who waits for the answer. */
+  from: string
+  /** Who owes it. */
+  to: string
+  read: string | null
+  /** Whether the review of a pull request answers it. */
+  review: boolean
+  state: 'waiting' | 'parked' | 'old'
+  task: string | null
+}
+
 /** `page.follow`: a mark for each part, which moves when the part does. */
 export interface Marks {
   started: string
@@ -137,6 +172,8 @@ export interface Parts {
   tasks?: Tasks | null
   waits?: Waits | null
   members?: Members | null
+  /** The messages, and since when they are counted. */
+  traffic?: (Traffic & { since: string }) | null
 }
 
 /** One way to draw the tasks. */
