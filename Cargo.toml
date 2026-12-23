@@ -31,6 +31,7 @@ co-store = { path = "crates/co-store" }
 co-sys = { path = "crates/co-sys" }
 co-usage = { path = "crates/co-usage" }
 co-watch = { path = "crates/co-watch" }
+co-web = { path = "crates/co-web" }
 
 base64 = "0.23.1"
 cargo_metadata = "0.23.1"
