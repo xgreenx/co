@@ -477,6 +477,17 @@ impl Store {
         &self.root
     }
 
+    /// Whether the store holds nothing yet: no task, no message and no other log.
+    pub fn is_new(&self) -> Result<bool, StoreError> {
+        for entry in fs::read_dir(&self.root).map_err(|e| self.io("", e))? {
+            let name = entry.map_err(|e| self.io("", e))?.file_name();
+            if !name.as_encoded_bytes().starts_with(b".") {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Whether only co writes `path`, in any spelling a disk that ignores case finds it by.
     pub fn owned(path: &str) -> bool {
         let folded = path.fold();
@@ -847,14 +858,16 @@ impl Store {
     }
 
     /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none. The work tree is made
-    /// under the checkout's start lock, so two writers of a new clone make it once.
-    fn start(&self) -> Result<(), StoreError> {
+    /// under the checkout's start lock, so two writers of a new clone make it once, and only where this store may
+    /// write.
+    pub fn start(&self) -> Result<(), StoreError> {
         if !self.git {
             return fs::create_dir_all(&self.root).map_err(|e| self.io("", e));
         }
         if self.present()? {
             return Ok(());
         }
+        self.may_write()?;
         let starting = self.start_lock()?;
         let started = self.start_held();
         drop(starting);

@@ -1589,6 +1589,10 @@ fn the_company_store_is_written_from_the_named_checkout_alone() {
             .contains(&format!("written from {} alone", main.display())),
         "{error}"
     );
+    clones
+        .store(&other, Writers::Only(Some(main.clone())))
+        .start()
+        .expect_err("another clone starts no store");
     assert!(!other.join(".tasks").exists());
     let error = write(&clones.store(&main, Writers::Only(None))).expect_err("no writer");
     assert!(

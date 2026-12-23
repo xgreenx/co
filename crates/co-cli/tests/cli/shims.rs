@@ -84,7 +84,7 @@ impl Copied {
     fn new() -> Result<Copied, Box<dyn Error>> {
         let folder = tempfile::tempdir()?;
         let checkout = folder.path().canonicalize()?.join("it's here");
-        fs::create_dir_all(checkout.join("bin"))?;
+        fs::create_dir_all(checkout.join("bin/shims"))?;
         checkout
             .join("bin/co-test")
             .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
@@ -347,5 +347,27 @@ fn a_signal_to_co_timeout_reaches_the_command() -> Result<(), Box<dyn Error>> {
         kill_process(Pid::from_child(&co), signal)?;
         assert_eq!((up.as_str(), co.wait()?.code()), ("up\n", Some(9)), "{name}");
     }
+    Ok(())
+}
+
+/// A checkout without `bin/shims` leaves PATH as it is and says what belongs there. Break: export the folder anyway,
+/// and PATH starts with a folder nobody has.
+#[test]
+fn a_checkout_without_shims_leaves_path_and_says_what_belongs_there() -> Result<(), Box<dyn Error>> {
+    let copied = Copied::new()?;
+    let shims = copied.checkout.join("bin/shims");
+    fs::remove_dir(&shims)?;
+    let env_file = copied.checkout.join("env");
+    let out = copied.shims(Some(&env_file))?;
+    assert_eq!(out.status.code(), Some(0));
+    let said = String::from_utf8(out.stdout)?;
+    assert!(
+        said.starts_with(&format!(
+            "co shims: no folder {}, so PATH stays as it is.",
+            shims.display()
+        )) && said.contains("co gh-app gh"),
+        "{said}"
+    );
+    assert!(!env_file.exists());
     Ok(())
 }

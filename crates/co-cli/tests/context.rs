@@ -9,14 +9,16 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use co_cli::cmd::daemon::Daemon;
+use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
-use co_core::{At, Build, Env, Home, Pid, Refusal, SessionRecords, SystemClock};
+use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
+use co_fixtures::store::git;
 use co_fixtures::tasks::{AT, REPO, Stopped, session};
 use co_fixtures::{Program, Suite};
 use co_messages::queue::{QueueCheck, Stop};
 use co_store::roster::FOLDER;
 use co_store::store::{Store, StoreError, Writer};
-use co_store::task::NoCarry;
+use co_store::task::{NoCarry, Tasks as _};
 
 /// Where the headless claude writes the session it runs as.
 const ANSWER: &str = "CO_CLI_TEST_ANSWER";
@@ -338,4 +340,65 @@ fn the_store_stamps_its_events_by_the_company_s_clock() {
     assert_eq!(ctx.run(Opens).expect("a new task"), ExitCode::SUCCESS);
     assert_eq!(At::from(ctx.company.now()).to_string(), AT);
     assert_eq!(String::from_utf8(out).expect("text"), format!("{AT}\n"));
+}
+
+/// The settings folder at `from`, copied to `to`.
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a folder");
+    for entry in fs::read_dir(from).expect("the settings") {
+        let entry = entry.expect("a setting");
+        let to = to.join(entry.file_name());
+        match entry.path().is_dir() {
+            true => copy(&entry.path(), &to),
+            false => {
+                fs::copy(entry.path(), to).expect("a copied setting");
+            }
+        }
+    }
+}
+
+/// A new company, its repository with the sample's settings, no store and no daemon: `co task new` makes the store with
+/// its first task, managed by the caller; the next forward step waits for a daemon.
+///
+/// Breaks: ask the daemon for the queue of a store that holds nothing, and the first task is refused; ask it of none,
+/// and the second task opens unasked.
+#[test]
+fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
+    let suite = Suite::open().expect("a folder");
+    let main = suite.root().join("main");
+    git(suite.root(), &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(suite.root(), &["init", "-q", "-b", "main", "main"]);
+    copy(Build::compiled().path(), &main.join("build"));
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-q", "-m", "The settings"]);
+    git(&main, &["remote", "add", "origin", "../origin.git"]);
+    git(&main, &["push", "-q", "origin", "main"]);
+    let tasks = suite.root().join("tasks");
+    let path = std::env::var_os("PATH").expect("a PATH");
+    let vars = env(&[
+        ("COMPANY_TASKS", &tasks),
+        ("HOME", suite.root()),
+        ("PATH", Path::new(&path)),
+    ]);
+    let mut out = Vec::new();
+    let mut open = |title: &str| {
+        let mut ctx = Context {
+            company: Company::new(&vars, Build::at(main.join("build")), SystemClock),
+            out: &mut out,
+        };
+        ctx.run(TaskArgs::Task(TaskCommand::New(NewArgs {
+            title: title.to_owned(),
+            repos: vec![REPO.to_owned()],
+            pin: None,
+        })))
+    };
+    assert_eq!(
+        open("Set up the company").expect("the first task opens"),
+        ExitCode::SUCCESS
+    );
+    let task = Store::folder(&tasks).load("T-0001").expect("the first task");
+    assert_eq!(task.title, "Set up the company");
+    assert_eq!(task.role_of(&session("local_x")), Some(MANAGER));
+    let refused = open("The second").expect_err("no daemon says what waits");
+    assert!(refused.to_string().starts_with("cannot read your queue: "), "{refused}");
 }

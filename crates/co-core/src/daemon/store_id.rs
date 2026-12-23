@@ -27,7 +27,7 @@ pub struct BadStoreId {
 
 /// A store folder whose real path cannot be read: missing, or behind a folder this user cannot search.
 #[derive(Debug, thiserror::Error)]
-#[error("the store {} has no real path: {source}", path.display())]
+#[error("the store {} has no real path: {source}; the first `co task new` makes a missing one", path.display())]
 pub struct NoStoreId {
     /// The store folder as named.
     pub path: PathBuf,
