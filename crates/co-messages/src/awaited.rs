@@ -4,6 +4,7 @@
 //! the list, and a manager follows it.
 
 use std::fmt;
+use std::ops::Not;
 use std::time::Duration;
 
 use co_core::daemon::Route;
@@ -271,6 +272,9 @@ pub struct Edit {
     /// What its button does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,
+    /// Whether it loses its button. A daemon older than this field refuses an edit that asks for it.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub no_button: bool,
 }
 
 /// `wait.done`: a manager takes the item with this number off the owner's list, whichever manager added it.

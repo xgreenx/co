@@ -9,8 +9,8 @@ use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Note, PostId,
-    PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
+    Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
+    PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
 };
 
 use crate::{repo, sha};
@@ -240,6 +240,22 @@ fn a_merge_state_tells_the_methods_its_repo_allows() {
             [on == 0, on == 1, on == 2]
         );
     }
+}
+
+/// Break: take the field's absence for a word, and every pull request seems to merge by itself.
+#[test]
+fn a_merge_state_tells_whether_the_pr_merges_by_itself() {
+    let by_itself = |set: &str| {
+        let raw = format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED", "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "autoMergeRequest": {set}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}}}}}"#
+        );
+        let states = ScriptedGh::new(&[Answer::ok(raw)])
+            .gh()
+            .merge_states(&[reference(READABLE)]);
+        states.expect("the merge states")[&reference(READABLE)].by_itself
+    };
+    assert!(by_itself(r#"{"enabledAt": "2026-12-03T08:00:00Z"}"#));
+    assert!(!by_itself("null"));
 }
 
 /// Break: read a word this build does not list as an error, and one PR's new word fails every PR asked with it.
@@ -509,6 +525,46 @@ fn a_prs_commits_come_whole_from_every_page() {
     let repo = &reference(READABLE).repo;
     assert!(call.contains(&"--paginate".to_owned()));
     assert!(call.contains(&format!("repos/{repo}/pulls/114/commits?per_page=100")));
+}
+
+/// An open PR has no merge commit. Break: take another repository's or the PR itself for one below, or name one once a commit.
+#[test]
+fn the_merged_prs_a_pr_stands_on_come_from_its_commits() {
+    let pr = reference(READABLE);
+    let holder = |number: u64, of: &str, merged: bool| {
+        let landed = match merged {
+            true => format!(r#"{{"oid": "{OLD}"}}"#),
+            false => "null".to_owned(),
+        };
+        format!(
+            r#"{{"number": {number}, "headRefOid": "{HEAD}", "baseRefName": "main", "baseRepository": {{"nameWithOwner": "{of}"}}, "mergeCommit": {landed}}}"#
+        )
+    };
+    let repo = pr.repo.as_str();
+    let commit = |holders: &[String]| {
+        let holders = holders.join(", ");
+        format!(r#"{{"commit": {{"associatedPullRequests": {{"nodes": [{holders}]}}}}}}"#)
+    };
+    let commits = [
+        commit(&[
+            holder(8, repo, false),
+            holder(9, "else/where", true),
+            holder(7, repo, true),
+        ]),
+        commit(&[holder(7, repo, true), holder(pr.number, repo, true)]),
+    ];
+    let answer = format!(
+        r#"{{"data": {{"p0": {{"pullRequest": {{"commits": {{"nodes": [{}]}}}}}}}}}}"#,
+        commits.join(", ")
+    );
+    let script = ScriptedGh::new(&[Answer::ok(answer)]);
+    let merged = Merged {
+        number: 7,
+        head: sha(HEAD),
+        base: "main".into(),
+        landed: sha(OLD),
+    };
+    assert_eq!(script.gh().merged_below(&pr).expect("the PRs"), [merged]);
 }
 
 /// GitHub sends a null commit once a force-push dropped it, and a null user for a deleted account. Break: the fields

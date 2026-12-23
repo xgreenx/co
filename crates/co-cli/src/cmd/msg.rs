@@ -70,7 +70,6 @@ impl Command for MsgArgs {
                 let company = &ctx.company;
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
-                let filtered = company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered();
                 let daemon = desk.daemon()?;
                 msg.run(&mut Mail {
                     daemon: &daemon,
@@ -78,12 +77,19 @@ impl Command for MsgArgs {
                     merges: &merges,
                     home: &desk.home,
                     session: &desk.session,
-                    filtered,
+                    filtered: company.filtered(),
                     out: &mut *ctx.out,
                 })
             }
             MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
         }
+    }
+}
+
+impl Company<'_> {
+    /// Whether a filter may drop some of what the command prints before the session that ran it sees it.
+    pub(crate) fn filtered(&self) -> bool {
+        self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered()
     }
 }
 
@@ -185,7 +191,7 @@ pub enum Msg {
     Hand(Hand),
     /// Park one of your asks until an answer, a pull request's merge or close, or a moment returns it to your queue.
     Park(Park),
-    /// A manager's switch of the ask gate: while on, each new ask holds its member's forward steps until resolved.
+    /// A manager's switch of the ask gate: while on, each new ask keeps its member's turn from ending until resolved.
     Gate(GateSwitch),
 }
 
