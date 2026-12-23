@@ -6,7 +6,8 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::{
-    At, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, SessionRecords, StaffLimits, StaffList, Wakes,
+    At, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, SessionRecord, SessionRecords, StaffLimits,
+    StaffList, Wakes,
 };
 use co_fixtures::{Suite, member_name};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -133,6 +134,33 @@ fn the_list_gives_each_member_s_state_and_queue() -> Outcome {
     );
     assert_eq!(json, expected);
     drop(staff.suite);
+    Ok(())
+}
+
+/// A member whose session runs a turn lists as working since the moment its session's record gives.
+/// Break: leave `since` out of the row; the list says no moment.
+#[test]
+fn a_member_at_work_lists_since_when() -> Outcome {
+    let staff = Staff::open()?;
+    let me = Pid::own();
+    let record = SessionRecord {
+        pid: Some(me.0),
+        proc_start: Some(me.read().ok_or("this process reads")?.start().started),
+        host_session_id: Some("local_lead-1".into()),
+        status: Some("busy".into()),
+        status_updated_at: Some(1_000),
+        ..SessionRecord::default()
+    };
+    let records = &staff.standings.records.0;
+    fs::create_dir_all(records)?;
+    fs::write(records.join(format!("{}.json", me.0)), serde_json::to_string(&record)?)?;
+
+    let list = staff.standings.list()?.staff;
+
+    let timed: Vec<_> = list.iter().filter(|row| row.since.is_some()).collect();
+    assert_eq!(timed.len(), 1);
+    assert_eq!((timed[0].name.as_str(), timed[0].state), ("lead-1", Presence::Working));
+    assert_eq!(timed[0].since, Some("1970-01-01T00:00:01+00:00".parse()?));
     Ok(())
 }
 
