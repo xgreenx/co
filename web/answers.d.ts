@@ -364,7 +364,7 @@ export interface RoleReview {
   paths: { repo: string; globs: string[] }[]
 }
 
-/** What the members do now: its answers go back a minute. */
+/** What the members do now: the day goes back a minute, the messages half an hour. */
 export interface Life {
   day?: Day | null
   moves?: Moves | null

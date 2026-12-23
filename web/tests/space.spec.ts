@@ -130,19 +130,16 @@ test('a planet that went and came back is painted again', async ({ company, page
   expect(painted).toEqual([5, 5, 5, 10])
 })
 
-test('what the members do is read in 3D alone, and only as far as it moved', async ({ company, page }) => {
+test('what happened to the tasks is read in 3D alone, and only as it moved', async ({ company, page }) => {
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
-  expect(company.reads()).not.toContain('msg.traffic')
+  expect(company.reads()).not.toContain('page.day')
   await enter(page)
-  const life = () => company.reads().filter((name) => ['page.day', 'msg.traffic'].includes(name))
-  await expect.poll(life).toEqual(['page.day', 'msg.traffic'])
+  await expect.poll(() => company.reads()).toEqual(['page.day'])
   // The only form of a moment that the server reads.
-  for (const route of ['page.day', 'msg.traffic']) {
-    expect(company.queries[route]).toMatch(/^\?since=\d{4}-\d\d-\d\dT\d\d%3A\d\d%3A\d\d%2B00%3A00$/)
-  }
+  expect(company.queries['page.day']).toMatch(/^\?since=\d{4}-\d\d-\d\dT\d\d%3A\d\d%3A\d\d%2B00%3A00$/)
   company.move('mail')
-  await expect.poll(life).toEqual(['msg.traffic'])
+  await expect.poll(() => company.reads()).toEqual(['msg.traffic'])
 })
 
 test('a member has its name near by, and none from far', async ({ company, page }) => {

@@ -21,13 +21,8 @@ const PARTS = /** @type {const} */ ([
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
 ])
-/** What a shape that shows the members reads besides, each with its mark. */
-const LIFE = /** @type {const} */ ([
-  ['day', 'page.day', 'store'],
-  ['moves', 'msg.traffic', 'mail'],
-])
-/** So far back it asks: nothing older is played. */
-const LIFE_MS = 60_000
+/** So far back a shape that shows the members asks for what happened: nothing older is played. */
+const DAY_MS = 60_000
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
 /** How long the list may take after a press without an answer. */
@@ -75,8 +70,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
-/** @type {Life} */
-let life = {}
+/** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
+let day
 /** @type {string | undefined} */
 let role
 
@@ -137,7 +132,7 @@ async function choose(name) {
   }
   depth.textContent = next ? 'Flat map' : 'In 3D'
   shape.update(parts)
-  if (running) void takeLife(running.signal)
+  if (running) void takeDay(running.signal)
 }
 
 /** Where 3D fails, the flat map stands in. */
@@ -235,29 +230,31 @@ async function take(part, route, signal) {
   }
   parts = { ...parts, [part]: answer }
   draw()
+  if (part === 'traffic') play()
 }
 
-/** The last ask for what the members do. @type {AbortController | undefined} */
+/** Has the members do what happened, where the shape shows them. */
+const play = () => shape.live?.({ day, moves: parts.traffic })
+
+/** The last ask for the day. @type {AbortController | undefined} */
 let asking
 
 /**
- * Reads what the members do, where the shape shows it. A new ask ends the one before.
+ * Reads the day where the shape shows the members. A new ask ends the one before.
  * @param {AbortSignal} signal
- * @param {(mark: keyof Marks) => boolean} [moved]
+ * @param {boolean} [moved]
  */
-async function takeLife(signal, moved = () => true) {
-  const asks = LIFE.filter(([part, , mark]) => shape.live && (life[part] == null || moved(mark)))
-  if (!asks.length) return
+async function takeDay(signal, moved = true) {
+  if (!shape.live || (day && !moved)) return
   asking?.abort()
   asking = new AbortController()
   const own = AbortSignal.any([asking.signal, signal])
   // The server reads a moment in whole seconds, with its offset.
-  const from = new Date(Date.now() - LIFE_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
-  const since = new URLSearchParams({ since: from })
-  const answers = await Promise.all(asks.map(async ([part, route]) => [part, await read(`${route}?${since}`, own).catch(() => null)]))
+  const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
+  const answer = await read(`page.day?${new URLSearchParams({ since })}`, own).catch(() => null)
   if (own.aborted) return
-  life = { ...life, ...Object.fromEntries(answers) }
-  shape.live?.(life)
+  day = answer
+  play()
 }
 
 /**
@@ -298,8 +295,8 @@ async function live(signal) {
         old = began
         parts = {}
         marks = undefined
-        life = {}
-        shape.live?.(life)
+        day = undefined
+        play()
         draw()
       }
       const moved = PARTS.filter(
@@ -308,7 +305,7 @@ async function live(signal) {
       readOpened()
       await Promise.all([
         ...moved.map(([part, route]) => take(part, route, signal)),
-        takeLife(signal, (mark) => marks?.[mark] !== next[mark]),
+        takeDay(signal, marks?.store !== next.store),
       ])
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
