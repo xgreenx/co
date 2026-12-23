@@ -996,6 +996,7 @@ fn comment(author: &str, minute: u32) -> Note {
         at: format!("2026-12-17T10:{minute:02}:00+00:00")
             .parse()
             .expect("co's form of a time"),
+        edited: None,
         url: format!("{URL}#issuecomment-{minute}"),
         bot: false,
         says: true,
@@ -1009,6 +1010,7 @@ fn comment(author: &str, minute: u32) -> Note {
 /// A commit by `author`, a person of the repo, on PR 9, made `minute` minutes past [`AT`].
 fn commit(author: &str, minute: u32) -> Note {
     Note {
+        edited: None,
         url: format!("https://github.com/{REPO}/commit/{minute:040}"),
         commit: true,
         ..comment(author, minute)

@@ -297,6 +297,7 @@ fn note(author: &str, days: f64) -> Note {
     Note {
         author: Login::from(author),
         at: ago(days),
+        edited: None,
         url: format!("https://github.com/acme-labs/Engine/pull/14#{author}-{days}"),
         bot: false,
         says: true,
