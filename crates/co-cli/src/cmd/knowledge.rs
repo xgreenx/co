@@ -148,7 +148,7 @@ impl Action {
                 let knowledge = Knowledge::load(root)?;
                 let checkouts: Checkouts = repos.into_iter().map(|named| (named.repo, named.checkout)).collect();
                 let prs = online
-                    .then(|| company.github().map(|gh| merged(&knowledge, &gh)))
+                    .then(|| company.github().map(|gh| knowledge.merged(&gh)))
                     .transpose()?;
                 let mut statuses: Vec<_> = knowledge.statuses(&checkouts, prs.as_ref()).into_iter().collect();
                 statuses.sort_by(|a, b| a.0.cmp(b.0));
@@ -170,7 +170,7 @@ impl Action {
                 let knowledge = Knowledge::load(root)?;
                 let config = company.config()?;
                 let prs = online
-                    .then(|| company.github().map(|gh| merged(&knowledge, &gh)))
+                    .then(|| company.github().map(|gh| knowledge.merged(&gh)))
                     .transpose()?;
                 let checkouts: Checkouts = repos.into_iter().map(|named| (named.repo, named.checkout)).collect();
                 let outside = Outside::load(&rules, &texts)?;
@@ -223,23 +223,30 @@ impl Action {
     }
 }
 
-/// GitHub's answer on each pull request the records cite: merged holds, open or closed is stale, and one GitHub
-/// cannot read is unverified.
-fn merged(knowledge: &Knowledge, github: &dyn GitHub) -> PrVerdicts {
-    let links = knowledge.cited_prs();
-    let prs: Vec<PullRequestRef> = links.iter().filter_map(|link| link.parse().ok()).collect();
-    let states = github.pr_states(&prs);
-    PrVerdicts::new(links.into_iter().map(|link| {
-        let verdict = match &states {
-            Err(e) => Verdict::Unverified(e.to_string()),
-            Ok(states) => match link.parse().ok().and_then(|pr: PullRequestRef| states.get(&pr)) {
-                Some(PrState::Merged) => Verdict::Ok,
-                Some(state) => Verdict::Stale(format!("{link} is {state}")),
-                None => Verdict::Unverified(format!("{link} cannot be read")),
-            },
-        };
-        (link.to_owned(), verdict)
-    }))
+/// What GitHub says of the records.
+trait Merged {
+    /// GitHub's answer on each pull request the records cite: merged holds, open or closed is stale, and one GitHub
+    /// cannot read is unverified.
+    fn merged(&self, github: &dyn GitHub) -> PrVerdicts;
+}
+
+impl Merged for Knowledge {
+    fn merged(&self, github: &dyn GitHub) -> PrVerdicts {
+        let links = self.cited_prs();
+        let prs: Vec<PullRequestRef> = links.iter().filter_map(|link| link.parse().ok()).collect();
+        let states = github.pr_states(&prs);
+        PrVerdicts::new(links.into_iter().map(|link| {
+            let verdict = match &states {
+                Err(e) => Verdict::Unverified(e.to_string()),
+                Ok(states) => match link.parse().ok().and_then(|pr: PullRequestRef| states.get(&pr)) {
+                    Some(PrState::Merged) => Verdict::Ok,
+                    Some(state) => Verdict::Stale(format!("{link} is {state}")),
+                    None => Verdict::Unverified(format!("{link} cannot be read")),
+                },
+            };
+            (link.to_owned(), verdict)
+        }))
+    }
 }
 
 /// What a command prints on standard output and error, and the code it exits with.

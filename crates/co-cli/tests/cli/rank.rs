@@ -184,7 +184,7 @@ fn a_task_with_no_repo_opens_none() {
 
     let repoless = case.co(
         "manager",
-        &["task", "new", "Postcards", "--pin", "0123456"],
+        &["task", "new", "Postcards", "--pin", &"0".repeat(40)],
         &[] as &[&str],
     );
 
