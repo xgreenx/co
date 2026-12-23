@@ -35,6 +35,23 @@ fn an_input_left_out_has_its_default() {
     assert_eq!(filled(&given), Ok(values(&[given, whole].concat())));
     let wet = filled(&[given.as_slice(), &[("dry", "false")]].concat()).expect("inputs");
     assert_eq!(wet["dry"], "false");
+    let empty = [("dry", ""), ("note", "")];
+    assert_eq!(
+        filled(&[given.as_slice(), &empty].concat()),
+        Ok(values(&[given, whole].concat()))
+    );
+}
+
+/// Break: ask only for what the workflow requires, and the button doesn't say how such an input stands.
+#[test]
+fn a_choice_without_a_default_is_named_though_the_workflow_does_not_require_it() {
+    for kind in ["type: boolean", "type: choice, options: [slow, fast]"] {
+        let file = format!("on: {{workflow_dispatch: {{inputs: {{pace: {{{kind}}}}}}}}}");
+        let form = StartForm::read(&file).expect("a form");
+        for given in [values(&[]), values(&[("pace", "")])] {
+            assert_eq!(form.filled(given), Err(FormError::Missing("pace".to_owned())), "{kind}");
+        }
+    }
 }
 
 /// Break: take the inputs as they are typed, and GitHub refuses the start after the owner's press.

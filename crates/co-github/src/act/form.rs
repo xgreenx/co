@@ -72,8 +72,8 @@ pub enum FormError {
         /// The names it has, with commas between them.
         has: String,
     },
-    /// An input it requires was not given.
-    #[error("the workflow requires the input `{0}`")]
+    /// An input has neither a value nor a default, and the workflow requires it or takes only certain values.
+    #[error("the input `{0}` needs a value: the workflow has no default for it")]
     Missing(String),
     /// An input takes other values.
     #[error("the input `{name}` can't be `{value}`; it takes: {takes}")]
@@ -151,7 +151,7 @@ impl StartForm {
     }
 
     /// All the workflow starts with where it is given `inputs`: the defaults of the others are among them, so that
-    /// nothing that decides what it does goes unsaid.
+    /// nothing that decides what it does goes unsaid. An empty value counts as none.
     pub fn filled(&self, mut inputs: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, FormError> {
         if let Some(name) = inputs.keys().find(|name| !self.0.contains_key(*name)) {
             let has: Vec<&str> = self.0.keys().map(String::as_str).collect();
@@ -164,13 +164,11 @@ impl StartForm {
                 },
             });
         }
+        inputs.retain(|_, value| !value.is_empty());
         for (name, field) in &self.0 {
-            let given = inputs
-                .get(name)
-                .or(field.default.as_ref())
-                .filter(|value| !value.is_empty());
-            let Some(value) = given.cloned() else {
-                if field.required {
+            let default = field.default.as_ref().filter(|value| !value.is_empty());
+            let Some(value) = inputs.get(name).or(default).cloned() else {
+                if field.required || !field.takes.is_empty() {
                     return Err(FormError::Missing(name.clone()));
                 }
                 continue;
