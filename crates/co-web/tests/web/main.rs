@@ -79,7 +79,7 @@ fn resolved(from: &str, named: &str) -> String {
     path.fold(String::new(), |path, part| path + "/" + part)
 }
 
-/// Break: add a file to the page and not to the server, and a browser gets 404 for it.
+/// Break: name the folder `map` in `APART` of `build.rs`, and a browser gets 404 for its files.
 #[test]
 fn every_file_the_page_loads_is_served_as_what_it_is() {
     let page = Page::open();
@@ -109,7 +109,7 @@ fn every_file_the_page_loads_is_served_as_what_it_is() {
         }
     }
     // The page names its scripts and its styles, and a script names one in a folder.
-    for path in ["/look.css", "/main.js", "/dom.js", "/shapes/bubbles.js"] {
+    for path in ["/look.css", "/main.js", "/dom.js", "/map/map.js"] {
         assert!(seen.contains(path), "{path} was not reached: {seen:?}");
     }
 }
