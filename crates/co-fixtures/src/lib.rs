@@ -5,6 +5,8 @@
 #![deny(missing_docs)]
 
 #[cfg(feature = "test-helpers")]
+mod exits;
+#[cfg(feature = "test-helpers")]
 pub mod github;
 #[cfg(feature = "test-helpers")]
 pub mod logs;
@@ -23,6 +25,8 @@ pub mod transcript;
 #[cfg(feature = "test-helpers")]
 mod unannounced;
 
+#[cfg(feature = "test-helpers")]
+pub use exits::ExitsWithin;
 #[cfg(feature = "test-helpers")]
 pub use prepared::Prepared;
 #[cfg(feature = "test-helpers")]

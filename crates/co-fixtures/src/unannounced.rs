@@ -28,6 +28,7 @@ impl Unannounced<'_> {
                 return value;
             }
             assert!(started.elapsed() < BOUND, "waited {BOUND:?} for {}", self.0);
+            #[expect(clippy::disallowed_methods, reason = "the one bounded sample")]
             thread::sleep(SAMPLE);
         }
     }

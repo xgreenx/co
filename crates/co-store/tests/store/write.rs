@@ -2070,8 +2070,11 @@ fn two_writers_start_a_new_clones_store_once() {
     let main = clones.clone("main");
     let slow = || {
         Watched::new(|call: &Call<'_>| {
-            // Nothing says that the other writer waits for the start's lock, so the start leaves it time to.
             if call.sub == "worktree" && call.names("add") {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "nothing says that the other writer waits for the start's lock"
+                )]
                 thread::sleep(Duration::from_millis(300));
             }
             call.run()

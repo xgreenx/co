@@ -77,6 +77,10 @@ impl Server {
                     Refused::One => continue,
                     Refused::ForNow => {
                         tracing::warn!(%error, "co daemon: no connection accepted for now, trying again");
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "the kernel names no moment when it takes connections again"
+                        )]
                         thread::sleep(Refused::WAIT);
                         continue;
                     }

@@ -1053,6 +1053,7 @@ fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
         let (cut, one) = Played::take(&first);
         // The daemon's process ends: its socket's file stays until the next one replaces it.
         drop((cut, first));
+        #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
         let second = Played::bind(&path);
         let (stream, two) = Played::take(&second);

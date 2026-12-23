@@ -27,6 +27,7 @@ use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
 use co_core::daemon::{Socket, StoreId, ask};
 use co_core::{At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, StaffRow, SystemClock, Unwound};
+use co_fixtures::ExitsWithin as _;
 use co_fixtures::store::GitStore;
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
@@ -307,14 +308,7 @@ impl Serving {
 
     /// The child's exit, once it ends by itself within [`DEADLINE`]; none while it still runs then.
     fn ended(mut self) -> Option<ExitStatus> {
-        let until = Instant::now() + DEADLINE;
-        while Instant::now() < until {
-            if let Some(status) = self.child.try_wait().unwrap_or_else(|e| panic!("{e}")) {
-                return Some(status);
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-        None
+        self.child.exits_within(DEADLINE)
     }
 }
 
