@@ -236,8 +236,9 @@ impl Company<'_> {
     }
 
     /// Writes a task's hand file whole, for the task's own manager or team lead; the text it replaced and the one
-    /// written. A row that names a member anew is refused while the task is paused. A file that moved since the rewrite's base (another lead's write, a member's take) is refused under
-    /// the store lock, naming the lines that moved, so no write reverts them.
+    /// written. A row that names a member anew is refused while the task is paused. A file that moved since the
+    /// rewrite's base (another lead's write, a member's take) is refused under the store lock, naming the lines that
+    /// moved, so no write reverts them.
     pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         self.store.write(|write| {
             let task = write.load(rewrite.task_id)?;
