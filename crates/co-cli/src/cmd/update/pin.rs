@@ -6,7 +6,7 @@ use std::fmt;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Repo, Sha};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, Merged};
+use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt};
 use serde::Deserialize;
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
@@ -58,10 +58,7 @@ pub enum PinError {
     #[error("{0} is red on main: the job \"{1}\" failed")]
     Red(Pin, String),
     /// One of its checks has not passed.
-    #[error(
-        "{pin} has no run of {checks} on main that ended in success, the newest: {newest}, and no pull request whose \
-         passed run tested the same files: {next}"
-    )]
+    #[error("{pin} has no run of {checks} on main that ended in success, the newest: {newest}; {next}")]
     Unchecked {
         /// The commit.
         pin: Pin,
@@ -163,9 +160,8 @@ impl Pin {
         CHECKS.iter().try_for_each(|checks| self.passed(checks, &runs, github))
     }
 
-    /// Refused unless `checks` passed on this commit's files. From the newest of its `runs` on main back, one that
-    /// passed proves it and one with a red job refuses it; where none says either, a pull request's passed run on the
-    /// same files proves it.
+    /// Refused unless `checks` passed at this commit. From the newest of its `runs` on main back, one that passed
+    /// proves it and one with a red job refuses it.
     fn passed(&self, checks: &Checks, runs: &[ActionsRun], github: &dyn GitHub) -> Result<(), PinError> {
         let unread = |error| PinError::Unread {
             pin: self.clone(),
@@ -181,11 +177,6 @@ impl Pin {
                 Outcome::Open => {}
             }
         }
-        for merged in github.merged_with(&self.repo, &self.rev).map_err(unread)? {
-            if self.tested(checks, &merged, github).map_err(unread)? {
-                return Ok(());
-            }
-        }
         let newest = own.first();
         Err(PinError::Unchecked {
             pin: self.clone(),
@@ -196,32 +187,6 @@ impl Pin {
                 _ => "take a newer commit that has one",
             },
         })
-    }
-
-    /// Whether `checks` of `merged` passed on this commit's files. GitHub tests a pull request merged into its base:
-    /// where its head holds the commit this one follows, that is the head itself, and here it has this commit's tree.
-    fn tested(&self, checks: &Checks, merged: &Merged, github: &dyn GitHub) -> Result<bool, GitHubError> {
-        let repo = &self.repo;
-        let head = &merged.head_sha;
-        if merged.commit != self.rev
-            || merged.base != MAIN
-            || github.tree(repo, head)? != github.tree(repo, &self.rev)?
-        {
-            return Ok(false);
-        }
-        let parents = github.parents(repo, &self.rev)?;
-        let Some(before) = parents.first() else {
-            return Ok(false);
-        };
-        if !github.contains(repo, before, head.as_str())? {
-            return Ok(false);
-        }
-        let runs = github.head_runs(repo, head)?;
-        let asked = checks.among(&runs, repo, head, |run| run.event == REQUEST);
-        match asked.first() {
-            Some(run) => Ok(checks.outcome(run, repo, github)? == Outcome::Passed),
-            None => Ok(false),
-        }
     }
 }
 
