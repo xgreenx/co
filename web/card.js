@@ -13,6 +13,16 @@ import { waiting, whole } from './waiting.js'
 /** @import { forms } from './say/say.js' */
 /** @import { Wait } from './waiting.js' */
 
+// The style comes with the script: a card is never drawn without it.
+await new Promise((done, failed) => {
+  const sheet = el('link', '')
+  sheet.rel = 'stylesheet'
+  sheet.href = 'card.css'
+  sheet.addEventListener('load', done)
+  sheet.addEventListener('error', failed)
+  document.head.append(sheet)
+})
+
 /** Who has a piece, or what it waits for. @param {Row} row */
 const state = ({ owners, free_for, on_hold }) =>
   [...owners, ...(on_hold ? [`on hold: ${on_hold}`] : []), ...(free_for ? [`free for a ${free_for}`] : [])].join(', ') || 'nobody'
