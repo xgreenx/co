@@ -613,7 +613,6 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
- "co-ledger",
  "co-messages",
  "co-session",
  "co-store",

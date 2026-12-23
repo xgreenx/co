@@ -2,7 +2,6 @@
 
 mod corpus;
 mod decisions;
-mod lessons;
 mod needs;
 mod notes;
 mod quotation;

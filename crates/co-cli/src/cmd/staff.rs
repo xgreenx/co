@@ -602,7 +602,7 @@ pub trait Stands {
     /// cannot be told.
     fn line(&self) -> Result<Option<String>, Refusal>;
 
-    /// The session's open items: the messages it has not read, the asks it owes an answer and its owed lessons rows.
+    /// The session's open items: the messages it has not read, the asks it owes an answer and its owed answers on what it learned.
     fn items(&self) -> Result<Vec<Item>, Refusal>;
 }
 

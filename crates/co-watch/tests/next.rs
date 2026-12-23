@@ -65,7 +65,6 @@ impl Desk {
     fn next(&self, key: &str, github: Option<&dyn GitHub>, carry: &mut dyn Carries) -> Result<Next, NextError> {
         let reads = Reads {
             store: self.folder.store(),
-            build: self.folder.build(),
             merge: &self.config.approvals.merge,
             github,
         };
@@ -174,7 +173,7 @@ fn every() -> Next {
             },
         ],
         asks: vec![item("M-0001", true), item("M-0002", true)],
-        lessons: vec![task("T-0073")],
+        learned: vec![task("T-0073")],
         red: vec!["https://github.com/o/r/pull/9".to_owned()],
         unread: vec![
             Unread {
@@ -201,7 +200,7 @@ fn the_report_prints_a_line_each() {
          move: T-0001: answer the question; other\n\
          ask: M-0001 from dev-4, unanswered\n\
          ask: M-0002 from dev-4, unanswered\n\
-         lessons: T-0073: write yours (co lessons T-0073 --body-file -, rows or none)\n\
+         learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n\
          CI red: https://github.com/o/r/pull/9\n\
          unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
          another's\n\
@@ -376,29 +375,28 @@ fn an_unrebaseable_pr_is_its_authors_only_where_the_repo_rebases_alone() {
     assert_eq!(next.moves, [desk.on_pr(&format!("your merge, under {OWNER}'s window"))]);
 }
 
-/// The asks of the queue and the lessons rows it holds the member to print; its unread messages do not, since
-/// `co msg inbox` lists those. Break: drop the queue's lessons items, and a member whose Stop hook holds on an owed row
+/// The asks of the queue and the closed tasks it holds the member to print; its unread messages do not, since
+/// `co msg inbox` lists those. Break: drop the queue's closed tasks, and a member whose Stop hook holds on an owed answer
 /// reads "nothing waits on you".
 #[test]
-fn only_the_queues_asks_and_owed_lessons_print() {
+fn only_the_queues_asks_and_owed_answers_print() {
     let desk = Desk::open();
     let reads = Reads {
         store: desk.folder.store(),
-        build: desk.folder.build(),
         merge: &desk.config.approvals.merge,
         github: None,
     };
-    let lessons = Item::Lessons { task: task("T-0073") };
-    let queue = vec![item("M-0007", false), item("M-0008", true), lessons];
+    let learned = Item::Learned { task: task("T-0073") };
+    let queue = vec![item("M-0007", false), item("M-0008", true), learned];
     let next = Next::of("local_architect", &reads, &mut NoCarry, queue).expect("the moves");
     assert_eq!(
-        (&next.asks, &next.lessons),
+        (&next.asks, &next.learned),
         (&vec![item("M-0008", true)], &vec![task("T-0073")])
     );
     assert_eq!(
         next.to_string(),
         "ask: M-0008 from dev-4, unanswered\n\
-         lessons: T-0073: write yours (co lessons T-0073 --body-file -, rows or none)\n"
+         learned: T-0073: say what you learned (co memory learned T-0073 <N-… or nothing>)\n"
     );
 }
 

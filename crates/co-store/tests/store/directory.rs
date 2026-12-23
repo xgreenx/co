@@ -1,5 +1,5 @@
 //! What the roster and the tasks say of the members together: who a name, a session or a role addresses, who owes
-//! a task no lessons, and who a task's moves skip or add.
+//! a task no answer on what they learned, and who a task's moves skip or add.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -173,7 +173,7 @@ fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
 /// leads, its members on a company brief, and the fired. Breaks: drop the quiet branch, and the developer owes on a
 /// quiet task; drop `briefed`, and ruby-1 owes a row it has no command to write.
 #[test]
-fn the_members_owing_no_lessons_are_the_quiet_tasks_and_the_standing_leads_the_briefed_and_the_fired() {
+fn the_members_owing_no_answer_are_the_quiet_tasks_and_the_standing_leads_the_briefed_and_the_fired() {
     let build = Build::compiled();
     let staff = roster(&[
         Hand::of("lead-1", LEAD, "team-lead").hired(CLAUDE),

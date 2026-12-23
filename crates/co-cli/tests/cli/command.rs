@@ -172,8 +172,8 @@ impl Case {
     }
 }
 
-/// A closed task's owed lessons row is an item as an ask is. Break: run a forward step without asking the
-/// daemon, and it runs past the open ask and the owed row.
+/// A closed task's owed answer is an item as an ask is. Break: run a forward step without asking the
+/// daemon, and it runs past the open ask and the owed answer.
 #[test]
 fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
     let case = Case::new("local_developer");
@@ -191,7 +191,7 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
             wake: Wake::Now,
             landed: None,
         },
-        Item::Lessons {
+        Item::Learned {
             task: "T-0042".parse::<TaskId>().expect("a task id"),
         },
     ]);
@@ -204,7 +204,7 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
          - ask M-0001 from dev-2 at 2026-12-17T18:00:00+00:00: answer it (co msg send dev-2 --re M-0001, with \
          --notice for an acknowledgement), hand it on (co msg hand M-0001 <member>) or park it (co msg park M-0001 --until <event> --reason <why>)\n\
          - unread M-0002 from co-watch at 2026-12-17T18:01:00+00:00: read it (co msg show M-0002)\n\
-         - lessons T-0042: write yours (co lessons T-0042 --body-file -, rows or none)"
+         - learned T-0042: say what you learned (co memory learned T-0042 <N-… or nothing>)"
     );
 }
 
@@ -526,11 +526,11 @@ struct Words {
     area: Area,
 }
 
-/// Each served command meets the queue as its own `queue` says. A msg send and `co lessons`, which clears a closed
+/// Each served command meets the queue as its own `queue` says. A msg send and `co memory learned`, which clears a closed
 /// task's owed row, resolve, and the other msg commands read; gh-app, staff card, recall and needs read; the
 /// daemon, hook-listen and msg ring, servers launchd starts, never wait on one; a decision or reminder written to the
-/// ledger, every `pr` task action, an approve, a curation and the manager's task order are forward steps. Break: answer
-/// `Forward` for the msg area, `co lessons`, the daemon, hook-listen, msg ring or staff card, or `Read` for the
+/// ledger, every `pr` task action, an approve and the manager's task order are forward steps. Break: answer
+/// `Forward` for the msg area, `co memory learned`, the daemon, hook-listen, msg ring or staff card, or `Read` for the
 /// ledger's writes, `pr` or `task rank`.
 #[test]
 fn each_served_command_meets_the_queue_as_it_says() {
@@ -571,10 +571,9 @@ fn each_served_command_meets_the_queue_as_it_says() {
         ),
         (&["co", "recall", "release"][..], QueueCheck::Read),
         (
-            &["co", "lessons", "T-0001", "--body-file", "-"][..],
+            &["co", "memory", "learned", "T-0001", "nothing"][..],
             QueueCheck::Resolve,
         ),
-        (&["co", "curate", "T-0001", "--body-file", "-"][..], QueueCheck::Forward),
         (
             &[
                 "co",

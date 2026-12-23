@@ -500,25 +500,3 @@ fn brief_and_review_refuse_to_run_without_the_task_pin() -> Outcome {
     }
     Ok(())
 }
-
-/// test_the_digest_lists_added_and_retired_lessons_by_role, its command line: `--since` takes a date.
-#[test]
-fn lessons_since_takes_a_date() -> Outcome {
-    let world = World::open()?;
-    let ran = world.co(&["roles", "lessons", "--since", "not-a-date"])?;
-    assert_eq!(ran.code, Some(2), "{ran}");
-    assert!(ran.stderr.contains("not-a-date"), "{ran}");
-    Ok(())
-}
-
-/// test_a_rules_glob_matching_no_file_is_refused, its command line. Break: drop the refusal, and `--rules` with a
-/// mistyped glob checks the lessons against none of the owner's rules and passes.
-#[test]
-fn lessons_check_refuses_a_rules_glob_matching_no_file() -> Outcome {
-    let world = World::open()?;
-    let glob = world.dir.path().join("nowhere/*.jsonl").display().to_string();
-    let ran = world.co(&["roles", "lessons", "--check", "--rules", &glob])?;
-    assert_eq!(ran.code, Some(1), "{ran}");
-    assert!(ran.stderr.contains("matches no file"), "{ran}");
-    Ok(())
-}

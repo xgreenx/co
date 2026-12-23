@@ -18,7 +18,7 @@ co-github.workspace = true
 co-ledger.workspace = true
 co-store.workspace = true
 indexmap.workspace = true
-# jiff: the UTC day a lessons row is dated, and the days plan rows are due on.
+# jiff: the days plan rows are due on.
 jiff.workspace = true
 # regex: the command and the notes a small task's row names.
 regex.workspace = true

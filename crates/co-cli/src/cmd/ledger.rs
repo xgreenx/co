@@ -232,7 +232,7 @@ pub struct Office<'o> {
     pub home: &'o Home,
     /// The build's tables: the credential patterns a decision is checked for, and who merges each repo.
     pub config: &'o Config,
-    /// The build, whose briefs say which roles owe lessons.
+    /// The build, whose briefs say which roles owe an answer on what they learned.
     pub build: &'o Build,
     /// The company's decision record, read when it is a file.
     pub decisions_md: PathBuf,

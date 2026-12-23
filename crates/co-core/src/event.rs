@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
 use crate::config::Group;
-use crate::row_id::DecisionId;
+use crate::row_id::{DecisionId, NoteId};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -284,12 +284,51 @@ impl StepTaken {
     pub const FINISHED: &str = "finished:";
 }
 
-/// The members a task's close left owing a row of its `lessons.md`, by session: each one's queue holds the task until
-/// that row is in.
+/// The members a task's close left owing their answer on what they learned, by session: each one's queue holds the
+/// task until its [`Learned`] is in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LessonsOwed {
+pub struct LearnedOwed {
     /// The members' sessions.
     pub members: Vec<String>,
+}
+
+/// What a member learned on a task: a note it wrote, or nothing. On a command line, `N-0001` or `nothing`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Learned {
+    /// The note; none when it learned nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<NoteId>,
+}
+
+impl Learned {
+    /// The word for no note.
+    pub const NOTHING: &str = "nothing";
+}
+
+/// A text that is neither a note's id nor `nothing`.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is neither a note's id, as N-0001, nor `nothing`")]
+pub struct LearnedError(String);
+
+impl FromStr for Learned {
+    type Err = LearnedError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text == Learned::NOTHING {
+            return Ok(Learned { note: None });
+        }
+        let note = text.parse().map_err(|_| LearnedError(text.to_owned()))?;
+        Ok(Learned { note: Some(note) })
+    }
+}
+
+impl fmt::Display for Learned {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.note {
+            Some(note) => write!(f, "{note}"),
+            None => f.write_str(Learned::NOTHING),
+        }
+    }
 }
 
 /// A PR the member running `co pr link` linked.
@@ -720,7 +759,8 @@ bodies! {
     Joined => "joined",
     Routed => "routed",
     StepTaken => "step",
-    LessonsOwed => "lessons-owed",
+    LearnedOwed => "learned-owed",
+    Learned => "learned",
     PrLinked => "pr",
     PrOutside => "outside",
     PrSettled => "settled",
