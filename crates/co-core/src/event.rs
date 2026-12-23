@@ -15,6 +15,7 @@ use crate::at::{At, AtError};
 use crate::company::read_role_or_owner;
 use crate::config::Group;
 use crate::details::Details;
+use crate::orbit::Orbit;
 use crate::pr_state::PrState;
 use crate::row_id::{DecisionId, NoteId};
 
@@ -238,6 +239,13 @@ pub struct LastRows {
     pub member: String,
     /// The rows it held then or had just finished, each with its task: `T-0001 A`.
     pub rows: BTreeSet<String>,
+}
+
+/// The task was placed on an orbit, last of those there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    /// The orbit it stands on since.
+    pub to: Orbit,
 }
 
 /// A Claude session joined the task.
@@ -802,6 +810,7 @@ bodies! {
     ActGranted => "act-granted",
     Taken => "taken",
     LastRows => "last-rows",
+    Moved => "moved",
 }
 
 /// One line of a task's log: when, by which session, and what.
