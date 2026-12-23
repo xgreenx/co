@@ -94,6 +94,8 @@ export function notes(place) {
   place.append(said, missing, label, body)
   /** @type {LiveNote[]} */
   let all = []
+  /** The place the reader chose. */
+  let chosen = ALL
   /** Whether each part and note that the reader pressed is open. @type {Map<string, boolean>} */
   const held = new Map()
   /** @param {HTMLElement} one */
@@ -117,9 +119,16 @@ export function notes(place) {
       one.open = held.get(key(one)) ?? one.id === 'way-0'
     }
     // The same words stay as they are, and with them the focus.
-    if (!fresh.isEqualNode(body)) body.replaceChildren(...ways)
+    if (fresh.isEqualNode(body)) return
+    const on = body.contains(document.activeElement) && document.activeElement?.closest('details')
+    body.replaceChildren(...ways)
+    const same = on && [...body.querySelectorAll('details')].find((one) => key(one) === key(on))
+    if (same) same.querySelector('summary')?.focus({ preventScroll: true })
   }
-  choice.addEventListener('change', fill)
+  choice.addEventListener('change', () => {
+    chosen = choice.value
+    fill()
+  })
   body.addEventListener('click', ({ target }) => {
     const one = target instanceof Element && target.closest('summary')?.parentElement
     // The browser opens or closes it after this.
@@ -141,7 +150,7 @@ export function notes(place) {
         ...(notes?.unread ? [`${many(notes.unread, 'line')} of the record can\u2019t be read.`] : []),
       ].join(' ')
       const places = [ALL, EVERYWHERE, ...new Set(all.flatMap(({ repositories }) => repositories).toSorted())]
-      const at = places.includes(choice.value) ? choice.value : ALL
+      const at = places.includes(chosen) ? chosen : ALL
       // New options would change an open list under the reader's finger.
       if (places.join('\n') !== [...choice.options].map(({ value }) => value).join('\n')) {
         choice.replaceChildren(...places.map((name) => new Option(name)))

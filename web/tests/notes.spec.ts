@@ -101,3 +101,29 @@ test('the notes are read when their view opens, and say when they are not there'
   company.move('store')
   await expect(view.getByRole('heading')).toHaveText('The notes have no answer now.')
 })
+
+test('a chosen place stays when one answer fails', async ({ company, page }) => {
+  await company.open('/#notes')
+  const view = page.locator('#notes')
+  const choice = view.getByLabel('Place')
+  await expect(choice.locator('option')).toHaveCount(4)
+  await choice.selectOption('acme/app')
+  const answer = company.answers['page.notes']
+  delete company.answers['page.notes']
+  company.move('store')
+  await expect(view.locator('h2').first()).toHaveText('The notes have no answer now.')
+  company.answers['page.notes'] = answer
+  company.move('store')
+  await expect(view.locator('li > p')).toHaveText(['The app rounds a weight up to ten grams.'])
+  await expect(choice).toHaveValue('acme/app')
+})
+
+test('the focus stays on a note when another one changes', async ({ company, page }) => {
+  await company.open('/#notes')
+  const how = page.locator('#note-N-0001 summary')
+  await how.focus()
+  company.answers['page.notes']!.notes[2].text = 'Seeds keep for three years in a dry room.'
+  company.move('store')
+  await expect(page.locator('#note-N-0003')).toContainText('three years')
+  await expect(how).toBeFocused()
+})
