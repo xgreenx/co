@@ -167,8 +167,8 @@ pub struct SessionRecord {
     pub updated_at: Option<i64>,
     /// `busy` while its claude runs a turn.
     pub status: Option<String>,
-    /// The conversations it ran before, each left by a `/clear` or a resume; none where claude writes them in a shape
-    /// co does not read, so a change of theirs hides no session.
+    /// The names a person gave its session and changed later; a `/clear` alone adds none. None where claude writes them
+    /// in a shape co does not read, so a change of theirs hides no session.
     #[serde(
         default,
         deserialize_with = "FormerName::known",
@@ -177,11 +177,11 @@ pub struct SessionRecord {
     pub former_names: Vec<FormerName>,
 }
 
-/// A conversation a claude ran before the one it runs now.
+/// A name a session had, with the conversation it was given in: the one the session runs, or one before a `/clear`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormerName {
-    /// Its id.
+    /// That conversation's id.
     pub session_id: Option<String>,
 }
 
@@ -202,7 +202,7 @@ impl SessionRecords {
         serde_json::from_slice(&fs::read(self.0.join(format!("{}.json", pid.0))).ok()?).ok()
     }
 
-    /// The Claude conversations `member`'s processes ran: the one each runs, and those it ran before.
+    /// The Claude conversations the records of `member`'s processes name ([`SessionRecord::conversations`]).
     pub fn conversations_of(&self, member: &str) -> BTreeSet<String> {
         let records = self.all().0;
         let mine = records.iter().filter(|record| record.runs_for(member));

@@ -81,7 +81,8 @@ impl SessionRecord {
             .find(|id| !id.is_empty())
     }
 
-    /// The Claude conversations its process ran: the one it runs, then those it ran before.
+    /// The Claude conversations it names: the one its process runs, then those its former names were given in. One that
+    /// a `/clear` left is missing unless its session was renamed in it and again later.
     pub fn conversations(&self) -> impl Iterator<Item = &str> {
         iter::once(&self.session_id)
             .chain(self.former_names.iter().map(|name| &name.session_id))

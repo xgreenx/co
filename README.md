@@ -151,6 +151,8 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    ```
    It gets both messages at its next prompt, and its card, `co staff card`, at each start.
 
+   Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
+
 ## Test
 
 ```sh
