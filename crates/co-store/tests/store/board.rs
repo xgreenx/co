@@ -17,11 +17,12 @@ use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
+use co_store::page::Page;
 use co_store::publish::LOG;
 use co_store::rank::{Kind, Rank};
 use co_store::roster::{Change, Seating, Session, Sitter};
 use co_store::store::{Store, StoreError, Writer};
-use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Task, Turn, Who};
+use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Task, Tasks as _, Turn, Who};
 use indexmap::IndexMap;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -518,6 +519,68 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
             FIRST = FIRST,
             since = since,
             error = error,
+        )
+    );
+    Ok(())
+}
+
+/// A task's page: its members by role and name, the PRs neither merged nor closed with whose move they wait on, the
+/// blockers nobody answered, and the plan's open rows. Break: list a merged PR, an answered blocker or a done row.
+#[test]
+fn the_page_of_a_task_holds_what_is_open() -> Outcome {
+    let folder = Folder::open()?;
+    let task = folder.create("Gate dry run")?;
+    folder.hire("ada", "developer")?;
+    folder.hire("bea", "developer")?;
+    for who in ["bea", "ada"] {
+        let assigned = co_core::Assigned {
+            role: "developer".into(),
+            member: id(who),
+            name: who.into(),
+            repo: None,
+            reviews: String::new(),
+        };
+        folder.append(&task, "manager", assigned, None)?;
+    }
+    for url in [URL, FIRST] {
+        let linked = PrLinked {
+            url: url.into(),
+            author: String::new(),
+        };
+        folder.append(&task, "ada", linked, None)?;
+    }
+    for (number, what) in [(1, "which port"), (2, "which\nname")] {
+        let blocker = Blocker {
+            id: format!("B{number}"),
+            role: "developer".into(),
+            what: what.into(),
+            to: "team-lead".into(),
+            options: Vec::new(),
+            recommend: String::new(),
+        };
+        folder.append(&task, "ada", blocker, None)?;
+    }
+    let resolved = Resolved {
+        blocker: "B1".into(),
+        decision: "8080".into(),
+    };
+    folder.append(&task, "manager", resolved, None)?;
+    let plan = "| task | owner | state |\n|---|---|---|\n| A the gate | ada | open |\n| B the lamp | bea | done |\n";
+    fs::write(folder.store.root().join(&task).join("plan.md"), plan)?;
+    let mut github = FakeGitHub::new();
+    github.states.insert(URL.into(), PrState::Merged);
+    let loaded = folder.store.load(&task)?;
+    let since = Listed::of(&loaded, &standing(&[]), None).prs[1].turn.since;
+
+    let page = Page::of(&folder.store, &loaded, Some(&github))?;
+
+    assert_eq!(
+        page.to_string(),
+        format!(
+            "{task}  {step}  Gate dry run\nmembers\n  developer: ada, bea\n  manager: manager\npull requests, 1 open of \
+             2\n  {FIRST}  waiting on author since {since}\nopen blockers\n  B2 to team-lead: which name\nopen rows, \
+             1\n  A the gate  ada\n",
+            step = loaded.step(),
         )
     );
     Ok(())
