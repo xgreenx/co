@@ -22,3 +22,4 @@ pub mod queue;
 pub mod send;
 pub mod server;
 pub mod traffic;
+pub mod word;

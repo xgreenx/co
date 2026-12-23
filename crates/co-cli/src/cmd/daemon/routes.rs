@@ -29,10 +29,12 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
+use co_messages::word::{self, Words};
 use co_page::day::Days;
 use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::tasks::OpenTasks;
+use co_page::waits::OwnerWaits;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -48,6 +50,10 @@ use co_watch::unnamed::StoreScreens;
 use super::Daemon;
 use super::hearing::StoreHearing;
 use super::managers::Managers;
+use super::now::Now;
+
+/// The folder of the owner's words in the daemon's state folder.
+const WORDS: &str = "words";
 
 /// Handlers of the server's routes.
 type Handlers = Vec<Arc<dyn Handler>>;
@@ -66,6 +72,8 @@ pub struct Routes<'d> {
     carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
     screens: Arc<StoreScreens>,
+    /// The owner's words from the page.
+    words: Arc<Words>,
 }
 
 impl<'d> Routes<'d> {
@@ -80,7 +88,18 @@ impl<'d> Routes<'d> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
+        let words = Words::open(
+            &daemon.home.state_dir(&daemon.id).join(WORDS),
+            Arc::new(Now {
+                room: Arc::clone(&room),
+                staff: Arc::clone(&staff),
+                build: daemon.build.clone(),
+            }),
+            daemon.config.approvals.clone(),
+            clock.clone(),
+        );
         Ok(Routes {
+            words: Arc::new(words),
             room,
             staff,
             carry: Arc::new(KeptCarry::new(github.clone(), Known::home(&daemon.home))),
@@ -212,6 +231,8 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
+            Arc::new(Served::<word::AskRoute, _>::of(self.words.clone(), identify.clone())),
+            Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
@@ -287,6 +308,11 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let waits = OwnerWaits {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
         let crews = Crews {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
@@ -300,6 +326,7 @@ impl<'d> Routes<'d> {
             Arc::new(follows),
             Arc::new(crews),
             Arc::new(open),
+            Arc::new(waits),
         ]
     }
 }
