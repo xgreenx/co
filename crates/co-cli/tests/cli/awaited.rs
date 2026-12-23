@@ -51,7 +51,7 @@ const WHOLE: [&str; 22] = [
     "--choice",
     "no: it waits",
     "--takes",
-    "90m",
+    "one press",
     "--undo",
     "Until it prints.",
     "--holds",
@@ -151,7 +151,7 @@ fn an_item_is_shown_whole_as_its_options_gave_it() {
         shown.expect("the item").1
     };
     let line = format!("4. Merge the menu. Recommended: yes. Since {SINCE}.\n");
-    let whole = "Task: T-0001\nStep: Drawn.\nSituation: The printer waits.\nWhat to do, 1h 30m:\n  1. Open it.\n  \
+    let whole = "Task: T-0001\nStep: Drawn.\nSituation: The printer waits.\nWhat to do, one press:\n  1. Open it.\n  \
                  2. Press it.\nWhy it is advised: It is cheaper.\nWhat follows:\n  yes: it goes live\n  no: it \
                  waits\nTo take it back: Until it prints.\nStands still until then: T-0001/Menu\n";
     assert_eq!(show(Some(details)), format!("{line}{whole}"));

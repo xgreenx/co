@@ -6,18 +6,16 @@ use std::fmt;
 use std::io::Write;
 use std::os::unix::process::CommandExt as _;
 use std::process::{self, ExitCode};
-use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use co_command::ghapp::AppConfig;
 use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::details::{Choice, Details, Draft, Hold, Say};
-use co_core::{Build, PullRequestRef, Refusal, Repo, RunRef, TaskId};
+use co_core::details::{Belongs, Choice, Details, Draft, Hold, Say};
+use co_core::{Build, PullRequestRef, Refusal, Repo, RunRef};
 use co_messages::awaited::{
     Add, AddRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute, NotListed,
 };
 use co_messages::queue::QueueCheck;
-use jiff::fmt::friendly::{SpanParser, SpanPrinter};
 
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
 use crate::{Checked, Command, Context, NO};
@@ -45,9 +43,9 @@ pub struct WaitAdd {
     /// The answer you recommend, one of the choices.
     #[arg(long)]
     pub recommend: Say,
-    /// The task it belongs to.
+    /// The task it belongs to, or `none`.
     #[arg(long)]
-    pub task: Option<TaskId>,
+    pub task: Option<Belongs>,
     /// What the owner needs to decide on it: each option of it but `--holds`.
     #[command(flatten)]
     pub details: DetailsArgs,
@@ -90,9 +88,9 @@ pub struct WaitEdit {
     /// The answer you recommend, one of the choices.
     #[arg(long)]
     pub recommend: Option<Say>,
-    /// The task it belongs to.
+    /// The task it belongs to, or `none`.
     #[arg(long)]
-    pub task: Option<TaskId>,
+    pub task: Option<Belongs>,
     /// What the owner needs to decide on it.
     #[command(flatten)]
     pub details: DetailsArgs,
@@ -126,20 +124,21 @@ pub struct DetailsArgs {
     /// An answer and what follows it, such as `yes: the menu goes live`; once for each answer, two or more.
     #[arg(long = "choice")]
     pub choices: Vec<Choice>,
-    /// How long it takes the owner, such as `5m`.
-    #[arg(long, value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text))]
-    pub takes: Option<Duration>,
+    /// What it takes of the owner, such as `one press`.
+    #[arg(long)]
+    pub takes: Option<String>,
     /// How it is taken back, or that it can't be.
     #[arg(long)]
     pub undo: Option<String>,
-    /// What stands still until the answer: a member, or a row as `T-0001/Menu`; as often as needed.
+    /// What stands still until the answer: a member, a row as `T-0001/Menu`, or another item's number; as often as
+    /// needed.
     #[arg(long)]
     pub holds: Vec<Hold>,
 }
 
 impl DetailsArgs {
     /// The details given, of `task`.
-    pub fn draft(self, task: Option<TaskId>) -> Draft {
+    pub fn draft(self, task: Option<Belongs>) -> Draft {
         Draft {
             task,
             step: self.step,
@@ -342,12 +341,10 @@ impl fmt::Display for Whole<'_> {
             undo,
             holds,
         } = details;
-        write!(f, "\nTask: {task}\nStep: {step}\nSituation: {why}")?;
-        write!(
-            f,
-            "\nWhat to do, {}:",
-            SpanPrinter::new().unsigned_duration_to_string(takes)
-        )?;
+        if let Some(task) = task {
+            write!(f, "\nTask: {task}")?;
+        }
+        write!(f, "\nStep: {step}\nSituation: {why}\nWhat to do, {takes}:")?;
         for (click, act) in (1..).zip(act) {
             write!(f, "\n  {click}. {act}")?;
         }

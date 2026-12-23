@@ -110,9 +110,11 @@ impl Answer<AddRoute> for Sending {
         let what = add.what.trim();
         self.sentence(what)?;
         self.recordable(&add.details)?;
+        let held: Vec<u32> = add.details.held_items().collect();
         let details = add.details.over(None, &add.recommend)?;
         let (pr, run) = self.waited(add.link.clone())?;
         let staged = |mailroom: &Mailroom| {
+            mailroom.listed(held)?;
             let item = Awaited {
                 n: mailroom.next_item(),
                 by: asking.member.to_string(),
@@ -153,6 +155,7 @@ impl Answer<EditRoute> for Sending {
                 .find(|item| item.n == edit.n)
                 .cloned()
                 .ok_or(NotListed(edit.n))?;
+            mailroom.listed(edit.details.held_items())?;
             let recommend = edit.recommend.as_ref().unwrap_or(&item.recommend).clone();
             let edited = AwaitedEdited {
                 n: edit.n,

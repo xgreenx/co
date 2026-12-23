@@ -1,9 +1,8 @@
 //! All the owner needs to decide on what waits for them: the task and its step, the situation, what to do and what
-//! follows, how long it takes, how it is undone, and what stands still until then.
+//! follows, what it takes, how it is undone, and what stands still until then.
 
 use std::fmt;
 use std::str::FromStr;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +11,9 @@ use crate::{MemberName, OneLine as _, Refusal, TaskId};
 /// What the owner reads of an item that waits for them, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Details {
-    /// The task it belongs to.
-    pub task: TaskId,
+    /// The task it belongs to; none for one of the whole company.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
     /// Where the task stands.
     pub step: String,
     /// The situation.
@@ -24,9 +24,8 @@ pub struct Details {
     pub because: String,
     /// The answers the owner can give, each with what follows it: two or more, the recommended one among them.
     pub choices: Vec<Choice>,
-    /// How long it takes the owner.
-    #[serde(with = "jiff::fmt::serde::unsigned_duration::friendly::compact::required")]
-    pub takes: Duration,
+    /// What it takes of the owner, in presses, pages or minutes.
+    pub takes: String,
     /// How it is taken back, or that it can't be.
     pub undo: String,
     /// What stands still until the owner answers.
@@ -159,11 +158,13 @@ pub enum Hold {
         /// The row's name.
         row: String,
     },
+    /// Another item on the owner's list, by its number.
+    Wait(u32),
 }
 
-/// A text that names neither a member nor a task's row.
+/// A text that names none of what can stand still.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is neither a member, such as `ada`, nor a task's row, such as `T-0001/Menu`")]
+#[error("{0:?} is no member, such as `ada`, no task's row, such as `T-0001/Menu`, and no item's number")]
 pub struct HoldError(String);
 
 impl FromStr for Hold {
@@ -171,6 +172,9 @@ impl FromStr for Hold {
 
     fn from_str(text: &str) -> Result<Hold, HoldError> {
         let refused = || HoldError(text.to_owned());
+        if let Ok(n) = text.parse() {
+            return Ok(Hold::Wait(n));
+        }
         match text.split_once('/') {
             Some((task, row)) if !row.is_empty() && !row.contains(char::is_whitespace) => Ok(Hold::Row {
                 task: task.parse().map_err(|_| refused())?,
@@ -187,6 +191,37 @@ impl fmt::Display for Hold {
         match self {
             Hold::Member(name) => name.fmt(f),
             Hold::Row { task, row } => write!(f, "{task}/{row}"),
+            Hold::Wait(n) => write!(f, "item {n}"),
+        }
+    }
+}
+
+/// Whether an item belongs to a task: its id, or `none`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Belongs {
+    /// To this one.
+    Task(TaskId),
+    /// To none.
+    None,
+}
+
+impl FromStr for Belongs {
+    type Err = <TaskId as FromStr>::Err;
+
+    fn from_str(text: &str) -> Result<Belongs, Self::Err> {
+        match text {
+            "none" => Ok(Belongs::None),
+            id => id.parse().map(Belongs::Task),
+        }
+    }
+}
+
+impl From<Belongs> for Option<TaskId> {
+    fn from(belongs: Belongs) -> Option<TaskId> {
+        match belongs {
+            Belongs::Task(id) => Some(id),
+            Belongs::None => None,
         }
     }
 }
@@ -196,7 +231,7 @@ impl fmt::Display for Hold {
 #[serde(default, deny_unknown_fields)]
 pub struct Draft {
     /// [`Details::task`].
-    pub task: Option<TaskId>,
+    pub task: Option<Belongs>,
     /// [`Details::step`].
     pub step: Option<String>,
     /// [`Details::why`].
@@ -208,7 +243,7 @@ pub struct Draft {
     /// [`Details::choices`].
     pub choices: Option<Vec<Choice>>,
     /// [`Details::takes`].
-    pub takes: Option<Duration>,
+    pub takes: Option<String>,
     /// [`Details::undo`].
     pub undo: Option<String>,
     /// [`Details::holds`]; an empty one takes the held ones away.
@@ -261,7 +296,7 @@ impl Missing {
 impl Draft {
     /// Each text it gives.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
-        [&self.step, &self.why, &self.because, &self.undo]
+        [&self.step, &self.why, &self.because, &self.takes, &self.undo]
             .into_iter()
             .flatten()
             .chain(self.act.iter().flatten())
@@ -274,15 +309,23 @@ impl Draft {
             )
             .chain(self.holds.iter().flatten().filter_map(|hold| match hold {
                 Hold::Row { row, .. } => Some(row.as_str()),
-                Hold::Member(_) => None,
+                Hold::Member(_) | Hold::Wait(_) => None,
             }))
+    }
+
+    /// The number of each other item it says stands still.
+    pub fn held_items(&self) -> impl Iterator<Item = u32> {
+        self.holds.iter().flatten().filter_map(|hold| match hold {
+            Hold::Wait(n) => Some(*n),
+            Hold::Member(_) | Hold::Row { .. } => None,
+        })
     }
 
     /// Each member it says stands still.
     pub fn held_members(&self) -> impl Iterator<Item = &MemberName> {
         self.holds.iter().flatten().filter_map(|hold| match hold {
             Hold::Member(name) => Some(name),
-            Hold::Row { .. } => None,
+            Hold::Row { .. } | Hold::Wait(_) => None,
         })
     }
 
@@ -293,7 +336,11 @@ impl Draft {
             return Err(DraftError::Lines);
         }
         let mut missing = Missing::default();
-        let task = missing.unless("--task", self.task.or_else(|| held.map(|held| held.task.clone())));
+        let task = self
+            .task
+            .map(Option::from)
+            .or_else(|| held.map(|held| held.task.clone()));
+        let task = missing.unless("--task", task);
         let step = missing.text("--step", self.step, held.map(|held| &held.step));
         let why = missing.text("--why", self.why, held.map(|held| &held.why));
         let act = self.act.or_else(|| held.map(|held| held.act.clone()));
@@ -303,8 +350,7 @@ impl Draft {
         let because = missing.text("--because", self.because, held.map(|held| &held.because));
         let choices = self.choices.or_else(|| held.map(|held| held.choices.clone()));
         let choices = missing.unless("--choice", choices.filter(|choices| !choices.is_empty()));
-        let takes = self.takes.or_else(|| held.map(|held| held.takes));
-        let takes = missing.unless("--takes", takes.filter(|takes| !takes.is_zero()));
+        let takes = missing.text("--takes", self.takes, held.map(|held| &held.takes));
         let undo = missing.text("--undo", self.undo, held.map(|held| &held.undo));
         let holds = self.holds.or_else(|| held.map(|held| held.holds.clone()));
         match (task, step, why, act, because, choices, takes, undo) {

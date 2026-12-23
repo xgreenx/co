@@ -187,7 +187,7 @@ fn whole() -> Draft {
         act: Some(vec!["Open it.".to_owned(), "Press it.".to_owned()]),
         because: Some("It is cheaper.".to_owned()),
         choices: Some(choices.into()),
-        takes: Some(Duration::from_secs(300)),
+        takes: Some("one press".to_owned()),
         undo: Some("Until it prints.".to_owned()),
         holds: None,
     }
@@ -292,6 +292,13 @@ fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
                 ..whole()
             },
             "nobody",
+        ),
+        (
+            Draft {
+                holds: Some(vec!["7".parse().expect("a number")]),
+                ..whole()
+            },
+            "no item 7",
         ),
     ] {
         let refused = add(details).expect_err("a refusal");

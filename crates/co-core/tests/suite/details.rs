@@ -1,7 +1,5 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
-use std::time::Duration;
-
 use co_core::details::{Choice, Details, Draft, DraftError, Hold, Say};
 
 /// The answer `text`.
@@ -19,7 +17,7 @@ fn draft(choices: &[&str]) -> Draft {
         act: Some(vec!["Open it.".to_owned()]),
         because: Some("It is cheaper.".to_owned()),
         choices: Some(choices.collect()),
-        takes: Some(Duration::from_secs(300)),
+        takes: Some("one press".to_owned()),
         undo: Some("Until it prints.".to_owned()),
         holds: None,
     }
@@ -74,30 +72,47 @@ fn an_answer_is_short_and_says_what_follows() {
     }
 }
 
-/// Break: read a task's id as a member's name, and its sign stands on nobody.
+/// Break: read a task's id, or an item's number, as a member's name, and its sign stands on nobody.
 #[test]
-fn what_stands_still_is_a_member_or_a_task_s_row() {
-    for text in ["ada", "T-0001/Menu"] {
-        assert_eq!(text.parse::<Hold>().map(|hold| hold.to_string()), Ok(text.to_owned()));
+fn what_stands_still_is_a_member_a_task_s_row_or_an_item() {
+    for (text, shown) in [("ada", "ada"), ("T-0001/Menu", "T-0001/Menu"), ("34", "item 34")] {
+        assert_eq!(text.parse::<Hold>().map(|hold| hold.to_string()), Ok(shown.to_owned()));
     }
     for wrong in ["", "T-0001", "T-0001/", "Menu/Card", "T-0001/The menu", "-ada"] {
         assert!(wrong.parse::<Hold>().is_err(), "{wrong:?}");
     }
 }
 
+/// Break: take a task left out for none, and an item stands without its task by mistake.
+#[test]
+fn an_item_of_no_task_says_so() {
+    let mut whole = draft(&["yes: it goes live", "no: it waits"]);
+    whole.task = Some("none".parse().expect("no task"));
+    let details = whole.clone().over(None, &say("yes")).expect("whole details");
+    assert_eq!(details.task, None);
+    assert!(!serde_json::to_string(&details).expect("JSON").contains("task"));
+    whole.task = None;
+    assert_eq!(
+        whole.clone().over(None, &say("yes")),
+        Err(DraftError::Missing(vec!["--task"]))
+    );
+    assert_eq!(whole.over(Some(&details), &say("yes")), Ok(details));
+}
+
 /// The page that draws an item reads these names. Break: rename a field.
 #[test]
 fn whole_details_keep_their_names_on_the_wire() {
     let mut given = draft(&["yes: it goes live", "no: it waits"]);
-    given.holds = Some(vec![
-        "ada".parse().expect("a member"),
-        "T-0001/Menu".parse().expect("a row"),
-    ]);
+    given.holds = Some(
+        ["ada", "T-0001/Menu", "34"]
+            .map(|hold| hold.parse().expect("a hold"))
+            .into(),
+    );
     let details = given.over(None, &say("yes")).expect("whole details");
     let wire = concat!(
         r#"{"task":"T-0001","step":"Drawn.","why":"The printer waits.","act":["Open it."],"because":"It is cheaper.","#,
-        r#""choices":[{"say":"yes","then":"it goes live"},{"say":"no","then":"it waits"}],"takes":"5m","#,
-        r#""undo":"Until it prints.","holds":[{"member":"ada"},{"row":{"task":"T-0001","row":"Menu"}}]}"#
+        r#""choices":[{"say":"yes","then":"it goes live"},{"say":"no","then":"it waits"}],"takes":"one press","#,
+        r#""undo":"Until it prints.","holds":[{"member":"ada"},{"row":{"task":"T-0001","row":"Menu"}},{"wait":34}]}"#
     );
     assert_eq!(serde_json::to_string(&details).expect("JSON"), wire);
     assert_eq!(serde_json::from_str::<Details>(wire).expect("details"), details);

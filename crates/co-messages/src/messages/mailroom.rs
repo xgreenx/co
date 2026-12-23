@@ -25,6 +25,7 @@ use super::record::{
     Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
 use super::traffic::Traffic;
+use crate::awaited::NotListed;
 use crate::envelope::{Prompting, Seq};
 use crate::queue::ReviewAsk;
 
@@ -551,6 +552,14 @@ impl Mailroom {
     /// The number the next item on the owner's list gets.
     pub(crate) fn next_item(&self) -> u32 {
         self.index.last_item.saturating_add(1)
+    }
+
+    /// Refused for the first of `numbers` that no item on the owner's list has.
+    pub(crate) fn listed(&self, numbers: impl IntoIterator<Item = u32>) -> Result<(), NotListed> {
+        match numbers.into_iter().find(|n| !self.index.items.contains_key(n)) {
+            Some(n) => Err(NotListed(n)),
+            None => Ok(()),
+        }
     }
 
     /// The items on the owner's list that wait on `pr`, in the order added.
