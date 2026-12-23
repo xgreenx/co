@@ -2,18 +2,17 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::Route;
+use co_core::daemon::{Route, Serves};
 use co_core::{
     Assigned, At, Blocker, Body, Created, Decision, Event, Line, MemberName, PageScreen, PrLinked, PrSettled, PrState,
     PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
 };
-use co_messages::answer::{Answer, Asking};
 use co_messages::members::{KeptStaff, Members};
 use co_store::roster::Directory;
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
-/// `page.day`: the tasks' events, oldest first, for a manager.
+/// `page.day`: the tasks' events, oldest first.
 pub struct DayRoute;
 
 impl DayRoute {
@@ -120,13 +119,13 @@ pub struct Days {
     pub screens: Arc<dyn Screens>,
 }
 
-impl Answer<DayRoute> for Days {
+impl Serves for Days {
+    type Route = DayRoute;
+    type Error = Refusal;
+
     /// The events of the ask. A task the list holds answers as one that does not exist.
-    fn answer(&self, asking: &Asking, ask: Ask) -> Result<Day, Refusal> {
+    fn serve(&self, ask: Ask) -> Result<Day, Refusal> {
         let Members { directory, .. } = self.staff.members()?;
-        if !directory.is_manager(asking.member.as_str()) {
-            return Err(Refusal::new("the page's records are a manager's to read"));
-        }
         let reader = Reader {
             screen: self.screens.screen()?,
             directory,

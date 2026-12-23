@@ -1,5 +1,5 @@
-//! What the owner's page shows of the company's tasks. Each route answers a manager alone, and leaves out whole every
-//! record that names what `page.toml` lists.
+//! What the owner's page shows of the company's tasks. Each route answers any caller on the daemon's socket,
+//! and leaves out whole every record that names what `page.toml` lists.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
