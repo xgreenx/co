@@ -35,6 +35,7 @@ pub mod ring;
 pub mod ringing;
 pub mod runwatch;
 pub mod safeguards;
+pub mod slots;
 pub mod state;
 pub mod storelink;
 pub mod unnamed;
