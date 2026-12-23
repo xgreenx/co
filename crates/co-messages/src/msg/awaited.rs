@@ -40,12 +40,12 @@ impl Sending {
         if texts.iter().any(|text| !text.is_empty()) {
             self.check(&texts.join("\n"))?;
         }
-        let held = details.holds.iter().flatten().filter_map(|hold| match hold {
+        let mut held = details.holds.iter().flatten().filter_map(|hold| match hold {
             Hold::Member(name) => Some(name),
             Hold::Row { .. } => None,
         });
         let directory = self.staff.reach()?.directory;
-        held.map(|name| directory.resolve(name.as_str()).map(drop)).collect()
+        held.try_for_each(|name| directory.resolve(name.as_str()).map(drop))
     }
 
     /// Reads `link` once more after an item on it logged, and takes the item off when `link` ended meanwhile: its

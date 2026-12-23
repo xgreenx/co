@@ -45,6 +45,9 @@ pub struct WaitAdd {
     /// The answer you recommend, one of the choices.
     #[arg(long)]
     pub recommend: Say,
+    /// The task it belongs to.
+    #[arg(long)]
+    pub task: Option<TaskId>,
     /// What the owner needs to decide on it: each option of it but `--holds`.
     #[command(flatten)]
     pub details: DetailsArgs,
@@ -87,6 +90,9 @@ pub struct WaitEdit {
     /// The answer you recommend, one of the choices.
     #[arg(long)]
     pub recommend: Option<Say>,
+    /// The task it belongs to.
+    #[arg(long)]
+    pub task: Option<TaskId>,
     /// What the owner needs to decide on it.
     #[command(flatten)]
     pub details: DetailsArgs,
@@ -105,9 +111,6 @@ pub struct WaitShow {
 /// What the owner needs to decide without asking back.
 #[derive(Debug, Default, Args)]
 pub struct DetailsArgs {
-    /// The task it belongs to.
-    #[arg(long)]
-    pub task: Option<TaskId>,
     /// Where the task stands.
     #[arg(long)]
     pub step: Option<String>,
@@ -134,18 +137,19 @@ pub struct DetailsArgs {
     pub holds: Vec<Hold>,
 }
 
-impl From<DetailsArgs> for Draft {
-    fn from(args: DetailsArgs) -> Draft {
+impl DetailsArgs {
+    /// The details given, of `task`.
+    pub fn draft(self, task: Option<TaskId>) -> Draft {
         Draft {
-            task: args.task,
-            step: args.step,
-            why: args.why,
-            act: (!args.act.is_empty()).then_some(args.act),
-            because: args.because,
-            choices: (!args.choices.is_empty()).then_some(args.choices),
-            takes: args.takes,
-            undo: args.undo,
-            holds: (!args.holds.is_empty()).then_some(args.holds),
+            task,
+            step: self.step,
+            why: self.why,
+            act: (!self.act.is_empty()).then_some(self.act),
+            because: self.because,
+            choices: (!self.choices.is_empty()).then_some(self.choices),
+            takes: self.takes,
+            undo: self.undo,
+            holds: (!self.holds.is_empty()).then_some(self.holds),
         }
     }
 }
@@ -208,7 +212,7 @@ impl WaitAdd {
             what: self.what,
             recommend: self.recommend,
             link: self.pr.map(Link::PullRequest).or(self.run.map(Link::Run)),
-            details: self.details.into(),
+            details: self.details.draft(self.task),
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
         let heard = |repo: &Repo| {
@@ -236,7 +240,7 @@ impl WaitAdd {
 
 impl From<WaitEdit> for Edit {
     fn from(edit: WaitEdit) -> Edit {
-        let mut details = Draft::from(edit.details);
+        let mut details = edit.details.draft(edit.task);
         if edit.holds_nothing {
             details.holds = Some(Vec::new());
         }

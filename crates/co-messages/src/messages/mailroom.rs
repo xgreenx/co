@@ -21,8 +21,8 @@ use thiserror::Error;
 use super::inbox::Inbox;
 use super::recent::Recent;
 use super::record::{
-    Awaited, AwaitedDone, AwaitedEdited, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
-    MessageId, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
+    Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
+    Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
 use super::traffic::Traffic;
 use crate::envelope::{Prompting, Seq};

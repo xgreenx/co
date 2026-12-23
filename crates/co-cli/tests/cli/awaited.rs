@@ -88,6 +88,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
         let add = WaitAdd {
             what: "Merge the menu.".to_owned(),
             recommend: "yes".parse().expect("an answer"),
+            task: None,
             details: DetailsArgs::default(),
             pr: link.map(|link| link.parse().expect("a PR")),
             run: None,
