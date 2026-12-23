@@ -1,6 +1,8 @@
 //! What a workflow run says of the files it tested, read from its jobs.
 
-use super::actions::{Conclusion, JobAttempt};
+use co_core::Conclusion;
+
+use super::actions::JobAttempt;
 
 /// What is said of a run whose tests got no machine.
 pub const NO_MACHINE: &str = "no machine came, nothing was tested";

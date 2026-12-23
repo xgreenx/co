@@ -108,7 +108,7 @@ impl Standing {
         self.activity
             .notes
             .iter()
-            .filter(move |note| note.asks() && pushed.is_none_or(|pushed| note.at > pushed))
+            .filter(move |note| note.asks() && pushed.is_none_or(|pushed| note.since() > pushed))
     }
 
     /// Whether the PR merges now, in words, with GitHub's own word.
@@ -172,13 +172,17 @@ impl Standing {
     }
 }
 
-/// A note as a line names it: who, when and where, then the start of its text.
+/// A note as a line names it: who, when, its last edit and where, then the start of its text.
 pub(crate) struct Quoted<'n>(pub(crate) &'n Note);
 
 impl fmt::Display for Quoted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Quoted(note) = self;
-        writeln!(f, "- {} at {}, {}", note.author, note.at, note.url)?;
+        write!(f, "- {} at {}", note.author, note.at)?;
+        if let Some(edited) = note.edited {
+            write!(f, ", edited {edited}")?;
+        }
+        writeln!(f, ", {}", note.url)?;
         match Standing::opening(&note.text) {
             opening if opening.is_empty() => Ok(()),
             opening => writeln!(f, "  > {opening}"),

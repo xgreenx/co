@@ -1,13 +1,13 @@
 # What decides whose turn a PR is: who opened it and their tie to the repo; its newest commits with their parent
 # counts, so a merge of main is no push of an answer, and their authors, so a person's commit is a note; then each
-# comment and review with its author, the author's tie to the repo and what it says. co needs and co msg watch ask
+# comment and review with its author, the author's tie to the repo, what it says and when it was last edited. co needs and co msg watch ask
 # this for open PRs, one aliased repository per PR.
 fragment Activity on PullRequest {
   author { login __typename }
   authorAssociation
   commits(last: 20) { nodes { commit { committedDate url message author { user { login } } parents { totalCount } } } }
-  comments(last: 100) { nodes { author { login __typename } authorAssociation createdAt url body } }
+  comments(last: 100) { nodes { author { login __typename } authorAssociation createdAt lastEditedAt url body } }
   reviews(last: 100) {
-    nodes { author { login __typename } authorAssociation submittedAt url body comments { totalCount } }
+    nodes { author { login __typename } authorAssociation submittedAt lastEditedAt url body comments { totalCount } }
   }
 }

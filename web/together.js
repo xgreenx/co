@@ -10,7 +10,7 @@ const MOST = 32
 
 /**
  * @param {HTMLElement} place
- * @param {(sent: Exclude<Sent, { send: 'press' }>) => Promise<PressedList | Refused>} send
+ * @param {(sent: Exclude<Sent, { send: 'press' | 'ask' | 'word' }>) => Promise<PressedList | Refused>} send
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} redraw draws the items and this again
  * @param {Set<number>} sending the items with a press on its way
@@ -38,7 +38,7 @@ export function together(place, send, look, redraw, sending, standOf) {
     return gone
   }
 
-  /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' }>} sent */
+  /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent */
   async function go(sent) {
     const held = sent.send === 'press_list' ? sent.items.map(({ item }) => item) : sent.send === 'go_on' ? [sent.press.item] : []
     if (busy || held.some((n) => sending.has(n))) return
