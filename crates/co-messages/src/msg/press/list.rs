@@ -17,14 +17,14 @@ use crate::messages::record::Record;
 
 /// A list before and after one of its steps. The step is written only while the log still holds the list as it was
 /// before.
-pub(super) struct Moved {
-    pub(super) from: KeptList,
-    pub(super) to: KeptList,
+pub(crate) struct Moved {
+    pub(crate) from: KeptList,
+    pub(crate) to: KeptList,
 }
 
 impl Moved {
     /// Refused where the log holds another state of the list than the step began at.
-    pub(super) fn check(&self, mailroom: &Mailroom) -> Result<(), NotPressed> {
+    pub(crate) fn check(&self, mailroom: &Mailroom) -> Result<(), NotPressed> {
         match mailroom.list() {
             Some(kept) if *kept == self.from => Ok(()),
             Some(_) | None => Err(NotPressed::ListMoved),
@@ -32,7 +32,7 @@ impl Moved {
     }
 
     /// The step's line, and what the list's managers are told of it.
-    pub(super) fn records(self, mailroom: &Mailroom, at: At) -> Vec<Record> {
+    pub(crate) fn records(self, mailroom: &Mailroom, at: At) -> Vec<Record> {
         let Moved { from, to } = self;
         let notices = match to.told(&from) {
             Some(text) => Pressing::to_each(mailroom, &to.by, &text, at),
@@ -98,11 +98,11 @@ impl Pressing {
         }
     }
 
-    /// The owner's press on the item the list stopped at. After [`Begun::finish`] comes [`Pressing::run_list`].
-    pub fn go_on(&self, press: &Press, browser: &str) -> Result<Begun, NotPressed> {
+    /// The owner's press on the item that list `list` stopped at. After [`Begun::finish`] comes [`Pressing::run_list`].
+    pub fn go_on(&self, list: u32, press: &Press, browser: &str) -> Result<Begun, NotPressed> {
         let n = press.item;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
-        let from = self.list().ok_or(NotNow::Ended)?;
+        let from = self.room.read(|mailroom| Self::numbered(mailroom, list))?;
         let item = self.room.read(|mailroom| Self::item(mailroom, n))?;
         let now = self.at_its_turn(&item);
         let ready = match &now {
@@ -116,21 +116,25 @@ impl Pressing {
         self.begin(item, ready, Origin { browser, moved }, held)
     }
 
-    /// Leaves the item the list stopped at as it stands. [`Pressing::run_list`] goes on with the next.
-    pub fn skip(&self, item: u32) -> Result<(), NotPressed> {
-        self.step_list(|list, at| list.skip(item, at))
+    /// Leaves the item that list `list` stopped at as it stands. [`Pressing::run_list`] goes on with the next.
+    pub fn skip(&self, list: u32, item: u32) -> Result<(), NotPressed> {
+        self.step_list(list, |pressed, at| pressed.skip(item, at))
     }
 
-    /// Starts no more of the list; what runs goes on.
-    pub fn end_list(&self) -> Result<(), NotPressed> {
-        self.step_list(PressedList::end)
+    /// Starts no more of list `list`; what runs goes on.
+    pub fn end_list(&self, list: u32) -> Result<(), NotPressed> {
+        self.step_list(list, PressedList::end)
     }
 
     /// Writes down a step of the owner's that starts nothing.
-    fn step_list(&self, step: impl FnOnce(&mut PressedList, At) -> Result<(), NotNow>) -> Result<(), NotPressed> {
+    fn step_list(
+        &self,
+        list: u32,
+        step: impl FnOnce(&mut PressedList, At) -> Result<(), NotNow>,
+    ) -> Result<(), NotPressed> {
         let at = self.now();
         let staged = |mailroom: &Mailroom| {
-            let from = mailroom.list().cloned().ok_or(NotNow::Ended)?;
+            let from = Self::numbered(mailroom, list)?;
             let mut to = from.clone();
             step(&mut to.list, at)?;
             Ok((Moved { from, to }.records(mailroom, at), ()))
@@ -159,6 +163,12 @@ impl Pressing {
         let shown = ListShown::of(chosen)?;
         let mark = shown.mark()?;
         Ok((ReadyList { shown, mark }, items))
+    }
+
+    /// The list `list`, which a page may still show after another one was pressed.
+    fn numbered(mailroom: &Mailroom, list: u32) -> Result<KeptList, NotPressed> {
+        let kept = mailroom.list().filter(|kept| kept.list.list == list);
+        Ok(kept.cloned().ok_or(NotNow::Ended)?)
     }
 
     fn list(&self) -> Option<KeptList> {
@@ -273,7 +283,7 @@ impl Pressing {
     }
 
     /// What a press on `item` does now, where it takes one.
-    pub(super) fn ready(&self, item: &Item) -> Result<Ready, NotPressed> {
+    pub(crate) fn ready(&self, item: &Item) -> Result<Ready, NotPressed> {
         let n = item.n;
         match self.stand(item)?.ok_or(NotPressed::NoButton(n))? {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),

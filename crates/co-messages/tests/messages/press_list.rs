@@ -331,13 +331,13 @@ fn a_failure_stops_the_list_until_the_owner_presses_it_again() {
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[1].contains("stopped at item 1") && told[1].contains("failed: A check is red."));
 
-    let refused = list.pressing.go_on(&first, BROWSER).err();
+    let refused = list.pressing.go_on(1, &first, BROWSER).err();
     assert!(
         matches!(refused, Some(NotPressed::NotNow(NotNow::Changed(1)))),
         "{refused:?}"
     );
     let next = list.alone(1);
-    list.pressing.go_on(&next, BROWSER).expect("a press").finish();
+    list.pressing.go_on(1, &next, BROWSER).expect("a press").finish();
     list.pressing.run_list();
     assert_eq!(list.started(), pages(&[1, 1, 2]));
     assert!(matches!(list.list().stand, ListStand::Ended { .. }));
@@ -397,14 +397,14 @@ fn an_item_is_read_anew_at_its_turn() {
     list.stops(2, "It is a draft.");
     list.pressing.run_list();
     assert!(list.is_stopped_at(1) && matches!(list.in_list(1), Stand::Ready(_)));
-    list.pressing.skip(1).expect("it stopped there");
+    list.pressing.skip(1, 1).expect("it stopped there");
     list.pressing.run_list();
     assert!(list.is_stopped_at(2) && matches!(list.in_list(2), Stand::Stopped { why } if why == ["It is a draft."]));
     list.leaves(3);
-    list.pressing.skip(2).expect("it stopped there");
+    list.pressing.skip(1, 2).expect("it stopped there");
     list.pressing.run_list();
     assert!(list.is_stopped_at(3), "an item off the owner's list is not started");
-    list.pressing.skip(3).expect("it stopped there");
+    list.pressing.skip(1, 3).expect("it stopped there");
     list.pressing.run_list();
     assert_eq!(list.started(), pages(&[4]));
 }
@@ -456,8 +456,8 @@ fn an_item_nobody_can_tell_the_end_of_is_never_started_again() {
         mark: list.list().item(1).expect("it is in the list").mark.clone(),
         again: true,
     };
-    assert!(list.pressing.go_on(&press, BROWSER).is_err());
-    list.pressing.skip(1).expect("it stopped there");
+    assert!(list.pressing.go_on(1, &press, BROWSER).is_err());
+    list.pressing.skip(1, 1).expect("it stopped there");
     list.pressing.run_list();
     assert_eq!(list.started(), pages(&[1, 2]));
 }
@@ -468,10 +468,10 @@ fn an_ended_list_starts_no_more_and_still_tells_of_what_runs() {
     let list = Page::new();
     list.starts(1, runs(false));
     list.pressed(&[1, 2]);
-    list.pressing.end_list().expect("it runs");
+    list.pressing.end_list(1).expect("it runs");
     list.pressing.run_list();
     assert!(matches!(
-        list.pressing.end_list(),
+        list.pressing.end_list(1),
         Err(NotPressed::NotNow(NotNow::Ended))
     ));
     list.reads(1, not_done("It was cancelled."));
@@ -499,9 +499,24 @@ fn an_ended_list_goes_once_one_of_its_items_is_pressed_alone() {
     );
     list.starts(3, not_done("A check is red."));
     list.pressed(&[3]);
-    list.pressing.end_list().expect("it stopped");
+    list.pressing.end_list(2).expect("it stopped");
     list.pressing.press(&list.alone(3), BROWSER).expect("a press").finish();
     assert_eq!(list.pressing.room.read(|mailroom| mailroom.list().cloned()), None);
+}
+
+/// Break: take a step for whichever list there is, and a page left open ends a list its owner never meant.
+#[test]
+fn a_step_on_an_older_list_leaves_the_one_that_runs() {
+    let list = Page::new();
+    list.pressed(&[1]);
+    list.starts(2, not_done("A check is red."));
+    list.pressed(&[2, 3]);
+    let press = list.alone(2);
+    let ended = |step: Result<(), NotPressed>| matches!(step, Err(NotPressed::NotNow(NotNow::Ended)));
+    assert!(ended(list.pressing.end_list(1)));
+    assert!(ended(list.pressing.skip(1, 2)));
+    assert!(ended(list.pressing.go_on(1, &press, BROWSER).map(drop)));
+    assert!(list.is_stopped_at(2));
 }
 
 /// Break: refuse the line, and a daemon one release back can't open its own log.
