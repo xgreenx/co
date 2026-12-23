@@ -15,7 +15,7 @@ const UNFINISHED: [&str; 2] = ["MERGE_HEAD", "CHERRY_PICK_HEAD"];
 
 impl Store {
     /// Brings the store to its last commit: an uncommitted change to a file only co writes is dropped, and the edits
-    /// people made to the others are committed.
+    /// people made to the others are committed, their folders named in the journal.
     pub(crate) fn settle(&self) -> Result<(), StoreError> {
         let head = self.git_folder()?.join("HEAD");
         if fs::read_to_string(&head).ok().as_deref() != Some(&format!("ref: {HEADS}\n")) {
@@ -52,6 +52,9 @@ impl Store {
         }
         if staged.len() > owned.len() {
             self.run(&["commit", "-q", "-m", "Edits to task files"], None)?;
+            let edited = staged.keys().filter(|path| !Store::owned(path));
+            let folders = edited.filter_map(|path| Store::folder_of(path)).map(str::to_owned);
+            self.journal_folders(&folders.collect());
         }
         Ok(())
     }

@@ -1,4 +1,4 @@
-//! The store's journal of task writes, which tells a reader that keeps the tasks which logs to read again.
+//! The store's journal of writes, which tells a reader that keeps the tasks which of them to read again.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use co_fixtures::store::GitStore;
 use co_store::store::{JOURNAL, JOURNAL_LIMIT, JournalPlace, Journaled, Store, StoreError};
+use co_store::task::TaskFile;
 
 /// A store's git work tree and the store over it.
 struct Journal {
@@ -43,10 +44,10 @@ impl Journal {
     }
 }
 
-/// Names the tasks each write landed a log line of, none of the other logs, and nothing once read; the journal stays
-/// out of the work tree and its commits. Break: `Write::tasks` that names no task, and the reader hears of nothing.
+/// Tells the reader of each task a write landed a log line of, of no other folder, and of nothing once read; the journal
+/// stays out of the work tree and its commits. Break: `Write::folders` that names none, and the reader hears of nothing.
 #[test]
-fn a_write_names_the_tasks_whose_logs_it_landed_and_no_other_log() {
+fn a_reader_hears_of_the_tasks_whose_logs_were_written_and_of_no_other_folder() {
     let journal = Journal::open();
     let (before, missing) = journal.read(None);
     assert_eq!((before, missing), (Journaled::Any, JournalPlace::Missing));
@@ -89,4 +90,53 @@ fn a_journal_past_its_limit_starts_anew_and_its_readers_read_every_log_once() {
     journal.write(&["T-0003"]);
     let tasks = BTreeSet::from(["T-0003".to_owned()]);
     assert_eq!(journal.read(Some(place)).0, Journaled::Tasks(tasks));
+}
+
+/// A task's plan written whole names its task, a log outside the tasks names its folder, and both grow the file, which
+/// a reader that waits for any change follows. Break: `Write::folders` that leaves out the replaced files, and the
+/// plan's write says nothing.
+#[test]
+fn a_rewritten_plan_names_its_task_and_another_folder_its_own_name() {
+    let journal = Journal::open();
+    journal.write(&["T-0001"]);
+    let (_, place) = journal.read(None);
+
+    journal
+        .store
+        .write(|write| {
+            write.replace(
+                "T-0001",
+                TaskFile::Plan,
+                |_| Ok::<_, StoreError>("a plan\n".to_owned()),
+                "plan.md",
+            )?;
+            Ok::<_, StoreError>(())
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (planned, place) = journal.read(Some(place));
+    assert_eq!(planned, Journaled::Tasks(BTreeSet::from(["T-0001".to_owned()])));
+
+    journal.write(&["decisions"]);
+    assert_eq!(journal.read(Some(place)).0, Journaled::Nothing);
+    assert_eq!(
+        fs::read_to_string(journal.file()).unwrap_or_else(|e| panic!("{e}")),
+        "T-0001\nT-0001\ndecisions\n"
+    );
+}
+
+/// A plan a person edited in place names its task once a write commits the edit, even a write that adds nothing itself.
+/// Break: `Store::settle` that names no folder of the edits it commits.
+#[test]
+fn an_edit_made_by_hand_names_its_task_once_it_is_committed() {
+    let journal = Journal::open();
+    journal.write(&["T-0001"]);
+    let (_, place) = journal.read(None);
+
+    fs::write(journal.fixture.root().join("T-0001/plan.md"), "an edit\n").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(journal.read(Some(place)).0, Journaled::Nothing);
+    journal.write(&[]);
+    assert_eq!(
+        journal.read(Some(place)).0,
+        Journaled::Tasks(BTreeSet::from(["T-0001".to_owned()]))
+    );
 }

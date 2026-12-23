@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use super::files::OnDisk;
 use super::fold::Fold;
 use super::{CURRENT, MESSAGES, Store, StoreError};
-use crate::task::{Task, TaskFile};
+use crate::task::TaskFile;
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
 /// outside a write, and reads through it see what it added.
@@ -193,12 +193,14 @@ impl<'s> Write<'s> {
         Ok(data)
     }
 
-    /// The tasks whose logs the write appends to, by id.
-    pub(crate) fn task_logs(&self) -> BTreeSet<String> {
-        self.added
-            .iter()
-            .filter_map(|(path, _)| path.strip_suffix(CURRENT)?.strip_suffix('/'))
-            .filter(|folder| Task::is_id(folder))
+    /// The store's folders the write changes a file in, a task's by its id.
+    pub(crate) fn folders(&self) -> BTreeSet<String> {
+        let added = self.added.iter().map(|(path, _)| path);
+        let replaced = self.replaced.iter().map(|(path, ..)| path);
+        added
+            .chain(replaced)
+            .filter_map(|path| Store::folder_of(path))
+            .chain(self.status.keys().map(String::as_str))
             .map(str::to_owned)
             .collect()
     }
