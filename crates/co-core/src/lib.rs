@@ -47,7 +47,7 @@ pub use clock::{Clock, SystemClock};
 pub use config::{
     Account, Approvals, AskedMethod, Build, ClosedTasks, Config, ConfigError, FieldList, Gate, GateName, Group, Groups,
     Guide, IssueWatch, Limit, MergeTable, MergedBy, Never, PassedOver, PathRule, ProjectName, ProjectNameError,
-    Projects, Question, Route, Routing, StaffLimits, Work,
+    Projects, Question, Route, Routing, StaffLimits, WakeServers, Work,
 };
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,

@@ -5,8 +5,8 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use co_core::Home;
-use co_staff::profile::{Profile, UNUSED_TOOLS};
+use co_core::{Build, Home, WakeServers};
+use co_staff::profile::{MCP_ROLES, Profile, UNUSED_TOOLS};
 
 /// A home with a member's clone in the work folder.
 fn home() -> (tempfile::TempDir, Home) {
@@ -27,7 +27,7 @@ fn added(flags: &[OsString]) -> Vec<PathBuf> {
 #[test]
 fn a_developers_wake_names_only_its_own_folder_and_loads_no_server_or_unused_tool() {
     let (_dir, home) = home();
-    let flags = Profile::new("dev-2", "developer").argv(&home);
+    let flags = Profile::new("dev-2", "developer").argv(&home, &WakeServers::default());
     assert_eq!(added(&flags), [home.work().join("dev-2")]);
     assert!(flags.contains(&OsString::from("--strict-mcp-config")));
     assert_eq!(
@@ -45,10 +45,30 @@ fn on_call_and_the_process_contractor_keep_their_servers() {
     for role in ["on-call", "process-contractor"] {
         assert!(
             !Profile::new("x-1", role)
-                .argv(&home)
+                .argv(&home, &WakeServers::default())
                 .contains(&OsString::from("--strict-mcp-config")),
             "{role}"
         );
+    }
+}
+
+/// Break: hand the servers to the roles without `--strict-mcp-config` alone, or to those with it alone.
+#[test]
+fn every_role_is_handed_the_servers_of_wake_toml() {
+    let (_dir, home) = home();
+    let servers = Build::compiled().wake_servers().expect("wake.toml reads");
+    let handed = |role: &str, servers: &WakeServers| {
+        let flags = Profile::new("x-1", role).argv(&home, servers);
+        let handed = flags
+            .iter()
+            .filter_map(|flag| flag.to_str()?.strip_prefix("--mcp-config="));
+        handed.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let mut roles = Build::compiled().staff_roles().expect("roles.toml reads");
+    roles.extend(MCP_ROLES.map(str::to_owned));
+    for role in roles {
+        assert_eq!(handed(&role, &servers), [servers.to_string()], "{role}");
+        assert!(handed(&role, &WakeServers::default()).is_empty(), "{role}");
     }
 }
 
@@ -56,7 +76,7 @@ fn on_call_and_the_process_contractor_keep_their_servers() {
 fn a_wake_runs_at_its_roles_effort() {
     let (_dir, home) = home();
     let effort = |role: &str| {
-        let flags = Profile::new("x-1", role).argv(&home);
+        let flags = Profile::new("x-1", role).argv(&home, &WakeServers::default());
         let at = flags.iter().position(|flag| flag == "--effort")?;
         flags.get(at + 1)?.to_str().map(str::to_owned)
     };
@@ -93,7 +113,12 @@ fn a_name_that_climbs_or_a_linked_folder_adds_no_directory() {
         "-dev",
     ]
     .into_iter()
-    .map(|name| (name, added(&Profile::new(name, "developer").argv(&home))))
+    .map(|name| {
+        (
+            name,
+            added(&Profile::new(name, "developer").argv(&home, &WakeServers::default())),
+        )
+    })
     .filter(|(_, added)| !added.is_empty())
     .collect();
     assert_eq!(added, []);

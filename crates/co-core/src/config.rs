@@ -26,6 +26,7 @@ mod merge;
 mod notes;
 mod projects;
 mod routing;
+mod wake;
 
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
@@ -38,6 +39,7 @@ use notes::NotesFile;
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
+pub use wake::WakeServers;
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;
@@ -62,6 +64,8 @@ const PROJECTS: &str = "projects.toml";
 const LIMITS: &str = "limits.toml";
 /// The company's own texts that `co recall` searches.
 const RECALL: &str = "recall.toml";
+/// The tool servers of a woken member.
+const WAKE: &str = "wake.toml";
 /// The issues somebody is told of.
 const ISSUES: &str = "issues.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
@@ -278,6 +282,16 @@ impl Build {
     /// What the members never take, as `limits.toml` lists it.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
         self.toml(LIMITS)
+    }
+
+    /// The tool servers a wake hands to claude, as `wake.toml` lists them; none without the file.
+    pub fn wake_servers(&self) -> Result<WakeServers, ConfigError> {
+        match self.toml(WAKE) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                Ok(WakeServers::default())
+            }
+            read => read,
+        }
     }
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.

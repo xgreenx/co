@@ -63,11 +63,13 @@ impl Ring {
         // One ringer runs per home: the lock is held until the process ends.
         let lock = Ring::lock(&home)?;
         let clock = Arc::new(SystemClock);
+        let servers = build.wake_servers().map_err(|e| refused(&e))?;
         let resume = Resume {
             co: home.co().display().to_string(),
             model: WAKE_MODEL.to_owned(),
             folder: Wakes::of(&home).0,
             home: home.clone(),
+            servers,
             env: std::env::vars_os().collect(),
             deadline: WAKE_DEADLINE,
         };

@@ -1,0 +1,5 @@
+# The tool servers a woken member's claude starts with, one table a server.
+
+[server.maps]
+url = "http://127.0.0.1:7000/mcp"
+headers_helper = "${HOME}/acme/maps-headers.sh"
