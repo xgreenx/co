@@ -102,6 +102,18 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
         lanes.ci(&repo, &words(line)).map(|ci| ci.check.clone())
     };
     assert_eq!(check("ada/engine", "cargo test -p engine"), Some("ci".to_owned()));
+    assert_eq!(
+        check("ada/engine", "cargo test --locked --test suite"),
+        Some("ci".to_owned())
+    );
+    for changed in [
+        "-- --ignored",
+        "--release",
+        "--features slow",
+        "--manifest-path other/Cargo.toml",
+    ] {
+        assert_eq!(check("ada/engine", &format!("cargo test {changed}")), None, "{changed}");
+    }
     assert_eq!(check("ada/engine", "cargo check"), None);
     assert_eq!(check("ada/other", "cargo test -p engine"), None);
 }
