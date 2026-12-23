@@ -14,7 +14,7 @@
                     }
                 },
                 "isCrossRepository": false,
-                "author": { "login": "acme-agent" },
+                "author": { "login": "acme-agent", "__typename": "Bot" },
                 "isDraft": false,
                 "head": {
                     "nodes": [
