@@ -13,15 +13,15 @@ use jiff::tz::TimeZone;
 
 use crate::company::{Company, CompanyError};
 
-/// Today, as every end of a decision is held against it.
-fn today() -> Date {
-    Timestamp::now().to_zoned(TimeZone::UTC).date()
+/// The day of `now`, as every end of a decision is held against it.
+fn day(now: Timestamp) -> Date {
+    now.to_zoned(TimeZone::UTC).date()
 }
 
 /// How many decisions of its own hold in each open task of `store` that has one.
 pub fn holding_counts(store: &Store, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError> {
     let ledger = Ledger::of(store)?;
-    let moment = Moment::at(store, today());
+    let moment = Moment::at(store, day(store.now()));
     let listing = store.tasks()?;
     let mut counts = BTreeMap::new();
     for task in listing.tasks.iter().filter(|task| task.open()) {
@@ -47,7 +47,7 @@ impl Company<'_> {
         };
         let task = write.load(task_id)?;
         let page = {
-            let holding = ledger.holding(&task, &self.build.projects()?, &Moment::at(&*write, today()));
+            let holding = ledger.holding(&task, &self.build.projects()?, &Moment::at(&*write, day(write.now())));
             if holding == Holding::default() {
                 return Ok(());
             }
@@ -72,7 +72,7 @@ impl Company<'_> {
             ));
         };
         let projects = self.build.projects()?;
-        let holding = ledger.holding(task, &projects, &Moment::at(self.store, today()));
+        let holding = ledger.holding(task, &projects, &Moment::at(self.store, day(self.store.now())));
         let rows = self.names(task, lines)?;
         let (naming, whole): (Vec<_>, Vec<_>) = holding.for_rows(&rows).partition(|held| names_rows(held));
         let more = More::of(task, &holding, &rows);
@@ -103,7 +103,11 @@ impl Company<'_> {
         let Some(ledger) = self.ledger() else {
             return Ok(String::new());
         };
-        let holding = ledger.holding(task, &self.build.projects()?, &Moment::at(self.store, today()));
+        let holding = ledger.holding(
+            task,
+            &self.build.projects()?,
+            &Moment::at(self.store, day(self.store.now())),
+        );
         let rows = self.names(task, lines)?;
         let naming: Vec<_> = holding.for_rows(&rows).filter(|held| names_rows(held)).collect();
         Ok(listed("them", &naming))

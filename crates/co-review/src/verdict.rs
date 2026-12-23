@@ -105,7 +105,7 @@ impl Since<'_> {
             head: self.head,
             base_sha: self.base_sha,
         };
-        let measured = clone.measure(&read).map_err(|why| Refusal::new(why.to_string()))?;
+        let measured = clone.measure(&read)?;
         let size = SinceSize {
             url: self.url,
             member: self.member,
@@ -114,7 +114,7 @@ impl Since<'_> {
             patch_bytes: measured.whole as u64,
         };
         if let Some(why) = task.since_refusal(&size) {
-            return Err(Refusal::new(why));
+            return Err(why);
         }
         Ok(SinceBase {
             sha: since,
@@ -161,10 +161,7 @@ impl Company<'_> {
                 .into());
             }
         };
-        let subject: Subject = asked
-            .subject
-            .parse()
-            .map_err(|e: SubjectError| Refusal::new(e.to_string()))?;
+        let subject: Subject = asked.subject.parse().map_err(|e: SubjectError| Refusal::from(e))?;
         if matches!(subject, Subject::PullRequest(_)) {
             self.warm(asked.task_id, &subject.to_string(), asked.sha);
         }
@@ -327,9 +324,9 @@ impl Company<'_> {
                 ))
                 .into());
             };
-            let live = on_pr.at_head(sha, typed.decision())?;
-            if let Some(why) = typed.refusal(&live.files, task.prior(&key, &member, &role)) {
-                return Err(Refusal::new(why).into());
+            let head = on_pr.at_head(sha, typed.decision())?;
+            if let Some(why) = typed.refusal(&head.files, task.prior(&key, &member, &role)) {
+                return Err(why.into());
             }
             if typed.read() == Scope::Since {
                 let Some(clone) = asked.clone else {
@@ -339,18 +336,18 @@ impl Company<'_> {
                     )
                     .into());
                 };
-                if live.base_sha.is_empty() {
+                let Some(base_sha) = &head.base_sha else {
                     return Err(Refusal::new(format!(
                         "GitHub did not answer with the base of {key}: record the verdict again"
                     ))
                     .into());
-                }
+                };
                 let at = Since {
                     url: &key,
                     member: &member,
                     role: &role,
                     head: sha,
-                    base_sha: &live.base_sha,
+                    base_sha,
                 };
                 since = Some(at.measure(&task, &Checkout::at(clone))?);
             }
