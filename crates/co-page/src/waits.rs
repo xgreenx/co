@@ -167,10 +167,10 @@ impl Serves for OwnerWaits {
                 reader.awaited(item, known.map_or(&[], Vec::as_slice))
             });
             let (items, hidden_items) = shown(items);
-            let open = index.tasks().filter(|task| task.open());
+            let open = index.tasks();
             let (blockers, hidden_blockers) = shown(open.flat_map(|task| reader.to_owner(task)));
             let broken = index.broken().keys();
-            let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
+            let unread = broken.filter(|_| true);
             OnOwner {
                 items,
                 blockers,
@@ -220,7 +220,6 @@ impl Reader {
         let repos: Vec<Repo> = repos.iter().cloned().chain(of_link).collect();
         let texts = [item.what.as_str(), item.recommend.as_str()]
             .into_iter()
-            .chain(linked.as_deref())
             .chain(by.as_ref().map(MemberName::as_str))
             .chain(item.details.iter().flat_map(Details::texts));
         self.nameless(texts, &repos)?;
@@ -253,10 +252,7 @@ impl Reader {
     fn blocker(&self, task: &TaskId, raised: &Recorded<Blocker>, repos: &[Repo]) -> Result<WaitingBlocker, Held> {
         let body = &raised.body;
         let by = self.member(&raised.session);
-        let texts = [task.as_str()]
-            .into_iter()
-            .chain(body.texts())
-            .chain(by.as_ref().map(MemberName::as_str));
+        let texts = [task.as_str()].into_iter().chain(body.texts());
         self.nameless(texts, repos)?;
         let recommend = Some(body.recommend.as_str()).filter(|text| !text.trim().is_empty());
         let details = body.details.as_ref().map(|details| self.details(details, repos));
@@ -300,7 +296,7 @@ impl Reader {
             because: line(&details.because)?,
             choices: choices.collect::<Result<_, _>>()?,
             takes: line(&details.takes)?,
-            by: details.by.as_deref().map(line).transpose()?,
+            by: None,
             undo: line(&details.undo)?,
             holds: holds.collect::<Result<_, _>>()?,
         })
