@@ -1,0 +1,422 @@
+//! What the owner's words change in a task's log, each once, and what takes them back.
+
+use std::fs;
+use std::sync::{Arc, Mutex};
+
+use co_core::company::OWNER;
+use co_core::{Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
+use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
+use co_messages::awaited::Item;
+use co_messages::envelope::SentTo;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::room::Room;
+use co_messages::word::{Applied, Changes, Company, NotChanged, PauseNotices, Said, Word, Words};
+use co_store::roster::Roster;
+use co_store::task::{Step, Task, Tasks as _};
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+use crate::word::Press;
+
+/// A company where every task is open and nothing else is.
+struct Open;
+
+impl Company for Open {
+    fn item(&self, _: u32) -> Option<Item> {
+        None
+    }
+
+    fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
+    fn role(&self, _: &MemberName) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
+    fn open(&self, _: &TaskId) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+}
+
+/// A staffed task and the owner's words about it.
+struct Desk {
+    tasks: TaskFolder,
+    task: TaskId,
+    words: Words,
+    room: Arc<Room>,
+    _log: TempDir,
+}
+
+impl Desk {
+    fn open() -> Desk {
+        let tasks = TaskFolder::open();
+        let task = tasks.staffed().id.parse().expect("a task's id");
+        let log = tempfile::tempdir().expect("a folder");
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let start = AT.parse::<Timestamp>().expect("a moment");
+        let mailroom = Mailroom::start(&log.path().join("messages"), &history, start.into()).expect("a mailroom");
+        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        Desk {
+            tasks,
+            task,
+            words: Words::open(log.path(), Arc::new(Open), approvals, Arc::new(Stopped)),
+            room: Arc::new(Room::of(mailroom)),
+            _log: log,
+        }
+    }
+
+    /// Says `word` with the form `form` and changes what it says.
+    fn press(&self, form: u8, word: Word) -> Result<Task, NotChanged> {
+        self.apply(&self.words.press("this Mac, Safari", form, word)?)
+    }
+
+    fn apply(&self, said: &Said) -> Result<Task, NotChanged> {
+        match self.applied(said)? {
+            Applied::Task(task) => Ok(*task),
+            other => panic!("a word about a task: {other:?}"),
+        }
+    }
+
+    /// Says `word` about the builds with the form `form`; whether they go slowly then.
+    fn builds(&self, form: u8, word: Word) -> Result<bool, NotChanged> {
+        match self.applied(&self.words.press("this Mac, Safari", form, word)?)? {
+            Applied::Builds { slow } => Ok(slow),
+            other => panic!("a word about the builds: {other:?}"),
+        }
+    }
+
+    fn applied(&self, said: &Said) -> Result<Applied, NotChanged> {
+        let changes = Changes {
+            store: self.tasks.store(),
+            routing: self.tasks.routing(),
+            words: &self.words,
+        };
+        changes.apply(said)
+    }
+
+    /// Tells the members what `said` did to the task's pause; each notice's text and who got it.
+    fn tell(&self, said: &Said) -> Vec<(String, Vec<String>)> {
+        let notices = PauseNotices {
+            room: Arc::clone(&self.room),
+            staff: self.tasks.shared().clone(),
+            store: self.tasks.shared().clone(),
+            clock: Arc::new(Stopped),
+            turn: Mutex::new(()),
+        };
+        let sent = notices.tell(said, &self.stands()).expect("the notices");
+        let logged = |sent: &SentTo| {
+            let line = self.room.read(|mailroom| mailroom.line(sent.id)).expect("a line");
+            line.message().expect("a message").text
+        };
+        let to = |sent: &SentTo| sent.to.iter().map(|to| to.session.to_string()).collect();
+        sent.iter().map(|sent| (logged(sent), to(sent))).collect()
+    }
+
+    /// A lead of the task moves it, by a command.
+    fn moved(&self, to: Orbit) {
+        self.write("local_team-lead", Moved { to, word: None }.into());
+    }
+
+    fn write(&self, writer: &str, body: Body) {
+        let written = self.tasks.append(&self.task.to_string(), &session(writer), body, None);
+        written.expect("a line in the log");
+    }
+
+    fn stands(&self) -> Task {
+        self.tasks.store().load(&self.task.to_string()).expect("the task")
+    }
+
+    fn orbit(&self, to: Orbit) -> Word {
+        let task = self.task.clone();
+        Word::Orbit { task, to }
+    }
+
+    fn pause(&self, on: bool) -> Word {
+        let task = self.task.clone();
+        Word::Pause { task, on }
+    }
+
+    fn free(&self, on: bool) -> Word {
+        let task = self.task.clone();
+        Word::Free { task, on }
+    }
+}
+
+fn undo(word: &str) -> Word {
+    Word::Undo { word: id(word) }
+}
+
+fn id(word: &str) -> WordId {
+    word.parse().expect("a word's number")
+}
+
+fn placed(task: &Task) -> Option<Orbit> {
+    task.moved.map(|place| place.orbit)
+}
+
+fn last(task: &Task) -> (&str, &Body) {
+    let Event { session, body, .. } = task.events.last().expect("an event");
+    (session, body)
+}
+
+/// Break: write the line without the word's number, or under a member's name.
+#[test]
+fn each_word_changes_its_task_under_its_number() {
+    let desk = Desk::open();
+
+    let task = desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
+    let word = Some(id("W-0001"));
+    let to = Orbit::Later;
+    assert_eq!(last(&task), ("owner", &Moved { to, word }.into()));
+
+    let task = desk.press(2, desk.pause(true)).expect("the pause");
+    assert_eq!(last(&task), ("owner", &Paused { word: id("W-0002") }.into()));
+    assert!(task.pause_refusal().is_some());
+
+    let task = desk.press(3, desk.pause(false)).expect("the end of the pause");
+    assert_eq!(last(&task), ("owner", &Resumed { word: id("W-0003") }.into()));
+    assert!(task.pause_refusal().is_none());
+
+    let task = desk.press(4, desk.free(false)).expect("the switch");
+    assert!(!task.merges_without_owner());
+}
+
+/// The daemon can end between the word and its change, so the page sends the form again. Break: change whatever the log
+/// says already, and the second try moves the task over the lead's move.
+#[test]
+fn a_word_changes_its_task_once() {
+    let desk = Desk::open();
+    let word = desk.orbit(Orbit::Now);
+    let said = desk.words.press("this Mac, Safari", 1, word).expect("a word");
+    desk.apply(&said).expect("the move");
+    desk.moved(Orbit::Next);
+
+    let task = desk.apply(&said).expect("the same word again");
+
+    assert_eq!(placed(&task), Some(Orbit::Next));
+}
+
+/// The form of a word that wrote no line can come again. Break: drop `not_overtaken`, or compare the words alone.
+#[test]
+fn a_word_that_comes_again_after_a_newer_change_is_refused() {
+    let desk = Desk::open();
+    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let idle = say(1, desk.pause(false));
+    desk.apply(&idle).expect("nothing to end");
+    desk.press(2, desk.pause(true)).expect("the pause");
+    let refused = desk.apply(&idle).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        "{refused}"
+    );
+    assert!(desk.stands().pause_refusal().is_some());
+
+    let mut unheard = say(3, desk.orbit(Orbit::Now));
+    unheard.at = "2026-12-17T09:00:00+00:00"
+        .parse()
+        .expect("a moment before the lead's move");
+    desk.moved(Orbit::Next);
+    let refused = desk.apply(&unheard).expect_err("a refusal");
+    assert!(
+        refused.to_string().starts_with("dry-team-lead changed it after W-0003"),
+        "{refused}"
+    );
+    assert_eq!(placed(&desk.stands()), Some(Orbit::Next));
+}
+
+/// An earlier word can be carried out after a later one was said. Break: compare the moments of two words' lines.
+#[test]
+fn a_word_is_not_held_back_by_an_earlier_one() {
+    let desk = Desk::open();
+    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let first = say(1, desk.orbit(Orbit::Later));
+    let mut second = say(2, desk.orbit(Orbit::Now));
+    second.at = "2026-12-17T09:00:00+00:00"
+        .parse()
+        .expect("a moment before the first one's line");
+    desk.apply(&first).expect("the first move");
+    let task = desk.apply(&second).expect("the second move");
+    assert_eq!(placed(&task), Some(Orbit::Now));
+}
+
+/// Break: write a line for it, and its undo ends the pause of the first word.
+#[test]
+fn a_word_that_says_what_stands_writes_nothing_and_takes_nothing_back() {
+    let desk = Desk::open();
+    desk.press(1, desk.pause(true)).expect("the pause");
+    let lines = desk.stands().events.len();
+
+    let task = desk.press(2, desk.pause(true)).expect("the pause again");
+
+    assert_eq!(task.events.len(), lines);
+    let refused = desk.press(3, undo("W-0002"));
+    assert!(matches!(refused, Err(NotChanged::Idle(word)) if word == id("W-0002")));
+    assert!(desk.stands().paused.is_some());
+}
+
+/// Break: take the start of the log for what stood before.
+#[test]
+fn an_undo_sets_back_what_stood_before_the_word() {
+    let desk = Desk::open();
+    desk.moved(Orbit::Next);
+    desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
+    let task = desk.press(2, undo("W-0001")).expect("the move taken back");
+    assert_eq!(placed(&task), Some(Orbit::Next));
+
+    desk.press(3, desk.pause(true)).expect("the pause");
+    desk.press(4, desk.pause(false)).expect("the end of the pause");
+    let task = desk.press(5, undo("W-0004")).expect("the end taken back");
+    assert_eq!(task.paused.map(|pause| pause.word), Some(id("W-0005")));
+
+    desk.press(6, desk.free(false)).expect("the switch");
+    desk.press(7, desk.free(true)).expect("the switch again");
+    let task = desk.press(8, undo("W-0007")).expect("the switch taken back");
+    assert!(!task.merges_without_owner());
+}
+
+/// Break: refuse an undo of a first change, or leave the task on the orbit it was moved to.
+#[test]
+fn an_undo_of_a_first_change_leaves_the_task_as_nobody_set_it() {
+    let desk = Desk::open();
+    desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
+    assert_eq!(placed(&desk.press(2, undo("W-0001")).expect("taken back")), None);
+
+    desk.press(3, desk.pause(true)).expect("the pause");
+    let task = desk.press(4, undo("W-0003")).expect("taken back");
+    assert!(task.pause_refusal().is_none());
+
+    desk.press(5, desk.free(false)).expect("the switch");
+    let task = desk.press(6, undo("W-0005")).expect("taken back");
+    assert!(task.merges_without_owner());
+}
+
+/// Break: compare what stands and not whose change it is, and the undo takes the lead's move back.
+#[test]
+fn an_undo_after_somebody_elses_change_is_refused_with_who() {
+    let desk = Desk::open();
+    desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
+    desk.moved(Orbit::Later);
+    let refused = desk.press(2, undo("W-0001")).expect_err("a refusal");
+    assert!(
+        refused.to_string().starts_with("dry-team-lead changed it after W-0001"),
+        "{refused}"
+    );
+
+    desk.press(3, desk.free(false)).expect("a change of something else");
+    desk.press(4, desk.orbit(Orbit::Now)).expect("a second move");
+    let refused = desk.press(5, undo("W-0001")).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0004) changed it after W-0001"),
+        "{refused}"
+    );
+    assert_eq!(placed(&desk.stands()), Some(Orbit::Now));
+}
+
+/// Break: drop the check, and a closed task's log takes the line.
+#[test]
+fn a_closed_task_changes_no_more() {
+    let desk = Desk::open();
+    let word = desk.pause(true);
+    let said = desk.words.press("this Mac, Safari", 1, word).expect("a word");
+    desk.write("local_manager", step(Step::Done, "stopped: test"));
+    let log = |desk: &Desk| fs::read_to_string(desk.tasks.root().join(desk.task.to_string()).join("events.jsonl"));
+    let before = log(&desk).expect("the log");
+
+    let refused = desk.apply(&said);
+
+    assert!(matches!(refused, Err(NotChanged::Closed(task)) if task == desk.task));
+    assert_eq!(log(&desk).expect("the log"), before);
+}
+
+/// Break: ask the log for nobody, and each try tells everybody again; or tell the leads no rows, and those freed during
+/// the pause are offered to nobody.
+#[test]
+fn a_pause_and_its_end_are_told_once_and_the_leads_hear_the_free_rows() {
+    let desk = Desk::open();
+    let leads = ["local_manager", "local_team-lead"];
+    let others = [
+        "local_architect",
+        "local_developer",
+        "local_peer",
+        "local_security-auditor",
+    ];
+    let plan =
+        "| Row | Owner | State |\n|---|---|---|\n| Cart | free (developer) | open |\n| Till | dry-peer | open |\n";
+    fs::write(desk.tasks.root().join(desk.task.to_string()).join("plan.md"), plan).expect("a plan");
+    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+
+    let paused = say(1, desk.pause(true));
+    desk.apply(&paused).expect("the pause");
+    let told = desk.tell(&paused);
+    let [(text, to_leads), (same, to_others)] = told.as_slice() else {
+        panic!("two notices: {told:?}");
+    };
+    assert!(text.contains("T-0001 (W-0001)") && text == same, "{told:?}");
+    assert_eq!(
+        (to_leads.as_slice(), to_others.as_slice()),
+        (&leads.map(String::from)[..], &others.map(String::from)[..])
+    );
+    assert_eq!(desk.tell(&paused), []);
+
+    let ended = say(2, desk.pause(false));
+    desk.apply(&ended).expect("the end of the pause");
+    let told = desk.tell(&ended);
+    let [(to_the_leads, _), (to_the_others, _)] = told.as_slice() else {
+        panic!("two notices: {told:?}");
+    };
+    assert!(to_the_leads.contains("Free in it: Cart."), "{to_the_leads}");
+    assert!(!to_the_others.contains("Cart"), "{to_the_others}");
+    assert_eq!(desk.tell(&ended), []);
+
+    let moved = say(3, desk.orbit(Orbit::Next));
+    desk.apply(&moved).expect("the move");
+    assert_eq!(desk.tell(&moved), []);
+}
+
+/// Break: keep it from the log as nothing new, and a file somebody set by hand slows the builds on; or take the word
+/// before the named one for what stood.
+#[test]
+fn a_word_on_the_builds_is_written_once_and_taken_back() {
+    let desk = Desk::open();
+    let quiet = |on| Word::Quiet { on };
+    let log = || Roster::of(desk.tasks.store()).expect("the staff log").quiet;
+
+    assert!(!desk.builds(1, quiet(false)).expect("full speed"));
+    let [first] = log().try_into().expect("one line");
+    assert_eq!(
+        (first.on, first.by.as_str(), first.word),
+        (false, &*OWNER, Some(id("W-0001")))
+    );
+
+    let said = desk.words.press("this Mac, Safari", 2, quiet(true)).expect("a word");
+    for _ in 0..2 {
+        assert_eq!(desk.applied(&said).expect("slowly"), Applied::Builds { slow: true });
+    }
+    assert_eq!(log().len(), 2);
+
+    assert!(!desk.builds(3, undo("W-0002")).expect("taken back"));
+    let refused = desk.builds(4, undo("W-0002")).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0003) changed it after W-0002"),
+        "{refused}"
+    );
+}
+
+/// Break: write the older word, and the builds go slowly though the owner said full speed after it.
+#[test]
+fn a_word_on_the_builds_that_comes_after_a_newer_one_is_refused() {
+    let desk = Desk::open();
+    let quiet = |on| Word::Quiet { on };
+    let late = desk.words.press("this Mac, Safari", 1, quiet(true)).expect("a word");
+    assert!(!desk.builds(2, quiet(false)).expect("full speed"));
+
+    let refused = desk.applied(&late).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        "{refused}"
+    );
+}

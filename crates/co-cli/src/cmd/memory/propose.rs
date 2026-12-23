@@ -37,6 +37,7 @@ use crate::Company;
 use crate::cmd::hook::heard::{Fired, Firings, Transcripts};
 use crate::cmd::hook::workplace::Workplace;
 use crate::cmd::ledger::LedgerError;
+use crate::cmd::reading::AppReads;
 use answers::{Harm, Line, Said};
 use sources::Untold;
 use witness::{Asked, Sought, Stood};
@@ -286,7 +287,7 @@ impl Proposal<'_> {
         let main = company.main_checkout()?;
         let real = company.env().clone().real();
         let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-        let github = Gh::new(tool("gh"));
+        let github = Gh::new(tool("gh")).reading_with(AppReads(company.build().clone()));
         let docs = company.build().decisions_md();
         let rulings = fs::read_to_string(&docs).map_err(|e| refused("docs/decisions.md", &e))?;
         let roles: Vec<String> = Catalog::load(company.build())

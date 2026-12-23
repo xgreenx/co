@@ -21,6 +21,7 @@ use thiserror::Error;
 
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
+use super::lists::KeptList;
 use super::presses::{PressedAct, Presses};
 use super::recent::Recent;
 use super::record::{
@@ -390,6 +391,17 @@ impl Mailroom {
         self.index.traffic.wrote(&word.to_string())
     }
 
+    /// The lines of the messages a word went out as, and of the answers to it.
+    pub fn word_lines(&self, word: WordId) -> (Vec<Line>, Vec<Line>) {
+        let word = word.to_string();
+        let lines = |ids: &mut dyn Iterator<Item = MessageId>| ids.filter_map(|id| self.line(id)).collect();
+        let traffic = &self.index.traffic;
+        (
+            lines(&mut traffic.sent(&word)),
+            lines(&mut traffic.reached(&word).into_iter()),
+        )
+    }
+
     /// A member's part of the log.
     pub fn inbox(&self, member: &str) -> &Inbox {
         self.index.inboxes.get(member).unwrap_or(&self.empty)
@@ -565,6 +577,21 @@ impl Mailroom {
     /// The presses that more is to come of, by their items' numbers.
     pub fn open_presses(&self) -> impl Iterator<Item = &PressedAct> {
         self.index.presses.open()
+    }
+
+    /// The list of buttons pressed last: until another one is pressed, or once it ended one of its items alone.
+    pub fn list(&self) -> Option<&KeptList> {
+        self.index.list.as_ref()
+    }
+
+    /// The number the next pressed list gets.
+    pub(crate) fn next_list(&self) -> u32 {
+        self.index.last_list.saturating_add(1)
+    }
+
+    /// The address of the manager who added `item`, while it is on the owner's list.
+    pub(crate) fn adder(&self, item: u32) -> Option<&str> {
+        self.index.items.get(&item).map(|item| item.by.as_str())
     }
 
     /// The number the next item on the owner's list gets.
@@ -1020,6 +1047,10 @@ struct Index {
     last_item: u32,
     /// The last press of each item's button.
     presses: Presses,
+    /// The list of buttons pressed last.
+    list: Option<KeptList>,
+    /// The number of the last pressed list; 0 before the first.
+    last_list: u32,
     /// How many records changed the owner's list.
     list_changes: u64,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
@@ -1054,10 +1085,11 @@ impl Index {
                 let place = self.places;
                 self.sent.insert(sent.id, at);
                 self.traffic.add(sent);
-                let own = self.inbox(&sent.sender);
                 if let Some(reply) = sent.reply {
-                    own.resolved(reply);
+                    let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
+                    self.inbox(holder).resolved(reply);
                 }
+                let own = self.inbox(&sent.sender);
                 if sent.reaches(&sent.sender) {
                     own.got(sent, place);
                 }
@@ -1155,6 +1187,8 @@ impl Index {
                 self.list_changes += 1;
                 let by = self.items.get(&step.n).map(|item| item.by.as_str());
                 self.presses.started(step, by);
+                self.list
+                    .take_if(|kept| kept.list.is_ended() && kept.act(step.n).is_some());
             }
             Record::PressSeen(read) => {
                 self.list_changes += 1;
@@ -1183,6 +1217,11 @@ impl Index {
                 if !self.items.contains_key(&read.n) {
                     self.presses.left(read.n);
                 }
+            }
+            Record::PressedList(line) => {
+                self.list_changes += 1;
+                self.last_list = self.last_list.max(line.n);
+                self.list.clone_from(&line.kept);
             }
             Record::RunEnded(RunEnded { run, .. }) => {
                 self.approved_runs.remove(run);

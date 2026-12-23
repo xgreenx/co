@@ -197,12 +197,14 @@ fn nobody_else_s_line_changes() -> Outcome {
         "on = true\nmembers = [\"dry-lead\"]\n",
         "members = [\"dry-developer\"]\n",
         "",
-        "on = maybe",
     ] {
         let desk = Desk::open(shell)?;
         assert_eq!(desk.answer("cat $H:src/a")?, None, "{shell}");
         assert!(desk.log()?.is_empty(), "{shell}");
     }
+    let unread = Desk::open("on = maybe")?;
+    let told = unread.answer("cat $H:src/a")?.ok_or("nothing said")?;
+    assert_eq!(told.updated_input, None, "the line runs as it was written");
     let desk = Desk::open(ON)?;
     fs::remove_file(desk.build.path().join("shell.toml"))?;
     assert_eq!(desk.answer("cat $H:src/a")?, None, "without the file");

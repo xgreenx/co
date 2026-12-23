@@ -2,7 +2,7 @@
 //! other field is skipped unread, but for who wrote a comment or a review, so no title, body, branch name or login
 //! leaves the listener.
 
-use crate::event::{By, GitHubEvent, OutsidePost};
+use crate::event::{By, GitHubEvent, OutsidePost, PrChange};
 use crate::hook::delivery::{Delivery, Kind};
 use co_core::{Repo, Sha};
 use co_github::{Conclusion, PostId, WrittenBy};
@@ -30,9 +30,25 @@ pub(crate) struct Payload {
 enum Action {
     /// A suite, a check or a run ended.
     Completed,
+    /// A pull request merged or closed.
+    Closed,
+    /// A closed pull request opened again.
+    Reopened,
+    /// A pull request's branch was pushed to.
+    Synchronize,
     /// Any other, such as `created`.
     #[serde(other)]
     Other,
+}
+
+impl From<Action> for PrChange {
+    fn from(action: Action) -> PrChange {
+        match action {
+            Action::Closed | Action::Reopened => PrChange::State,
+            Action::Synchronize => PrChange::Pushed,
+            Action::Completed | Action::Other => PrChange::Aside,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -125,6 +141,7 @@ impl Payload {
             Kind::CheckRun => !(ended && self.check_run.as_ref().is_some_and(Suite::failed)),
             _ => false,
         };
+        let change = self.action.filter(|_| kind == Kind::PullRequest).map(PrChange::from);
         let (number, head) = match kind {
             Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
                 self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
@@ -143,6 +160,7 @@ impl Payload {
             head,
             outside,
             going,
+            change,
         })
     }
 }

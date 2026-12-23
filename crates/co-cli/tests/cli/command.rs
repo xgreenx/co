@@ -227,6 +227,7 @@ fn a_refusal_prints_the_unread_message_and_marks_it_read() {
     let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
     let message = Received {
         at,
+        moved_from: None,
         message: Message {
             envelope: Envelope {
                 id,
@@ -704,6 +705,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "shims",
                 "cut",
                 "daemon",
+                "page",
                 "update",
                 "commands",
                 "settings",
@@ -768,6 +770,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "note end N-0001 --why wrong --because w",
                 "staff hire local_a1 developer --name dev-1",
                 "staff fire dev-1",
+                "staff quiet on",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
                 "pr merge --re M-0001 M-0002",

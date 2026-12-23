@@ -14,7 +14,7 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 | Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait`, `co word` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
-| Browsers | who may open the owner's page: a browser is let in once, on a code the owner types | `co browser` |
+| Page | the owner's page, served on a Unix socket to a proxy in your own network, and who may open it: a browser is let in once, on a code the owner types | `co page`, `co browser` |
 | Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |
 
 `co --help` lists every command, and `co <command> --help` explains one.
@@ -99,9 +99,9 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `checks.toml`, `checks` | your own programs that the daemon runs on a timer, and who hears what they print |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
-| `shell.toml` | the members whose Bash commands are put right where zsh would misread them; without the file, none |
+| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, and whether a command that names a path `.claude/settings.json` closes is refused; without the file, neither happens |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
-| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; without `page.toml`, the page gets no answer |
+| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; `[site]`, for `co page`, with five texts: `host`, the address without `https://` as a browser sends it, `asked`, the header in which the proxy before the page hands that on, as `Host` or `X-Forwarded-Host`, `owner`, your login as the proxy writes it, `login`, the header it writes that into, and `outside`, the header that marks a request from the open internet; without `page.toml`, the page gets no answer; and, where a company wants its own, the creature of each role and the name of each orbit |
 | `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers is unknown, and the owner is asked twice |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
@@ -146,7 +146,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 5. **Daemon:** keep `bin/co daemon` running, for example with launchd. It takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. On GitHub it works through the [`gh`](https://cli.github.com) command.
 
    `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. Sign in with `claude` itself: a wake gets no key or token from your environment.
-6. **GitHub App** (optional): with one, the members act on GitHub under its name instead of yours. Without one, go on with step 7. [Make it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) under your account, with read and write access to contents, issues and pull requests, and install it on each account whose repositories the members work in. `app.toml` takes three things from it:
+6. **GitHub App** (optional): with one, the members act on GitHub under its name instead of yours. Without one, go on with step 7. [Make it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) under your account, with read and write access to contents, issues and pull requests and read access to actions and checks, and install it on each account whose repositories the members work in. `app.toml` takes three things from it:
    - `id`, the App ID on the App's page;
    - `key`, the path of the private key you download there;
    - under `[installations]`, for each account, the number at the end of the installation's address, `…/settings/installations/<number>`.
@@ -228,7 +228,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
       bin/co pr state <link>
       bin/co pr merge <link> --at <the head>
       ```
-      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read`.
+      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again.
 10. **Search by meaning** (optional): `co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
 
 ## Test
