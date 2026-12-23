@@ -3,7 +3,7 @@
 import { el, moment } from './dom.js'
 import { next, parts, said, same } from './stands.js'
 
-/** @import { Item, PressedList, ReadyList, Sent, Waits } from './answers.js' */
+/** @import { Item, PressedList, Ready, ReadyList, Sent, Waits } from './answers.js' */
 /** @import { question } from './question.js' */
 
 /** The most that one list takes. */
@@ -109,7 +109,7 @@ export function together(place, read, send, look, second) {
       el('h2', '', 'Press several at once'),
       box('choose-all', 'All of them', open.every(({ n }) => chosen.has(n)), (on) => open.forEach((item) => choose(item, on))),
       ...open.map((item) => {
-        const words = /** @type {import('./answers.js').Ready} */ (next(item.stand)).shown.words
+        const words = /** @type {Ready} */ (next(item.stand)).shown.words
         return box(`choose-${item.n}`, `${item.what} (${words})`, chosen.has(item.n), (on) => choose(item, on))
       }),
       ...(many > MOST ? [el('p', 'quiet', `At most ${MOST} run in one list.`)] : []),
@@ -144,7 +144,7 @@ export function together(place, read, send, look, second) {
     )
   }
 
-  /** How a stopped list goes on. @param {number} list @param {number} item @param {import('./answers.js').Ready | null} now */
+  /** How a stopped list goes on. @param {number} list @param {number} item @param {Ready | null} now */
   function ways(list, item, now) {
     const on = () =>
       now &&
