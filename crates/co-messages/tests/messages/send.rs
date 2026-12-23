@@ -794,7 +794,7 @@ fn limit(name: &str, never: Never) -> Limit {
 fn dispatched(sent: Result<SentTo, String>) -> (Vec<String>, Vec<String>) {
     let sent = sent.unwrap_or_else(|e| panic!("{e}"));
     (
-        sent.to.into_iter().map(|to| to.name.0).collect(),
+        sent.to.into_iter().map(|to| to.name.to_string()).collect(),
         sent.passed_over.iter().map(ToString::to_string).collect(),
     )
 }

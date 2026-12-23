@@ -260,7 +260,7 @@ fn a_hold_posts_held_once_to_each_live_member_and_each_woken_one() {
     assert_eq!(told.address, "every live member");
     let to: Vec<&str> = told.sent.to.iter().map(|r| r.session.as_str()).collect();
     assert_eq!(to, [DEV, LEAD]);
-    let names: Vec<&str> = told.sent.to.iter().map(|r| r.name.0.as_str()).collect();
+    let names: Vec<&str> = told.sent.to.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["dev-1", "lead-1"]);
     let sent = desk.logged(told.sent.id);
     assert_eq!((sent.text.as_str(), sent.notice, sent.at), (HELD.as_str(), true, now()));

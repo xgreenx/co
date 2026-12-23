@@ -691,7 +691,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     let second = lab.serving(RESTART);
     let (_, two) = lab.send("after the restart");
     second.crash();
-    let names = |sent: &SentTo| sent.to.iter().map(|to| to.name.0.clone()).collect::<Vec<_>>();
+    let names = |sent: &SentTo| sent.to.iter().map(|to| to.name.to_string()).collect::<Vec<_>>();
     assert_eq!(
         (names(&one), names(&two)),
         (vec!["dev-2".to_owned()], vec!["dev-2".to_owned()])

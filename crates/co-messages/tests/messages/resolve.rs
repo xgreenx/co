@@ -404,10 +404,7 @@ fn an_answer_to_the_ask_s_sender_clears_it_and_another_address_is_refused() {
 
     let sent = desk.resolved(ME, re(ask, "lead-1"));
     assert_eq!(desk.open(ME), []);
-    assert_eq!(
-        sent.to.iter().map(|r| r.name.0.as_str()).collect::<Vec<_>>(),
-        ["lead-1"]
-    );
+    assert_eq!(sent.to.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["lead-1"]);
     assert!(desk.room.read(|mailroom| mailroom.answered(ask)));
     assert_eq!(desk.open(LEAD), [], "an answer asks its recipient nothing");
 }

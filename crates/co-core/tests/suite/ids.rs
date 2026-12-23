@@ -1,6 +1,6 @@
-//! A task id and a company session parse only in the store's spelling, from text and from a socket line.
+//! A task id, a member's name and a company session parse only in the store's spelling, from text and from a socket line.
 
-use co_core::{CompanySession, TaskId};
+use co_core::{CompanySession, MemberName, TaskId};
 
 #[test]
 fn a_task_id_is_t_and_four_digits_or_more() {
@@ -27,6 +27,26 @@ fn a_company_session_is_local_or_a_uuid() {
         let line = serde_json::to_string(text).expect("a line");
         assert!(
             serde_json::from_str::<CompanySession>(&line).is_err(),
+            "{line} deserialized"
+        );
+    }
+}
+
+/// A name builds a folder and a launchd job. Break: let a name begin with a dot, and `..` is one.
+#[test]
+fn a_member_s_name_is_one_part_of_a_path() {
+    let session: CompanySession = "local_ab-1".parse().expect("a session");
+    for text in ["dev-1", "manager", "R2_d2.x", session.as_str()] {
+        assert_eq!(
+            text.parse::<MemberName>().map(|name| name.to_string()),
+            Ok(text.to_owned())
+        );
+    }
+    for text in ["", "..", ".hidden", "../dev-1", "a/b", "-rf", "a b", "a\nb", "ü-1"] {
+        assert!(text.parse::<MemberName>().is_err(), "{text:?} parsed");
+        let line = serde_json::to_string(text).expect("a line");
+        assert!(
+            serde_json::from_str::<MemberName>(&line).is_err(),
             "{line} deserialized"
         );
     }

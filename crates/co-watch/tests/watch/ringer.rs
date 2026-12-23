@@ -1484,7 +1484,7 @@ impl Appends {
     fn append(&self, name: &str, ids: &[&str]) {
         let mut log = self.log.lock().unwrap();
         log.0 += 1;
-        log.1.retain(|d| d.name.0 != name);
+        log.1.retain(|d| d.name.as_str() != name);
         log.1.push(Due {
             name: member_name(name),
             session: member(&format!("local_{name}")),

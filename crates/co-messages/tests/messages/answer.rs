@@ -30,7 +30,7 @@ impl Answer<Greet> for Greeter {
         if ask.is_empty() {
             return Err(Refusal::new("nothing to greet"));
         }
-        Ok(format!("{ask}, {}", asking.name.0))
+        Ok(format!("{ask}, {}", asking.name))
     }
 }
 

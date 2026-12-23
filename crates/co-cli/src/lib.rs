@@ -311,7 +311,7 @@ impl fmt::Display for Open<'_> {
                      <event> --reason <why>)",
                 )?,
                 Item::Unread { id, from, at, .. } => {
-                    write!(f, "\n- unread {id} from {from} at {at}: read it (co msg show {id})",)?
+                    write!(f, "\n- unread {id} from {from} at {at}: read it (co msg show {id})")?
                 }
                 Item::Learned { task } => write!(
                     f,
