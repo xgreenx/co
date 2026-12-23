@@ -1,6 +1,5 @@
 //! A task's open blockers.
 
-use co_core::details::Details;
 use co_core::{At, Line, MemberName, Repo};
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
@@ -23,8 +22,8 @@ pub struct OpenBlocker {
 }
 
 impl Reader {
-    /// The open blockers of `task`, in the order raised. One with any text, or the name of a member, that names what the page never shows is
-    /// missing.
+    /// The open blockers of `task`, in the order raised. One is missing where any text of it, or its member's name, names
+    /// what the page never shows.
     pub(super) fn blockers(&self, task: &Task, repos: &[Repo]) -> Vec<OpenBlocker> {
         let open = task
             .blockers
@@ -33,18 +32,9 @@ impl Reader {
         open.filter_map(|(_, raised)| {
             let blocker = &raised.body;
             let by = self.member(&raised.session);
-            let texts = [
-                &task.id,
-                &blocker.id,
-                &blocker.role,
-                &blocker.what,
-                &blocker.to,
-                &blocker.recommend,
-            ];
-            let texts = texts.into_iter().chain(&blocker.options).map(String::as_str);
-            let details = blocker.details.iter().flat_map(Details::texts);
+            let texts = [task.id.as_str()].into_iter().chain(blocker.texts());
             let name = by.as_ref().map(MemberName::as_str);
-            (!self.screen.names(texts.chain(details).chain(name), repos)).then(|| OpenBlocker {
+            (!self.screen.names(texts.chain(name), repos)).then(|| OpenBlocker {
                 id: self.line(&blocker.id, repos),
                 by,
                 what: self.line(&blocker.what, repos),

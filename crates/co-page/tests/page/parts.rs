@@ -199,6 +199,26 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
     assert_eq!(other.decisions, []);
 }
 
+/// The event that ends a decision is one of its texts. Break: leave it out of what is judged.
+#[test]
+fn a_decision_that_ends_with_a_listed_thing_is_missing() {
+    let page = Page::open();
+    let until = |event: &str| {
+        let task: TaskId = "T-0001".parse().expect("a task");
+        let level = Level::Task { task, rows: Vec::new() };
+        Reach::of(level, Ends::When(event.into())).expect("a reach")
+    };
+    page.decide("2026-12-17", "The till is loud.", until("T-0008 is done"));
+    page.decide("2026-12-16", "The cart is red.", until("the paint is out"));
+
+    let task = page.first();
+
+    assert_eq!(
+        texts(task.decisions.iter().map(|decision| &decision.text)),
+        ["The cart is red."]
+    );
+}
+
 /// A plan nobody can read costs its rows, not the answer, and `unread` tells of it. Break: refuse the answer.
 #[test]
 fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
