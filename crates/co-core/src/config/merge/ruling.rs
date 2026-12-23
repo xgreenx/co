@@ -250,7 +250,10 @@ impl MergeTable {
         }) {
             return Some(HeldBy::Marked);
         }
-        let mut asks = asked.iter().filter(|row| row.globs.hold(path)).peekable();
+        let mut asks = asked
+            .iter()
+            .filter(|row| !row.repos.is_empty() && row.globs.hold(path))
+            .peekable();
         if asks.peek().is_some() {
             return asks.find_map(|row| row.holds(file, said));
         }
