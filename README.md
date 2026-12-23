@@ -85,7 +85,10 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `live.toml` | the running systems that `co live` checks |
 
 1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
-   - **The owner:** `ada`, in lower case, stands in `approvals.toml`, `routing.toml`, `issues.toml`, `reader.toml` and `roles.toml` too. Each has to be the `login` of `company.toml`.
+   - **The owner's name,** `name` of `company.toml` in lower case: each `"ada"` that stands alone in `approvals.toml` and `routing.toml`.
+   - **The owner's GitHub login,** `login` of `company.toml`: `creator` in `issues.toml`.
+   - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`.
+   - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`.
    - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks.
    - **What you do not have yet:** delete the `[[cluster]]` rows of `alerts.toml` and all of `runs.toml`, `issues.toml`, `limits.toml`, `projects.toml` and `live.toml`; keep the files.
    - **What is left:** `grep -rniE 'ada|acme' build` finds it.
