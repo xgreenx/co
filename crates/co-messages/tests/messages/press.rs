@@ -292,15 +292,29 @@ fn a_press_on_what_has_changed_starts_nothing() {
     assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
 }
 
-/// Break: take a press while the act runs, and two presses start it twice.
+/// The second press carries another mark, as one of a page that has read more since. Break: judge a press by its mark
+/// before asking whether the act runs, and two presses start it twice.
 #[test]
 fn two_presses_start_an_act_once() {
     let page = Page::with(merge(false), vec![runs()]);
+    *page.world.again.lock().expect("the question") = Some("Customers use it. Merge?".to_owned());
+    let other = Press {
+        again: true,
+        ..page.read()
+    };
+    *page.world.again.lock().expect("the question") = None;
     let press = page.read();
+    assert_ne!(press.mark, other.mark);
+
     let begun = page.pressing.press(&press, BROWSER).expect("a press");
-    assert!(matches!(page.refused(&press), NotPressed::Already(1)));
+    *page.world.again.lock().expect("the question") = Some("Customers use it. Merge?".to_owned());
+    for second in [&press, &other] {
+        assert!(matches!(page.refused(second), NotPressed::Already(1)));
+    }
     begun.finish();
-    assert!(matches!(page.refused(&press), NotPressed::Already(1)));
+    for second in [&press, &other] {
+        assert!(matches!(page.refused(second), NotPressed::Already(1)));
+    }
     assert!(matches!(page.stand(), Stand::Pressed { link: Some(link), .. } if link == RUN));
     assert_eq!(page.started().len(), 1);
 }
