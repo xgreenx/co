@@ -1,6 +1,7 @@
 //! co-github's suite: the calls co makes through `gh`, GitHub's answers as co reads them, and what co decides from them
 //! about checks, workflow runs and carried approvals.
 
+mod act;
 mod activity;
 mod carry;
 mod carry_warnings;

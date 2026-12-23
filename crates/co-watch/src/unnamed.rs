@@ -11,6 +11,7 @@ use co_core::{Approvals, Build, MANAGER, PageList, PageScreen, Plan, Refusal, Sc
 use co_ledger::decisions::Ledger;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::{Part, Room};
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
 use jiff::Timestamp;
@@ -28,6 +29,8 @@ pub struct StoreScreens {
     approvals: Approvals,
     staff: Arc<KeptStaff>,
     store: Arc<Store>,
+    /// Told of each judge that takes the place of one over the same list.
+    room: Arc<Room>,
     kept: Mutex<Option<Kept>>,
 }
 
@@ -39,13 +42,21 @@ struct Kept {
 }
 
 impl StoreScreens {
-    /// The judge over the list in `build` and `store`, whose tasks `staff` keeps.
-    pub fn of(build: Build, approvals: Approvals, staff: Arc<KeptStaff>, store: Arc<Store>) -> StoreScreens {
+    /// The judge over the list in `build` and `store`, whose tasks `staff` keeps; `room` counts a change of what the
+    /// page never shows.
+    pub fn of(
+        build: Build,
+        approvals: Approvals,
+        staff: Arc<KeptStaff>,
+        store: Arc<Store>,
+        room: Arc<Room>,
+    ) -> StoreScreens {
         StoreScreens {
             build,
             approvals,
             staff,
             store,
+            room,
             kept: Mutex::default(),
         }
     }
@@ -109,6 +120,9 @@ impl StoreScreens {
 }
 
 impl Screens for StoreScreens {
+    /// A judge made anew because the store changed what a listed entry holds counts in the room. One for another list
+    /// does not: whatever follows the file counts that.
+    /// Asked from inside `Room::read` or `Room::wait` it would wait on itself for good: ask it before or after.
     fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let list = self.build.unnamed().map_err(StoreScreens::unread)?;
@@ -120,11 +134,16 @@ impl Screens for StoreScreens {
             .screen(&stored, self.approvals.clone())
             .map_err(StoreScreens::unread)?;
         let screen = Arc::new(screen);
+        let holds_other = kept.as_ref().is_some_and(|kept| kept.list == list);
         *kept = Some(Kept {
             list,
             stored,
             screen: Arc::clone(&screen),
         });
+        drop(kept);
+        if holds_other {
+            self.room.moved(Part::Unnamed);
+        }
         Ok(screen)
     }
 }
