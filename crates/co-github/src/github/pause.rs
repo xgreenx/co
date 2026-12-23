@@ -70,7 +70,7 @@ impl Pauses {
             .get(&counted)
             .copied();
         let left = paused.and_then(|until| until.checked_duration_since(now));
-        if let Some(left) = left.filter(|left| !left.is_zero()) {
+        if let Some(left) = left.filter(|left| left.as_secs() > 3600) {
             return Err(GitHubError::Paused { left });
         }
         let answer = ask();

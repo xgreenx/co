@@ -771,7 +771,7 @@ impl<G: GitHub> Teller<G> {
     /// that comes late names a head that is gone.
     fn pushed_to(&mut self, pr: &PullRequestRef, linked: Option<&Linked>) -> Result<(), Untold> {
         let linking = self.linking(&pr.to_string());
-        if self.judged(&linking)? {
+        if self.judged(&linking)? || !linking.is_empty() {
             let read = self.github.settlements(slice::from_ref(pr)).map_err(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: a pushed PR was not read");
                 Untold

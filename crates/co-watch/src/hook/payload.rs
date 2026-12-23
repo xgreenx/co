@@ -45,7 +45,7 @@ impl From<Action> for PrChange {
     fn from(action: Action) -> PrChange {
         match action {
             Action::Closed | Action::Reopened => PrChange::State,
-            Action::Synchronize => PrChange::Pushed,
+            Action::Synchronize => PrChange::Aside,
             Action::Completed | Action::Other => PrChange::Aside,
         }
     }

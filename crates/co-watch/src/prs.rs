@@ -207,7 +207,7 @@ impl Kept {
             return Some(Extent::Whole);
         };
         let goes_on = event.going && told.standing.ci == Checks::Pending;
-        (told.standing.state == PrState::Open && !goes_on).then_some(Extent::Checks)
+        (told.standing.state == PrState::Open || goes_on).then_some(Extent::Checks)
     }
 }
 
@@ -346,7 +346,7 @@ impl<G: GitHub> Prs<G> {
             (pr, told)
         });
         let checked = due.checks.into_iter().map(|(pr, (title, head))| {
-            let told = told(&pr, PrState::Open, title, head);
+            let told = told(&pr, PrState::Open, Title { text: String::new(), ..title }, head);
             (pr, told)
         });
         Ok(whole.chain(checked).collect())
