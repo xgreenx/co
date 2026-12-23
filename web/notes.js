@@ -142,8 +142,11 @@ export function notes(place) {
       ].join(' ')
       const places = [ALL, EVERYWHERE, ...new Set(all.flatMap(({ repositories }) => repositories).toSorted())]
       const at = places.includes(choice.value) ? choice.value : ALL
-      choice.replaceChildren(...places.map((name) => new Option(name)))
-      choice.value = at
+      // New options would change an open list under the reader's finger.
+      if (places.join('\n') !== [...choice.options].map(({ value }) => value).join('\n')) {
+        choice.replaceChildren(...places.map((name) => new Option(name)))
+        choice.value = at
+      }
       fill()
     },
   }

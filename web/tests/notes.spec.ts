@@ -72,6 +72,21 @@ test('one place shows its own notes', async ({ company, page }) => {
   await expect(choice).toHaveValue('Everywhere')
 })
 
+test('the open list of places stays when none has changed', async ({ company, page }) => {
+  await company.open('/#notes')
+  const view = page.locator('#notes')
+  const options = view.getByLabel('Place').locator('option')
+  await expect(options).toHaveCount(4)
+  const first = (await options.first().elementHandle())!
+  company.answers['page.notes']!.waiting = 7
+  company.move('store')
+  await expect(view).toContainText('7 more notes')
+  expect(await first.evaluate((option) => option.isConnected)).toBe(true)
+  company.answers['page.notes']!.notes[0].repositories = ['acme/garden']
+  company.move('store')
+  await expect(options.filter({ hasText: 'acme/garden' })).toHaveCount(1)
+})
+
 test('the notes are read when their view opens, and say when they are not there', async ({ company, page }) => {
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
