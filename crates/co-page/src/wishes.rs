@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, Line, Plan, PullRequestRef, Refusal, Repo, Row, Screens, TableLine, TaskId};
+use co_core::{Build, Line, Plan, PullRequestRef, Refusal, Repo, Screens, TableLine, TaskId};
 use co_messages::members::KeptStaff;
 use co_store::store::Store;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 use serde::{Deserialize, Serialize};
 
 use crate::link::PrLink;
@@ -121,11 +121,10 @@ impl Serves for WishList {
         let text = self.store.read(&path).map_err(|e| refused(e.to_string()))?;
         let text = text.ok_or_else(|| refused("no such file among the tasks".to_owned()))?;
         let list = Plan::from(String::from_utf8_lossy(&text).as_ref());
+        let cells = list.lines().filter_map(|line| line.cell(ROW).map(str::to_owned));
+        let cells: Vec<String> = cells.collect();
         let places = self.staff.read(|index, _| Places::of(index))?;
-        let plans = Plans::of(
-            &*self.store,
-            list.lines().flat_map(|line| tasks(line.cell(ROW).unwrap_or_default())),
-        );
+        let plans = Plans::of(&self.store, cells.iter().flat_map(|cell| tasks(cell)));
         let keeper = path.split('/').next().unwrap_or_default();
         let wishes = list.lines().filter_map(|line| {
             // A bare `#7` in a line is a pull request of the task that keeps the list or of one the line names.
