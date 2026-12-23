@@ -126,7 +126,7 @@ impl PressedList {
             .filter(|listed| turn && matches!(listed.stand, Stand::Listed { .. }));
         let listed = listed.ok_or(NotNow::NotItsTurn(item))?;
         match now {
-            Stand::Ready(ready) if ready.mark == listed.mark => {
+            Stand::Ready(ready) => {
                 listed.stand = Stand::Pressed { at, link: None };
                 Ok(Some(ready.shown.act))
             }
@@ -148,9 +148,6 @@ impl PressedList {
         let (runs, done) = (matches!(news, News::Runs { .. }), matches!(news, News::Done { .. }));
         listed.stand = news.stand(pressed, at);
         let running = self.stand == ListStand::Runs { item };
-        if !running && !self.stopped(item) {
-            return Ok(()); // skipped, or the list has ended
-        }
         if done {
             self.advance(at);
         } else if runs {
@@ -172,9 +169,6 @@ impl PressedList {
             Stand::Ready(ready) if ready.mark == press.mark => ready,
             _ => return Err(NotNow::Changed(item)),
         };
-        if ready.shown.again.is_some() && !press.again {
-            return Err(NotNow::Asks(item));
-        }
         listed.mark = ready.mark;
         listed.words = ready.shown.words;
         listed.stand = Stand::Pressed { at, link: None };
