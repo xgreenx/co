@@ -64,7 +64,8 @@ fn moment(minutes: u64) -> Timestamp {
     NOW.parse::<Timestamp>().expect("a moment") + Duration::from_secs(60 * minutes)
 }
 
-/// Break: write the file at the press alone, and whoever removes it takes the owner's press back.
+/// Break: write the file at the press alone, and whoever removes it takes the owner's press back; or leave it the time of
+/// the pass, and it outlives a word of full speed.
 #[test]
 fn a_removed_file_comes_back_until_the_log_says_otherwise() {
     let mac = Mac::new();
@@ -74,8 +75,17 @@ fn a_removed_file_comes_back_until_the_log_says_otherwise() {
     fs::remove_file(&mac.file).expect("the file goes");
     assert!(mac.slow());
 
-    // Written now, long after the moments of this test.
-    mac.written("", 0);
+    mac.says(false, 0);
+    assert!(!mac.slow());
+}
+
+/// Break: keep the time of a file that stands already, and one written by hand while the word is slow stays for good.
+#[test]
+fn a_file_written_by_hand_under_a_slow_word_goes_with_it() {
+    let mac = Mac::new();
+    mac.says(true, 0);
+    mac.written("", 2);
+    assert!(mac.slow());
     mac.says(false, 1);
     assert!(!mac.slow());
 }

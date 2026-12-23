@@ -54,13 +54,13 @@ impl Duty for SlowBuilds {
         vec![self.store.root().join(FOLDER).join(CURRENT), self.file.clone()]
     }
 
-    /// Writes the file while the log's last word is slow, and removes one that is older than a last word of full speed: a
-    /// file somebody writes by hand after that stays theirs.
+    /// Writes the file while the log's last word is slow, and removes one that is no newer than a last word of full speed:
+    /// a file somebody writes by hand after that stays theirs.
     fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, SlowBuildsError> {
         let roster = Roster::of(&self.store)?;
         if let Some(last) = roster.quiet.last() {
             let kept = match last.on {
-                true => self.write(),
+                true => self.write(last.at.into()),
                 false => self.remove(last.at.into()),
             };
             kept.map_err(|source| SlowBuildsError::File {
@@ -73,24 +73,41 @@ impl Duty for SlowBuilds {
 }
 
 impl SlowBuilds {
-    fn write(&self) -> io::Result<()> {
+    /// Has the file stand, with the time of the word it follows, `said`: the time of the pass could be later than the next
+    /// word, which would then take the file for one written by hand.
+    fn write(&self, said: Timestamp) -> io::Result<()> {
         match OpenOptions::new().write(true).create_new(true).open(&self.file) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            made => made.map(drop),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            made => return made?.set_modified(said.into()),
+        }
+        match self.written()? {
+            Some(written) if written > said => {
+                let file = OpenOptions::new().write(true).open(&self.file)?;
+                file.set_modified(said.into())
+            }
+            _ => Ok(()),
         }
     }
 
-    /// Removes the file if it was last written before `since`: an empty one only, as the settings could name a file that
-    /// holds something.
+    /// Removes the file unless it was written after `since`.
     fn remove(&self, since: Timestamp) -> io::Result<()> {
+        match self.written()? {
+            Some(written) if written <= since => fs::remove_file(&self.file),
+            _ => Ok(()),
+        }
+    }
+
+    /// When the file was last written; none without one, and for one that holds something, which the settings could name by
+    /// mistake.
+    fn written(&self) -> io::Result<Option<Timestamp>> {
         let found = match fs::symlink_metadata(&self.file) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             found => found?,
         };
-        let written = Timestamp::try_from(found.modified()?).map_err(io::Error::other)?;
-        match found.is_file() && found.len() == 0 && written < since {
-            true => fs::remove_file(&self.file),
-            false => Ok(()),
+        if !found.is_file() || found.len() > 0 {
+            return Ok(None);
         }
+        let written = found.modified()?;
+        written.try_into().map(Some).map_err(io::Error::other)
     }
 }
