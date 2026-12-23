@@ -16,6 +16,7 @@ use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
+use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
@@ -50,7 +51,10 @@ impl Gh {
     /// The `gh` at this path, each call bounded by `DEADLINE`.
     pub fn new(gh: impl Into<PathBuf>) -> Self {
         Self {
-            api: Api { tool: Tool::new(gh) },
+            api: Api {
+                tool: Tool::new(gh),
+                pauses: Pauses::default(),
+            },
             files: Mutex::new(HashMap::new()),
         }
     }
@@ -60,6 +64,18 @@ impl Gh {
         Self {
             api: Api {
                 tool: self.api.tool.with_deadline(deadline),
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, asking nothing for `pause` instead of a minute after GitHub refuses a call for a rate limit.
+    pub fn with_pause(self, pause: Duration) -> Self {
+        Self {
+            api: Api {
+                pauses: Pauses::of(pause),
+                ..self.api
             },
             ..self
         }
@@ -142,7 +158,9 @@ impl GitHub for Gh {
         }
         let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
         args.extend(["--json", fields]);
-        let out = self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)?;
+        let out = self.api.pauses.ask(Quota::GraphQl, || {
+            self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)
+        })?;
         let viewed: ViewedPr = Api::read("gh pr view", &out)?;
         viewed.read()
     }

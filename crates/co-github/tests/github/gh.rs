@@ -38,6 +38,53 @@ fn open_pr(base: &str) -> PullRequest {
 mod reads {
     use super::*;
 
+    /// GitHub's refusal of a call once a login's hourly limit is used up, as `gh` prints it.
+    const LIMITED: &str = "gh: API rate limit already exceeded for user ID 1.";
+
+    /// GraphQL and REST have a limit each, so the other one goes on. Break: ask GitHub at each call, or pause both.
+    #[test]
+    fn a_refusal_for_the_rate_limit_pauses_its_quota_alone() {
+        let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(r#"{"default_branch": "main"}"#)]);
+        let gh = script.gh();
+        let pr = [URL.parse().expect("a PR link")];
+
+        let refused = gh.heads(&pr).expect_err("a refusal");
+        assert!(refused.to_string().contains(LIMITED), "{refused}");
+        let paused = gh.heads(&pr).expect_err("a pause");
+
+        assert!(matches!(paused, GitHubError::Paused { .. }), "{paused}");
+        assert!(!paused.answered(), "a pause is no answer of GitHub's");
+        assert_eq!(
+            gh.repo_default_branch(&repo("o/r")).expect("the REST API's answer"),
+            "main"
+        );
+        assert_eq!(script.calls().len(), 2);
+    }
+
+    /// Break: keep the pause for good.
+    #[test]
+    fn github_is_asked_again_once_the_pause_is_over() {
+        let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(r#"{"data": {}}"#)]);
+        let gh = script.gh().with_pause(Duration::ZERO);
+        let pr = [URL.parse().expect("a PR link")];
+
+        gh.heads(&pr).expect_err("a refusal");
+
+        assert_eq!(gh.heads(&pr).expect("an answer").len(), 0);
+    }
+
+    /// Break: pause on each failure, and one repository GitHub does not show stops every read.
+    #[test]
+    fn another_failure_pauses_nothing() {
+        let script = ScriptedGh::new(&[
+            Answer::failed("gh: Not Found (HTTP 404)"),
+            Answer::ok(r#"{"default_branch": "main"}"#),
+        ]);
+        let gh = script.gh();
+        gh.repo_default_branch(&repo("o/gone")).expect_err("a failure");
+        assert_eq!(gh.repo_default_branch(&repo("o/r")).expect("an answer"), "main");
+    }
+
     #[test]
     fn a_search_hit_reads_github_s_z_times() {
         let answer = r#"[{"url": "https://github.com/o/r/pull/1", "title": "t", "author": {"login": "a"}, "authorAssociation": "NONE",
