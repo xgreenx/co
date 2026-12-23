@@ -48,4 +48,7 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
     fn hold(&mut self, held: bool) {
         self.carry.hold(held);
     }
+
+    /// It asks about one PR at most.
+    fn expect(&mut self, _urls: &[&str]) {}
 }

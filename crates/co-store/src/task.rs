@@ -422,6 +422,12 @@ impl Task {
         self.step() != Step::Done
     }
 
+    /// The link of each PR of it that neither merged nor closed.
+    pub fn unsettled(&self) -> impl Iterator<Item = &str> {
+        let urls = self.prs.keys().filter(|url| !self.settled.contains_key(*url));
+        urls.map(String::as_str)
+    }
+
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
     pub fn left_owing(&self, member: &str) -> bool {
         !self.open()

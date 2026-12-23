@@ -27,45 +27,45 @@
                                         "nodes": [
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-1",
                                                 "name": "tests on linux",
-                                                "conclusion": "SUCCESS",
-                                                "annotations": { "nodes": [] }
+                                                "conclusion": "SUCCESS"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-2",
                                                 "name": "tests on macos",
-                                                "conclusion": "CANCELLED",
-                                                "annotations": { "nodes": [] }
+                                                "conclusion": "CANCELLED"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-3",
                                                 "name": "tests on macos, second try",
-                                                "conclusion": "SUCCESS",
-                                                "annotations": { "nodes": [] }
+                                                "conclusion": "SUCCESS"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-4",
                                                 "name": "lints",
-                                                "conclusion": "CANCELLED",
-                                                "annotations": { "nodes": [] }
+                                                "conclusion": "CANCELLED"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-5",
                                                 "name": "lints",
-                                                "conclusion": "FAILURE",
-                                                "annotations": { "nodes": [] }
+                                                "conclusion": "FAILURE"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-6",
                                                 "name": "docs",
-                                                "conclusion": null,
-                                                "annotations": { "nodes": [] }
+                                                "conclusion": null
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-7",
                                                 "name": "ci",
-                                                "conclusion": "SUCCESS",
-                                                "annotations": { "nodes": [] }
+                                                "conclusion": "SUCCESS"
                                             }
                                         ]
                                     }

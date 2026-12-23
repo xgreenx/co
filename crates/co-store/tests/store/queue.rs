@@ -301,6 +301,28 @@ fn a_pr_whose_carry_github_does_not_tell_is_unread_and_the_others_wait() {
     assert_eq!(queue.unread, [URL]);
 }
 
+/// The queue asks GitHub once for the bases of all its PRs. Break: leave `expect` out of `Queue::of`, and each head that
+/// is a merge asks for its own.
+#[test]
+fn the_bases_of_all_prs_are_one_read() {
+    let case = Case::new().link(SECOND);
+    let known = Known::new(case.suite.root().join("known"));
+    let parents = [OLD, NEW].map(|sha| sha.parse().expect("a sha"));
+    known.keep_parents(
+        &REPO.parse().expect("a repo"),
+        &MERGED.parse().expect("a sha"),
+        &parents,
+    );
+    let mut github = FakeGitHub::new();
+    for url in [URL, SECOND] {
+        case.at("10:01").reviewed(url, MERGED, AUDITOR);
+        github.add(url, MERGED, &[]);
+    }
+    let mut carry = Carry::new(&github, known, Carry::monotonic());
+    case.queue(&Seating::default(), &mut carry);
+    assert_eq!(github.pulls(), 1);
+}
+
 /// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.
 ///
 /// Break: start the wait at the thread's first entry, and the auditor's seat waits since 10:01.

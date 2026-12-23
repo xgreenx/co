@@ -1,11 +1,13 @@
 //! The calls of `gh`: what a command prints, GitHub's REST answers with all their pages, and GraphQL.
 
+use std::collections::HashSet;
+
 use co_core::{PullRequestRef, Repo};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
 use crate::github::error::GitHubError;
-use crate::github::graphql::{Answer, Batch, Fragment};
+use crate::github::graphql::{Annotated, Answer, Batch, Fragment, Nodes};
 use crate::github::process::{Run, Tool};
 use crate::github::rest::{Jobs, RunJob};
 use crate::github::{ByPr, Result};
@@ -123,6 +125,20 @@ impl Api {
             }
         }
         Ok(found)
+    }
+
+    /// Which of `runs`, check runs by id, GitHub never started for the account's billing: `Annotated::BATCH` of them per
+    /// query, and no query for none.
+    pub(crate) fn refused_runs(&self, runs: &[&str]) -> Result<HashSet<String>> {
+        let mut refused = HashSet::new();
+        for batch in runs.chunks(Annotated::BATCH) {
+            let ids: Vec<String> = batch.iter().map(|id| literal(id)).collect();
+            let (text, name) = (Annotated::TEXT, Annotated::NAME);
+            let query = format!("{text}query {{ nodes(ids: [{}]) {{ ...{name} }} }}", ids.join(", "));
+            let answer: Nodes<Option<Annotated>> = self.graphql(&query, &[])?;
+            refused.extend(answer.nodes.into_iter().flatten().filter_map(Annotated::refused));
+        }
+        Ok(refused)
     }
 
     /// `out`, which `what` printed, read as JSON.
