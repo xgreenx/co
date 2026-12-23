@@ -100,7 +100,8 @@ impl<D: Daemon + Sync> Listener<D> {
     }
 
     /// The checks in order: the head within [`HEAD_DEADLINE`] of `accepted`; a POST to `/github`; a length within the
-    /// cap; a signature; the body within what [`BODIES`](crate::hook::BODIES) leaves, within [`READ_DEADLINE`] and its signature checked in constant time; only then the
+    /// cap; a signature; the body within what [`BODIES`](crate::hook::BODIES) leaves, within [`READ_DEADLINE`] and
+    /// its signature checked in constant time; only then the
     /// event's kind, the delivery's id and the body's JSON.
     fn take(&self, connection: &mut Connection, accepted: Instant) -> Result<Status, Refused> {
         let head = Head::read(connection)?;

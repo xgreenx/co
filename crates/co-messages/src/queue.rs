@@ -48,7 +48,8 @@ pub enum Item {
 }
 
 impl Item {
-    /// Whether it keeps the member's turn from ending: an ask or an answer on what it learned that it owes, or an unread message that
+    /// Whether it keeps the member's turn from ending: an ask or an answer on what it
+    /// learned that it owes, or an unread message that
     /// prompts. A line that rides waits for the session's next wake.
     pub fn holds_a_turn(&self) -> bool {
         match self {
@@ -69,12 +70,13 @@ pub struct ReviewAsk {
 
 /// Where the daemon reads which closed tasks a member owes its answer on what it learned.
 pub trait Owing: Send + Sync {
-    /// The closed tasks whose close left the member with session `member` owing its answer on what it learned, not given since.
+    /// The closed tasks whose close left the member with session `member` owing its
+    /// answer on what it learned, not given since.
     fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
 }
 
 /// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the
-/// caller's, and sends an answer to one as a plain message.
+/// caller's; an answer to one goes out and resolves nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolve {
@@ -89,6 +91,9 @@ pub enum Resolve {
         /// An acknowledgement: it closes the ask and rides with the asker's next wake instead of prompting it.
         #[serde(default)]
         notice: bool,
+        /// The answer asks one back, so it waits in the asker's queue; any other closes as it is read.
+        #[serde(default)]
+        ask: bool,
     },
     /// Hand the ask on to another member of the staff, as a new ask in that member's queue.
     Hand {
@@ -116,7 +121,7 @@ pub enum Resolve {
 pub enum Resolved {
     /// The answer or the handed ask was sent.
     Sent(SentTo),
-    /// The answer was sent as a plain message: what it names is no open ask of the caller's.
+    /// The answer was sent as a message of its own: what it names is no message of its recipient's to the caller.
     Plain(SentTo),
     /// The ask is parked until the event.
     Parked(Until),
@@ -203,8 +208,8 @@ pub struct Gating {
 /// A member the gate's notice listed older asks to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
-    /// The member, by name.
-    pub member: MemberName,
+    /// The member as the staff names it now: its name, else its session.
+    pub member: String,
     /// How many of its asks the notice listed.
     pub asks: usize,
 }

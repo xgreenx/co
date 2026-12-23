@@ -4,17 +4,12 @@ use std::fs;
 use std::path::PathBuf;
 
 use co_core::Build;
+use co_fixtures::roles::{ORG, REVIEWER, ROLES};
 use co_roles::roles::{Catalog, CatalogError};
 use tempfile::TempDir;
 
 use super::fixture::Outcome;
 
-/// The developer's role, the personality pin and the common reads.
-const ROLES: &str = include_str!("../fixtures/roles/roles.toml");
-/// The reviewer's role, which the positions table's developer row names.
-const REVIEWER: &str = include_str!("../fixtures/roles/reviewer.toml");
-/// A positions table whose developer row names `developer` and `reviewer`.
-const ORG: &str = include_str!("../fixtures/roles/org.md");
 /// The process contractor's row, a position whose card is a company brief.
 const CONTRACTOR: &str =
     "| **Process contractor** | `process-contractor`, a company brief | manager | none | nothing |\n";

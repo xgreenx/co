@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, MemberName, Refusal};
+use co_core::{At, Clock, Refusal};
+use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{HeldRoute, MessageId, Told};
 use co_messages::members::{Reach, Staff};
@@ -152,7 +153,7 @@ impl Identify for As {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
         let member = self.0.parse().unwrap_or_else(|e| panic!("{e}"));
         Ok(Asking {
-            name: MemberName(directory().label(self.0).to_owned()),
+            name: member_name(directory().label(self.0)),
             session: self.0.parse().unwrap_or_else(|e| panic!("{e}")),
             member,
         })
@@ -259,7 +260,7 @@ fn a_hold_posts_held_once_to_each_live_member_and_each_woken_one() {
     assert_eq!(told.address, "every live member");
     let to: Vec<&str> = told.sent.to.iter().map(|r| r.session.as_str()).collect();
     assert_eq!(to, [DEV, LEAD]);
-    let names: Vec<&str> = told.sent.to.iter().map(|r| r.name.0.as_str()).collect();
+    let names: Vec<&str> = told.sent.to.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["dev-1", "lead-1"]);
     let sent = desk.logged(told.sent.id);
     assert_eq!((sent.text.as_str(), sent.notice, sent.at), (HELD.as_str(), true, now()));

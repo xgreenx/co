@@ -4,8 +4,9 @@
 use std::convert::Infallible;
 
 use co_core::company::OWNER;
-use co_core::{At, Body, Config, Decision, MemberName, PrSettled, PrState, TaskId, Verdict};
+use co_core::{At, Body, Config, Decision, PrSettled, PrState, TaskId, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
 use co_github::{Carry, Ci, GitHub, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::envelope::MessageId;
@@ -137,7 +138,7 @@ impl Carries for MainMerged {
 
 /// An ask, or an unread message, from dev-4, `id`.
 fn item(id: &str, ask: bool) -> Item {
-    let (id, from): (MessageId, _) = (id.parse().expect("an id"), MemberName("dev-4".into()));
+    let (id, from): (MessageId, _) = (id.parse().expect("an id"), member_name("dev-4"));
     let at: At = "2026-12-18T10:00:00+00:00".parse().expect("a moment");
     if ask {
         Item::Ask {

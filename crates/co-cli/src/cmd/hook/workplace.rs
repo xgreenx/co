@@ -1,4 +1,5 @@
-//! The repository a member works in, as its last calls show it. The folder of its shell tells little: Claude Code sets it
+//! The repository a member works in, as its last calls show it. The folder of its shell
+//! tells little: Claude Code sets it
 //! back to the session's own checkout after each call.
 
 use std::collections::VecDeque;

@@ -7,7 +7,8 @@
                 "baseRefName": "main",
                 "isCrossRepository": true,
                 "author": {
-                    "login": "bo"
+                    "login": "bo",
+                    "__typename": "User"
                 },
                 "isDraft": false,
                 "head": {

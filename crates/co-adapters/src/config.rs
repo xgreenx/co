@@ -61,7 +61,7 @@ pub enum ConfigError {
     #[error(transparent)]
     Build(#[from] BuildError),
     /// No row names the member.
-    #[error("harness.toml has no [member.{}] row", .0.0)]
+    #[error("harness.toml has no [member.{0}] row")]
     NoMember(MemberName),
     /// No table names the vendor's CLI.
     #[error("harness.toml has no [launcher.adapter.{0}] table")]

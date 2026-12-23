@@ -2,10 +2,11 @@
 
 use std::fs;
 
+use co_fixtures::roles::ORG;
 use co_roles::roles::Member;
 
 use super::fixture::Outcome;
-use super::pinned::{Files, ORG, Pinned};
+use super::pinned::{Files, Pinned};
 
 /// The pin a brief names.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -175,7 +176,7 @@ fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -
         manager: "local_abc",
         reports: "lead-9",
         runs: 10,
-        about: "",
+        about: None,
         pin: PIN,
     };
     let refused = compose

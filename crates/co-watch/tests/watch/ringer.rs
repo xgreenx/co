@@ -11,8 +11,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_fixtures::member_name;
 
-use co_core::{At, Clock, CompanySession, Home, MemberName, SessionRecord, Sessions};
+use co_core::{At, Clock, CompanySession, Home, SessionRecord, Sessions};
 use co_messages::envelope::{
     Due, DueAsk, DueSet, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Prompting,
     SentTo, Seq, SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, WaitRoute,
@@ -79,7 +80,7 @@ impl Mailroom {
             return;
         }
         due.push(Due {
-            name: MemberName(name.to_owned()),
+            name: member_name(name),
             session: member(session),
             ids: ids
                 .iter()
@@ -637,10 +638,7 @@ fn a_member_with_no_known_conversation_is_not_woken_and_named_once() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
     assert_eq!(tick.wakes, []);
-    assert_eq!(
-        tick.stranded,
-        [(MemberName("peer".into()), "no conversation of it is known")]
-    );
+    assert_eq!(tick.stranded, [(member_name("peer"), "no conversation of it is known")]);
     bench.mail.owes("peer", &[("M-200001", false), ("M-200002", false)]);
     assert_eq!(
         ringer.tick(bench.mail.due().as_deref()).unwrap().stranded,
@@ -700,10 +698,7 @@ fn a_session_no_longer_on_the_staff_is_named_stranded() {
     bench.mail.owes_as("peer", PEER, &[("M-200001", false)]);
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
     assert_eq!(tick.wakes, []);
-    assert_eq!(
-        tick.stranded,
-        [(MemberName("peer".into()), "it has no session on the staff")]
-    );
+    assert_eq!(tick.stranded, [(member_name("peer"), "it has no session on the staff")]);
 }
 
 /// `test_a_claimed_wake_whose_session_came_up_before_it_ran_launches_nothing`.
@@ -998,7 +993,7 @@ fn one_tick_serves_every_member_due() {
     );
     assert_eq!(
         tick.stranded,
-        [(MemberName("arch-2".into()), "it has no session on the staff")]
+        [(member_name("arch-2"), "it has no session on the staff")]
     );
     assert_eq!(
         ringer.tick(bench.mail.due().as_deref()).unwrap(),
@@ -1347,7 +1342,7 @@ fn a_member_woken_json_never_named_is_woken_in_the_conversation_its_live_session
     bench.python(NEVER_RESUMED);
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let stranded = [(MemberName("peer".into()), "no conversation of it is known")];
+    let stranded = [(member_name("peer"), "no conversation of it is known")];
     assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap().stranded, stranded);
     bench.machine.runs(77, Some(PEER), NEWER);
     assert_eq!(bench.tick(&ringer), [], "rung while it runs");
@@ -1423,7 +1418,7 @@ fn a_woken_json_that_does_not_read_starts_the_ringer_with_no_conversation() {
     bench.python("{");
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let stranded = [(MemberName("peer".into()), "no conversation of it is known")];
+    let stranded = [(member_name("peer"), "no conversation of it is known")];
     assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap().stranded, stranded);
 }
 
@@ -1489,9 +1484,9 @@ impl Appends {
     fn append(&self, name: &str, ids: &[&str]) {
         let mut log = self.log.lock().unwrap();
         log.0 += 1;
-        log.1.retain(|d| d.name.0 != name);
+        log.1.retain(|d| d.name.as_str() != name);
         log.1.push(Due {
-            name: MemberName(name.to_owned()),
+            name: member_name(name),
             session: member(&format!("local_{name}")),
             ids: ids
                 .iter()

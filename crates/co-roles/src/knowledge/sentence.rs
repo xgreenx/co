@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Home, PyLines, json_lines, pattern};
+use co_core::{Home, json_lines, pattern};
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -92,7 +92,7 @@ impl Sentence {
     /// The sentences of `text` with enough content words to compare, line by line, each split after `.`, `!` or `?`.
     pub fn split(source: &str, scope: &Scope, text: &str) -> Vec<Sentence> {
         let mut found = Vec::new();
-        for line in text.py_lines() {
+        for line in text.lines() {
             let line = MARKUP.replace_all(line, " ");
             for piece in pieces(&line) {
                 let words = Words::of(piece);

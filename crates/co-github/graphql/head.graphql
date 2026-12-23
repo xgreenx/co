@@ -9,7 +9,7 @@ fragment Head on PullRequest {
   changedFiles
   state
   isDraft
-  author { login }
+  author { login __typename }
   authorAssociation
   baseRefName
   timelineItems(last: 1, itemTypes: [AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {

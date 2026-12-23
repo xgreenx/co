@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{CompanySession, MemberName, Refusal};
+use co_core::{CompanySession, Refusal};
+use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::StandsRoute;
 use co_messages::msg::stands::{Standing, Stops};
@@ -28,7 +29,7 @@ struct Joined;
 impl Identify for Joined {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
         Ok(Asking {
-            name: MemberName("me".to_owned()),
+            name: member_name("me"),
             member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
             session: JOINED.parse().unwrap_or_else(|e| panic!("{e}")),
         })

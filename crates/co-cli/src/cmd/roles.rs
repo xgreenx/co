@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, GitDir, PullRequestRef, Refusal, Sha, TaskId};
+use co_core::{Build, GitDir, HOST_SESSION, PullRequestRef, Refusal, Sha, TaskId};
 use co_github::{Git, GitReads, PinState};
 use co_messages::queue::QueueCheck;
+use co_review::company::Pin;
 use co_roles::roles::{
     Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
     Roles, TaskPin,
 };
-use co_staff::wake::HOST;
 use co_store::task::Tasks;
 
 use crate::cmd::msg::Print;
@@ -51,8 +51,8 @@ pub enum CatalogAction {
     /// Serve this checkout's personality and every task pin it keeps, with its prompts.
     Sync {
         /// Also keep this task pin: the company commit in the task's intake.
-        #[arg(long)]
-        pin: Option<String>,
+        #[arg(long, requires = "task")]
+        pin: Option<Pin>,
         /// The task that keeps --pin.
         #[arg(long)]
         task: Option<String>,
@@ -80,7 +80,7 @@ pub enum CatalogAction {
         path: String,
         /// The personality commit (default: this checkout's).
         #[arg(long)]
-        personality: Option<String>,
+        personality: Option<Sha>,
     },
     /// Print the session brief for a role.
     Brief {
@@ -96,8 +96,8 @@ pub enum CatalogAction {
         #[arg(long, value_name = "NAME")]
         reports: Option<String>,
         /// The PR, alert, repo or plan row the member works on.
-        #[arg(long, default_value = "")]
-        about: String,
+        #[arg(long)]
+        about: Option<String>,
         /// The session the brief starts.
         #[command(flatten)]
         session: SessionArgs,
@@ -129,7 +129,7 @@ pub struct SessionArgs {
     runs: u32,
     /// The task's pin: the company commit in its intake.
     #[arg(long)]
-    pin: String,
+    pin: Pin,
 }
 
 /// The checkout an action works on, where the caller stands in another one than its `bin/co`.
@@ -211,7 +211,8 @@ impl Command for RolesArgs {
     }
 }
 
-/// The checkout's answer on whether a task pin is merged, its reader built on the first question: a serve with nothing new
+/// The checkout's answer on whether a task pin is merged, its reader built on the first
+/// question: a serve with nothing new
 /// asks none, and starts no git.
 struct Merged<'r, 'c> {
     company: &'r Company<'c>,
@@ -337,7 +338,7 @@ impl Run<'_, '_> {
                 Ok(ExitCode::from(NO))
             }
             CatalogAction::Show { path, personality } => {
-                let other = personality.map(|commit| self.personality.at(&commit));
+                let other = personality.map(|commit| self.personality.at(commit.as_str()));
                 let at = other.as_ref().unwrap_or(self.personality);
                 at.sync().map_err(Run::refuse)?;
                 out.print(at.read(&path).map_err(Run::refuse)?)?;
@@ -356,7 +357,10 @@ impl Run<'_, '_> {
                 let members = self.members()?;
                 let task = members.store.load(task_id.as_str()).map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
-                let pin = self.pins(&states).of(&session.pin, Some(&task)).map_err(Run::refuse)?;
+                let pin = self
+                    .pins(&states)
+                    .of(session.pin.as_str(), Some(&task))
+                    .map_err(Run::refuse)?;
                 pin.require(&[&role.key]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
                 let reports = members
@@ -369,7 +373,7 @@ impl Run<'_, '_> {
                     manager: &manager,
                     reports: &reports,
                     runs: session.runs,
-                    about: &about,
+                    about: about.as_deref(),
                     pin: &pin.commit,
                 };
                 out.print(self.compose().brief(role, &member).map_err(Run::refuse)?)?;
@@ -386,7 +390,7 @@ impl Run<'_, '_> {
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
-                    .of(&session.pin, listing.task_of(&pr.to_string()))
+                    .of(session.pin.as_str(), listing.task_of(&pr.to_string()))
                     .map_err(Run::refuse)?;
                 pin.require(&[&role.key, "reviewer"]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
@@ -408,23 +412,20 @@ impl Run<'_, '_> {
     /// Keeps `pin` for `task_id` when given, then serves what is new; with no pin, compares every export and prompts
     /// folder with its commit and replaces what differs. A pin the task already keeps and serves reads no store and
     /// starts no git; a new one drops the keep lines no open task or standing member names. Exits 1 on a problem.
-    fn sync(&self, pin: Option<String>, task_id: Option<String>, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+    fn sync(&self, pin: Option<Pin>, task_id: Option<String>, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
         let pass = match pin {
             Some(_) => Pass::New,
             None => Pass::Verify,
         };
-        if let Some(pin) = pin {
-            let Some(task_id) = task_id else {
-                return Err(Run::refuse("--pin needs --task, the task that keeps it"));
-            };
+        if let Some((pin, task_id)) = pin.zip(task_id) {
             let keeps = Checkout(self.root.clone())
-                .keeps_only(&pin, &task_id)
+                .keeps_only(pin.as_str(), &task_id)
                 .map_err(Run::refuse)?;
-            if !keeps || TaskPin::new(self.root, &pin).served().is_none() {
+            if !keeps || TaskPin::new(self.root, pin.as_str()).served().is_none() {
                 let task = self.members()?.task(&task_id).map_err(Run::refuse)?;
                 self.pins(&states)
-                    .keep(&pin, &task_id, task.as_ref())
+                    .keep(pin.as_str(), &task_id, task.as_ref())
                     .map_err(Run::refuse)?;
                 self.drop_stale(&task_id, out)?;
             }
@@ -476,7 +477,7 @@ impl Run<'_, '_> {
     /// The manager's session: `--manager`, else this Claude Code session's.
     fn manager(&self, given: Option<String>) -> Result<String, Refusal> {
         given
-            .or_else(|| self.company.var(HOST).map(|s| s.to_string_lossy().into_owned()))
+            .or_else(|| self.company.var(HOST_SESSION).map(|s| s.to_string_lossy().into_owned()))
             .ok_or_else(|| Run::refuse("no manager session id: pass --manager local_…"))
     }
 }
@@ -487,7 +488,7 @@ impl Company<'_> {
     pub(crate) fn checkout(&self) -> PathBuf {
         match self.var(CHECKOUT) {
             Some(root) => PathBuf::from(root),
-            None => self.build().path().join(".."),
+            None => self.build().checkout(),
         }
     }
 

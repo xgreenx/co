@@ -2,7 +2,7 @@
 //! their approvals in.
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, PullRequestRef, PyLines, SubjectError, TEAM_LEAD, pattern};
+use co_core::{At, PullRequestRef, SubjectError, TEAM_LEAD, pattern};
 use co_store::roster::Roster;
 use co_store::store::Store;
 use co_store::task::{NoCarry, Task, TaskFile, Tasks, Who};
@@ -110,7 +110,7 @@ impl Question {
                 project,
                 task: task.id.clone(),
                 task_title: task.title.clone(),
-                what: section.py_lines().first().map_or("", |line| line.trim()).to_owned(),
+                what: section.lines().next().map_or("", |line| line.trim()).to_owned(),
                 situation: situation[1].trim().to_owned(),
                 choice: field(CHOICE.captures(section)),
                 example: field(EXAMPLE.captures(section)),

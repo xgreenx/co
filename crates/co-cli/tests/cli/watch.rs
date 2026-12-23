@@ -4,7 +4,8 @@
 use std::process::Command;
 
 use co_core::daemon::Request;
-use co_core::{At, Decision, MemberName, Verdict};
+use co_core::{At, Decision, Verdict};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_messages::envelope::MessageId;
 use co_messages::queue::Item;
@@ -80,7 +81,7 @@ fn next_prints_the_callers_moves_and_asks() {
         .expect("the self-review");
     let ask = Item::Ask {
         id: "M-0042".parse::<MessageId>().expect("an id"),
-        from: MemberName("dev-4".to_owned()),
+        from: member_name("dev-4"),
         at: "2026-12-18T10:00:00+00:00".parse::<At>().expect("a moment"),
         review: None,
     };

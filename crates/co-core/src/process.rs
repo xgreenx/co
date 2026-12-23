@@ -43,6 +43,9 @@ use jiff::tz::TimeZone;
 /// The executable of Claude Code as installed: the desktop app's, the native build, or `claude`.
 static CLAUDE_EXE: LazyLock<Regex> = pattern!(r"/\.claude/remote/ccd-cli/[^/]+$|/claude/versions/[^/]+$|/claude$");
 
+/// The variable the desktop app starts a claude with: the member its session is.
+pub const HOST_SESSION: &str = "CLAUDE_CODE_HOST_SESSION_ID";
+
 /// The first bytes of bin/shims/gh and bin/shims/git carry this marker, so a PATH entry holding them is skipped.
 const SHIM_MARKER: &[u8] = b"co shim";
 
@@ -229,7 +232,7 @@ impl SessionRecords {
         if let Some(host) = p
             .env
             .as_ref()
-            .and_then(|env| env.get("CLAUDE_CODE_HOST_SESSION_ID"))
+            .and_then(|env| env.get(HOST_SESSION))
             .filter(|h| !h.is_empty())
         {
             return Some((host.clone(), claude));

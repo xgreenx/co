@@ -542,6 +542,12 @@ mod held {
             vec!["built", "Error: deploy refused"],
             "a group the step prints is its output"
         );
+        let bar = "##[group]Run pnpm test\n##[endgroup]\n10%\r60%\rError: no space left\n##[error]exit 1\n";
+        assert_eq!(
+            JobLog(bar).failing_lines(),
+            vec!["10%", "60%", "Error: no space left"],
+            "a progress bar's steps are lines of their own"
+        );
     }
 
     /// Break: leave out the failing lines.

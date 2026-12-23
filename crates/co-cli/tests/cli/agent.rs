@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use co_core::daemon::StoreId;
-use co_core::{Build, Home, StaffRow};
+use co_core::{Build, Home, Presence, StaffRow};
 use co_usage::{Ask, Document, JobSpend, Jobs, Places, Tally, Tokens};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -102,7 +102,7 @@ impl Desk {
             name: "dev-1".to_owned(),
             role: "developer".to_owned(),
             hired: String::new(),
-            state: "idle".to_owned(),
+            state: Presence::Idle,
             unread: 0,
             woke: None,
             limits: Vec::new(),

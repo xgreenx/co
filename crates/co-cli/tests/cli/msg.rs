@@ -6,15 +6,16 @@ use co_cli::NO;
 use co_cli::cmd::msg::{BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Timeout, Unread, Wait};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
-use co_core::{Build, CompanySession, Config, Home, MemberName, MergeTable, PullRequestRef, Refusal};
-use co_fixtures::Program;
-use co_fixtures::github::{FakeGitHub, REPO, Repo as _};
+use co_core::{Build, CompanySession, Config, Home, MergeTable, PullRequestRef, Refusal};
+use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
-use co_github::GitHub;
+use co_fixtures::{Program, member_name};
+use co_github::{Ci, GitHub, RollupState};
 use co_messages::envelope::{
     Arrived, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing, ReadRoute,
     Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
 };
+use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_sys::Process;
 use serde::Serialize;
 use serde::de::IgnoredAny;
@@ -205,7 +206,7 @@ fn session(text: &str) -> CompanySession {
 
 fn recipient(name: &str, rang: bool) -> Recipient {
     Recipient {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         session: session(&format!("local_{name}")),
         rang,
         due: None,
@@ -220,7 +221,7 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
             envelope: Envelope {
                 id: id(number),
                 sender: Sender::Member(session("local_arch")),
-                name: MemberName("arch-1".to_owned()),
+                name: member_name("arch-1"),
                 to: vec![session("local_dev")],
                 address: "dev-2".to_owned(),
                 kind,
@@ -254,6 +255,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         notice: true,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -291,6 +293,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -340,18 +343,24 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         passed_over: Vec::new(),
     };
     let clone = repo.path().to_owned();
+    let checked = head.clone();
     let member = Member::with(Scripted::new().then(&sent)).reading(move || {
         let mut github = FakeGitHub::cloned(&clone);
-        github.add(&format!("https://github.com/{REPO}/pull/7"), "", &["src/main.rs"]);
+        let url = format!("https://github.com/{REPO}/pull/7");
+        github.add(&url, "", &["src/main.rs"]);
+        github
+            .ci
+            .insert(url, ci_at(&checked, Some(RollupState::Success), "feature", "main"));
         github
     });
     let pr: PullRequestRef = format!("https://github.com/{REPO}/pull/7").parse().expect("a PR");
     let send = Send {
         to: "manager".to_owned(),
-        body_file: body("merge", "Checks pass.\n"),
+        body_file: body("merge", "Reviewed.\n"),
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(pr.clone()),
         sha: Some(head.clone()),
     };
@@ -359,12 +368,14 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     assert_eq!(ran.code, ExitCode::SUCCESS);
     assert_eq!(
         ran.out,
-        format!("sent M-74010 to manager: manager; rang the session of manager\ntested on {x}\nmerges by squash\n")
+        format!(
+            "sent M-74010 to manager: manager; rang the session of manager\ntested on {x}\nmerges by squash\nchecks: passed\n"
+        )
     );
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
     let want = Outgoing {
         address: "manager".to_owned(),
-        text: format!("merge {pr} at {head}\ntested on {x}\nmerges by squash\nChecks pass.\n"),
+        text: format!("merge {pr} at {head}\ntested on {x}\nmerges by squash\nchecks: passed\nReviewed.\n"),
         kind: Kind::Ask,
         no_deadline: false,
         merge: Some(MergeAsk {
@@ -376,9 +387,9 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     assert_eq!(outgoing, want);
 }
 
-/// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, GitHub listing `files` as what it changes, or
-/// refusing the list for none; answers what the manager and the author read after `merges by`.
-fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> (String, String) {
+/// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, with `fill` giving GitHub what it shows of the
+/// link at the head; answers what the manager and the author read after `merges by`.
+fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
     let (repo, head, _) = merged_main_then_main_moved();
     let sent = SentTo {
         id: id("M-74012"),
@@ -389,11 +400,10 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
     let clone = repo.path().to_owned();
     let url = format!("https://github.com/{REPO}/pull/7");
     let pr = url.parse().expect("a PR");
+    let shown = head.clone();
     let member = Member::with(Scripted::new().then(&sent)).reading(move || {
         let mut github = FakeGitHub::cloned(&clone);
-        if let Some(files) = files {
-            github.add(&url, "", files);
-        }
+        fill(&mut github, &url, &shown);
         github
     });
     let send = Send {
@@ -402,6 +412,7 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(pr),
         sha: Some(head),
     };
@@ -412,6 +423,76 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
         rest.to_owned()
     };
     (after(&outgoing.text), after(&ran.out))
+}
+
+/// What the manager and the author read after the checks, which passed, with GitHub listing `files` as what the pull
+/// request changes, or refusing the list for none.
+fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> (String, String) {
+    let (manager, author) = line_told(name, text, move |github, url, head| {
+        if let Some(files) = files {
+            github.add(url, "", files);
+        }
+        let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+        github.ci.insert(url.to_owned(), ci);
+    });
+    let after = |all: String| all.strip_prefix("checks: passed\n").expect("the checks").to_owned();
+    (after(manager), after(author))
+}
+
+/// A merge line says how the head's required checks stand, to the manager and its author alike, and goes out however
+/// they stand; the author reads that it can't merge yet, but for a head no rule asks a check of. Break: print the
+/// checks to the author alone, or read those of another head as this one's.
+#[test]
+fn a_merge_line_says_how_the_required_checks_stand() {
+    /// What a case changes in the checks of a head whose checks run.
+    type Change = fn(&mut Ci);
+    const HELD: &str = "the manager can't merge this yet\n";
+    let told = |name: &str, change: Change| {
+        line_told(name, "Reviewed.\n", move |github, url, head| {
+            github.add(url, "", &["src/main.rs"]);
+            let mut ci = ci_at(head, Some(RollupState::Pending), "feature", "main");
+            change(&mut ci);
+            github.ci.insert(url.to_owned(), ci);
+        })
+    };
+    let cases: [(&str, Change, &str, &str); 5] = [
+        (
+            "checks-red",
+            |ci| ci.failing = vec!["ci".to_owned()],
+            "FAILED: ci",
+            HELD,
+        ),
+        (
+            "checks-run",
+            |ci| ci.running = vec!["ci".to_owned()],
+            "still running: ci",
+            HELD,
+        ),
+        (
+            "checks-absent",
+            |ci| (ci.state, ci.required) = (None, vec!["ci".to_owned()]),
+            "none at this head",
+            HELD,
+        ),
+        ("checks-unasked", |ci| ci.state = None, "none at this head", ""),
+        (
+            "checks-moved",
+            |ci| "77aa".clone_into(&mut ci.head),
+            "not read: the pull request is at 77aa",
+            HELD,
+        ),
+    ];
+    for (name, change, stands, held) in cases {
+        let (manager, author) = told(name, change);
+        assert_eq!(manager, format!("checks: {stands}\nReviewed.\n"));
+        assert_eq!(author, format!("checks: {stands}\n{held}"));
+    }
+    let (manager, author) = line_told("checks-unread", "Reviewed.\n", |github, url, _| {
+        github.add(url, "", &["src/main.rs"]);
+        github.failing.insert(Batch::Checks);
+    });
+    assert!(manager.starts_with("checks: not read: "), "{manager}");
+    assert!(author.ends_with(HELD), "{author}");
 }
 
 /// A merge line whose files ask a run its text does not name goes out, and tells the manager and its author so.
@@ -454,6 +535,7 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(format!("https://github.com/{REPO}/pull/7").parse().expect("a PR")),
         sha: Some("1234567890123456789012345678901234567890".to_owned()),
     };
@@ -492,6 +574,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -516,6 +599,7 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -745,7 +829,7 @@ fn a_mark_asks_for_the_named_messages_and_prints_those_it_marked() {
 fn a_member_s_wait_asks_one_poll_at_a_time_until_a_message_and_names_it() {
     let arrived = Arrived {
         ids: vec![id("M-74003"), id("M-74004")],
-        senders: vec![MemberName("lead-2".to_owned())],
+        senders: vec![member_name("lead-2")],
         unread: 2,
     };
     let member = Member::with(Scripted::new().then(&None::<Arrived>).then(&Some(arrived)));
@@ -800,7 +884,7 @@ fn a_script_s_wait_past_its_timeout_exits_2() {
 fn a_poll_the_daemon_answers_late_is_asked_again_until_a_message() {
     let arrived = Arrived {
         ids: vec![id("M-200247")],
-        senders: vec![MemberName("arch-1".to_owned())],
+        senders: vec![member_name("arch-1")],
         unread: 1,
     };
     let late = WaitRoute::POLL + Duration::from_secs(10);
@@ -911,6 +995,7 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -933,12 +1018,53 @@ fn a_send_with_no_deadline_asks_with_it() {
         notice: false,
         no_deadline: true,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
     member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
     assert_eq!((outgoing.kind, outgoing.no_deadline), (Kind::Ask, true));
+}
+
+/// Break: print the sent line alone, and an answer that gives new work goes out as one that closes.
+#[test]
+fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() {
+    let sent = || SentTo {
+        id: id("M-0002"),
+        to: vec![recipient("lead-1", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+    };
+    let answer = |resolved: Resolved, ask: bool| {
+        let member = Member::with(Scripted::new().then(&resolved));
+        let send = Send {
+            to: "lead-1".to_owned(),
+            body_file: body("answer", "main"),
+            notice: false,
+            no_deadline: false,
+            re: Some(id("M-0001")),
+            ask,
+            merge: None,
+            sha: None,
+        };
+        let ran = member.run(Msg::Send(send)).expect("the answer goes out");
+        let (asked, _) = member.daemon.asked::<ResolveRoute>(0);
+        assert!(
+            matches!(asked, Resolve::Re { ask: asks, .. } if asks == ask),
+            "{asked:?}"
+        );
+        ran.out.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        answer(Resolved::Sent(sent()), false),
+        ["no answer comes back to it, and it starts no harness member's turn; new work or a question goes with --ask"]
+    );
+    assert_eq!(answer(Resolved::Sent(sent()), true), Vec::<String>::new());
+    assert_eq!(
+        answer(Resolved::Plain(sent()), false),
+        ["M-0001 is no message of lead-1's to you, so it went as a new message"]
+    );
 }
 
 #[test]
@@ -1065,7 +1191,7 @@ fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
         let (stream, two) = Played::take(&second);
         let arrived = Arrived {
             ids: vec![id("M-78200")],
-            senders: vec![MemberName("lead-2".to_owned())],
+            senders: vec![member_name("lead-2")],
             unread: 1,
         };
         Played::answer(&stream, &Some(arrived));
@@ -1224,7 +1350,7 @@ impl Updated {
                 } else {
                     Reply::Answer(Some(Arrived {
                         ids: vec![id("M-79100")],
-                        senders: vec![MemberName("lead-2".to_owned())],
+                        senders: vec![member_name("lead-2")],
                         unread: 1,
                     }))
                 };
