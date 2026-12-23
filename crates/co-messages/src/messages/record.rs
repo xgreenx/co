@@ -15,6 +15,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
+use crate::messages::lists::ListLine;
+
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
 
@@ -681,6 +683,9 @@ pub enum Record {
     /// What became of it.
     #[serde(rename = "press_seen")]
     PressSeen(PressSeen),
+    /// A step of a pressed list.
+    #[serde(rename = "pressed_list")]
+    PressedList(ListLine),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.
