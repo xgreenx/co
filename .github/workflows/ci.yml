@@ -128,7 +128,7 @@ jobs:
           # A pull request's merge and its two parents.
           fetch-depth: 2
 
-      - name: Look for a change outside the Rust code
+      - name: Look for a change outside the Rust code and the README
         # The page and its tests read `web/` alone: with a pull request of these paths only, the job ends here. It
         # decides itself, since a job before it would put one more wait for a machine into every run.
         id: page
@@ -138,7 +138,7 @@ jobs:
           git rev-parse --verify 'HEAD^2'
           code=0
           git diff --quiet --no-renames 'HEAD^1' HEAD -- . ':!crates/' ':!Cargo.toml' ':!Cargo.lock' ':!clippy.toml' \
-            ':!rustfmt.toml' ':!rust-toolchain.toml' || code=$?
+            ':!rustfmt.toml' ':!rust-toolchain.toml' ':!README.md' || code=$?
           case $code in
             0) echo "untouched=yes" >> "$GITHUB_OUTPUT" ;;
             1) echo "The page's job runs whole." ;;
