@@ -2,6 +2,7 @@
 
 import type { Marks, Routes } from '../answers.js'
 import { traffic } from './answers/msg.traffic.js'
+import { day } from './answers/page.day.js'
 import { members } from './answers/page.members.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
@@ -14,13 +15,13 @@ export type Answers = Omit<Routes, 'page.follow' | 'press.ask'>
 
 export const sample = (): Answers =>
   structuredClone({
+    'page.day': day,
     'page.tasks': tasks,
     'page.waits': waits,
     'page.members': members,
     'page.notes': notes,
     'versions.read': versions,
     'page.roles': roles,
-    'page.day': { events: [], next: null, unread: 0 },
     'msg.traffic': traffic,
   })
 

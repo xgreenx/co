@@ -10,12 +10,14 @@ use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::decisions::DecisionsRoute;
 use co_page::follow::{FollowRoute, Marks};
+use co_page::look::LookRoute;
 use co_page::members::MembersRoute;
 use co_page::notes::NotesRoute;
 use co_page::roles::RolesRoute;
 use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
+use co_page::wishes::WishesRoute;
 use co_page::words::WordsRoute;
 use co_watch::versions::VersionsRoute;
 use percent_encoding::percent_decode_str;
@@ -83,6 +85,10 @@ pub(crate) enum Question {
     Roles,
     /// Which versions the networks pin.
     Versions,
+    /// How the page draws and names the company.
+    Look,
+    /// What the owner wished for.
+    Wishes,
     /// Which parts of the page changed.
     Follow,
 }
@@ -102,6 +108,8 @@ impl Question {
             DecisionsRoute::NAME => Some(Question::Decisions),
             RolesRoute::NAME => Some(Question::Roles),
             VersionsRoute::NAME => Some(Question::Versions),
+            LookRoute::NAME => Some(Question::Look),
+            WishesRoute::NAME => Some(Question::Wishes),
             FollowRoute::NAME => Some(Question::Follow),
             _ => None,
         }
@@ -129,6 +137,8 @@ impl Question {
             Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
             Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
             Question::Versions => fields.none().and_then(|ask| answer::<VersionsRoute>(&ask, daemon)),
+            Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
+            Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
         }
     }

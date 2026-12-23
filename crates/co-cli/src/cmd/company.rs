@@ -48,6 +48,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::cmd::awaited::{DetailsArgs, Hinted};
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
+use crate::cmd::reading::AppReads;
 use crate::{Checked, Command, Context};
 
 /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
@@ -420,7 +421,7 @@ impl Command for VerdictArgs {
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        let github = place.github()?;
+        let github = place.github()?.with_reserve();
         let reads = VerdictReads {
             github: &github,
             carry: place.carry(&github)?,
@@ -895,7 +896,7 @@ impl Command for PrArgs {
                 "a merge reads the company's own store, never a CO_STORE folder.",
             ));
         }
-        let github = place.github()?;
+        let github = place.github()?.with_reserve();
         let cwd = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let mut co = Company {
             carry: Box::new(place.carry(&github)?),
@@ -1044,9 +1045,9 @@ impl crate::Company<'_> {
         })
     }
 
-    /// GitHub through the main checkout's own `gh`, never a member's shim.
+    /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
-        Ok(Gh::new(self.real_tool("gh")?))
+        Ok(Gh::new(self.real_tool("gh")?).reading_with(AppReads(self.build().clone())))
     }
 
     /// A checkout through the main checkout's own `git`, never a member's shim.

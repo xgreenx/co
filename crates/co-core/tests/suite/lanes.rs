@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::{Build, Front, Lane, Lanes};
+use co_core::{Build, Front, Lane, Lanes, NamedTests};
 use tempfile::TempDir;
 
 const SETTINGS: &str = r#"
@@ -16,6 +16,7 @@ alone = true
 
 [repo."ada/engine"]
 run = "build/run.sh"
+ci = { check = "ci", covers = ["cargo test"] }
 "#;
 
 fn lanes() -> Lanes {
@@ -25,7 +26,7 @@ fn lanes() -> Lanes {
 }
 
 fn words(line: &str) -> Vec<String> {
-    line.split(' ').map(str::to_owned).collect()
+    line.split_whitespace().map(str::to_owned).collect()
 }
 
 #[test]
@@ -90,5 +91,63 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
         "all-tests -p engine a_name",
     ] {
         assert_eq!(Lane::of(&words(line)), Lane::Main, "{line}");
+    }
+}
+
+#[test]
+fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
+    let lanes = lanes();
+    let check = |repo: &str, line: &str| {
+        let repo = repo.parse().expect("a repository");
+        lanes.ci(&repo, &words(line)).map(|ci| ci.check.clone())
+    };
+    assert_eq!(check("ada/engine", "cargo test -p engine"), Some("ci".to_owned()));
+    assert_eq!(
+        check("ada/engine", "cargo test --locked --test suite"),
+        Some("ci".to_owned())
+    );
+    for changed in [
+        "-- --ignored",
+        "--release",
+        "--features slow",
+        "--manifest-path other/Cargo.toml",
+    ] {
+        assert_eq!(check("ada/engine", &format!("cargo test {changed}")), None, "{changed}");
+    }
+    assert_eq!(check("ada/engine", "cargo check"), None);
+    assert_eq!(check("ada/other", "cargo test -p engine"), None);
+}
+
+/// Break: read one crate or one suite alone, and `cargo test only_on_macos` counts as a run that names nothing.
+#[test]
+fn a_command_that_picks_tests_says_which() {
+    for (line, packages, suites, names) in [
+        (
+            "cargo test --locked -p engine turns -- --nocapture stops",
+            "engine",
+            "",
+            "turns stops",
+        ),
+        ("cargo test turns", "", "", "turns"),
+        ("cargo test --workspace turns", "", "", "turns"),
+        ("cargo test -p engine -p wheel turns", "engine wheel", "", "turns"),
+        ("cargo test --test suite --test other turns", "", "suite other", "turns"),
+        ("cargo test -p engine --test suite", "engine", "suite", ""),
+        ("cargo nextest run -p engine turns", "engine", "", "turns"),
+    ] {
+        let named = NamedTests {
+            packages: words(packages),
+            suites: words(suites),
+            names: words(names),
+        };
+        assert_eq!(NamedTests::of(&words(line)), Some(named), "{line}");
+    }
+    for line in [
+        "cargo test -p engine",
+        "cargo test --locked",
+        "cargo nextest run",
+        "cargo check -p engine",
+    ] {
+        assert_eq!(NamedTests::of(&words(line)), None, "{line}");
     }
 }

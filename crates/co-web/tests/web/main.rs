@@ -11,21 +11,24 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_core::{PageLook, Site};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::look;
 use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
+use co_page::wishes::{Wishes, WishesRoute};
 use co_page::words::{Heard, WordsRoute};
 use co_watch::versions::{Document, Failed, VersionsRoute};
-use co_web::{AtDoor, PAGES, Proxy, Server, Site};
+use co_web::{AtDoor, PAGES, Server};
 use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -189,8 +192,9 @@ fn follows(moves: u64) -> String {
     )
 }
 
-/// The headers of a request that the proxy brings from the owner's device to the page's host.
-const OWNER: &str = "Host: page.test\r\nProxy-Login: owner@page.test\r\nX-Forwarded-For: 192.0.2.7\r\n";
+/// The headers of a request that the proxy brings from the owner's device: for a socket file it writes `Host` anew.
+const OWNER: &str =
+    "Host: localhost\r\nProxy-Host: page.test\r\nProxy-Login: owner@page.test\r\nX-Forwarded-For: 192.0.2.7\r\n";
 
 /// The cookie of the browser that is let in.
 fn cookie() -> String {
@@ -221,12 +225,11 @@ impl Page {
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
         let site = Site {
-            host: "page.test".to_owned(),
-            owner: "Owner@page.test".to_owned(),
-            proxy: Proxy {
-                login: "Proxy-Login".to_owned(),
-                outside: "Proxy-Outside".to_owned(),
-            },
+            host: "page.test".parse().expect("a host"),
+            owner: "Owner@page.test".parse().expect("a login"),
+            asked: "Proxy-Host".parse().expect("a header"),
+            login: "Proxy-Login".parse().expect("a header"),
+            outside: "Proxy-Outside".parse().expect("a header"),
         };
         thread::spawn(move || Server::new(site, company).serve(&listener));
         Page {
@@ -385,16 +388,18 @@ fn a_request_with_a_body_is_refused() {
     }
 }
 
-/// Break: answer any `Host`, and a stranger's name that is led to this machine reads the page as its own.
+/// Breaks, each in turn: answer any host, and a stranger's name that is led to this machine reads the page as its own; or
+/// read `Host`, which the proxy writes anew, and the owner gets nothing.
 #[test]
 fn a_request_to_another_host_gets_nothing() {
     let page = Page::open();
     for host in [
         "",
-        "Host: stranger.test\r\n",
-        "Host: page.test.stranger.test\r\n",
-        "Host: page.test:8443\r\n",
-        "X-Forwarded-Host: page.test\r\n",
+        "Host: localhost\r\n",
+        "Host: page.test\r\n",
+        "Host: page.test\r\nProxy-Host: stranger.test\r\n",
+        "Host: localhost\r\nProxy-Host: page.test.stranger.test\r\n",
+        "Host: localhost\r\nProxy-Host: page.test:8443\r\n",
     ] {
         for path in ["/", "/answers/page.tasks", "/none"] {
             let owner = "Proxy-Login: owner@page.test\r\n";
@@ -406,9 +411,10 @@ fn a_request_to_another_host_gets_nothing() {
             );
         }
     }
-    let twice = page.send("GET / HTTP/1.1\r\nHost: page.test\r\nHost: stranger.test\r\n\r\n");
+    let twice = page.send("GET / HTTP/1.1\r\nProxy-Host: page.test\r\nProxy-Host: stranger.test\r\n\r\n");
     assert_eq!(twice.status, "HTTP/1.1 400 Bad Request");
-    let capitals = page.send("GET / HTTP/1.1\r\nHost: Page.Test\r\nproxy-login: owner@page.test\r\n\r\n");
+    let capitals =
+        page.send("GET / HTTP/1.1\r\nHost: localhost\r\nproxy-host: Page.Test\r\nproxy-login: owner@page.test\r\n\r\n");
     assert_eq!(capitals.status, "HTTP/1.1 200 OK");
 }
 
@@ -449,7 +455,10 @@ fn a_request_that_the_proxy_does_not_bring_from_the_owner_gets_nothing() {
         "Proxy-Login: owner@page.test\r\nProxy-Outside: ?1\r\n",
     ] {
         for start in ["GET / HTTP/1.1", "GET /look.css HTTP/1.1", "POST /door/knock HTTP/1.1"] {
-            let answer = page.send(&format!("{start}\r\nHost: page.test\r\n{headers}{}\r\n", cookie()));
+            let answer = page.send(&format!(
+                "{start}\r\nHost: localhost\r\nProxy-Host: page.test\r\n{headers}{}\r\n",
+                cookie()
+            ));
             assert_eq!(
                 (answer.status.as_str(), answer.body.as_str()),
                 ("HTTP/1.1 403 Forbidden", ""),
@@ -664,6 +673,7 @@ fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
 fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let day = Day {
         events: Vec::new(),
+        titles: BTreeMap::new(),
         next: Some("2026-05-04T10:00:00+00:00".parse().expect("a moment")),
         unread: 1,
     };
@@ -769,11 +779,21 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         report: None,
         failed: Some(Failed { why: None }),
     };
+    let look = PageLook {
+        creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+        orbits: BTreeMap::new(),
+    };
+    let wishes = Wishes {
+        wishes: Vec::new(),
+        unread: 5,
+    };
     let company = Company::default()
         .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
         .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
         .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
-        .replies::<VersionsRoute>(&Reply::Answer(versions.clone()));
+        .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
+        .replies::<look::LookRoute>(&Reply::Answer(look.clone()))
+        .replies::<WishesRoute>(&Reply::Answer(wishes.clone()));
     let page = Page::of(company.clone());
 
     let answer = page.get("/answers/page.notes");
@@ -807,6 +827,20 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         versions
     );
     assert_eq!(company.asked::<VersionsRoute>(), [()]);
+
+    let answer = page.get("/answers/page.look");
+    assert_eq!(
+        serde_json::from_str::<PageLook>(&answer.body).expect("the answer"),
+        look
+    );
+    assert_eq!(company.asked::<look::LookRoute>(), [()]);
+
+    let answer = page.get("/answers/page.wishes");
+    assert_eq!(
+        serde_json::from_str::<Wishes>(&answer.body).expect("the answer"),
+        wishes
+    );
+    assert_eq!(company.asked::<WishesRoute>(), [()]);
 }
 
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.
