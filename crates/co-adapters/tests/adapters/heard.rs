@@ -1,0 +1,51 @@
+//! What a launcher hears of a vendor's recorded output.
+
+use std::fs;
+use std::path::Path;
+
+use co_adapters::{Adapter, Ended, Heard, Output};
+
+/// What the launcher heard, as tests compare it.
+#[derive(Debug, PartialEq)]
+pub enum Got {
+    Started(String),
+    Ended(Ended),
+    Finished(String),
+    Halt(String),
+    Unread(String),
+    Lost,
+}
+
+impl Got {
+    /// `heard`, with an error as its text.
+    pub fn of(heard: Heard) -> Got {
+        match heard {
+            Heard::Started(conversation) => Got::Started(conversation.0),
+            Heard::Ended(ended) => Got::Ended(ended),
+            Heard::Finished(conversation) => Got::Finished(conversation.0),
+            Heard::Halt(error) => Got::Halt(error.to_string()),
+            Heard::Unread(line) => Got::Unread(line),
+            Heard::Lost => Got::Lost,
+        }
+    }
+}
+
+/// A vendor's adapter that reads its own recordings.
+pub trait Recorded {
+    /// Every line of each file of the vendor's folder of recordings, in turn, as the launcher hears it.
+    fn hear(&mut self, files: &[(Output, &str)]) -> Vec<Got>;
+}
+
+impl Recorded for dyn Adapter {
+    fn hear(&mut self, files: &[(Output, &str)]) -> Vec<Got> {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(self.vendor().to_string());
+        let mut got = Vec::new();
+        for (from, file) in files {
+            let text = fs::read_to_string(folder.join(file)).expect("a recording");
+            got.extend(text.lines().filter_map(|line| self.heard(*from, line)).map(Got::of));
+        }
+        got
+    }
+}

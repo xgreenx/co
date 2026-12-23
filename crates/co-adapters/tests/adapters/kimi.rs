@@ -4,11 +4,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor, Written};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Vendor, Written};
 use co_core::company::OWNER;
 use co_core::{LimitWindow, MemberName, PlanLimit};
 use co_fixtures::Program;
 use tempfile::TempDir;
+
+use crate::heard::{Got, Recorded};
 
 const MODEL: &str = "kimi-code/k3.1-pro";
 const CARD: &str = "You are ruby-1.\nYour loop: \"read\", then act.";
@@ -34,30 +36,6 @@ fn card() -> Card {
         role: "red-team".to_owned(),
         name: MemberName("ruby-1".to_owned()),
         text: CARD.to_owned(),
-    }
-}
-
-/// What the launcher heard, as tests compare it.
-#[derive(Debug, PartialEq)]
-enum Got {
-    Started(String),
-    Ended(Ended),
-    Finished(String),
-    Halt(String),
-    Unread(String),
-    Lost,
-}
-
-impl Got {
-    fn of(heard: Heard) -> Got {
-        match heard {
-            Heard::Started(conversation) => Got::Started(conversation.0),
-            Heard::Ended(ended) => Got::Ended(ended),
-            Heard::Finished(conversation) => Got::Finished(conversation.0),
-            Heard::Halt(error) => Got::Halt(error.to_string()),
-            Heard::Unread(line) => Got::Unread(line),
-            Heard::Lost => Got::Lost,
-        }
     }
 }
 
@@ -102,24 +80,6 @@ impl Installed {
     }
 }
 
-/// Every line of each recorded file, in turn, as the launcher hears it.
-fn hear(adapter: &mut dyn Adapter, files: &[(Output, &str)]) -> Vec<Got> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/kimi");
-    let mut got = Vec::new();
-    for (from, file) in files {
-        let text = fs::read_to_string(folder.join(file)).expect("a recording");
-        got.extend(text.lines().filter_map(|line| adapter.heard(*from, line)).map(Got::of));
-    }
-    got
-}
-
-fn argv(turn: &Turn) -> Vec<String> {
-    turn.argv
-        .iter()
-        .map(|arg| arg.to_str().expect("UTF-8").to_owned())
-        .collect()
-}
-
 #[test]
 fn a_new_session_runs_on_the_card_and_is_kept_at_the_turns_end() {
     let installed = Installed::new();
@@ -146,7 +106,7 @@ fn a_new_session_runs_on_the_card_and_is_kept_at_the_turns_end() {
     );
     let exe = installed.executable().display().to_string();
     assert_eq!(
-        argv(&turn),
+        turn.argv,
         [
             exe.as_str(),
             "--output-format",
@@ -159,7 +119,7 @@ fn a_new_session_runs_on_the_card_and_is_kept_at_the_turns_end() {
     );
     assert!(turn.stdin.is_empty());
     assert_eq!(
-        hear(adapter.as_mut(), &[(Output::Stdout, "new.stdout")]),
+        adapter.hear(&[(Output::Stdout, "new.stdout")]),
         [Got::Finished(STARTED.to_owned())]
     );
 }
@@ -175,7 +135,7 @@ fn a_summon_resumes_the_session_it_names() {
 
     let exe = installed.executable().display().to_string();
     assert_eq!(
-        argv(&turn),
+        turn.argv,
         [
             exe.as_str(),
             "--output-format",
@@ -189,7 +149,7 @@ fn a_summon_resumes_the_session_it_names() {
         ]
     );
     assert_eq!(
-        hear(adapter.as_mut(), &[(Output::Stdout, "resume.stdout")]),
+        adapter.hear(&[(Output::Stdout, "resume.stdout")]),
         [Got::Finished(RESUMED.to_owned())]
     );
 }
@@ -199,7 +159,7 @@ fn a_session_kimi_no_longer_has_is_heard_lost() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    assert_eq!(hear(adapter.as_mut(), &[(Output::Stderr, "lost.stderr")]), [Got::Lost]);
+    assert_eq!(adapter.hear(&[(Output::Stderr, "lost.stderr")]), [Got::Lost]);
 }
 
 #[test]
@@ -207,10 +167,7 @@ fn a_turn_the_usage_limit_refused_after_kimis_retries_ends_limited() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let got = hear(
-        adapter.as_mut(),
-        &[(Output::Stdout, "limit.stdout"), (Output::Stderr, "limit.stderr")],
-    );
+    let got = adapter.hear(&[(Output::Stdout, "limit.stdout"), (Output::Stderr, "limit.stderr")]);
 
     assert_eq!(
         got,
@@ -226,10 +183,7 @@ fn a_turn_failed_by_another_cause_fails() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let got = hear(
-        adapter.as_mut(),
-        &[(Output::Stdout, "failed.stdout"), (Output::Stderr, "failed.stderr")],
-    );
+    let got = adapter.hear(&[(Output::Stdout, "failed.stdout"), (Output::Stderr, "failed.stderr")]);
 
     assert_eq!(
         got,
@@ -244,10 +198,10 @@ fn a_turn_failed_by_another_cause_fails() {
 fn a_limit_an_earlier_summon_met_leaves_the_next_failure_a_failure() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
-    hear(adapter.as_mut(), &[(Output::Stdout, "limit.stdout")]);
+    adapter.hear(&[(Output::Stdout, "limit.stdout")]);
 
     adapter.turn(&card(), None, PROMPT).expect("the turn");
-    let got = hear(adapter.as_mut(), &[(Output::Stderr, "failed.stderr")]);
+    let got = adapter.hear(&[(Output::Stderr, "failed.stderr")]);
 
     assert_eq!(
         got,
