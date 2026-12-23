@@ -420,7 +420,7 @@ pub struct AwaitedRun {
     /// The run.
     pub link: RunRef,
     /// Set when the run waited for a person's approval as the item was added: the answers given before. The item then
-    /// ends with a later answer, once the run waits no more, and any other once the run ends.
+    /// ends once the run waits no more, and any other once the run ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<Answers>,
 }
@@ -471,9 +471,12 @@ impl AwaitedRun {
         }
         let since = |by: &[String], before: usize| by.get(before..).and_then(<[String]>::last).cloned();
         let rejected = since(&now.rejected, before.rejected).map(RunEnding::Rejected);
-        rejected
-            .or_else(|| since(&now.approved, before.approved).map(RunEnding::Approved))
-            .or(ended)
+        // One that goes on was let go, though GitHub may list no new approval of a run started again.
+        let approved = match now.ended {
+            None => now.approved.last().cloned(),
+            Some(_) => since(&now.approved, before.approved),
+        };
+        rejected.or_else(|| approved.map(RunEnding::Approved)).or(ended)
     }
 }
 
