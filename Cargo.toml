@@ -56,6 +56,7 @@ memmap2 = "0.9.12"
 # nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
 nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
 # `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.
