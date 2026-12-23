@@ -4,7 +4,9 @@
 //! its parent until it execs, a listener among them, and some of them start their own binary again at an entry point
 //! named on its command line.
 
+mod acts;
 mod at;
+mod buttons;
 mod config;
 mod corpus;
 mod details;
@@ -21,6 +23,7 @@ mod pr_state;
 mod realpath;
 mod refusal;
 mod replace;
+mod ruling;
 mod sessions;
 mod shlex;
 mod subject;
