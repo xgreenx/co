@@ -147,6 +147,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "python3 - <<'EOF'\nopen('~/.vault/a')\nEOF",
         "echo 'an open quote; cat ~/.vault/a",
         "grep key ~/.vault/a",
+        "grep -n key ~/.vault/a",
+        "cat -n ~/.vault/a",
+        "ls -t ~/.vault",
         "rm ~/.vault/a",
         "VAULT=~/.vault program",
         "CI=1 VAULT=$HOME/.vault/a program",
@@ -164,6 +167,7 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
     for line in [
         "git commit -m '~/.vault stays closed'",
         "git commit -m ~/.vault",
+        "gh pr create --title ~/.vault",
         "echo 'see ~/.vault/a'",
         "grep -rn '.vault/a' src",
         "grep -n ~/.vault notes.md",
