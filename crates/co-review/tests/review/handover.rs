@@ -148,7 +148,8 @@ fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -
         said,
         format!(
             "{NEW} does not manage {closed}, and no `co` command makes a manager: {OWNER} first adds this line at the \
-             end of {closed}/events.jsonl in the store of the tasks, and commits it there:"
+             end of {}, and commits it there:",
+            moved.desk.store().root().join(&closed).join("events.jsonl").display()
         )
     );
     let added = Event::from_json(line)?.ok_or("a kind of event no reader knows")?;

@@ -361,8 +361,9 @@ impl Company<'_> {
                     let line = line.to_json().map_err(|error| Refusal::new(error.to_string()))?;
                     return Err(Refusal::new(format!(
                         "{new} does not manage {id}, and no `co` command makes a manager: {OWNER} first adds this line \
-                         at the end of {id}/events.jsonl in the store of the tasks, and commits it there:\n{line}",
-                        id = task.id
+                         at the end of {log}, and commits it there:\n{line}",
+                        id = task.id,
+                        log = store.root().join(&task.id).join("events.jsonl").display()
                     ))
                     .into());
                 }
