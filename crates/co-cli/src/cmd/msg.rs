@@ -7,6 +7,7 @@ mod inbox;
 mod list;
 pub mod ring;
 mod send;
+mod taken;
 mod wait;
 
 pub use asks::{GateArg, GateSwitch, Hand, Park};
@@ -14,6 +15,7 @@ pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
 pub use list::{List, Since};
 pub(crate) use send::Sent;
 pub use send::{BodyFile, Send};
+pub use taken::Take;
 pub(crate) use wait::ANSWER_MARGIN;
 pub use wait::{Timeout, Wait};
 
@@ -201,6 +203,8 @@ pub enum Msg {
     Hand(Hand),
     /// Park one of your asks until an answer, a pull request's merge or close, or a moment returns it to your queue.
     Park(Park),
+    /// Say only that you have a message: it ends the ask, and its sender finds it in `co next`, with no message.
+    Taken(Take),
     /// A manager's switch of the ask gate: while on, each new ask keeps its member's turn from ending until resolved.
     Gate(GateSwitch),
 }
@@ -249,6 +253,7 @@ impl Msg {
             Msg::Wait(wait) => wait.queue(),
             Msg::Hand(hand) => hand.queue(),
             Msg::Park(park) => park.queue(),
+            Msg::Taken(take) => take.queue(),
             Msg::Gate(gate) => gate.queue(),
         }
     }
@@ -266,6 +271,7 @@ impl Msg {
             Msg::Wait(wait) => wait.run(mail),
             Msg::Hand(hand) => hand.run(mail),
             Msg::Park(park) => park.run(mail),
+            Msg::Taken(take) => take.run(mail),
             Msg::Gate(gate) => gate.run(mail),
         }
     }

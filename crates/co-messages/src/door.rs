@@ -18,10 +18,15 @@ use crate::members::Staff;
 
 mod pass;
 mod passkey;
+mod signed_in;
 
 use pass::Salt;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
 pub use passkey::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
+pub use signed_in::{
+    Brought, BrowserHere, Closed, Company, Enrolled, Holds, Joined, Joins, Let, Listed, NewProof, Proof, ProofKind,
+    SignInError, SignIns, SignedIn, Stood,
+};
 
 /// How many browsers wait for their code at once; one more pushes the oldest out.
 const WAITING: usize = 5;
@@ -42,6 +47,21 @@ const VERSION: u8 = 1;
 pub trait Chats: Send + Sync {
     /// The prompts of `member`'s conversation, oldest first.
     fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal>;
+
+    /// The prompt in which a person typed `code` to the member `asking`, at `since` or later.
+    fn types(&self, asking: &Asking, code: &EntryCode, since: Timestamp) -> Result<String, DoorError> {
+        let typed = self.typed(asking.member.as_str())?;
+        let mut shown = typed
+            .iter()
+            .filter(|prompt| prompt.person && Timestamp::try_from(prompt.at).is_ok_and(|at| at >= since))
+            .filter(|prompt| code.stands_in(&prompt.words));
+        let pasted = shown.clone().next().is_some();
+        let prompt = shown.find(|prompt| code.stands_in(&prompt.own()));
+        prompt.map(|prompt| prompt.uuid.clone()).ok_or_else(|| {
+            let why = if pasted { DoorError::Pasted } else { DoorError::Untyped };
+            why(code.clone())
+        })
+    }
 }
 
 /// A browser that asks to be let in.
@@ -257,6 +277,16 @@ pub enum DoorError {
     Refused(#[from] Refusal),
 }
 
+impl DoorError {
+    /// The system gave no random bytes.
+    fn undrawn(source: io::Error) -> DoorError {
+        DoorError::Io {
+            place: pass::RANDOM.into(),
+            source,
+        }
+    }
+}
+
 impl From<DoorError> for Refusal {
     fn from(error: DoorError) -> Refusal {
         match error {
@@ -402,13 +432,9 @@ impl Door {
 
     /// A code and a pass for the browser that knocks.
     pub fn knock(&self, knock: Knock) -> Result<Knocked, DoorError> {
-        let drawn = |source| DoorError::Io {
-            place: pass::RANDOM.into(),
-            source,
-        };
-        let pass = Pass::draw().map_err(drawn)?;
-        let salt = Salt::draw().map_err(drawn)?;
-        let code = EntryCode::draw().map_err(drawn)?;
+        let pass = Pass::draw().map_err(DoorError::undrawn)?;
+        let salt = Salt::draw().map_err(DoorError::undrawn)?;
+        let code = EntryCode::draw().map_err(DoorError::undrawn)?;
         let since = self.clock.now();
         let mut guests = self.guests()?;
         guests.waiting.retain(|waiting| since < waiting.until());
@@ -501,18 +527,8 @@ impl Door {
     /// The browser that shows `code`, let in under `name`: the owner typed the code into the conversation of the manager
     /// `asking` after the browser knocked.
     pub fn let_in(&self, asking: &Asking, LetIn { code, name }: LetIn) -> Result<BrowserIn, DoorError> {
-        self.manages(asking)?;
-        let since = self.shown(&code)?;
-        let typed = self.chats.typed(asking.member.as_str())?;
-        let mut shown = typed
-            .iter()
-            .filter(|prompt| prompt.person && Timestamp::try_from(prompt.at).is_ok_and(|at| at >= since))
-            .filter(|prompt| code.stands_in(&prompt.words));
-        let pasted = shown.clone().next().is_some();
-        let prompt = shown.find(|prompt| code.stands_in(&prompt.own())).ok_or_else(|| {
-            let why = if pasted { DoorError::Pasted } else { DoorError::Untyped };
-            why(code.clone())
-        })?;
+        asking.manages(&*self.staff)?;
+        let prompt = self.chats.types(asking, &code, self.shown(&code)?)?;
 
         let now = self.clock.now();
         let mut guests = self.guests()?;
@@ -546,7 +562,7 @@ impl Door {
                 until: (now + CODE_LASTS).into(),
                 ..waiting.entry.clone()
             }),
-            prompt: prompt.uuid.clone(),
+            prompt,
         });
         self.keep(&mut guests, inside)?;
         guests.waiting.remove(at);
@@ -566,7 +582,7 @@ impl Door {
 
     /// Takes the browser `name` out: neither of its passes opens anything from here on.
     pub fn put_out(&self, asking: &Asking, name: &BrowserLabel) -> Result<BrowserIn, DoorError> {
-        self.manages(asking)?;
+        asking.manages(&*self.staff)?;
         let mut guests = self.guests()?;
         let (out, inside): (Vec<Inside>, Vec<Inside>) = guests
             .inside
@@ -583,7 +599,7 @@ impl Door {
 
     /// Who is let in and who waits, for a manager.
     pub fn list(&self, asking: &Asking) -> Result<AtTheDoor, DoorError> {
-        self.manages(asking)?;
+        asking.manages(&*self.staff)?;
         let now = self.clock.now();
         let guests = self.guests()?;
         let inside = guests.inside.iter().filter(|inside| inside.lives(now));
@@ -598,9 +614,12 @@ impl Door {
                 .collect(),
         })
     }
+}
 
-    fn manages(&self, asking: &Asking) -> Result<(), DoorError> {
-        match self.staff.reach()?.directory.is_manager(asking.member.as_str()) {
+impl Asking {
+    /// Refuses whoever is no manager.
+    fn manages(&self, staff: &dyn Staff) -> Result<(), DoorError> {
+        match staff.reach()?.directory.is_manager(self.member.as_str()) {
             true => Ok(()),
             false => Err(DoorError::NotManager),
         }

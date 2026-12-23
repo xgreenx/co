@@ -28,6 +28,7 @@ use co_messages::msg::press::routes::{Presses, ReadsList};
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
+use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
@@ -44,10 +45,10 @@ use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
 use co_page::switches::Switched;
+use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
-use co_page::words::OwnerWords;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -106,11 +107,13 @@ impl<'d> Routes<'d> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
+        let limits = Arc::new(daemon.limits()?);
         let words = Words::open(
             &daemon.home.state_dir(&daemon.id).join(WORDS),
             Arc::new(Now {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
+                limits: Arc::clone(&limits),
                 build: daemon.build.clone(),
             }),
             daemon.config.approvals.clone(),
@@ -124,7 +127,7 @@ impl<'d> Routes<'d> {
             github,
             clock,
             hearing: Arc::new(hearing),
-            limits: Arc::new(daemon.limits()?),
+            limits,
             screens,
             begun: Arc::default(),
             daemon,
@@ -280,6 +283,7 @@ impl<'d> Routes<'d> {
             carry: self.carry.clone(),
             files: KeptFiles::default(),
             items: Arc::new(reading.clone()),
+            taken: Arc::new(reading.clone()),
         };
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
@@ -293,6 +297,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
@@ -437,11 +442,14 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             clock: self.clock.clone(),
         };
-        let words = OwnerWords {
+        let talk = TaskTalk {
+            store: store.clone(),
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            clock: self.clock.clone(),
         };
         let wishes = WishList {
             build: self.daemon.build.clone(),
@@ -474,7 +482,7 @@ impl<'d> Routes<'d> {
             Arc::new(open),
             Arc::new(switched),
             Arc::new(waits),
-            Arc::new(words),
+            Arc::new(talk),
         ]
     }
 }

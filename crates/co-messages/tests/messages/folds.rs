@@ -358,6 +358,7 @@ impl Queues {
                 | Record::PressSeen(_)
                 | Record::PressedList(_)
                 | Record::RunEnded(_)
+                | Record::Taken(_)
                 | Record::PrHeld(_)
                 | Record::PrUnheld(_) => {}
             }

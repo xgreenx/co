@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{DecisionId, Refusal, WordId};
+use co_core::{DecisionId, Refusal, Way, WordId};
 use serde::{Deserialize, Serialize};
 
 use super::Decision;
@@ -15,6 +15,9 @@ pub struct Spoken {
     pub id: WordId,
     /// Its sentence.
     pub sentence: String,
+    /// The way it came in.
+    #[serde(default, deserialize_with = "Way::known")]
+    pub way: Way,
 }
 
 impl Spoken {

@@ -181,6 +181,7 @@ impl DecisionAdd {
                 word: Some(Spoken {
                     id: word.id,
                     sentence: word.sentence,
+                    way: word.way,
                 }),
             });
         }

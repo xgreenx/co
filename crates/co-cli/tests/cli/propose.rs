@@ -268,6 +268,7 @@ fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
     let by = |author: &str, bot: bool, member: bool| Note {
         author: author.into(),
         at: NOW.parse().expect("a moment"),
+        edited: None,
         url: format!("{link}#issuecomment-1"),
         bot,
         says: true,
