@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Build, Home};
-use co_fixtures::tasks::GitStore;
+use co_fixtures::store::GitStore;
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
