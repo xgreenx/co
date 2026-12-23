@@ -15,7 +15,7 @@
 body:has(.map:not([hidden])) { display: flex; flex-direction: column; min-height: 100dvh; }
 main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
 .map { position: relative; min-height: 26rem; overflow: hidden; }
-.map > .none { position: absolute; inset: auto 0 1rem; margin: 0; }
+.map > .none { position: absolute; inset: auto 0 1rem; margin: 0; pointer-events: none; }
 .map-sky { position: absolute; inset: 3rem; overflow: hidden; border: 1px solid var(--line); border-radius: 1.6rem; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .map-dragged, .map-dragged * { cursor: grabbing; }
 .map-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
