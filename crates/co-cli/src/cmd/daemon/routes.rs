@@ -5,7 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
@@ -30,6 +30,8 @@ use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::Days;
+use co_page::follow::Follows;
+use co_page::tasks::OpenTasks;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -229,7 +231,13 @@ impl<'d> Routes<'d> {
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), self.github.clone(), self.clock.clone())?;
-        let prs = Arc::new(Prs::of(staff.clone(), self.github.clone(), self.clock.clone()));
+        let prs = Arc::new(Prs::of(
+            staff.clone(),
+            self.github.clone(),
+            self.screens.clone(),
+            self.clock.clone(),
+            self.room.clone(),
+        ));
         let versions = Arc::new(Versions::of(
             Build::at(self.daemon.main.join(BUILD)),
             self.github.clone(),
@@ -277,10 +285,23 @@ impl<'d> Routes<'d> {
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
+        let open = OpenTasks {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
-        vec![Arc::new(boards), Arc::new(queues), Arc::new(standings), Arc::new(days)]
+        let follows = Follows::of(self.room.clone(), self.clock.now().into());
+        vec![
+            Arc::new(boards),
+            Arc::new(queues),
+            Arc::new(standings),
+            Arc::new(days),
+            Arc::new(follows),
+            Arc::new(open),
+        ]
     }
 }

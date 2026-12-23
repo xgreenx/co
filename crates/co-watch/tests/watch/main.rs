@@ -15,6 +15,7 @@ mod duties;
 mod hook;
 mod judge;
 mod kernel;
+mod moves;
 mod notesources;
 mod notices;
 mod pace;

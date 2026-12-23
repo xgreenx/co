@@ -163,9 +163,20 @@ impl fmt::Display for RunStatus {
 pub enum RunEvent {
     /// `pull_request`: a pull request opened or got a commit.
     PullRequest,
-    /// Any other, such as `push` or `workflow_dispatch`.
+    /// `workflow_dispatch`: started by hand, with inputs that GitHub doesn't tell again.
+    WorkflowDispatch,
+    /// `repository_dispatch`: started by another program, with a payload that GitHub doesn't tell again.
+    RepositoryDispatch,
+    /// Any other, such as `push`.
     #[serde(other)]
     Other,
+}
+
+impl RunEvent {
+    /// Whether the run was given something that GitHub doesn't tell.
+    pub fn hides_inputs(self) -> bool {
+        matches!(self, RunEvent::WorkflowDispatch | RunEvent::RepositoryDispatch)
+    }
 }
 
 /// How a completed run ended, as GitHub's `conclusion` names it.

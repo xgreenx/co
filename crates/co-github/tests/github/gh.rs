@@ -284,7 +284,7 @@ fn a_failing_call_is_an_error_with_its_stderr() {
 mod times {
     use super::*;
     use co_core::{At, PrState, PullRequestRef};
-    use co_github::{Login, Note, Settlement};
+    use co_github::{Login, Note, Settlement, Title};
 
     fn at(text: &str) -> At {
         text.parse().expect("co's form of a time")
@@ -294,7 +294,7 @@ mod times {
     #[test]
     fn a_merged_prs_settlement_holds_githubs_merge_time() {
         let answer = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
+            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "title": "Keep a deal", "author": {{"login": "passer-by", "__typename": "User"}}, "authorAssociation": "NONE", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
         );
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
         let prs: [PullRequestRef; 1] = [URL.parse().expect("a PR link")];
@@ -303,6 +303,10 @@ mod times {
             found.get(&prs[0]),
             Some(&Settlement {
                 state: PrState::Merged,
+                title: Title {
+                    text: "Keep a deal".into(),
+                    outside: true,
+                },
                 at: Some(at("2026-12-03T08:00:00+00:00")),
                 by: OWNER_LOGIN.into(),
                 branch: "t1".into(),

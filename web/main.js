@@ -2,9 +2,10 @@
 
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
+import { map } from './map/map.js'
 import { priorities } from './priorities.js'
-import { bubbles } from './shapes/bubbles.js'
 import { follow, read } from './source.js'
+import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
@@ -12,7 +13,7 @@ import { waits as waitsPage } from './waits.js'
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
-  ['waits', 'page.waits', ['waits']],
+  ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
 ])
@@ -22,15 +23,17 @@ const AGAIN_MS = 5_000
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
-const shape = bubbles(byId('shape'), open)
+let shape = map(byId('shape'), open)
 const list = waitsPage(byId('waits'))
 const ranks = priorities(byId('priorities'), open)
+const pins = versions(byId('versions'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
+  ['versions', 'to-versions'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -43,6 +46,8 @@ let marks
 function draw() {
   const { waits } = parts
   const all = waiting(waits).length + (waits?.hidden ?? 0)
+  const unread = parts.tasks?.unread ?? 0
+  byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} not read whole` : ''
   byId('count').replaceChildren(
     ...(waits
       ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']
@@ -58,9 +63,56 @@ function draw() {
   shape.update(parts)
   list.update(parts, named())
   ranks.update(parts)
+  pins.update(parts)
   drawView()
   drawCard()
 }
+
+/** The button between the flat map and the space. */
+const depth = byId('depth')
+/** Where the choice between them is kept. */
+const CHOICE = 'shape'
+/** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
+let taken
+/** Whether this browser draws in 3D. */
+const deep = !!document.createElement('canvas').getContext('webgl2')
+
+/** @param {'map' | 'space'} name */
+async function choose(name) {
+  taken = undefined
+  const next = name === 'space' ? await import('./space/space.js').catch(() => null) : null
+  shape.close()
+  try {
+    if (name === 'space' && !next) throw new Error('the space did not load')
+    shape = next ? next.space(byId('shape'), open, stand) : map(byId('shape'), open)
+  } catch {
+    return flat()
+  }
+  depth.textContent = next ? 'Flat map' : 'In 3D'
+  shape.update(parts)
+}
+
+/** Where 3D fails, the flat map stands in. */
+function flat() {
+  shape.close()
+  shape = map(byId('shape'), open)
+  depth.textContent = 'In 3D'
+  shape.update(parts)
+}
+
+/** The flat map stands in until the browser gives the space its 3D back. @param {HTMLCanvasElement} canvas */
+function stand(canvas) {
+  taken = canvas
+  canvas.addEventListener('webglcontextrestored', () => { if (taken === canvas) void choose('space') }, { once: true })
+  flat()
+}
+
+depth.textContent = 'In 3D'
+depth.addEventListener('click', () => {
+  const name = depth.textContent === 'In 3D' ? 'space' : 'map'
+  localStorage.setItem(CHOICE, name)
+  void choose(name)
+})
 
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
@@ -73,12 +125,13 @@ function drawView() {
     byId(place).hidden = place !== view
     byId(link).ariaCurrent = place === view ? 'page' : null
   }
+  depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
 }
 
 function drawCard() {
   const id = location.hash.match(/^#task\/(.+)$/)?.[1]
-  const task = parts.tasks?.find((one) => one.id === id)
+  const task = parts.tasks?.tasks.find((one) => one.id === id)
   if (!task) {
     card.close()
     // No text of a task that may no longer be shown stays in the page.
@@ -111,10 +164,38 @@ card.addEventListener('cancel', (event) => {
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
   drawView()
+  if (view === 'versions') readVersions()
   drawCard()
   const key = named()
   if (key) list.show(key)
 })
+
+/**
+ * Reads a part and draws it.
+ * @param {keyof Parts} part
+ * @param {string} route
+ * @param {AbortSignal} signal
+ */
+async function take(part, route, signal) {
+  const answer = await read(route, signal).catch(() => null)
+  signal.throwIfAborted()
+  parts = { ...parts, [part]: answer }
+  draw()
+}
+
+/** The last ask for the versions. @type {AbortController | undefined} */
+let asked
+
+/**
+ * Reads the versions beside the other parts, since the daemon may look at GitHub first. No mark tells of a new one, so
+ * an open view asks along with the others, and the daemon keeps its answer.
+ */
+function readVersions() {
+  asked?.abort()
+  if (!running) return
+  asked = new AbortController()
+  take('versions', 'versions.read', AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+}
 
 /** @param {AbortSignal} signal */
 async function live(signal) {
@@ -123,7 +204,8 @@ async function live(signal) {
       const next = await follow(marks, signal)
       const held = marks
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
-        // What may be shown has changed: nothing read before stays.
+        // What may be shown has changed: nothing read before stays, nor what is on its way.
+        asked?.abort()
         parts = {}
         marks = undefined
         draw()
@@ -131,14 +213,8 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
-      await Promise.all(
-        moved.map(async ([part, route]) => {
-          const answer = await read(route, signal).catch(() => null)
-          signal.throwIfAborted()
-          parts = { ...parts, [part]: answer }
-          draw()
-        }),
-      )
+      if (view === 'versions') readVersions()
+      await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
     } catch {
@@ -160,4 +236,5 @@ function visible() {
 }
 document.addEventListener('visibilitychange', visible)
 draw()
+if (deep && localStorage.getItem(CHOICE) === 'space') void choose('space')
 visible()
