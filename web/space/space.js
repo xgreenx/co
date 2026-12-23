@@ -94,7 +94,7 @@ export function space(place, open, lost, look = plain) {
   const setTitles = titles()
 
   /** @type {Thing} */
-  const sun = { at: new Vector3(), seenAt: new Vector3(), radius: SUN, px: 0, x: 0, y: 0, seen: false }
+  const sun = { title: sunTitle, at: new Vector3(), seenAt: new Vector3(), radius: SUN, px: 0, x: 0, y: 0, seen: false }
   /** @type {Map<string, Body>} */
   const bodies = new Map()
   /** The bodies as the tasks come. @type {Body[]} */

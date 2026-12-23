@@ -49,19 +49,17 @@ test('a press flies to a planet, a second one opens its task', async ({ company,
   await page.screenshot({ path: info.outputPath('near.png') })
 })
 
-test('the wheel comes close to the planet it began at, wherever that stands', async ({ company, page }) => {
-  await company.open()
-  for (const id of ['T-0003', 'T-0004', 'T-0005']) {
+for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
+  test(`the wheel over the words of ${id} comes close to it`, async ({ company, page }) => {
+    await company.open()
     await enter(page)
-    // The words of these three stand below their lights.
-    const box = (await title(page, id).boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y - 12)
+    const words = await middle(page, `.space-title[data-task="${id}"]`)
+    await page.mouse.move(words.x, words.y)
     for (let i = 0; i < 60; i++) await page.mouse.wheel(0, -60)
     await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
     await expect(seen(page, id)).toBeVisible()
-    await page.getByRole('button', { name: 'Flat map' }).click()
-  }
-})
+  })
+}
 
 test('an arrow leads to what lies outside, and one key back', async ({ company, page }) => {
   await company.open()

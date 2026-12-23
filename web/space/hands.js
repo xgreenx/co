@@ -15,6 +15,7 @@ import { within } from '../map/camera.js'
  * @property {number} y
  * @property {boolean} seen
  * @property {ReturnType<typeof touch>} [touch]
+ * @property {HTMLElement} [title] its words, which mean it too
  *
  * @typedef {object} Does
  * @property {() => Thing[]} things
@@ -110,8 +111,10 @@ export function hands(sky, V, does, close, signal) {
     does.moved()
   }
 
-  /** The thing at the pointer, for the wheel. @param {{ x: number, y: number }} q */
-  function around(q) {
+  /** The thing at the pointer or whose words are there, for the wheel. @param {{ x: number, y: number }} q @param {EventTarget | null} [on] */
+  function around(q, on) {
+    const named = on instanceof Node && does.things().find(({ title }) => title?.contains(on))
+    if (named) return named
     /** @type {Thing | null} */
     let to = null
     let least = NEAR_WHEEL
@@ -125,11 +128,11 @@ export function hands(sky, V, does, close, signal) {
     return to
   }
 
-  /** @param {number} factor @param {{ x: number, y: number }} q */
-  function zoom(factor, q) {
+  /** @param {number} factor @param {{ x: number, y: number }} q @param {EventTarget | null} [on] */
+  function zoom(factor, q, on) {
     const now = performance.now()
     if (!aimed || now - aimed.last > WHEEL_RESTS_MS || Math.hypot(q.x - aimed.x, q.y - aimed.y) > AIM_MOVES) {
-      aimed = { thing: around(q), ...q, last: now }
+      aimed = { thing: around(q, on), ...q, last: now }
     }
     aimed.last = now
     const to = aimed.thing
@@ -217,7 +220,7 @@ export function hands(sky, V, does, close, signal) {
     (event) => {
       event.preventDefault()
       const by = within(event.deltaY * (event.deltaMode ? LINE : 1), -120, 120)
-      zoom(Math.exp(-by * (event.ctrlKey ? PINCH : WHEEL)), inSky(event))
+      zoom(Math.exp(-by * (event.ctrlKey ? PINCH : WHEEL)), inSky(event), event.target)
     },
     { passive: false, signal },
   )
