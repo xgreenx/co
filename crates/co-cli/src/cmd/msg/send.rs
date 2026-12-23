@@ -4,7 +4,7 @@ use super::{ANSWER, Mail, Opener, Print as _, asks::Unexpected};
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, MergeTable, PullRequestRef, Refusal};
-use co_github::{FileDiff, GitHubError};
+use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
 use jiff::Timestamp;
@@ -14,6 +14,7 @@ use std::fs;
 use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::slice;
 use std::str::FromStr;
 
 /// Where a message's text comes from: a file, or standard input for `-`.
@@ -83,9 +84,9 @@ pub struct Send {
     /// no open ask of yours is answered by a plain message.
     #[arg(long, conflicts_with = "no_deadline")]
     pub re: Option<MessageId>,
-    /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>` and
-    /// `merges by <method>` above the body: the main commit the head last merged in, read from GitHub, and the method
-    /// approvals.toml gives the repository. A line more names each test run approvals.toml asks for the files the
+    /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>`,
+    /// `merges by <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read
+    /// from GitHub, the method approvals.toml gives the repository, and the head's required checks. A line more names each test run approvals.toml asks for the files the
     /// pull request changes and the body does not name. Its merge answers it and tells
     /// you with a notice that rides, or prompts when another head was merged.
     #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re", "no_deadline"])]
@@ -116,6 +117,7 @@ impl Send {
                 Some(Landing {
                     tested_on: merge.tested_on.clone(),
                     method: table.method_of(&merge.pr.repo),
+                    checks: HeadChecks::of(mail.github, merge)?,
                     unnamed: Unnamed::of(&table, mail.github, &merge.pr, &text)?,
                 })
             }
@@ -159,7 +161,10 @@ impl Send {
             ))?;
         }
         if let Some(landing) = landing {
-            mail.out.print(landing)?;
+            mail.out.print(&landing)?;
+            if landing.checks.hold() {
+                mail.out.print("the manager can't merge this yet\n")?;
+            }
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -189,6 +194,8 @@ struct Landing {
     tested_on: String,
     /// How the repository's pull requests merge, by approvals.toml.
     method: AskedMethod,
+    /// How the head's required checks stand.
+    checks: HeadChecks,
     /// The test runs its author's words leave out.
     unnamed: Unnamed,
 }
@@ -196,7 +203,57 @@ struct Landing {
 impl fmt::Display for Landing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "tested on {}\nmerges by {}", self.tested_on, self.method)?;
+        writeln!(f, "checks: {}", self.checks)?;
         write!(f, "{}", self.unnamed)
+    }
+}
+
+/// How the required checks of a merge line's head stand.
+enum HeadChecks {
+    /// As GitHub has them.
+    Read(RequiredChecks),
+    /// The pull request is at this other head.
+    Moved(String),
+    /// GitHub did not show the pull request.
+    Unshown,
+    /// GitHub did not answer.
+    Unread(GitHubError),
+}
+
+impl HeadChecks {
+    /// The checks of the head `merge` names, by one read of its pull request.
+    fn of(github: &Opener<'_>, merge: &MergeAsk) -> Result<HeadChecks, Refusal> {
+        Ok(match github()?.checks(slice::from_ref(&merge.pr)) {
+            Ok(mut read) => match read.remove(&merge.pr) {
+                Some(ci) if ci.head.starts_with(&merge.sha) => HeadChecks::Read(ci.required_checks()),
+                Some(ci) => HeadChecks::Moved(ci.head),
+                None => HeadChecks::Unshown,
+            },
+            Err(e) => HeadChecks::Unread(e),
+        })
+    }
+
+    /// Whether they keep the pull request from merging now; a head without checks merges where no rule requires one.
+    fn hold(&self) -> bool {
+        match self {
+            HeadChecks::Read(RequiredChecks::Passed) => false,
+            HeadChecks::Read(RequiredChecks::Absent(required)) => !required.is_empty(),
+            HeadChecks::Read(RequiredChecks::Failed(_) | RequiredChecks::Running(_))
+            | HeadChecks::Moved(_)
+            | HeadChecks::Unshown
+            | HeadChecks::Unread(_) => true,
+        }
+    }
+}
+
+impl fmt::Display for HeadChecks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HeadChecks::Read(checks) => write!(f, "{checks}"),
+            HeadChecks::Moved(head) => write!(f, "not read: the pull request is at {head}"),
+            HeadChecks::Unshown => f.write_str("not read: GitHub shows no such pull request"),
+            HeadChecks::Unread(e) => write!(f, "not read: {e}"),
+        }
     }
 }
 

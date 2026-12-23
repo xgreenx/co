@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::slice;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
-use co_fixtures::github::{Answer, ScriptedGh, opened};
+use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
     Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note,
-    PullRequest, ReviewDecision, ReviewState, RollupState,
+    PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
 };
 
 use crate::{repo, sha};
@@ -671,6 +672,83 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
         assert_eq!(checks[&reference(pr)].failed, ended, "{pr}");
         let query = script.calls()[0].last().cloned().expect("the query");
         assert!(query.contains("completedAt") && query.contains("createdAt"), "{query}");
+    }
+}
+
+/// A made-up answer for PR 31: one machine's first try was cancelled, `lints` was cancelled once and failed once, `docs`
+/// runs, and the base's rules require `ci` and `sign-off`.
+const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
+
+/// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
+/// run or not. Break: drop `baseRef` from checks.graphql, or count a check that also failed as cancelled.
+#[test]
+fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
+    let pr = reference("https://github.com/acme/site/pull/31");
+    let script = ScriptedGh::new(&[Answer::ok(CANCELLED)]);
+    let ci = script.gh().checks(slice::from_ref(&pr)).expect("the checks")[&pr].clone();
+    assert_eq!(ci.failing, ["tests on macos", "lints"]);
+    assert_eq!(ci.cancelled, ["tests on macos"]);
+    assert_eq!(ci.running, ["docs"]);
+    assert_eq!(ci.required, ["ci", "sign-off"]);
+    let query = script.calls()[0].last().cloned().expect("the query");
+    assert!(query.contains("requiredStatusChecks { context }"), "{query}");
+}
+
+/// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of
+/// a head that runs no `ci`. Break: read the rollup's own state, or count a required check the head does not run yet
+/// as passed.
+#[test]
+fn the_required_checks_of_a_head_decide_how_it_stands() {
+    let names = |names: &[&str]| -> Vec<String> { names.iter().map(ToString::to_string).collect() };
+    let head = |required: &[&str], failing: &[&str], running: &[&str], passed: &[&str]| Ci {
+        required: names(required),
+        failing: names(failing),
+        running: names(running),
+        passed: names(passed),
+        ..ci_at("3b9ad07c", Some(RollupState::Failure), "feature", "main")
+    };
+    for (ci, stands, says) in [
+        (
+            head(&["ci"], &["macos"], &[], &["ci"]),
+            RequiredChecks::Passed,
+            "passed",
+        ),
+        (head(&[], &["macos"], &[], &["ci"]), RequiredChecks::Passed, "passed"),
+        (head(&[], &[], &[], &["site"]), RequiredChecks::Passed, "passed"),
+        (
+            head(&["ci", "site"], &["ci"], &["site"], &[]),
+            RequiredChecks::Failed(names(&["ci"])),
+            "FAILED: ci",
+        ),
+        (
+            head(&[], &["site"], &[], &["api"]),
+            RequiredChecks::Failed(names(&["site"])),
+            "FAILED: site",
+        ),
+        (
+            head(&["ci", "site"], &[], &["site"], &["api"]),
+            RequiredChecks::Running(names(&["ci", "site"])),
+            "still running: ci, site",
+        ),
+        (
+            Ci {
+                state: None,
+                ..head(&["ci"], &[], &[], &[])
+            },
+            RequiredChecks::Absent(names(&["ci"])),
+            "none at this head",
+        ),
+        (
+            Ci {
+                cancelled: names(&["ci"]),
+                ..head(&["ci"], &["ci"], &[], &["ci"])
+            },
+            RequiredChecks::Passed,
+            "passed",
+        ),
+    ] {
+        assert_eq!(ci.required_checks(), stands, "{ci:?}");
+        assert_eq!(stands.to_string(), says);
     }
 }
 
