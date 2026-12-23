@@ -1,7 +1,7 @@
 //! `hook`: Claude Code's hooks into co. `hook stop` keeps a member's turn from ending, once, while its queue holds an
-//! unread line that prompts, an ask it owes or a closed task's answer it owes, and lets the turn end at once under
-//! the owner's hold or a person's stop. Its block carries the unread messages' text. A line that rides, a member's
-//! notice, waits for the next wake on its own. `hook prompt` adds the member's unread messages beside its next prompt,
+//! unread message that asks for something, an ask it owes or a closed task's answer it owes, and lets the turn end at
+//! once under the owner's hold or a person's stop. Its block carries the unread messages' text. A notice or an offer
+//! waits for the next wake on its own. `hook prompt` adds the member's unread messages beside its next prompt,
 //! and `hook post` to its next tool result. `hook failed` says when a failed command's output lost its end.
 //! `hook write` refuses a write into Claude Code's own memory folders. `hook triggers` prints where the plain trigger
 //! rules of `build/triggers.toml` fire in a conversation's transcript.
@@ -54,9 +54,9 @@ pub enum HookArgs {
 /// `co hook`'s subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Hook {
-    /// Claude Code's Stop hook: reads its input on standard input and, while an unread line that prompts, an owed ask
-    /// or an owed answer on what it learned holds the turn, prints a block with the unread messages and each other open item; else
-    /// nothing.
+    /// Claude Code's Stop hook: reads its input on standard input and, while an unread message that asks for
+    /// something, an owed ask or an owed answer on what it learned holds the turn, prints a block with the unread
+    /// messages and each other open item; else nothing.
     Stop(StopHook),
     /// Claude Code's PostToolUse hook: reads its input on standard input and prints, as text added to the tool result,
     /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it; else
@@ -224,7 +224,7 @@ impl StopHook {
             return Ok(None);
         }
         let open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
-        // A riding line alone waits for the next wake; once a prompting one blocks, the block carries it too.
+        // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
             return Ok(None);
         }
