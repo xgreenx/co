@@ -41,14 +41,14 @@ enum Stands {
     /// A read is under way, and no event came since it began.
     Reading,
     /// GitHub answered this, asked at this time.
-    Read(Ci, Timestamp),
+    Read(Box<Ci>, Timestamp),
 }
 
 impl Kept {
     /// The answer that stands at `now`.
     fn answer(&self, now: Timestamp) -> Option<&Ci> {
         match &self.stands {
-            Stands::Read(ci, at) if now.duration_since(*at).unsigned_abs() < PERIOD => Some(ci),
+            Stands::Read(ci, at) if now.duration_since(*at).unsigned_abs() < PERIOD => Some(ci.as_ref()),
             Stands::Moved | Stands::Reading | Stands::Read(..) => None,
         }
     }
@@ -161,7 +161,7 @@ impl<G: GitHub> HeadChecks<G> {
                 one.head = Some(ci.head.clone());
             }
             one.stands = match (&one.stands, told) {
-                (Stands::Reading, Some(ci)) => Stands::Read(ci.clone(), at),
+                (Stands::Reading, Some(ci)) => Stands::Read(Box::new(ci.clone()), at),
                 _ => Stands::Moved,
             };
         }
