@@ -37,9 +37,9 @@ impl Company for Everybody {
 }
 
 /// The desk's mailroom, and the owner's words that go into it.
-struct Post {
+pub(crate) struct Post {
     desk: Desk,
-    mail: WordMail,
+    pub(crate) mail: Arc<WordMail>,
     folder: TempDir,
 }
 
@@ -56,10 +56,11 @@ impl Post {
             limits: Arc::clone(&desk.sending.limits),
             clock,
         };
+        let mail = Arc::new(mail);
         Post { desk, mail, folder }
     }
 
-    fn new() -> Post {
+    pub(crate) fn new() -> Post {
         Post::of(Desk::new())
     }
 
@@ -71,7 +72,7 @@ impl Post {
     }
 
     /// The messages of the word `word`, in the order logged.
-    fn messages(&self, word: WordId) -> Vec<Sent> {
+    pub(crate) fn messages(&self, word: WordId) -> Vec<Sent> {
         let ids = self.desk.room.read(|mailroom| {
             mailroom
                 .traffic()
@@ -101,14 +102,14 @@ impl Post {
     }
 }
 
-fn line(to: &str, text: &str) -> Word {
+pub(crate) fn line(to: &str, text: &str) -> Word {
     Word::Line {
         to: to.parse().expect("a name"),
         text: text.to_owned(),
     }
 }
 
-fn pause() -> Word {
+pub(crate) fn pause() -> Word {
     Word::Pause {
         task: "T-0001".parse().expect("a task"),
         on: true,
@@ -149,7 +150,10 @@ fn a_word_the_last_daemon_wrote_down_goes_out_with_the_next() {
     let words = Words::open(post.folder.path(), Arc::new(Everybody), approvals, clock);
     let next = WordMail {
         words: Arc::new(words),
-        ..post.mail
+        room: Arc::clone(&post.mail.room),
+        staff: Arc::clone(&post.mail.staff),
+        limits: Arc::clone(&post.mail.limits),
+        clock: post.mail.clock.clone(),
     };
     next.deliver().expect("it goes");
     let to = next
@@ -170,6 +174,7 @@ fn a_word_to_nobody_goes_to_the_managers_who_answer_what_the_program_does_not_do
         (2, line("manager", "good morning"), false),
         (3, pause(), true),
         (4, Word::Stop, true),
+        (5, Word::GoOn, true),
     ] {
         let sent = post.say(form, word);
         assert_eq!(sent.len(), 1, "{sent:?}");
