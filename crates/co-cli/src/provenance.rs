@@ -1,0 +1,41 @@
+//! Which build of co this program is, as `co --version` names it.
+
+use std::fmt::{self, Display, Formatter};
+
+/// What a program was built from. The commit is its short name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provenance<'a> {
+    /// A development build.
+    Development { number: &'a str },
+    /// A release build, of a commit where git knew it.
+    Version { number: &'a str, commit: Option<&'a str> },
+    /// The latest state of `main`, between two numbers.
+    Main { commit: &'a str },
+}
+
+impl Provenance<'static> {
+    /// This program's, as `build.rs` found it.
+    pub fn here() -> Self {
+        let number = env!("CARGO_PKG_VERSION");
+        let commit = Some(env!("CO_COMMIT")).filter(|commit| !commit.is_empty());
+        match (env!("CO_BUILT_AS"), commit) {
+            ("development", _) => Self::Development { number },
+            ("main", Some(commit)) => Self::Main { commit },
+            _ => Self::Version { number, commit },
+        }
+    }
+}
+
+impl Display for Provenance<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Development { number } => write!(f, "{number} (dev)"),
+            Self::Version {
+                number,
+                commit: Some(commit),
+            } => write!(f, "{number} ({commit})"),
+            Self::Version { number, commit: None } => f.write_str(number),
+            Self::Main { commit } => write!(f, "main at {commit}"),
+        }
+    }
+}

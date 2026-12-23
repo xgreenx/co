@@ -41,6 +41,7 @@ pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_wa
 
 mod landing;
 pub mod main_head;
+pub mod provenance;
 pub mod wake;
 
 use std::cell::OnceCell;
@@ -48,7 +49,7 @@ use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -70,6 +71,7 @@ use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, Store};
 use jiff::Timestamp;
 use landing::Landing;
+use provenance::Provenance;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -583,11 +585,14 @@ impl<'a> Company<'a> {
     }
 }
 
+/// What `co --version` prints behind the name.
+static VERSION: LazyLock<String> = LazyLock::new(|| Provenance::here().to_string());
+
 /// The `co` command line.
 #[derive(Debug, Parser)]
 #[command(
     name = "co",
-    version = env!("CO_VERSION"),
+    version = VERSION.as_str(),
     about = "The company's tool: tasks, reviews, messages, the gate and the watcher."
 )]
 pub struct Cli {
