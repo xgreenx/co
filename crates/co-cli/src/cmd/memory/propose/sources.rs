@@ -105,7 +105,17 @@ impl Sources<'_> {
                         "{link} could not be read, so nothing is kept yet: {error}"
                     )))
                 })?;
-                self.stands(&link.to_string(), quote, &text)?;
+                let place = link.to_string();
+                self.stands(&place, quote, &text.ours).map_err(|absent| {
+                    match self.stands(&place, quote, &text.outside) {
+                        Ok(()) => Field::Source.wrong(format!(
+                            "no owner, member or collaborator of {} wrote these words, nor our App: check them in the \
+                             code and name the file",
+                            link.repo
+                        )),
+                        Err(_) => absent,
+                    }
+                })?;
                 Source::Pull {
                     link: link.clone(),
                     quote: quote.to_owned(),
