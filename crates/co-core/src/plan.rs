@@ -529,30 +529,22 @@ impl Plan {
     }
 
     /// The open rows here that read `free (<role>)` where the same row in `before` was not free for that role. A row
-    /// is matched by its id, so editing a free row's text frees nothing, and by its label where `before` holds its id
-    /// twice. A row whose id another row here shares is left out, as `co take` refuses it.
+    /// is matched by its id, so editing a free row's text frees nothing. A row whose id another row here shares is left
+    /// out, and one whose id `before` held twice was left out until now, so it counts as freed.
     pub fn freed_since(&self, before: &Plan) -> Vec<Row> {
         let old = before.rows();
         let twice = Ids::from(old.as_slice()).twice();
-        let by_id: HashMap<&str, Option<&str>> = old
+        let was: HashMap<&str, Option<&str>> = old
             .iter()
             .filter(|r| !twice.contains(r.id()))
             .map(|r| (r.id(), r.free_for()))
             .collect();
-        let by_label: HashMap<&str, Option<&str>> = old.iter().map(|r| (r.label.as_str(), r.free_for())).collect();
         let Ids(ids) = Ids::from(self.rows().as_slice());
         self.open_rows()
             .into_iter()
             .filter(|r| {
-                let Some(role) = r.free_for() else {
-                    return false;
-                };
-                let was = if twice.contains(r.id()) {
-                    by_label.get(r.label.as_str())
-                } else {
-                    by_id.get(r.id())
-                };
-                ids.get(r.id()) == Some(&1) && was.copied().flatten() != Some(role)
+                r.free_for()
+                    .is_some_and(|role| ids.get(r.id()) == Some(&1) && was.get(r.id()).copied().flatten() != Some(role))
             })
             .collect()
     }

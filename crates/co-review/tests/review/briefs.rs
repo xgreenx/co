@@ -188,6 +188,29 @@ fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> 
     Ok(())
 }
 
+/// Two free rows of one name are offered to nobody; once one is renamed, both are offered, and an edit after that offers
+/// neither again.
+#[test]
+fn renaming_one_of_two_free_rows_of_a_name_offers_both() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-a", "developer", "claude")?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let freed = |before: &str, after: &str| {
+        let freed = planned(before, after).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
+        freed.into_iter().map(|one| one.row.label).collect::<Vec<_>>()
+    };
+    let head = "| task | owner | state |\n|---|---|---|\n";
+    let shared = format!("{head}| PR 1 one | free (developer) | open |\n| PR 2 two | free (developer) | open |\n");
+    let renamed = shared.replace("PR 2", "PR2");
+    assert_eq!(freed(head, &shared), Vec::<String>::new());
+    assert_eq!(freed(&shared, &renamed), ["PR 1 one", "PR2 two"]);
+    assert_eq!(
+        freed(&renamed, &renamed.replace("one", "one, edited")),
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
 /// A freed row of a repository a member never works on is offered to the others of its role, the member named with its
 /// limit, and a take of it is refused with the same words.
 ///
