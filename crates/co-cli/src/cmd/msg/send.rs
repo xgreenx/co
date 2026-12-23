@@ -202,7 +202,7 @@ impl fmt::Display for Told<'_> {
         match self {
             Told::Closes => writeln!(
                 f,
-                "no answer comes back to it; one that asks something or gives new work goes with --ask"
+                "no answer comes back to it, and it starts no harness member's turn; new work or a question goes with --ask"
             ),
             Told::New { item, to } => writeln!(f, "{item} is no message of {to}'s to you, so it went as a new message"),
         }

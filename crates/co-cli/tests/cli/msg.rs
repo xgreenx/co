@@ -981,7 +981,7 @@ fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() 
     };
     assert_eq!(
         answer(Resolved::Sent(sent()), false),
-        ["no answer comes back to it; one that asks something or gives new work goes with --ask"]
+        ["no answer comes back to it, and it starts no harness member's turn; new work or a question goes with --ask"]
     );
     assert_eq!(answer(Resolved::Sent(sent()), true), Vec::<String>::new());
     assert_eq!(
