@@ -1,25 +1,17 @@
 //! `memory`: company memory. A member who finds a memory wrong or out of date flags it, and the flag waits in the
-//! queue for the worker that settles it. Knowledge the memory graph lacks waits in the memory queue, whose write run
-//! has Claude models turn it into facts. While the curator's intake is live, a member sends a memory, lesson or
-//! decision to the curator with what it came from, and each flag goes there too.
+//! queue for the worker that settles it. While the curator's intake is live, a member sends a memory, lesson or decision
+//! to the curator with what it came from, and each flag goes there too.
 
 pub mod intake;
 pub mod propose;
 mod reader;
 
-use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{ArgGroup, Args, Subcommand};
-use co_core::{Learned, NoteId, Refusal, System, TaskId};
-use co_memory::Memory as Knowledge;
-use co_memory::{
-    ClaudeCli, FactFile, FactId, FactStore, FactStoreError, Facts, Flag, FlagQueue, Flagged, MemoryQueue, Model,
-    Raised, Reason, Writer,
-};
-use co_memory::{FactLevel, Origin, OriginKind, SourceRef};
+use co_core::{Learned, NoteId, Refusal, TaskId};
+use co_memory::{FactId, FactLevel, Flag, FlagQueue, Flagged, Origin, OriginKind, Raised, Reason, SourceRef};
 use co_messages::queue::QueueCheck;
 
 use crate::cmd::memory::intake::Intake;
@@ -37,7 +29,7 @@ const PROPOSED: [OriginKind; 3] = [OriginKind::Knowledge, OriginKind::Decision, 
 /// `memory`: company memory.
 #[derive(Debug, Subcommand)]
 pub enum MemoryArgs {
-    /// Propose and flag company memory. Operator commands: flags, queue, write, store, check.
+    /// Propose and flag company memory. Operator command: flags.
     Memory(MemoryCommand),
 }
 
@@ -116,38 +108,6 @@ enum Action {
         #[arg(long, conflicts_with_all = ["kind", "level", "task", "turn", "sources", "body_file", "save"])]
         memory_files: bool,
     },
-    /// Queue files whose knowledge the memory graph lacks, each as one memory: its text after any frontmatter, keys and
-    /// passwords masked. A file queued with the same text is left out.
-    Queue {
-        /// The files.
-        #[arg(required = true)]
-        files: Vec<PathBuf>,
-    },
-    /// Write the facts of each queued memory, one memory at a time, until the models have cost the budget.
-    Write {
-        /// Dollars at list prices after which no memory starts.
-        #[arg(long)]
-        budget: f64,
-        /// The model writing the facts.
-        #[arg(long, default_value = "claude-opus-5-6")]
-        facts_model: Model,
-        /// The model writing each fact's triggers.
-        #[arg(long, default_value = "claude-haiku-5-5")]
-        triggers_model: Model,
-    },
-    /// Add the written facts of each memory to the fact store in a folder, each once.
-    Store {
-        /// The store's folder: graph.jsonl, applies.jsonl and triggers.jsonl.
-        #[arg(long)]
-        folder: PathBuf,
-    },
-    /// Load the fact store in a folder, or at a link to one: its facts,
-    /// passages and triggers counted, or the file, the line and the error that stop the load.
-    Check {
-        /// The store's folder, graph.jsonl, applies.jsonl and triggers.jsonl, or a link to it.
-        #[arg(long)]
-        store: PathBuf,
-    },
 }
 
 /// The memory a flag names: exactly one of a fact's id and a memory's words.
@@ -193,7 +153,6 @@ impl Command for MemoryArgs {
         let MemoryArgs::Memory(args) = self;
         let folder = ctx.company.home()?.work().join(FOLDER);
         let queue = FlagQueue::of(&folder);
-        let memories = MemoryQueue::of(&folder);
         match args.command {
             Action::Flag { memory, reason } => {
                 let flag = Flag {
@@ -300,53 +259,6 @@ impl Command for MemoryArgs {
                 for item in items {
                     out.print(format_args!("{item}\n"))?;
                 }
-            }
-            Action::Queue { files } => {
-                let mut queued = 0;
-                for file in &files {
-                    let text =
-                        fs::read_to_string(file).map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
-                    let memory = Knowledge::of(file.display().to_string(), &text);
-                    queued += usize::from(memories.queue(memory, ctx.company.now())?);
-                }
-                let out: &mut dyn Write = ctx.out;
-                out.print(format_args!("queued {queued} of {} files\n", files.len()))?;
-            }
-            Action::Write {
-                budget,
-                facts_model,
-                triggers_model,
-            } => {
-                let runner = System::default();
-                let claude = ClaudeCli::new(&runner, ctx.company.home()?.claude(), ctx.company.env(), folder.clone());
-                let writer = Writer {
-                    claude: &claude,
-                    facts: facts_model,
-                    triggers: triggers_model,
-                };
-                let ran = memories.write(&writer, budget)?;
-                let out: &mut dyn Write = ctx.out;
-                out.print(format_args!("{ran}\n"))?;
-            }
-            Action::Store { folder: place } => {
-                let mut store =
-                    FactFile::open(&place).map_err(|e| Refusal::new(format!("{}: {e}", place.display())))?;
-                let ran = memories.store(&mut store)?;
-                let out: &mut dyn Write = ctx.out;
-                out.print(format_args!("{ran}\n"))?;
-            }
-            Action::Check { store } => {
-                let refused = |e: FactStoreError| Refusal::new(format!("co memory check: {e}"));
-                let folder = FactFile::folder(&store).map_err(refused)?;
-                let read = FactFile::open(&folder).map_err(refused)?;
-                let out: &mut dyn Write = ctx.out;
-                out.print(format_args!(
-                    "{}: {} facts, {} passages, {} triggers\n",
-                    folder.display(),
-                    read.all().len(),
-                    read.passages().len(),
-                    read.triggers().len()
-                ))?;
             }
         }
         Ok(ExitCode::SUCCESS)

@@ -642,10 +642,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "memory flags",
                 "memory look",
                 "memory propose --kind knowledge --body-file -",
-                "memory queue a.jsonl",
-                "memory write --budget 1",
-                "memory store --folder a",
-                "memory check --store a",
             ][..],
         ),
         (

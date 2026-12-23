@@ -5,7 +5,7 @@ use std::fmt;
 
 use co_core::{Home, HookRoom, Repo};
 use co_ledger::notes::{LOG, Notes, Source, Standing};
-use co_memory::{Backend, FactId, Passage, PassageOf, Search, SearchError, SearchFiles, Searcher as _};
+use co_memory::{Backend, FactId, Passage, Search, SearchError, SearchFiles, Searcher as _};
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
 
@@ -108,7 +108,7 @@ impl<'k> Known<'k> {
             .iter()
             .zip(0..)
             .map(|(standing, place)| Passage {
-                of: PassageOf::Fact(FactId(place)),
+                fact: FactId(place),
                 text: standing.searched(),
             })
             .collect();

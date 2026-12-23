@@ -1,36 +1,9 @@
-//! Who a fact is for, the roles its `scope.role` names, and its level: how far it holds, one task, one repository, one
-//! project, or the whole company.
+//! How far a memory holds: one task, one repository, one project, or the whole company.
 
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-
-/// A role a fact can be kept for: a role of `build/roles.toml`, or `operator`, who runs the memory pipeline.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct FactRole(String);
-
-impl From<&str> for FactRole {
-    fn from(role: &str) -> FactRole {
-        FactRole(role.to_owned())
-    }
-}
-
-/// A fact's `scope`: the roles it is kept for, none meaning every role.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FactScope {
-    /// The roles.
-    #[serde(default)]
-    pub role: Vec<FactRole>,
-}
-
-impl FactScope {
-    /// Whether it names no role.
-    pub fn is_everyone(&self) -> bool {
-        self.role.is_empty()
-    }
-}
 
 /// How far a fact holds, as its `scope.level` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -15,7 +15,7 @@ pub use bm25::{Bm25, Terms};
 pub use encoder::{Backend, BackendError, Encoder};
 
 use self::vectors::Vectors;
-use crate::fact_store::{Passage, PassageOf};
+use crate::fact::FactId;
 use crate::rank::{Ranked, Scored, SearchError, Searcher};
 
 /// The fusion's constant: a passage at rank r of a ranking adds 1 / (60 + r).
@@ -26,6 +26,15 @@ const LEAST: usize = 100;
 const MODEL: &str = "bge-small-en-v1.5-5c38ec7c";
 /// The model's tokenizer in its folder.
 const TOKENIZER: &str = "tokenizer.json";
+
+/// A text a search embeds and ranks, by its number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Passage {
+    /// Its number.
+    pub fact: FactId,
+    /// The text.
+    pub text: String,
+}
 
 /// The folders a search reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +60,7 @@ impl SearchFiles {
 /// The passages, their vectors and their BM25 index.
 pub struct Search {
     encoder: Encoder,
-    keys: Vec<PassageOf>,
+    keys: Vec<FactId>,
     /// Each passage's unit vector, laid end to end in the keys' order.
     dense: Vec<f32>,
     words: Bm25,
@@ -79,7 +88,7 @@ impl Search {
         }
         Ok(Search {
             words: Bm25::of(passages.iter().map(|passage| passage.text.as_str())),
-            keys: passages.iter().map(|passage| passage.of.clone()).collect(),
+            keys: passages.iter().map(|passage| passage.fact).collect(),
             dense,
             encoder,
         })
@@ -131,12 +140,9 @@ impl Searcher for Search {
                     .collect();
                 let facts = Self::fused([self.dense_scored(vector, half), words], half)
                     .into_iter()
-                    .filter_map(|(place, score)| match self.keys[place] {
-                        PassageOf::Fact(fact) => Some(Scored {
-                            fact,
-                            score: score as f32,
-                        }),
-                        PassageOf::Entity(_) => None,
+                    .map(|(place, score)| Scored {
+                        fact: self.keys[place],
+                        score: score as f32,
                     })
                     .take(depth)
                     .collect();

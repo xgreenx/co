@@ -1,6 +1,5 @@
 //! `co memory` on the binary: a member flags a fact by its id and another memory by its words, and `co memory flags`
-//! lists both with who flagged them, over a test store and a home whose work folder keeps the queue; `co memory check`
-//! loads a store folder or names the line that stops it.
+//! lists both with who flagged them, over a test store and a home whose work folder keeps the queue.
 
 use std::env;
 use std::fs;
@@ -209,60 +208,4 @@ fn the_shipped_intake_sends_nothing() {
     assert!(company.hook("Write", &file));
 
     assert_eq!(company.named("queue.jsonl"), Vec::<String>::new());
-}
-
-/// `co memory check` counts a store's facts, passages and triggers through a link to its folder, and refuses a
-/// store with a line it cannot read, naming the file and the line. Break: a check that reads the export alone.
-#[test]
-fn a_store_check_counts_a_store_and_names_a_line_it_cannot_read() {
-    let company = Company::hired();
-    let folder = company.home.path().join("export");
-    fs::create_dir_all(&folder).expect("the store");
-    let fact = r#"{"type": "fact", "id": 9, "kind": "decision", "text": "The lead merges.", "about": [], "cites": []}"#;
-    fs::write(folder.join("graph.jsonl"), format!("{fact}\n")).expect("the export");
-    fs::write(folder.join("applies.jsonl"), "").expect("the situations");
-    fs::write(
-        folder.join("triggers.jsonl"),
-        "{\"id\": 9, \"triggers\": [\"merging\"]}\n",
-    )
-    .expect("the triggers");
-    let link = company.home.path().join("store");
-    std::os::unix::fs::symlink(&folder, &link).expect("a link");
-    let store = link.display().to_string();
-
-    let counted = company.printed(&["check", "--store", &store]);
-    assert!(
-        counted.contains(": 1 facts, ") && counted.ends_with(", 1 triggers\n"),
-        "{counted}"
-    );
-
-    fs::write(
-        folder.join("triggers.jsonl"),
-        "{\"id\": 9, \"triggers\": \"merging\"}\n",
-    )
-    .expect("the triggers");
-    let refused = company.memory("local_dev-8", &["check", "--store", &store]);
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(!refused.status.success());
-    assert!(stderr.contains("triggers.jsonl line 1: "), "{stderr}");
-}
-
-/// The memory pipeline's store is shown to no member, so a note is not held against it: a fact there that says the same
-/// brings no line. Break: search the store beside the notes.
-#[test]
-fn a_note_is_not_held_against_the_memory_store() {
-    let company = Company::hired();
-    let store = company.home.path().join(WORK).join("memory").join("store");
-    fs::create_dir_all(&store).expect("the store");
-    let same = "The kiln cools for nine hours before anybody opens it.";
-    let fact = format!(r#"{{"type": "fact", "id": 9, "kind": "rule", "text": "{same}", "about": [], "cites": []}}"#);
-    fs::write(store.join("graph.jsonl"), format!("{fact}\n")).expect("the export");
-    for empty in ["applies.jsonl", "triggers.jsonl"] {
-        fs::write(store.join(empty), "").expect("an empty file");
-    }
-
-    let asked = company.asked(same);
-    assert!(asked.contains(&format!("text: {same}")), "{asked}");
-    assert!(!asked.contains("F9"), "{asked}");
-    assert!(asked.starts_with("No note and no decision is near it.\n"), "{asked}");
 }
