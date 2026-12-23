@@ -169,7 +169,8 @@ fn a_row_waits_for_the_rows_it_names_beside_it_and_that_do_not_name_it() {
 }
 
 /// Break: read a release's wait, a wait of the files cell or the name, a closed row's name, a row named as running
-/// beside, or a row the plan held open already.
+/// beside, or a row the plan held open already; stop at a link or a note between two names; take a row for another of
+/// its id.
 #[test]
 fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
     let header = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n";
@@ -179,6 +180,7 @@ fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
         "| Held | dev-1 | b.rs | after Core | open |",
         "| Again | dev-1 | c.rs | after Core | done |",
         "| Gone | dev-1 | d.rs | any | done |",
+        "| Twin: the first | dev-1 | d.rs | any | open |",
     ]);
     let after = plan(&[
         "| Core: the types | dev-1 | a.rs | any | open |",
@@ -189,6 +191,10 @@ fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
         "| State | dev-1 | e.rs | any | open (waits on **Core**) |",
         "| Owner | dev-1, after Core merges | e.rs | any | open |",
         "| Prose | dev-1 | e.rs | after a day, when Core is in use | open |",
+        "| Linked | dev-1 | e.rs | after Core [7](https://github.com/acme/app/pull/7) and Held | open |",
+        "| Noted | dev-1 | e.rs | after Core (merged) and Held | open |",
+        "| Twin: the first | dev-1 | d.rs | any | open |",
+        "| Twin: the second | dev-1 | d.rs | after Core | open |",
         "| Closed | dev-1 | e.rs | after Gone | open |",
         "| Beside | dev-1 | e.rs | parallel with Core | open |",
         "| Bare | dev-1 | e.rs | Core | open |",
@@ -211,6 +217,9 @@ fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
             ("Api", "Again Core"),
             ("State", "Core"),
             ("Owner", "Core"),
+            ("Linked", "Core Held"),
+            ("Noted", "Core Held"),
+            ("Twin", "Core"),
             ("Reporter", "Core")
         ]
         .map(|(row, first)| (row, first.to_owned()))

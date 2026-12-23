@@ -121,6 +121,23 @@ fn a_row_that_waits_for_an_open_row_is_named_and_not_counted() -> Outcome {
     Ok(())
 }
 
+/// Break: read the column on the rows beside alone, and a row that waits in another cell counts as one to start.
+#[test]
+fn a_wait_under_an_after_column_or_in_the_owner_cell_is_named_too() -> Outcome {
+    for (owner, after) in [("dev-row", "A"), ("dev-row, after A", "")] {
+        let desk = desk()?;
+        let text = format!(
+            "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n| A. work | dev-row | a.rs | | \
+             open |\n| B. work | {owner} | b.rs | {after} | open |\n"
+        );
+        fs::write(desk.path("plan.md"), text)?;
+        desk.linked(ONE)?;
+        let last = desk.heard(&[])?.ok_or("nobody heard")?.to_string();
+        assert!(last.contains("; `B` waits for `A`."), "{owner}: {last}");
+    }
+    Ok(())
+}
+
 /// Break: speak at a link alone, and a row that ends with no pull request leaves its owner idle unheard.
 #[test]
 fn the_end_of_a_row_without_a_pull_request_is_heard() -> Outcome {
