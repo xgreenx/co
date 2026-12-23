@@ -1,10 +1,10 @@
 //! The records `co recall` searches: a table row, a list item or a paragraph of a task's file, a `docs/decisions.md`
-//! entry, a part of a message or a thread.
+//! entry, a part of one of the company's own texts, of a message or a thread.
 
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::pattern;
+use co_core::{Guide, pattern};
 use co_store::task::TaskFile;
 use regex::Regex;
 use serde::Deserialize;
@@ -31,7 +31,8 @@ static RULE: LazyLock<Regex> = pattern!(r"^[|\s:-]*$");
 const DECISIONS_MD: &str = "docs/decisions.md";
 
 /// Where a record comes from, in the order ties keep: the ledger and `docs/decisions.md` first,
-/// then the task files, then meetings, then messages and threads, which only relay the owner.
+/// then the task files, then meetings, then the company's own texts, then messages and threads, which only relay the
+/// owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tier {
     /// The ledger's rows and `docs/decisions.md`'s entries.
@@ -40,6 +41,8 @@ pub enum Tier {
     TaskFiles,
     /// A task's meetings.
     Meetings,
+    /// The company's own texts, which hold no word of the owner's by themselves.
+    Guides,
     /// Messages and review threads.
     Relays,
 }
@@ -152,6 +155,21 @@ impl Unit {
             file: file.name(),
         };
         place.parts(text)
+    }
+
+    /// The rows, items and paragraphs of one of the company's own texts; none for `docs/decisions.md`, whose entries are
+    /// records of their own.
+    pub fn of_guide(guide: &Guide) -> Vec<Unit> {
+        if guide.file == DECISIONS_MD {
+            return Vec::new();
+        }
+        let place = Place {
+            tier: Tier::Guides,
+            task: "",
+            title: "",
+            file: &guide.file,
+        };
+        place.parts(&guide.text)
     }
 
     /// The rows, items and paragraphs of a review thread of `task`.

@@ -29,7 +29,9 @@ A member hears of a message from `co msg wait`, which its card has it run in the
 
 ## Build
 
-You need macOS or Linux, git and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. Git needs your `user.name` and `user.email`: `co` commits too.
+You need git and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. Git needs your `user.name` and `user.email`: `co` commits too.
+
+A company runs on macOS. On Linux `co` builds and its tests run, but it knows no Claude Code session there, so its commands refuse.
 
 ```sh
 cargo build --locked -p co-cli
@@ -91,6 +93,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
+| `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `harness.toml` | the members that run another vendor's program |
 
 1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
@@ -99,7 +102,8 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`. Without an App, delete the file: `co` then asks for none of its settings. A member that runs another vendor's program (`harness.toml`) does not start without it.
    - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. Make the folder `work` names: the members' clones go there, and `clones` in `approvals.toml` names it too.
    - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks.
-   - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml`, `projects.toml` and `harness.toml`; keep the files.
+   - **Your own texts:** `guides` in `recall.toml`.
+   - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml`, `projects.toml` and `harness.toml`; keep the files. The `rust` rule in `triggers.toml` says a file of rules: name your own there, or take `file` out.
    - **The sample's tasks:** write `T-0001`, your first one, for `task` in `reviews.toml` and `history_task` in `company.toml`. In `notes.toml` write `task = ""` and `closed = []`.
    - **The roles:** `co` knows nine by name, so keep them in `roles.toml`: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name.
    - **What is left:** `grep -rnwiE 'ada|acme' build` finds it. The `commit` in `roles.toml` comes with the role prompts, step 3.
@@ -123,6 +127,8 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    ```
    Fill in the goal, the constraints and the definition of done in the task's `intake.md`: a member reads them first.
 5. **Daemon:** keep `bin/co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command.
+
+   `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. Sign in with `claude` itself: a wake gets no key or token from your environment.
 6. **GitHub App:** two small programs, both executable, let git and `gh` act as your App. Each write to the tasks then publishes itself; without the App, push `.tasks` by hand.
    ```sh
    #!/bin/sh
@@ -146,6 +152,8 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    echo "Say in one line that you are here." | bin/co msg send dev-1 --body-file -
    ```
    It gets both messages at its next prompt, and its card, `co staff card`, at each start.
+
+   Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
 
 ## Test
 

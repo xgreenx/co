@@ -114,6 +114,58 @@ fn the_issue_watch_reads() {
     assert_eq!((row.label.as_str(), row.to.as_str()), ("bug-report", "team-lead"));
 }
 
+/// `recall.toml` lists a folder, whose Markdown files read by name, and a file; one that is not there takes only itself
+/// from the search, and a company without the table has no guides. Break: read the folder's other files, or refuse.
+#[test]
+fn the_guides_read_a_folder_and_a_file() {
+    let company = tempfile::tempdir().expect("a folder");
+    let at = |path: &str| company.path().join(path);
+    for folder in ["build", "docs"] {
+        fs::create_dir(at(folder)).expect("a folder");
+    }
+    let build = Build::at(at("build"));
+    assert_eq!(build.guides().expect("no recall.toml"), []);
+    for (file, text) in [
+        ("docs/shop.md", "# Shop\n"),
+        ("docs/bikes.md", "# Bikes\n"),
+        ("docs/price.csv", "1,2\n"),
+        ("KEYS.md", "# Keys\n"),
+        ("build/recall.toml", "guides = [\"docs\", \"GONE.md\", \"KEYS.md\"]\n"),
+    ] {
+        fs::write(at(file), text).expect("a file");
+    }
+    let guides = build.guides().expect("recall.toml reads");
+    let files: Vec<(&str, &str)> = guides
+        .iter()
+        .map(|one| (one.file.as_str(), one.text.as_str()))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("docs/bikes.md", "# Bikes\n"),
+            ("docs/shop.md", "# Shop\n"),
+            ("KEYS.md", "# Keys\n")
+        ]
+    );
+}
+
+/// A folder has one name however `recall.toml` spells it. Break: join the spelling as it stands.
+#[test]
+fn a_guide_is_named_by_its_plain_path() {
+    let company = tempfile::tempdir().expect("a folder");
+    let at = |path: &str| company.path().join(path);
+    for folder in ["build", "docs"] {
+        fs::create_dir(at(folder)).expect("a folder");
+    }
+    fs::write(at("docs/keys.md"), "# Keys\n").expect("a file");
+    for spelt in ["docs", "docs/", "./docs", "docs//keys.md", "./docs/./keys.md"] {
+        fs::write(at("build/recall.toml"), format!("guides = [\"{spelt}\"]\n")).expect("a file");
+        let guides = Build::at(at("build")).guides().expect("recall.toml reads");
+        let files: Vec<&str> = guides.iter().map(|one| one.file.as_str()).collect();
+        assert_eq!(files, ["docs/keys.md"], "{spelt}");
+    }
+}
+
 /// `notes.toml` names the task whose plan takes the notes a program could take the place of.
 #[test]
 fn the_notes_task_reads() {

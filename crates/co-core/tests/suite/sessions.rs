@@ -37,6 +37,10 @@ fn a_member_works_idles_or_is_down_by_its_live_records() {
         record("local_rev-1", "c-rev", "busy", 1),
         record("local_arch-1", "c-arch", "idle", 1),
         record("local_lead-1", "c-lead", "busy", 1),
+        SessionRecord {
+            session_id: Some("c-terminal".to_owned()),
+            ..SessionRecord::default()
+        },
     ]);
     let alive = |r: &SessionRecord| r.session_id.as_deref() != Some("c-lead");
     assert_eq!(sessions.presence("local_rev-1", alive, false), Presence::Working);
@@ -47,6 +51,11 @@ fn a_member_works_idles_or_is_down_by_its_live_records() {
         sessions.presence("local_arch-1", alive, true),
         Presence::Idle,
         "an app session wins"
+    );
+    assert_eq!(
+        sessions.presence("c-terminal", alive, false),
+        Presence::Idle,
+        "a session of a terminal has its conversation's id alone"
     );
 }
 
@@ -94,20 +103,25 @@ fn a_record_is_alive_only_with_its_process_s_start_time() {
     assert!(!SessionRecord::default().alive());
 }
 
-/// A record as claude writes it names the conversation it runs, then those it ran before; one whose former names have
-/// another shape still names the one it runs.
+/// A record as claude writes it names the conversation it runs, then those its former names were given in; a `/clear`
+/// alone leaves no trace of the conversation before it. One whose former names have another shape still names the one
+/// it runs.
 #[test]
-fn a_record_names_the_conversation_it_runs_then_its_former_ones() {
+fn a_record_names_the_conversation_it_runs_then_those_of_its_former_names() {
+    let cleared: SessionRecord =
+        serde_json::from_str(r#"{"pid": 7, "sessionId": "c-new", "name": "dev-1", "nameSource": "user"}"#)
+            .expect("a record");
+    assert_eq!(cleared.conversations().collect::<Vec<_>>(), ["c-new"]);
     let with_former = |names: &str| -> SessionRecord {
         serde_json::from_str(&format!(
             r#"{{"pid": 7, "sessionId": "c-new", "formerNames": {names}}}"#
         ))
         .expect("a record")
     };
-    let cleared = with_former(
+    let renamed = with_former(
         r#"[{"name": "dev-1", "until": 1797044405000, "sessionId": "c-old"}, {"name": "dev-1", "sessionId": ""}]"#,
     );
-    assert_eq!(cleared.conversations().collect::<Vec<_>>(), ["c-new", "c-old"]);
+    assert_eq!(renamed.conversations().collect::<Vec<_>>(), ["c-new", "c-old"]);
     for other in ["null", "{}", r#"["c-old"]"#] {
         let read = with_former(other);
         assert_eq!(read.conversations().collect::<Vec<_>>(), ["c-new"], "{other}");

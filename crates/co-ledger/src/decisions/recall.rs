@@ -1,5 +1,5 @@
 //! `co recall`: the record a bare id names, whole, then the records that answer a re-ask best: the owner's own words
-//! first, and one record without them.
+//! first, and one record without them. Then where the company's own texts come nearest.
 
 use co_core::company::OWNER;
 use co_core::{DecisionId, Refusal, pattern};
@@ -28,6 +28,12 @@ const SAID: usize = 4;
 /// How many characters of a found record print. Fifteen answers of a trial stood whole within 700 of their record.
 const TEXT: usize = 750;
 
+/// How many places in the company's own texts print.
+const GUIDES: usize = 3;
+
+/// How many characters of each of those print: a rule there runs long, and its exception stands at its end.
+const GUIDE: usize = 900;
+
 /// How many characters a printed line holds.
 const WIDTH: usize = 400;
 
@@ -48,8 +54,8 @@ struct Hit {
     stands: String,
     held: Matched,
     lines: Vec<String>,
-    /// Whether a bare id names it, so all of it prints.
-    named: bool,
+    /// How many characters of it print; all of a record a bare id names.
+    room: usize,
     /// Whether it is a decision that holds.
     holds: bool,
 }
@@ -60,6 +66,8 @@ pub struct Hits {
     hits: Vec<Hit>,
     /// The decisions that are over and left out, though they answer the search as well as the last that prints.
     over: Vec<DecisionId>,
+    /// The places in the company's own texts that come nearest.
+    guides: Vec<Hit>,
     of: Matched,
 }
 
@@ -116,15 +124,20 @@ impl Hits {
     pub fn is_empty(&self) -> bool {
         self.hits.is_empty()
     }
+
+    /// Whether the search asks in words, and not for the records of ids alone.
+    pub fn asks(&self) -> bool {
+        self.of.words > 0
+    }
 }
 
 impl fmt::Display for Hits {
     /// Each record's head line, ending in its strength, and its text, or that none matches; above them, once, that the
     /// owner's words decide, when one is a decision that holds. Then the ids of the decisions that are over and left
-    /// out, and how to read what was cut.
+    /// out, the nearest places in the company's own texts, and how to read what was cut.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.hits.is_empty() {
-            return writeln!(f, "none: no record of {OWNER}'s words matches");
+            writeln!(f, "none: no record of {OWNER}'s words matches")?;
         }
         if self.hits.iter().any(|hit| hit.holds) {
             writeln!(f, "{}", *WORDS_DECIDE)?;
@@ -137,6 +150,12 @@ impl fmt::Display for Hits {
             let over: Vec<String> = self.over.iter().map(DecisionId::to_string).collect();
             writeln!(f, "over, and matching as well: {}", over.join(", "))?;
         }
+        if !self.guides.is_empty() {
+            writeln!(f, "nearest in the company's own texts:")?;
+        }
+        for guide in &self.guides {
+            cut |= guide.print(self.of, f)?;
+        }
         if cut {
             writeln!(
                 f,
@@ -148,12 +167,9 @@ impl fmt::Display for Hits {
 }
 
 impl Hit {
-    /// Writes the record in lines of [`WIDTH`], [`TEXT`] of it unless its id named it, and says whether it cut some.
+    /// Writes as much of the record as it has room for, in lines of [`WIDTH`], and says whether it cut some.
     fn print(&self, of: Matched, f: &mut fmt::Formatter<'_>) -> Result<bool, fmt::Error> {
-        let mut left = match self.named {
-            true => usize::MAX,
-            false => TEXT,
-        };
+        let mut left = self.room;
         let strength = Strength { held: self.held, of };
         let (head, mut mark) = begun(&self.head, &mut left);
         wrapped(&format!("{head}{mark}{}{strength}", self.stands), "", f)?;
@@ -290,7 +306,7 @@ impl Ledger {
             stands: String::new(),
             held: Matched::default(),
             lines,
-            named: true,
+            room: usize::MAX,
             holds: standing.state == State::Holds,
         })
     }
@@ -316,7 +332,7 @@ impl Unit {
                 .map(|(n, line)| format!(":{n} {}", line.trim()))
                 .chain(citing)
                 .collect(),
-            named: true,
+            room: usize::MAX,
             holds: false,
         }
     }
@@ -341,8 +357,9 @@ impl<'r> Found<'r> {
             .then_with(|| self.near.cmp(&other.near))
     }
 
-    /// The record as it prints: a decision with those it superseded under it, any other with its lines.
-    fn hit(&self, ledger: &Ledger) -> Hit {
+    /// `room` characters of the record as it prints: a decision with those it superseded under it, any other with its
+    /// lines.
+    fn hit(&self, ledger: &Ledger, room: usize) -> Hit {
         let (head, stands, lines, holds) = match &self.record {
             Record::Decision(decision, standing) => (
                 decision.line(),
@@ -361,7 +378,7 @@ impl<'r> Found<'r> {
             stands,
             held: self.answer.matched,
             lines,
-            named: false,
+            room,
             holds,
         }
     }
@@ -406,11 +423,25 @@ impl Recall {
         looked.iter().map(|looked| shelf.answer(looked)).collect()
     }
 
+    /// Those of `units`, each with the quotes it holds, that answer the search, weighed among themselves, best first.
+    fn best<'r>(&self, units: Vec<(&'r Unit, Vec<String>)>) -> impl Iterator<Item = Found<'r>> {
+        let answers = self.answers(units.iter().map(|(unit, _)| unit.text()));
+        let mut found: Vec<Found<'r>> = units
+            .into_iter()
+            .zip(answers)
+            .filter(|(_, answer)| answer.matches())
+            .map(|((unit, quotes), answer)| Found::of(unit, quotes, answer))
+            .collect();
+        found.sort_by(Found::better);
+        found.into_iter()
+    }
+
     /// The best `limit` records: those the bare ids name, each whole, then of every five the best four that carry the
     /// owner's words and the best one without them. Each kind is weighed for itself, by its terms as phrases and then by
     /// its words; what is over comes last. `units` come in the order ties keep. A record of a task whose quotes the
     /// ledger all records prints as their current decisions, each at the best place of a record that holds its words;
-    /// any other quote prints once, and a message or thread only for the owner's words in it.
+    /// any other quote prints once, and a message or thread only for the owner's words in it. The company's own texts are
+    /// a kind apart, of which the best [`GUIDES`] print after these.
     pub fn search(
         &self,
         ledger: &Ledger,
@@ -429,9 +460,11 @@ impl Recall {
 
         let decisions: Vec<&Decision> = ledger.current().collect();
         let quoted = units.iter().map(|unit| (unit, unit.quotes()));
-        let (said, rest): (Vec<_>, Vec<_>) =
-            quoted.partition(|(unit, quotes)| unit.tier == Tier::Ledger || !quotes.is_empty());
-        let rest: Vec<_> = rest.into_iter().filter(|(unit, _)| unit.tier != Tier::Relays).collect();
+        let (guides, quoted): (Vec<_>, Vec<_>) = quoted.partition(|(unit, _)| unit.tier == Tier::Guides);
+        let (said, rest): (Vec<_>, Vec<_>) = quoted
+            .into_iter()
+            .partition(|(unit, quotes)| unit.tier == Tier::Ledger || !quotes.is_empty());
+        let rest = rest.into_iter().filter(|(unit, _)| unit.tier != Tier::Relays).collect();
         let texts = decisions.iter().map(|decision| decision.sought(ledger));
         let mut own = self.answers(texts.chain(said.iter().map(|(unit, _)| unit.text())));
         let of_said = own.split_off(decisions.len());
@@ -467,14 +500,6 @@ impl Recall {
         });
         found.splice(0..0, decided.collect::<Vec<_>>());
         found.sort_by(Found::better);
-        let answers = self.answers(rest.iter().map(|(unit, _)| unit.text()));
-        let mut others: Vec<Found<'_>> = rest
-            .into_iter()
-            .zip(answers)
-            .filter(|(_, answer)| answer.matches())
-            .map(|((unit, quotes), answer)| Found::of(unit, quotes, answer))
-            .collect();
-        others.sort_by(Found::better);
 
         let mut printed: BTreeSet<String> = BTreeSet::new();
         let mut found = found
@@ -487,7 +512,7 @@ impl Recall {
                 let new = quotes.iter().filter(|quote| printed.insert((*quote).clone())).count();
                 unit.tier == Tier::Ledger || new > 0
             });
-        let mut others = others.into_iter();
+        let mut others = self.best(rest);
         let mut last = None;
         for place in 0..limit - hits.len() {
             let next = match place % (SAID + 1) < SAID {
@@ -501,7 +526,7 @@ impl Recall {
                     .or_else(|| Some((found.next()?, true))),
             };
             let Some((one, said)) = next else { break };
-            hits.push(one.hit(ledger));
+            hits.push(one.hit(ledger, TEXT));
             if said {
                 last = Some(one.answer);
             }
@@ -514,6 +539,11 @@ impl Recall {
             });
         Hits {
             over: over.take(limit).collect(),
+            guides: self
+                .best(guides)
+                .take(GUIDES)
+                .map(|one| one.hit(ledger, GUIDE))
+                .collect(),
             hits,
             of: self.asked.whole(),
         }
