@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 const HEADERS_MAX: usize = 64;
 /// The most bytes one read of a body takes.
 const CHUNK: usize = 16 * 1024;
+/// The most bytes one write hands the socket. The system gives each wait inside a write the whole time again, so a
+/// large write to a slow reader would outlast its deadline; this many wait once.
+const PIECE: usize = 2048;
 
 /// Why a request was not read. No reason carries text the request sent: it names a header or a size, never a value.
 #[derive(Debug, thiserror::Error)]
@@ -161,7 +164,7 @@ impl<S: Stream> Read for Connection<S> {
 impl<S: Stream> Write for Connection<S> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.stream.write_within(self.left()?)?;
-        self.stream.write(buf)
+        self.stream.write(&buf[..buf.len().min(PIECE)])
     }
 
     fn flush(&mut self) -> io::Result<()> {
