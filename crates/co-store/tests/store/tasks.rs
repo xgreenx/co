@@ -1,14 +1,17 @@
 //! Tasks in a store: a new task from the build's templates, its events appended under the store lock, each write
 //! leaving `status.md` and a PR's thread, and a log read back only under the id its folder spells.
 
+use std::convert::Infallible;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use co_core::{
     Assigned, Body, Build, Config, Decision, Event, Message, Pinned, PrLinked, ReposAdded, ReposRemoved, Verdict,
 };
+use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, HEAD, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
+use co_github::{Carry, Known};
 use co_store::store::{CURRENT, StoreError, Write, Writer};
 use co_store::task::{Carries, LoadError, NoCarry, Step, Task, TaskFile, Tasks};
 
@@ -512,14 +515,16 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
 struct Asked(Vec<String>);
 
 impl Carries for Asked {
-    fn heads(&mut self, url: &str, _sha: &str) -> Vec<String> {
+    type Error = Infallible;
+
+    fn heads(&mut self, url: &str, _sha: &str) -> Result<Vec<String>, Infallible> {
         self.0.push(url.to_owned());
-        Vec::new()
+        Ok(Vec::new())
     }
 
-    fn kept(&mut self, url: &str, _sha: &str, _verdict: &Verdict) -> bool {
+    fn kept(&mut self, url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
         self.0.push(url.to_owned());
-        false
+        Ok(false)
     }
 
     fn hold(&mut self, _held: bool) {}
@@ -568,6 +573,35 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
     assert!(!asked.is_empty() && asked.iter().all(|url| url == URL), "{asked:?}");
     let pinned = Pinned { commit: "a".repeat(40) };
     assert_eq!(write(pinned.into()), Vec::<String>::new());
+}
+
+/// A verdict is written though GitHub does not tell what its PR's head carries, and `status.md` says that whom the PR
+/// waits on is not known. Break: fail the write with the read, or name the turn as if nothing were carried.
+#[test]
+fn a_verdict_lands_with_its_turn_unknown_where_the_carry_fails() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let mut github = FakeGitHub::new();
+    github.parents_fail = true;
+    let known = Known::new(folder.suite().root().join("known"));
+    let mut carry = Carry::new(&github, known, Carry::monotonic());
+    let writer = Writer {
+        session: &session("local_developer"),
+        routing: folder.routing(),
+        carry: &mut carry,
+    };
+    let body = verdict("developer", Decision::Approve);
+    let task = folder
+        .store()
+        .append(&task.id, |_| Ok::<_, LoadError>(body), writer, None)
+        .expect("a write");
+    let landed = task.verdicts.last().expect("the verdict");
+    assert_eq!(landed.session, "local_developer");
+    let status = folder.file(&task.id, TaskFile::Status.name());
+    assert!(
+        status.contains("not known, as GitHub did not tell which earlier verdicts count"),
+        "{status}"
+    );
 }
 
 /// On the branch, a new task and its creation land in one commit named for the task and the kind.

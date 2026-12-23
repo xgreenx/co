@@ -3,15 +3,18 @@
 //! given on.
 
 use std::collections::{BTreeSet, HashMap};
+use std::convert::Infallible;
+use std::error::Error;
 use std::fs;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use co_core::{Home, PullRequestRef, Replace as _, Repo, Verdict};
+use co_core::{Home, PullRequestRef, Refusal, Replace as _, Repo, Verdict};
 use lru::LruCache;
+use thiserror::Error;
 
 use crate::github::error::GitHubError;
 use crate::github::gh::is_full_sha;
@@ -176,7 +179,8 @@ impl Lines {
 /// The earlier heads whose verdicts count at a PR's commit, nearest first. Commit B carries commit A when B is a
 /// merge whose first parent is A and whose second, M, is a commit of the PR's base branch, and both sides of the merge
 /// kept their lines: `M..B` changes what `merge-base(M, A)..A` does, and `A..B` what `merge-base(A, M)..M` does. A
-/// chain carries link by link. A read that fails carries nothing.
+/// chain carries link by link. An answer that shows none of this carries nothing; a read GitHub did not answer is a
+/// [`CarryError`].
 pub struct Carry<'a> {
     github: &'a dyn GitHub,
     clock: Clock<'a>,
@@ -184,6 +188,8 @@ pub struct Carry<'a> {
     /// Each PR's base branch and that branch's tip, from one read.
     bases: HashMap<String, (Duration, (String, String))>,
     heads: HashMap<(String, String), (Duration, Vec<String>)>,
+    /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
+    failed: HashMap<(String, String), (Duration, CarryError)>,
     compares: LruCache<(String, String, String), Compare>,
     /// Whether each answer already read is reused whatever its age ([`Carry::hold`]).
     held: bool,
@@ -198,6 +204,7 @@ impl<'a> Carry<'a> {
             known,
             bases: HashMap::new(),
             heads: HashMap::new(),
+            failed: HashMap::new(),
             compares: LruCache::new(KEPT_COMPARES),
             held: false,
         }
@@ -223,40 +230,64 @@ impl<'a> Carry<'a> {
 
     /// The earlier heads whose verdicts count at `sha` of the PR at `url`, nearest first; read again after `FRESH`
     /// unless held ([`Carry::hold`]).
-    pub fn heads(&mut self, url: &str, sha: &str) -> Vec<String> {
+    pub fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
         let now = (self.clock)();
         let key = (url.to_owned(), sha.to_owned());
         if let Some((at, heads)) = self.heads.get(&key)
             && self.fresh(*at, now)
         {
-            return heads.clone();
+            return Ok(heads.clone());
         }
-        let heads = self.chain(url, sha);
+        self.unfailed(url, sha)?;
+        let heads = self.chain(url, sha).map_err(|error| self.fail(url, sha, error))?;
         self.heads.insert(key, (now, heads.clone()));
-        heads
+        Ok(heads)
     }
 
-    fn chain(&mut self, url: &str, sha: &str) -> Vec<String> {
+    /// The failure already read for the PR at `url` at `sha`, reused as an answer is.
+    fn unfailed(&self, url: &str, sha: &str) -> Result<(), CarryError> {
+        match self.failed.get(&(url.to_owned(), sha.to_owned())) {
+            Some((at, error)) if self.fresh(*at, (self.clock)()) => Err(error.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Keeps `error` as the PR's at `sha`, timed after the read, which may have waited out its deadline.
+    fn fail(&mut self, url: &str, sha: &str, error: GitHubError) -> CarryError {
+        let error = CarryError {
+            url: url.to_owned(),
+            sha: sha.to_owned(),
+            source: Arc::new(error),
+        };
+        let at = (self.clock)();
+        self.failed
+            .insert((url.to_owned(), sha.to_owned()), (at, error.clone()));
+        error
+    }
+
+    fn chain(&mut self, url: &str, sha: &str) -> Result<Vec<String>> {
         let Ok(pr) = url.parse::<PullRequestRef>() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut heads: Vec<String> = Vec::new();
         loop {
             let merge = heads.last().map_or(sha, String::as_str).to_owned();
             match self.carried(url, pr.repo.as_str(), &merge) {
-                Ok(None) => return heads,
+                Ok(None) => return Ok(heads),
                 // Only forged parents entries name a sha twice, and they carry nothing.
-                Ok(Some(earlier)) if earlier == sha || heads.contains(&earlier) => return Vec::new(),
+                Ok(Some(earlier)) if earlier == sha || heads.contains(&earlier) => return Ok(Vec::new()),
                 Ok(Some(earlier)) => heads.push(earlier),
-                Err(error) => {
+                Err(error) if error.answered() => {
                     tracing::warn!(
                         pr = url,
                         sha,
                         %error,
-                        "co_github::Carry::chain: a GitHub read failed, so no earlier head's verdict counts at this commit"
+                        "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
+                         this commit"
                     );
-                    return Vec::new();
+                    return Ok(Vec::new());
                 }
+                Err(error) => return Err(error),
             }
         }
     }
@@ -305,30 +336,32 @@ impl<'a> Carry<'a> {
     }
 
     /// Whether a verdict given at another commit read the PR's own lines as they are at `sha` (`same`), against the
-    /// tip its base branch has now. A verdict with no recorded base tip, or a read that fails, is no.
-    pub fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> bool {
+    /// tip its base branch has now. A verdict with no recorded base tip, or an answer without those lines, is no.
+    pub fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         if verdict.base_sha.is_none() || verdict.sha.as_deref().is_none_or(str::is_empty) {
-            return false;
+            return Ok(false);
         }
         let Ok(pr) = url.parse::<PullRequestRef>() else {
-            return false;
+            return Ok(false);
         };
+        self.unfailed(url, sha)?;
         match self
             .base(url)
             .and_then(|(_, tip)| self.same(pr.repo.as_str(), &tip, sha, verdict))
         {
-            Ok(same) => same,
-            Err(error) => {
+            Ok(same) => Ok(same),
+            Err(error) if error.answered() => {
                 tracing::warn!(
                     pr = url,
                     sha,
                     given = verdict.sha.as_deref(),
                     %error,
-                    "co_github::Carry::kept: a GitHub read failed, so the verdict given at another commit does not count \
-                     at this one"
+                    "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
+                     another commit does not count at this one"
                 );
-                false
+                Ok(false)
             }
+            Err(error) => Err(self.fail(url, sha, error)),
         }
     }
 
@@ -389,23 +422,46 @@ impl<'a> Carry<'a> {
     }
 }
 
+/// GitHub did not answer a read that tells which earlier verdicts count at a PR's commit.
+#[derive(Clone, Debug, Error)]
+#[error("GitHub did not tell which earlier verdicts count on {url} at {sha}: {source}")]
+pub struct CarryError {
+    /// The PR's link.
+    pub url: String,
+    /// The commit asked about.
+    pub sha: String,
+    /// The read that failed.
+    pub source: Arc<GitHubError>,
+}
+
+impl From<CarryError> for Refusal {
+    fn from(error: CarryError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 /// What tells a task's ballot which earlier heads' verdicts count at a PR's commit.
 pub trait Carries {
+    /// Why an answer was not read; [`Infallible`] for a carry that reads nothing.
+    type Error: Error;
+
     /// The earlier heads whose verdicts count at `sha` of the PR at `url`, nearest first.
-    fn heads(&mut self, url: &str, sha: &str) -> Vec<String>;
+    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, Self::Error>;
     /// Whether `verdict`, given at another commit, still counts at `sha` of the PR at `url`.
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> bool;
+    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
     /// While `held`, reuses each answer already read whatever its age, so a store write asks GitHub nothing its read
     /// before the lock already answered.
     fn hold(&mut self, held: bool);
 }
 
 impl Carries for Carry<'_> {
-    fn heads(&mut self, url: &str, sha: &str) -> Vec<String> {
+    type Error = CarryError;
+
+    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
         Carry::heads(self, url, sha)
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> bool {
+    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         Carry::kept(self, url, sha, verdict)
     }
 
@@ -419,14 +475,51 @@ impl Carries for Carry<'_> {
 pub struct NoCarry;
 
 impl Carries for NoCarry {
-    fn heads(&mut self, _url: &str, _sha: &str) -> Vec<String> {
-        Vec::new()
+    type Error = Infallible;
+
+    fn heads(&mut self, _url: &str, _sha: &str) -> Result<Vec<String>, Infallible> {
+        Ok(Vec::new())
     }
 
-    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> bool {
-        false
+    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(false)
     }
 
     /// It keeps no answer to hold.
     fn hold(&mut self, _held: bool) {}
+}
+
+impl<C: Carries + ?Sized> Carries for Box<C> {
+    type Error = C::Error;
+
+    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, C::Error> {
+        (**self).heads(url, sha)
+    }
+
+    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
+        (**self).kept(url, sha, verdict)
+    }
+
+    fn hold(&mut self, held: bool) {
+        (**self).hold(held);
+    }
+}
+
+/// A carry where there is one; none carries nothing, as [`NoCarry`] does.
+impl<C: Carries> Carries for Option<C> {
+    type Error = C::Error;
+
+    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, C::Error> {
+        self.as_mut().map_or(Ok(Vec::new()), |carry| carry.heads(url, sha))
+    }
+
+    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
+        self.as_mut().map_or(Ok(false), |carry| carry.kept(url, sha, verdict))
+    }
+
+    fn hold(&mut self, held: bool) {
+        if let Some(carry) = self {
+            carry.hold(held);
+        }
+    }
 }

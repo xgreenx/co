@@ -21,8 +21,8 @@ impl Task {
     }
 
     /// `status.md`: its step, route, repos, pin, steps, members, triage answers, verdicts by subject with each PR's
-    /// turn as `carry` decides which verdicts count, and blockers.
-    pub fn status(&self, routing: &Routing, carry: &mut dyn Carries) -> String {
+    /// turn as `carry` decides which verdicts count, and blockers. A turn the carry cannot tell reads as not known.
+    pub fn status<C: Carries + ?Sized>(&self, routing: &Routing, carry: &mut C) -> String {
         let mut page = Page {
             task: self,
             lines: Vec::new(),
@@ -132,7 +132,7 @@ impl Page<'_> {
         }
     }
 
-    fn verdicts(&mut self, carry: &mut dyn Carries) {
+    fn verdicts<C: Carries + ?Sized>(&mut self, carry: &mut C) {
         let task = self.task;
         let judged = task.verdicts.iter().map(|v| &v.body.subject);
         let subjects: IndexSet<&String> = task.prs.keys().chain(judged).collect();
@@ -153,10 +153,17 @@ impl Page<'_> {
             };
             self.lines
                 .extend([String::new(), format!("### {subject}{author}"), String::new()]);
-            if let (Some(turn), Some(path)) = (turns.turn(subject), Task::thread_path(subject)) {
+            let waiting = turns.turn(subject).map_or_else(
+                |error| {
+                    tracing::warn!(%error, "co_store::task::Page::verdicts: whom the PR waits on is not known");
+                    Some("not known, as GitHub did not tell which earlier verdicts count".to_owned())
+                },
+                |turn| turn.map(|turn| format!("{} since {}", turn.who, turn.since)),
+            );
+            if let (Some(waiting), Some(path)) = (waiting, Task::thread_path(subject)) {
                 self.lines.extend([
                     format!("- **Thread**: [{path}]({path})"),
-                    format!("- **Waiting on**: {} since {}", turn.who, turn.since),
+                    format!("- **Waiting on**: {waiting}"),
                     String::new(),
                 ]);
             }

@@ -31,6 +31,9 @@ impl Route for QueueRoute {
 pub struct Queue {
     /// One line per seat type.
     pub lines: Vec<Line>,
+    /// The PRs in no line because GitHub did not tell which earlier verdicts count on them.
+    #[serde(default)]
+    pub unread: Vec<String>,
 }
 
 /// The PRs one seat type holds up.
@@ -67,21 +70,31 @@ pub enum QueueError {
 impl Queue {
     /// The queue of `store`, its seats held by each task's members or else the standing staff, with the earlier heads
     /// `carry` hands to each PR's head; `limits` keep a standing member from the seats it never takes.
-    pub fn read(store: &Store, limits: &StaffLimits, carry: &mut dyn Carries) -> Result<Queue, QueueError> {
+    pub fn read<C: Carries + ?Sized>(store: &Store, limits: &StaffLimits, carry: &mut C) -> Result<Queue, QueueError> {
         let standing = Roster::of(store)?.seating(limits);
         Queue::of(store, &standing, carry)
     }
 
     /// The seats waiting on each open task's PRs that neither merged nor closed, each held by the task's members or
     /// the standing members in `standing`, with the earlier heads `carry` hands to each PR's
-    /// head. A done task's PRs wait on no one, as the board lists open tasks alone.
-    pub fn of(store: &Store, standing: &Seating, carry: &mut dyn Carries) -> Result<Queue, QueueError> {
+    /// head. A done task's PRs wait on no one, as the board lists open tasks alone. A PR the carry cannot tell of is
+    /// `unread`, never waiting on a seat that may have answered.
+    pub fn of<C: Carries + ?Sized>(store: &Store, standing: &Seating, carry: &mut C) -> Result<Queue, QueueError> {
         let listing = store.tasks()?;
         let mut lines: IndexMap<Group, Line> = IndexMap::new();
+        let mut unread = Vec::new();
         for task in listing.tasks.iter().filter(|task| task.open()) {
             let mut turns = task.turns(carry);
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
-                for seat in turns.seats(url, standing) {
+                let seats = match turns.seats(url, standing) {
+                    Ok(seats) => seats,
+                    Err(error) => {
+                        tracing::warn!(%error, "co_store::queue::Queue::of: the seats the PR waits on are not known");
+                        unread.push(url.clone());
+                        continue;
+                    }
+                };
+                for seat in seats {
                     if seat.state != Seated::Waiting {
                         continue;
                     }
@@ -103,15 +116,15 @@ impl Queue {
             line.waiting.sort_by_key(|wait| wait.since);
         }
         lines.sort_by_key(|line| line.waiting.first().map(|oldest| oldest.since));
-        Ok(Queue { lines })
+        Ok(Queue { lines, unread })
     }
 }
 
 /// The queue as a member reads it: a line per seat type with its count, its oldest wait and how many no member holds,
-/// then each waiting PR.
+/// then each waiting PR; last, each PR not read.
 impl fmt::Display for Queue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.lines.is_empty() {
+        if self.lines.is_empty() && self.unread.is_empty() {
             return writeln!(f, "no PR waits on a review seat");
         }
         for line in &self.lines {
@@ -123,6 +136,9 @@ impl fmt::Display for Queue {
             for wait in &line.waiting {
                 writeln!(f, "  {}  since {}", wait.url, wait.since)?;
             }
+        }
+        for url in &self.unread {
+            writeln!(f, "unread: {url}: GitHub did not tell which earlier verdicts count")?;
         }
         Ok(())
     }
