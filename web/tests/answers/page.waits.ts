@@ -106,7 +106,7 @@ export const waits: Waits = {
     },
     {
       n: 3,
-      by: 'lead-1',
+      by: null,
       what: 'Order new paper',
       recommend: 'yes',
       since: '2026-05-03T10:00:00Z',

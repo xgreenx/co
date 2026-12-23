@@ -117,6 +117,7 @@ export function priorities(place, open) {
     if (words.map((one) => one.textContent).join() !== [...said.children].map((one) => one.textContent).join())
       said.replaceChildren(...words)
     undo.hidden = !tried.size
+    undo.textContent = tried.size > 1 ? 'Undo all' : 'Undo'
   }
 
   /**
