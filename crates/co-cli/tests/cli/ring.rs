@@ -334,6 +334,36 @@ fn a_second_ringer_in_one_home_is_refused() {
     assert!(refused.contains("another `co msg ring` holds it"), "{refused}");
 }
 
+/// `co msg ring` follows the staff log, where the owner's hold is appended: one written after its start is followed
+/// from then on. Break: leave the log out of the files it follows.
+#[test]
+fn a_ringer_follows_the_staff_log() {
+    let dir = tempfile::Builder::new()
+        .prefix("ring")
+        .tempdir_in("/tmp")
+        .expect("a temporary folder");
+    let staff = dir.path().join("tasks").join(FOLDER);
+    fs::create_dir_all(&staff).expect("the staff folder");
+    let mut ringer = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["msg", "ring", "--tasks"])
+        .arg(dir.path().join("tasks"))
+        .env("HOME", dir.path())
+        .env("RUST_LOG", "info")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the ringer");
+    let said = Said::of(ringer.stderr.take().expect("its errors"));
+    let rings = said.until(RINGING, STARTS_WITHIN);
+    fs::write(staff.join("events.jsonl"), "").expect("the staff log");
+    let follows = said.until("followed again", STARTS_WITHIN);
+    ringer.kill().expect("the ringer stops");
+    ringer.wait().expect("its status");
+    rings.expect("the ringer rings");
+    follows.expect("it follows the staff log");
+}
+
 /// A child's output, line by line as it writes it, until the last process holding the pipe ends.
 struct Said(Receiver<String>);
 
