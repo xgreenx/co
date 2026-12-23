@@ -3,7 +3,7 @@
 //! through the daemon's `update.failed`. The update cases are build/tests/test_entry.py's, against a cargo and a
 //! launchctl stood in for.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -404,8 +404,19 @@ impl Checkout {
     /// The binaries in bin.
     fn binaries(&self) -> BTreeSet<String> {
         let mut binaries = self.names("co-");
-        binaries.remove("co-current");
+        binaries.retain(|name| name != "co-current" && !name.ends_with(".toml"));
         binaries
+    }
+
+    /// The settings files in bin, each with its text.
+    fn beside(&self) -> BTreeMap<String, String> {
+        let files = self.names("co-").into_iter().filter(|name| name.ends_with(".toml"));
+        files
+            .map(|name| {
+                let text = fs::read_to_string(self.bin.join(&name)).expect("the settings");
+                (name, text)
+            })
+            .collect()
     }
 
     /// The restart markers in bin.
@@ -1601,6 +1612,36 @@ fn a_failure_the_daemon_does_not_hear_still_stops_the_update_and_says_so() {
         ran.err.contains("the managers were not told (co daemon not answering)"),
         "{}",
         ran.err
+    );
+}
+
+/// Each binary has its own settings beside it, which leave with it. An update writes those that are missing. Break:
+/// write the checkout's file, or write only beside a binary it built.
+#[test]
+fn each_binary_stands_beside_the_settings_of_its_commit() {
+    let checkout = Checkout::open();
+    let one = checkout.tree();
+    checkout.update(&[("EDIT", "1")]);
+    assert_eq!(checkout.beside(), BTreeMap::new(), "an update that stopped wrote none");
+    checkout.git(&["checkout", "--", "build/company.toml"]);
+    checkout.update(&[]);
+    assert_eq!(checkout.beside(), [(format!("co-{one}.toml"), "one".to_owned())].into());
+
+    fs::remove_file(checkout.bin.join(format!("co-{one}.toml"))).expect("the settings go");
+    checkout.update(&[]);
+    assert_eq!(checkout.beside(), [(format!("co-{one}.toml"), "one".to_owned())].into());
+
+    let two = checkout.settle("two");
+    checkout.update(&[]);
+    let three = checkout.settle("three");
+    checkout.update(&[]);
+    assert_eq!(
+        checkout.beside(),
+        [
+            (format!("co-{two}.toml"), "two".to_owned()),
+            (format!("co-{three}.toml"), "three".to_owned()),
+        ]
+        .into()
     );
 }
 

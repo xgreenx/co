@@ -60,7 +60,7 @@ use cmd::{
     roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
     update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
 };
-use co_core::company::Settings;
+use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
 use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
 use co_messages::members::KeptStaff;
@@ -600,7 +600,11 @@ impl Cli {
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         if let Err(e) = Settings::check() {
-            writeln!(io::stderr(), "co: {e}").ok();
+            let refusal = match (e, &self.command) {
+                (SettingsError::Missing(file), Area::Update(_)) => UpdateArgs::restored(file.clone()),
+                (e, _) => Refusal::new(e.to_string()),
+            };
+            writeln!(io::stderr(), "co: {refusal}").ok();
             return ExitCode::FAILURE;
         }
         let env = Env::current();

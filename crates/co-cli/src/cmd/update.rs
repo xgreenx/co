@@ -5,21 +5,23 @@
 //! update.
 
 use std::convert::Infallible;
+use std::env;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
 use std::str::FromStr;
 use std::time::Duration;
 
 use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
-use co_core::company::LAUNCHD_PREFIX;
+use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, System};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
@@ -38,7 +40,7 @@ pub(crate) const CURRENT: &str = "co-current";
 const WORKSPACE: &str = "build/rust";
 /// The folder of the work folder where a pinned commit is built.
 const BUILDS: &str = "co-update";
-/// The company's settings, compiled into its binary.
+/// The company's settings, which stand beside its binary as `bin/co-<tree>.toml`.
 const SETTINGS: &str = "build/company.toml";
 /// The file updates take turns on with a `flock`.
 const LOCK: &str = ".co-update.lock";
@@ -58,6 +60,36 @@ const ANSWER: Duration = Duration::from_secs(30);
 /// `co update`: builds the co that main names into `bin/co-current`; it takes no arguments.
 #[derive(Debug, Args)]
 pub struct UpdateArgs {}
+
+impl UpdateArgs {
+    /// Starts this update again with the company's settings, once it wrote them to `missing`, the file the program
+    /// lacks beside it: they are those of origin's main, as the checkout around the program last saw it. Answers only
+    /// why it did not.
+    pub fn restored(missing: PathBuf) -> Refusal {
+        let refused = |why: &dyn fmt::Display| {
+            let e = SettingsError::Missing(missing.clone());
+            Refusal::new(format!("{e}, and `co update` did not write it: {why}"))
+        };
+        let Some(checkout) = missing.parent().and_then(Path::parent) else {
+            return refused(&"it has no folder");
+        };
+        let show = ["git", "show", &format!("refs/remotes/origin/main:{SETTINGS}")].map(str::to_owned);
+        let written = System::default()
+            .run(&Command::new(show, START).cwd(checkout))
+            .and_then(Done::checked);
+        let written = match written {
+            Ok(shown) => missing.replace_with(&shown.stdout),
+            Err(e) => return refused(&e),
+        };
+        if let Err(e) = written {
+            return refused(&e);
+        }
+        match env::current_exe() {
+            Ok(program) => refused(&process::Command::new(program).arg("update").exec()),
+            Err(e) => refused(&e),
+        }
+    }
+}
 
 impl CliCommand for UpdateArgs {
     /// The post-merge hook runs it for whoever merged, so it never waits on a queue.
@@ -210,9 +242,9 @@ impl fmt::Display for Tree {
     }
 }
 
-/// A file of `bin` an update writes: a binary, or the staging copy a killed update leaves.
+/// A file of `bin` an update writes: a binary, its settings, or the staging copy a killed update leaves.
 enum Built {
-    /// `co-<tree>`.
+    /// `co-<tree>`, and `co-<tree>.toml` beside it.
     Binary,
     /// `.co-<tree>`.
     Staged,
@@ -225,7 +257,13 @@ impl Built {
             Some(rest) => (Built::Staged, rest),
             None => (Built::Binary, name),
         };
-        rest.strip_prefix("co-")?.parse::<Tree>().ok().map(|_| built)
+        let tree = Built::binary(rest).strip_prefix("co-")?;
+        tree.parse::<Tree>().ok().map(|_| built)
+    }
+
+    /// The binary the file `name` belongs to: itself, or the one whose settings it holds.
+    fn binary(name: &str) -> &str {
+        name.strip_suffix(".toml").unwrap_or(name)
     }
 }
 
@@ -456,6 +494,8 @@ struct Sources {
     tree: Tree,
     /// The commit of co's own repository; none builds the checkout's [`WORKSPACE`].
     pin: Option<Pin>,
+    /// The git id of the [`SETTINGS`] that `tree` names.
+    settings: String,
 }
 
 /// An update of a main checkout's binary.
@@ -537,6 +577,7 @@ impl Update<'_> {
             fs::copy(&built, &staged).map_err(unwritten)?;
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
+        self.settle(&sources, &binary)?;
         let previous = fs::read_link(bin.join(CURRENT)).ok();
         let moved = previous.as_deref() != Some(Path::new(&tree.binary()));
         if moved {
@@ -615,6 +656,9 @@ impl Update<'_> {
             }
         };
         let tree = Tree(hex::encode(Sha256::digest(&named)));
+        // The settings' id is the last line of what the tree is named after.
+        let named = String::from_utf8_lossy(&named);
+        let settings = named.lines().last().unwrap_or_default().to_owned();
         let branch = self.git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
         let branch = String::from_utf8_lossy(&branch.stdout);
         match branch.trim() {
@@ -655,7 +699,19 @@ impl Update<'_> {
                 "the main checkout's HEAD is not in origin/main",
             ));
         }
-        Ok(Sources { tree, pin })
+        Ok(Sources { tree, pin, settings })
+    }
+
+    /// Writes the settings of `sources` beside its `binary`, which reads them at each start; those that stand there
+    /// already are left alone.
+    fn settle(&self, sources: &Sources, binary: &Path) -> Result<(), Stop> {
+        let file = Settings::beside(binary);
+        let committed = self.printed(&["cat-file", "blob", &sources.settings])?;
+        if fs::read(&file).is_ok_and(|stands| stands == committed) {
+            return Ok(());
+        }
+        file.replace_with(&committed)
+            .map_err(|e| Stop::new(Some(&sources.tree), Step::Other, format!("{}: {e}", file.display())))
     }
 
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
@@ -704,7 +760,7 @@ impl Update<'_> {
         }
         // From the commit, not from the checkout's file, which may change during the build.
         let settings = target.join("company.toml");
-        let committed = self.printed(&["show", &format!("HEAD:{SETTINGS}")])?;
+        let committed = self.printed(&["cat-file", "blob", &sources.settings])?;
         fs::create_dir_all(&target)
             .and_then(|()| fs::write(&settings, committed))
             .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", settings.display())))?;
@@ -796,8 +852,12 @@ impl Update<'_> {
         let Err(fault) = self.answers(binary) else {
             return Ok(());
         };
-        if fresh && let Err(e) = fs::remove_file(binary) {
-            writeln!(err, "co update: {}: {e}", binary.display()).ok();
+        if fresh {
+            for file in [binary, &Settings::beside(binary)] {
+                if let Err(e) = fs::remove_file(file) {
+                    writeln!(err, "co update: {}: {e}", file.display()).ok();
+                }
+            }
         }
         Err(Stop::new(
             Some(tree),
@@ -972,7 +1032,7 @@ impl Update<'_> {
     }
 
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
-    /// `previous`.
+    /// `previous`, with its settings.
     fn prune(bin: &Path, tree: &Tree, moved: Option<Option<&Path>>, err: &mut dyn Write) {
         let entries = match fs::read_dir(bin) {
             Ok(entries) => entries,
@@ -989,7 +1049,10 @@ impl Update<'_> {
             };
             let stale = match (Built::of(name), moved) {
                 (Some(Built::Staged), _) => true,
-                (Some(Built::Binary), Some(previous)) => name != current && previous != Some(Path::new(name)),
+                (Some(Built::Binary), Some(previous)) => {
+                    let binary = Built::binary(name);
+                    binary != current && previous != Some(Path::new(binary))
+                }
                 (Some(Built::Binary), None) | (None, _) => false,
             };
             if stale && let Err(e) = fs::remove_file(entry.path()) {
