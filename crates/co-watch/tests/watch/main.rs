@@ -13,6 +13,7 @@ mod drillwatch;
 mod duerows;
 mod duties;
 mod hook;
+mod judge;
 mod kernel;
 mod notesources;
 mod notices;

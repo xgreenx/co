@@ -1,7 +1,7 @@
 //! `prs.read`: which PRs GitHub is asked about, in how many reads and when, and what is answered when it does not.
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Build, Clock, Config, Line, PageScreen, PrSettled, PrState, PullRequestRef, Refusal, Screens};
+use co_core::{At, Clock, Line, PrSettled, PrState, PullRequestRef};
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
 use co_github::{Ci, RollupState, Settlement, Title};
@@ -10,7 +10,7 @@ use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
 use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, TITLES, Titled, VERSION};
 use jiff::Timestamp;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,31 +37,6 @@ impl Hands {
 impl Clock for Hands {
     fn now(&self) -> Timestamp {
         *self.0.lock().expect("an unpoisoned clock")
-    }
-}
-
-/// The page's judge over the sample's list, or none while the list does not read.
-struct Judge(Mutex<Option<Arc<PageScreen>>>);
-
-impl Judge {
-    fn sample() -> Judge {
-        let build = Build::compiled();
-        let approvals = Config::load(&build).expect("the sample loads").approvals;
-        let list = build.unnamed().expect("the list reads");
-        let screen = list.screen(&BTreeMap::new(), approvals).expect("a judge");
-        Judge(Mutex::new(Some(Arc::new(screen))))
-    }
-
-    /// The list does not read from here on.
-    fn loses_the_list(&self) {
-        *self.0.lock().expect("an unpoisoned judge") = None;
-    }
-}
-
-impl Screens for Judge {
-    fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
-        let screen = self.0.lock().expect("an unpoisoned judge").clone();
-        screen.ok_or_else(|| Refusal::new("no list"))
     }
 }
 
