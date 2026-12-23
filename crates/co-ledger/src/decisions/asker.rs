@@ -65,9 +65,14 @@ impl State {
 impl Standing {
     /// `decision`'s line, and how it stands.
     pub fn line(&self, decision: &Decision) -> String {
+        format!("{}{}", decision.line(), self.told())
+    }
+
+    /// How it stands, as it ends the decision's line; empty where there is nothing to say.
+    pub fn told(&self) -> String {
         match self.said.is_empty() {
-            true => decision.line(),
-            false => format!("{} [{}]", decision.line(), self.said.join("; ")),
+            true => String::new(),
+            false => format!(" [{}]", self.said.join("; ")),
         }
     }
 }
