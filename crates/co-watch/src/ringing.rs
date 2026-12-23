@@ -116,8 +116,7 @@ impl Ringing {
     pub fn turn(&mut self) {
         self.follow();
         let now = self.clock.now();
-        // One reading of the timed rules serves the ask's deadline and the wait: each reads the staff and the switch
-        // file, which the tick after the wait reads afresh.
+        // One reading of the timed rules serves the ask's deadline and the wait.
         let timed = self.ringer.next();
         if !self.asking && self.retry.is_none_or(|at| at <= now) {
             let until = [timed, self.opens, now.checked_add(WaitRoute::POLL).ok()]

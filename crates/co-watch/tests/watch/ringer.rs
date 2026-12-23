@@ -1655,10 +1655,9 @@ fn a_refused_due_ask_retries_a_minute_after_the_refusal_not_after_the_ask() {
     assert_eq!(daemon.asks.load(Ordering::SeqCst), 1, "the retry is 59 s away");
 }
 
-/// A turn reads the staff and the switch file once for its deadline and once for its tick, however
-/// many uses the deadline has before the wait.
+/// A turn reads the staff once, for its tick: the timed rules it waits by are the ringer's own.
 #[test]
-fn a_turn_reads_the_staff_once_before_its_wait_and_once_for_its_tick() {
+fn a_turn_reads_the_staff_once() {
     let bench = Bench::peer();
     // A live member is rung, not woken: a wake reads the hold again on its own thread, at any moment.
     bench.machine.runs(77, Some(PEER), CONVERSATION);
@@ -1667,7 +1666,7 @@ fn a_turn_reads_the_staff_once_before_its_wait_and_once_for_its_tick() {
     let mut ringing = bench.ringing(&daemon);
     let before = bench.staff.reads.load(Ordering::SeqCst);
     ringing.turn();
-    assert_eq!(bench.staff.reads.load(Ordering::SeqCst) - before, 2);
+    assert_eq!(bench.staff.reads.load(Ordering::SeqCst) - before, 1);
 }
 
 /// The messages a live member heard are kept as a set: the same ids again, reordered or fewer, ring
