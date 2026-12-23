@@ -10,6 +10,7 @@ use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::follow::{FollowRoute, Marks};
 use co_page::members::MembersRoute;
+use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
 use percent_encoding::percent_decode_str;
@@ -65,6 +66,8 @@ pub(crate) enum Question {
     Day,
     /// Who wrote to whom.
     Traffic,
+    /// How the company's own switches stand.
+    Switches,
     /// Which parts of the page changed.
     Follow,
 }
@@ -78,6 +81,7 @@ impl Question {
             MembersRoute::NAME => Some(Question::Members),
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
+            SwitchesRoute::NAME => Some(Question::Switches),
             FollowRoute::NAME => Some(Question::Follow),
             _ => None,
         }
@@ -99,6 +103,7 @@ impl Question {
             Question::Members => fields.none().and_then(|ask| answer::<MembersRoute>(&ask, daemon)),
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
+            Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
         }
     }
@@ -162,6 +167,7 @@ impl Fields {
             waits: self.take("waits")?,
             prs: self.take("prs")?,
             unnamed: self.take("unnamed")?,
+            quiet: self.take("quiet")?,
         };
         self.none().map(|()| Some(marks))
     }
