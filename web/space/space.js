@@ -2,7 +2,7 @@
 // inside moving. A picture is drawn only while something moves.
 
 import { called, el } from '../dom.js'
-import { within } from '../map/camera.js'
+import { turnTo, within } from '../map/camera.js'
 import { places } from '../map/places.js'
 import { awake, spoken } from '../map/planet.js'
 import { ORBITS } from '../orbits.js'
@@ -20,11 +20,12 @@ import { titles } from './titles.js'
 import { touch } from './touch.js'
 import { view } from './view.js'
 
+/** @import { Object3D } from 'three' */
 /** @import { Parts, Shape, Task } from '../answers.js' */
 /** @import { Places } from '../map/places.js' */
 /** @import { Thing } from './hands.js' */
 /** @import { Look, Planet } from './look.js' */
-/** @import { Flier } from './members.js' */
+/** @import { Named } from './names.js' */
 /** @import { Title } from './titles.js' */
 
 /**
@@ -274,7 +275,7 @@ export function space(place, open, lost, look = plain) {
     }
   }
 
-  /** @param {Flier[]} fliers the members in the picture */
+  /** @param {Named[]} fliers the members in the picture */
   function write(fliers) {
     const { w, h } = V.size
     /** @param {Thing} thing */
@@ -433,11 +434,28 @@ export function space(place, open, lost, look = plain) {
     for (const one of fresh) one.painted = true
     if (!ready) await heaven.paint?.(renderer)
     for (const one of fresh) if (bodies.get(one.id) === one) await one.planet.paint?.(renderer)
+    if (!ready) await crew.paint?.()
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)
     if (signal.aborted) return
+    if (!ready) warm()
     ready = true
     ask()
+  }
+
+  /** Draws all once in one dot, the hidden too: the first draw with a program holds a picture up. */
+  function warm() {
+    /** @type {Object3D[]} */
+    const hidden = []
+    scene.traverse((one) => {
+      if (!one.visible) hidden.push(one)
+      one.visible = true
+    })
+    renderer.setScissor(0, 0, 1, 1)
+    renderer.setScissorTest(true)
+    renderer.render(scene, V.eye)
+    renderer.setScissorTest(false)
+    for (const one of hidden) one.visible = false
   }
 
   function resize() {
@@ -530,10 +548,4 @@ export function space(place, open, lost, look = plain) {
       place.replaceChildren()
     },
   }
-}
-
-/** The shorter way round from one angle to another. @param {number} from @param {number} to */
-function turnTo(from, to) {
-  const round = 2 * Math.PI
-  return ((((to - from + Math.PI) % round) + round) % round) - Math.PI
 }
