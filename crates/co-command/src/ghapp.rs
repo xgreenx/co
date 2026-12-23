@@ -217,7 +217,7 @@ impl Permissions {
         Permissions::of(&[
             ("actions", "read"),
             ("checks", "read"),
-            ("contents", "read"),
+            ("contents", "write"),
             ("issues", "read"),
             ("metadata", "read"),
             ("pull_requests", "read"),
@@ -769,7 +769,7 @@ impl<H: Http, C: Clock> App<H, C> {
         };
         let granted = self.granted(&ask, installation, key)?.with(Permissions::reading())?;
         self.cache
-            .put(account, &granted.token, granted.kept_for(self.clock.now())?);
+            .put(&format!("{account}/company"), &granted.token, granted.kept_for(self.clock.now())?);
         Ok(granted.token)
     }
 

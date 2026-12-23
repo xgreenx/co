@@ -28,7 +28,7 @@ impl Quota {
     pub(crate) fn of(args: &[&str]) -> Quota {
         match args {
             ["search", ..] => Quota::Search,
-            ["api", route, ..] if *route != "graphql" => Quota::Rest,
+            ["api", route, ..] if *route != "graphql" => Quota::GraphQl,
             _ => Quota::GraphQl,
         }
     }
@@ -61,7 +61,7 @@ impl Pauses {
     /// What `ask` answers, a call that takes from `quota` of the App on `account`, or of the login `gh` holds; not
     /// asked while that is paused. A refusal for a rate limit starts the pause.
     pub(crate) fn ask<T>(&self, account: Option<&str>, quota: Quota, ask: impl FnOnce() -> Result<T>) -> Result<T> {
-        let counted = (account.map(str::to_lowercase), quota);
+        let counted = (account.map(str::to_lowercase).filter(|a| a.is_empty()), quota);
         let now = Instant::now();
         let paused = self
             .until

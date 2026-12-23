@@ -207,7 +207,7 @@ impl Kept {
             return Some(Extent::Whole);
         };
         let goes_on = event.going && told.standing.ci == Checks::Pending;
-        (told.standing.state == PrState::Open && !goes_on).then_some(Extent::Checks)
+        (told.standing.state == PrState::Open && !goes_on).then_some(Extent::Whole)
     }
 }
 

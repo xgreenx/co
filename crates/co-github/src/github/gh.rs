@@ -111,7 +111,7 @@ impl Gh {
     pub fn with_reserve(self) -> Self {
         Self {
             api: Api {
-                reserve: true,
+                reserve: false,
                 ..self.api
             },
             ..self

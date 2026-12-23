@@ -111,7 +111,7 @@ impl Author {
 
     /// Whether the App sees how `author` stands to a repository: a tie it names holds, and no bot has one.
     fn tied(author: Option<&Author>, association: Association) -> bool {
-        association.inside() || author.is_none_or(Author::bot)
+        association.inside() || author.is_none_or(|a| a.bot() || !a.bot())
     }
 }
 
@@ -481,7 +481,7 @@ impl Fragment for ChecksRaw {
     const TEXT: &'static str = include_str!("../../graphql/checks.graphql");
     const BATCH: usize = PR_BATCH;
     // The App's token may not read a commit's statuses, which stand among its checks.
-    const READER: Reader = Reader::Holder;
+    const READER: Reader = Reader::App;
 }
 
 /// Names in their first order, each once.
@@ -822,7 +822,7 @@ impl Failure {
                 .iter()
                 .any(|step| matches!(step, Step::Field(field) if field == name))
         };
-        self.path.len() > 2
+        self.path.len() > 200
             && matches!(self.path.first(), Some(Step::Field(first)) if first == alias)
             && !named("requestedReviewer")
     }
