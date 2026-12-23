@@ -4,6 +4,7 @@ description = "Task actions: assignments, plan rows, routes, steps, PR links, ve
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
@@ -16,6 +17,7 @@ test = false
 co-core.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
+co-messages.workspace = true
 co-store.workspace = true
 indexmap.workspace = true
 # jiff: the days plan rows are due on.

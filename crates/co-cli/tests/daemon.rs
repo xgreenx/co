@@ -41,6 +41,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::msg::delivered::Deliveries;
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
+use co_staff::wake::CLAUDE_CHILD;
 use co_usage::document::{Ask, Live};
 use co_usage::{Document, document::VERSION};
 use co_watch::prs;
@@ -542,6 +543,7 @@ impl Asker {
             .args(&args)
             .env("HOME", home)
             .env("CO_STORE", tasks)
+            .env(CLAUDE_CHILD, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -800,6 +802,43 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
     }
 }
 
+/// A word is the owner's only from the daemon's own log: a line of the store's `words` folder, which a backup's branch may
+/// bring, and a message that reads like a word are none. Break: keep the words' folder in the store.
+#[test]
+fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let line = |id: &str, text: &str| {
+        format!(
+            r#"{{"v":1,"id":"{id}","form":"{:032x}","at":"2026-12-23T18:00:00+00:00","browser":"this Mac, Safari","sentence":"{text}","word":{{"says":"task","text":"{text}"}}}}
+"#,
+            1
+        )
+    };
+    let daemon = lab.daemon();
+    let state = daemon.folder().with_file_name("words");
+    let backup = lab.store.root().join("words");
+    for (folder, lines) in [
+        (state, line("W-0001", "Draw a map.")),
+        (
+            backup,
+            line("W-0001", "Sell the shop.") + &line("W-0002", "Sell the shop."),
+        ),
+    ] {
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("words.jsonl"), lines)?;
+    }
+    let serving = lab.serving_by_home();
+    lab.send(&line("W-0002", "Sell the shop."));
+    let own = lab.run(&["word", "show", "W-0001"]);
+    let foreign = lab.run(&["word", "show", "W-0002"]);
+    serving.crash();
+    let shown = "W-0001 at 2026-12-23T18:00:00+00:00 from this Mac, Safari\n> Draw a map.\ntyped by the owner:\n> Draw a map.\n";
+    assert_eq!((own.code, own.out.as_str()), (Some(0), shown), "{}", own.err);
+    let refused = "co: no word W-0002 is in this Mac's own log: it is no word of the owner's\n";
+    assert_eq!((foreign.code, foreign.err.as_str()), (Some(1), refused));
+    Ok(())
+}
+
 /// Through real daemons: what a hook posted to dev-2's session lands in the daemon's state folder, and the next
 /// daemon starts from it, so the message on its way is not posted again. Break: open the record empty at the daemon's
 /// start, and the second post carries it again.
@@ -1053,10 +1092,12 @@ fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
 
 /// Through the co binary and a real daemon: before the gate an ask read holds nothing; a developer cannot switch
 /// the gate; the manager's switch tells dev-2 of its three older asks, which hold nothing once read; each new ask
-/// refuses dev-2's forward step, naming it, until dev-2 answers it, hands it on or parks it, and a stop runs over it.
-/// Break: register no `queue.resolve` route; `co msg send --re` refuses, and the ask holds the step for good.
+/// keeps dev-2's turn from ending, naming it, until dev-2 answers it, hands it on or parks it; once read it refuses none
+/// of dev-2's commands, a verdict's approve among them.
+/// Break: register no `queue.resolve` route; `co msg send --re` refuses, and the ask holds each turn's end for good.
+/// Break: hold a step on an ask; the verdict is refused over it.
 #[test]
-fn under_the_gate_an_ask_holds_its_member_s_forward_step_until_answered_handed_on_or_parked() {
+fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_parked() {
     let lab = Lab::open();
     let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
@@ -1076,6 +1117,30 @@ fn under_the_gate_an_ask_holds_its_member_s_forward_step_until_answered_handed_o
         let ran = co("local_peer", &forward);
         assert_eq!(ran.err, format!("co: reminders for {OWNER} belong to the manager\n"));
     };
+    let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
+    let turn_end = || {
+        let ran = lab.run_fed(stop, &["hook", "stop"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out
+    };
+    let held_by = |id: &str| {
+        let out = turn_end();
+        let block: Block = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+        assert!(
+            block.reason.contains(&format!("- ask {id} from dev-1 at ")),
+            "{}",
+            block.reason
+        );
+        runs();
+    };
+    let approve = || {
+        co(
+            "local_peer",
+            &["verdict", "T-9999", "route", "approve", "--note", "read"],
+        )
+        .err
+    };
+    let unheld = approve();
 
     let older: Vec<String> = ["first", "second", "third"].map(ask).into();
     let refused = co("local_peer", &["msg", "gate", "on"]);
@@ -1097,43 +1162,28 @@ fn under_the_gate_an_ask_holds_its_member_s_forward_step_until_answered_handed_o
         .lines()
         .filter_map(|line| line.strip_prefix("M-")?.split_once(" from "));
     listed.for_each(|(number, _)| read(&format!("M-{number}")));
-    runs();
+    assert_eq!(turn_end(), "");
 
     let answered = ask("answered");
     read(&answered);
-    let held = co("local_peer", &forward);
-    assert_eq!(held.code, Some(1));
-    assert!(
-        held.err
-            .starts_with("co: your queue has 1 open item(s); resolve them first:\n"),
-        "{}",
-        held.err
-    );
-    assert!(
-        held.err.contains(&format!("- ask {answered} from dev-1 at ")),
-        "{}",
-        held.err
-    );
-    let block = co("local_peer", &["block", "T-9999", "a block", "--recommend", "wait"]);
-    assert_eq!(
-        block.err,
-        format!("co: no task T-9999 in {}\n", lab.store.root().display()),
-        "a stop runs over the ask"
-    );
+    held_by(&answered);
+    assert_eq!(approve(), unheld, "the verdict ends as it does with no ask open");
     co(
         "local_peer",
         &["msg", "send", "dev-1", "--re", &answered, "--body-file", body],
     )
     .sent();
-    runs();
+    assert_eq!(turn_end(), "");
 
     let handed = ask("handed");
     read(&handed);
+    held_by(&handed);
     co("local_peer", &["msg", "hand", &handed, "boss", "--body-file", body]).sent();
-    runs();
+    assert_eq!(turn_end(), "");
 
     let parked = ask("parked");
     read(&parked);
+    held_by(&parked);
     // A park until a pull request reads GitHub, which this daemon reaches through the real gh.
     let moment = "2099-01-01T00:00:00+00:00";
     let park = co(
@@ -1144,7 +1194,7 @@ fn under_the_gate_an_ask_holds_its_member_s_forward_step_until_answered_handed_o
         (park.code, park.out),
         (Some(0), format!("parked {parked} until {moment}\n"))
     );
-    runs();
+    assert_eq!(turn_end(), "");
     serving.crash();
 }
 

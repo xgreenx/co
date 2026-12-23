@@ -15,6 +15,7 @@ fn merge(head: &str, how: MergeMethod, approves: bool) -> Act {
     Act::Merge {
         pr: "https://github.com/acme/site/pull/12".parse().expect("a pull request"),
         head: head.parse().expect("a sha"),
+        base: "main".to_owned(),
         how,
         approves,
     }
@@ -38,6 +39,7 @@ fn publish(digest: &str, prerelease: bool) -> Act {
         release: 7,
         tag: "v1.4.0".to_owned(),
         head: HEAD.parse().expect("a sha"),
+        title: "Spring".to_owned(),
         prerelease,
         text: "Seeds by weight.".to_owned(),
         files: BTreeMap::from([("site.tar.gz".to_owned(), digest.to_owned())]),
@@ -90,6 +92,7 @@ fn the_facts_say_every_part_of_an_act() {
         "7",
         "v1.4.0",
         HEAD,
+        "Spring",
         "a pre-release",
         "Seeds by weight.",
         "sha256:5c",

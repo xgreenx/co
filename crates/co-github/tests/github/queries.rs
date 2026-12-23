@@ -9,8 +9,8 @@ use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Note, PostId,
-    PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
+    Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
+    PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
 };
 
 use crate::{repo, sha};
@@ -87,7 +87,7 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
 fn a_pr_github_cannot_resolve_drops_alone() {
     let pr = r#"{"author": {"login": "APP", "__typename": "Bot"}, "authorAssociation": "NONE", "commits": {"nodes": [{"commit": {"committedDate": "2026-10-28T16:00:00Z", "url": "c", "message": "fix", "author": {"user": {"login": "OWNER"}}, "parents": {"totalCount": 1}}}]}, "reviews": {"nodes": []}, "comments": {"nodes": []}}"#
         .replace("APP", APP_LOGIN.trim_start_matches("app/"))
-        .replace("OWNER", OWNER_LOGIN);
+        .replace("OWNER", &OWNER_LOGIN);
     let script = ScriptedGh::new(&[unresolved(format!(
         r#"{{"data": {{"p0": {{"pullRequest": {pr}}}, "p1": null}}}}"#
     ))]);
@@ -121,7 +121,7 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         deleted_base: Some("t010-reqwatch".into()),
         asked: vec![
             Asked {
-                of: Login::from(OWNER_LOGIN),
+                of: Login::from(&*OWNER_LOGIN),
                 at: Some("2026-12-22T04:17:31+00:00".parse().expect("co's form of a time")),
             },
             Asked {
@@ -334,7 +334,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
             commit: HEAD.into(),
             body: format!("a{mark}b"),
             state: ReviewState::Commented,
-            author: BOT_LOGIN.into(),
+            author: BOT_LOGIN.to_owned(),
             association: Association::Outside,
             bot: true,
             id: 1,
@@ -460,7 +460,7 @@ fn a_pr_reads_its_state_and_its_head_branch() {
 fn a_prs_texts_stand_apart_by_who_wrote_them() {
     let namesake = BOT_LOGIN.trim_end_matches("[bot]");
     let comments = [
-        comment(BOT_LOGIN, "Bot", "NONE", "from the app"),
+        comment(&BOT_LOGIN, "Bot", "NONE", "from the app"),
         comment("bo", "User", "MEMBER", "from a member"),
         comment("eve", "User", "NONE", "from outside"),
         comment(namesake, "User", "NONE", "from a namesake"),
@@ -509,6 +509,46 @@ fn a_prs_commits_come_whole_from_every_page() {
     let repo = &reference(READABLE).repo;
     assert!(call.contains(&"--paginate".to_owned()));
     assert!(call.contains(&format!("repos/{repo}/pulls/114/commits?per_page=100")));
+}
+
+/// An open PR has no merge commit. Break: take another repository's or the PR itself for one below, or name one once a commit.
+#[test]
+fn the_merged_prs_a_pr_stands_on_come_from_its_commits() {
+    let pr = reference(READABLE);
+    let holder = |number: u64, of: &str, merged: bool| {
+        let landed = match merged {
+            true => format!(r#"{{"oid": "{OLD}"}}"#),
+            false => "null".to_owned(),
+        };
+        format!(
+            r#"{{"number": {number}, "headRefOid": "{HEAD}", "baseRefName": "main", "baseRepository": {{"nameWithOwner": "{of}"}}, "mergeCommit": {landed}}}"#
+        )
+    };
+    let repo = pr.repo.as_str();
+    let commit = |holders: &[String]| {
+        let holders = holders.join(", ");
+        format!(r#"{{"commit": {{"associatedPullRequests": {{"nodes": [{holders}]}}}}}}"#)
+    };
+    let commits = [
+        commit(&[
+            holder(8, repo, false),
+            holder(9, "else/where", true),
+            holder(7, repo, true),
+        ]),
+        commit(&[holder(7, repo, true), holder(pr.number, repo, true)]),
+    ];
+    let answer = format!(
+        r#"{{"data": {{"p0": {{"pullRequest": {{"commits": {{"nodes": [{}]}}}}}}}}}}"#,
+        commits.join(", ")
+    );
+    let script = ScriptedGh::new(&[Answer::ok(answer)]);
+    let merged = Merged {
+        number: 7,
+        head: sha(HEAD),
+        base: "main".into(),
+        landed: sha(OLD),
+    };
+    assert_eq!(script.gh().merged_below(&pr).expect("the PRs"), [merged]);
 }
 
 /// GitHub sends a null commit once a force-push dropped it, and a null user for a deleted account. Break: the fields
@@ -576,7 +616,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
         comment("bo", "User", "COLLABORATOR", "Why this order?"),
         comment("github-actions[bot]", "Bot", "NONE", " "),
         comment(
-            OWNER_LOGIN,
+            &OWNER_LOGIN,
             "User",
             "OWNER",
             "Answered by the developer agent: see the diff.",
@@ -594,7 +634,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
     };
     let agent = Note {
         agent: true,
-        ..comment_note(OWNER_LOGIN, "Answered by the developer agent: see the diff.")
+        ..comment_note(&OWNER_LOGIN, "Answered by the developer agent: see the diff.")
     };
     assert_eq!(notes, [comment_note("bo", "Why this order?"), bot, agent]);
     let asks: Vec<bool> = notes.iter().map(Note::asks).collect();

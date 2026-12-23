@@ -1,7 +1,7 @@
 //! `queue.resolve`, `queue.gate`, `pr.hold` and `pr.unhold` through their served routes: while a manager's gate stands,
-//! each ask logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a
-//! park returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's
-//! ask; a pull request stays held until its holder or a manager lets it go.
+//! each ask logged after it waits in its member's queue until the member answers it, hands it on or parks it; a park
+//! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask; a
+//! pull request stays held until its holder or a manager lets it go.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -454,6 +454,7 @@ fn merge(number: u64, head: char) -> Act {
             .parse()
             .expect("a PR"),
         head: head.to_string().repeat(40).parse().expect("a sha"),
+        base: "main".to_owned(),
         how: MergeMethod::Squash,
         approves: true,
     }
@@ -1010,9 +1011,10 @@ fn lead_s(id: MessageId, at: At) -> Item {
     }
 }
 
-/// Break: filter `queue.open`'s asks on nothing, and the three asks older than the gate hold every forward step.
+/// Break: filter `queue.open`'s asks on nothing, and the three asks older than the gate keep each turn from ending.
+/// Break: hold a step on an ask, and what its member read refuses its next command.
 #[test]
-fn asks_older_than_the_gate_hold_no_step_and_their_member_is_told_them_once_by_id_and_sender() {
+fn asks_older_than_the_gate_hold_nothing_and_their_member_is_told_them_once_by_id_and_sender() {
     let desk = Desk::new();
     let older: Vec<MessageId> = ["the first secret plan", "the second", "the third"]
         .iter()
@@ -1049,7 +1051,9 @@ fn asks_older_than_the_gate_hold_no_step_and_their_member_is_told_them_once_by_i
     );
 
     let new = desk.send(LEAD, "me", "a new one");
-    assert_eq!(desk.open(ME), [lead_s(new, desk.at())]);
+    let open = desk.open(ME);
+    assert_eq!(open, [lead_s(new, desk.at())]);
+    assert!(open.iter().all(|ask| ask.holds_a_turn() && !ask.holds_a_step()));
 }
 
 /// An ask that links one pull request names it with its sender, for a review of it to answer; the merge of that pull

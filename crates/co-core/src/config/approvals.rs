@@ -8,10 +8,10 @@ use std::str::FromStr;
 use regex::{Captures, Regex};
 use serde::Deserialize;
 
-use crate::home::Home;
+use crate::line::readings;
 
 use super::merge::{MergeRow, MergeTable};
-use super::{ConfigError, Group};
+use super::{ConfigError, Group, expanded};
 
 /// A gate of approvals.toml.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -182,6 +182,12 @@ impl Approvals {
         Approvals::found(&self.secrets, text)
     }
 
+    /// The first credential-shaped string in `text`, shortened, or none: also one that marks a reader does not see split.
+    pub fn split_secret(&self, text: &str) -> Option<String> {
+        self.secret(text)
+            .or_else(|| readings(text).find_map(|text| self.secret(&text)))
+    }
+
     /// The first credential-shaped string in a note's `text`, shortened, or none: a note is held to more kinds than a
     /// message.
     pub fn note_secret(&self, text: &str) -> Option<String> {
@@ -230,16 +236,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
         let secrets = raw.threads.patterns("threads")?;
         let note_secrets = raw.notes.patterns("notes")?;
         let writer = match raw.store.writer {
-            Some(path) => Some(match path.strip_prefix("~/") {
-                Some(rest) => Home::of_user()
-                    .map_err(|source| ConfigError::Read {
-                        name: "the user database".to_owned(),
-                        source,
-                    })?
-                    .path()
-                    .join(rest),
-                None => PathBuf::from(path),
-            }),
+            Some(path) => Some(expanded(path)?),
             None => None,
         };
         Ok(Approvals {

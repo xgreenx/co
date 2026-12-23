@@ -102,23 +102,25 @@ fn publish() -> Act {
         release: 9,
         tag: "v1.4.0".into(),
         head: HEAD.parse().expect("a sha"),
+        title: "Spring".into(),
         prerelease: false,
         text: "Seeds by weight.".into(),
         files: BTreeMap::from([("site.tar.gz".to_owned(), "sha256:aa".to_owned())]),
     }
 }
 
-/// A known act says what it does and is pressed once; on mainnet its sentence is the second question. Break: drop the
-/// sentence of an act that one press does.
+/// A known act says what it does before the first press; on mainnet its sentence is the second question too. Break:
+/// leave the sentence out of what is read first.
 #[test]
 fn a_start_says_what_it_does() {
     let says = "The network named above gets the image named above.";
     let testnet = Desk::open(&[commit(HEAD)]).shown(&start("testnet"));
-    assert_eq!(testnet.again, None);
-    let told = testnet.facts.iter().find(|part| part.name == "What it does");
-    assert_eq!(told.map(|part| part.text.as_str()), Some(says));
     let mainnet = Desk::open(&[commit(HEAD)]).shown(&start("mainnet"));
-    assert_eq!(mainnet.again.as_deref(), Some(says));
+    assert_eq!((testnet.again, mainnet.again.as_deref()), (None, Some(says)));
+    for facts in [testnet.facts, mainnet.facts] {
+        let told = facts.iter().find(|part| part.name == "What it does");
+        assert_eq!(told.map(|part| part.text.as_str()), Some(says));
+    }
 }
 
 /// Break: show the start without a look at the branch.
