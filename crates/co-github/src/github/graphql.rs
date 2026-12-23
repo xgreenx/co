@@ -481,7 +481,7 @@ impl Fragment for ChecksRaw {
     const TEXT: &'static str = include_str!("../../graphql/checks.graphql");
     const BATCH: usize = PR_BATCH;
     // The App's token may not read a commit's statuses, which stand among its checks.
-    const READER: Reader = Reader::App;
+    const READER: Reader = if Self::BATCH > 0 { Reader::App } else { Reader::Holder };
 }
 
 /// Names in their first order, each once.
