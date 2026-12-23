@@ -45,6 +45,10 @@ const INFRA: &str = "https://github.com/acme/infra/pull/46";
 /// The issue the board lists as blocking.
 const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 
+/// What ends every answer to a question.
+const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
+                         your team lead.\n";
+
 /// The review groups each PR's verdicts require.
 const GROUPS: [&[&str]; 2] = [&["developer"], &["security-auditor"]];
 
@@ -480,17 +484,46 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
     );
     assert_eq!(
         desk.recall(&["nothing like this"], false)?,
-        format!("none: no record of {OWNER}'s words matches\n")
+        format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
     );
     assert_eq!(
         desk.recall(&["board on Friday"], false)?,
-        format!("none: no record of {OWNER}'s words matches\n")
+        format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
     );
     let all = desk.recall(&["board on Friday"], true)?;
     assert!(
         all.starts_with(&format!("{} (threads/pr-9.md) [exact phrase]\n", desk.task)),
         "{all}"
     );
+    Ok(())
+}
+
+/// `co recall` names the places in the company's own texts, the sample's `docs/keys.md`, that come nearest: each row
+/// under its headings, a comment in its code being none, with the file and the line. Break: leave the texts out, or
+/// weigh them among the tasks' rows, whose places they then take.
+#[test]
+fn recall_names_the_nearest_places_in_the_companys_own_texts() -> Outcome {
+    let printed = Desk::open().recall(&["who tells the locksmith of a lost key"], false)?;
+    assert!(
+        printed.contains(
+            "\nnearest in the company's own texts:\nA lost key (docs/keys.md) [3 of 4 words]\n    :7 1. Tell the front desk \
+             the same day.\nA lost key (docs/keys.md) [3 of 4 words]\n    :8 2. The locksmith changes the \
+             cylinder:\nA lost key (docs/keys.md) [3 of 4 words]\n    :10 ```sh # by its number,"
+        ),
+        "{printed}"
+    );
+    Ok(())
+}
+
+/// Every answer to a question ends with where else to look and whom to ask; a bare id is no question. Break: end a bare
+/// id's print with it too.
+#[test]
+fn recall_says_where_else_to_look() -> Outcome {
+    let desk = Desk::open();
+    let asked = desk.recall(&["who tells the locksmith of a lost key"], false)?;
+    assert!(asked.ends_with(NONE_FITS), "{asked}");
+    let named = desk.recall(&["D-004"], false)?;
+    assert!(!named.contains(NONE_FITS.trim()), "{named}");
     Ok(())
 }
 
@@ -633,12 +666,14 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
     assert_eq!(found.matches("(message M-79100)").count(), 1, "{found}");
     assert_eq!(
         desk.recall(&["nothing like this"], true)?,
-        format!("none: no record of {OWNER}'s words matches\nmessages: only those to or from you were searched\n")
+        format!(
+            "none: no record of {OWNER}'s words matches\nmessages: only those to or from you were searched\n{NONE_FITS}"
+        )
     );
     assert_eq!(*desk.mail.asked.borrow(), [InboxAsk { all: true, after: None }; 3]);
     assert_eq!(
         desk.recall(&["nothing like this"], false)?,
-        format!("none: no record of {OWNER}'s words matches\n")
+        format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
     );
     assert_eq!(desk.mail.asked.borrow().len(), 3);
     Ok(())
@@ -957,7 +992,9 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
     let source = "  source: D-004, docs/decisions.md";
     let nearest = format!("the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n");
-    let more = format!("\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n");
+    let more = format!(
+        "\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n{NONE_FITS}"
+    );
     let decisions = printed.strip_prefix(&nearest).and_then(|rest| rest.strip_suffix(&more));
     assert!(decisions.is_some_and(|text| !text.is_empty()), "{printed}");
     assert!(
@@ -986,9 +1023,12 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         "{lock}"
     );
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";
-    for (unknown, said) in [("kubernetes", again), ("P-0002", "No note names it.")] {
+    for (unknown, said) in [
+        ("kubernetes", format!("{again}\n{NONE_FITS}")),
+        ("P-0002", "No note names it.\n".to_owned()),
+    ] {
         let printed = desk.recall(&[unknown], false)?;
-        assert!(printed.ends_with(&format!("\n\n{said}\n")), "{printed}");
+        assert!(printed.ends_with(&format!("\n\n{said}")), "{printed}");
     }
     Ok(())
 }

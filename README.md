@@ -93,6 +93,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
+| `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `harness.toml` | the members that run another vendor's program |
 
 1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
@@ -101,6 +102,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`. Without an App, delete the file: `co` then asks for none of its settings. A member that runs another vendor's program (`harness.toml`) does not start without it.
    - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. Make the folder `work` names: the members' clones go there, and `clones` in `approvals.toml` names it too.
    - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks.
+   - **Your own texts:** `guides` in `recall.toml`.
    - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml`, `projects.toml` and `harness.toml`; keep the files. The `rust` rule in `triggers.toml` says a file of rules: name your own there, or take `file` out.
    - **The sample's tasks:** write `T-0001`, your first one, for `task` in `reviews.toml` and `history_task` in `company.toml`. In `notes.toml` write `task = ""` and `closed = []`.
    - **The roles:** `co` knows nine by name, so keep them in `roles.toml`: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name.
