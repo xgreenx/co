@@ -72,7 +72,12 @@ function button(words, act) {
   return made
 }
 
-/** The buttons of every kind of proof but those of `shown`. @param {SignInStart} from @param {ProofKind[]} shown */
+/**
+ * The buttons of every kind of proof but those of `shown`.
+ * @param {SignInStart} from
+ * @param {ProofKind[]} shown
+ * @returns {HTMLElement}
+ */
 function kinds({ providers }, shown) {
   const lacks = (/** @type {ProofKind} */ kind) => !shown.some((other) => same(kind, other))
   return el(
@@ -87,6 +92,7 @@ function kinds({ providers }, shown) {
  * Asks for a proof.
  * @param {string} words
  * @param {ProofKind[]} [shown] the kinds that count already
+ * @returns {Promise<void>}
  */
 async function ask(words, shown = []) {
   const mine = ++turn
@@ -102,7 +108,7 @@ async function ask(words, shown = []) {
   place.replaceChildren(el('h1', '', 'No answer now'), el('p', 'quiet', why), button('Ask again', () => ask(words, shown)))
 }
 
-/** @param {string} provider */
+/** @param {string} provider @returns {Promise<void>} */
 async function leave(provider) {
   const at = /** @type {AtDoor | null} */ (await send('leave', { provider, errand: joins() ? 'join' : 'sign_in' }))
   if (at?.is !== 'leaves') return ask('That did not work.')
@@ -111,7 +117,7 @@ async function leave(provider) {
   location.assign(at.to)
 }
 
-/** Shows a passkey. The browser offers those of this page by itself. */
+/** Shows a passkey. The browser offers those of this page by itself. @returns {Promise<void>} */
 async function show() {
   const from = await start()
   /** @type {CredentialRequestOptions} */
@@ -123,7 +129,11 @@ async function show() {
   await go(await send('passkey', { number: text(used.rawId), told, signature: text(said.signature) }))
 }
 
-/** Makes a passkey. Each has a person's number of its own: one of the same number would take the place of an earlier. */
+/**
+ * Makes a passkey. Each has a person's number of its own: one of the same number would take the
+ * place of an earlier.
+ * @returns {Promise<void>}
+ */
 async function make() {
   const from = await start()
   const user = { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Tasks', displayName: 'Tasks' }
@@ -150,7 +160,7 @@ async function make() {
   await go(await send('new-passkey', { passkey: { number: text(made.rawId), key: text(key) }, told }))
 }
 
-/** What the page shows after a step. @param {AtDoor | null} at */
+/** What the page shows after a step. @param {AtDoor | null} at @returns {Promise<void>} */
 async function go(at) {
   switch (at?.is) {
     case 'in':
@@ -175,7 +185,11 @@ function named({ kind, called }, from) {
   return called ? `${name}: ${called}` : name
 }
 
-/** Shows the code and what it stands for, until somebody typed it or it has run out. @param {Shown} shown */
+/**
+ * Shows the code and what it stands for, until somebody typed it or it has run out.
+ * @param {Shown} shown
+ * @returns {Promise<void>}
+ */
 async function wait({ code, brought, until }) {
   const mine = ++turn
   const from = await start()
