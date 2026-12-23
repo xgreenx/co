@@ -123,7 +123,7 @@ impl Page {
 }
 
 /// The moment `second` seconds into the day.
-fn at(second: u32) -> At {
+pub(crate) fn at(second: u32) -> At {
     let (hour, minute) = (second / 3600, second / 60 % 60);
     let text = format!("2026-12-18T{hour:02}:{minute:02}:{:02}+00:00", second % 60);
     text.parse().expect("a moment")
@@ -136,7 +136,7 @@ fn since(second: u32) -> Ask {
     }
 }
 
-fn created() -> Body {
+pub(crate) fn created() -> Body {
     Created {
         title: "Shop".into(),
         repos: vec!["acme/shop".into()],
@@ -144,7 +144,7 @@ fn created() -> Body {
     .into()
 }
 
-fn assigned(role: &str, member: &str, name: &str) -> Body {
+pub(crate) fn assigned(role: &str, member: &str, name: &str) -> Body {
     Assigned {
         role: role.into(),
         member: member.into(),

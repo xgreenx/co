@@ -1,0 +1,147 @@
+//! `page.follow`: which parts of the page changed since its caller last read them.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use co_core::daemon::Route;
+use co_core::{At, Refusal};
+use co_messages::answer::{Answer, Asking};
+use co_messages::envelope::Seq;
+use co_messages::members::{KeptStaff, Members};
+use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::room::{Part, Room};
+use serde::{Deserialize, Serialize};
+
+/// `page.follow`: the parts' marks once one of them moved, for a manager.
+pub struct FollowRoute;
+
+impl FollowRoute {
+    /// The longest one ask waits, so a caller that went away holds the daemon's thread no longer.
+    pub const POLL: Duration = Duration::from_secs(60);
+    /// How many asks wait at once; one more is refused.
+    pub const WAITS: usize = 4;
+}
+
+impl Route for FollowRoute {
+    const NAME: &'static str = "page.follow";
+    type Ask = Follow;
+    type Answer = Followed;
+    const WRITES: bool = false;
+}
+
+/// One `page.follow` poll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Follow {
+    /// The marks the caller holds; none before its first.
+    pub known: Option<Marks>,
+    /// How long it may wait, at most [`FollowRoute::POLL`].
+    pub poll: Duration,
+}
+
+/// What a `page.follow` poll found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Followed {
+    /// The marks as they stand, which the caller does not hold.
+    Marks(Marks),
+    /// The poll ended with no change.
+    Unchanged,
+}
+
+/// One mark for each part of the page: another value than the one held says that the part may have changed. A caller
+/// takes the marks first and reads the parts after, so a change in between moves a mark again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    /// When the daemon started: the marks of another daemon say nothing of this one's.
+    pub started: At,
+    /// The messages: each one sent, handed on, parked or read.
+    pub mail: Seq,
+    /// The tasks and the decisions.
+    pub store: u64,
+    /// The members' sessions: one that starts, ends, begins a turn or ends one.
+    pub staff: u64,
+    /// The items on the owner's list. A blocker stands in its task, so it moves `store`.
+    pub waits: u64,
+    /// The pull requests, by GitHub's events.
+    pub prs: u64,
+    /// What the page never shows.
+    pub unnamed: u64,
+}
+
+/// The `page.follow` route's handler.
+pub struct Follows {
+    staff: Arc<KeptStaff>,
+    room: Arc<Room>,
+    started: At,
+    waiting: AtomicUsize,
+}
+
+impl Follows {
+    /// The follower of `room`'s parts, of a daemon that started at `started`, for the managers of `staff`.
+    pub fn of(staff: Arc<KeptStaff>, room: Arc<Room>, started: At) -> Follows {
+        Follows {
+            staff,
+            room,
+            started,
+            waiting: AtomicUsize::new(0),
+        }
+    }
+
+    fn marks(&self, mailroom: &Mailroom) -> Marks {
+        Marks {
+            started: self.started,
+            mail: mailroom.seq(),
+            store: self.room.moves(Part::Store),
+            staff: self.room.moves(Part::Staff),
+            waits: mailroom.list_changes(),
+            prs: self.room.moves(Part::Prs),
+            unnamed: self.room.moves(Part::Unnamed),
+        }
+    }
+}
+
+impl Answer<FollowRoute> for Follows {
+    /// The marks at once when the caller holds none or others, else once one moves, until the poll ends.
+    fn answer(&self, asking: &Asking, Follow { known, poll }: Follow) -> Result<Followed, Refusal> {
+        let Members { directory, .. } = self.staff.members()?;
+        if !directory.is_manager(asking.member.as_str()) {
+            return Err(Refusal::new("the page's marks are a manager's to follow"));
+        }
+        let waiting = Waiting::of(&self.waiting).ok_or_else(|| {
+            Refusal::new(format!(
+                "{} asks follow the page already; ask again once one ended",
+                FollowRoute::WAITS
+            ))
+        })?;
+        let deadline = Instant::now() + poll.min(FollowRoute::POLL);
+        let moved = self.room.wait(deadline, |mailroom| {
+            let marks = self.marks(mailroom);
+            (known != Some(marks)).then_some(marks)
+        });
+        drop(waiting);
+        Ok(moved.map_or(Followed::Unchanged, Followed::Marks))
+    }
+}
+
+/// One ask's place among those that wait, given back when it is dropped.
+struct Waiting<'w>(&'w AtomicUsize);
+
+impl Waiting<'_> {
+    /// A place, while fewer than [`FollowRoute::WAITS`] are taken.
+    fn of(waiting: &AtomicUsize) -> Option<Waiting<'_>> {
+        waiting
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |taken| {
+                (taken < FollowRoute::WAITS).then_some(taken + 1)
+            })
+            .ok()
+            .map(|_| Waiting(waiting))
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}

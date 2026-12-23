@@ -54,6 +54,7 @@ use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
+use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
@@ -172,6 +173,8 @@ pub struct Started {
     writer: Writer,
     /// The watcher's timed duties, the company's daemon's alone.
     duties: Option<Running>,
+    /// What counts the changes no message tells of.
+    moves: Moves,
     /// The judgements of members' stops, whose transcript reads it saves to `reads` as it ends.
     hearing: Arc<StoreHearing>,
     reads: PathBuf,
@@ -194,6 +197,7 @@ impl Started {
             socket,
             writer,
             duties,
+            moves,
             hearing,
             reads,
             tally,
@@ -256,6 +260,7 @@ impl Started {
             );
         }
         drop(duties);
+        drop(moves);
         drop(writer);
         served
     }
@@ -362,6 +367,8 @@ impl Daemon {
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), screens.clone())?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
         let duties = self.duties(&room, kept, &tally, screens)?;
+        let moves = Moves::start(Arc::clone(&room), self.sources()?)
+            .map_err(|e| Refusal::new(format!("co daemon: what follows the company's changes: {e}")))?;
         let listener = self.listener()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -375,6 +382,7 @@ impl Daemon {
             socket: self.socket(),
             writer,
             duties,
+            moves,
             hearing: routes.hearing(),
             reads: self.reads(),
             tally,
@@ -555,6 +563,16 @@ impl Daemon {
             app: App::new(config),
             asked: Asked::of(&self.home.state_dir(&self.id)),
             signals,
+        })
+    }
+
+    /// Where the changes no message tells of show.
+    fn sources(&self) -> Result<Sources, Refusal> {
+        let journal = self.store.journal();
+        Ok(Sources {
+            journal: journal.map_err(|e| Refusal::new(format!("co daemon: the store's journal: {e}")))?,
+            list: Build::at(self.main.join(BUILD)).page_path(),
+            sessions: SessionRecords(self.home.claude_sessions()),
         })
     }
 

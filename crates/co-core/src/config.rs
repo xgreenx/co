@@ -272,7 +272,12 @@ impl Build {
 
     /// Its `page.toml`; none for a company without the owner's page.
     pub fn page_file(&self) -> Option<PathBuf> {
-        Some(self.root.join(PAGE)).filter(|path| path.exists())
+        Some(self.page_path()).filter(|path| path.exists())
+    }
+
+    /// Where `page.toml` stands, or would.
+    pub fn page_path(&self) -> PathBuf {
+        self.root.join(PAGE)
     }
 
     /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer

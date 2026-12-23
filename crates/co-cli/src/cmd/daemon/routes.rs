@@ -28,6 +28,7 @@ use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::{DayRoute, Days};
+use co_page::follow::{FollowRoute, Follows};
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -173,8 +174,10 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let follows = Follows::of(self.staff.clone(), self.room.clone(), self.clock.now().into());
         vec![
             Arc::new(Served::<DayRoute, _>::of(days, identify.clone())),
+            Arc::new(Served::<FollowRoute, _>::of(follows, identify.clone())),
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
             Arc::new(Served::<WhoamiRoute, _>::of(Whoami, identify.clone())),
@@ -209,7 +212,12 @@ impl<'d> Routes<'d> {
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), self.github.clone(), self.clock.clone())?;
-        let prs = Arc::new(Prs::of(staff.clone(), self.github.clone(), self.clock.clone()));
+        let prs = Arc::new(Prs::of(
+            staff.clone(),
+            self.github.clone(),
+            self.clock.clone(),
+            self.room.clone(),
+        ));
         let wakes = WakeNotices {
             room: self.room.clone(),
             staff,

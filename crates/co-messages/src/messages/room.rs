@@ -24,6 +24,40 @@ pub struct Room {
     /// How many normal turn ends members' Stop hooks counted (`msg.ended`) since the daemon started: each says a
     /// session got an answer from its plan.
     served: AtomicU64,
+    moves: Moves,
+}
+
+/// A part of the company's state that changes outside the mailroom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    /// The tasks and the decisions.
+    Store,
+    /// The members' sessions.
+    Staff,
+    /// The pull requests, as GitHub tells of them.
+    Prs,
+    /// What the owner's page never shows.
+    Unnamed,
+}
+
+/// How often each part changed since the daemon started.
+#[derive(Default)]
+struct Moves {
+    store: AtomicU64,
+    staff: AtomicU64,
+    prs: AtomicU64,
+    unnamed: AtomicU64,
+}
+
+impl Moves {
+    fn of(&self, part: Part) -> &AtomicU64 {
+        match part {
+            Part::Store => &self.store,
+            Part::Staff => &self.staff,
+            Part::Prs => &self.prs,
+            Part::Unnamed => &self.unnamed,
+        }
+    }
 }
 
 impl Room {
@@ -44,6 +78,7 @@ impl Room {
             opened: Condvar::new(),
             waiting: Mutex::default(),
             served: AtomicU64::new(0),
+            moves: Moves::default(),
         }
     }
 
@@ -66,6 +101,22 @@ impl Room {
     /// Counts a member's normal turn end, and wakes every waiter to look again.
     pub fn serve(&self) {
         self.served.fetch_add(1, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// Counts a change of `part`, and wakes every waiter to look again.
+    pub fn moved(&self, part: Part) {
+        self.moves.of(part).fetch_add(1, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// How many changes of `part` [`Room::moved`] counted.
+    pub fn moves(&self, part: Part) -> u64 {
+        self.moves.of(part).load(Ordering::SeqCst)
+    }
+
+    /// Wakes every waiter to look at a count that rose outside the mailroom.
+    fn wake(&self) {
         // Taken and let go so no waiter looks between the count and the wake and sleeps past it.
         drop(self.lock());
         self.changed.notify_all();

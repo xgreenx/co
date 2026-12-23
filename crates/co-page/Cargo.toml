@@ -20,6 +20,7 @@ co-store.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+co-messages = { workspace = true, features = ["test-helpers"] }
 serde_json.workspace = true
 tempfile.workspace = true
 
