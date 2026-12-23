@@ -97,8 +97,7 @@ pub enum SinceError {
         /// The PR's head.
         head: String,
     },
-    /// The PR's base does not hold what the reviewer's last verdict was given on, so the PR may hold lines that verdict
-    /// took for its base's.
+    /// The PR's base does not hold the one the reviewer's last verdict was given on.
     #[error("the base of your last {role} verdict is not in the PR's base {base_sha}: read the whole change")]
     OtherBase {
         /// The reviewer's role.

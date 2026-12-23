@@ -680,8 +680,7 @@ pub trait Carries {
     /// Whether the base `verdict` was given on is in the base branch the PR at `url` has now. An approve given on
     /// another branch counts at no commit by its head alone.
     fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
-    /// Whether the base `after` was given on holds the one `before` was given on. Where it does not, the PR may hold
-    /// lines `before` took for its base's, and a read since `before` shows none of them.
+    /// Whether the base `after` was given on holds the one `before` was given on.
     fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, Self::Error>;
     /// While `held`, reuses each answer already read whatever its age, so a store write asks GitHub nothing its read
     /// before the lock already answered.
@@ -791,6 +790,11 @@ impl<C: Carries> Carries for Option<C> {
 
     fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
         self.as_mut().map_or(Ok(true), |carry| carry.on_base(url, verdict))
+    }
+
+    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+        self.as_mut()
+            .map_or(Ok(true), |carry| carry.reads_on(url, before, after))
     }
 
     fn hold(&mut self, held: bool) {

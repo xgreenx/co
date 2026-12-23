@@ -502,8 +502,7 @@ fn a_since_read_from_a_head_the_pr_left_is_refused() -> Outcome {
     Ok(())
 }
 
-/// The last verdict was given while the PR stood on another branch, and its base is `trunk` now: what that branch held
-/// is the PR's own by now, and the step would not show it. Break: measure without `read_on`.
+/// A since-read goes on only from a verdict whose base the PR's base holds. Break: measure without `read_on`.
 #[test]
 fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
     let c = Clone::new()?;
