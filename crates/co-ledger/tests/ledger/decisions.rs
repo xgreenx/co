@@ -389,12 +389,12 @@ fn an_answer_is_found_by_the_words_of_its_question() -> Outcome {
 /// test_case_3_a_settles_line_in_the_re_asks_words_outranks_the_wrong_section
 ///
 /// Red when a ledger row is matched on the owner's words alone, not its settles line: "New papper on Monday
-/// nihgt" shares no term with the re-ask, and T-0070's other section does.
+/// nihgt" shares no term with the re-ask, and T-0003's other section does.
 #[test]
 fn a_settles_line_in_the_re_asks_words_outranks_the_wrong_section() -> Outcome {
     let mut records = Records::new();
     records.task(
-        "T-0070",
+        "T-0003",
         "Move the desk upstairs",
         &[(
             "questions.md",
@@ -410,17 +410,17 @@ fn a_settles_line_in_the_re_asks_words_outranks_the_wrong_section() -> Outcome {
     records.add(
         row(
             "2026-11-07",
-            ".tasks/T-0070/questions.md:11",
+            ".tasks/T-0003/questions.md:11",
             &format!("the old rolls leave printer 2.4.0 the evening before the next shop opening; {OWNER} has the van"),
             "New papper on Monday nihgt, the old rolls go to the school",
         )
-        .task("T-0070"),
+        .task("T-0003"),
     )?;
 
     let printed = records.recalled(&["printer 2.4.0", "before the next shop opening"])?;
 
     assert!(
-        printed.starts_with("P-0001 2026-11-07 T-0070 \"New papper on Monday nihgt"),
+        printed.starts_with("P-0001 2026-11-07 T-0003 \"New papper on Monday nihgt"),
         "{printed}"
     );
     Ok(())
@@ -1364,10 +1364,10 @@ fn the_fifth_record_is_one_without_the_owners_words() -> Outcome {
         .map(|day| format!("- {OWNER}, 2026-12-0{day}, on the lift and its long cable: \"grease it on day {day}\".\n"))
         .collect();
     let plan = "| Lift | open |\n| Lift doors | open |\n";
-    records.task("T-0070", "Lift", &[("intake.md", &said), ("plan.md", plan)]);
+    records.task("T-0003", "Lift", &[("intake.md", &said), ("plan.md", plan)]);
     let files = |limit: usize| -> Result<Vec<String>, Box<dyn Error>> {
         let printed = records.best(limit, &["lift"], false)?;
-        let heads = printed.lines().filter(|line| line.starts_with("T-0070"));
+        let heads = printed.lines().filter(|line| line.starts_with("T-0003"));
         Ok(heads
             .map(|head| if head.contains("plan.md") { "plan" } else { "said" }.to_owned())
             .collect())
@@ -1385,13 +1385,13 @@ fn the_fifth_record_is_one_without_the_owners_words() -> Outcome {
 fn a_word_is_found_in_any_of_its_forms() -> Outcome {
     let mut records = Records::new();
     records.task(
-        "T-0071",
+        "T-0004",
         "Rota",
         &[("plan.md", "- The clerk's deliveries stopped on Friday.\n")],
     );
     for asked in ["stopping", "stops", "delivery", "clerks"] {
         let printed = records.recalled(&[asked])?;
-        assert!(printed.starts_with("T-0071 Rota (plan.md)"), "{asked}: {printed}");
+        assert!(printed.starts_with("T-0004 Rota (plan.md)"), "{asked}: {printed}");
     }
     Ok(())
 }
@@ -1406,7 +1406,7 @@ fn a_long_record_is_cut_and_wrapped() -> Outcome {
         "one more rung ".repeat(80)
     );
     records.task(
-        "T-0072",
+        "T-0005",
         "Shed",
         &[
             ("plan.md", &item),
@@ -1418,11 +1418,11 @@ fn a_long_record_is_cut_and_wrapped() -> Outcome {
     assert_eq!(
         lines[..2],
         [
-            "T-0072 Shed (intake.md) [exact phrase]",
+            "T-0005 Shed (intake.md) [exact phrase]",
             "    :1 - Ladder. ```sh # up climb ```"
         ]
     );
-    assert_eq!(lines[2], "T-0072 Shed (plan.md) [exact phrase]");
+    assert_eq!(lines[2], "T-0005 Shed (plan.md) [exact phrase]");
     assert!(lines.iter().all(|line| line.chars().count() <= 400), "{printed}");
     let text: usize = lines[3..lines.len() - 1]
         .iter()
