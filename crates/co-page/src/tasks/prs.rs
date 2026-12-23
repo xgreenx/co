@@ -24,7 +24,8 @@ pub struct OpenPr {
     pub since: At,
 }
 
-/// Who acts next on an open pull request.
+/// Who acts next on an open pull request, as the task's log tells: an approval that a merge of the base carries over
+/// is not counted, as only GitHub knows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Next {

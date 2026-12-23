@@ -9,7 +9,7 @@ use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
 use co_page::tasks::{Next, OpenTask, Standing};
 use co_store::store::CURRENT;
 
-use crate::day::{OPEN, Page, at, blocker, created, linked, resolved, settled, verdict};
+use crate::day::{OPEN, Page, assigned, at, blocker, created, linked, resolved, settled, verdict};
 use crate::tasks::texts;
 
 /// The commit each verdict is on.
@@ -137,6 +137,24 @@ fn an_open_blocker_says_what_blocks_and_whom_it_waits_for() {
     );
     assert_eq!(blocker.by.as_ref().map(|name| name.as_str()), Some("dev-1"));
     assert_eq!(blocker.since, at(2));
+}
+
+/// The member that raised a blocker or linked a pull request is judged by its name too. Break: judge the texts alone.
+#[test]
+fn what_a_member_named_after_a_listed_task_wrote_is_missing() {
+    let page = Page::open();
+    page.log(
+        "T-0001",
+        1,
+        "local_manager",
+        assigned("developer", "local_fix", "t8-fix"),
+    );
+    page.log("T-0001", 2, "local_fix", linked(OPEN));
+    page.log("T-0001", 3, "local_fix", blocker("Which colour?", &[]).into());
+
+    let task = page.first();
+
+    assert_eq!((task.prs, task.blockers), (Vec::new(), Vec::new()));
 }
 
 /// A task's decisions are those that hold for it, the last said first. Break: leave out the sort, list one whose row is

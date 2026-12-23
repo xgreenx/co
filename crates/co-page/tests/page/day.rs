@@ -129,7 +129,7 @@ pub(crate) fn created() -> Body {
     .into()
 }
 
-fn assigned(role: &str, member: &str, name: &str) -> Body {
+pub(crate) fn assigned(role: &str, member: &str, name: &str) -> Body {
     Assigned {
         role: role.into(),
         member: member.into(),

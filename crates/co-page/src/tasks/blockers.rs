@@ -23,7 +23,7 @@ pub struct OpenBlocker {
 }
 
 impl Reader {
-    /// The open blockers of `task`, in the order raised. One with any text that names what the page never shows is
+    /// The open blockers of `task`, in the order raised. One with any text, or the name of a member, that names what the page never shows is
     /// missing.
     pub(super) fn blockers(&self, task: &Task, repos: &[Repo]) -> Vec<OpenBlocker> {
         let open = task
@@ -42,9 +42,11 @@ impl Reader {
             ];
             let texts = texts.into_iter().chain(&blocker.options).map(String::as_str);
             let details = blocker.details.iter().flat_map(Details::texts);
-            (!self.screen.names(texts.chain(details), repos)).then(|| OpenBlocker {
+            let by = self.member(&raised.session);
+            let name = by.as_ref().map(MemberName::as_str);
+            (!self.screen.names(texts.chain(details).chain(name), repos)).then(|| OpenBlocker {
                 id: self.line(&blocker.id, repos),
-                by: self.member(&raised.session),
+                by,
                 what: self.line(&blocker.what, repos),
                 to: self.line(&blocker.to, repos),
                 since: raised.at,
