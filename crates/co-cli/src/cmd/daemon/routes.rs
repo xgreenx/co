@@ -43,10 +43,10 @@ use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
 use co_page::switches::Switched;
+use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
-use co_page::words::OwnerWords;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -425,12 +425,16 @@ impl<'d> Routes<'d> {
             buttons,
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            clock: self.clock.clone(),
         };
-        let words = OwnerWords {
+        let talk = TaskTalk {
+            store: store.clone(),
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            clock: self.clock.clone(),
         };
         let wishes = WishList {
             build: self.daemon.build.clone(),
@@ -463,7 +467,7 @@ impl<'d> Routes<'d> {
             Arc::new(open),
             Arc::new(switched),
             Arc::new(waits),
-            Arc::new(words),
+            Arc::new(talk),
         ]
     }
 }

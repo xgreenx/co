@@ -23,7 +23,7 @@ mod reader;
 pub mod roles;
 pub mod rows;
 pub mod switches;
+pub mod talk;
 pub mod tasks;
 pub mod waits;
 pub mod wishes;
-pub mod words;

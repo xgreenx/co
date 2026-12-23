@@ -131,7 +131,7 @@ pub struct Attempt<'a> {
 }
 
 impl State {
-    /// The points of the repo's people a merger answers or reads first: each newer than the last approval, and every
+    /// The points of the repo's people a merger answers or reads first: each written or edited since the last approval, and every
     /// one where no reviewer approved; those `seen` holds for are left out.
     fn open_points(&self, seen: impl Fn(At) -> bool) -> Vec<&Note> {
         let approvals = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
@@ -141,7 +141,9 @@ impl State {
             .max();
         let notes = self.standing.activity.notes.iter();
         notes
-            .filter(|note| note.asks() && approved.is_none_or(|approved| note.at > approved) && !seen(note.at))
+            .filter(|note| {
+                note.asks() && approved.is_none_or(|approved| note.since() > approved) && !seen(note.since())
+            })
             .collect()
     }
 

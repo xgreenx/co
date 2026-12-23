@@ -5,12 +5,14 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Blocker, Created, Line};
+use co_core::{Blocker, Clock, Created, Line};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, Record};
+use co_messages::messages::record::{Awaited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
 use co_page::waits::{OnOwner, OwnerWaits, WaitingHold};
+
+use jiff::Timestamp;
 
 use crate::button::Told;
 use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
@@ -18,6 +20,28 @@ use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
 /// A text that shows nothing of what turns it around, and carries its markup as it is.
 const TURNED: &str = "Open <b>the\u{202e} shop</b>\u{200b}";
 const PLAIN: &str = "Open <b>the shop</b>";
+
+/// The second of the day at which the list is read.
+const NOW: u32 = 600;
+
+/// A clock that stands at [`NOW`].
+struct Now;
+
+impl Clock for Now {
+    fn now(&self) -> Timestamp {
+        at(NOW).into()
+    }
+}
+
+/// Item `n` put off until the second `until`, or taken back.
+fn later(n: u32, until: Option<u32>) -> Record {
+    Record::AwaitedLater(AwaitedLater {
+        n,
+        at: at(NOW - 1),
+        until: until.map(at),
+        word: "W-0001".parse().expect("a word's number"),
+    })
+}
 
 /// Whole details on T-0001, with `undo`.
 pub(crate) fn details(undo: &str) -> Details {
@@ -95,6 +119,7 @@ impl Page {
             buttons,
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
+            clock: Arc::new(Now),
         }
     }
 }
@@ -128,6 +153,35 @@ fn an_item_comes_whole_with_who_asks() {
     let read: Option<Details> = serde_json::from_str(&shown).expect("the same shape");
     assert_eq!(read, Some(details("Close it again.")));
     assert_eq!((waits.hidden, waits.unread), (0, 0));
+}
+
+/// Break: count an item that is put off among those that wait, or leave one whose time has come among those put off.
+#[test]
+fn an_item_put_off_stands_apart_until_its_time_comes() {
+    let page = Page::open();
+    let names = [
+        "Pick a name",
+        "Pick a colour",
+        "Pick a shop",
+        "Pick a day",
+        "Pick a menu",
+        "Open T-0008",
+    ];
+    let mut records: Vec<Record> = (1..).zip(names).map(|(n, what)| item(n, what).into()).collect();
+    records.extend([
+        later(1, Some(NOW + 60)),
+        later(2, Some(NOW + 30)),
+        later(3, Some(NOW)),
+        later(4, Some(NOW + 60)),
+        later(4, None),
+        later(6, Some(NOW + 60)),
+    ]);
+    let waits = page.waits_with(records, Some(Told::Nothing));
+    let waiting: Vec<u32> = waits.items.iter().map(|item| item.n).collect();
+    let put_off: Vec<_> = waits.later.iter().map(|later| (later.item.n, later.until)).collect();
+    assert_eq!(waiting, [3, 4, 5]);
+    assert_eq!(put_off, [(2, at(NOW + 30)), (1, at(NOW + 60))]);
+    assert_eq!((waits.hidden, waits.later_hidden), (0, 1));
 }
 
 /// Break: list each blocker of a task, or those of a closed one.

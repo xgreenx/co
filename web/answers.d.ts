@@ -98,6 +98,10 @@ export interface Waits {
   lists: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** What the owner put off, the next to come back first: none of it waits. */
+  later: (Item & { until: string })[]
+  /** How many more are put off whose words stay out. */
+  later_hidden: number
   /** How many tasks have a log that cannot be read: more may wait there. */
   unread: number
 }

@@ -12,6 +12,8 @@ use co_github::{Activity, GitHub, Login, Note};
 const URL: &str = "https://github.com/acme/tools/pull/114";
 static OPENER: &Setting = &BOT_LOGIN;
 const NOW: &str = "2026-11-02T16:00:00+00:00";
+const WRITTEN: &str = "2026-10-06T10:00:00+00:00";
+const EDITED: &str = "2026-10-07T10:00:00+00:00";
 
 fn ago(days: f64) -> At {
     NOW.parse::<At>().expect("co's form of a time") - Duration::from_secs_f64(days * 86_400.0)
@@ -27,6 +29,7 @@ fn note(author: &str, days: f64, says: bool, bot: bool, member: bool) -> Note {
     Note {
         author: Login::from(author),
         at: ago(days),
+        edited: None,
         url: format!("{URL}#{author}-{days}"),
         bot,
         says,
@@ -98,13 +101,15 @@ fn raw(
     )
 }
 
-/// The activity `gh` answers for the PR.
+/// The activity `gh` answers for the PR, asked with the edit of each comment and review.
 fn read(pr: &str) -> Activity {
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#))]);
     let mut found = script
         .gh()
         .activity(&[URL.parse().expect("a PR link")])
         .expect("the activity");
+    let query = script.calls().concat().join(" ");
+    assert_eq!(query.matches("lastEditedAt").count(), 2, "{query}");
     found
         .remove(&URL.parse().expect("a PR link"))
         .expect("the PR's activity")
@@ -288,6 +293,36 @@ fn only_the_owners_login_signs_for_an_agent() {
         ..read.clone()
     };
     assert_eq!(signed.unanswered(), None);
+}
+
+/// A comment and a review say what they say since their last edit. Break: leave either edit out, or take it for the time
+/// it was written.
+#[test]
+fn a_note_says_what_it_says_since_its_last_edit() {
+    let edited = |post: String| {
+        let url = post.find(r#""url""#).expect("its page");
+        format!(r#"{}"lastEditedAt": "{EDITED}", {}"#, &post[..url], &post[url..])
+    };
+    let asks = comment("bo", WRITTEN, "why?", "MEMBER", "User");
+    let reviewed = review(Some(WRITTEN), "r1", 1);
+    let read = read(&raw(
+        (OPENER, "Bot"),
+        "NONE",
+        &[],
+        &[asks.clone(), edited(asks)],
+        &[reviewed.clone(), edited(reviewed)],
+    ));
+    let times: Vec<(At, At)> = read.notes.iter().map(|note| (note.at, note.since())).collect();
+    let [written, edited] = [WRITTEN, EDITED].map(|at| at.parse::<At>().expect("a time"));
+    assert_eq!(
+        times,
+        [
+            (written, written),
+            (written, edited),
+            (written, written),
+            (written, edited)
+        ]
+    );
 }
 
 /// Break: count a review with no time, or a bare approval with inline comments as saying nothing.

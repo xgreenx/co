@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
-use co_core::{At, PullRequestRef, RunRef, WATCHER, WordId};
+use co_core::details::Details;
+use co_core::{At, PullRequestRef, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
@@ -568,6 +569,12 @@ impl Mailroom {
         self.index.items.values()
     }
 
+    /// The task that the item `n` of the owner's list belongs to, on the list still or not; none for one of the whole
+    /// company.
+    pub fn task_of_item(&self, n: u32) -> Option<&TaskId> {
+        self.index.item_tasks.get(&n)
+    }
+
     /// The owner's list as it is read, in the order added.
     pub fn items(&self) -> impl Iterator<Item = Item> {
         self.awaited_items().map(|item| self.item(item))
@@ -1075,6 +1082,8 @@ struct Index {
     gate: Option<AskGate>,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
+    /// The task of each item that ever stood on that list, by the item's number.
+    item_tasks: BTreeMap<u32, TaskId>,
     /// Each time an item on it was put off or taken back, by its number.
     later: BTreeMap<u32, Vec<AwaitedLater>>,
     /// The number of the last item put on the owner's list; 0 before the first.
@@ -1203,11 +1212,13 @@ impl Index {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());
+                self.places(item.n, item.details.as_ref());
             }
             Record::AwaitedEdited(edited) => {
                 self.list_changes += 1;
                 if let Some(item) = self.items.get_mut(&edited.n) {
                     edited.write_on(item);
+                    self.places(edited.n, Some(&edited.details));
                 }
                 self.presses.edited(edited.n);
             }
@@ -1322,6 +1333,14 @@ impl Index {
             self.inbox(&member).reparked(event, &instead);
             self.waiting.entry(instead.clone()).or_default().push(member);
         }
+    }
+
+    /// Notes the task that `details` puts the item `n` in.
+    fn places(&mut self, n: u32, details: Option<&Details>) {
+        match details.and_then(|details| details.task.clone()) {
+            Some(task) => self.item_tasks.insert(n, task),
+            None => self.item_tasks.remove(&n),
+        };
     }
 
     /// The ask whose answer settles `id`: the last of the chain of hands from it. Each hand logs a newer id than the
