@@ -8,7 +8,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, WATCHER};
+use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, WATCHER, WordId};
 use co_session::session::SessionId;
 use co_store::publish::Stall;
 use jiff::Timestamp;
@@ -19,7 +19,8 @@ pub use crate::messages::record::MessageId;
 use crate::messages::record::{MeetingId, Sent};
 use crate::msg::shown::Shown;
 
-/// Who sends a message. On the wire it is the log's text: the member's session, `co-watch` or [`PANEL`].
+/// Who sends a message. On the wire it is the log's text: the member's session, `co-watch`, [`PANEL`] or the number of
+/// the owner's word.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Sender {
@@ -29,9 +30,11 @@ pub enum Sender {
     Watcher,
     /// The owner's members panel, through a member's launcher.
     Panel,
+    /// The owner, with this word from the page.
+    Owner(WordId),
 }
 
-/// A text that is no sender: neither a member's session, the watcher's name nor the panel's.
+/// A text that is no sender: neither a member's session, the watcher's name, the panel's nor a word's number.
 #[derive(Debug, Error)]
 #[error("{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}")]
 pub struct SenderError(String);
@@ -43,9 +46,10 @@ impl FromStr for Sender {
         match text {
             WATCHER => Ok(Sender::Watcher),
             panel if panel == PANEL => Ok(Sender::Panel),
-            session => session
+            text => text
                 .parse()
-                .map(Sender::Member)
+                .map(Sender::Owner)
+                .or_else(|_| text.parse().map(Sender::Member))
                 .map_err(|_| SenderError(text.to_owned())),
         }
     }
@@ -65,6 +69,7 @@ impl fmt::Display for Sender {
             Sender::Member(session) => session.fmt(f),
             Sender::Watcher => f.write_str(WATCHER),
             Sender::Panel => f.write_str(&PANEL),
+            Sender::Owner(word) => word.fmt(f),
         }
     }
 }
@@ -80,7 +85,8 @@ impl From<Sender> for String {
 pub struct Envelope {
     /// Its id.
     pub id: MessageId,
-    /// Who sent it: a member's session, which the daemon read from the socket's peer, or the watcher or the panel.
+    /// Who sent it: a member's session, which the daemon read from the socket's peer, or the watcher, the panel or the
+    /// owner.
     pub sender: Sender,
     /// The sender's name on the staff.
     pub name: MemberName,
@@ -142,13 +148,14 @@ pub struct Received {
 }
 
 impl Received {
-    /// `sent` as a session receives it, each recipient labelled by `label`. A recipient the log names by no session, an
+    /// `sent` as a session receives it, each recipient labelled by `label`; the owner, whom an answer goes to, is none. A recipient the log names by no session, an
     /// old task row keyed by a name, is left out of `to` and the labels, with a warning naming it.
     pub fn of(sent: &Sent, label: impl Fn(&str) -> String) -> Result<Received, SenderError> {
         let sender: Sender = sent.sender.parse()?;
         let (to, labels) = sent
             .to
             .iter()
+            .filter(|member| member.parse::<WordId>().is_err())
             .filter_map(|member| match member.parse::<CompanySession>() {
                 Ok(session) => Some((session, label(member))),
                 Err(e) => {

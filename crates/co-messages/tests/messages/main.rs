@@ -34,3 +34,4 @@ mod wait;
 mod whoami;
 mod wire;
 mod word;
+mod word_mail;

@@ -311,13 +311,13 @@ impl Look<'_> {
 }
 
 impl Heard for Look<'_> {
-    /// Every message, or while the owner's hold stands the managers' and the watcher's word of the hold alone; none
-    /// while the store does not read.
+    /// Every message, or while the owner's hold stands the owner's, the managers' and the watcher's word of the hold
+    /// alone; none while the store does not read.
     fn heard(&self, sent: &Sent) -> bool {
         let Some(company) = &self.company else {
             return false;
         };
-        if company.roster.hold.is_none() {
+        if company.roster.hold.is_none() || sent.word().is_some() {
             return true;
         }
         let managers = company.directory.roles.get(MANAGER);
