@@ -8,9 +8,10 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use super::log::{Log, LogError};
-use super::{FormId, Said, ShowRoute, Word};
+use super::{AskRoute, Asked, FormId, Said, ShowRoute, Word};
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
+use crate::button::Mark;
 
 /// The most characters the owner types into one form.
 const LONGEST: usize = 4_000;
@@ -95,6 +96,12 @@ pub enum NotSaid {
         /// Why.
         source: serde_json::Error,
     },
+    /// The sentence is not the one the owner read.
+    #[error("the sentence has changed since you read it")]
+    Reworded,
+    /// The sentence gives no mark.
+    #[error("the sentence gives no mark: {0}")]
+    Unmarked(serde_json::Error),
     /// The company's records do not read.
     #[error("{0}")]
     Records(Refusal),
@@ -147,9 +154,16 @@ impl Words {
         self.log()?.get(id).cloned()
     }
 
-    /// Writes down what the owner sent from `browser` with `form`, and answers it with its number. The same form sent
-    /// again answers the word it made, whatever has changed since. Nothing is written for a word that is refused.
-    pub fn say(&self, browser: &str, form: FormId, word: Word) -> Result<Said, NotSaid> {
+    /// The sentence `word` makes now, with its mark; refused for a word that can't be said.
+    pub fn ask(&self, word: Word) -> Result<Asked, NotSaid> {
+        let word = word.tidy()?;
+        self.asked(&word, &*self.log()?, self.clock.now())
+    }
+
+    /// Writes down what the owner sent from `browser` with `form`, and answers it with its number; `mark` is that of the
+    /// sentence the owner read. The same form sent again answers the word it made, whatever has changed since. Nothing is
+    /// written for a word that is refused.
+    pub fn say(&self, browser: &str, form: FormId, mark: &Mark, word: Word) -> Result<Said, NotSaid> {
         let word = word.tidy()?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
@@ -162,20 +176,29 @@ impl Words {
         if word != Word::Stop && log.lately(browser, now) >= MOST {
             return Err(NotSaid::Often);
         }
-        let sentence = word.sentence(&self.about(&word, &log, now)?);
-        if self.approvals.split_secret(&sentence).is_some() {
-            return Err(NotSaid::Secret);
+        let asked = self.asked(&word, &log, now)?;
+        if asked.mark != *mark {
+            return Err(NotSaid::Reworded);
         }
         let said = Said {
             id: log.next(),
             form,
             at: now.into(),
             browser: browser.to_owned(),
-            sentence,
+            sentence: asked.sentence,
             word: Some(word),
         };
         log.add(said.clone())?;
         Ok(said)
+    }
+
+    /// The sentence `word` makes, where nothing it says or names refuses it.
+    fn asked(&self, word: &Word, log: &Log, now: Timestamp) -> Result<Asked, NotSaid> {
+        let sentence = word.sentence(&self.about(word, log, now)?);
+        match self.approvals.split_secret(&sentence) {
+            Some(_) => Err(NotSaid::Secret),
+            None => Asked::of(word, sentence).map_err(NotSaid::Unmarked),
+        }
     }
 
     /// What `word` answers or takes back, in words, empty for any other; refused where it names something that isn't
@@ -280,5 +303,11 @@ impl Word {
             }
         }
         Ok(self)
+    }
+}
+
+impl Answer<AskRoute> for Arc<Words> {
+    fn answer(&self, _: &Asking, word: Word) -> Result<Asked, Refusal> {
+        self.ask(word).map_err(|e| Refusal::new(e.to_string()))
     }
 }

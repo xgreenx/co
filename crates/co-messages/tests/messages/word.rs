@@ -82,7 +82,7 @@ impl Desk {
 
     /// Says `word` with the form `form`.
     fn say(&self, form: u8, word: Word) -> Result<Said, NotSaid> {
-        self.words.say(SAFARI, self::form(form), word)
+        self.words.press(SAFARI, form, word)
     }
 
     /// The sentence `word` makes, with the form `form`.
@@ -93,6 +93,19 @@ impl Desk {
     /// The log's text.
     fn log(&self) -> String {
         fs::read_to_string(self.folder.path().join("words.jsonl")).expect("the log")
+    }
+}
+
+/// The owner's way through a form.
+trait Press {
+    /// Reads the sentence `word` makes, then says it from `browser` with the form `form`.
+    fn press(&self, browser: &str, form: u8, word: Word) -> Result<Said, NotSaid>;
+}
+
+impl Press for Words {
+    fn press(&self, browser: &str, form: u8, word: Word) -> Result<Said, NotSaid> {
+        let asked = self.ask(word.clone())?;
+        self.say(browser, self::form(form), &asked.mark, word)
     }
 }
 
@@ -228,25 +241,35 @@ fn only_what_the_owner_typed_is_quoted_as_typed() {
 #[test]
 fn the_same_form_sent_twice_is_written_once() {
     let desk = Desk::open();
-    let first = desk.say(1, answer("Which colour?", "Blue.")).expect("written");
+    let blue = || answer("Which colour?", "Blue.");
+    let read = desk.words.ask(blue()).expect("a sentence").mark;
+    let first = desk.words.say(SAFARI, form(1), &read, blue()).expect("written");
     *desk.studio.item.lock().expect("the item") = None;
-    assert_eq!(
-        desk.say(1, answer("Which colour?", "Blue.")).expect("the same word"),
-        first
-    );
-    assert_eq!(
-        desk.again()
-            .say(SAFARI, form(1), answer("Which colour?", "Blue."))
-            .expect("the same word"),
-        first
-    );
+    for words in [&desk.words, &desk.again()] {
+        let again = words.say(SAFARI, form(1), &read, blue()).expect("the same word");
+        assert_eq!(again, first);
+    }
     assert_eq!(desk.log().lines().count(), 1);
-    let other = desk.say(1, line("Something else."));
-    assert!(matches!(other, Err(NotSaid::Sent(sent)) if sent == first.id));
-    let elsewhere = desk
-        .words
-        .say("a phone, Safari", form(1), answer("Which colour?", "Blue."));
-    assert!(matches!(elsewhere, Err(NotSaid::Sent(sent)) if sent == first.id));
+    for (browser, word) in [(SAFARI, line("Something else.")), ("a phone, Safari", blue())] {
+        let other = desk.words.say(browser, form(1), &read, word);
+        assert!(matches!(other, Err(NotSaid::Sent(sent)) if sent == first.id));
+    }
+}
+
+/// Break: compare no mark of the sentence, and a word goes that reads otherwise than the page showed it.
+#[test]
+fn a_word_goes_only_as_the_owner_read_it() {
+    let desk = Desk::open();
+    let read = desk.words.ask(line(" Look here. ")).expect("a sentence");
+    assert_eq!(read.sentence, "Look here.");
+    let other = desk.words.say(SAFARI, form(1), &read.mark, line("Look there."));
+    assert!(matches!(other, Err(NotSaid::Reworded)));
+    let stop = desk.words.say(SAFARI, form(1), &read.mark, Word::Stop);
+    assert!(matches!(stop, Err(NotSaid::Reworded)));
+    assert_eq!(desk.log(), "");
+    desk.words
+        .say(SAFARI, form(1), &read.mark, line("Look here."))
+        .expect("as read");
 }
 
 /// Break: compare no mark, and "Yes." answers a question the owner never read.
@@ -355,7 +378,7 @@ fn a_browser_says_ten_words_a_minute_and_always_stop() {
     }
     assert!(matches!(desk.say(11, line("Look here.")), Err(NotSaid::Often)));
     desk.words
-        .say("a phone, Safari", form(12), line("Look here."))
+        .press("a phone, Safari", 12, line("Look here."))
         .expect("another browser");
     desk.say(13, Word::Stop).expect("a stop is always written");
     *desk.clock.0.lock().expect("the clock") += SignedDuration::from_mins(1);
@@ -370,7 +393,7 @@ fn a_word_keeps_its_number_over_a_restart() {
     let words = desk.again();
     assert_eq!(first.id, id("W-0001"));
     assert_eq!(words.get(first.id).expect("the first word"), first);
-    let second = words.say(SAFARI, form(2), next()).expect("written");
+    let second = words.press(SAFARI, 2, next()).expect("written");
     assert_eq!(second.id, id("W-0002"));
     assert!(matches!(words.get(id("W-0003")), Err(NotSaid::NoWord(_))));
 }
@@ -388,7 +411,7 @@ fn a_line_cut_short_as_the_daemon_stopped_is_dropped() {
     assert_eq!(desk.log(), whole);
     assert_eq!(words.get(first.id).expect("the first word"), first);
     assert_eq!(
-        words.say(SAFARI, form(2), line("Look there.")).expect("sent again").id,
+        words.press(SAFARI, 2, line("Look there.")).expect("sent again").id,
         id("W-0002")
     );
 }
@@ -410,10 +433,7 @@ fn a_log_with_a_line_taken_out_shows_and_takes_no_word() {
     fs::write(desk.folder.path().join("words.jsonl"), kept.join("\n") + "\n").expect("the log");
     let words = desk.again();
     assert!(matches!(words.get(id("W-0001")), Err(NotSaid::Closed(_))));
-    assert!(matches!(
-        words.say(SAFARI, form(4), Word::Stop),
-        Err(NotSaid::Closed(_))
-    ));
+    assert!(matches!(words.press(SAFARI, 4, Word::Stop), Err(NotSaid::Closed(_))));
 }
 
 /// Break: append without a look at the file, and a line written by hand becomes the word before the next.

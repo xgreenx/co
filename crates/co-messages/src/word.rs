@@ -253,6 +253,35 @@ impl Said {
     }
 }
 
+/// What the owner reads before a word goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    /// The sentence the form makes.
+    pub sentence: String,
+    /// The mark of the form and its sentence.
+    pub mark: Mark,
+}
+
+impl Asked {
+    /// `sentence`, which `word` makes.
+    fn of(word: &Word, sentence: String) -> Result<Asked, serde_json::Error> {
+        let mark = Mark::of(&(word, &sentence))?;
+        Ok(Asked { sentence, mark })
+    }
+}
+
+/// `word.ask`: the sentence a form makes, as the owner reads it before it is said. It writes nothing, and refuses what
+/// saying it would.
+pub struct AskRoute;
+
+impl Route for AskRoute {
+    const NAME: &'static str = "word.ask";
+    type Ask = Word;
+    type Answer = Asked;
+    const WRITES: bool = false;
+}
+
 /// `word.show`: the owner's word of a number, for any member. No route writes one.
 pub struct ShowRoute;
 
