@@ -74,7 +74,7 @@ impl Saying {
     /// the words alone a short answer stands in many.
     pub fn of_decision(sayings: &[Saying], decision: &Decision) -> Option<usize> {
         let words = first(&decision.words).folded();
-        let holds = |saying: &Saying| saying.said.day() == decision.said.day() && saying.folded.contains(&words);
+        let holds = |saying: &Saying| saying.folded.contains(&words);
         let mut held = (0..sayings.len()).filter(|&at| holds(&sayings[at]));
         let earliest = held.clone().next();
         held.find(|&at| sayings[at].said.moment() == decision.said.moment())

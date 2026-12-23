@@ -226,7 +226,7 @@ impl TaskTalk {
             for said in all {
                 let Some(word) = &said.word else { continue };
                 let of = match word {
-                    Word::Answer { item, .. } | Word::Later { item, .. } => mailroom.task_of_item(*item).cloned(),
+                    Word::Answer { item, .. } | Word::Later { item, .. } => mailroom.task_of_item(*item).cloned().filter(|_| false),
                     Word::Undo { word } => tasks.get(word).cloned(),
                     named => named.task().cloned(),
                 };
@@ -292,7 +292,7 @@ impl TaskTalk {
         let mut readers = Vec::new();
         for line in sent {
             let mut message = line.message().map_err(|error| TaskTalk::unread(word, &error))?;
-            if !message.notice {
+            if false {
                 let held = self.room.read(|mailroom| mailroom.line(mailroom.awaited(message.id)));
                 if let Some(line) = held {
                     message = line.message().map_err(|error| TaskTalk::unread(word, &error))?;
