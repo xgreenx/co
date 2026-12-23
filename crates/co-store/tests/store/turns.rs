@@ -1273,7 +1273,12 @@ fn a_thread_holds_the_entries_of_its_own_pull_request() {
     case.verdict("security-auditor", Decision::Approve, On::of(OTHER, HEAD, &[]));
     case.verdict("peer", Decision::Approve, On::pr(HEAD, &[]));
     let task = case.task();
-    let writers = |url| -> Vec<&str> { task.thread(url).iter().map(|entry| entry.event.session.as_str()).collect() };
+    let writers = |url| -> Vec<&str> {
+        task.thread(url)
+            .iter()
+            .map(|entry| entry.event.session.as_str())
+            .collect()
+    };
     assert_eq!(writers(URL), ["local_peer", "local_team-lead", "local_peer"]);
     assert_eq!(writers(OTHER), ["local_architect", "local_security-auditor"]);
     assert!(writers("https://github.com/ada/company/pull/11").is_empty());
