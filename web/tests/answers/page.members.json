@@ -1,0 +1,28 @@
+[
+  {
+    "name": "dev-1",
+    "role": "developer",
+    "working": true,
+    "since": "2026-05-04T10:00:00Z",
+    "said": {
+      "task": "T-0001",
+      "text": "The calendar shows the days without delivery."
+    }
+  },
+  {
+    "name": "dev-2",
+    "role": "developer",
+    "working": false,
+    "since": "2026-05-04T09:00:00Z",
+    "said": {
+      "task": "T-0004",
+      "text": "The scans are sorted by year."
+    }
+  },
+  {
+    "name": "rev-1",
+    "role": "reviewer",
+    "working": true,
+    "since": "2026-05-04T10:20:00Z"
+  }
+]
