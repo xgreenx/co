@@ -115,7 +115,7 @@ card.addEventListener('cancel', (event) => {
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
   drawView()
-  if (view === 'versions' && running) void take('versions', 'versions.read', running.signal).catch(() => {})
+  if (view === 'versions') readVersions()
   drawCard()
   const key = named()
   if (key) list.show(key)
@@ -134,6 +134,20 @@ async function take(part, route, signal) {
   draw()
 }
 
+/** The last ask for the versions. @type {AbortController | undefined} */
+let asked
+
+/**
+ * Reads the versions beside the other parts, since the daemon may look at GitHub first. No mark tells of a new one, so
+ * an open view asks along with the others, and the daemon keeps its answer.
+ */
+function readVersions() {
+  asked?.abort()
+  if (!running) return
+  asked = new AbortController()
+  take('versions', 'versions.read', AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+}
+
 /** @param {AbortSignal} signal */
 async function live(signal) {
   while (!signal.aborted) {
@@ -141,7 +155,8 @@ async function live(signal) {
       const next = await follow(marks, signal)
       const held = marks
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
-        // What may be shown has changed: nothing read before stays.
+        // What may be shown has changed: nothing read before stays, nor what is on its way.
+        asked?.abort()
         parts = {}
         marks = undefined
         draw()
@@ -149,11 +164,8 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
-      await Promise.all([
-        ...moved.map(([part, route]) => take(part, route, signal)),
-        // No mark tells of a new version, so an open view reads along with the others; the daemon keeps the answer.
-        ...(view === 'versions' ? [take('versions', 'versions.read', signal)] : []),
-      ])
+      if (view === 'versions') readVersions()
+      await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
     } catch {

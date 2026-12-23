@@ -4,7 +4,7 @@ test('the versions of both networks stand side by side', async ({ company, page 
   await company.open()
   await page.getByRole('link', { name: 'Versions' }).click()
   const view = page.getByRole('region', { name: 'Versions' })
-  await expect(view.getByRole('heading')).toHaveText('2 of 4 differ, 1 not known')
+  await expect(view.getByRole('heading')).toHaveText('2 of the 4 shown differ, 1 not known')
   await expect(view.locator('tbody tr')).toHaveText([
     'shop1.4.01.4.0',
     /^timetabletestnet is ahead by 2 releasesmay stay so until 1 Jun: the new stops open in June, dev-2 acme\/site\/pull\/92\.2\.02\.0\.0$/,
@@ -34,7 +34,7 @@ test('one version on both networks is no difference', async ({ company, page }) 
   const { report } = company.answers['versions.read']!
   report!.images = report!.images.filter(({ state }) => state === 'same')
   await company.open('/#versions')
-  await expect(page.locator('#versions h2')).toHaveText('Testnet and mainnet: the same')
+  await expect(page.locator('#versions h2')).toHaveText('1 shown are the same')
 })
 
 test('versions without a report or an answer say so', async ({ company, page }) => {
@@ -45,4 +45,24 @@ test('versions without a report or an answer say so', async ({ company, page }) 
   await expect(page.locator('#read')).toContainText('Read at')
   company.move('store')
   await expect(page.locator('#versions')).toHaveText('The versions have no answer now.')
+})
+
+test('versions that take long hold nothing else up, and do not come after the list has changed', async ({ company, page }) => {
+  const slow = Promise.withResolvers<void>()
+  company.held['versions.read'] = slow.promise
+  await company.open('/#versions')
+  await expect(page.locator('#read')).toContainText('Read at')
+  await expect(page.locator('#versions')).toHaveText('Reading the versions…')
+  company.answers['page.waits']!.items.shift()
+  company.move('waits')
+  await expect(page.locator('#count b')).toHaveText('4')
+
+  const { report } = company.answers['versions.read']!
+  report!.images = report!.images.filter(({ name }) => name !== 'scanner')
+  company.held = {}
+  company.move('unnamed')
+  await expect(page.locator('#versions tbody tr')).toHaveCount(3)
+  slow.resolve()
+  await page.getByRole('link', { name: 'Tasks' }).click()
+  await expect(page.locator('#versions tbody tr')).toHaveCount(3)
 })

@@ -32,10 +32,11 @@ const apart = ({ state }) => state !== 'same' && state !== 'unparsed'
 
 /** @param {Image[]} images */
 function sum(images) {
+  if (!images.length) return 'No image is shown'
   const differ = images.filter(apart).length
   const unknown = images.filter(({ state }) => state === 'unparsed').length
   return [
-    differ ? `${differ} of ${images.length} differ` : 'Testnet and mainnet: the same',
+    differ ? `${differ} of the ${images.length} shown differ` : `${images.length - unknown} shown are the same`,
     ...(unknown ? [`${unknown} not known`] : []),
   ].join(', ')
 }
