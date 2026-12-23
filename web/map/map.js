@@ -91,6 +91,14 @@ export function map(place, open) {
     )
   }
 
+  /** Puts a planet behind another; one that is there already keeps its flight and the focus. */
+  function put(/** @type {HTMLElement} */ button, /** @type {HTMLElement} */ last) {
+    const next = last.nextSibling
+    if (next === button) return
+    if (button.isConnected && 'moveBefore' in world) world.moveBefore(button, next)
+    else world.insertBefore(button, next)
+  }
+
   /** What the corner with its buttons covers of the sky. */
   function covered() {
     const width = corner.offsetWidth / 2
@@ -117,12 +125,15 @@ export function map(place, open) {
       drawnPlanets.delete(id)
     }
     // The keyboard goes from orbit to orbit, as the tasks come.
+    /** @type {HTMLElement} */
+    let last = sun
     for (const task of shown) {
       const at = now.at.get(task.id)
       if (!at) continue
       const one = drawnPlanets.get(task.id) ?? planet(() => open(task.id))
-      if (!drawnPlanets.has(task.id)) world.append(one.button)
       drawnPlanets.set(task.id, one)
+      put(one.button, last)
+      last = one.button
       const waits = asks.get(task.id) ?? 0
       one.update(task, waits, at)
       one.button.dataset.task = task.id
