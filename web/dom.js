@@ -75,6 +75,14 @@ export function linked(text) {
 }
 
 /**
+ * The way to a page on GitHub; none for any other address.
+ * @param {string} address
+ * @param {string} [words]
+ */
+export const onGitHub = (address, words = 'Open it on GitHub') =>
+  address.startsWith(GITHUB) ? [el('p', '', away(address, words))] : []
+
+/**
  * The button for what ends a question: a merge, or a run that waits for a yes. It opens it on GitHub.
  * @param {string} address
  */
