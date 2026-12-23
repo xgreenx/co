@@ -1,7 +1,7 @@
 //! `FakeGitHub`, a `GitHub` answered from maps a test fills, or from a local repository for commits and compares; and
 //! `ScriptedGh`, a `gh` program that records each call and prints the answers a test gave, for the live `Gh`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -113,6 +113,8 @@ pub struct FakeGitHub {
     pub settled: BTreeMap<String, Settlement>,
     /// Each PR's merge state by its link.
     pub merge_state: BTreeMap<String, MergeState>,
+    /// What the first reads of the PRs' merge states answer, one each, in place of `merge_state`.
+    pub merge_states_first: Mutex<VecDeque<BTreeMap<String, MergeState>>>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
     /// How each run stands, by its link; one not here is not found.
@@ -562,7 +564,10 @@ impl GitHub for FakeGitHub {
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
-        self.by_pr(Batch::MergeStates, &self.merge_state, prs)
+        let mut firsts = self.merge_states_first.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = firsts.pop_front();
+        drop(firsts);
+        self.by_pr(Batch::MergeStates, first.as_ref().unwrap_or(&self.merge_state), prs)
     }
 
     /// The branch and tip of each of `prs`, a PR with no tip given at its branch's own.
