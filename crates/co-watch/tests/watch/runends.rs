@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use crate::duties::Desk;
 
-const NOW: &str = "2026-12-18T00:00:00Z";
+const NOW: &str = "2026-12-18T00:00:00+00:00";
 const ADA: &str = "dry-ada";
 
 /// A desk with one more member, and a queue.
