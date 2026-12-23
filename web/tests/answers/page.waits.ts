@@ -9,6 +9,7 @@ export const waits: Waits = {
       what: 'Offer delivery on Sundays?',
       recommend: 'yes',
       since: '2026-05-04T09:30:00Z',
+      mark: 'a1',
       details: {
         task: 'T-0001',
         step: 'The calendar is built; Sunday is its last open day.',

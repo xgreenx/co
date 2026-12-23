@@ -5,7 +5,7 @@ const LONGEST_WAIT_MS = 75_000
 /** A press is answered before its act ends. */
 const PRESS_MS = 20_000
 
-/** @import { Marks, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
+/** @import { Marks, Press, AskedWord, PressedList, ReadyList, SaidWord, Sent, Stand, Word, WordSent } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none.
@@ -49,10 +49,20 @@ export const press = (press) => send({ send: 'press', ...press })
 
 /**
  * Several at once, or how a list that stopped goes on.
- * @param {Exclude<Sent, { send: 'press' }>} sent
+ * @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent
  * @returns {Promise<PressedList>}
  */
 export const pressList = (sent) => send(sent)
 
 /** The question for several, in the order they run. @param {number[]} items @returns {Promise<ReadyList>} */
 export const askList = (items) => read(`press.ask?items=${items.join(',')}`, AbortSignal.timeout(PRESS_MS))
+
+/**
+ * The sentence of a word. It goes as a body: an address is kept in more places than the owner's words belong in.
+ * @param {Word} word
+ * @returns {Promise<AskedWord>}
+ */
+export const askWord = (word) => send({ send: 'ask', word })
+
+/** The owner's word, once its sentence was read. @param {WordSent} sent @returns {Promise<SaidWord>} */
+export const say = (sent) => send({ send: 'word', ...sent })

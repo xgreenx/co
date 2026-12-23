@@ -5,13 +5,15 @@ import { waiting, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
 /** @import { buttons } from './press.js' */
+/** @import { forms } from './say/say.js' */
 
 /**
  * @param {HTMLElement} view
  * @param {ReturnType<typeof buttons>} acts
  * @param {HTMLElement} above what stands over the list
+ * @param {ReturnType<typeof forms>} says
  */
-export function waits(view, acts, above) {
+export function waits(view, acts, above, says) {
   const place = el('div', '')
   /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement }>} */
   const drawn = new Map()
@@ -63,7 +65,7 @@ export function waits(view, acts, above) {
         what.textContent = wait.what
         const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
         task.textContent = its ? called(its) : ''
-        const fresh = el('div', '', ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)))
+        const fresh = el('div', '', ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
         // The same words stay as they are, and with them the focus on a link.
         if (!fresh.isEqualNode(body)) {
           const focused = body.contains(document.activeElement)

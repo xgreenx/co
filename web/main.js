@@ -7,7 +7,8 @@ import { buttons } from './press.js'
 import { priorities } from './priorities.js'
 import { question } from './question.js'
 import { roles } from './roles.js'
-import { askList, follow, press, pressList, read } from './source.js'
+import { forms } from './say/say.js'
+import { askList, askWord, follow, press, pressList, read, say } from './source.js'
 import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
@@ -40,7 +41,9 @@ const look = () =>
 const acts = buttons(press, look, draw, second)
 const several = el('div', 'several')
 const lists = together(several, askList, pressList, look, second)
-const list = waitsPage(byId('waits'), acts, several)
+const says = forms(askWord, say)
+byId('say').append(...says.company())
+const list = waitsPage(byId('waits'), acts, several, says)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
 const setups = roles(byId('roles'))
@@ -124,6 +127,7 @@ function drawCard() {
   // A new answer must not take the keyboard's place away: the card's one button gets it back.
   const focused = card.contains(document.activeElement) && document.activeElement !== card
   fill(card, task, parts, close)
+  card.append(says.task(task, parts))
   if (!card.open) card.showModal()
   else if (focused) card.querySelector('button')?.focus({ preventScroll: true })
 }

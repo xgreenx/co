@@ -103,6 +103,8 @@ export interface Item {
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** The digest of the item as it is read here: an answer to one that has changed since carries another. */
+  mark?: string | null
   /** Where its button stands; none for an item that no press ends. */
   stand?: Stand | null
 }
@@ -145,10 +147,37 @@ export type Sent =
   | { send: 'press_list'; items: number[]; mark: string }
   /** Run the item a list stopped at, as it was read now, then the rest. */
   | { send: 'go_on'; list: number; press: Press }
+  /** The sentence of a word; nothing is written down. */
+  | { send: 'ask'; word: Word }
+  | ({ send: 'word' } & WordSent)
   /** Leave the item a list stopped at, and run the rest. */
   | { send: 'skip'; list: number; item: number }
   /** Start no more of a list. */
   | { send: 'end'; list: number }
+
+/** What the owner says with a form. */
+export type Word =
+  | { says: 'answer'; item: number; mark: string; text: string }
+  | { says: 'task'; text: string }
+  | { says: 'line'; to: string; text: string }
+  | { says: 'staff'; role: string; more: boolean }
+  | { says: 'assign'; member: string; task: string }
+  | { says: 'orbit'; task: string; to: Orbit }
+  | { says: 'stop' }
+  | { says: 'later'; item: number; until: string }
+
+/** A word as it goes out, once its sentence was read. */
+export interface WordSent {
+  /** The number this page drew for the form. */
+  form: string
+  word: Word
+  /** The digest of the sentence that was read. */
+  mark: string
+}
+
+/** A refusal is one line for the owner. */
+export type AskedWord = { ask: { sentence: string; mark: string } } | { refused: string }
+export type SaidWord = { said: { id: string; sentence: string } } | { refused: string }
 
 /** `press.ask`: the question for several, with each of them in full, in the order they run. */
 export interface ReadyList {

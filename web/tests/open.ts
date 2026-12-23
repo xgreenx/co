@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { PressedList, ReadyList, Sent, Stand } from '../answers.js'
+import type { AskedWord, PressedList, ReadyList, SaidWord, Sent, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
@@ -18,7 +18,7 @@ export class Company {
   /** What the page sent. */
   sent: Sent[] = []
   /** Answers a press; none where nobody does. */
-  press: (sent: Sent) => Stand | PressedList | undefined = () => undefined
+  press: (sent: Sent) => Stand | PressedList | AskedWord | SaidWord | undefined = () => undefined
   /** The question for several. */
   ask: (items: number[]) => ReadyList | undefined = () => undefined
   private asked: string[] = []

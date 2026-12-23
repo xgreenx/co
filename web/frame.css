@@ -97,6 +97,13 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 .again ol > li { margin-top: 1rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
 .again .buttons { margin-top: 1rem; }
 .again h2 { margin: 0; font-size: var(--t-ask); line-height: 1.3; }
+.says { margin-top: 0.9rem; }
+.say fieldset { display: grid; gap: 0.8rem; margin: 0.8rem 0 0; padding: 0; border: 0; }
+.say label { display: grid; gap: 0.3rem; }
+.say :is(textarea, select, input) { box-sizing: border-box; width: 100%; min-height: var(--touch); padding: 0.6rem 0.8rem; border: 1px solid var(--rim); border-radius: 0.8rem; background: var(--ground); color: var(--ink); font: inherit; }
+.say small { display: block; margin-top: 0.9rem; }
+.say .goes { margin: 0.4rem 0 0; overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: isolate; }
+.say mark { padding: 0 0.2rem; border-radius: 0.3rem; background: var(--you); color: var(--ground); font-size: 0.75em; }
 .again::backdrop { background: var(--shade); }
 
 /* On a phone the first question lies under the thumb, over the tasks. */

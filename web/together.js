@@ -12,7 +12,7 @@ const MOST = 32
 /**
  * @param {HTMLElement} place
  * @param {(items: number[]) => Promise<ReadyList>} read the question for these, in this order
- * @param {(sent: Exclude<Sent, { send: 'press' }>) => Promise<PressedList>} send
+ * @param {(sent: Exclude<Sent, { send: 'press' | 'ask' | 'word' }>) => Promise<PressedList>} send
  * @param {() => Promise<void>} look reads the items anew
  * @param {ReturnType<typeof question>} second
  */
@@ -31,7 +31,7 @@ export function together(place, read, send, look, second) {
   const markOf = (/** @type {number} */ n) => next(items.find((item) => item.n === n)?.stand)?.mark
   const what = (/** @type {number} */ n) => items.find((item) => item.n === n)?.what ?? `Number ${n}`
 
-  /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' }>} sent */
+  /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent */
   async function go(sent) {
     busy = true
     note = ''
