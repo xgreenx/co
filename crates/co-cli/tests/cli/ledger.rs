@@ -806,9 +806,9 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     Ok(())
 }
 
-/// A live note answers whoever asks, nearest first, with its roles and its source, the decisions after the nearest; its topic
-/// stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at the asker's roles, or
-/// print every note first.
+/// A live note answers whoever asks, with its roles and its source: the nearest before the owner's decisions, the others
+/// after them. Its topic stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at
+/// the asker's roles, or print every note first.
 #[test]
 fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
