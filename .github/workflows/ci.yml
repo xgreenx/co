@@ -154,6 +154,12 @@ jobs:
         if: steps.page.outputs.untouched != 'yes'
         run: npm run check
 
+      - name: Pack three.js from its locked package again, and compare
+        if: steps.page.outputs.untouched != 'yes'
+        run: |
+          npm run three
+          git diff --exit-code three/three.js
+
       - name: Install Chromium and WebKit
         if: steps.page.outputs.untouched != 'yes'
         run: npx playwright install --with-deps chromium webkit

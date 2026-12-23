@@ -1,13 +1,14 @@
 //! `co pr merge`: a PR merged at the head its merger names, once what a merge can miss is read: an open point of a
 //! person, a failed check, a hold, a head that moved.
 
-use std::fmt::{self, Display, Formatter};
 use std::thread;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, Decision, GateName, MANAGER, MergedBy, PrState, PullRequestRef, Refusal, Sha};
-use co_github::{FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState};
+use co_core::{
+    AskedMethod, Changed, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
+};
+use co_github::{GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
@@ -153,49 +154,6 @@ pub struct Attempt<'a> {
     pub merged: Result<MergeMethod, Refusal>,
 }
 
-/// The files a change to which the owner may have to allow first.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Guarded {
-    /// Who reviews: every change waits for the owner's yes.
-    Reviewers,
-    /// What the repo's CI runs: one that affects production does.
-    Ci,
-}
-
-impl Guarded {
-    /// What `path` is of; none for every other file.
-    fn of(path: &str) -> Option<Guarded> {
-        match path.rsplit('/').next() {
-            Some("CODEOWNERS") => Some(Guarded::Reviewers),
-            _ => path.starts_with(".github/").then_some(Guarded::Ci),
-        }
-    }
-
-    /// Why a PR's `files`, by their new and old paths, stop its merge until read: a line for each kind it changes.
-    fn stops(files: &[FileDiff]) -> impl Iterator<Item = String> {
-        [Guarded::Reviewers, Guarded::Ci].into_iter().filter_map(|kind| {
-            let paths: Vec<&str> = files
-                .iter()
-                .flat_map(FileDiff::paths)
-                .filter(|path| Guarded::of(path) == Some(kind))
-                .collect();
-            (!paths.is_empty()).then(|| format!("{kind}: {}", paths.join(", ")))
-        })
-    }
-}
-
-impl Display for Guarded {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "it waits for {OWNER}'s yes")?;
-        match self {
-            Guarded::Reviewers => Ok(()),
-            Guarded::Ci => {
-                f.write_str(" if it affects production: deploys, releases, production credentials or environments")
-            }
-        }
-    }
-}
-
 impl State {
     /// The points of the repo's people a merger answers or reads first: each newer than the last approval, and every
     /// one where no reviewer approved.
@@ -224,6 +182,17 @@ impl State {
         (!named.is_empty()).then(|| named.join(", "))
     }
 
+    /// Whether the last verdict of a reviewer in `role` approves `sha` and carries `check`.
+    fn said(&self, sha: &Sha, role: &str, check: &str) -> bool {
+        let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
+        last.any(|verdict| {
+            verdict.role == role
+                && verdict.decision == Decision::Approve
+                && verdict.sha == sha.as_str()
+                && verdict.checks.iter().any(|said| said == check)
+        })
+    }
+
     /// Whether the manager holds the merge: their last verdict asks for changes at the PR's head.
     fn held(&self) -> bool {
         let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
@@ -242,8 +211,8 @@ impl State {
         }
     }
 
-    /// What whoever merges reads first, the PR changing `files`.
-    pub(crate) fn unread(&self, files: &[FileDiff]) -> impl Iterator<Item = String> {
+    /// What whoever merges reads first.
+    pub(crate) fn unread(&self) -> impl Iterator<Item = String> {
         let points: String = self
             .open_points()
             .into_iter()
@@ -253,7 +222,7 @@ impl State {
         let objections = self.objections();
         let objections = objections.map(|reviewers| format!("changes asked, with no verdict since: {reviewers}"));
         let owed = [points, objections, self.owed_checks()];
-        owed.into_iter().flatten().chain(Guarded::stops(files))
+        owed.into_iter().flatten()
     }
 
     /// What the checks still owe: the failed ones by name, those billing kept from starting aside, that they failed
@@ -347,14 +316,15 @@ impl Company<'_> {
     }
 
     /// Whether this session may merge `request`'s PR now, from `state` and what `github` tells of its reviews and its
-    /// repository. Refused for a session that is no owner of the merge gate, in a repo the owner merges, and while one
-    /// of its [`Company::stops`] stands.
+    /// files. Refused for a change the owner merges, for a session that is no owner of the merge gate, and while one of
+    /// its [`Company::stops`] stands.
     pub fn mergeable<'r>(
         &self,
         github: &impl GitHub,
         request: &'r MergeRequest,
         state: &State,
     ) -> Result<Mergeable<'r>, CompanyError> {
+        self.company_merges(github, request, state)?;
         self.may_merge(&request.pr)?;
         let stops = self.stops(github, request, state)?;
         if let Some(refusal) = Stop::refusal(&stops, &request.pr) {
@@ -365,11 +335,10 @@ impl Company<'_> {
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
-    /// reviews and files. For good: it is not open or at another head than `state`'s, and then nothing else is told;
+    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told;
     /// it is held back, stacked, or goes into a branch that is not the repo's default; GitHub blocks it; a person's
     /// changes request or the manager's changes at its head stand. To be read, and left out once `request` says it
-    /// was: open points, a reviewer's standing changes, checks that failed or still run, and files whose change the
-    /// owner allows. An error while GitHub has not worked out whether it merges and nothing else stops it for good.
+    /// was: open points, a reviewer's standing changes, and checks that failed or still run. An error while GitHub has not worked out whether it merges and nothing else stops it for good.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -421,8 +390,7 @@ impl Company<'_> {
             )));
         }
         if !read {
-            let files = github.pr_files(pr)?;
-            stops.extend(state.unread(&files).map(|why| Stop::new(StopKind::ToRead, why)));
+            stops.extend(state.unread().map(|why| Stop::new(StopKind::ToRead, why)));
         }
         Ok(stops)
     }
@@ -439,19 +407,35 @@ impl Company<'_> {
         method.ok_or_else(|| Refusal::new(format!("{repo} allows no {asked}; {by} asks for one.")))
     }
 
-    /// Refused unless the company merges in `pr`'s repo, and this session holds a position in the PR's task that owns
-    /// the merge gate.
-    fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
-        let approvals = &self.config.approvals;
-        if approvals.merge.merger_of(&pr.repo) == MergedBy::Owner {
-            return Err(Refusal::new(format!("{OWNER} merges in {} (build/approvals.toml).", pr.repo)).into());
+    /// Refused where the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the
+    /// check an approve at the head lifts that with, or because GitHub lists only some of them.
+    fn company_merges(&self, github: &impl GitHub, request: &MergeRequest, state: &State) -> Result<(), CompanyError> {
+        let MergeRequest { pr, sha, .. } = request;
+        let owners = |why: Critical| Refusal::new(format!("{OWNER} merges {pr} (build/approvals.toml): {why}."));
+        let files = match github.pr_files(pr) {
+            Err(GitHubError::Capped { .. }) => return Err(owners(Critical::Unlisted).into()),
+            read => read?,
+        };
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let table = &self.config.approvals.merge;
+        match table.ruling(&pr.repo, &changed, |role, check| state.said(sha, role, check)) {
+            Ruling::Company => Ok(()),
+            Ruling::Owner(why) => Err(owners(why).into()),
         }
+    }
+
+    /// Refused unless this session holds a position in the PR's task that owns the merge gate.
+    fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
         let url = pr.to_string();
         let listing = self.store.tasks()?;
         let Some(task) = listing.task_of(&url) else {
             return Err(Refusal::new(format!("no task links {pr}; its author links it first: co pr link.")).into());
         };
-        let owners = approvals.gate(GateName::Merge).map(|gate| gate.owners.as_slice());
+        let owners = self
+            .config
+            .approvals
+            .gate(GateName::Merge)
+            .map(|gate| gate.owners.as_slice());
         let owners: Vec<&str> = owners.unwrap_or_default().iter().map(String::as_str).collect();
         self.member(task, &owners)?;
         Ok(())
