@@ -1,4 +1,4 @@
-// The one dialog of all forms: its fields, then the sentence that goes out, then what became of it.
+// The one dialog of all forms: its fields, where it has some, then the sentence that was written down.
 
 import { el } from '../dom.js'
 import { inSight } from './words.js'
@@ -7,6 +7,7 @@ import { inSight } from './words.js'
 
 /** The most characters of one text. */
 const LONGEST = 4_000
+const SENDING = 'Sent. Waiting for the answer\u2026'
 
 /** A number that no other form has: the same form sent twice is written down once. */
 const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -14,7 +15,7 @@ const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte)
 /**
  * @typedef {object} Form
  * @property {string} title
- * @property {string} [note] what to know before it goes
+ * @property {string} [note] what to know of it
  * @property {HTMLElement[]} [fields] none where the form alone says it all
  * @property {() => Word | null} make the word of the fields as they stand; null while something is missing
  * @property {boolean} [waits] it is about something that waits on the owner
@@ -41,7 +42,7 @@ export function form(ask, send) {
 
   return open
 
-  /** @param {Form} asked */
+  /** Opens a form with fields; one without them goes out at once. @param {Form} asked */
   function open({ title, note, fields = [], make, waits = false, said }) {
     dialog.classList.toggle('calm', !waits)
     const head = el('h2', '', title)
@@ -51,7 +52,7 @@ export function form(ask, send) {
     told.setAttribute('role', 'status')
     const inputs = el('fieldset', '', ...fields)
     inputs.ariaLabel = title
-    const further = button('Send', () => void read(), true)
+    const further = button('Send', () => void go(), true)
     const close = () => dialog.close()
 
     /** Shows one step. The owner may have closed the form, or opened another, before an answer. @param {...HTMLElement} step */
@@ -77,58 +78,58 @@ export function form(ask, send) {
       inputs.disabled = false
       check()
       if (why) told.textContent = why
-      show(...(fields.length ? [inputs, typed] : []), told, el('div', 'buttons', button('Not now', close), further))
+      show(inputs, typed, told, el('div', 'buttons', button('Not now', close), further))
       inputs.querySelector('textarea')?.focus()
     }
 
-    /** Asks for the sentence, and shows it before it goes. */
-    async function read() {
+    /** One line, with what can be done about it. @param {string} words @param {...HTMLButtonElement} buttons */
+    function tell(words, ...buttons) {
+      told.textContent = words
+      show(told, ...(buttons.length ? [el('div', 'buttons', ...buttons)] : []))
+      buttons[0]?.focus()
+    }
+
+    /** Says why nothing went out. @param {string} why */
+    const stays = (why) => (fields.length ? edit(why) : tell(why, button('Close', close), button('Try again', () => void go(), true)))
+
+    /** Sends the word. The mark of its sentence goes with it, so that the server writes down what it said it would. */
+    async function go() {
       const word = make()
       if (!word) return
       inputs.disabled = further.disabled = true
-      told.textContent = 'Reading the sentence\u2026'
+      if (fields.length) told.textContent = SENDING
+      else tell(SENDING)
       const answer = await ask(word).catch(() => null)
-      if (!answer) return edit('No answer came. Nothing went out.')
-      if ('refused' in answer) return edit(answer.refused)
-      confirm({ form: draw(), word, mark: answer.ask.mark }, answer.ask.sentence)
+      if (!answer) return stays('No answer came. Nothing went out.')
+      if ('refused' in answer) return stays(answer.refused)
+      await write({ form: draw(), word, mark: answer.ask.mark })
     }
 
-    /** @param {WordSent} sent @param {string} sentence */
-    function confirm(sent, sentence) {
-      const yes = button('Yes, send it', () => void go(), true)
-      const back = fields.length ? button('Change it', () => edit()) : button('No', close)
-      const state = el('p', 'changed')
-      state.setAttribute('role', 'status')
-      show(el('small', '', 'This goes out:'), el('p', 'goes', ...inSight(sentence)), state, el('div', 'buttons', back, yes))
-      back.focus()
-
-      async function go() {
-        yes.disabled = back.disabled = true
-        state.textContent = 'Sent. Waiting for the answer\u2026'
-        const answer = await send(sent).catch(() => null)
-        if (!answer) {
-          // It may be written down already, so it goes again as it was, or not at all.
-          yes.disabled = false
-          yes.textContent = 'Send it again'
-          back.replaceWith(button('Close', close))
-          state.textContent = 'No answer came. Sent again, it still counts once.'
-          return
-        }
-        if ('refused' in answer) return edit(answer.refused)
-        said?.()
-        const end = button('Close', close)
-        const { id: word, sentence, undoable } = answer.said
-        const undo = () => open({ title: 'Take it back?', make: () => ({ says: 'undo', word }) })
-        const undone = undoable ? [button('Take it back', undo)] : []
-        show(el('p', 'goes', ...inSight(sentence)), el('p', 'quiet', `Written down as ${word}.`), el('div', 'buttons', ...undone, end))
-        end.focus()
+    /** @param {WordSent} sent */
+    async function write(sent) {
+      const answer = await send(sent).catch(() => null)
+      if (!answer) {
+        // It may be written down already, so it goes again as it was, or not at all.
+        const again = button('Send it again', () => {
+          tell(SENDING)
+          void write(sent)
+        }, true)
+        return tell('No answer came. Sent again, it still counts once.', button('Close', close), again)
       }
+      if ('refused' in answer) return stays(answer.refused)
+      said?.()
+      const end = button('Close', close)
+      const { id: word, sentence, undoable } = answer.said
+      const undo = () => open({ title: 'Take it back', make: () => ({ says: 'undo', word }) })
+      const undone = undoable ? [button('Take it back', undo)] : []
+      show(el('p', 'goes', ...inSight(sentence)), el('p', 'quiet', `Written down as ${word}.`), el('div', 'buttons', ...undone, end))
+      end.focus()
     }
 
     inputs.addEventListener('input', check)
     dialog.replaceChildren(head)
     if (!dialog.open) dialog.showModal()
-    edit()
-    if (!fields.length) void read()
+    if (fields.length) edit()
+    else void go()
   }
 }

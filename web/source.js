@@ -85,5 +85,5 @@ export const askList = (items) => read(`press.ask?items=${items.join(',')}`, Abo
  */
 export const askWord = (word) => send({ send: 'ask', word })
 
-/** The owner's word, once its sentence was read. @param {WordSent} sent @returns {Promise<SaidWord>} */
+/** The owner's word, with the mark of its sentence. @param {WordSent} sent @returns {Promise<SaidWord>} */
 export const say = (sent) => send({ send: 'word', ...sent })

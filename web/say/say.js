@@ -13,14 +13,19 @@ const ORBITS = [['now', 'Now'], ['next', 'Next'], ['later', 'Later']]
 export function forms(...way) {
   /** The files of the forms, fetched with the first one that opens. @type {Promise<ReturnType<typeof fields>> | undefined} */
   let made
+  let opening = false
 
   /** @param {string} words @param {(form: ReturnType<typeof fields>) => void} press */
   function button(words, press) {
     const it = el('button', 'button', words)
     it.type = 'button'
-    it.addEventListener('click', async () => {
+    it.addEventListener('click', async ({ detail }) => {
+      // The click acts, so the second of two quick ones, or a key held down, must not act once more.
+      if (detail > 1 || opening) return
+      opening = true
       made ??= import('./fields.js').then(({ fields }) => fields(...way))
       const all = await made.catch(() => null)
+      opening = false
       if (all) return press(all)
       // A browser keeps a file that failed as failed until the page is loaded again.
       const again = el('button', 'button', 'The form did not load. Load the page again')
@@ -36,7 +41,7 @@ export function forms(...way) {
   const turn = (words, note, word) => button(words, ({ open }) => open({ title: words, note, make: () => word }))
 
   const create = button('New task', ({ task }) => task())
-  const stop = turn('Stop all work', 'At once, for everybody. The manager lets it go on again, on your word.', { says: 'stop' })
+  const stop = turn('Stop all work', 'At once, for everybody.', { says: 'stop' })
   const stopped = el('span', 'quiet')
   stopped.hidden = true
   const machine = /** @type {HTMLElement} */ (document.getElementById('machine'))
@@ -51,7 +56,6 @@ export function forms(...way) {
       const now = JSON.stringify(switches ?? null)
       if (now === drawn) return
       drawn = now
-      stop.hidden = !!switches?.stopped
       stopped.hidden = !switches?.stopped
       stopped.textContent = switches?.stopped ? `All work stands still since ${moment(switches.stopped)}` : ''
       const quiet = switches?.quiet

@@ -4,7 +4,7 @@ import { called, el } from '../dom.js'
 import { form } from './form.js'
 import { stamp } from './words.js'
 
-/** @import { Task } from '../answers.js' */
+/** @import { Task, Word } from '../answers.js' */
 /** @import { Wait } from '../waiting.js' */
 
 /** How far an item may be put off. */
@@ -37,20 +37,22 @@ export function fields(...way) {
   /** What was typed and not sent, until the page is loaded again. @type {Map<string, string>} */
   const drafts = new Map()
 
-  /** @param {string} key @param {string} words @param {string} [first] */
-  function text(key, words, first) {
+  /** @param {string} key @param {string} words */
+  function text(key, words) {
     const field = el('textarea', '')
     field.rows = 4
-    field.value = first ?? drafts.get(key) ?? ''
+    field.value = drafts.get(key) ?? ''
     field.addEventListener('input', () => drafts.set(key, field.value))
     return { label: labelled(words, field), value: () => field.value.trim(), sent: () => void drafts.delete(key) }
   }
 
-  /** @param {number} item @param {string} mark @param {Wait} wait @param {string} [first] */
-  function answer(item, mark, { what }, first) {
-    const { label, value, sent } = text(`answer ${item}`, 'Your answer', first)
-    const make = () => (value() ? /** @type {const} */ ({ says: 'answer', item, mark, text: value() }) : null)
-    open({ title: what, fields: [label], make, waits: true, said: sent })
+  /** An answer: `ready` as it is, or one to type. @param {number} item @param {string} mark @param {Wait} wait @param {string} [ready] */
+  function answer(item, mark, { what }, ready) {
+    /** @param {string} text @returns {Word} */
+    const says = (text) => ({ says: 'answer', item, mark, text })
+    if (ready) return open({ title: what, make: () => says(ready), waits: true })
+    const { label, value, sent } = text(`answer ${item}`, 'Your answer')
+    open({ title: what, fields: [label], make: () => (value() ? says(value()) : null), waits: true, said: sent })
   }
 
   /** @param {number} item @param {Wait} wait */

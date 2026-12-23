@@ -15,21 +15,44 @@ function writes(company: Company, sentence: string) {
   }
 }
 
-test('an answer goes out only after its sentence was read, with the mark of the item', async ({ company, page }, info) => {
-  const sentence = 'Item 1, \u201cOffer delivery on Sundays?\u201d: yes, from July'
+test('a ready answer goes out with one click, and a typed one with one press of Send', async ({ company, page }, info) => {
+  const sentence = 'Item 1, \u201cOffer delivery on Sundays?\u201d: yes'
   writes(company, sentence)
   await company.open('/#waits/1')
-  await page.locator('#waits details[open]').getByRole('button', { name: 'Answer: yes' }).click()
+  const item = page.locator('#waits details[open]')
+  await item.getByRole('button', { name: 'Answer: yes' }).click()
+  await expect(dialog(page)).toContainText(sentence)
+  await expect(dialog(page)).toContainText('Written down as W-0001.')
+  await page.screenshot({ path: info.outputPath('written.png') })
+  const word = { says: 'answer' as const, item: 1, mark: 'a1', text: 'yes' }
+  const form = expect.stringMatching(/^[0-9a-f]{32}$/)
+  expect(company.sent).toEqual([{ send: 'ask', word }, { send: 'word', form, word, mark: 'c4' }])
+  await press(page, 'Close')
+  await item.getByRole('button', { name: 'Another answer' }).click()
   await dialog(page).getByRole('textbox').fill('yes, from July')
   await page.screenshot({ path: info.outputPath('form.png') })
   await press(page, 'Send')
-  await expect(dialog(page)).toContainText(sentence)
-  await page.screenshot({ path: info.outputPath('sentence.png') })
-  const word = { says: 'answer' as const, item: 1, mark: 'a1', text: 'yes, from July' }
-  expect(company.sent).toEqual([{ send: 'ask', word }])
-  await press(page, 'Yes, send it')
   await expect(dialog(page)).toContainText('Written down as W-0001.')
-  expect(words(company)).toEqual([{ send: 'word', form: expect.stringMatching(/^[0-9a-f]{32}$/), word, mark: 'c4' }])
+  expect(words(company)[1]?.word).toEqual({ ...word, text: 'yes, from July' })
+})
+
+test('two quick clicks stop all work once', async ({ company, page }) => {
+  writes(company, 'Stop all work.')
+  await company.open()
+  await page.getByRole('button', { name: 'Stop all work' }).dblclick()
+  await expect(dialog(page)).toContainText('Written down as W-0001.')
+  expect(words(company).map(({ word }) => word)).toEqual([{ says: 'stop' }])
+})
+
+test('a click that is refused says why, and can be tried again', async ({ company, page }) => {
+  company.press = () => ({ refused: 'Nothing can be written down now.' })
+  await company.open()
+  await page.getByRole('button', { name: 'Stop all work' }).click()
+  await expect(dialog(page)).toContainText('Nothing can be written down now.')
+  expect(words(company)).toEqual([])
+  writes(company, 'Stop all work.')
+  await press(page, 'Try again')
+  await expect(dialog(page)).toContainText('Written down as W-0001.')
 })
 
 test('a word without an answer goes again as the same one', async ({ company, page }) => {
@@ -38,7 +61,6 @@ test('a word without an answer goes again as the same one', async ({ company, pa
   company.press = (sent) => (words(company).length === 1 ? undefined : answers(sent))
   await company.open()
   await page.getByRole('button', { name: 'Stop all work' }).click()
-  await press(page, 'Yes, send it')
   await expect(dialog(page)).toContainText('it still counts once')
   await press(page, 'Send it again')
   await expect(dialog(page)).toContainText('Written down as W-0001.')
@@ -63,9 +85,7 @@ test('a move can be taken back at once, by its number', async ({ company, page }
   await company.open()
   await page.locator('#shape').getByRole('button', { name: /Garden shop/ }).first().click()
   await page.getByRole('button', { name: 'Move to Next' }).click()
-  await press(page, 'Yes, send it')
   await press(page, 'Take it back')
-  await press(page, 'Yes, send it')
   await expect(dialog(page)).toContainText('Written down as W-0001.')
   await expect(dialog(page).getByRole('button')).toHaveText(['Close'])
   const [move, undo] = words(company)
@@ -82,7 +102,6 @@ test('a role gets one more or one fewer, and red stays for what waits', async ({
   await page.screenshot({ path: info.outputPath('calm.png') })
   const edge = () => dialog(page).evaluate((shown) => getComputedStyle(shown).borderTopColor)
   const calm = await edge()
-  await press(page, 'Yes, send it')
   await press(page, 'Close')
   expect(words(company)[0]?.word).toEqual({ says: 'staff', role: 'developer', more: false })
   await page.evaluate(() => (location.hash = '#waits/1'))
@@ -96,7 +115,6 @@ test('a task is paused and let go on, and the card says how it stands', async ({
   await company.open('/#task/T-0001')
   const card = page.locator('#card')
   await card.getByRole('button', { name: 'Pause it' }).click()
-  await press(page, 'Yes, send it')
   await expect(dialog(page).getByRole('button', { name: 'Take it back' })).toBeVisible()
   await press(page, 'Close')
   const shop = company.answers['page.tasks']!.tasks[0]!
@@ -106,10 +124,8 @@ test('a task is paused and let go on, and the card says how it stands', async ({
   await expect(card).toContainText('nothing new starts in it')
   await expect(card).toContainText('Each of its requests waits for your yes.')
   await card.getByRole('button', { name: 'Let it go on' }).click()
-  await press(page, 'Yes, send it')
   await press(page, 'Close')
   await card.getByRole('button', { name: 'Only critical requests need me' }).click()
-  await press(page, 'Yes, send it')
   await expect(dialog(page)).toContainText('Written down as W-0001.')
   expect(words(company).map(({ word }) => word)).toEqual([
     { says: 'pause', task: 'T-0001', on: true },
@@ -125,18 +141,16 @@ test('the machine is made quiet where it can be, and a stop shows since when', a
   await machine.scrollIntoViewIfNeeded()
   await page.screenshot({ path: info.outputPath('machine.png') })
   await machine.getByRole('button', { name: 'Build slowly' }).click()
-  await press(page, 'Yes, send it')
   await press(page, 'Close')
   expect(words(company)[0]?.word).toEqual({ says: 'quiet', on: true })
   company.answers['page.switches'] = { stopped: '2026-05-04T09:50:00Z', quiet: { since: '2026-05-04T09:51:00Z' } }
   company.move('quiet')
   await expect(machine.getByRole('button')).toHaveText(['Build at full speed'])
   await expect(page.locator('#say')).toContainText('All work stands still since')
-  await expect(page.getByRole('button', { name: 'Stop all work' })).toBeHidden()
   await page.screenshot({ path: info.outputPath('stopped.png') })
   company.answers['page.switches'] = { stopped: null, quiet: null }
   company.move('quiet')
-  await expect(page.getByRole('button', { name: 'Stop all work' })).toBeVisible()
+  await expect(page.locator('#say')).not.toContainText('stands still')
   await expect(machine).toBeHidden()
 })
 
@@ -154,7 +168,6 @@ test('an answer carries the mark of the item as it is now, and the keyboard neve
   await item.getByRole('button', { name: 'Another answer' }).click()
   await dialog(page).getByRole('textbox').fill('yes')
   await press(page, 'Send')
-  await press(page, 'Yes, send it')
   await press(page, 'Close')
   expect(words(company)[0]?.word).toMatchObject({ says: 'answer', mark: 'a2' })
   await later.focus()

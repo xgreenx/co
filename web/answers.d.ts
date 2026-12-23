@@ -187,12 +187,12 @@ export type Word =
   /** Sets back what stood there before the named word. */
   | { says: 'undo'; word: string }
 
-/** A word as it goes out, once its sentence was read. */
+/** A word as it goes out, with the mark of the sentence the server gave for it. */
 export interface WordSent {
   /** The number this page drew for the form. */
   form: string
   word: Word
-  /** The digest of the sentence that was read. */
+  /** The digest of that sentence. */
   mark: string
 }
 
