@@ -822,7 +822,7 @@ impl PrArgs {
                 };
                 let pr = github.pull_request(Some(&url.to_string()), None, cwd).map_err(read)?;
                 let default = if co.base_rule(&pr) {
-                    github.repo_default_branch(pr.reference.repo.as_str()).map_err(read)?
+                    github.repo_default_branch(&pr.reference.repo).map_err(read)?
                 } else {
                     String::new()
                 };

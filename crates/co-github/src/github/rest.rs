@@ -1,6 +1,7 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
+use co_core::Repo;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -194,7 +195,7 @@ impl ListedIssue {
     }
 
     /// Whether its page is the one of its number in `repo`, which GitHub names in the repo's own case.
-    pub(crate) fn of(&self, repo: &str) -> bool {
+    pub(crate) fn of(&self, repo: &Repo) -> bool {
         let page = format!("https://github.com/{repo}/issues/{}", self.number);
         self.html_url.eq_ignore_ascii_case(&page)
     }

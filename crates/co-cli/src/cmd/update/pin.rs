@@ -135,7 +135,7 @@ impl Pin {
             pin: self.clone(),
             error: Box::new(error),
         };
-        let repo = self.repo.as_str();
+        let repo = &self.repo;
         if !github.contains(repo, &self.rev, MAIN).map_err(unread)? {
             return Err(PinError::OffMain(self.clone()));
         }
@@ -160,7 +160,7 @@ impl Pin {
     /// Whether the checks of `merged` passed on this commit's files. GitHub tests a pull request merged into its base:
     /// where its head holds the commit this one follows, that is the head itself, and here it has this commit's tree.
     fn tested(&self, merged: &Merged, github: &dyn GitHub) -> Result<bool, GitHubError> {
-        let repo = self.repo.as_str();
+        let repo = &self.repo;
         let head = &merged.head_sha;
         if merged.commit != self.rev
             || merged.base != MAIN
@@ -201,7 +201,7 @@ impl Pin {
     /// What `run` says of the files. Its own conclusion does not tell: GitHub ends it as cancelled where one job got no
     /// machine, though another try at that job passed.
     fn outcome(&self, run: &ActionsRun, github: &dyn GitHub) -> Result<Outcome, GitHubError> {
-        let attempts = github.job_attempts(self.repo.as_str(), run.id)?;
+        let attempts = github.job_attempts(&self.repo, run.id)?;
         if let Some(job) = Pin::red(&attempts) {
             return Ok(Outcome::Red(job.to_owned()));
         }

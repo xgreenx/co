@@ -1,6 +1,6 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
-use co_core::RunError;
+use co_core::{Repo, RunError};
 use thiserror::Error;
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
@@ -69,22 +69,22 @@ pub enum GitHubError {
     /// Refs GitHub cannot resolve, or a repo it does not show.
     #[error("{repo} has no {refs}")]
     NoRef {
-        /// `owner/name`.
-        repo: String,
+        /// The repository.
+        repo: Repo,
         /// The refs, comma separated.
         refs: String,
     },
     /// A repository GitHub does not show.
     #[error("{repo} cannot be read")]
     Unreadable {
-        /// `owner/name`.
-        repo: String,
+        /// The repository.
+        repo: Repo,
     },
     /// A path whose text GitHub does not give: a folder, or a binary or too large file.
     #[error("GitHub gives no text of {path} in {repo}")]
     NoText {
-        /// `owner/name`.
-        repo: String,
+        /// The repository.
+        repo: Repo,
         /// The path.
         path: String,
     },

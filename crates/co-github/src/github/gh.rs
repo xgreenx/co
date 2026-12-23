@@ -242,7 +242,7 @@ impl Gh {
     }
 
     /// GitHub's compare of `base...head`, read as a `T`.
-    fn compared<T: DeserializeOwned>(&self, repo: &str, base: &str, head: &str) -> Result<T> {
+    fn compared<T: DeserializeOwned>(&self, repo: &Repo, base: &str, head: &str) -> Result<T> {
         let (base, head) = (utf8_percent_encode(base, PATH), utf8_percent_encode(head, PATH));
         self.rest(&format!("repos/{repo}/compare/{base}...{head}"))
     }
@@ -282,11 +282,10 @@ impl Gh {
                 .iter()
                 .enumerate()
                 .map(|(i, pr)| {
-                    let (owner, name) = pr.repo.as_str().split_once('/').unwrap_or((pr.repo.as_str(), ""));
                     format!(
                         "p{i}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ ...{} }} }}",
-                        literal(owner),
-                        literal(name),
+                        literal(pr.repo.owner()),
+                        literal(pr.repo.name()),
                         pr.number,
                         F::NAME
                     )
@@ -343,11 +342,7 @@ impl Gh {
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
     /// reaches GitHub's cap, the PR's own list, read while GitHub holds the same head on both sides of it.
     fn open_files(&self, pr: &PullRequest) -> Result<Vec<FileDiff>> {
-        match self.compare(
-            pr.reference.repo.as_str(),
-            &format!("refs/heads/{}", pr.base),
-            &pr.head_sha,
-        ) {
+        match self.compare(&pr.reference.repo, &format!("refs/heads/{}", pr.base), &pr.head_sha) {
             Ok(compare) => Ok(compare.files),
             Err(GitHubError::Capped { .. }) => {
                 let files = self.pr_files(&pr.reference)?;
@@ -391,11 +386,11 @@ impl Merger for Gh {
 }
 
 impl GitHub for Gh {
-    fn pull_request(&self, pr: Option<&str>, repo: Option<&str>, cwd: &Path) -> Result<PullRequest> {
+    fn pull_request(&self, pr: Option<&str>, repo: Option<&Repo>, cwd: &Path) -> Result<PullRequest> {
         let mut args = vec!["pr", "view"];
         args.extend(pr);
         if let Some(repo) = repo {
-            args.extend(["--repo", repo]);
+            args.extend(["--repo", repo.as_str()]);
         }
         let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
         args.extend(["--json", fields]);
@@ -550,22 +545,22 @@ impl GitHub for Gh {
         Ok(files)
     }
 
-    fn parents(&self, repo: &str, sha: &str) -> Result<Vec<String>> {
+    fn parents(&self, repo: &Repo, sha: &str) -> Result<Vec<String>> {
         let commit: GitCommit = self.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
         Ok(commit.parents.into_iter().map(|parent| parent.sha).collect())
     }
 
-    fn tree(&self, repo: &str, sha: &str) -> Result<String> {
+    fn tree(&self, repo: &Repo, sha: &str) -> Result<String> {
         let commit: GitCommit = self.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
         Ok(commit.tree.sha)
     }
 
-    fn merged_with(&self, repo: &str, sha: &str) -> Result<Vec<Merged>> {
+    fn merged_with(&self, repo: &Repo, sha: &str) -> Result<Vec<Merged>> {
         let prs: Vec<Pull> = self.list(&format!("repos/{repo}/commits/{sha}/pulls?per_page=100"))?;
         Ok(prs.into_iter().filter_map(Pull::merged).collect())
     }
 
-    fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compare> {
+    fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare> {
         let compare: Compare = self.compared::<Compared>(repo, base, head)?.into();
         if compare.files.len() >= COMPARE_FILES {
             return Err(GitHubError::Capped {
@@ -577,12 +572,12 @@ impl GitHub for Gh {
         Ok(compare)
     }
 
-    fn contains(&self, repo: &str, ancestor: &str, head: &str) -> Result<bool> {
+    fn contains(&self, repo: &Repo, ancestor: &str, head: &str) -> Result<bool> {
         let standing: Standing = self.compared(repo, ancestor, head)?;
         Ok(matches!(standing.status.as_str(), "ahead" | "identical"))
     }
 
-    fn merge_base(&self, repo: &str, base: &str, head: &str) -> Result<String> {
+    fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<String> {
         let shared: MergeBase = self.compared(repo, base, head)?;
         Ok(shared.merge_base_commit.sha)
     }
@@ -621,7 +616,7 @@ impl GitHub for Gh {
         Ok(texts.join("\n"))
     }
 
-    fn merge_methods(&self, repo: &str) -> Result<MergeMethods> {
+    fn merge_methods(&self, repo: &Repo) -> Result<MergeMethods> {
         Ok(self.rest::<MergeSettings>(&format!("repos/{repo}"))?.into())
     }
 
@@ -656,31 +651,31 @@ impl GitHub for Gh {
         Ok(self.git(cwd, &["branch", "--show-current"])?.trim().to_owned())
     }
 
-    fn repo_default_branch(&self, repo: &str) -> Result<String> {
+    fn repo_default_branch(&self, repo: &Repo) -> Result<String> {
         Ok(self.rest::<Repository>(&format!("repos/{repo}"))?.default_branch)
     }
 
-    fn head_runs(&self, repo: &str, sha: &str) -> Result<Vec<ActionsRun>> {
+    fn head_runs(&self, repo: &Repo, sha: &str) -> Result<Vec<ActionsRun>> {
         let pages: Vec<Runs> = self.pages(&format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"))?;
         let runs = pages.into_iter().flat_map(|page| page.workflow_runs);
         Ok(runs.map(ActionsRun::from).collect())
     }
 
-    fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>> {
+    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<Job>> {
         let jobs = self.jobs(&format!("repos/{repo}/actions/runs/{run}/jobs"))?;
         Ok(jobs.into_iter().map(Job::from).collect())
     }
 
-    fn job_attempts(&self, repo: &str, run: u64) -> Result<Vec<JobAttempt>> {
+    fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>> {
         let jobs = self.jobs(&format!("repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100"))?;
         Ok(jobs.into_iter().map(JobAttempt::from).collect())
     }
 
-    fn job_log(&self, repo: &str, job: u64) -> Result<String> {
+    fn job_log(&self, repo: &Repo, job: u64) -> Result<String> {
         self.api(&["api", &format!("repos/{repo}/actions/jobs/{job}/logs")])
     }
 
-    fn runs(&self, repo: &str, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
+    fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
         let mut route = format!(
             "repos/{repo}/actions/workflows/{}/runs?event={}",
             quoted(workflow),
@@ -695,16 +690,20 @@ impl GitHub for Gh {
     }
 
     /// A job's id is its check run's.
-    fn annotations(&self, repo: &str, check_run: u64) -> Result<Vec<Annotation>> {
+    fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>> {
         self.rest(&format!("repos/{repo}/check-runs/{check_run}/annotations?per_page=100"))
     }
 
     /// GitHub answers null both for a commit without the file and for a ref it cannot resolve, so the commit is asked
     /// too.
-    fn file_text(&self, repo: &str, path: &str, git_ref: &str) -> Result<Option<String>> {
-        let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+    fn file_text(&self, repo: &Repo, path: &str, git_ref: &str) -> Result<Option<String>> {
         let at = format!("{git_ref}:{path}");
-        let texts = [("owner", owner), ("name", name), ("ref", git_ref), ("at", &at)];
+        let texts = [
+            ("owner", repo.owner()),
+            ("name", repo.name()),
+            ("ref", git_ref),
+            ("at", &at),
+        ];
         let answer: FileAnswer = self.graphql(FILE, &texts)?;
         let found = answer
             .repository
@@ -727,7 +726,7 @@ impl GitHub for Gh {
     }
 
     /// A pull request with the label is left out.
-    fn issues(&self, repo: &str, label: &str, creator: &str) -> Result<Vec<Issue>> {
+    fn issues(&self, repo: &Repo, label: &str, creator: &str) -> Result<Vec<Issue>> {
         let route = format!(
             "repos/{repo}/issues?state=open&labels={}&creator={}&per_page={ISSUES}",
             quoted(label),
@@ -748,7 +747,7 @@ impl GitHub for Gh {
         self.rest(&format!("repos/{}/issues/{}", issue.repo, issue.number))
     }
 
-    fn job_steps(&self, repo: &str, job: u64) -> Result<BTreeMap<String, String>> {
+    fn job_steps(&self, repo: &Repo, job: u64) -> Result<BTreeMap<String, String>> {
         let steps = self.rest::<RunJob>(&format!("repos/{repo}/actions/jobs/{job}"))?.steps;
         let mut named = BTreeMap::new();
         for step in steps {
@@ -764,10 +763,19 @@ impl GitHub for Gh {
     }
 
     /// `gh pr list --app` would search, and a search of a repo the account cannot reach answers an empty list.
-    fn newest_prs(&self, repo: &str) -> Result<Vec<ListedPr>> {
+    fn newest_prs(&self, repo: &Repo) -> Result<Vec<ListedPr>> {
         let fields = "url,author,headRefOid,files,state,createdAt,mergedAt";
         let found: Vec<NewestPr> = self.api_json(&[
-            "pr", "list", "-R", repo, "--state", "all", "--limit", "100", "--json", fields,
+            "pr",
+            "list",
+            "-R",
+            repo.as_str(),
+            "--state",
+            "all",
+            "--limit",
+            "100",
+            "--json",
+            fields,
         ])?;
         found.into_iter().map(ListedPr::try_from).collect()
     }

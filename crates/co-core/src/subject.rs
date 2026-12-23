@@ -45,6 +45,20 @@ impl Repo {
         &self.0
     }
 
+    /// The account it belongs to.
+    pub fn owner(&self) -> &str {
+        self.parts().0
+    }
+
+    /// Its name, without the owner.
+    pub fn name(&self) -> &str {
+        self.parts().1
+    }
+
+    fn parts(&self) -> (&str, &str) {
+        self.0.split_once('/').expect("a repo is owner/name")
+    }
+
     /// Whether `text` names it whole, as `owner/name` or in a link: `owner/name-x` and `x-owner/name` are others.
     pub fn named_in(&self, text: &str) -> bool {
         let text = text.to_lowercase();

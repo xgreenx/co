@@ -30,7 +30,7 @@ pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero"
 static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// A merge judged: its repository, base branch and merge commit.
-type Judged = (String, String, String);
+type Judged = (Repo, String, String);
 
 /// What a `Carry` reads the time from, monotonic.
 pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
@@ -54,15 +54,14 @@ impl Known {
         Self::new(home.path().join(".cache").join("co-carry"))
     }
 
-    /// None unless `repo` is `owner/name` and `sha` a full sha, so neither can name a path outside the cache.
-    fn path(&self, repo: &str, sha: &str) -> Option<PathBuf> {
-        let named = repo.parse::<Repo>().is_ok();
-        (named && is_full_sha(sha)).then(|| self.root.join("parents").join(repo).join(sha))
+    /// None unless `sha` is a full sha, so it names no path outside the cache.
+    fn path(&self, repo: &Repo, sha: &str) -> Option<PathBuf> {
+        is_full_sha(sha).then(|| self.root.join("parents").join(repo.as_str()).join(sha))
     }
 
     /// The parents kept for `sha`, or None. Any session can write the file, so an entry with a word that is no full
     /// sha is none: only shas reach GitHub's routes. An empty entry is a root commit's.
-    pub fn parents(&self, repo: &str, sha: &str) -> Option<Vec<String>> {
+    pub fn parents(&self, repo: &Repo, sha: &str) -> Option<Vec<String>> {
         let path = self.path(repo, sha)?;
         let text = fs::read_to_string(&path).ok()?;
         let parents: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
@@ -74,9 +73,9 @@ impl Known {
     }
 
     /// Keeps `parents` for `sha`, whole or not at all: a reader in another process never sees half a file.
-    pub fn keep_parents(&self, repo: &str, sha: &str, parents: &[String]) {
+    pub fn keep_parents(&self, repo: &Repo, sha: &str, parents: &[String]) {
         let Some(path) = self.path(repo, sha) else {
-            tracing::warn!(repo, sha, "the carry keeps no parents for a malformed repo or sha");
+            tracing::warn!(%repo, sha, "the carry keeps no parents for a malformed sha");
             return;
         };
         if !parents.iter().all(|p| is_full_sha(p)) {
@@ -184,7 +183,7 @@ pub struct Carry<'a> {
     /// Each PR's base branch and that branch's tip, from one read.
     bases: HashMap<String, (Duration, (String, String))>,
     heads: HashMap<(String, String), (Duration, Vec<String>)>,
-    compares: LruCache<(String, String, String), Compare>,
+    compares: LruCache<(Repo, String, String), Compare>,
     /// Whether each answer already read is reused whatever its age ([`Carry::hold`]).
     held: bool,
 }
@@ -243,7 +242,7 @@ impl<'a> Carry<'a> {
         let mut heads: Vec<String> = Vec::new();
         loop {
             let merge = heads.last().map_or(sha, String::as_str).to_owned();
-            match self.carried(url, pr.repo.as_str(), &merge) {
+            match self.carried(url, &pr.repo, &merge) {
                 Ok(None) => return heads,
                 // Only forged parents entries name a sha twice, and they carry nothing.
                 Ok(Some(earlier)) if earlier == sha || heads.contains(&earlier) => return Vec::new(),
@@ -262,7 +261,7 @@ impl<'a> Carry<'a> {
     }
 
     /// The head `merge` carries, or None.
-    fn carried(&mut self, url: &str, repo: &str, merge: &str) -> Result<Option<String>> {
+    fn carried(&mut self, url: &str, repo: &Repo, merge: &str) -> Result<Option<String>> {
         let parents = match self.known.parents(repo, merge) {
             Some(parents) => parents,
             None => {
@@ -270,7 +269,7 @@ impl<'a> Carry<'a> {
                 // A garbled answer is a failed read: no word of it reaches a route or the cache.
                 if !parents.iter().all(|p| is_full_sha(p)) {
                     tracing::warn!(
-                        repo,
+                        %repo,
                         merge,
                         "GitHub answers parents that are no shas; the carry carries nothing"
                     );
@@ -315,7 +314,7 @@ impl<'a> Carry<'a> {
         };
         match self
             .base(url)
-            .and_then(|(_, tip)| self.same(pr.repo.as_str(), &tip, sha, verdict))
+            .and_then(|(_, tip)| self.same(&pr.repo, &tip, sha, verdict))
         {
             Ok(same) => same,
             Err(error) => {
@@ -336,7 +335,7 @@ impl<'a> Carry<'a> {
     /// commit it was given at, every line and hunk header alike: what its reviewer read, in the same place, whatever
     /// base or commits lie between. Where the base moved between the two tips, no PR file may be one it changed: there
     /// a line's place is no longer comparable. No for a verdict with no recorded base tip.
-    pub fn same(&mut self, repo: &str, tip: &str, head: &str, verdict: &Verdict) -> Result<bool> {
+    pub fn same(&mut self, repo: &Repo, tip: &str, head: &str, verdict: &Verdict) -> Result<bool> {
         let (Some(given), Some(base)) = (verdict.sha.as_deref(), verdict.base_sha.as_deref()) else {
             return Ok(false);
         };
@@ -370,12 +369,12 @@ impl<'a> Carry<'a> {
         Ok(base)
     }
 
-    fn lines(&mut self, repo: &str, base: &str, head: &str, whole: bool) -> Result<Lines> {
+    fn lines(&mut self, repo: &Repo, base: &str, head: &str, whole: bool) -> Result<Lines> {
         Lines::of(&self.compare(repo, base, head)?, whole)
     }
 
     /// A compare between two commits never changes, so it is kept; one naming a branch is read each time.
-    fn compare(&mut self, repo: &str, base: &str, head: &str) -> Result<Compare> {
+    fn compare(&mut self, repo: &Repo, base: &str, head: &str) -> Result<Compare> {
         if !(is_full_sha(base) && is_full_sha(head)) {
             return self.github.compare(repo, base, head);
         }

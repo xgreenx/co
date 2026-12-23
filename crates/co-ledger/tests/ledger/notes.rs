@@ -61,7 +61,7 @@ fn form() -> Form {
         program: None,
         without: Without::Harm(place("! [remote rejected]")),
         source: Source::File {
-            repository: "ada/company".into(),
+            repository: "ada/company".parse().expect("a repo"),
             path: "docs/flow.md".into(),
             quote: "never a workflow file".into(),
         },
@@ -496,7 +496,7 @@ fn a_reason_with_a_credential_moves_nothing() -> Outcome {
 fn the_notes_on_a_source_are_found_by_its_place_until_they_end() -> Outcome {
     let mut log = Log::new();
     let file = |path: &str| Source::File {
-        repository: "ada/company".into(),
+        repository: "ada/company".parse().expect("a repo"),
         path: path.into(),
         quote: "another line".into(),
     };

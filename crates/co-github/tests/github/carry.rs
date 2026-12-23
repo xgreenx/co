@@ -13,6 +13,8 @@ use co_github::carry::{FRESH, KEPT_COMPARES};
 use co_github::{Carry, Compare, FileDiff, GitHubError, Known, Lines};
 use tempfile::TempDir;
 
+use crate::repo;
+
 const GATE_PY: &str = "build/co/gate.py";
 
 fn ten() -> Vec<String> {
@@ -617,7 +619,7 @@ mod compares {
         let mut read = |head: &str| {
             assert!(
                 carry
-                    .same(REPO, &tip, head, &verdict(head, Some(&tip)))
+                    .same(&repo(REPO), &tip, head, &verdict(head, Some(&tip)))
                     .expect("a compare")
             );
         };
@@ -642,7 +644,7 @@ mod compares {
         let (head, branch) = (format!("{:040x}", 1), format!("refs/heads/{TRUNK}"));
         assert!(
             carry
-                .same(REPO, &branch, &head, &verdict(&head, Some(&branch)))
+                .same(&repo(REPO), &branch, &head, &verdict(&head, Some(&branch)))
                 .expect("a compare")
         );
         assert_eq!(github.count(&Asked::Compare(REPO.into(), branch, head)), 2);
@@ -678,7 +680,7 @@ mod known {
     fn another_process_reads_a_commits_parents_from_its_file() {
         let (case, a, m, b) = merged("another_process_reads_a_commits_parents_from_its_file");
         assert_eq!(case.carried(&b), vec![a.clone()]);
-        assert_eq!(case.known().parents(REPO, &b), Some(vec![a.clone(), m]));
+        assert_eq!(case.known().parents(&repo(REPO), &b), Some(vec![a.clone(), m]));
         assert_eq!(case.github.count(&Asked::Parents(b.clone())), 1);
         assert_eq!(case.carried(&b), vec![a]);
         assert_eq!(case.github.count(&Asked::Parents(b)), 1);
@@ -694,11 +696,15 @@ mod known {
         let file = home.path().join(".cache/co-carry/parents").join(REPO).join(&sha);
         fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
         fs::write(&file, format!("{parent}\n../../x")).expect("a forged entry");
-        assert_eq!(known.parents(REPO, &sha), None);
-        known.keep_parents(REPO, &sha, &[]);
-        assert_eq!(known.parents(REPO, &sha), Some(Vec::new()), "a root commit's entry");
-        known.keep_parents(REPO, &sha, std::slice::from_ref(&parent));
-        assert_eq!(known.parents(REPO, &sha), Some(vec![parent]));
+        assert_eq!(known.parents(&repo(REPO), &sha), None);
+        known.keep_parents(&repo(REPO), &sha, &[]);
+        assert_eq!(
+            known.parents(&repo(REPO), &sha),
+            Some(Vec::new()),
+            "a root commit's entry"
+        );
+        known.keep_parents(&repo(REPO), &sha, std::slice::from_ref(&parent));
+        assert_eq!(known.parents(&repo(REPO), &sha), Some(vec![parent]));
     }
 
     /// The cache lives under the home the caller names, never under the folder `co` runs in. Break: `Known::home`
@@ -707,7 +713,7 @@ mod known {
     fn the_home_cache_keeps_parents_under_that_home() {
         let home = TempDir::new().expect("a home");
         let (sha, parent) = ("a".repeat(40), "b".repeat(40));
-        Known::home(&Home::at(home.path())).keep_parents(REPO, &sha, std::slice::from_ref(&parent));
+        Known::home(&Home::at(home.path())).keep_parents(&repo(REPO), &sha, std::slice::from_ref(&parent));
         let kept = home.path().join(".cache/co-carry/parents").join(REPO).join(&sha);
         assert_eq!(fs::read_to_string(kept).expect("kept under the home").trim(), parent);
     }
@@ -732,7 +738,7 @@ mod known {
         case.on("feature");
         let c = case.change(GATE_PY, 5, "y = 2", "a second PR line, no merge");
         case.head(&c);
-        case.known().keep_parents(REPO, &c, &[a, m]);
+        case.known().keep_parents(&repo(REPO), &c, &[a, m]);
         assert_eq!(case.carried(&c), Vec::<String>::new());
     }
 
@@ -741,7 +747,7 @@ mod known {
     #[test]
     fn two_forged_entries_naming_each_other_end_the_chain() {
         let (case, a, m, b) = merged("two_forged_entries_naming_each_other_end_the_chain");
-        case.known().keep_parents(REPO, &a, &[b.clone(), m]);
+        case.known().keep_parents(&repo(REPO), &a, &[b.clone(), m]);
         assert_eq!(case.carried(&b), Vec::<String>::new());
     }
 }
@@ -759,23 +765,23 @@ mod no_carry {
     }
 }
 
-/// A sha or repo read from a reply names a path under the cache, never outside it. Break: `Known::path` joins them
-/// unchecked.
+/// A sha read from a reply names a path under the cache, never outside it. Break: `Known::path` joins it unchecked.
 #[test]
-fn a_malformed_sha_or_repo_keeps_and_reads_nothing() {
+fn a_malformed_sha_keeps_and_reads_nothing() {
     let cache = TempDir::new().expect("a folder");
     let known = Known::new(cache.path().join("cache"));
     let sha = "a".repeat(40);
     let parent = "b".repeat(40);
-    for (repo, sha) in [("o/r", "../../../escaped"), ("../..", sha.as_str()), ("o/r", "abc")] {
-        known.keep_parents(repo, sha, std::slice::from_ref(&parent));
-        assert_eq!(known.parents(repo, sha), None, "{repo} {sha}");
+    let repo = repo("o/r");
+    for sha in ["../../../escaped", "abc"] {
+        known.keep_parents(&repo, sha, std::slice::from_ref(&parent));
+        assert_eq!(known.parents(&repo, sha), None, "{sha}");
     }
     // Nothing was written anywhere: an unchecked join lands inside the cache's folder or beside it.
     assert!(!cache.path().join("cache").exists());
     assert!(!cache.path().join("escaped").exists());
-    known.keep_parents("o/r", &sha, std::slice::from_ref(&parent));
-    assert_eq!(known.parents("o/r", &sha), Some(vec![parent]));
+    known.keep_parents(&repo, &sha, std::slice::from_ref(&parent));
+    assert_eq!(known.parents(&repo, &sha), Some(vec![parent]));
 }
 
 /// A writer's parents that are no shas are not kept. Break: `keep_parents` writing any words.
@@ -783,6 +789,6 @@ fn a_malformed_sha_or_repo_keeps_and_reads_nothing() {
 fn keep_parents_keeps_no_words_that_are_no_shas() {
     let cache = TempDir::new().expect("a folder");
     let known = Known::new(cache.path());
-    known.keep_parents(REPO, &"a".repeat(40), &["../../x".to_owned()]);
+    known.keep_parents(&repo(REPO), &"a".repeat(40), &["../../x".to_owned()]);
     assert!(!cache.path().join("parents").exists());
 }

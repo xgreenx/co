@@ -224,7 +224,7 @@ impl Company<'_> {
                 ));
             }
         }
-        let methods = github.merge_methods(repo.as_str()).map_err(failed)?;
+        let methods = github.merge_methods(repo).map_err(failed)?;
         let asked = self.config.approvals.merge.method_of(repo);
         match methods.choose(asked, merge.rebaseable) {
             Some(method) => Ok(Mergeable { request, method }),

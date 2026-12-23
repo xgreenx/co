@@ -80,7 +80,7 @@ impl Desk {
                 why: "nobody saw it".to_owned(),
             },
             source: Source::File {
-                repository: "o/tool".to_owned(),
+                repository: "o/tool".parse().expect("a repo"),
                 path: "src/run.rs".to_owned(),
                 quote: "wait(30)".to_owned(),
             },

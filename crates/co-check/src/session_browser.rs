@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::CommandRunner;
+use co_core::{CommandRunner, Repo};
 use co_github::{GitHub, ListedPr, PrState};
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
@@ -65,7 +65,7 @@ impl SessionBrowser<'_> {
             served: pods.served(DEPLOYMENT),
             images: repository.images(),
             base_prs: self.base_prs(),
-            source: self.place.repository.as_str(),
+            source: &self.place.repository,
             github: self.github,
         };
         Report(vec![
@@ -89,7 +89,7 @@ impl SessionBrowser<'_> {
 
     /// Dependabot's PRs that move the base image, oldest first.
     fn base_prs(self) -> Result<Vec<ListedPr>, Unread> {
-        let mut prs = self.github.newest_prs(self.place.repository.as_str())?;
+        let mut prs = self.github.newest_prs(&self.place.repository)?;
         prs.retain(|pr| pr.author.same(DEPENDABOT) && pr.files.iter().any(|path| path == BASE));
         prs.sort_by_key(|pr| pr.opened);
         Ok(prs)
@@ -106,7 +106,7 @@ struct Seen<'a> {
     /// The base PRs, oldest first.
     base_prs: Result<Vec<ListedPr>, Unread>,
     /// The repository that builds the image.
-    source: &'a str,
+    source: &'a Repo,
     github: &'a dyn GitHub,
 }
 

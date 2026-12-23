@@ -462,7 +462,7 @@ impl<G: GitHub> Teller<G> {
         if approved.is_empty() {
             return Ok(());
         }
-        let runs = self.github.head_runs(repo.as_str(), &sha.to_string()).map_err(|e| {
+        let runs = self.github.head_runs(repo, &sha.to_string()).map_err(|e| {
             tracing::warn!(%repo, %sha, error = %e, "co watch.github: a release's runs were not read");
             Untold
         })?;

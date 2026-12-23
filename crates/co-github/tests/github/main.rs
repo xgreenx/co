@@ -9,3 +9,10 @@ mod gh;
 mod pin;
 mod queries;
 mod runs;
+
+use co_core::Repo;
+
+/// The repository `name` names.
+fn repo(name: &str) -> Repo {
+    name.parse().expect("a repo")
+}

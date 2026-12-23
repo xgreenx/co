@@ -8,6 +8,7 @@ use co_core::{PullRequestRef, Repo, Subject};
 fn a_repo_reads_lowercase() {
     let repo: Repo = "Acme/Site".parse().expect("a repo");
     assert_eq!(repo.to_string(), "acme/site");
+    assert_eq!((repo.owner(), repo.name()), ("acme", "site"));
     assert_eq!(repo, "acme/site".parse().expect("a repo"));
 }
 

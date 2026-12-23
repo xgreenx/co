@@ -3,6 +3,8 @@
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt};
 
+use crate::repo;
+
 fn sha() -> String {
     "a".repeat(40)
 }
@@ -22,7 +24,7 @@ mod head_runs {
     #[test]
     fn each_row_reads_as_a_run_with_its_event_and_id() {
         let script = ScriptedGh::new(&[Answer::ok(listed("47239864426", "2"))]);
-        let runs = script.gh().head_runs("o/r", &sha()).expect("the runs");
+        let runs = script.gh().head_runs(&repo("o/r"), &sha()).expect("the runs");
         let run = ActionsRun {
             path: ".github/workflows/ci.yml".into(),
             head_repo: "o/r".into(),
@@ -44,7 +46,7 @@ mod head_runs {
     fn an_answer_of_another_shape_raises() {
         for answer in ["", "[]", r#"{"total_count": 1}"#, r#"{"workflow_runs": [{"id": 5}]}"#] {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
-            let runs = script.gh().head_runs("o/r", &sha());
+            let runs = script.gh().head_runs(&repo("o/r"), &sha());
             assert!(matches!(runs, Err(GitHubError::Shape { .. })), "{answer}: {runs:?}");
         }
     }
@@ -54,7 +56,7 @@ mod head_runs {
     fn the_runs_of_every_page_are_read() {
         let pages = listed("5", "1") + &listed("6", "1");
         let script = ScriptedGh::new(&[Answer::ok(pages)]);
-        let runs = script.gh().head_runs("o/r", &sha()).expect("the runs");
+        let runs = script.gh().head_runs(&repo("o/r"), &sha()).expect("the runs");
         assert_eq!(runs.iter().map(|run| run.id).collect::<Vec<_>>(), [5, 6]);
     }
 
@@ -67,7 +69,7 @@ mod head_runs {
             .replace(r#""completed""#, r#""in_progress""#)
             .replace(r#""success""#, "null");
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let runs = script.gh().head_runs("o/r", &sha()).expect("the runs");
+        let runs = script.gh().head_runs(&repo("o/r"), &sha()).expect("the runs");
         let run = &runs[0];
         assert_eq!((run.head_repo.as_str(), run.head_branch.as_str()), ("", ""));
         assert_eq!((run.conclusion.clone(), run.completed()), (None, false));
@@ -88,8 +90,8 @@ mod jobs {
         };
         let script = ScriptedGh::new(&[refused(), refused()]);
         let gh = script.gh();
-        let jobs = gh.run_jobs("o/r", 5).map(|_| ());
-        let steps = gh.job_steps("o/r", 6).map(|_| ());
+        let jobs = gh.run_jobs(&repo("o/r"), 5).map(|_| ());
+        let steps = gh.job_steps(&repo("o/r"), 6).map(|_| ());
         for read in [jobs, steps] {
             assert!(
                 matches!(&read, Err(GitHubError::Failed { stderr, .. }) if stderr == "gh: HTTP 502"),
@@ -107,7 +109,7 @@ mod jobs {
                 {"id": 13, "name": "Tests on macOS", "status": "queued", "conclusion": null, "run_attempt": 3, "runner_id": null}
             ]}"#,
         )]);
-        let attempts = script.gh().job_attempts("o/r", 5).expect("the attempts");
+        let attempts = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
         let attempt = |attempt, machine, conclusion| JobAttempt {
             name: "Tests on macOS".into(),
             attempt,
@@ -137,9 +139,9 @@ mod jobs {
             ),
         ]);
         let gh = script.gh();
-        let jobs = gh.run_jobs("o/r", 5);
+        let jobs = gh.run_jobs(&repo("o/r"), 5);
         assert!(matches!(jobs, Err(GitHubError::Shape { .. })), "{jobs:?}");
-        let steps = gh.job_steps("o/r", 6);
+        let steps = gh.job_steps(&repo("o/r"), 6);
         assert!(matches!(steps, Err(GitHubError::Shape { .. })), "{steps:?}");
     }
 }
@@ -156,7 +158,7 @@ mod numbers {
     fn a_run_id_or_attempt_past_its_range_fails_the_head_runs() {
         for (id, attempt) in [(PAST, "1"), ("5", PAST)] {
             let script = ScriptedGh::new(&[Answer::ok(listed(id, attempt))]);
-            let runs = script.gh().head_runs("o/r", &sha());
+            let runs = script.gh().head_runs(&repo("o/r"), &sha());
             assert!(matches!(runs, Err(GitHubError::Shape { .. })), "{runs:?}");
         }
     }
@@ -165,7 +167,7 @@ mod numbers {
     fn a_run_id_or_attempt_past_its_range_fails_the_runs_and_a_whole_one_reads() {
         let runs = |answer: String| {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
-            script.gh().runs("o/r", "ci.yml", "push", None)
+            script.gh().runs(&repo("o/r"), "ci.yml", "push", None)
         };
         for answer in [listed(PAST, "2"), listed("5", PAST)] {
             let read = runs(answer);
