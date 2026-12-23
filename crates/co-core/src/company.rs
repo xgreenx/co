@@ -195,7 +195,7 @@ impl Settings {
     }
 
     /// The file beside `program` that holds its settings.
-    fn beside(program: &Path) -> PathBuf {
+    pub fn beside(program: &Path) -> PathBuf {
         let mut file = program.as_os_str().to_owned();
         file.push(".toml");
         file.into()

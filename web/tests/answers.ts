@@ -1,6 +1,7 @@
 // The sample company's answers, checked against the types the page reads.
 
 import type { Day, Marks, Members, Moves, Roles, Tasks, Versions, Waits } from '../answers.js'
+import { traffic } from './answers/msg.traffic.js'
 import { members } from './answers/page.members.js'
 import { roles } from './answers/page.roles.js'
 import { tasks } from './answers/page.tasks.js'
@@ -12,9 +13,9 @@ export interface Answers {
   'page.waits': Waits
   'page.members': Members
   'versions.read': Versions
+  'msg.traffic': Moves
   'page.roles': Roles
   'page.day': Day
-  'msg.traffic': Moves
 }
 
 export const sample = (): Answers =>
@@ -25,7 +26,7 @@ export const sample = (): Answers =>
     'versions.read': versions,
     'page.roles': roles,
     'page.day': { events: [], next: null, unread: 0 },
-    'msg.traffic': { asks: [], messages: [], more: false },
+    'msg.traffic': traffic,
   })
 
 export const marks: Marks = {

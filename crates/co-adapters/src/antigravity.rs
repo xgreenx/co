@@ -217,6 +217,8 @@ impl ReadUsage for AgyUsage {
 struct Antigravity {
     executable: PathBuf,
     model: String,
+    /// The member's home, once set up.
+    home: Option<PathBuf>,
 }
 
 impl Antigravity {
@@ -230,6 +232,7 @@ impl Antigravity {
         Ok(Antigravity {
             executable: install.executable,
             model: install.model,
+            home: None,
         })
     }
 }
@@ -297,7 +300,8 @@ impl Adapter for Antigravity {
         vec![("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned())]
     }
 
-    fn setup(&mut self, card: &Card, _home: &Path) -> Result<Vec<Written>, AdapterError> {
+    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
+        self.home = Some(home.to_owned());
         let agent = FrontMatter { card };
         let settings = Settings {
             enable_terminal_sandbox: false,
@@ -356,11 +360,15 @@ impl Adapter for Antigravity {
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
         match from {
             Output::Stderr => line.starts_with(SIGNED_OUT).then(|| {
+                let home = self
+                    .home
+                    .as_ref()
+                    .map_or_else(String::new, |home| format!("={}", home.display()));
                 Heard::Halt(AdapterError::SignIn {
                     vendor: Vendor::Antigravity,
                     why: format!(
-                        "is missing: the member needs `antigravity login` with HOME set to its launcher's state \
-                         folder, {OWNER}'s step in SETUP.md 5j"
+                        "is missing: the member needs `antigravity login` with its own HOME{home}, which {OWNER} runs \
+                         in a terminal"
                     ),
                 })
             }),

@@ -4,6 +4,7 @@ description = "The company's layer 0: the stored formats, the build files, the s
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]

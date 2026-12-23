@@ -10,6 +10,7 @@ use std::process::{Command, Output};
 
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Build, Home};
+use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
 use tempfile::TempDir;
 
@@ -122,6 +123,32 @@ fn an_installed_program_without_settings_names_the_missing_file() -> Outcome {
             installed.file()?.display()
         )
     );
+    Ok(())
+}
+
+/// `co update` writes the settings its own program lacks, as origin's main holds them, and starts again with them: here
+/// it then stops, as the checkout is off main. Break: refuse the update like any other command.
+#[test]
+fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
+    let installed = Installed::open()?;
+    let root = installed.0.path().canonicalize()?;
+    root.init("aside");
+    fs::create_dir_all(root.join("build/rust"))?;
+    fs::write(root.join("build/rust/lib.rs"), "one")?;
+    fs::write(root.join("build/company.toml"), settings("office"))?;
+    root.run(&["add", "build"]);
+    root.run(&["commit", "-q", "-m", "one"]);
+    root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    let ran = Command::new(installed.program()?)
+        .arg("update")
+        .env("HOME", &root)
+        .current_dir(&root)
+        .output()?;
+
+    let said = String::from_utf8(ran.stderr)?;
+    assert!(said.contains("the main checkout is on aside, not main"), "{said}");
+    assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
     Ok(())
 }
 
