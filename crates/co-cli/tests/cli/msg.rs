@@ -1219,7 +1219,7 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         "They change in the other request, so please let that one merge first.",
         "Done.\n- Tell me the head.",
         "**Done.** Send me the count.",
-        "After you merge main in, tell me the head.",
+        "After you merge main in (https://example.com/pull/1), tell me the head.",
         "It holds; and if it breaks, let me know.",
     ] {
         assert_eq!(answer(Resolved::Sent(sent()), text, false, false), [unheld], "{text}");
