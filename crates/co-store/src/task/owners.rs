@@ -189,6 +189,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     &managers,
                 )
             }
+            Step::Triage if task.route.is_some() => {
+                Owners::of([Found::new(&managers, "move triage on", "")], &managers)
+            }
             Step::Intake | Step::Triage => Owners::of([Found::new(&managers, "route it", "")], &managers),
             Step::Execution => {
                 let idle = if !moves.rows.is_empty() {
