@@ -1,0 +1,523 @@
+// The tasks as planets in a wide space round what waits on the owner: far away small lights, close by each with its
+// inside moving. A picture is drawn only while something moves.
+
+import { called, el } from '../dom.js'
+import { within } from '../map/camera.js'
+import { places } from '../map/places.js'
+import { awake, spoken } from '../map/planet.js'
+import { ORBITS } from '../orbits.js'
+import { Scene, Vector3, WebGLRenderer } from '../three/three.js'
+import { waiting } from '../waiting.js'
+import { arrows } from './arrows.js'
+import { ground } from './ground.js'
+import { hands } from './hands.js'
+import { FULL, GONE } from './look.js'
+import { plain } from './look/plain.js'
+import { ring } from './ring.js'
+import { titles } from './titles.js'
+import { touch } from './touch.js'
+import { view } from './view.js'
+
+/** @import { Parts, Shape, Task } from '../answers.js' */
+/** @import { Places } from '../map/places.js' */
+/** @import { Thing } from './hands.js' */
+/** @import { Look, Planet } from './look.js' */
+/** @import { Title } from './titles.js' */
+
+/**
+ * @typedef {Thing & {
+ *   id: string, task: Task, asks: number, share: number, awake: boolean, title: HTMLButtonElement, deep: number,
+ *   angle: number, distance: number, orbit: number, goal: { angle: number, distance: number },
+ *   planet: Planet, ring: ReturnType<typeof ring>, touch: ReturnType<typeof touch>,
+ *   painted: boolean,
+ * }} Body angle: without what the orbit has turned; orbit: its number from the sun; painted: or being painted
+ */
+
+const SUN = 90
+const PLANET = 10
+/** The flat map's distances, times this. */
+const WIDE = 1.7
+/** Seconds for a whole round, by orbit. */
+const LAPS = /** @type {const} */ ([720, 1080, 1500, 1900])
+/** From this radius on the screen a press opens the task; a smaller one is flown to. */
+const NEAR = 120
+/** From this one he travels with it. */
+const COMPANY = 12
+const STEP_OUT = 34
+/** The radius of a light from far with its ring, px. */
+const LIGHT = 12
+const SHARPEST = 1.5
+/** Pictures a second while nothing is touched, just after a touch, and once he has been away for a while. */
+const PICTURES = { rest: 20, touched: 30, away: 5 }
+const TOUCHED_MS = 10_000
+const AWAY_MS = 180_000
+const GONE_MS = 1_200_000
+/** Behind another window it goes on this long. */
+const BEHIND_MS = 5000
+const SLOW_PICTURE_MS = 20
+
+/**
+ * It throws where the browser has no 3D.
+ * @param {HTMLElement} place
+ * @param {(task: string) => void} open
+ * @param {() => void} lost the graphics chip took the space away
+ * @param {Look} [look]
+ * @returns {Shape}
+ */
+export function space(place, open, lost, look = plain) {
+  const renderer = new WebGLRenderer({ powerPreference: 'low-power' })
+  const off = new AbortController()
+  const { signal } = off
+  const still = matchMedia('(prefers-reduced-motion: reduce)')
+  const V = view()
+  const scene = new Scene()
+  const heaven = look.sky({ radius: SUN })
+  const small = look.far()
+  const floor = ground()
+  scene.add(heaven.behind, heaven.sun, floor.group, small.object)
+  renderer.setClearColor('#05070c')
+
+  const count = el('b', '')
+  const words = el('span', '')
+  const sunTitle = el('a', 'space-title space-sun', count, words)
+  sunTitle.href = '#waits'
+  sunTitle.draggable = false
+  const layer = el('div', 'space-titles', sunTitle)
+  const outside = arrows()
+  const home = el('button', 'button space-home', 'Whole space')
+  home.type = 'button'
+  home.addEventListener('click', () => whole())
+  const none = el('p', 'none quiet')
+  const sky = el('div', 'space-sky', renderer.domElement, layer)
+  sky.tabIndex = -1
+  place.classList.add('space')
+  place.append(sky, outside.layer, home, none)
+  const setTitles = titles()
+
+  /** @type {Thing} */
+  const sun = { title: sunTitle, at: new Vector3(), seenAt: new Vector3(), radius: SUN, px: 0, x: 0, y: 0, seen: false }
+  /** @type {Map<string, Body>} */
+  const bodies = new Map()
+  /** The bodies as the tasks come. @type {Body[]} */
+  let order = []
+  /** @type {Places | undefined} */
+  let spread
+  let outer = 0
+  let asksAll = 0
+
+  let frame = 0
+  let timer = 0
+  let last = 0
+  let clock = 0
+  let calm = 1
+  let touched = performance.now()
+  let front = true
+  let behind = 0
+  let ready = false
+  let begun = false
+  let sharp = SHARPEST
+  let blunt = false
+  /** @type {number[]} */
+  let took = []
+
+  /** @param {Thing} thing */
+  const close = ({ radius }) =>
+    V.from(radius, radius === SUN ? V.size.h * 0.2 : Math.min(V.size.h * 0.29, V.size.w * 0.29, 420))
+  /** @param {Thing} thing @param {number} [far] */
+  function fly(thing, far = close(thing)) {
+    V.fly(thing.at, { far, still: still.matches })
+    moved()
+  }
+  function whole(quick = false) {
+    V.fly(null, { z: outer * 0.1, far: V.whole(outer), usual: true, still: quick || still.matches })
+    moved()
+  }
+  const near = () => order.find((one) => one.px > NEAR && Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2) < one.px)
+
+  const hand = hands(
+    sky,
+    V,
+    {
+      things: () => [sun, ...order],
+      press(thing) {
+        if (thing === sun && thing.px > NEAR) location.hash = '#waits'
+        else if ('task' in thing && thing.px > NEAR) open(/** @type {Body} */ (thing).id)
+        else fly(thing)
+      },
+      fly,
+      toward({ x, z }) {
+        V.fly(null, { x, z, far: Math.max(V.at.far / 3, 260), still: still.matches })
+      },
+      home: whole,
+      back() {
+        const one = near()
+        if (one) fly(one, V.from(PLANET, STEP_OUT))
+        else whole()
+      },
+      moved,
+    },
+    close,
+    signal,
+  )
+
+  const travels = () => !still.matches && !document.hidden && (front || !!behind)
+
+  /** He has done something. */
+  function moved() {
+    touched = performance.now()
+    ask()
+  }
+  function ask() {
+    clearTimeout(timer)
+    timer = 0
+    if (V.size.w && !document.hidden) frame ||= requestAnimationFrame(draw)
+  }
+
+  /** Puts every planet on its way round the sun. @param {number} dt seconds */
+  function travel(dt) {
+    const glide = still.matches ? 1 : 1 - Math.exp(-dt * 2.5)
+    for (const one of order) {
+      const { x, z } = one.at
+      one.angle += (one.goal.angle - one.angle) * glide
+      one.distance += (one.goal.distance - one.distance) * glide
+      const angle = one.angle + (clock / LAPS[one.orbit]) * 2 * Math.PI
+      one.at.set(Math.cos(angle) * one.distance, 0, Math.sin(angle) * one.distance)
+      if (one === company) hand.shift(one.at.x - x, one.at.z - z)
+    }
+  }
+  /** @type {Body | undefined} */
+  let company
+
+  /** What he is close to, he travels with. */
+  function join() {
+    /** @param {Body} one */
+    const away = (one) => Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2)
+    company = order.filter((one) => one.seen && one.px > COMPANY).sort((a, b) => away(a) - away(b))[0]
+    V.follow(company?.at ?? null)
+  }
+
+  /** @param {Thing} thing */
+  function look2d(thing) {
+    const { x, y, deep, unit } = V.seen(thing.seenAt)
+    thing.x = x
+    thing.y = y
+    thing.px = thing.radius * unit
+    const round = thing.px * 1.8 + GONE
+    thing.seen = deep > V.eye.near && x > -round && x < V.size.w + round && y > -round && y < V.size.h + round
+    return deep
+  }
+
+  /** @param {number} now */
+  function draw(now) {
+    frame = 0
+    const gap = now - last
+    last = now
+    const dt = within(gap / 1000, 0, 0.1)
+    const alone = now - touched
+    if (travels()) {
+      const away = alone > AWAY_MS
+      calm += ((away ? 0.25 : 1) - calm) * Math.min(1, dt * (away ? 0.3 : 4))
+      clock += dt * calm
+      heaven.time(clock)
+    }
+    travel(travels() ? dt : 0)
+    const flies = V.step(now, dt)
+    let lively = flies || hand.busy()
+    look2d(sun)
+    for (const one of order) {
+      one.seenAt.copy(one.at).add(one.touch.at)
+      one.deep = look2d(one)
+      const drawn = one.seen && one.px >= FULL
+      one.planet.group.visible = drawn
+      one.ring.show(drawn ? within((one.px - FULL) / 4, 0, 1) : 0)
+      if (!drawn) continue
+      if (travels() || lively || one.touch.lively()) one.touch.step(dt * calm, one.awake)
+      one.seenAt.copy(one.at).add(one.touch.at)
+      one.planet.group.position.copy(one.seenAt)
+      one.planet.group.updateMatrixWorld()
+      one.ring.mesh.position.copy(one.seenAt)
+      one.planet.move(one.touch.state)
+      if (one.touch.lively()) lively = true
+      if (one === company && one.goal.distance - one.distance > 1) lively = true
+    }
+    if (!lively) join()
+    floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: PLANET * 1.24 })
+    const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: one.awake }))
+    small.frame(lights, V.eye, V.size.h, clock)
+    write()
+    if (ready) renderer.render(scene, V.eye)
+    if (lively) {
+      watch(gap)
+      return ask()
+    }
+    if (blunt) resize()
+    if (!travels() || alone > GONE_MS) return
+    const a = alone < TOUCHED_MS ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
+    timer = window.setTimeout(ask, 1000 / a - 10)
+  }
+
+  /** Where pictures come late, the next still moment draws with fewer dots. @param {number} gap */
+  function watch(gap) {
+    if (gap > 1000 || took.push(gap) < 30) return
+    const middle = took.sort((a, b) => a - b)[15]
+    took = []
+    if (middle > SLOW_PICTURE_MS && sharp > 1) {
+      sharp = Math.max(1, sharp - 0.25)
+      blunt = true
+    }
+  }
+
+  function write() {
+    const { w, h } = V.size
+    /** @param {Thing} thing */
+    const inside = ({ seen, x, y }) => seen && x > 0 && x < w && y > 0 && y < h
+    const close = near()
+    const focused = document.activeElement
+    const discs = order.filter((one) => one.seen).map((one) => ({ one, x: one.x, y: one.y, r: Math.max(one.px, LIGHT) }))
+    const byDepth = order.toSorted((a, b) => a.deep - b.deep)
+    /** @param {Body} one @returns {Title} */
+    const title = (one) => {
+      const round = Math.max(11, one.px) * 1.28 + 2
+      // Under the planet that he is near, or over its lower edge where the view ends.
+      if (one === close) {
+        const y = one.y + round
+        const spots = [y + 72 > h ? { x: one.x, y: h - 8, up: 1, side: 0 } : { x: one.x, y, up: 0, side: 0 }]
+        return { element: one.title, spots, always: true }
+      }
+      const seen = inside(one)
+      const spots = [
+        { x: one.x, y: one.y + round, up: 0, side: 0 },
+        { x: one.x, y: one.y - round, up: 1, side: 0 },
+        { x: one.x + round, y: one.y, up: 0.5, side: 1 },
+        { x: one.x - round, y: one.y, up: 0.5, side: -1 },
+      ]
+      const others = discs.filter((disc) => disc.one !== one)
+      return { element: one.title, spots: seen ? spots : [], discs: others, always: seen && one.title === focused }
+    }
+    /** The near one's words come first, then the one the keyboard is on, then what waits. @param {Body} one */
+    const rank = (one) => (one === close ? 4 : 0) + (one.title === focused ? 2 : 0) + (one.asks ? 1 : 0)
+    const under = Math.min(sun.px, h * 0.3) * 1.12 + 6
+    const sunSpots = [
+      { x: sun.x, y: sun.y + under, up: 0, side: 0 },
+      { x: sun.x, y: sun.y - under, up: 1, side: 0 },
+      { x: sun.x + under, y: sun.y, up: 0.5, side: 1 },
+      { x: sun.x - under, y: sun.y, up: 0.5, side: -1 },
+    ]
+    const shown = [
+      { element: sunTitle, spots: inside(sun) ? sunSpots : [], discs, always: true },
+      ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
+    ]
+    const covered = [homeBox()]
+    const written = setTitles(shown, covered)
+
+    const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant) }
+    /** @param {Thing} thing */
+    const way = ({ at }) => {
+      const x = at.x - V.at.x
+      const z = at.z - V.at.z
+      return { x: x * turn.cos - z * turn.sin, y: (x * turn.sin + z * turn.cos) * turn.slant }
+    }
+    const out = order
+      .filter((one) => !inside(one))
+      .map((one) => ({ one, ...way(one) }))
+      .sort((a, b) => Number(!!b.one.asks) - Number(!!a.one.asks) || Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+      .map(({ one, x, y }) => ({ words: one.asks ? `${called(one.task)} · ${one.asks}` : called(one.task), asks: !!one.asks, x, y, go: () => fly(one) }))
+    if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => fly(sun) })
+    outside.draw(out, V.size, [...covered, ...written])
+  }
+
+  function homeBox() {
+    const { offsetLeft: x, offsetTop: y, offsetWidth, offsetHeight } = home
+    return { x: x - 6, y: y - 6, right: x + offsetWidth + 6, bottom: y + offsetHeight + 6 }
+  }
+
+  /** @param {Task} task */
+  function body(task) {
+    const seed = [...task.id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7)
+    const planet = look.planet({ radius: PLANET, seed })
+    const title = el('button', 'space-title')
+    title.type = 'button'
+    title.dataset.task = task.id
+    title.addEventListener('click', () => open(task.id))
+    layer.append(title)
+    const line = ring(PLANET)
+    scene.add(planet.group, line.mesh)
+    /** @type {Body} */
+    const one = {
+      id: task.id, task, asks: 0, share: 0, awake: false, title, deep: 0, angle: 0, distance: 0, orbit: 0,
+      goal: { angle: 0, distance: 0 }, planet, ring: line, touch: touch({ radius: PLANET, seed: seed % 97 }),
+      at: new Vector3(), seenAt: new Vector3(), radius: PLANET, px: 0, x: 0, y: 0, seen: false, painted: false,
+    }
+    return one
+  }
+
+  /** @param {Body} one */
+  function drop(one) {
+    if (company === one) company = undefined
+    hand.drop(one)
+    V.follow(company?.at ?? null)
+    one.title.remove()
+    scene.remove(one.planet.group, one.ring.mesh)
+    one.planet.close()
+    one.ring.close()
+    bodies.delete(one.id)
+  }
+
+  /** @param {Parts} parts */
+  function lay({ tasks, waits }) {
+    const shown = tasks?.tasks ?? []
+    const all = waiting(waits)
+    const now = places(shown.map(({ id, orbit }) => ({ id, orbit, radius: 84, room: 64 })), 1, spread)
+    for (const one of [...bodies.values()]) if (!now.at.has(one.id)) drop(one)
+    order = shown.flatMap((task) => {
+      const at = now.at.get(task.id)
+      if (!at) return []
+      const fresh = !bodies.has(task.id)
+      const one = bodies.get(task.id) ?? body(task)
+      bodies.set(task.id, one)
+      const orbit = ORBITS.findIndex(([name]) => name === task.orbit)
+      const before = LAPS[one.orbit]
+      one.orbit = orbit < 0 ? ORBITS.length : orbit
+      // On another orbit it starts from where it is now.
+      if (!fresh) one.angle += clock * 2 * Math.PI * (1 / before - 1 / LAPS[one.orbit])
+      one.goal = { angle: one.angle + turnTo(one.angle, at.angle), distance: (now.rings.get(task.orbit) ?? 0) * WIDE }
+      if (fresh) Object.assign(one, { angle: at.angle, distance: one.goal.distance, goal: { ...one.goal, angle: at.angle } })
+      one.task = task
+      one.asks = all.filter((wait) => wait.task === task.id).length
+      one.share = task.filled ? task.filled.done / task.filled.all : 0
+      one.awake = awake(task, one.asks)
+      one.planet.part(one.share)
+      one.planet.wake(one.awake)
+      one.ring.set(one.share, one.awake)
+      const share = task.filled ? `${Math.floor(one.share * 100)}%` : 'no plan to count'
+      const waits = one.asks ? [el('em', '', `${one.asks} ${one.asks === 1 ? 'waits' : 'wait'} on you`)] : []
+      one.title.replaceChildren(el('strong', '', called(task)), el('span', '', share), ...waits)
+      one.title.ariaLabel = spoken(task, one.asks)
+      return [one]
+    })
+    spread = shown.length ? now : undefined
+    const radii = [...ORBITS.map(([name]) => name), null].map((name) => (now.rings.get(name) ?? 0) * WIDE)
+    floor.orbits(radii)
+    outer = shown.some((task) => !task.orbit) ? radii[3] : radii[2]
+    V.limit.reach = outer * 1.15
+    limits()
+    if (shown.length && !begun && V.size.w > 1) begin()
+    travel(0)
+    prepare()
+  }
+
+  function limits() {
+    V.limit.far = V.whole(outer || 1) * 1.2
+  }
+  function begin() {
+    begun = true
+    whole(true)
+  }
+
+  /** Paints and compiles what is new before it is drawn. */
+  async function prepare() {
+    const fresh = order.filter((one) => !one.painted)
+    if (!fresh.length) {
+      if (ready) ask()
+      return
+    }
+    for (const one of fresh) one.painted = true
+    if (!ready) await heaven.paint?.(renderer)
+    for (const one of fresh) if (bodies.get(one.id) === one) await one.planet.paint?.(renderer)
+    if (signal.aborted) return
+    await renderer.compileAsync(scene, V.eye)
+    if (signal.aborted) return
+    ready = true
+    ask()
+  }
+
+  function resize() {
+    blunt = false
+    const { clientWidth: w, clientHeight: h } = sky
+    if (!w || !h) return
+    V.resize(w, h)
+    renderer.setPixelRatio(Math.min(devicePixelRatio, sharp))
+    renderer.setSize(w, h)
+    limits()
+  }
+  // Another view hides the space, which then draws nothing.
+  const sized = new ResizeObserver(() => {
+    if (!sky.clientWidth) {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+      frame = timer = 0
+      return
+    }
+    resize()
+    if (order.length && !begun) begin()
+    last = performance.now()
+    ask()
+  })
+  sized.observe(sky)
+
+  /** The space travels while its window is in front, and a little longer. */
+  function wake() {
+    const before = front
+    front = document.hasFocus() && !document.hidden
+    clearTimeout(behind)
+    behind = 0
+    if (before && !front && !document.hidden) behind = window.setTimeout(() => { behind = 0 }, BEHIND_MS)
+    last = performance.now()
+    ask()
+  }
+  addEventListener('focus', wake, { signal })
+  addEventListener('blur', wake, { signal })
+  document.addEventListener('visibilitychange', wake, { signal })
+  still.addEventListener('change', ask, { signal })
+  wake()
+
+  layer.addEventListener(
+    'focusin',
+    ({ target }) => {
+      if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return
+      const one = target === sunTitle ? sun : order.find(({ title }) => title === target)
+      if (!one) return
+      const { x, y, seen } = one
+      if (seen && x > STEP_OUT && y > STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - 2 * STEP_OUT) return ask()
+      fly(one, V.at.far)
+    },
+    { signal },
+  )
+  renderer.domElement.addEventListener('webglcontextlost', () => lost(), { signal })
+
+  return {
+    update(parts) {
+      const { tasks, waits } = parts
+      asksAll = waiting(waits).length + (waits?.hidden ?? 0)
+      count.textContent = waits ? `${asksAll}` : ''
+      const wait = asksAll === 1 ? 'waits on you' : 'wait on you'
+      words.textContent = !waits ? '' : asksAll ? wait : 'nothing waits on you'
+      sunTitle.classList.toggle('space-asks', asksAll > 0)
+      none.hidden = !!tasks?.tasks.length
+      none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
+      lay(parts)
+      ask()
+    },
+    close() {
+      off.abort()
+      sized.disconnect()
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+      clearTimeout(behind)
+      for (const one of [...bodies.values()]) drop(one)
+      heaven.close()
+      small.close()
+      floor.close()
+      renderer.dispose()
+      renderer.forceContextLoss()
+      place.classList.remove('space')
+      place.replaceChildren()
+    },
+  }
+}
+
+/** The shorter way round from one angle to another. @param {number} from @param {number} to */
+function turnTo(from, to) {
+  const round = 2 * Math.PI
+  return ((((to - from + Math.PI) % round) + round) % round) - Math.PI
+}

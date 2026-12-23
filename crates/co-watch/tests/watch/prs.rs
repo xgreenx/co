@@ -6,6 +6,7 @@ use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
 use co_github::{Ci, RollupState, Settlement};
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::{Part, Room};
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
 use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, VERSION};
@@ -13,6 +14,9 @@ use jiff::Timestamp;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tempfile::TempDir;
+
+use crate::moves::room;
 
 /// An open PR beside [`URL`], and a merged and a closed one no task records.
 const OPEN: &str = "https://github.com/acme-labs/engine/pull/33";
@@ -45,6 +49,9 @@ struct Board {
     github: Arc<FakeGitHub>,
     clock: Arc<Hands>,
     prs: Prs<FakeGitHub>,
+    room: Arc<Room>,
+    /// Where the room's messages lie.
+    _messages: TempDir,
 }
 
 impl Board {
@@ -81,8 +88,12 @@ impl Board {
         let github = Arc::new(github);
         let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
         let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+        let messages = tempfile::tempdir().expect("a folder");
+        let room = room(messages.path());
         Board {
-            prs: Prs::of(staff, Arc::clone(&github), clock.clone()),
+            prs: Prs::of(staff, Arc::clone(&github), clock.clone(), Arc::clone(&room)),
+            room,
+            _messages: messages,
             folder,
             task,
             github,
@@ -223,7 +234,7 @@ fn an_open_pr_is_read_again_after_the_period() {
 }
 
 /// An event on a PR has the next ask read that PR alone, by its number or, for a run no PR is named of, by its head.
-/// Break: drop either from `Prs::hear`.
+/// Each such event moves the room's mark of the PRs once. Break: drop either from `Prs::hear`.
 #[test]
 fn an_event_has_the_next_ask_read_the_pr_it_names() {
     let board = Board::open();
@@ -236,7 +247,9 @@ fn an_event_has_the_next_ask_read_the_pr_it_names() {
         (Kind::CheckRun, None, Some(HEAD)),
     ] {
         board.asked(Batch::Settlements);
+        let moves = board.room.moves(Part::Prs);
         board.hears(kind, number, head);
+        assert_eq!(board.room.moves(Part::Prs), moves + 1, "{kind}");
         board.draw(&[URL, OPEN, MERGED]);
         assert_eq!(board.asked(Batch::Settlements), set(&[URL]), "{kind}");
         board.draw(&[URL, OPEN, MERGED]);
@@ -256,6 +269,7 @@ fn an_event_that_moves_no_pr_of_the_board_reads_nothing() {
     board.hears(Kind::PullRequest, Some(pr(OPEN).number), None);
     board.hears(Kind::WorkflowRun, None, Some(OTHER));
     board.hears(Kind::WorkflowRun, None, None);
+    assert_eq!(board.room.moves(Part::Prs), 0);
     board.draw(&[URL, OPEN]);
     assert_eq!(board.asked(Batch::Settlements), None);
 }
