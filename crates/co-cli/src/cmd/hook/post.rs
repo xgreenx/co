@@ -129,9 +129,18 @@ impl FromStr for Conversation {
     }
 }
 
-/// How the daemon's message log stood at a conversation's last ask: a call that finds it so asks nothing.
+/// How the daemon's message log and the decisions log stood at a conversation's last ask: a call that finds both so
+/// asks nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Cursor {
+    messages: Stand,
+    /// None while there was no decision.
+    decisions: Option<Stand>,
+}
+
+/// How a log stood.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Stand {
     /// The log.
     log: PathBuf,
     /// Its device: with its inode, a new log is another file.
@@ -142,11 +151,11 @@ struct Cursor {
     len: u64,
 }
 
-impl Cursor {
+impl Stand {
     /// How `log` stands now.
-    fn of(log: &Path) -> io::Result<Cursor> {
+    fn of(log: &Path) -> io::Result<Stand> {
         let meta = fs::metadata(log)?;
-        Ok(Cursor {
+        Ok(Stand {
             log: log.to_owned(),
             dev: meta.dev(),
             ino: meta.ino(),
@@ -154,11 +163,27 @@ impl Cursor {
         })
     }
 
-    /// The log `posted` names, as far as the daemon read it for its answer.
+    /// `log` as far as the daemon read it, `end` bytes.
+    fn read(log: &Path, end: u64) -> io::Result<Stand> {
+        Ok(Stand {
+            len: end,
+            ..Stand::of(log)?
+        })
+    }
+
+    /// Whether the log stands as it stood.
+    fn holds(&self) -> bool {
+        Stand::of(&self.log).is_ok_and(|now| now == *self)
+    }
+}
+
+impl Cursor {
+    /// The logs `posted` names, as far as the daemon read them for its answer.
     fn read(posted: &Posted) -> io::Result<Cursor> {
+        let decisions = posted.decisions.as_ref();
         Ok(Cursor {
-            len: posted.end,
-            ..Cursor::of(&posted.log)?
+            messages: Stand::read(&posted.log, posted.end)?,
+            decisions: decisions.map(|log| Stand::read(&log.file, log.end)).transpose()?,
         })
     }
 
@@ -170,9 +195,9 @@ impl Cursor {
         serde_json::from_slice(&text).ok()
     }
 
-    /// Whether the log stands as it stood.
+    /// Whether both logs stand as they stood.
     fn holds(&self) -> bool {
-        Cursor::of(&self.log).is_ok_and(|now| now == *self)
+        self.messages.holds() && self.decisions.as_ref().is_none_or(Stand::holds)
     }
 
     /// Saves the cursor at `path`.
@@ -368,10 +393,10 @@ impl PostHook {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
-    /// since it begins the member's asks about them. The cursor saves the log's length the daemon read for its answer,
-    /// so a record appended since moves the log past it and the next call asks again; so it does while the answer says
-    /// to, which saves no cursor.
+    /// The messages `asked` for and the decisions new to the member; none when nothing is new. A call that names pull requests asks the daemon even then,
+    /// since it begins the member's asks about them. The cursor saves the lengths of both logs the daemon read for its
+    /// answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
+    /// says to, which saves no cursor.
     fn post(
         &self,
         ctx: &Context<'_>,

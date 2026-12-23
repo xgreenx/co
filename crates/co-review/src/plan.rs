@@ -6,8 +6,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    DecisionId, HookRoom, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD,
-    Work,
+    DecisionId, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD, Work,
 };
 use co_github::GitHub;
 use co_store::roster::{Member, Roster, Session};
@@ -630,7 +629,7 @@ impl Company<'_> {
     }
 
     /// What a member hears when it joins a task or its plan rows change: the task, its role, the intake, and its
-    /// rows of `plan.md`, with the owner's decisions that hold for them; `rows`, when given, are those that changed.
+    /// rows of `plan.md`; `rows`, when given, are those that changed.
     pub fn brief(&self, task_id: &str, member: &str, rows: Option<&[String]>) -> Result<String, CompanyError> {
         let task = self.store.load(task_id)?;
         let folder = self.store.root().join(task_id);
@@ -651,30 +650,23 @@ impl Company<'_> {
                 Changed::listed(&rows)
             ),
         };
-        let brief = |decided: &str| {
-            format!(
-                "{task_id} {}: you are its {role}. Intake: {}.\n{part}{decided}Answer in a line once you have started, or \
-                 say what blocks it.",
-                task.title,
-                folder.join(TaskFile::Intake.name()).display()
-            )
-        };
-        // A hook hands the brief on, quoted, beside other messages.
-        let fits = |decided: &str| HookRoom::hook().half().take(&brief(decided));
-        Ok(brief(&self.decisions_for(&task, &rows, fits)?))
+        Ok(format!(
+            "{task_id} {}: you are its {role}. Intake: {}.\n{part}{}Answer in a line once you have started, or say what \
+             blocks it.",
+            task.title,
+            folder.join(TaskFile::Intake.name()).display(),
+            self.wider_decisions(&task)?
+        ))
     }
 
-    /// What a member hears when rows of `plan.md` that name it change and none is new
-    /// to it: those rows, and the owner's
-    /// decisions that name them.
-    pub fn rows_changed(&self, task: &Task, rows: &[String]) -> Result<String, CompanyError> {
+    /// What a member hears when rows of `plan.md` that name it change and none is new to it: those rows.
+    pub fn rows_changed(&self, task: &Task, rows: &[String]) -> String {
         let task_id = &task.id;
         let plan = self.store.root().join(task_id).join(HandFile::Plan.name());
-        Ok(format!(
-            "{task_id}: your rows of {} changed:\n{}{}",
+        format!(
+            "{task_id}: your rows of {} changed:\n{}",
             plan.display(),
-            Changed::listed(rows),
-            self.decisions_naming(task, rows)?
-        ))
+            Changed::listed(rows)
+        )
     }
 }

@@ -18,6 +18,7 @@ use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::Following;
 use co_messages::msg::begun::Begun;
+use co_messages::msg::decisions::{DecisionsRoute, StoreDecisions};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
@@ -190,12 +191,19 @@ impl<'d> Routes<'d> {
             Arc::clone(&deliveries),
             self.clock.clone(),
         );
+        let decisions = Arc::new(StoreDecisions::of(
+            self.daemon.store.clone(),
+            self.staff.clone(),
+            self.room.clone(),
+            self.clock.clone(),
+        ));
         let prompting = Prompting {
             room: self.room.clone(),
             staff: self.staff.clone(),
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
             begun: self.begun(),
+            decisions: decisions.clone(),
             clock: self.clock.clone(),
         };
         let reading = Reading {
@@ -268,6 +276,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
             Arc::new(Served::<PromptRoute, _>::of(prompting.clone(), identify.clone())),
             Arc::new(Served::<PostRoute, _>::of(prompting, identify.clone())),
+            Arc::new(Served::<DecisionsRoute, _>::of(decisions, identify.clone())),
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),

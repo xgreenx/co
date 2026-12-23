@@ -15,6 +15,7 @@ mod recall;
 mod said;
 mod source;
 mod spoken;
+mod unseen;
 
 pub use asker::Asker;
 pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
@@ -23,6 +24,7 @@ pub use recall::{Hits, Numbered, Recall, Tier, Unit};
 pub use said::{Said, SaidError};
 pub use source::{Source, SourceError};
 pub use spoken::Spoken;
+pub use unseen::{OwnRows, Since};
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, ClosedTasks, DecisionId, Refusal, TaskId};
@@ -124,6 +126,9 @@ pub struct Ledger {
     successors: BTreeMap<DecisionId, DecisionId>,
     ended: BTreeMap<DecisionId, String>,
     added: u32,
+    /// The last line that recorded or sorted each decision, from 1.
+    told: BTreeMap<DecisionId, u64>,
+    lines: u64,
 }
 
 /// A line of the decisions log.
@@ -246,9 +251,13 @@ impl FromStr for Ledger {
     fn from_str(log: &str) -> Result<Self, Self::Err> {
         let mut every: BTreeMap<DecisionId, Decision> = BTreeMap::new();
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
+        let mut told: BTreeMap<DecisionId, u64> = BTreeMap::new();
+        let mut lines = 0;
         for Line { row, .. } in LOG.rows(log)? {
+            lines += 1;
             match row {
                 Row::Added(decision) => {
+                    told.insert(decision.id, lines);
                     every.insert(decision.id, decision);
                 }
                 Row::Corrected { id, said, .. } => {
@@ -257,6 +266,7 @@ impl FromStr for Ledger {
                     }
                 }
                 Row::Sorted { id, reach, settles, .. } => {
+                    told.insert(id, lines);
                     if let Some(decision) = every.get_mut(&id) {
                         decision.reach = Some(reach);
                         if let Some(settles) = settles {
@@ -295,6 +305,8 @@ impl FromStr for Ledger {
             successors,
             ended,
             added,
+            told,
+            lines,
         })
     }
 }

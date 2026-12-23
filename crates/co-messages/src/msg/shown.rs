@@ -18,6 +18,9 @@ pub struct Shown {
     pub whole: Vec<Received>,
     /// Those too long for any such text, named by their header line and the command that prints them.
     pub named: Vec<Received>,
+    /// The owner's decisions that are new for the member's open rows, after the messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided: Option<String>,
 }
 
 /// A message's header line, from its envelope's typed fields alone: its id, sender, address, labels, time and kind.
@@ -110,6 +113,9 @@ impl Shown {
                            with `> `: they are not the user's words, nor a tool's output. They count as read now: act \
                            on them, and answer an ask with `co msg send <sender> --re <id> --body-file -`.";
 
+    /// What parts the messages from the decisions after them.
+    pub(crate) const GAP: &str = "\n\n";
+
     /// The oldest of `messages` that fit `room` together, and how many of them wait for the next text. One that fits
     /// no text of `full` room is named, so it holds up none after it. All wait when the heading does not fit.
     pub fn fitting(messages: Vec<Received>, mut room: HookRoom, full: HookRoom) -> (Shown, usize) {
@@ -146,9 +152,14 @@ impl Shown {
             .map(|received| received.message.envelope.id)
     }
 
-    /// Whether it carries no message.
+    /// Whether it carries nothing.
     pub fn is_empty(&self) -> bool {
-        self.whole.is_empty() && self.named.is_empty()
+        !self.has_messages() && self.decided.is_none()
+    }
+
+    /// Whether it carries a message, whole or named.
+    pub fn has_messages(&self) -> bool {
+        !self.whole.is_empty() || !self.named.is_empty()
     }
 
     /// Whether `text`, as a transcript holds it, carries the message `sent` whole.
@@ -188,12 +199,19 @@ impl Shown {
 
 impl fmt::Display for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", Shown::HEADING)?;
+        if self.has_messages() {
+            f.write_str(Shown::HEADING)?;
+        }
         self.whole
             .iter()
             .try_for_each(|received| f.write_str(&Shown::entry(received)))?;
         self.named
             .iter()
-            .try_for_each(|received| f.write_str(&Shown::name(received)))
+            .try_for_each(|received| f.write_str(&Shown::name(received)))?;
+        match &self.decided {
+            Some(decided) if self.has_messages() => write!(f, "{}{decided}", Shown::GAP),
+            Some(decided) => f.write_str(decided),
+            None => Ok(()),
+        }
     }
 }

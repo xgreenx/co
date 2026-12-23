@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::messages::lists::ListLine;
+use crate::messages::shown::DecisionsShown;
 
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
@@ -741,6 +742,9 @@ pub enum Record {
     /// A step of a pressed list.
     #[serde(rename = "pressed_list")]
     PressedList(ListLine),
+    /// How far a member was shown the owner's decisions.
+    #[serde(rename = "decisions_shown")]
+    DecisionsShown(DecisionsShown),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.

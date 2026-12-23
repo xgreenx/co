@@ -17,7 +17,7 @@ use co_core::daemon::{Daemon, ask};
 use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId, WordId};
 use co_github::Carry;
 use co_ledger::Signature;
-use co_ledger::decisions::{self, Decision, Draft, Held, Ledger, Level, Said, Spoken, WORDS_DECIDE};
+use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Spoken};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_messages::word::ShowRoute;
@@ -140,8 +140,8 @@ pub enum Added {
 pub struct Recorded {
     /// The decision.
     pub decision: Decision,
-    /// The members it is for, by session, who are told.
-    pub heard: Vec<String>,
+    /// The members with an open row under the decision it replaces, by session, who are woken.
+    pub woken: Vec<String>,
     /// The shown notes that rest on the decision it replaces, which went back to their reader.
     pub rechecked: Vec<NoteId>,
     /// The other shown notes nearest to it by their words, best first, each with its text on one line.
@@ -277,8 +277,9 @@ impl DecisionAdd {
                 .collect();
             let replaced = decision.supersedes.and_then(|old| ledger.recorded(old));
             office.print_pages(write, [Some(&decision), replaced].into_iter().flatten())?;
+            let woken = replaced.map(|old| office.owners_under(old)).transpose()?;
             Ok(Added::Recorded(Box::new(Recorded {
-                heard: office.hearers(&decision)?,
+                woken: woken.unwrap_or_default(),
                 decision,
                 rechecked,
                 near,
@@ -378,9 +379,8 @@ impl Office<'_> {
         Ok(())
     }
 
-    /// The members `decision` is for, but the caller: the owners of its rows, or for the whole task each owner of an
-    /// open row. A wider one is for nobody by name.
-    fn hearers(&self, decision: &Decision) -> Result<Vec<String>, LedgerError> {
+    /// The members with an open row under `decision`, but the caller. A decision wider than a task has none.
+    fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, LedgerError> {
         let Some(Level::Task { task, rows }) = decision.reach.as_ref().map(|reach| reach.level()) else {
             return Ok(Vec::new());
         };
@@ -388,10 +388,7 @@ impl Office<'_> {
         let its: Vec<_> = plan
             .rows()
             .into_iter()
-            .filter(|row| match rows.is_empty() {
-                true => row.open(),
-                false => rows.iter().any(|name| name.names(row)),
-            })
+            .filter(|row| row.open() && (rows.is_empty() || rows.iter().any(|name| name.names(row))))
             .collect();
         let task = self.store.load(task.as_str())?;
         let writer = task.member_of(self.session);
@@ -404,34 +401,22 @@ impl Office<'_> {
 }
 
 impl Recorded {
-    /// Sends `member`, a session, a notice of the decision, in the caller's name: the message and who got it.
-    pub fn tell(&self, member: &str, company: &crate::Company<'_>) -> Result<String, Refusal> {
+    /// Sends `member`, a session, that a decision its row stood under is replaced, in the caller's name: it wakes the
+    /// member, whose next turn shows the new decision where that is for its rows. Answers the message and who got it.
+    pub fn wake(&self, member: &str, company: &crate::Company<'_>) -> Result<String, Refusal> {
+        let Decision {
+            id: new, supersedes, ..
+        } = &self.decision;
+        let old = supersedes.map_or_else(|| "a decision".to_owned(), |old| old.to_string());
         let outgoing = Outgoing {
             address: member.to_owned(),
-            text: self.notice(),
-            kind: Kind::Notice,
+            text: format!("{OWNER} replaced {old}, which holds for your open row, by {new}: `co decision show {new}`."),
+            kind: Kind::Prompt,
             no_deadline: false,
             merge: None,
         };
         let sent = ask::<SendRoute>(company.daemon()?, &outgoing, ANSWER)?;
         let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
         Ok(format!("{} with {}", names.join(", "), sent.id))
-    }
-
-    /// What a member it is for reads: what it settles, never the owner's words, and where the others stand.
-    fn notice(&self) -> String {
-        let decision = &self.decision;
-        let line = match &decision.reach {
-            Some(reach) => Held { decision, reach }.line(),
-            None => decision.line(),
-        };
-        let of = match decision.reach.as_ref().map(|reach| reach.level()) {
-            Some(Level::Task { task, .. }) => task.as_str(),
-            _ => decision.task.as_deref().unwrap_or_default(),
-        };
-        format!(
-            "{OWNER} decided, for {of}. {}\n{line}\nAll that hold there: `co decision list {of}`.",
-            *WORDS_DECIDE
-        )
     }
 }

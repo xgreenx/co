@@ -17,6 +17,7 @@ use crate::members::Staff;
 use crate::messages::record::Sent;
 use crate::messages::room::Room;
 use crate::msg::begun::Begun;
+use crate::msg::decisions::{Decisions, DecisionsAsk, Which};
 use crate::msg::delivered::{Delivered, Deliveries, Seen};
 use crate::msg::reads::Reading;
 use crate::msg::shown::Shown;
@@ -43,6 +44,8 @@ pub struct Prompting {
     pub deliveries: Arc<Deliveries>,
     /// Which asks their members have begun.
     pub begun: Arc<Begun>,
+    /// The owner's decisions for each member's open rows.
+    pub decisions: Arc<dyn Decisions>,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -158,6 +161,7 @@ impl Prompting {
                 pending: !held.marks.is_empty(),
                 log: mailroom.file().to_owned(),
                 end: mailroom.end(),
+                decisions: None,
             };
             (locked, unread, posted)
         });
@@ -168,9 +172,26 @@ impl Prompting {
         // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
         posted.pending |= !waiting.is_empty();
         parts.heard = parts.lap();
-        if fresh.is_empty() {
-            return Ok(posted);
+        if !fresh.is_empty() {
+            self.carry(asking, ask, fresh, &mut posted, parts)?;
         }
+        if !kept_back {
+            self.decide(asking, ask, &mut posted);
+        }
+        parts.decided = parts.lap();
+        Ok(posted)
+    }
+
+    /// Adds to `posted` as many of `fresh`, messages the calling session holds no delivery of, as fit `ask`'s room,
+    /// recorded as posted to it.
+    fn carry(
+        &self,
+        asking: &Asking,
+        ask: &PostAsk,
+        fresh: Vec<Sent>,
+        posted: &mut Posted,
+        parts: &mut PostParts,
+    ) -> Result<(), Refusal> {
         let reach = self.staff.reach()?;
         let received = Reading::received(&reach, &fresh)?;
         let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
@@ -178,17 +199,37 @@ impl Prompting {
         posted.shown = shown;
         parts.shaped = parts.lap();
         if posted.shown.is_empty() {
-            return Ok(posted);
+            return Ok(());
         }
         let delivered = Delivered {
             to: asking,
             conversation: ask.conversation.as_ref(),
             shown: &posted.shown,
-            at: At::exact(now),
+            at: At::exact(self.clock.now()),
         };
         self.record(delivered, &reach.directory);
         parts.recorded = parts.lap();
-        Ok(posted)
+        Ok(())
+    }
+
+    /// Adds to `posted` the owner's decisions that are new for the member's open rows, where they fit beside the
+    /// messages. Decisions that do not read are warned of and hold back no message.
+    fn decide(&self, asking: &Asking, ask: &PostAsk, posted: &mut Posted) {
+        let mut room = ask.room;
+        if !posted.shown.is_empty() {
+            room.take(&format!("{}{}", posted.shown, Shown::GAP));
+        }
+        let which = Which::New;
+        match self.decisions.show(&asking.member, DecisionsAsk { which, room }) {
+            Ok(found) => {
+                posted.pending |= found.left;
+                posted.decisions = found.log;
+                posted.shown.decided = found.text;
+            }
+            Err(error) => {
+                tracing::warn!(member = %asking.member, %error, "co daemon: the decisions of a member were not read");
+            }
+        }
     }
 }
 
@@ -234,6 +275,8 @@ struct PostParts {
     shaped: Duration,
     /// The record of what was posted.
     recorded: Duration,
+    /// The decisions for the member's open rows.
+    decided: Duration,
 }
 
 impl PostParts {
@@ -253,6 +296,7 @@ impl PostParts {
             heard: Duration::ZERO,
             shaped: Duration::ZERO,
             recorded: Duration::ZERO,
+            decided: Duration::ZERO,
         }
     }
 
@@ -301,7 +345,7 @@ impl fmt::Display for PostParts {
         write!(
             f,
             "settled {:?}, look {:?}, wake {:?}, stop {:?}, delivered {:?}, locking {:?}, read {:?}, heard {:?}, \
-             shaped {:?}, recorded {:?}",
+             shaped {:?}, recorded {:?}, decided {:?}",
             self.settled,
             self.look,
             self.wake,
@@ -311,7 +355,8 @@ impl fmt::Display for PostParts {
             self.read,
             self.heard,
             self.shaped,
-            self.recorded
+            self.recorded,
+            self.decided
         )
     }
 }

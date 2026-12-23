@@ -24,6 +24,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Switch};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
+use co_messages::msg::decisions::{Decisions, DecisionsAsk, Found, Which};
 use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
 use co_messages::msg::prompt::{DELIVERED, Prompting, WAKE_HOLD};
 use co_messages::msg::reads::Reading;
@@ -127,6 +128,22 @@ struct OwesNone;
 impl Owing for OwesNone {
     fn learned(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
         Ok(Vec::new())
+    }
+}
+
+/// The decisions new to the developer: a text that a look shows where the room takes it, and its log's end.
+#[derive(Clone, Default)]
+struct New(Option<&'static str>);
+
+impl Decisions for New {
+    fn show(&self, member: &CompanySession, mut ask: DecisionsAsk) -> Result<Found, Refusal> {
+        assert_eq!((member.as_str(), ask.which), (DEV, Which::New));
+        let text = self.0.filter(|text| ask.room.take(text));
+        Ok(Found {
+            left: text != self.0,
+            text: text.map(str::to_owned),
+            log: None,
+        })
     }
 }
 
@@ -260,6 +277,7 @@ struct Desk {
     deliveries: Arc<Deliveries>,
     begun: Arc<Begun>,
     ear: Ear,
+    decisions: New,
 }
 
 impl Desk {
@@ -286,6 +304,7 @@ impl Desk {
                 stopped: false,
                 waking: false,
             },
+            decisions: New::default(),
             folder,
         }
     }
@@ -325,6 +344,7 @@ impl Desk {
             hearing,
             deliveries: Arc::clone(&self.deliveries),
             begun: Arc::clone(&self.begun),
+            decisions: Arc::new(self.decisions.clone()),
             clock: Arc::new(Stopped(at)),
         }
     }
@@ -1389,4 +1409,31 @@ fn a_delivery_to_a_conversation_with_no_transcript_goes_again_after_a_while() {
     assert_eq!(desk.post(), []);
     let past = now() + SignedDuration::try_from(Deliveries::UNSEEN).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.post_as(As(JOINED), past), [id(1)]);
+}
+
+/// The decisions new to the member stand under its messages, alone where there is none, and mark no message; a stop
+/// keeps them back with the messages. Breaks: print the messages' heading over decisions alone; ask for the decisions
+/// before the stop is read, and a stopped member is shown them.
+#[test]
+fn a_post_brings_the_new_decisions_after_the_messages() {
+    let new = "1 of the decisions:\n- the page is blue";
+    let desk = Desk {
+        decisions: New(Some(new)),
+        ..Desk::new(&[sent(1, LEAD, Duration::ZERO, "Ready.")])
+    };
+    let posted = desk.posted_now();
+    assert_eq!(posted.shown.ids().collect::<Vec<_>>(), [id(1)]);
+    let text = posted.shown.to_string();
+    assert!(text.ends_with(&format!("\n> Ready.\n\n{new}")), "{text}");
+
+    let quiet = Desk {
+        decisions: New(Some(new)),
+        ..Desk::new(&[])
+    };
+    let posted = quiet.posted_now();
+    assert_eq!((posted.shown.to_string().as_str(), posted.pending), (new, false));
+    assert_eq!(quiet.recorded(), BTreeSet::new());
+
+    let stopped = quiet.with(|ear| Ear { stopped: true, ..ear });
+    assert!(stopped.posted_now().shown.is_empty());
 }

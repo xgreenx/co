@@ -18,6 +18,7 @@ use thiserror::Error;
 
 pub use crate::messages::record::MessageId;
 use crate::messages::record::{MeetingId, Sent};
+use crate::msg::decisions::LogEnd;
 use crate::msg::shown::Shown;
 
 /// Who sends a message. On the wire it is the log's text: the member's session, `co-watch`, [`PANEL`] or the number of
@@ -472,11 +473,11 @@ pub struct PostAsk {
     pub requests: BTreeSet<u64>,
 }
 
-/// What `msg.post` answers: the messages it posted, and how far into its log the daemon read them, so a caller that
-/// finds the log no longer knows nothing came since.
+/// What `msg.post` answers: the messages it posted and the decisions it showed, and how far into both logs the daemon
+/// read, so a caller that finds neither longer knows nothing came since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Posted {
-    /// The messages posted; none when nothing is new.
+    /// The messages posted and the decisions shown; none when nothing is new.
     pub shown: Shown,
     /// Whether to ask again though the log stands: a delivery the transcript has not shown yet, a message that did not
     /// fit, or one a stop, a wake or a hold keeps back.
@@ -485,6 +486,9 @@ pub struct Posted {
     pub log: PathBuf,
     /// How much of it the answer read.
     pub end: u64,
+    /// The decisions log and how much of it the answer read; none while there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<LogEnd>,
 }
 
 /// `msg.unread`: the named members' unread counts.

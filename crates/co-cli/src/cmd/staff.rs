@@ -13,6 +13,7 @@ use co_core::{
     SessionRecords, StaffRoute, Unwound, WordId,
 };
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute, Which};
 use co_messages::queue::{Item, QueueCheck, Stop};
 use co_messages::word::{NoQuote, Said, ShowRoute};
 use co_session::prompt::Prompted;
@@ -37,6 +38,7 @@ use std::sync::Arc;
 use crate::cmd::daemon::hearing::StoreHearing;
 use crate::cmd::env_file::EnvFile;
 use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::post::GAP;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::staff::manager::ManagerCard;
 use crate::main_head::MainHead;
@@ -783,6 +785,9 @@ pub trait Stands {
     /// The session's open items: the messages it has not read, the asks it owes an
     /// answer and its owed answers on what it learned.
     fn items(&self) -> Result<Vec<Item>, Refusal>;
+
+    /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds.
+    fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal>;
 }
 
 impl Stands for Company<'_> {
@@ -794,6 +799,11 @@ impl Stands for Company<'_> {
 
     fn items(&self) -> Result<Vec<Item>, Refusal> {
         self.queue()
+    }
+
+    fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal> {
+        let which = Which::InForce;
+        daemon::ask::<DecisionsRoute>(self.daemon()?, &DecisionsAsk { which, room }, ANSWER)
     }
 }
 
@@ -840,6 +850,16 @@ impl CardArgs {
                         open.display()
                     ));
                 }
+                let mut room = self.room();
+                room.take(&format!("{text}{GAP}"));
+                match desk.stands.decided(room) {
+                    Ok(None) => {}
+                    Ok(Some(decided)) => text.push_str(&format!("{GAP}{decided}\n")),
+                    Err(why) => text.push_str(&format!(
+                        "{GAP}{OWNER}'s decisions for your rows were not read: {why}. `co decision list <task> --row \
+                         <row>` prints them.\n"
+                    )),
+                }
             }
             None => {
                 if !self.hook && !manages {
@@ -851,10 +871,7 @@ impl CardArgs {
                     text.push_str(BESIDE);
                 }
                 if manages {
-                    let mut room = match self.hook {
-                        true => HookRoom::hook(),
-                        false => HookRoom::endless(),
-                    };
+                    let mut room = self.room();
                     room.take(&text);
                     text.push_str(&ManagerCard::of(desk.store, desk.stands.items(), co)?.text(room));
                 }
@@ -868,6 +885,16 @@ impl CardArgs {
                 false => member.map(|member| member.role.clone()),
             },
         })
+    }
+}
+
+impl CardArgs {
+    /// The room of the text: a hook's, or a terminal's.
+    fn room(&self) -> HookRoom {
+        match self.hook {
+            true => HookRoom::hook(),
+            false => HookRoom::endless(),
+        }
     }
 }
 

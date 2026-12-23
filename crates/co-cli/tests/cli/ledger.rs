@@ -1304,10 +1304,11 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
     Ok(())
 }
 
-/// The owners of a decision's rows are told, and for the whole task each owner of an open row. Break: tell the owner of
-/// a row it is not for, or of one that is done.
+/// A decision that replaces another wakes the owners of the open rows the old one held for, whomever the new one is
+/// for; one that replaces none wakes nobody. Break: wake the owners of the new one's rows, and who still works by the
+/// old rule sleeps on.
 #[test]
-fn a_decision_tells_the_owners_of_its_rows() -> Outcome {
+fn a_replacing_decision_wakes_the_owners_of_the_rows_under_the_old_one() -> Outcome {
     let desk = Desk::open();
     fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
     let cases = [
@@ -1318,11 +1319,23 @@ fn a_decision_tells_the_owners_of_its_rows() -> Outcome {
         ),
         (reach("company", None, "replaced"), Vec::new()),
     ];
-    for (reach, told) in cases {
-        let add = DecisionAdd { reach, ..decision("w") };
-        let mut heard = desk.recorded("manager", add)?.heard;
-        heard.sort();
-        assert_eq!(heard, told);
+    for (held, owners) in cases {
+        let old = desk.recorded(
+            "manager",
+            DecisionAdd {
+                reach: held,
+                ..decision("w")
+            },
+        )?;
+        assert_eq!(old.woken, [""; 0]);
+        let add = DecisionAdd {
+            reach: reach("company", None, "replaced"),
+            replaces: Some(old.decision.id.to_string().parse()?),
+            ..decision("w")
+        };
+        let mut woken = desk.recorded("manager", add)?.woken;
+        woken.sort();
+        assert_eq!(woken, owners);
     }
     let unknown = DecisionAdd {
         reach: reach(&desk.task, Some("Z"), "rows"),

@@ -28,6 +28,7 @@ use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
     MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
+use super::shown::DecisionsShown;
 use super::traffic::Traffic;
 use crate::awaited::{Item, NotListed};
 use crate::envelope::{Prompting, Seq};
@@ -511,6 +512,11 @@ impl Mailroom {
     /// The holds that stand on `pr`, one a member, in the order set.
     pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
         self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// How far `member` was shown the owner's decisions the last time; none before the first.
+    pub fn decisions_shown(&self, member: &str) -> Option<&DecisionsShown> {
+        self.index.decisions_shown.get(member)
     }
 
     /// The merge line `id`, answered or not, until its pull request's merge is logged.
@@ -1096,6 +1102,8 @@ struct Index {
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
     traffic: Traffic,
+    /// How far each member was shown the owner's decisions the last time, by its session.
+    decisions_shown: HashMap<String, DecisionsShown>,
     /// The lines of no kind this co knows, folded into nothing.
     unknown: Unknown,
 }
@@ -1271,6 +1279,9 @@ impl Index {
             }
             Record::RunEnded(RunEnded { run, .. }) => {
                 self.approved_runs.remove(run);
+            }
+            Record::DecisionsShown(shown) => {
+                self.decisions_shown.insert(shown.member.clone(), shown.clone());
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
