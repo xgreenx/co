@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use regex::{Error as RegexError, RegexSet, SetMatches, escape};
 use serde::Deserialize;
@@ -11,6 +12,7 @@ use serde::Deserialize;
 use crate::config::{Approvals, ConfigError, PAGE};
 use crate::ids::TaskId;
 use crate::line::plain;
+use crate::refusal::Refusal;
 use crate::row_id::DecisionId;
 use crate::subject::{PullRequestRef, Repo};
 
@@ -106,7 +108,7 @@ impl fmt::Display for Unnamed {
 
 impl Unnamed {
     /// The task it is, or stands in; a pull request has none of its own.
-    fn task(&self) -> Option<&TaskId> {
+    pub fn task(&self) -> Option<&TaskId> {
         match self {
             Unnamed::Task(task) | Unnamed::Row { task, .. } | Unnamed::Decision { task, .. } => Some(task),
             Unnamed::PullRequest(_) => None,
@@ -124,19 +126,19 @@ impl Unnamed {
 }
 
 /// What the store holds of a task on the list.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
     /// Each pull request it ever linked.
     pub prs: Vec<PullRequestRef>,
     /// The id of each row of its plan, a closed one's too.
     pub rows: BTreeSet<String>,
-    /// Each decision that stands in it.
+    /// Each decision of the list that stands in it.
     pub decisions: BTreeSet<DecisionId>,
 }
 
 /// The list as `page.toml` holds it. It judges nothing yet: [`PageList::screen`] first reads what the store holds of
 /// its tasks.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageList(Vec<Unnamed>);
 
 impl PageList {
@@ -144,32 +146,33 @@ impl PageList {
         PageList(entries)
     }
 
-    /// The judge of what the page shows: `stored` answers what the store holds of a task, none for a task it has not,
-    /// and `approvals` what a credential looks like.
+    /// Its entries, in the file's order.
+    pub fn entries(&self) -> &[Unnamed] {
+        &self.0
+    }
+
+    /// The judge of what the page shows: `stored` is what the store holds of each task its entries name, with no entry
+    /// for a task it has not, and `approvals` says what a credential looks like.
     ///
     /// A task on the list brings each pull request it links. A row or a decision its task does not hold hides that whole
     /// task: it may stand there under a new name.
-    pub fn screen(
-        self,
-        stored: impl Fn(&TaskId) -> Option<Stored>,
-        approvals: Approvals,
-    ) -> Result<PageScreen, ConfigError> {
+    pub fn screen(&self, stored: &BTreeMap<TaskId, Stored>, approvals: Approvals) -> Result<PageScreen, ConfigError> {
         let mut hidden = Hidden::default();
         let mut missing = Vec::new();
-        for entry in self.0 {
-            hidden.add(&entry);
+        for entry in &self.0 {
+            hidden.add(entry);
             let Some(task) = entry.task() else { continue };
-            let held = stored(task);
-            let found = held.as_ref().is_some_and(|held| entry.stands_in(held));
+            let held = stored.get(task);
+            let found = held.is_some_and(|held| entry.stands_in(held));
             if found && !matches!(entry, Unnamed::Task(_)) {
                 continue;
             }
             hidden.add(&Unnamed::Task(task.clone()));
-            for pr in held.into_iter().flat_map(|held| held.prs) {
-                hidden.add(&Unnamed::PullRequest(pr));
+            for pr in held.into_iter().flat_map(|held| &held.prs) {
+                hidden.add(&Unnamed::PullRequest(pr.clone()));
             }
             if !found {
-                missing.push(entry);
+                missing.push(entry.clone());
             }
         }
         hidden
@@ -311,4 +314,11 @@ impl PageScreen {
     pub fn missing(&self) -> &[Unnamed] {
         &self.missing
     }
+}
+
+/// Where the page's routes get the judge of what they answer.
+pub trait Screens: Send + Sync {
+    /// The judge as the list and the store stand now, the same one while neither changed. Refused where either does not
+    /// read: nothing goes out unjudged.
+    fn screen(&self) -> Result<Arc<PageScreen>, Refusal>;
 }

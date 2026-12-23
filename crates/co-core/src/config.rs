@@ -38,7 +38,7 @@ pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
-pub use page::{PageList, PageScreen, Stored, Unnamed, UnnamedError};
+pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError};
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
@@ -268,6 +268,11 @@ impl Build {
             place: format!("{NOTES}: closed"),
             source,
         })
+    }
+
+    /// Its `page.toml`; none for a company without the owner's page.
+    pub fn page_file(&self) -> Option<PathBuf> {
+        Some(self.root.join(PAGE)).filter(|path| path.exists())
     }
 
     /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer

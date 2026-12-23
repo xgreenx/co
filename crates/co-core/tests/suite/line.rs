@@ -1,30 +1,42 @@
 //! What the owner's page shows of a text: one plain line, or nothing where the text names what `page.toml` lists or
 //! holds a credential.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Debug;
 use std::fs;
+use std::str::FromStr;
 
 use co_core::{Build, Config, ConfigError, Held, LONGEST_TEXT, Line, PageScreen, Repo, Stored, TaskId};
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
 
-fn repo(name: &str) -> Repo {
-    name.parse().expect("a repo")
+fn id<T: FromStr<Err: Debug>>(text: &str) -> T {
+    text.parse().expect("an id")
 }
 
 /// What the store holds of the sample's tasks: each entry of its list stands there.
-fn stored(task: &TaskId) -> Option<Stored> {
-    let mut held = Stored::default();
-    match task.as_str() {
-        "T-0008" => held.prs.push(LINKED.parse().expect("a link")),
-        "T-0004" => held.rows.extend(["Prices".to_owned(), "Colours".to_owned()]),
-        "T-0005" => held.decisions.extend(["P-0009".parse().expect("an id")]),
-        _ => return None,
-    }
-    Some(held)
+fn stored() -> BTreeMap<TaskId, Stored> {
+    let linking = Stored {
+        prs: vec![id(LINKED)],
+        ..Stored::default()
+    };
+    let planned = Stored {
+        rows: BTreeSet::from(["Prices".to_owned(), "Colours".to_owned()]),
+        ..Stored::default()
+    };
+    let deciding = Stored {
+        decisions: BTreeSet::from([id("P-0009")]),
+        ..Stored::default()
+    };
+    BTreeMap::from([
+        (id("T-0008"), linking),
+        (id("T-0004"), planned),
+        (id("T-0005"), deciding),
+    ])
 }
 
-fn screen_of(stored: impl Fn(&TaskId) -> Option<Stored>) -> PageScreen {
+fn screen_of(stored: &BTreeMap<TaskId, Stored>) -> PageScreen {
     let build = Build::compiled();
     let approvals = Config::load(&build).expect("the sample loads").approvals;
     let list = build.unnamed().expect("page.toml reads");
@@ -32,7 +44,7 @@ fn screen_of(stored: impl Fn(&TaskId) -> Option<Stored>) -> PageScreen {
 }
 
 fn screen() -> PageScreen {
-    screen_of(stored)
+    screen_of(&stored())
 }
 
 /// Break: take a task's number without its end, and `T-00081` goes too.
@@ -81,12 +93,11 @@ fn a_record_names_a_row_across_its_fields() {
 /// Break: give each pull request patterns of its own, and the set outgrows what the crate compiles.
 #[test]
 fn a_task_may_link_thousands_of_pull_requests() {
-    let screen = screen_of(|task| {
-        let mut held = stored(task)?;
-        let links = (1000..6000).map(|n| format!("https://github.com/acme/app/pull/{n}"));
-        held.prs.extend(links.map(|link| link.parse().expect("a link")));
-        Some(held)
-    });
+    let mut stored = stored();
+    let task = stored.get_mut(&id("T-0008")).expect("the task");
+    task.prs
+        .extend((1000..6000).map(|n| id(&format!("https://github.com/acme/app/pull/{n}"))));
+    let screen = screen_of(&stored);
     assert!(screen.names(["app#5999"], &[]));
     assert!(!screen.names(["app#6000"], &[]));
 }
@@ -124,7 +135,7 @@ fn a_text_names_a_pull_request_in_each_spelling() {
     ] {
         assert!(!screen.names([text], &[]), "{text}");
     }
-    let (shop, site) = (repo("acme/shop"), repo("acme/site"));
+    let (shop, site): (Repo, Repo) = (id("acme/shop"), id("acme/site"));
     for text in ["#70", "(#70)", "PR 70", "after PR#70 merges"] {
         assert!(screen.names([text], std::slice::from_ref(&shop)), "{text}");
         assert!(!screen.names([text], std::slice::from_ref(&site)), "{text}");
@@ -135,24 +146,19 @@ fn a_text_names_a_pull_request_in_each_spelling() {
 /// Break: go on to the next entry where a row is not found.
 #[test]
 fn an_entry_that_finds_nothing_hides_its_whole_task() {
-    let renamed = |task: &TaskId| {
-        let mut held = stored(task)?;
-        if held.rows.remove("Prices") {
-            held.rows.insert("Costs".to_owned());
-            held.prs
-                .push("https://github.com/acme/app/pull/5".parse().expect("a link"));
-        }
-        held.decisions.clear();
-        Some(held)
-    };
-    let screen = screen_of(renamed);
+    let mut renamed = stored();
+    let planned = renamed.get_mut(&id("T-0004")).expect("the task");
+    planned.rows = BTreeSet::from(["Costs".to_owned()]);
+    planned.prs = vec![id("https://github.com/acme/app/pull/5")];
+    renamed.get_mut(&id("T-0005")).expect("the task").decisions.clear();
+    let screen = screen_of(&renamed);
     let missing: Vec<String> = screen.missing().iter().map(ToString::to_string).collect();
     assert_eq!(missing, ["T-0004/Prices", "T-0005/P-0009"]);
     for text in ["T-0004", "T-0004/Costs", "app#5", "T-0005", "P-0009"] {
         assert!(screen.names([text], &[]), "{text}");
     }
 
-    let screen = screen_of(|_| None);
+    let screen = screen_of(&BTreeMap::new());
     let missing: Vec<String> = screen.missing().iter().map(ToString::to_string).collect();
     assert_eq!(missing, ["T-0008", "T-0004/Prices", "T-0005/P-0009"]);
     for text in ["T-0008", "T-0004", "T-0005", "shop#70"] {
