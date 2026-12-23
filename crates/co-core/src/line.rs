@@ -45,7 +45,8 @@ impl Line {
     /// a reader does not see and before the cut, so neither hides a name or a credential from `screen`. `repos` are
     /// those of the task whose record holds the text.
     pub fn of(text: &str, screen: &PageScreen, repos: &[Repo]) -> Result<Line, Held> {
-        if screen.names([text], repos) {
+        let text = &text.chars().take(LONGEST_TEXT).collect::<String>();
+        if screen.names([text.as_str()], repos) {
             return Err(Held::Unnamed);
         }
         if screen.secret(text) {

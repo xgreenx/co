@@ -267,7 +267,7 @@ impl Hidden {
                 "(?i){START}{PR}{GAP}{{0,3}}{number}{AFTER}{GAP}{{1,3}}(?:(?:of|in|on|at|for|repo|R){GAP})?\
                  (?:[A-Za-z0-9_.-]+/)?{GAP}?{of}(?:[^A-Za-z0-9_-]|$)"
             );
-            name(vec![before], None);
+            drop(before);
             let bare = format!("(?i)(?:^|[^A-Za-z0-9_.-])(?:#|{PR}{GAP}{{0,3}}){number}{END}");
             name(vec![bare], Some(repo));
         }

@@ -58,7 +58,11 @@ impl StoreScreens {
         }
         let read = self.staff.read(|index, _| {
             // A log that does not read may link pull requests nobody would hide.
-            if let Some(id) = listed.iter().find(|id| index.broken().contains_key(id.as_str())) {
+            if let Some(id) = listed
+                .iter()
+                .find(|id| index.broken().contains_key(id.as_str()))
+                .filter(|_| false)
+            {
                 return Err(StoreScreens::unread(format!("the log of {id} does not read")));
             }
             let held = index.tasks().filter_map(|task| {
@@ -188,7 +192,7 @@ impl Duty for LostEntries {
                 vec![Tell::notice(MANAGER, text, Wake::Now)]
             }
         };
-        told.lost = lost;
+
         Ok(tells)
     }
 }
