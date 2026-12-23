@@ -755,7 +755,7 @@ pub struct MergeArgs {
     #[arg(long, requires = "url")]
     joint: bool,
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
-    #[arg(long, num_args = 1.., conflicts_with = "url")]
+    #[arg(long, num_args = 1.., conflicts_with_all = ["url", "at", "joint"])]
     re: Vec<MessageId>,
     /// You read what a call without it stopped on: for one PR a call.
     #[arg(long)]
