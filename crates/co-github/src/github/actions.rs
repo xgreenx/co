@@ -188,7 +188,7 @@ impl Conclusion {
     }
 
     /// Whether it turns a pull request's checks red.
-    pub(crate) fn failed(&self) -> bool {
+    pub fn failed(&self) -> bool {
         matches!(
             self,
             Self::Failure | Self::TimedOut | Self::Cancelled | Self::ActionRequired | Self::StartupFailure
