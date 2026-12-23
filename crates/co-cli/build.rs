@@ -1,4 +1,5 @@
-//! Names the build for `co --version`: the package's version, and the commit where git knows it.
+//! Names the build for `co --version`: the package's version, and for a release build the commit where git knows it. A
+//! development build reads no commit, so none builds the crate again.
 
 use std::env;
 use std::error::Error;
@@ -45,9 +46,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         .nth(2)
         .ok_or("the crate stands in no workspace")?;
     let version = env::var("CARGO_PKG_VERSION")?;
-    let version = match Checkout(root.to_owned()).commit() {
-        Some(commit) => format!("{version} ({commit})"),
-        None => version,
+    let version = if env::var("PROFILE")? == "release" {
+        match Checkout(root.to_owned()).commit() {
+            Some(commit) => format!("{version} ({commit})"),
+            None => version,
+        }
+    } else {
+        format!("{version} (dev)")
     };
     println!("cargo::rustc-env=CO_VERSION={version}");
     Ok(())

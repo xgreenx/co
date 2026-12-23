@@ -3,7 +3,6 @@
 use clap::CommandFactory;
 use co_cli::Cli;
 use std::error::Error;
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 #[test]
@@ -14,27 +13,13 @@ fn help_prints_the_usage_and_exits_0() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Break: leave the commit out, and a bug report does not say which `co` it is of.
+/// Break: read the commit in a development build too, and each commit builds the crate and its test programs again.
 #[test]
-fn the_version_names_the_commit_of_the_checkout() -> Result<(), Box<dyn Error>> {
+fn the_version_of_a_development_build_names_no_commit() -> Result<(), Box<dyn Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_co")).arg("--version").output()?;
     assert_eq!(out.status.code(), Some(0));
-    let said = String::from_utf8(out.stdout)?;
-    let version = concat!("co ", env!("CARGO_PKG_VERSION"));
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.git").exists();
-    if !checkout {
-        assert_eq!(said.trim_end(), version);
-        return Ok(());
-    }
-    let commit = said
-        .trim_end()
-        .strip_prefix(version)
-        .and_then(|rest| rest.strip_prefix(" (")?.strip_suffix(')'))
-        .ok_or_else(|| said.clone())?;
-    assert!(
-        commit.len() >= 10 && commit.bytes().all(|b| b.is_ascii_hexdigit()),
-        "{said}"
-    );
+    let version = concat!("co ", env!("CARGO_PKG_VERSION"), " (dev)\n");
+    assert_eq!(String::from_utf8(out.stdout)?, version);
     Ok(())
 }
 
