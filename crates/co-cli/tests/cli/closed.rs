@@ -61,7 +61,8 @@ impl Desk {
 
     /// What the hook answers to the Bash call of `line` in the checkout; none when it says nothing.
     fn answer(&self, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
-        self.answer_in(self.main.path(), line)
+        // The real path: macOS's temporary folder is a link.
+        self.answer_in(&self.main.path().canonicalize()?, line)
     }
 
     fn answer_in(&self, cwd: &Path, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
