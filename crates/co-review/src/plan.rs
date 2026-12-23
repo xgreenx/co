@@ -216,21 +216,16 @@ impl Rewrite<'_> {
         None
     }
 
-    /// The text to write over `held`, ending in one line end: refused where the plan adds a second row of one name
-    /// or adds or changes a row whose `free (` owner cell holds notes, or where `held` moved since the base, naming the
-    /// lines that moved.
+    /// The text to write over `held`, ending in one line end: refused where the plan adds or changes a row whose
+    /// `free (` owner cell holds notes, or where `held` moved since the base, naming the lines that moved.
     pub fn over(&self, held: &str) -> Result<String, Refusal> {
         if self.file == HandFile::Plan {
-            let (plan, before) = (Plan::from(self.text), Plan::from(held));
-            let repeated = plan.repeated_since(&before);
-            if !repeated.is_empty() {
-                return Err(Refusal::new(format!(
-                    "two rows of one name, which is a label's first word: {}. Give one of them another first word.",
-                    repeated.join("; ")
-                )));
-            }
-            let kept = before.rows().into_iter().map(|row| row.line).collect::<Vec<_>>();
-            let noted = plan.unbare_free();
+            let kept = Plan::from(held)
+                .rows()
+                .into_iter()
+                .map(|row| row.line)
+                .collect::<Vec<_>>();
+            let noted = Plan::from(self.text).unbare_free();
             let ids = noted
                 .iter()
                 .filter(|row| !kept.contains(&row.line))
@@ -371,15 +366,25 @@ impl Planned {
     }
 
     /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more
-    /// than `done` or `dropped`, and a member of `roster` it newly gives as an owner who is not on `task`, whom no
-    /// brief reaches.
+    /// than `done` or `dropped`, a member of `roster` it newly gives as an owner who is not on `task`, whom no brief
+    /// reaches, and a name it gives to a further row, whose free rows are then offered to nobody.
     pub fn undone(&self, task: &Task, roster: &Roster) -> Vec<String> {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
-        let (added, before) = (self.added(), Plan::from(self.before.as_str()).rows());
-        let mut said = Vec::new();
-        for row in Plan::from(self.after.as_str()).open_rows() {
+        let (after, held) = (Plan::from(self.after.as_str()), Plan::from(self.before.as_str()));
+        let (added, before) = (self.added(), held.rows());
+        let mut said: Vec<String> = after
+            .repeated_since(&held)
+            .iter()
+            .map(|rows| {
+                format!(
+                    "rows share the name {rows}. A free one is offered to nobody until its label starts with another \
+                     word"
+                )
+            })
+            .collect();
+        for row in after.open_rows() {
             if !added.contains(&row.line) {
                 continue;
             }

@@ -267,34 +267,6 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
     Ok(())
 }
 
-/// A second row of a name is refused with both lines while one of the two is open; two the plan already held stay
-/// writable.
-#[test]
-fn a_second_row_of_one_name_is_refused_with_both_lines() -> Outcome {
-    let desk = Desk::open()?;
-    let head = "| row | owner | state |\n|---|---|---|\n";
-    let done = "| **Waits: one per session** | dev-1 | done |\n";
-    let open = "| **Waits: the longest** | dev-2 | open |\n";
-    fs::write(desk.path("plan.md"), format!("{head}{done}"))?;
-    let both = format!("{head}{done}{open}");
-    let added = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &both, None));
-    assert_eq!(
-        added.refused(),
-        "two rows of one name, which is a label's first word: Waits: line 3 \"**Waits: one per session**\", line 4 \
-         \"**Waits: the longest**\". Give one of them another first word."
-    );
-    assert_eq!(desk.file("plan.md"), format!("{head}{done}"));
-
-    let closed = format!("{head}{done}{}", open.replace("open", "done"));
-    desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &closed, None))?;
-
-    fs::write(desk.path("plan.md"), &both)?;
-    let edited = both.replace("the longest", "the ten longest");
-    desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &edited, None))?;
-    assert_eq!(desk.file("plan.md"), edited);
-    Ok(())
-}
-
 /// Breaks: say the untouched row's day again at each write; compare with `today` inclusive, and a day whose pass is over
 /// is promised; say nothing of a day with no year; read a discovery's table.
 #[test]

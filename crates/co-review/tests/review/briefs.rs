@@ -194,6 +194,29 @@ fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> 
     Ok(())
 }
 
+/// Rows of one name are said once, by the write that adds one of them, while either is open.
+#[test]
+fn a_write_names_both_lines_of_the_rows_that_share_a_name() -> Outcome {
+    let desk = Desk::open()?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
+    let head = "| task | owner | state |\n|---|---|---|\n| **Waits: one per session** | dev-1 | done |\n";
+    let both = format!("{head}| **Waits: the longest** | free (developer) | open |\n");
+    assert_eq!(
+        said(head, &both),
+        [
+            "rows share the name Waits: line 3 \"**Waits: one per session**\", line 4 \"**Waits: the longest**\". A free \
+             one is offered to nobody until its label starts with another word"
+        ]
+    );
+    assert_eq!(
+        said(&both, &both.replace("longest", "ten longest")),
+        Vec::<String>::new()
+    );
+    assert_eq!(said(head, &both.replace("open", "done")), Vec::<String>::new());
+    Ok(())
+}
+
 /// A freed row of a repository a member never works on is offered to the others of its role, the member named with its
 /// limit, and a take of it is refused with the same words.
 ///
