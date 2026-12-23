@@ -5,7 +5,7 @@
 use co_cli::cmd::msg::{BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Timeout, Unread, Wait};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
-use co_core::{AskedMethod, CompanySession, Home, MemberName, PullRequestRef, Refusal, Repo};
+use co_core::{Build, CompanySession, Config, Home, MemberName, MergeTable, PullRequestRef, Refusal};
 use co_fixtures::Program;
 use co_fixtures::github::{FakeGitHub, REPO, Repo as _};
 use co_fixtures::store::GitStore;
@@ -169,7 +169,7 @@ impl Member {
         Mail {
             daemon,
             github: &*self.github,
-            method: &method_of,
+            merges: &merges,
             home: &self.home,
             session: &self.session,
             filtered: self.filtered,
@@ -178,14 +178,14 @@ impl Member {
     }
 }
 
-/// The merge methods of a table where [`REPO`] squashes and any other repository rebases.
-fn method_of(repo: &Repo) -> Result<AskedMethod, Refusal> {
-    Ok(if repo.as_str() == REPO {
-        AskedMethod::Squash
-    } else {
-        AskedMethod::Rebase
-    })
+/// The sample company's merge table: [`REPO`] squashes, and asks [`RUN`] of a change of its `build/`.
+fn merges() -> Result<MergeTable, Refusal> {
+    let config = Config::load(&Build::compiled()).map_err(|e| Refusal::new(e.to_string()))?;
+    Ok(config.approvals.merge)
 }
+
+/// The test run the sample's table asks for.
+const RUN: &str = "cargo test -p company";
 
 /// A body file under the test target's scratch folder.
 fn body(name: &str, text: &str) -> BodyFile {
@@ -334,7 +334,11 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         passed_over: Vec::new(),
     };
     let clone = repo.path().to_owned();
-    let member = Member::with(Scripted::new().then(&sent)).reading(move || FakeGitHub::cloned(&clone));
+    let member = Member::with(Scripted::new().then(&sent)).reading(move || {
+        let mut github = FakeGitHub::cloned(&clone);
+        github.add(&format!("https://github.com/{REPO}/pull/7"), "", &["src/main.rs"]);
+        github
+    });
     let pr: PullRequestRef = format!("https://github.com/{REPO}/pull/7").parse().expect("a PR");
     let send = Send {
         to: "manager".to_owned(),
@@ -364,6 +368,73 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         }),
     };
     assert_eq!(outgoing, want);
+}
+
+/// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, GitHub listing `files` as what it changes, or
+/// refusing the list for none; answers what the manager and the author read after `merges by`.
+fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> (String, String) {
+    let (repo, head, _) = merged_main_then_main_moved();
+    let sent = SentTo {
+        id: id("M-74012"),
+        to: vec![recipient("manager", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+    };
+    let clone = repo.path().to_owned();
+    let url = format!("https://github.com/{REPO}/pull/7");
+    let pr = url.parse().expect("a PR");
+    let member = Member::with(Scripted::new().then(&sent)).reading(move || {
+        let mut github = FakeGitHub::cloned(&clone);
+        if let Some(files) = files {
+            github.add(&url, "", files);
+        }
+        github
+    });
+    let send = Send {
+        to: "manager".to_owned(),
+        body_file: body(name, text),
+        notice: false,
+        no_deadline: false,
+        re: None,
+        merge: Some(pr),
+        sha: Some(head),
+    };
+    let ran = member.run(Msg::Send(send)).expect("the send answers");
+    let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
+    let after = |all: &str| {
+        let (_, rest) = all.split_once("merges by squash\n").expect("the merge method");
+        rest.to_owned()
+    };
+    (after(&outgoing.text), after(&ran.out))
+}
+
+/// A merge line whose files ask a run its text does not name goes out, and tells the manager and its author so.
+/// Break: compare the text with no table, or refuse the send.
+#[test]
+fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
+    let (manager, author) = runs_told("merge-no-run", Some(&["build/roles.toml"]), "Checks pass.\n");
+    let told = format!("names no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
+    assert_eq!(author, told);
+    assert_eq!(manager, format!("{told}Checks pass.\n"));
+}
+
+/// A merge line that names the run its files ask for gets no line more.
+#[test]
+fn a_merge_line_that_names_the_asked_run_says_no_more() {
+    let text = format!("`{RUN}`: 45 passed.\n");
+    let (manager, author) = runs_told("merge-run", Some(&["build/roles.toml"]), &text);
+    assert_eq!(author, "");
+    assert_eq!(manager, text);
+}
+
+/// A merge line whose files GitHub does not list goes out and says that no one compared them. Break: read the failure
+/// as a change of no file.
+#[test]
+fn a_merge_line_whose_files_do_not_read_is_sent_and_says_so() {
+    let (manager, author) = runs_told("merge-unread", None, "Checks pass.\n");
+    let start = "may lack a run approvals.toml asks for: cannot read the files it changes: ";
+    assert!(author.starts_with(start), "{author}");
+    assert_eq!(manager, format!("{author}Checks pass.\n"));
 }
 
 /// A head GitHub does not hold has no main it was tested on, so its merge line goes nowhere. Break: send the line
