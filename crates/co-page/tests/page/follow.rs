@@ -1,25 +1,20 @@
-//! `page.follow`: what ends its wait, and whom it answers.
+//! `page.follow`: what ends its wait, and how many wait at once.
 
-use std::fs;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::{At, Event};
-use co_messages::answer::{Answer as _, Asking};
-use co_messages::members::KeptStaff;
+use co_core::At;
+use co_core::daemon::Serves as _;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};
 use co_page::follow::{Follow, FollowRoute, Followed, Follows, Marks};
-use co_store::store::{CURRENT, Store};
 use tempfile::TempDir;
-
-use crate::day::{assigned, at, created};
 
 /// The parts that change outside the mailroom.
 const PARTS: [Part; 4] = [Part::Store, Part::Staff, Part::Prs, Part::Unnamed];
 
-/// A company of a manager and a developer, and the route over its room.
+/// The route over a room.
 struct Page {
     _home: TempDir,
     room: Arc<Room>,
@@ -29,50 +24,29 @@ struct Page {
 impl Page {
     fn open() -> Page {
         let home = tempfile::tempdir().expect("a folder");
-        let task = home.path().join("tasks/T-0001");
-        fs::create_dir_all(&task).expect("a task");
-        let staff = [
-            created(),
-            assigned("manager", "local_manager", "manager"),
-            assigned("developer", "local_dev", "dev-1"),
-        ];
-        let lines = staff.map(|body| {
-            let event = Event {
-                at: at(0),
-                session: "local_manager".into(),
-                body,
-            };
-            event.to_json().expect("a line") + "\n"
-        });
-        fs::write(task.join(CURRENT), lines.concat()).expect("the task's log");
         let history = History {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
-        let mailroom = Mailroom::start(&home.path().join("messages"), &history, at(0)).expect("a start");
+        let started: At = "2026-12-18T09:00:00+00:00".parse().expect("a moment");
+        let mailroom = Mailroom::start(&home.path().join("messages"), &history, started).expect("a start");
         let room = Arc::new(Room::of(mailroom));
-        let staff = Arc::new(KeptStaff::of(Arc::new(Store::folder(home.path().join("tasks")))));
         Page {
-            follows: Follows::of(staff, Arc::clone(&room), at(0)),
+            follows: Follows::of(Arc::clone(&room), started),
             room,
             _home: home,
         }
     }
 
-    fn asked_by(&self, session: &str, known: Option<Marks>, poll: Duration) -> Result<Followed, String> {
-        let asking = Asking {
-            name: "somebody".parse().expect("a name"),
-            member: session.parse().expect("a session"),
-            session: session.parse().expect("a session"),
-        };
+    fn ask(&self, known: Option<Marks>, poll: Duration) -> Result<Followed, String> {
         self.follows
-            .answer(&asking, Follow { known, poll })
+            .serve(Follow { known, poll })
             .map_err(|refusal| refusal.to_string())
     }
 
-    /// The marks the manager gets while it holds `known`.
+    /// The marks answered to a caller that holds `known`.
     fn marks(&self, known: Option<Marks>) -> Marks {
-        match self.asked_by("local_manager", known, FollowRoute::POLL) {
+        match self.ask(known, FollowRoute::POLL) {
             Ok(Followed::Marks(marks)) => marks,
             other => panic!("no marks: {other:?}"),
         }
@@ -110,10 +84,7 @@ fn a_change_of_any_part_ends_the_wait_with_its_mark_moved_alone() {
 fn a_poll_without_a_change_ends_unchanged() {
     let page = Page::open();
     let held = page.marks(None);
-    assert_eq!(
-        page.asked_by("local_manager", Some(held), Duration::ZERO),
-        Ok(Followed::Unchanged)
-    );
+    assert_eq!(page.ask(Some(held), Duration::ZERO), Ok(Followed::Unchanged));
 }
 
 /// Marks of a daemon that ran before are not this one's, even where every count agrees.
@@ -131,26 +102,19 @@ fn the_marks_of_an_earlier_daemon_are_answered_at_once() {
     );
 }
 
-#[test]
-fn a_member_who_is_no_manager_gets_no_marks() {
-    let page = Page::open();
-    let refused = page.asked_by("local_dev", None, Duration::ZERO);
-    assert_eq!(refused, Err("the page's marks are a manager's to follow".to_owned()));
-}
-
 /// Nothing announces that an ask began to wait, so asks that do not wait look until every place is taken. A look holds a
 /// place itself for a moment, so an ask it kept out asks again.
 #[test]
 fn an_ask_past_the_last_place_is_refused_until_one_ends() {
     let page = Page::open();
     let held = page.marks(None);
-    let look = || page.asked_by("local_manager", Some(held), Duration::ZERO);
+    let look = || page.ask(Some(held), Duration::ZERO);
     thread::scope(|scope| {
         let waits: Vec<_> = (0..FollowRoute::WAITS)
             .map(|_| {
                 scope.spawn(|| {
                     loop {
-                        if let Ok(answered) = page.asked_by("local_manager", Some(held), FollowRoute::POLL) {
+                        if let Ok(answered) = page.ask(Some(held), FollowRoute::POLL) {
                             break answered;
                         }
                     }

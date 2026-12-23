@@ -13,8 +13,9 @@ use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
 };
-use co_messages::members::{KeptStaff, Walk};
+use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
+use co_messages::msg::awaited::Following;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
@@ -22,13 +23,15 @@ use co_messages::msg::notices::WakeNotices;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
+use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_page::day::{DayRoute, Days};
-use co_page::follow::{FollowRoute, Follows};
+use co_messages::traffic::TrafficRoute;
+use co_page::day::Days;
+use co_page::follow::Follows;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -53,8 +56,6 @@ pub struct Routes<'d> {
     daemon: &'d Daemon,
     room: Arc<Room>,
     staff: Arc<KeptStaff>,
-    /// The judge of what the owner's page shows.
-    screens: Arc<StoreScreens>,
     github: Arc<Gh>,
     clock: Arc<SystemClock>,
     /// The judgements of members' stops.
@@ -62,10 +63,13 @@ pub struct Routes<'d> {
     limits: Arc<StaffLimits>,
     /// What the routes have read of GitHub to tell which earlier verdicts count.
     carry: Arc<KeptCarry>,
+    /// The judge of what the owner's page shows.
+    screens: Arc<StoreScreens>,
 }
 
 impl<'d> Routes<'d> {
-    /// The routes of `daemon` over `room`, reading the members through `staff` and judging the page's answers with `screens`.
+    /// The routes of `daemon` over `room`, reading the members through `staff` and judging what the page shows by
+    /// `screens`.
     pub fn of(
         daemon: &'d Daemon,
         room: Arc<Room>,
@@ -78,12 +82,12 @@ impl<'d> Routes<'d> {
         Ok(Routes {
             room,
             staff,
-            screens,
             carry: Arc::new(KeptCarry::new(github.clone(), Known::home(&daemon.home))),
             github,
             clock,
             hearing: Arc::new(hearing),
             limits: Arc::new(daemon.limits()?),
+            screens,
             daemon,
         })
     }
@@ -109,7 +113,7 @@ impl<'d> Routes<'d> {
         Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))
     }
 
-    /// The handlers of `co msg`, the ringer, the owner's page and the managers' notice of a failed update.
+    /// The handlers of `co msg`, the ringer and the managers' notice of a failed update.
     fn messages(&self) -> Handlers {
         let Daemon { home, store, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
@@ -158,6 +162,21 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
             limits: self.limits.clone(),
         };
+        let carried = Carried {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            works: self.staff.clone(),
+            screens: self.screens.clone(),
+            clock: self.clock.clone(),
+            judged: Mutex::default(),
+        };
+        let following = Following {
+            sending: sending.clone(),
+            blockers: Arc::new(KeptBlockers {
+                staff: self.staff.clone(),
+                build: self.daemon.build.clone(),
+            }),
+        };
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -170,14 +189,7 @@ impl<'d> Routes<'d> {
             carry: self.carry.clone(),
             items: Arc::new(reading.clone()),
         };
-        let days = Days {
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-        };
-        let follows = Follows::of(self.staff.clone(), self.room.clone(), self.clock.now().into());
         vec![
-            Arc::new(Served::<DayRoute, _>::of(days, identify.clone())),
-            Arc::new(Served::<FollowRoute, _>::of(follows, identify.clone())),
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
             Arc::new(Served::<WhoamiRoute, _>::of(Whoami, identify.clone())),
@@ -193,7 +205,12 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<awaited::FollowRoute, _>::of(sending, identify.clone())),
+            Arc::new(Served::<awaited::BlockersRoute, _>::of(
+                following.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
+            Arc::new(Served::<TrafficRoute, _>::of(carried, identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
@@ -235,7 +252,7 @@ impl<'d> Routes<'d> {
         Ok(vec![Arc::new(arrivals), prs, Arc::new(wakes)])
     }
 
-    /// The handlers of the company's views: the board, the queue and the staff list.
+    /// The handlers of the company's views: the board, the queue, the staff list and the owner's page.
     fn views(&self) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
         let build = self.daemon.build.clone();
@@ -259,6 +276,17 @@ impl<'d> Routes<'d> {
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
-        vec![Arc::new(boards), Arc::new(queues), Arc::new(standings)]
+        let days = Days {
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let follows = Follows::of(self.room.clone(), self.clock.now().into());
+        vec![
+            Arc::new(boards),
+            Arc::new(queues),
+            Arc::new(standings),
+            Arc::new(days),
+            Arc::new(follows),
+        ]
     }
 }

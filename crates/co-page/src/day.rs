@@ -2,18 +2,17 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::Route;
+use co_core::daemon::{Route, Serves};
 use co_core::{
     Assigned, At, Blocker, Body, Created, Decision, Event, Line, MemberName, PageScreen, PrLinked, PrSettled, PrState,
     PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
 };
-use co_messages::answer::{Answer, Asking};
 use co_messages::members::{KeptStaff, Members};
 use co_store::roster::Directory;
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
-/// `page.day`: the tasks' events, oldest first, for a manager.
+/// `page.day`: the tasks' events, oldest first.
 pub struct DayRoute;
 
 impl DayRoute {
@@ -120,13 +119,13 @@ pub struct Days {
     pub screens: Arc<dyn Screens>,
 }
 
-impl Answer<DayRoute> for Days {
+impl Serves for Days {
+    type Route = DayRoute;
+    type Error = Refusal;
+
     /// The events of the ask. A task the list holds answers as one that does not exist.
-    fn answer(&self, asking: &Asking, ask: Ask) -> Result<Day, Refusal> {
+    fn serve(&self, ask: Ask) -> Result<Day, Refusal> {
         let Members { directory, .. } = self.staff.members()?;
-        if !directory.is_manager(asking.member.as_str()) {
-            return Err(Refusal::new("the page's records are a manager's to read"));
-        }
         let reader = Reader {
             screen: self.screens.screen()?,
             directory,
@@ -212,21 +211,28 @@ impl Reader {
         })
     }
 
-    /// What `body`, of a task in `repos`, says was done, with every text it holds.
+    /// What `body`, of a task in `repos`, says was done, with every text it holds. Each kind names all its fields, so a
+    /// new one does not build before somebody says whether it holds a text.
     fn did<'e>(&self, body: &'e Body, repos: &[Repo]) -> Option<(Did, Vec<&'e str>)> {
         Some(match body {
             Body::Created(Created { title, repos: named }) => {
                 let texts = named.iter().map(String::as_str).chain([title.as_str()]);
                 (Did::Created, texts.collect())
             }
-            Body::Assigned(Assigned { member, name, repo, .. }) => {
+            Body::Assigned(Assigned {
+                role: _,
+                member,
+                name,
+                repo,
+                reviews: _,
+            }) => {
                 let to = self.member(member).or_else(|| name.parse().ok());
                 (
                     Did::Assigned { to },
                     repo.as_deref().into_iter().chain([name.as_str()]).collect(),
                 )
             }
-            Body::PrLinked(PrLinked { url, .. }) => (Did::Linked { pr: url.parse().ok()? }, vec![url.as_str()]),
+            Body::PrLinked(PrLinked { url, author: _ }) => (Did::Linked { pr: url.parse().ok()? }, vec![url.as_str()]),
             Body::PrSettled(PrSettled { url, state }) => {
                 let pr = url.parse().ok()?;
                 (Did::Settled { pr, state: *state }, vec![url.as_str()])
@@ -238,7 +244,15 @@ impl Reader {
                     note,
                     checks,
                     findings,
-                    ..
+                    sha: _,
+                    role: _,
+                    required: _,
+                    name: _,
+                    base_sha: _,
+                    read: _,
+                    since_base: _,
+                    since: _,
+                    since_bytes: _,
                 } = verdict;
                 let did = Did::Judged {
                     pr: subject.parse().ok(),
@@ -248,7 +262,13 @@ impl Reader {
                 let texts = [subject, note].into_iter().chain(checks).chain(found);
                 (did, texts.map(String::as_str).collect())
             }
-            Body::Taken(Taken { row, repos: named, .. }) => {
+            Body::Taken(Taken {
+                role: _,
+                member: _,
+                name: _,
+                row,
+                repos: named,
+            }) => {
                 let texts = [row].into_iter().chain(named).map(String::as_str).collect();
                 (
                     Did::Taken {
@@ -271,7 +291,7 @@ impl Reader {
                     options,
                     recommend,
                     details,
-                    ..
+                    role: _,
                 } = blocker;
                 let texts = [id, what, to, recommend].into_iter().chain(options).map(String::as_str);
                 let details = details.iter().flat_map(|details| details.texts());

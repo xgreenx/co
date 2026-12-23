@@ -1,7 +1,7 @@
 //! Who the daemon's callers and recipients are: the store's tasks and roster, read with no mailroom lock held, the
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -10,8 +10,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
+use co_core::company::OWNER_WORD;
 use co_core::daemon::Caller;
-use co_core::{Callers, CompanySession, Pid, Refusal, TaskId};
+use co_core::{Build, Callers, CompanySession, Pid, Refusal, Repo, TaskId};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
@@ -19,6 +20,9 @@ use co_store::task::{Task, Tasks};
 use co_sys::Process;
 
 use crate::answer::{Asking, Identify};
+use crate::awaited::{BlockerRef, OwnersBlocker};
+use crate::msg::awaited::Blockers;
+use crate::msg::traffic::Works;
 use crate::queue::Owing;
 
 /// Who a message can reach at one instant: the members the tasks and the roster name.
@@ -162,6 +166,48 @@ impl KeptStaff {
     }
 }
 
+/// The open blockers to the owner in the tasks a [`KeptStaff`] keeps.
+pub struct KeptBlockers {
+    /// The tasks and who is on them.
+    pub staff: Arc<KeptStaff>,
+    /// Names the tasks whose texts stay with their members.
+    pub build: Build,
+}
+
+impl Blockers for KeptBlockers {
+    fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal> {
+        let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
+        let Members { directory, .. } = self.staff.members()?;
+        let reader = Session {
+            id: reader.member.as_str().to_owned(),
+            claude: None,
+        };
+        self.staff.read(|index, _| {
+            let mut blockers = Vec::new();
+            for task in index.tasks().filter(|task| task.open()) {
+                let told = directory.shows(task, &reader, &closed);
+                for (id, raised) in &task.blockers {
+                    if raised.body.to != OWNER_WORD || task.resolutions.contains_key(id) {
+                        continue;
+                    }
+                    let words = told.then_some(&raised.body);
+                    blockers.push(OwnersBlocker {
+                        blocker: BlockerRef {
+                            task: task.id.parse().map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
+                            id: id.clone(),
+                        },
+                        what: words.map(|body| body.what.clone()),
+                        recommend: words.map(|body| body.recommend.clone()).unwrap_or_default(),
+                        since: raised.at,
+                        details: words.and_then(|body| body.details.clone()),
+                    });
+                }
+            }
+            Ok(blockers)
+        })?
+    }
+}
+
 impl Kept {
     /// Takes in each task log of `store` the journal names since the last look; when the journal is not the one the
     /// last look read, each log, dropping each task whose folder is gone.
@@ -220,6 +266,19 @@ impl Owing for KeptStaff {
             task.id.parse().map_err(unread)
         })
         .collect()
+    }
+}
+
+impl Works for KeptStaff {
+    /// A task whose id is none, or a repository that is no `owner/name`, is left out.
+    fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
+        self.read(|index, _| {
+            let of = |task: &Task| {
+                let repos = task.repos.iter().filter_map(|repo| repo.parse().ok());
+                Some((task.id.parse().ok()?, repos.collect()))
+            };
+            index.tasks().filter_map(of).collect()
+        })
     }
 }
 

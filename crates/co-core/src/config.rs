@@ -270,13 +270,8 @@ impl Build {
         })
     }
 
-    /// Its `page.toml`; none for a company without the owner's page.
-    pub fn page_file(&self) -> Option<PathBuf> {
-        Some(self.page_path()).filter(|path| path.exists())
-    }
-
-    /// Where `page.toml` stands, or would.
-    pub fn page_path(&self) -> PathBuf {
+    /// Where its `page.toml` lies, which a company without the owner's page does not have.
+    pub fn page_file(&self) -> PathBuf {
         self.root.join(PAGE)
     }
 

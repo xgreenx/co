@@ -4,16 +4,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use co_core::daemon::Route;
+use co_core::daemon::{Route, Serves};
 use co_core::{At, Refusal};
-use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::Seq;
-use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use serde::{Deserialize, Serialize};
 
-/// `page.follow`: the parts' marks once one of them moved, for a manager.
+/// `page.follow`: the parts' marks once one of them moved.
 pub struct FollowRoute;
 
 impl FollowRoute {
@@ -72,17 +70,15 @@ pub struct Marks {
 
 /// The `page.follow` route's handler.
 pub struct Follows {
-    staff: Arc<KeptStaff>,
     room: Arc<Room>,
     started: At,
     waiting: AtomicUsize,
 }
 
 impl Follows {
-    /// The follower of `room`'s parts, of a daemon that started at `started`, for the managers of `staff`.
-    pub fn of(staff: Arc<KeptStaff>, room: Arc<Room>, started: At) -> Follows {
+    /// The follower of `room`'s parts, of a daemon that started at `started`.
+    pub fn of(room: Arc<Room>, started: At) -> Follows {
         Follows {
-            staff,
             room,
             started,
             waiting: AtomicUsize::new(0),
@@ -102,13 +98,12 @@ impl Follows {
     }
 }
 
-impl Answer<FollowRoute> for Follows {
+impl Serves for Follows {
+    type Route = FollowRoute;
+    type Error = Refusal;
+
     /// The marks at once when the caller holds none or others, else once one moves, until the poll ends.
-    fn answer(&self, asking: &Asking, Follow { known, poll }: Follow) -> Result<Followed, Refusal> {
-        let Members { directory, .. } = self.staff.members()?;
-        if !directory.is_manager(asking.member.as_str()) {
-            return Err(Refusal::new("the page's marks are a manager's to follow"));
-        }
+    fn serve(&self, Follow { known, poll }: Follow) -> Result<Followed, Refusal> {
         let waiting = Waiting::of(&self.waiting).ok_or_else(|| {
             Refusal::new(format!(
                 "{} asks follow the page already; ask again once one ended",

@@ -11,9 +11,9 @@ use co_cli::cmd::ledger::{
 use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, TaskId, Verdict};
+use co_core::{At, Blocker, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, TaskId, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
@@ -755,6 +755,34 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         desk.needs(false)?.starts_with("Needs you: "),
         "an empty list takes no line"
     );
+    Ok(())
+}
+
+/// Break: print a closed task's blocker as every other, and any member reads what stays with the task's.
+#[test]
+fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Outcome {
+    let desk = Desk::open();
+    let manager = session("local_manager");
+    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    let blocker = Blocker {
+        id: "B1".to_owned(),
+        role: "manager".to_owned(),
+        what: "the cellar key".to_owned(),
+        to: OWNER_WORD.to_owned(),
+        options: vec!["the cellar lock".to_owned()],
+        recommend: "the cellar door".to_owned(),
+        details: None,
+    };
+    desk.folder.append("T-0008", &manager, blocker.into(), None)?;
+    let read = |key: &str| {
+        desk.by(key, |office| {
+            NeedsArgs { json: true }.run(office, &desk.github, &desk.mail)
+        })
+    };
+    let told = read("manager")?;
+    assert!(told.contains("B1: the cellar key"), "{told}");
+    let other = read("developer")?;
+    assert!(other.contains("B1") && !other.contains("cellar"), "{other}");
     Ok(())
 }
 

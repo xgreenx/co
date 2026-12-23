@@ -13,7 +13,8 @@ use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::details::{Belongs, Choice, Details, Draft, Hold, Say};
 use co_core::{Build, PullRequestRef, Refusal, Repo, RunRef};
 use co_messages::awaited::{
-    Add, AddRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute, NotListed,
+    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link,
+    ListRoute, NotListed, OwnersBlocker,
 };
 use co_messages::queue::QueueCheck;
 
@@ -127,6 +128,9 @@ pub struct DetailsArgs {
     /// What it takes of the owner, such as `one press`.
     #[arg(long)]
     pub takes: Option<String>,
+    /// Until when an answer helps, or `no hurry`.
+    #[arg(long)]
+    pub by: Option<String>,
     /// How it is taken back, or that it can't be.
     #[arg(long)]
     pub undo: Option<String>,
@@ -147,6 +151,7 @@ impl DetailsArgs {
             because: self.because,
             choices: (!self.choices.is_empty()).then_some(self.choices),
             takes: self.takes,
+            by: self.by,
             undo: self.undo,
             holds: (!self.holds.is_empty()).then_some(self.holds),
         }
@@ -176,7 +181,8 @@ impl WaitCommand {
             }
             WaitCommand::Edit(edit) => {
                 let item = ask::<EditRoute>(daemon, &edit.into(), ANSWER)?;
-                out.print(format_args!("on the owner's list now: {}\n", Whole(&item)))?;
+                let hinted = Hinted(item.details.as_ref());
+                out.print(format_args!("on the owner's list now: {}\n{hinted}", Whole(&item)))?;
             }
             WaitCommand::Show(WaitShow { n }) => {
                 let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
@@ -188,14 +194,20 @@ impl WaitCommand {
                 out.print(format_args!("off the owner's list: {}\n", Shown(&item)))?;
             }
             WaitCommand::List(WaitList { follow: true, .. }) => {
-                return daemon.follow(|items| out.print(Line::from(items).to_json()?));
+                return daemon.follow(|line| out.print(line.to_json()?));
             }
             WaitCommand::List(WaitList { json: as_json, .. }) => {
                 let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
+                let blockers = ask::<BlockersRoute>(daemon, &(), ANSWER)?;
                 match as_json {
-                    true => out.print(Line::from(items).to_json()?)?,
-                    false if items.is_empty() => out.print("the owner's list is empty\n")?,
-                    false => out.print(Listed(Some(&items)))?,
+                    true => out.print(Line::of(items, blockers).to_json()?)?,
+                    false if items.is_empty() && blockers.is_empty() => out.print("the owner's list is empty\n")?,
+                    false => {
+                        out.print(Listed(Some(&items)))?;
+                        for blocker in &blockers {
+                            out.print(format_args!("{}\n", Blocking(blocker)))?;
+                        }
+                    }
                 }
             }
         }
@@ -233,7 +245,11 @@ impl WaitAdd {
             }
             _ => "nothing tells when it is done: take it off with `co wait done`",
         };
-        Ok(format!("on the owner's list: {}\n{ends}\n", Shown(&item)))
+        Ok(format!(
+            "on the owner's list: {}\n{ends}\n{}",
+            Shown(&item),
+            Hinted(item.details.as_ref())
+        ))
     }
 }
 
@@ -254,22 +270,33 @@ impl From<WaitEdit> for Edit {
 
 /// The owner's list, followed.
 trait Follows {
-    /// Hands `print` the owner's list now and at each change, one poll of the daemon after another. It ends only when
-    /// the session is no manager's, or the daemon or `print` refuses. A poll answered late is asked again: it changes
-    /// nothing. One refused after an update started another daemon runs the binary that update built, in this one's
-    /// place.
-    fn follow(&self, print: impl FnMut(Vec<Item>) -> Result<(), Refusal>) -> Result<ExitCode, Refusal>;
+    /// Hands `print` the owner's list as its JSON line now and at each change, one poll of the daemon after another. It
+    /// ends only when the session is no manager's, or the daemon or `print` refuses. A poll answered late is asked
+    /// again: it changes nothing. One refused after an update started another daemon runs the binary that update built,
+    /// in this one's place.
+    fn follow(&self, print: impl FnMut(Line) -> Result<(), Refusal>) -> Result<ExitCode, Refusal>;
 }
 
 impl Follows for dyn Daemon + '_ {
-    fn follow(&self, mut print: impl FnMut(Vec<Item>) -> Result<(), Refusal>) -> Result<ExitCode, Refusal> {
+    fn follow(&self, mut print: impl FnMut(Line) -> Result<(), Refusal>) -> Result<ExitCode, Refusal> {
         let mut known = None;
+        let mut held = Vec::new();
         loop {
             let poll = FollowRoute::POLL;
-            match ask::<FollowRoute>(self, &Follow { known, poll }, poll + ANSWER_MARGIN) {
-                Ok(Followed::List { changes, items }) => {
+            let follow = Follow {
+                known,
+                blockers: Some(held.clone()),
+                poll,
+            };
+            match ask::<FollowRoute>(self, &follow, poll + ANSWER_MARGIN) {
+                Ok(Followed::List {
+                    changes,
+                    items,
+                    blockers,
+                }) => {
                     known = Some(changes);
-                    print(items)?;
+                    held = blockers.iter().map(|blocker| blocker.blocker.clone()).collect();
+                    print(Line::of(items, blockers))?;
                 }
                 Ok(Followed::Unchanged) => {}
                 Ok(Followed::NotManager) => return Ok(ExitCode::from(NO)),
@@ -316,6 +343,39 @@ impl fmt::Display for Shown<'_> {
     }
 }
 
+/// A blocker to the owner as a line for a chat.
+struct Blocking<'a>(&'a OwnersBlocker);
+
+impl fmt::Display for Blocking<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let OwnersBlocker {
+            blocker,
+            what,
+            recommend,
+            since,
+            details: _,
+        } = self.0;
+        match what {
+            Some(what) => write!(f, "{blocker}. {what}")?,
+            None => write!(f, "{blocker}. What it says stays with the task's members.")?,
+        }
+        if !recommend.is_empty() {
+            write!(f, " Recommended: {recommend}.")?;
+        }
+        write!(f, " Since {since}. `co resolve {blocker} \"<answer>\"` ends it.")
+    }
+}
+
+/// A line for each thing that may make the owner ask back.
+pub(crate) struct Hinted<'a>(pub(crate) Option<&'a Details>);
+
+impl fmt::Display for Hinted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hints = self.0.map(Details::hints).unwrap_or_default();
+        hints.iter().try_for_each(|hint| writeln!(f, "hint: {hint}"))
+    }
+}
+
 /// An item with all the owner needs to decide on it, no newline at its end.
 struct Whole<'a>(&'a Item);
 
@@ -338,6 +398,7 @@ impl fmt::Display for Whole<'_> {
             because,
             choices,
             takes,
+            by,
             undo,
             holds,
         } = details;
@@ -351,6 +412,9 @@ impl fmt::Display for Whole<'_> {
         write!(f, "\nWhy it is advised: {because}\nWhat follows:")?;
         for choice in choices {
             write!(f, "\n  {choice}")?;
+        }
+        if let Some(by) = by {
+            write!(f, "\nBy when: {by}")?;
         }
         write!(f, "\nTo take it back: {undo}")?;
         for (nth, hold) in holds.iter().enumerate() {

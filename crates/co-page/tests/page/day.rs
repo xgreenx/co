@@ -4,12 +4,12 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::sync::Arc;
 
+use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
     Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Line, PageScreen, PrLinked, PrSettled,
     PrState, Refusal, ReposAdded, Resolved, Screens, StepTaken, Stored, Tags, Taken, Trigger, Verdict,
 };
-use co_messages::answer::{Answer as _, Asking};
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
 use co_store::store::{CURRENT, Store};
@@ -101,29 +101,13 @@ impl Page {
         writeln!(log.expect("the log"), "{line}").expect("a line in the log");
     }
 
-    /// The answer to `ask` from the manager.
     fn ask(&self, ask: Ask) -> Day {
-        self.asked_by("local_manager", ask).expect("an answer")
-    }
-
-    fn asked_by(&self, session: &str, ask: Ask) -> Result<Day, String> {
-        let asking = Asking {
-            name: "somebody".parse().expect("a name"),
-            member: session.parse().expect("a session"),
-            session: session.parse().expect("a session"),
-        };
-        self.days.answer(&asking, ask).map_err(|refusal| refusal.to_string())
-    }
-
-    /// What the page shows of everything after the tasks were opened.
-    fn shown(&self) -> Vec<Did> {
-        let events = self.ask(since(1)).events;
-        events.into_iter().map(|event| event.did).collect()
+        self.days.serve(ask).expect("an answer")
     }
 }
 
 /// The moment `second` seconds into the day.
-pub(crate) fn at(second: u32) -> At {
+fn at(second: u32) -> At {
     let (hour, minute) = (second / 3600, second / 60 % 60);
     let text = format!("2026-12-18T{hour:02}:{minute:02}:{:02}+00:00", second % 60);
     text.parse().expect("a moment")
@@ -136,7 +120,7 @@ fn since(second: u32) -> Ask {
     }
 }
 
-pub(crate) fn created() -> Body {
+fn created() -> Body {
     Created {
         title: "Shop".into(),
         repos: vec!["acme/shop".into()],
@@ -144,7 +128,7 @@ pub(crate) fn created() -> Body {
     .into()
 }
 
-pub(crate) fn assigned(role: &str, member: &str, name: &str) -> Body {
+fn assigned(role: &str, member: &str, name: &str) -> Body {
     Assigned {
         role: role.into(),
         member: member.into(),
@@ -253,7 +237,8 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
         by: by.map(|name| name.parse().expect("a name")),
         did,
     };
-    let line = |text: &str| Line::try_from(text.to_owned()).expect("a line");
+    let screen = page.days.screens.screen().expect("the judge");
+    let line = |text: &str| Line::of(text, &screen, &[]).expect("a line");
     let pr = || OPEN.parse().expect("a link");
     let expected = [
         happened(
@@ -348,6 +333,7 @@ fn no_event_names_what_the_page_never_shows() {
         because: String::new(),
         choices: Vec::new(),
         takes: String::new(),
+        by: None,
         undo: String::new(),
         holds: vec!["T-0008/Till".parse().expect("a hold")],
     };
@@ -375,13 +361,12 @@ fn no_event_names_what_the_page_never_shows() {
     for (task, body) in hidden {
         page.log(task, 1, "local_dev", body);
     }
-    let shown = page.shown();
-    assert!(shown.is_empty(), "{shown:?}");
-
     page.log("T-0001", 2, "local_dev", taken("Prices"));
     page.log("T-0004", 2, "local_dev", taken("Cart"));
     page.log("T-0001", 2, "local_dev", verdict(OPEN).into());
-    assert_eq!(page.shown().len(), 3);
+    let shown = page.ask(since(1)).events;
+    let seconds: Vec<At> = shown.iter().map(|event| event.at).collect();
+    assert_eq!(seconds, [at(2); 3], "{shown:?}");
 }
 
 /// Asked by its id, a listed task answers as one that does not exist, and another answers with its own events alone.
@@ -406,20 +391,13 @@ fn one_task_answers_with_its_own_events_and_a_listed_one_with_none() {
 #[test]
 fn no_list_no_answer() {
     let page = Page::unlisted();
-    assert!(page.asked_by("local_manager", Ask::default()).is_err());
+    assert!(page.days.serve(Ask::default()).is_err());
 
     fs::write(page.home.path().join("build/page.toml"), r#"unnamed = ["T-8"]"#).expect("a list");
-    assert!(page.asked_by("local_manager", Ask::default()).is_err());
+    assert!(page.days.serve(Ask::default()).is_err());
 
     fs::write(page.home.path().join("build/page.toml"), LIST).expect("a list");
-    assert!(page.asked_by("local_manager", Ask::default()).is_ok());
-}
-
-/// Break: drop the check of who asks.
-#[test]
-fn a_member_who_is_no_manager_is_refused() {
-    let refused = Page::open().asked_by("local_dev", Ask::default());
-    assert_eq!(refused, Err("the page's records are a manager's to read".to_owned()));
+    assert!(page.days.serve(Ask::default()).is_ok());
 }
 
 /// More events than one answer holds come in several, each once: an answer ends where a moment does. Break: cut at

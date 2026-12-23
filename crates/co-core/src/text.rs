@@ -24,8 +24,23 @@ impl EveryLine for str {
     }
 }
 
-/// The most characters of a text the owner reads whole.
+/// The most characters of a text the owner reads whole: a longer one is refused where it is written.
 pub const LONGEST_TEXT: usize = 400;
+
+/// A text longer than [`LONGEST_TEXT`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a text of {0} characters: the owner reads at most {LONGEST_TEXT} at once, so say it shorter")]
+pub struct TooLong(usize);
+
+impl TooLong {
+    /// Refused when `text` is longer than [`LONGEST_TEXT`].
+    pub fn check(text: &str) -> Result<(), TooLong> {
+        match text.trim().chars().count() {
+            0..=LONGEST_TEXT => Ok(()),
+            long => Err(TooLong(long)),
+        }
+    }
+}
 
 /// A text that stands on one line wherever it is shown.
 pub trait OneLine {
