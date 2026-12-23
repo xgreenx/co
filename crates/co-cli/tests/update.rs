@@ -1560,8 +1560,8 @@ fn a_failure_the_daemon_does_not_hear_still_stops_the_update_and_says_so() {
     );
 }
 
-/// Break: name the binary by `build/rust` alone, and changed settings build nothing. Break: hand cargo the checkout's
-/// file, and an edit during the build is compiled in.
+/// Break: name the binary by `build/rust` alone, and changed settings reach no program. Break: put the checkout's file
+/// beside the binary, and an edit during the build is served.
 #[test]
 fn changed_settings_are_built_from_their_commit() {
     let checkout = Checkout::open();

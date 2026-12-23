@@ -92,6 +92,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    export CO_SETTINGS=/path/to/company/build/company.toml CO_BUILD=/path/to/company/build
    cargo build --release --locked -p co-cli
    ```
+   Built with `CO_SETTINGS=/dev/null CO_BUILD=`, the program serves any company: it reads the settings from the file beside it with its own name and `.toml`, and the other files from the folder `build` beside its folder.
 3. **Task store:** in the company's repository, make the branch `tasks` and its folder (git 2.42 or later). Add the first task as in "Try it", then push the branch.
    ```sh
    git worktree add --orphan -b tasks .tasks
