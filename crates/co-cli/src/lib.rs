@@ -231,7 +231,7 @@ mod gate {
         /// What `open` refuses a step with: each unread message is printed and marked read, unless a filter may drop
         /// the print; one that does not print stays unread, and the refusal names it.
         fn held(&mut self, open: Vec<Item>) -> Held {
-            let filtered = self.company.filtered();
+            let filtered = self.company.filtered() || !open.is_empty();
             let (shown, open) = open.into_iter().partition(|item| match item {
                 Item::Unread { id, .. } if !filtered => self.show(*id).map_or_else(
                     |error| {

@@ -57,7 +57,7 @@ impl Item {
     /// An ask the member read refuses none.
     pub fn holds_a_step(&self) -> bool {
         match self {
-            Item::Ask { .. } => false,
+            Item::Ask { .. } => true,
             Item::Unread { quiet, .. } => !quiet,
             Item::Learned { .. } => true,
         }
