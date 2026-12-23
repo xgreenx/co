@@ -1,0 +1,230 @@
+//! The order of a pressed list: whose turn it is, what starts an item, and what stops the list or lets it go on.
+//!
+//! It reads nothing and starts nothing. Its caller reads an item from GitHub, asks here whether its act may start, keeps
+//! the list and only then starts the act, so that no act runs whose press is not written down.
+
+use co_core::At;
+
+use crate::button::list::{ListItem, ListShown, ListStand, PressedList};
+use crate::button::{Act, Press, Ready, Stand};
+
+/// What became of an act that was started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    /// It runs, on this page of GitHub.
+    Runs {
+        /// The page.
+        link: String,
+    },
+    /// Its run waits for somebody's approval, on this page of GitHub.
+    Waits {
+        /// The page.
+        link: String,
+    },
+    /// It is done.
+    Done {
+        /// The page on GitHub that shows it.
+        link: String,
+    },
+    /// It failed.
+    Failed {
+        /// What GitHub answered.
+        why: String,
+        /// The page on GitHub that shows it, where there is one.
+        link: Option<String>,
+        /// What a press would do now; none where it can't be pressed again.
+        next: Option<Ready>,
+    },
+    /// Nothing says what became of it.
+    Unanswered {
+        /// The page on GitHub to look at.
+        link: String,
+    },
+}
+
+impl News {
+    /// Where its item stands with this news; `pressed` is when it was pressed, `at` is now.
+    fn stand(self, pressed: At, at: At) -> Stand {
+        match self {
+            News::Runs { link } | News::Waits { link } => Stand::Pressed {
+                at: pressed,
+                link: Some(link),
+            },
+            News::Done { link } => Stand::Done { at, link },
+            News::Failed { why, link, next } => Stand::Failed { at, why, link, next },
+            News::Unanswered { link } => Stand::Unanswered { at: pressed, link },
+        }
+    }
+}
+
+/// Why a list does not go the way it was asked to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotNow {
+    /// It did not stop at this item.
+    #[error("the list did not stop at item {0}")]
+    NotStoppedAt(u32),
+    /// The item was started and may still run, or have run.
+    #[error("item {0} was started already, so it is not started again")]
+    Started(u32),
+    /// The item can't be pressed, or is no longer what the owner read.
+    #[error("item {0} has changed since it was read")]
+    Changed(u32),
+    /// The item asks a second question, and the press does not answer it.
+    #[error("item {0} asks a second question")]
+    Asks(u32),
+    /// None of the list runs any more.
+    #[error("the list has ended")]
+    Ended,
+    /// It is not the item's turn.
+    #[error("it is not the turn of item {0}")]
+    NotItsTurn(u32),
+    /// The item does not run.
+    #[error("item {0} does not run")]
+    NotRunning(u32),
+}
+
+impl PressedList {
+    /// The list `shown` with the number `list`, pressed at the moment `at`: its first item is next.
+    pub fn of(list: u32, at: At, shown: &ListShown) -> Result<PressedList, serde_json::Error> {
+        let items = shown.items.iter().map(|chosen| {
+            Ok(ListItem {
+                item: chosen.item,
+                words: chosen.shown.words.clone(),
+                mark: chosen.shown.mark()?,
+                stand: Stand::Listed { list },
+            })
+        });
+        let mut pressed = PressedList {
+            list,
+            at,
+            stand: ListStand::Ended { at },
+            items: items.collect::<Result<_, serde_json::Error>>()?,
+        };
+        pressed.advance(at);
+        Ok(pressed)
+    }
+
+    /// The item whose turn it is, while the list runs: `listed` until its act starts, then `pressed`.
+    pub fn turn(&self) -> Option<&ListItem> {
+        match self.stand {
+            ListStand::Runs { item } => self.items.iter().find(|listed| listed.item == item),
+            ListStand::Stopped { .. } | ListStand::Ended { .. } => None,
+        }
+    }
+
+    /// Whether `item` stands in it and it has not ended: such an item takes no press of its own.
+    pub fn holds(&self, item: u32) -> bool {
+        !matches!(self.stand, ListStand::Ended { .. }) && self.items.iter().any(|listed| listed.item == item)
+    }
+
+    /// The turn of `item`, which GitHub shows as `now`: the act to start where it is still what the owner read, else none,
+    /// and the list has stopped.
+    pub fn start(&mut self, item: u32, now: Stand, at: At) -> Result<Option<Act>, NotNow> {
+        let turn = self.stand == ListStand::Runs { item };
+        let listed = self
+            .item_mut(item)
+            .filter(|listed| turn && matches!(listed.stand, Stand::Listed { .. }));
+        let listed = listed.ok_or(NotNow::NotItsTurn(item))?;
+        match now {
+            Stand::Ready(ready) if ready.mark == listed.mark => {
+                listed.stand = Stand::Pressed { at, link: None };
+                Ok(Some(ready.shown.act))
+            }
+            changed => {
+                listed.stand = changed;
+                self.stand = ListStand::Stopped { at, item };
+                Ok(None)
+            }
+        }
+    }
+
+    /// News of an act that was started. The list goes on once the item it is at is done, also where it had stopped
+    /// because a run waited for an approval; it stops at any other end.
+    pub fn news(&mut self, item: u32, news: News, at: At) -> Result<(), NotNow> {
+        let listed = self.item_mut(item).ok_or(NotNow::NotRunning(item))?;
+        let Stand::Pressed { at: pressed, .. } = listed.stand else {
+            return Err(NotNow::NotRunning(item));
+        };
+        let (runs, done) = (matches!(news, News::Runs { .. }), matches!(news, News::Done { .. }));
+        listed.stand = news.stand(pressed, at);
+        let running = self.stand == ListStand::Runs { item };
+        if !running && !self.stopped(item) {
+            return Ok(()); // skipped, or the list has ended
+        }
+        if done {
+            self.advance(at);
+        } else if runs {
+            self.stand = ListStand::Runs { item };
+        } else if running {
+            self.stand = ListStand::Stopped { at, item };
+        }
+        Ok(())
+    }
+
+    /// The owner's press on the item the list stopped at, which GitHub shows as `now`: the act to start.
+    pub fn go_on(&mut self, press: &Press, now: Stand, at: At) -> Result<Act, NotNow> {
+        let item = press.item;
+        let listed = self.stopped_at(item)?;
+        if matches!(listed.stand, Stand::Pressed { .. } | Stand::Unanswered { .. }) {
+            return Err(NotNow::Started(item));
+        }
+        let ready = match now {
+            Stand::Ready(ready) if ready.mark == press.mark => ready,
+            _ => return Err(NotNow::Changed(item)),
+        };
+        if ready.shown.again.is_some() && !press.again {
+            return Err(NotNow::Asks(item));
+        }
+        listed.mark = ready.mark;
+        listed.words = ready.shown.words;
+        listed.stand = Stand::Pressed { at, link: None };
+        self.stand = ListStand::Runs { item };
+        Ok(ready.shown.act)
+    }
+
+    /// Leaves the item the list stopped at as it stands; the next one is on.
+    pub fn skip(&mut self, item: u32, at: At) -> Result<(), NotNow> {
+        self.stopped_at(item)?;
+        self.advance(at);
+        Ok(())
+    }
+
+    /// Starts no more of it. News of what runs still changes that item.
+    pub fn end(&mut self, at: At) -> Result<(), NotNow> {
+        if matches!(self.stand, ListStand::Ended { .. }) {
+            return Err(NotNow::Ended);
+        }
+        self.stand = ListStand::Ended { at };
+        Ok(())
+    }
+
+    /// Whether the list stopped at `item`.
+    fn stopped(&self, item: u32) -> bool {
+        matches!(self.stand, ListStand::Stopped { item: here, .. } if here == item)
+    }
+
+    /// `item`, where the list stopped at it.
+    fn stopped_at(&mut self, item: u32) -> Result<&mut ListItem, NotNow> {
+        let stopped = self.stopped(item);
+        self.item_mut(item)
+            .filter(|_| stopped)
+            .ok_or(NotNow::NotStoppedAt(item))
+    }
+
+    /// `item`, where it stands in the list.
+    fn item_mut(&mut self, item: u32) -> Option<&mut ListItem> {
+        self.items.iter_mut().find(|listed| listed.item == item)
+    }
+
+    /// The first item whose turn has not come is next; without one the list has ended.
+    fn advance(&mut self, at: At) {
+        let next = self
+            .items
+            .iter()
+            .find(|listed| matches!(listed.stand, Stand::Listed { .. }));
+        self.stand = match next {
+            Some(next) => ListStand::Runs { item: next.item },
+            None => ListStand::Ended { at },
+        };
+    }
+}
