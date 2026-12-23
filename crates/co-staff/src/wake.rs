@@ -131,6 +131,8 @@ pub struct Resume {
     pub folder: PathBuf,
     /// The home whose claude and session profile the wake starts with.
     pub home: Home,
+    /// The build whose `roles.toml` sets the effort and the servers of each role.
+    pub build: Build,
     /// The tool servers each wake is handed.
     pub servers: WakeServers,
     /// The watcher's environment, of which a wake keeps [`KEPT`].
@@ -152,7 +154,7 @@ impl Resume {
     ) -> Result<Option<String>, WakeError> {
         FileName::of(wake.member)
             .ok_or_else(|| WakeError::Failed(format!("{:?} is no member id a wake prints under", wake.member)))?;
-        let flags = Profile::flags(store, wake.member, &self.home, &self.servers)
+        let flags = Profile::flags(store, wake.member, &self.build, &self.home, &self.servers)
             .map_err(|e| WakeError::Failed(format!("the session profile of {} did not read: {e}", wake.member)))?;
         let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
         let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());

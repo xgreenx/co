@@ -83,7 +83,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | File | What it decides |
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders |
-| `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from |
+| `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
 | `routing.toml` | the triage questions, and which reviews a change needs |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
