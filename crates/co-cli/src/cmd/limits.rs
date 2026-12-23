@@ -10,7 +10,7 @@ use co_core::company::OWNER;
 use co_core::{Home, Refusal};
 use co_messages::queue::QueueCheck;
 use co_session::conversation::Reads;
-use co_session::cuts::Verdict;
+use co_session::cuts::{self, Verdict};
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::Store;
 use co_watch::state::StateError;
@@ -87,32 +87,32 @@ impl Cut<'_> {
             .unwrap_or_else(|why| Self::wait(format!("cannot tell: {why}; wait for {OWNER}"))))
     }
 
-    /// The owner's hold first; then, once this member's newest marker has settled, the cuts' verdict on it. After each
-    /// wait the hold and the markers are read anew: a hold or a marker written during it counts as an earlier one does.
+    /// The owner's hold first; then, once this member's newest marker has settled, the cuts' verdict on it.
     fn verdict(&self) -> Result<Verdict, Unread> {
+        if let Some(hold) = Roster::of(self.store)?.hold {
+            return Ok(Self::wait(hold.to_string()));
+        }
+        let directory = Directory::load(self.store)?;
+        let Some(me) = directory.member(self.session) else {
+            return Ok(Self::wait(format!(
+                "cannot tell: this session is no member; wait for {OWNER}"
+            )));
+        };
         let reads = Reads::default();
-        loop {
-            let roster = Roster::of(self.store)?;
-            if let Some(hold) = &roster.hold {
-                return Ok(Self::wait(hold.to_string()));
-            }
-            let directory = Directory::load(self.store)?;
-            let Some(me) = directory.member(self.session) else {
-                return Ok(Self::wait(format!(
-                    "cannot tell: this session is no member; wait for {OWNER}"
-                )));
-            };
-            let staff = Machine::staff(&self.home, &directory, &roster)?;
-            let cuts = staff.at(self.now(), &reads);
-            let left = cuts.settles(me);
-            if left.is_zero() {
-                return Ok(cuts.judge(me, |member| directory.label(member).to_owned()));
-            }
-            // The other members' markers of the same cut are written within the settle time of this one, and no event
-            // says the last of them came: so a wait to the settle deadline.
+        // The other members' markers of the same cut are written within the settle time of this one, and no event
+        // says the last of them came: so one wait to the settle deadline, then the cuts read again.
+        let left = self.staff(&directory)?.at(self.now(), &reads).settles(me);
+        if !left.is_zero() {
             #[expect(clippy::disallowed_methods, reason = "no event says the last marker of a cut came")]
             thread::sleep(left);
         }
+        let label = |member: &str| directory.label(member).to_owned();
+        Ok(self.staff(&directory)?.at(self.now(), &reads).judge(me, label))
+    }
+
+    /// The cuts of `directory`'s staff, with the staff log's lifts as they stand now.
+    fn staff(&self, directory: &Directory) -> Result<cuts::Staff, Unread> {
+        Ok(Machine::staff(&self.home, directory, &Roster::of(self.store)?)?)
     }
 
     /// Now, by the company's clock.

@@ -713,7 +713,7 @@ impl Ringer {
         };
         timed
             .into_iter()
-            .filter(|at| ticked.is_none_or(|ticked| *at > ticked))
+            .filter(|at| ticked.is_none_or(|_| *at > self.clock.now()))
             .min()
     }
 
@@ -786,7 +786,7 @@ impl Ringer {
             }
             let past = waking
                 .at
-                .is_some_and(|at| now.duration_since(Timestamp::from(at)) >= WAKE_LIMIT);
+                .is_some_and(|at| now.duration_since(Timestamp::from(at)) > WAKE_LIMIT);
             if let Some(pid) = waking.pid.filter(|_| past) {
                 waking.stopped = true;
                 stopping.push((member.clone(), pid));

@@ -265,7 +265,7 @@ impl Ringing {
             "co_watch::ringing: waking"
         );
         // A loop that ended ticks no more: nothing is left to tell.
-        let saved = || drop(events.send(Event::Launched));
+        let saved = || ();
         match ringer.run(wake, &saved) {
             Ok(ran) => tracing::info!(member = wake.member.as_str(), ?ran, "co_watch::ringing: the wake ended"),
             Err(error) => {

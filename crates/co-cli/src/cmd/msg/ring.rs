@@ -81,7 +81,8 @@ impl Ring {
         let company = Company::of(store.clone(), kept.clone(), limits);
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
-        let follow = [company.log()];
+        let _log = company.log();
+        let follow = [];
         let ports = Ports {
             staff: Arc::new(company),
             processes: Arc::new(Machine::of(home.clone(), kept, clock.clone())),
