@@ -15,7 +15,6 @@ mod heard;
 mod hold;
 mod hook;
 mod hook_notes;
-mod intake;
 mod knowledge;
 mod layers;
 mod ledger;

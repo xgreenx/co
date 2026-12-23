@@ -1,8 +1,6 @@
-//! `memory`: company memory. A member who finds a memory wrong or out of date flags it, and the flag waits in the
-//! queue for the worker that settles it. While the curator's intake is live, a member sends a memory, lesson or decision
-//! to the curator with what it came from, and each flag goes there too.
+//! `memory`: company memory: the notes members write for each other, and the flags on a memory a member finds wrong or
+//! out of date, each waiting in the queue for the worker that settles it.
 
-pub mod intake;
 pub mod propose;
 mod reader;
 
@@ -11,10 +9,9 @@ use std::process::ExitCode;
 
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::{Learned, NoteId, Refusal, TaskId};
-use co_memory::{FactId, FactLevel, Flag, FlagQueue, Flagged, Origin, OriginKind, Raised, Reason, SourceRef};
+use co_memory::{FactId, Flag, FlagQueue, Flagged, Raised, Reason};
 use co_messages::queue::QueueCheck;
 
-use crate::cmd::memory::intake::Intake;
 use crate::cmd::memory::propose::Proposal;
 use crate::cmd::memory::reader::{Evidence, NoteReader};
 use crate::cmd::msg::{BodyFile, Print};
@@ -22,9 +19,6 @@ use crate::{Checked, Command, Context};
 
 /// The queue's folder in the work folder.
 const FOLDER: &str = "memory";
-/// The kinds a member proposes: a memory file reaches the curator through its hook or the sweep, a flag through
-/// `co memory flag`.
-const PROPOSED: [OriginKind; 3] = [OriginKind::Knowledge, OriginKind::Decision, OriginKind::Lesson];
 
 /// `memory`: company memory.
 #[derive(Debug, Subcommand)]
@@ -72,41 +66,16 @@ enum Action {
     /// Keep what you learned: a note other members see when they need it. Send the note
     /// alone, two sentences, and co asks
     /// what goes with it; send it with the answers, and co checks each line they name.
-    ///
-    /// With `--kind`, a memory for the curator instead:
-    ///
-    /// `--kind knowledge`: a fact others will need.
-    ///
-    /// `--kind decision`: a decision later work must follow, with `--turn` for where it was taken.
-    ///
-    /// `--kind lesson`: what a mistake taught you.
     Propose {
-        /// What it is: knowledge, decision or lesson.
-        #[arg(long)]
-        kind: Option<OriginKind>,
-        /// How far it holds: task, repo, project or company.
-        #[arg(long)]
-        level: Option<FactLevel>,
         /// The task it came from, by its id.
         #[arg(long)]
         task: Option<String>,
-        /// The turn it came from: a session file and line, or a PR link.
-        #[arg(long)]
-        turn: Option<String>,
-        /// A source it rests on, once each: `F…`, `P-…`, `D-…`, `<task>/lessons.md:<line>` or
-        /// `memory:<project folder>/<file>.md`.
-        #[arg(long = "source")]
-        sources: Vec<SourceRef>,
         /// Its text; - reads standard input.
-        #[arg(long, required_unless_present = "memory_files")]
-        body_file: Option<BodyFile>,
+        #[arg(long)]
+        body_file: BodyFile,
         /// Keep the note without another look at where its event would have come.
-        #[arg(long, conflicts_with_all = ["kind", "level", "turn", "sources"])]
+        #[arg(long)]
         save: bool,
-        /// Instead of one text, each memory file of the projects `[intake]` lists whose text the queue did not last
-        /// queue, said when it was last written: the curator's dispatcher runs it before each batch.
-        #[arg(long, conflicts_with_all = ["kind", "level", "task", "turn", "sources", "body_file", "save"])]
-        memory_files: bool,
     },
 }
 
@@ -139,12 +108,7 @@ impl Command for MemoryArgs {
     fn queue(&self) -> QueueCheck {
         let MemoryArgs::Memory(args) = self;
         match args.command {
-            Action::Propose {
-                kind: None,
-                memory_files: false,
-                ..
-            } => QueueCheck::Resolve,
-            Action::Read { .. } | Action::Learned { .. } => QueueCheck::Resolve,
+            Action::Propose { .. } | Action::Read { .. } | Action::Learned { .. } => QueueCheck::Resolve,
             _ => QueueCheck::Read,
         }
     }
@@ -164,9 +128,6 @@ impl Command for MemoryArgs {
                     },
                 };
                 let item = queue.flag(&flag)?;
-                let sent =
-                    Intake::live(&ctx.company).and_then(|live| live.map(|intake| intake.flag(&flag)).transpose());
-                Intake::said("memory flag", sent);
                 let out: &mut dyn Write = ctx.out;
                 out.print(format_args!("flagged {item}\n"))?;
             }
@@ -176,63 +137,7 @@ impl Command for MemoryArgs {
                 let out: &mut dyn Write = ctx.out;
                 out.print(format_args!("{task}: learned {learned}\n"))?;
             }
-            Action::Propose { memory_files: true, .. } => {
-                let intake = Intake::on(&ctx.company)?;
-                let by = ctx.company.caller(ctx.company.store(&checked)?)?;
-                let sent = intake.memory_files(&by)?;
-                let out: &mut dyn Write = ctx.out;
-                if sent.is_empty() {
-                    out.print(format_args!(
-                        "the curator's queue holds every memory file's text already\n"
-                    ))?;
-                }
-                for source in sent {
-                    out.print(format_args!("sent {source} to the curator\n"))?;
-                }
-            }
-            Action::Propose {
-                kind: Some(kind),
-                level,
-                task,
-                turn,
-                sources,
-                body_file: Some(body_file),
-                ..
-            } => {
-                if !PROPOSED.contains(&kind) {
-                    return Err(Refusal::new(format!(
-                        "{kind} is no kind a member proposes: knowledge, decision or lesson"
-                    )));
-                }
-                let intake = Intake::on(&ctx.company)?;
-                let text = body_file.read()?;
-                if text.trim().is_empty() {
-                    return Err(Refusal::new("no text: give the memory on --body-file"));
-                }
-                let by = ctx.company.caller(ctx.company.store(&checked)?)?;
-                let said = intake.now();
-                let source = format!("propose:{by}:{said}");
-                let mut origin = Origin::of(kind, Some(by), said, sources);
-                origin.task = task;
-                origin.level = level;
-                origin.turn = turn;
-                let queued = intake.send(source.clone(), &text, origin)?;
-                let out: &mut dyn Write = ctx.out;
-                if queued {
-                    out.print(format_args!("sent {source} to the curator\n"))?;
-                } else {
-                    out.print(format_args!(
-                        "the curator's queue holds this text of {source} already\n"
-                    ))?;
-                }
-            }
-            Action::Propose {
-                kind: None,
-                task,
-                body_file: Some(body_file),
-                save,
-                ..
-            } => {
+            Action::Propose { task, body_file, save } => {
                 let body = body_file.read()?;
                 let proposal = Proposal {
                     body: &body,
@@ -243,7 +148,6 @@ impl Command for MemoryArgs {
                 let out: &mut dyn Write = ctx.out;
                 out.print(said)?;
             }
-            Action::Propose { .. } => return Err(Refusal::new("give the note on --body-file")),
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;

@@ -1,14 +1,10 @@
 //! `co memory` on the binary: a member flags a fact by its id and another memory by its words, and `co memory flags`
 //! lists both with who flagged them, over a test store and a home whose work folder keeps the queue.
 
-use std::env;
 use std::fs;
-use std::io::Write as _;
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
-use co_cli::cmd::hook::rules::{ToolCall, ToolInput};
-use co_core::company::{CHECKOUT, OWNER, WORK};
+use co_core::company::WORK;
 use co_store::roster::FOLDER;
 use tempfile::TempDir;
 
@@ -44,53 +40,6 @@ impl Company {
             .env("HOME", self.home.path())
             .output()
             .expect("co memory runs")
-    }
-
-    /// `co hook post` as dev-8, given Claude Code's PostToolUse input for `tool` on `file`: whether it succeeded.
-    fn hook(&self, tool: &str, file: &Path) -> bool {
-        let mut hook = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(["hook", "post"])
-            .env_clear()
-            .env("COMPANY_TASKS", self.tasks.path())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev-8")
-            .env("HOME", self.home.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("co hook post runs");
-        let call = ToolCall {
-            tool_name: tool.into(),
-            tool_input: ToolInput {
-                file_path: Some(file.display().to_string()),
-                ..ToolInput::default()
-            },
-            ..ToolCall::default()
-        };
-        let input = serde_json::to_string(&call).expect("the hook's input");
-        hook.stdin
-            .take()
-            .expect("its input")
-            .write_all(input.as_bytes())
-            .expect("the input is written");
-        hook.wait().expect("co hook post ends").success()
-    }
-
-    /// The files under the home named `name`.
-    fn named(&self, name: &str) -> Vec<String> {
-        let mut found = Vec::new();
-        let mut folders = vec![self.home.path().to_owned()];
-        while let Some(folder) = folders.pop() {
-            for entry in fs::read_dir(&folder).expect("a folder").map_while(Result::ok) {
-                let path = entry.path();
-                if path.is_dir() {
-                    folders.push(path);
-                } else if entry.file_name() == name {
-                    found.push(path.display().to_string());
-                }
-            }
-        }
-        found
     }
 
     /// `co memory <args>` as dev-8, which must succeed: what it printed.
@@ -140,47 +89,4 @@ fn a_flag_names_one_memory() {
         assert!(!output.status.success(), "co memory {args:?} succeeded");
     }
     assert_eq!(company.printed(&["flags"]), "no memory is flagged\n");
-}
-
-/// The shipped build keeps the curator's intake off until the owner's word: `co memory propose` and its sweep
-/// refuse, and a flag or a session's write of a listed project's memory file queues nothing for the curator. Break:
-/// `live = true` in build/memory.toml, or a writer sending with the intake off.
-#[test]
-fn the_shipped_intake_sends_nothing() {
-    let company = Company::hired();
-    let body = company.home.path().join("memory.txt");
-    fs::write(&body, "Authors send the merge line.\n").expect("a body file");
-    let body = body.to_str().expect("a UTF-8 path");
-    for words in [
-        &["propose", "--kind", "knowledge", "--body-file", body][..],
-        &["propose", "--memory-files"],
-    ] {
-        let refused = company.memory("local_dev-8", words);
-        assert!(!refused.status.success());
-        let stderr = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            stderr.contains(&format!("the curator's intake is off until {OWNER}'s word")),
-            "{words:?}: {stderr}"
-        );
-    }
-
-    company.printed(&["flag", "F148", "--reason", "D-116"]);
-    // Claude Code names a project's folder by its path, with a dash for each other character.
-    let checkout = env::home_dir().expect("a home").join(CHECKOUT);
-    let project = checkout
-        .display()
-        .to_string()
-        .replace(|c: char| !c.is_alphanumeric(), "-");
-    let memory = company
-        .home
-        .path()
-        .join(".claude/projects")
-        .join(project)
-        .join("memory");
-    fs::create_dir_all(&memory).expect("a memory folder");
-    let file = memory.join("merge-line.md");
-    fs::write(&file, "Authors send the merge line.\n").expect("a memory file");
-    assert!(company.hook("Write", &file));
-
-    assert_eq!(company.named("queue.jsonl"), Vec::<String>::new());
 }

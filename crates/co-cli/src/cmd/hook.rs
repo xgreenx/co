@@ -69,7 +69,7 @@ pub enum Hook {
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
-    /// Claude Code's PreToolUse hook: reads its input on standard input and, while `build/memory.toml`'s `[intake]` has
+    /// Claude Code's PreToolUse hook: reads its input on standard input and, while `build/memory.toml` has
     /// `only_way = true`, refuses a call that writes into Claude Code's own memory folders; else nothing.
     Write(WriteHook),
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
