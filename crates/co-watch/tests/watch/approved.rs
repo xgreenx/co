@@ -186,20 +186,28 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
 }
 
 /// Break: judge by the repo alone, and its lead is asked for a merge line; tell it though its files were not read, and a
-/// week passes on a guess.
+/// week passes on a guess; or judge without the checks its approves say, and the managers hear of what the auditor
+/// cleared.
 #[test]
 fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers_once_its_files_are_read() {
+    let gate = || vec!["build/routing.toml".to_owned()];
     let mut merges = Merges::approved();
-    let gate = merges
-        .github()
-        .files
-        .insert(URL.into(), vec!["build/routing.toml".into()]);
-    assert!(gate.is_some());
+    merges.github().files.insert(URL.into(), gate());
     let files = std::mem::take(&mut merges.github().files);
     assert_eq!(merges.told(DUE), vec![]);
     merges.github().files = files;
     let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
+
+    let mut cleared = Merges::approved();
+    cleared.github().files.insert(URL.into(), gate());
+    let verdict = Verdict {
+        required: groups(&["developer", "team-lead"]),
+        checks: vec!["not-critical".into()],
+        ..verdict_of("security-auditor", Decision::Approve)
+    };
+    cleared.write("security-auditor", verdict);
+    assert_eq!(cleared.waits(), "its merge line");
 }
 
 /// Break: wait for every group's approve, and the PR is never told; count the author's self-review as a peer's, and the

@@ -270,7 +270,7 @@ fn a_row_that_names_an_importance_asks_for_the_paths_routing_gives_it() {
     assert_eq!(held(ENGINE, &gate, &[]), None);
 }
 
-/// Break: leave the row without paths and go on.
+/// Breaks, each in turn: leave the row without paths and go on; or ask for a path in any one of its repos.
 #[test]
 fn an_importance_no_path_has_does_not_load_and_every_change_is_the_owners_until_routing_is_read() {
     let table = TWICE.replace(r#"globs = ["docs/*.md"]"#, r#"importance = "gate""#);
@@ -281,17 +281,25 @@ fn an_importance_no_path_has_does_not_load_and_every_change_is_the_owners_until_
         Ruling::Owner(Critical::UnknownImportance("gate".to_owned()))
     );
 
-    let folder = tempfile::tempdir().expect("a folder");
-    for name in ["routing.toml", "approvals.toml"] {
-        let text = Build::compiled().text(name).expect("the sample's table");
-        let text = text.replace("\nimportance = \"gate\"\nrole", "\nimportance = \"gaet\"\nrole");
-        std::fs::write(folder.path().join(name), text).expect("it writes");
+    let row = "repos = [\"ada/company\"]\nimportance = \"gate\"\nrole";
+    for (written, pathless) in [
+        (row.replace("gate", "gaet"), "gaet in ada/company"),
+        (
+            row.replace("ada/company\"", "ada/company\", \"acme/infra\""),
+            "gate in acme/infra",
+        ),
+    ] {
+        let folder = tempfile::tempdir().expect("a folder");
+        for name in ["routing.toml", "approvals.toml"] {
+            let text = Build::compiled().text(name).expect("the sample's table");
+            std::fs::write(folder.path().join(name), text.replace(row, &written)).expect("it writes");
+        }
+        let refused = Config::load(&Build::at(folder.path())).expect_err("a repo has no such path");
+        assert!(
+            matches!(&refused, ConfigError::Unknown { named, .. } if named == &[pathless]),
+            "{refused}"
+        );
     }
-    let refused = Config::load(&Build::at(folder.path())).expect_err("no path has it");
-    assert!(
-        matches!(&refused, ConfigError::Unknown { named, .. } if named == &["gaet"]),
-        "{refused}"
-    );
 }
 
 /// Break: let `importance` win over `globs`, or take a row with neither.

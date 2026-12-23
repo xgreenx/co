@@ -287,7 +287,8 @@ pub(super) struct Rulings {
 }
 
 impl MergeTable {
-    /// Gives each row of `asked` that names an importance the paths `routing` gives it. An error where it gives none.
+    /// Gives each row of `asked` that names an importance the paths `routing` gives it. An error where it gives none in
+    /// one of the row's repos.
     pub(in crate::config) fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
         for row in &mut self.rulings.asked {
             let Named::Importance { importance, rules } = &mut row.named else {
@@ -295,11 +296,13 @@ impl MergeTable {
             };
             let paths = routing.paths.iter();
             *rules = paths.filter(|rule| rule.importance == *importance).cloned().collect();
-            if rules.is_empty() {
+            let pathless = |repo: &&Repo| !rules.iter().any(|rule| rule.covers(repo.as_str()));
+            let mut without = row.repos.iter().filter(pathless).peekable();
+            if without.peek().is_some() {
                 return Err(ConfigError::Unknown {
-                    what: "importance of a path rule, in [[gate.merge.asked]]",
-                    named: vec![importance.clone()],
-                    known: routing.paths.iter().map(|rule| rule.importance.clone()).collect(),
+                    what: "path rule for the [[gate.merge.asked]] importance",
+                    named: without.map(|repo| format!("{importance} in {repo}")).collect(),
+                    known: routing.paths.iter().map(PathRule::to_string).collect(),
                 });
             }
         }

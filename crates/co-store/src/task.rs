@@ -28,7 +28,7 @@ use crate::roster::Session;
 
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
-pub use judge::{Judge, Said};
+pub use judge::{Judge, KeptFiles, Said};
 pub(crate) use judged::Judged;
 pub use missing::{MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};

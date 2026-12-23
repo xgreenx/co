@@ -6,13 +6,15 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
+use co_core::{MANAGER, MergeTable, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
 use co_github::{ByPr, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::queue::{Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
-use co_store::task::{Carries, Judge, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who};
+use co_store::task::{
+    Carries, Judge, KeptFiles, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -36,6 +38,8 @@ pub struct Nexts {
     pub github: Arc<dyn GitHub + Send + Sync>,
     /// What the daemon has read of GitHub to tell which earlier verdicts count.
     pub carry: Arc<KeptCarry>,
+    /// The files it has read of them.
+    pub files: KeptFiles,
     /// The caller's open items.
     pub items: Arc<dyn Answer<OpenRoute>>,
 }
@@ -47,6 +51,7 @@ impl Answer<NextRoute> for Nexts {
             store: &self.store,
             merge: &self.merge,
             github: Some(&*self.github),
+            files: &self.files,
         };
         self.carry
             .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
@@ -141,6 +146,8 @@ pub struct Reads<'r> {
     pub merge: &'r MergeTable,
     /// GitHub.
     pub github: Option<&'r dyn GitHub>,
+    /// The files read of it before.
+    pub files: &'r KeptFiles,
 }
 
 impl Next {
@@ -165,7 +172,7 @@ impl Next {
             return Err(NextError::Stranger(member.to_owned()));
         }
         carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
-        let merging = Merging::read(reads, &open, carry);
+        let merging = Merging::read(reads, member, &open, carry);
         let mut next = Next::default();
         for item in queue {
             match item {
@@ -304,7 +311,7 @@ impl Around<'_> {
 #[derive(Default)]
 struct Merging {
     states: ByPr<MergeState>,
-    /// Who merges each open one whose files GitHub listed.
+    /// Who merges each open one of the asker's tasks to manage, where GitHub listed its files.
     mergers: BTreeMap<String, Merger>,
     /// The PRs at their merge turn GitHub did not tell all of, each with what.
     untold: BTreeMap<String, Unknown>,
@@ -312,25 +319,27 @@ struct Merging {
 
 impl Merging {
     /// The merge states of `open`'s PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
-    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread.
-    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, open: &[&Task], carry: &mut C) -> Merging {
+    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. Whose merge one is moves only
+    /// its task's managers, so its files are read where `member` is one.
+    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, open: &[&Task], carry: &mut C) -> Merging {
         let mut merging = Merging::default();
         let mut at_merge = Vec::new();
         for task in open {
+            let managed = task.members.get(member).is_some_and(|role| role == MANAGER);
             let mut turns = task.turns(carry);
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
                 let Ok(Some(turn)) = turns.turn(url) else { continue };
                 if turn.who == Who::Merge
                     && let Ok(said) = turns.said(url, turn.sha.as_deref())
                 {
-                    at_merge.push((url.clone(), said));
+                    at_merge.push((url.clone(), turn.sha, managed.then_some(said)));
                 }
             }
         }
         let Some(github) = reads.github else {
             return merging;
         };
-        let refs: Vec<PullRequestRef> = at_merge.iter().filter_map(|(url, _)| url.parse().ok()).collect();
+        let refs: Vec<PullRequestRef> = at_merge.iter().filter_map(|(url, ..)| url.parse().ok()).collect();
         if !refs.is_empty() {
             match github.merge_states(&refs) {
                 Ok(states) => merging.states = states,
@@ -343,7 +352,8 @@ impl Merging {
             table: reads.merge,
             github,
         };
-        for (url, said) in at_merge {
+        let now = reads.store.now();
+        for (url, head, said) in at_merge {
             let Some(state) = merging.state(&url) else {
                 merging.untold.insert(url, Unknown::Merge);
                 continue;
@@ -351,10 +361,10 @@ impl Merging {
             let Ok(pr) = url.parse::<PullRequestRef>() else {
                 continue;
             };
-            if state.state != PrState::Open {
+            let (PrState::Open, Some(said)) = (state.state, said) else {
                 continue;
-            }
-            match judge.ruling(&pr, &said) {
+            };
+            match reads.files.ruling(&judge, (&pr, head.as_deref()), &said, now) {
                 Ok(Ruling::Company) => {
                     merging.mergers.insert(url, Merger::Manager);
                 }

@@ -1,10 +1,14 @@
 //! Whose merge a pull request is, judged one way for its merge and for all that tell of it.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Mutex;
+use std::time::Duration;
 
 use co_core::{Changed, Critical, Decision, MergeTable, PullRequestRef, Repo, Ruling, Verdict};
 use co_github::{FileDiff, GitHub, GitHubError};
 use indexmap::IndexMap;
+use jiff::Timestamp;
 
 use super::{Carries, Turns};
 
@@ -60,9 +64,59 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
     /// Whose merge `pr` is, when `said` holds the checks that count at its head. A list of files GitHub may have cut
     /// short leaves it to the owner.
     pub fn ruling(&self, pr: &PullRequestRef, said: &Said) -> Result<Ruling, GitHubError> {
+        Ok(self.over(pr, said, self.listed(pr)?.as_deref()))
+    }
+
+    /// The files `pr` changes; none where GitHub may have cut their list short.
+    fn listed(&self, pr: &PullRequestRef) -> Result<Option<Vec<FileDiff>>, GitHubError> {
         match self.github.pr_files(pr) {
-            Err(GitHubError::Capped { .. }) => Ok(Ruling::Owner(Critical::Unlisted)),
-            read => Ok(said.ruling(self.table, &pr.repo, &read?)),
+            Err(GitHubError::Capped { .. }) => Ok(None),
+            read => read.map(Some),
         }
+    }
+
+    /// Whose merge a change of `files` is.
+    fn over(&self, pr: &PullRequestRef, said: &Said, files: Option<&[FileDiff]>) -> Ruling {
+        files.map_or(Ruling::Owner(Critical::Unlisted), |files| {
+            said.ruling(self.table, &pr.repo, files)
+        })
+    }
+}
+
+/// How long a list of files is kept: a new base changes it at the same head.
+const KEPT: Duration = Duration::from_secs(60 * 60);
+
+/// The files of each pull request asked about, read from GitHub once for each head and hour, whoever asks.
+#[derive(Debug, Default)]
+pub struct KeptFiles(Mutex<BTreeMap<PullRequestRef, Listed>>);
+
+/// The files a pull request changes at a head, as GitHub listed them at a moment.
+#[derive(Debug)]
+struct Listed {
+    head: Option<String>,
+    at: Timestamp,
+    files: Option<Vec<FileDiff>>,
+}
+
+impl KeptFiles {
+    /// What `judge` rules on `pr` at `head`, by the files read there within the hour before `now`, else read by it.
+    pub fn ruling<G: GitHub + ?Sized>(
+        &self,
+        judge: &Judge<'_, G>,
+        (pr, head): (&PullRequestRef, Option<&str>),
+        said: &Said,
+        now: Timestamp,
+    ) -> Result<Ruling, GitHubError> {
+        let mut kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        kept.retain(|_, listed| now.duration_since(listed.at).unsigned_abs() < KEPT);
+        if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_deref() == head) {
+            return Ok(judge.over(pr, said, listed.files.as_deref()));
+        }
+        let files = judge.listed(pr)?;
+        let ruling = judge.over(pr, said, files.as_deref());
+        let head = head.map(str::to_owned);
+        kept.insert(pr.clone(), Listed { head, at: now, files });
+        drop(kept);
+        Ok(ruling)
     }
 }
