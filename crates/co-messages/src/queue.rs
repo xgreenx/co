@@ -253,6 +253,11 @@ impl HeldPr {
             reason: hold.reason.clone(),
         }
     }
+
+    /// `holds` as why the merge button of their pull request can't be pressed.
+    pub fn closes(holds: &[HeldPr]) -> Vec<String> {
+        holds.iter().map(|hold| format!("On hold: {hold}")).collect()
+    }
 }
 
 impl fmt::Display for HeldPr {

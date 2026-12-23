@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route, Unanswered};
 use co_messages::envelope::Seq;
-use co_messages::msg::press::routes::ReadListRoute;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::decisions::DecisionsRoute;
@@ -33,7 +32,7 @@ use crate::text::Text;
 /// How long the daemon has for one answer.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
 
-/// How long it has where it reads GitHub first, for a list one item after the other.
+/// How long it has where it reads GitHub first.
 pub(crate) const GITHUB_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Why a question has no answer. No reason carries a word of the question or of the daemon's.
@@ -97,8 +96,6 @@ pub(crate) enum Question {
     Wishes,
     /// Which parts of the page changed.
     Follow,
-    /// What to read before one press on several buttons.
-    ReadList,
 }
 
 impl Question {
@@ -119,7 +116,6 @@ impl Question {
             LookRoute::NAME => Some(Question::Look),
             WishesRoute::NAME => Some(Question::Wishes),
             FollowRoute::NAME => Some(Question::Follow),
-            ReadListRoute::NAME => Some(Question::ReadList),
             _ => None,
         }
     }
@@ -131,8 +127,7 @@ impl Question {
             Ok(Arc::new(Text::from(json)))
         };
         match self {
-            // What is read before a press is read anew: a copy could carry the mark that a press was just refused for.
-            Question::Follow | Question::ReadList => read(),
+            Question::Follow => read(),
             _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
         }
     }
@@ -159,7 +154,6 @@ impl Question {
             Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
             Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
-            Question::ReadList => within::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }
     }
 }
@@ -180,13 +174,8 @@ impl Shared {
 
 /// The answer of a route that only reads.
 fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
-    within::<R>(ask, daemon, DEADLINE)
-}
-
-/// The answer of a route that only reads, and that has `deadline` for it.
-fn within<R: Route>(ask: &R::Ask, daemon: &dyn Daemon, deadline: Duration) -> Result<String, NoAnswer> {
     const { assert!(!R::WRITES, "a page asks no route that writes") };
-    json(&daemon::ask::<R>(daemon, ask, deadline).map_err(|unanswered| NoAnswer::from(&unanswered))?)
+    json(&daemon::ask::<R>(daemon, ask, DEADLINE).map_err(|unanswered| NoAnswer::from(&unanswered))?)
 }
 
 /// What a browser reads.
@@ -238,14 +227,6 @@ impl Fields {
             quiet: self.take("quiet")?,
         };
         self.none().map(|()| Some(marks))
-    }
-
-    /// The numbers of the items a page asks about, parted by commas.
-    fn items(mut self) -> Result<Vec<u32>, NoAnswer> {
-        let items: String = self.take("items")?;
-        self.none()?;
-        let numbers = items.split(',').map(str::parse).collect::<Result<_, _>>();
-        numbers.map_err(|_| NoAnswer::Unfit)
     }
 
     /// Takes out the value of the field `name`, which has to be there.

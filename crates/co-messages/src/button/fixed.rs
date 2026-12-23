@@ -2,9 +2,7 @@
 //! attempt of a run, the approval of one that waits, and a release's publication. An act that GitHub no longer shows as
 //! it stands is stopped.
 
-use std::iter;
-
-use co_core::{Buttons, Doing, Meaning, Repo, RunRef, Sha};
+use co_core::{Buttons, Doing, Repo, RunRef, Sha};
 use co_github::{ActionsRun, Gh, GitHubError, Placed, Publication};
 
 use crate::button::{Act, Shown, ShownPart};
@@ -54,9 +52,9 @@ pub enum FixedError {
 struct Found {
     /// What more the owner reads.
     more: Vec<ShownPart>,
-    /// What it does.
-    meaning: Meaning,
-    /// What has it asked twice, whatever it does.
+    /// What it does; none where nobody wrote it down.
+    says: Option<String>,
+    /// What may keep it from doing that.
     doubts: Vec<String>,
     /// What stops it.
     stops: Vec<String>,
@@ -135,25 +133,15 @@ impl Fixed<'_> {
     /// `act` as the owner reads it before a press.
     pub fn look(&self, act: &Act) -> Result<Look, FixedError> {
         let Found {
-            mut more,
-            meaning,
+            more,
+            says,
             doubts,
             stops,
         } = self.found(act)?;
         if !stops.is_empty() {
             return Ok(Look::Stopped(stops));
         }
-        more.extend(meaning.says().map(|says| ShownPart::new("What it does", says)));
-        let asked = match &meaning {
-            Meaning::Once(_) if doubts.is_empty() => None,
-            Meaning::Once(says) => Some(says.as_str()),
-            Meaning::Unknown | Meaning::Twice(_) => meaning.again(),
-        };
-        let again = asked.map(|says| {
-            let whole: Vec<&str> = iter::once(says).chain(doubts.iter().map(String::as_str)).collect();
-            whole.join(" ")
-        });
-        let shown = Shown::of(act.clone(), more, Vec::new(), again);
+        let shown = Shown::of(act.clone(), more, says, doubts);
         Ok(Look::Ready(Box::new(shown)))
     }
 
@@ -171,7 +159,7 @@ impl Fixed<'_> {
                 let stop = self.github.branch_stop(repo, branch, head)?;
                 Ok(Found {
                     more: Vec::new(),
-                    meaning: self.buttons.meaning(Doing::StartWorkflow {
+                    says: self.buttons.meaning(Doing::StartWorkflow {
                         repo,
                         workflow: &workflow.to_string(),
                         branch,
@@ -195,7 +183,7 @@ impl Fixed<'_> {
                 more.push(ShownPart::new("Ended as", now.state()));
                 Ok(Found {
                     more,
-                    meaning: told.map_or(Meaning::Unknown, |branch| {
+                    says: told.and_then(|branch| {
                         self.buttons.meaning(Doing::Rerun {
                             repo: &run.repo,
                             workflow: origin.workflow,
@@ -222,7 +210,7 @@ impl Fixed<'_> {
                 }
                 Ok(Found {
                     more: origin.facts(&now),
-                    meaning: branch.map_or(Meaning::Unknown, |branch| {
+                    says: branch.and_then(|branch| {
                         self.buttons.meaning(Doing::ApproveRun {
                             repo: &run.repo,
                             workflow: origin.workflow,
@@ -268,7 +256,7 @@ impl Fixed<'_> {
                 );
                 Ok(Found {
                     more: Vec::new(),
-                    meaning: Meaning::Twice(says),
+                    says: Some(says),
                     doubts: Vec::new(),
                     stops,
                 })
@@ -276,8 +264,8 @@ impl Fixed<'_> {
         }
     }
 
-    /// The branch of ours whose workflow the run of `origin` at `head` follows, and what a newer commit there has the
-    /// owner asked. None for a fork's, and for a tag, whose name GitHub gives as a branch's.
+    /// The branch of ours whose workflow the run of `origin` at `head` follows, and that a newer
+    /// commit stands there. None for a fork's, and for a tag, whose name GitHub gives as a branch's.
     fn followed<'r>(
         &self,
         repo: &Repo,
