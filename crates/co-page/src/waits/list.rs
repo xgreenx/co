@@ -56,7 +56,7 @@ impl Reader {
             Ok(WaitingTurn {
                 item: listed.item,
                 words: self.shows(&listed.words, &repos)?,
-                stand: self.stand(&LastStand::Read(stand.clone()), &repos)?,
+                stand: self.stand(&LastStand::Read(stand.clone()), act, &repos)?,
             })
         };
         let items = list.items.iter().zip(&kept.acts).map(turn);

@@ -219,6 +219,40 @@ fn a_button_that_names_what_stays_out_takes_its_item_out() {
     }
 }
 
+/// Break: hold the item for a note that may not leave, and a colleague's comment takes a merge off the owner's list.
+#[test]
+fn a_comment_that_may_not_leave_has_words_in_its_place() {
+    let by = "- ada at 2026-12-18T11:00:00+00:00, https://github.com/acme/shop/pull/9#issuecomment-7";
+    let note = format!("open points:\n{by}\n  > @bob please look at the second file\n{by}\n  > Which till?");
+    let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(ready(&[], &[&note], None)) else {
+        panic!("it can be pressed");
+    };
+    let elsewhere = "A text stands here that is not shown: read it on GitHub.";
+    assert_eq!(
+        texts(&shown.notes),
+        ["open points:", by, elsewhere, by, "> Which till?"]
+    );
+
+    let secret = format!("Use npm_{}\nand the rest of it", "a1B2c3D4e5F6".repeat(3));
+    let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(ready(&[], &[&secret], None)) else {
+        panic!("it can be pressed");
+    };
+    assert_eq!(texts(&shown.notes), [elsewhere]);
+}
+
+/// Break: leave out the fact alone, and the owner presses what the page never said; hold the item, and it is gone.
+#[test]
+fn a_part_that_may_not_leave_stops_the_button_alone() {
+    let stopped = stand(ready(&[("Text", "Sunday deliveries by @bob")], &[], None));
+    let WaitingStand::Stopped { why } = stopped else {
+        panic!("a part of it is not shown: {stopped:?}");
+    };
+    assert_eq!(
+        texts(&why),
+        ["A part of what it does is not shown here: do it on GitHub."]
+    );
+}
+
 /// Break: leave the field out without an answer, and the page draws an item with a button like one without.
 #[test]
 fn a_button_nobody_has_read_yet_says_so_and_an_item_without_one_has_none() {

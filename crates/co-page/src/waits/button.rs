@@ -1,7 +1,7 @@
 //! Where an item's button stands, as the page shows it.
 
 use co_core::{At, Held, Line, Repo};
-use co_messages::button::{Mark, Ready, Shown, Stand};
+use co_messages::button::{Act, Mark, Ready, Shown, Stand};
 use co_messages::msg::buttons::LastStand;
 use serde::{Deserialize, Serialize};
 
@@ -104,22 +104,44 @@ impl From<Held> for Unshown {
     }
 }
 
+impl Unshown {
+    /// What the owner reads in place of the press; none where its item stays out whole.
+    fn said(self) -> Result<&'static str, Held> {
+        match self {
+            Unshown::Held(Held::Unnamed) => Err(Held::Unnamed),
+            Unshown::Held(_) => Ok(HELD),
+            Unshown::Long => Ok(LONG),
+        }
+    }
+}
+
 /// What the owner reads in place of a press whose words do not fit.
 const LONG: &str = "Its words are too long to show here whole: do it on GitHub.";
+/// What the owner reads in place of a press of which a part may not leave.
+const HELD: &str = "A part of what it does is not shown here: do it on GitHub.";
+/// What stands in place of a text that may not leave.
+const ELSEWHERE: &str = "A text stands here that is not shown: read it on GitHub.";
+const GITHUB: &str = "https://github.com/";
 
 impl Reader {
-    /// `stand` as the page shows it, a bare `#7` being a pull request of one of `repos`.
-    pub(super) fn stand(&self, stand: &LastStand, repos: &[Repo]) -> Result<WaitingStand, Held> {
+    /// Where the button of `act` stands as the page shows it, a bare `#7` being a pull request of one of `repos`. Held
+    /// where a text names what the page never shows; any other text that may not leave has words in its place.
+    pub(super) fn stand(&self, stand: &LastStand, act: &Act, repos: &[Repo]) -> Result<WaitingStand, Held> {
         let line = |text: &str| Line::of(text, &self.screen, repos);
-        let link = |link: &Option<String>| link.as_deref().map(line).transpose();
+        let page = |link: &str| match line(link) {
+            Err(held) if held != Held::Unnamed => line(&format!("{GITHUB}{}", act.repo())),
+            shown => shown,
+        };
+        let link = |link: &Option<String>| link.as_deref().map(page).transpose();
         let LastStand::Read(stand) = stand else {
             return Ok(WaitingStand::Unread);
         };
         Ok(match stand {
             Stand::Ready(ready) => match self.press(ready, repos) {
                 Ok(press) => WaitingStand::Ready(press),
-                Err(Unshown::Long) => WaitingStand::Stopped { why: vec![line(LONG)?] },
-                Err(Unshown::Held(held)) => return Err(held),
+                Err(unshown) => WaitingStand::Stopped {
+                    why: vec![line(unshown.said()?)?],
+                },
             },
             Stand::Stopped { why } => WaitingStand::Stopped {
                 why: self.each(why, repos)?,
@@ -131,26 +153,32 @@ impl Reader {
             },
             Stand::Done { at, link } => WaitingStand::Done {
                 at: *at,
-                link: line(link)?,
+                link: page(link)?,
             },
             Stand::Failed {
                 at,
                 why,
                 link: page,
                 next,
-            } => WaitingStand::Failed {
-                at: *at,
-                why: line(why)?,
-                link: link(page)?,
-                next: match next.as_ref().map(|next| self.press(next, repos)).transpose() {
-                    Ok(next) => next,
-                    Err(Unshown::Long) => None,
-                    Err(Unshown::Held(held)) => return Err(held),
-                },
-            },
+            } => {
+                let why = match line(why) {
+                    Err(held) if held != Held::Unnamed => self.elsewhere(repos)?,
+                    shown => shown?,
+                };
+                let (why, next) = match next.as_ref().map(|next| self.press(next, repos)).transpose() {
+                    Ok(next) => (why, next),
+                    Err(unshown) => (line(&format!("{} {why}", unshown.said()?))?, None),
+                };
+                WaitingStand::Failed {
+                    at: *at,
+                    why,
+                    link: link(page)?,
+                    next,
+                }
+            }
             Stand::Unanswered { at, link } => WaitingStand::Unanswered {
                 at: *at,
-                link: line(link)?,
+                link: page(link)?,
             },
         })
     }
@@ -198,12 +226,30 @@ impl Reader {
         }
     }
 
-    /// Each of `texts` whole.
+    /// Each of `texts` whole, with words in the place of a line that may not leave.
     fn each(&self, texts: &[String], repos: &[Repo]) -> Result<Vec<Line>, Held> {
         let mut lines = Vec::new();
         for text in texts {
-            lines.extend(Line::whole(text, &self.screen, repos)?);
+            match Line::whole(text, &self.screen, repos) {
+                Ok(whole) => lines.extend(whole),
+                Err(Held::Unnamed) => return Err(Held::Unnamed),
+                // The lines beside the one that gives a credential away may hold the rest of it.
+                Err(Held::Secret) => lines.push(self.elsewhere(repos)?),
+                Err(_) => {
+                    for line in text.lines() {
+                        match Line::whole(line, &self.screen, repos) {
+                            Ok(whole) => lines.extend(whole),
+                            Err(_) => lines.push(self.elsewhere(repos)?),
+                        }
+                    }
+                }
+            }
         }
         Ok(lines)
+    }
+
+    /// What stands in the place of a text that may not leave.
+    fn elsewhere(&self, repos: &[Repo]) -> Result<Line, Held> {
+        Line::of(ELSEWHERE, &self.screen, repos)
     }
 }
