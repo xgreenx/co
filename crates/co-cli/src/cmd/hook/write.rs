@@ -37,6 +37,8 @@ pub const LINE: &str = "Notes go through `co memory propose`; this folder takes 
 /// The tools whose command zsh runs. A hook that Claude Code runs for `Bash` alone gets a Monitor call as a Bash call and
 /// can't change it.
 const SHELL: [&str; 2] = ["Bash", "Monitor"];
+/// The tool that runs a command in the app's terminal, in the folder it names itself.
+const TERMINAL: &str = "mcp__terminal__run_in_terminal";
 
 /// `co hook write`.
 #[derive(Debug, Args)]
@@ -134,7 +136,8 @@ impl PreInput {
     /// Why the call's line is refused, when it names a closed path and `build/shell.toml` has such a line refused.
     fn closed(&self, ctx: &Context<'_>) -> Result<Option<String>, Refusal> {
         let line = self.call.tool_input.command.as_deref();
-        let Some(line) = line.filter(|_| SHELL.contains(&self.call.tool_name.as_str())) else {
+        let tool = self.call.tool_name.as_str();
+        let Some(line) = line.filter(|_| SHELL.contains(&tool) || tool == TERMINAL) else {
             return Ok(None);
         };
         let shell = ShellToml::of(ctx.company.build())?;
@@ -142,7 +145,8 @@ impl PreInput {
             return Ok(None);
         }
         let home = ctx.company.home()?.path();
-        let named = Closed::of(&ctx.company.main_checkout()?, home)?.named(line, &self.cwd, home);
+        let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
+        let named = Closed::of(&ctx.company.main_checkout()?, home)?.named(line, folder, home);
         Ok(named.map(|named| match shell.instead.get(&named.rule) {
             Some(instead) => format!("{named} {instead}"),
             None => named.to_string(),

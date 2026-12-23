@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::iter;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::pattern;
@@ -59,6 +59,9 @@ pub struct ToolInput {
     /// Bash's command line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// The folder a command of the app's terminal runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
     /// The Skill tool's skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,

@@ -67,6 +67,15 @@ impl Desk {
     }
 
     fn answer_in(&self, cwd: &Path, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        self.answer_to(
+            "Bash",
+            cwd,
+            &format!(r#"{{"command":{}}}"#, serde_json::to_string(line)?),
+        )
+    }
+
+    /// What the hook answers to a call of `tool` with `input` in a session that stands in `cwd`.
+    fn answer_to(&self, tool: &str, cwd: &Path, input: &str) -> Result<Option<Decision>, Box<dyn Error>> {
         let env = Env(BTreeMap::from(
             [
                 ("HOME", self.home.path().as_os_str()),
@@ -80,10 +89,9 @@ impl Desk {
             company: Company::new(&env, Build::at(self.main.path().join("build")), SystemClock),
             out: &mut out,
         };
-        let (cwd, line) = (serde_json::to_string(cwd)?, serde_json::to_string(line)?);
-        let input = format!(
-            r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"Bash","tool_input":{{"command":{line}}}}}"#
-        );
+        let cwd = serde_json::to_string(cwd)?;
+        let input =
+            format!(r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"{tool}","tool_input":{input}}}"#);
         assert_eq!(WriteHook {}.answer(&mut ctx, &input), Ok(ExitCode::SUCCESS));
         if out.is_empty() {
             return Ok(None);
@@ -210,6 +218,24 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
+    Ok(())
+}
+
+/// Breaks: judge the shell's own tools alone, or read a relative path from the session's folder.
+#[test]
+fn a_command_of_the_apps_terminal_is_judged_in_the_folder_it_names() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let main = desk.main.path().canonicalize()?;
+    let home = serde_json::to_string(desk.home.path())?;
+    let asked = |input: &str| desk.answer_to("mcp__terminal__run_in_terminal", &main, input);
+    let refused = |answer: Option<Decision>| answer.and_then(|answer| answer.permission_decision);
+    let deny = Some("deny".to_owned());
+    assert_eq!(refused(asked(r#"{"command":"cat ~/.vault/a","title":"a"}"#)?), deny);
+    assert_eq!(
+        refused(asked(&format!(r#"{{"command":"cat .vault/a","cwd":{home}}}"#))?),
+        deny
+    );
+    assert_eq!(asked(r#"{"command":"cat .vault/a"}"#)?, None);
     Ok(())
 }
 
