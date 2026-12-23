@@ -503,7 +503,8 @@ impl Config {
     pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
         let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
         let (gate, mut merge) = file.gate.merge.split();
-        merge.route(&Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?)?;
+        Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?;
+        merge.route(&self.routing)?;
         let mut config = self.clone();
         config.approvals.gates.insert(GateName::Merge, gate);
         config.approvals.merge = merge;
