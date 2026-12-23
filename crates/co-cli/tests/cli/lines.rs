@@ -509,8 +509,7 @@ impl Outages {
     }
 }
 
-/// From 100% to 5% and back, each number read once more after the next lower one. Break: mark the percent for the step,
-/// or read the last percent for the lowest.
+/// From 100% to 5% and back, each number read once more after the next lower one. Break: mark the percent for the step.
 #[test]
 fn a_conversation_hears_each_step_of_the_battery_once_and_that_power_is_back() -> Result<(), Box<dyn Error>> {
     let mut mac = Outages {
