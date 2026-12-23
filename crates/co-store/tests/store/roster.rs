@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD, WORK};
-use co_core::{At, Build, Env, Home};
+use co_core::{At, Build, Env, Home, PANEL, WATCHER};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_session::place::Place;
@@ -534,12 +534,10 @@ fn a_hire_takes_a_free_name_and_a_known_role() {
             "{refused}"
         );
     }
-    for name in ["developer", "manager", OWNER_WORD, OWNER_LOGIN] {
+    for name in ["developer", "manager", OWNER_WORD, OWNER_LOGIN, PANEL, WATCHER] {
         assert_eq!(
             refused("local_a1", name, "developer"),
-            format!(
-                "{name} is the address of a role or of the owner, whose messages the member would get: give it another name"
-            )
+            format!("{name} is the name of a role, of the owner or of co itself: give the member another")
         );
     }
     assert_eq!(
