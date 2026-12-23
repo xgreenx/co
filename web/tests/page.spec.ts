@@ -149,6 +149,8 @@ test('a task shows its open pieces, and its id where the title may not be shown'
   const card = page.getByRole('dialog', { name: 'T-0004' })
   await expect(card.locator('.pieces li')).toHaveText([
     'Scans: sorted by yearfree for a developer',
+    'Namesfree for a developer',
+    'Paperfree for a developer',
     'A piece not shown hereon hold: the museum',
   ])
   await expect(page.locator('#unread')).toHaveText('1 task not read whole')

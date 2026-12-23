@@ -235,3 +235,40 @@ test('without an answer the items say what started, and nothing is sent twice', 
   await expect(several(page).getByRole('checkbox')).toHaveCount(0)
   expect(company.sent).toHaveLength(1)
 })
+
+test('what is chosen stays when one answer fails', async ({ company, page }) => {
+  three(company)
+  await company.open('/#waits')
+  await several(page).getByLabel('Order new paper').check()
+  const answer = company.answers['page.waits']
+  delete company.answers['page.waits']
+  company.move('waits')
+  await expect(several(page).getByRole('checkbox')).toHaveCount(0)
+  company.answers['page.waits'] = answer
+  company.move('waits')
+  await expect(several(page).getByLabel('Order new paper')).toBeChecked()
+  await expect(several(page).getByRole('checkbox', { checked: true })).toHaveCount(1)
+})
+
+test('a no leads the focus back to the button that asked', async ({ company, page }) => {
+  three(company)
+  await company.open('/#waits')
+  await several(page).getByLabel('Order new paper').check()
+  const press = several(page).getByRole('button', { name: 'Read 1 and press once' })
+  await press.press('Enter')
+  await question(page).getByRole('button', { name: 'No' }).press('Enter')
+  await expect(question(page)).toBeHidden()
+  await expect(press).toBeFocused()
+})
+
+test('a long word in what is asked stays inside a phone, in the choice and in the question', async ({ company, page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  three(company)
+  company.answers['page.waits']!.items[1].what = 'Publish .github/workflows/publish_release_to_production.yml?'
+  await company.open('/#waits')
+  await several(page).getByLabel('All of them').check()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
+  await several(page).getByRole('button', { name: 'Read 3 and press once' }).click()
+  const yes = (await question(page).getByRole('button', { name: 'Yes: run all 3' }).boundingBox())!
+  expect(yes.x + yes.width).toBeLessThan(360)
+})

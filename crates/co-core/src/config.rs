@@ -40,7 +40,7 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
-pub use lanes::{Front, Lane, Lanes};
+pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{
     Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
