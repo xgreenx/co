@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Body, Group, PrState, PullRequestRef, RouteName, StaffLimits, StoreJson};
-use co_github::github::{ByPr, GitHub, LinkState};
+use co_github::LinkState;
+use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 

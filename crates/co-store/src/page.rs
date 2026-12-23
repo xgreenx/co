@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use co_core::Plan;
+use co_core::{EveryLine as _, Plan, Row};
 use co_github::github::GitHub;
 
 use crate::board::Links;
-use crate::roster::{Directory, RosterError};
+use crate::roster::{Directory, DirectoryError};
 use crate::store::{Store, StoreError};
 use crate::task::Task;
 
@@ -20,7 +20,7 @@ pub struct Page(String);
 pub enum PageError {
     /// Its members have no names.
     #[error(transparent)]
-    Roster(#[from] RosterError),
+    Directory(#[from] DirectoryError),
     /// Its plan does not read.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -31,7 +31,7 @@ impl Page {
     /// its turn.
     pub fn of(store: &Store, task: &Task, github: Option<&dyn GitHub>) -> Result<Page, PageError> {
         let directory = Directory::load(store)?;
-        let plan = Plan::from(store.snapshot()?.planned(&task.id)?);
+        let plan = Plan::from(store.snapshot()?.planned(&task.id)?.as_str());
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
         let mut roles: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for (member, role) in &task.members {
@@ -50,12 +50,17 @@ impl Page {
             page += "open blockers\n";
         }
         for blocker in blockers {
-            page += &format!("  {} to {}: {}\n", blocker.id, blocker.to, blocker.what);
+            page += &format!(
+                "  {} to {}: {}\n",
+                blocker.id,
+                blocker.to,
+                blocker.what.every_line().join(" ")
+            );
         }
         let rows = plan.open_rows();
         page += &format!("open rows, {}\n", rows.len());
         for row in rows {
-            page += &format!("  {}  {}\n", Plan::cut(&row.label), row.owner);
+            page += &format!("  {}  {}\n", Row::cut(&row.label), row.owner);
         }
         Ok(Page(page))
     }

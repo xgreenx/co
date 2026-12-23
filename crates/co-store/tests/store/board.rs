@@ -564,7 +564,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         };
         folder.append(&task, "ada", linked, None)?;
     }
-    for (number, what) in [(1, "which port"), (2, "which name")] {
+    for (number, what) in [(1, "which port"), (2, "which\nname")] {
         let blocker = Blocker {
             id: format!("B{number}"),
             role: "developer".into(),
