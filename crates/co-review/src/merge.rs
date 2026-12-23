@@ -2,12 +2,11 @@
 //! person, a failed check, a hold, a head that moved.
 
 use std::fmt::{self, Display, Formatter};
-use std::iter;
 
 use co_core::company::OWNER;
-use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal};
+use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal, Sha};
 use co_github::{
-    GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrFile, PrState, RollupState,
+    FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrState, RollupState,
 };
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
@@ -21,7 +20,7 @@ pub struct MergeRequest<'a> {
     /// The PR.
     pub pr: &'a PullRequestRef,
     /// The head to merge.
-    pub sha: &'a str,
+    pub sha: &'a Sha,
     /// Whether its merger read the points and the checks a call without it stopped on.
     pub read: bool,
 }
@@ -69,12 +68,11 @@ impl Guarded {
     }
 
     /// Why a PR's `files`, by their new and old paths, stop its merge until read: a line for each kind it changes.
-    fn stops(files: &[PrFile]) -> impl Iterator<Item = String> {
+    fn stops(files: &[FileDiff]) -> impl Iterator<Item = String> {
         [Guarded::Reviewers, Guarded::Ci].into_iter().filter_map(|kind| {
             let paths: Vec<&str> = files
                 .iter()
-                .flat_map(|PrFile(path, old)| iter::once(path).chain(old))
-                .map(String::as_str)
+                .flat_map(FileDiff::paths)
                 .filter(|path| Guarded::of(path) == Some(kind))
                 .collect();
             (!paths.is_empty()).then(|| format!("{kind}: {}", paths.join(", ")))
@@ -170,7 +168,7 @@ impl Company<'_> {
         if merge.state != PrState::Open {
             return refused(format!("{pr} is {}.", merge.state));
         }
-        if ci.head != sha {
+        if ci.head != sha.as_str() {
             return refused(format!("{pr} is at {}, not {sha}: read what changed first.", ci.head));
         }
         if ci.draft {
@@ -226,7 +224,7 @@ impl Company<'_> {
                 ));
             }
         }
-        let methods = github.merge_methods(repo.as_str()).map_err(failed)?;
+        let methods = github.merge_methods(repo).map_err(failed)?;
         let asked = self.config.approvals.merge.method_of(repo);
         match methods.choose(asked, merge.rebaseable) {
             Some(method) => Ok(Mergeable { request, method }),

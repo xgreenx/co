@@ -106,7 +106,7 @@ fn a_restarted_ringer_goes_on_from_the_step_the_last_one_took() {
     assert_eq!(bench.notices.unheard.lock().unwrap().len(), 1);
 }
 
-/// A session in a turn, one idle for less than the wait, a paused one and one whose plan's limit ended its turn are
+/// A session in a turn, one idle for less than the wait and one whose plan's limit ended its turn are
 /// not rung a second time.
 #[test]
 fn a_session_that_may_still_hear_its_ring_is_left_alone() {
@@ -123,10 +123,6 @@ fn a_session_that_may_still_hear_its_ring_is_left_alone() {
     bench.tick_at(&ringer, 2 * limit());
     assert_eq!(bench.rings(), 1);
     bench.machine.limited.lock().unwrap().clear();
-    bench.staff.paused.lock().unwrap().insert(PEER.to_owned());
-    bench.tick_at(&ringer, 2 * limit());
-    assert_eq!(bench.rings(), 1);
-    bench.staff.paused.lock().unwrap().clear();
     bench.tick_at(&ringer, 2 * limit());
     assert_eq!(bench.rings(), 2, "idle long enough, with a plan that answers");
 }
@@ -184,7 +180,7 @@ fn a_session_the_limit_stopped_with_nothing_due_is_told_to_go_on_once_a_plan_ans
     assert_eq!(bench.told_to_go_on(), 2, "the limit ended a later turn too");
 }
 
-/// A session whose last turn ended well, one in a turn, a paused one and one with a message due are not told to go on.
+/// A session whose last turn ended well, one in a turn and one with a message due are not told to go on.
 #[test]
 fn only_a_session_the_limit_left_with_nothing_due_is_told_to_go_on() {
     let bench = Bench::idle_peer();
@@ -194,9 +190,6 @@ fn only_a_session_the_limit_left_with_nothing_due_is_told_to_go_on() {
     bench.status(Some("busy"));
     bench.served_at(&ringer, limit());
     bench.status(None);
-    bench.staff.paused.lock().unwrap().insert(PEER.to_owned());
-    bench.served_at(&ringer, limit());
-    bench.staff.paused.lock().unwrap().clear();
     bench.mail.owes("peer", &[("M-200001", false)]);
     bench.served_at(&ringer, limit());
     assert_eq!(bench.told_to_go_on(), 0);

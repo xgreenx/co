@@ -279,7 +279,7 @@ impl Checkout {
         fs::create_dir_all(repo.join("info"))?;
         fs::write(repo.join("info/attributes"), ATTRIBUTES)?;
         let diff = Checkout::at(&repo).copy_diff(&commits);
-        // Removed as Python's `rmtree(ignore_errors=True)` does: a folder left in the temp folder costs nothing.
+        // Its error stops nothing: a folder left in the temp folder costs nothing.
         drop(root);
         diff
     }

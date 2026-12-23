@@ -11,7 +11,7 @@ use co_store::store::Store;
 use co_watch::ring::{Wake, WakeEnd, Waker};
 
 /// A down member's session resumed headless for the ringer, `co msg ring`: co-staff's [`Resume`], each wake's session
-/// flags read from the staff of `store`. Python's `resume`, `ended` and `contexts`, as `msg watch` wires them.
+/// flags read from the staff of `store`.
 pub struct Resumer {
     resume: Resume,
     store: Arc<Store>,

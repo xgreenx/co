@@ -1,6 +1,6 @@
 //! Where the words a note rests on stand.
 
-use co_core::{DecisionId, PullRequestRef};
+use co_core::{DecisionId, PullRequestRef, Repo};
 use serde::{Deserialize, Serialize};
 
 /// An entry of a session's transcript and the words in it.
@@ -37,8 +37,8 @@ pub enum Source {
     },
     /// A file. It has no line number, since lines move: the quote finds it.
     File {
-        /// Its repository, `owner/name`.
-        repository: String,
+        /// Its repository.
+        repository: Repo,
         /// Its path there.
         path: String,
         /// Words of it.
@@ -95,7 +95,7 @@ impl Source {
                 repository,
                 path,
                 quote,
-            } => vec![repository, path, quote],
+            } => vec![repository.as_str(), path, quote],
             Source::Pull { quote, .. } => vec![quote],
             Source::Session(place) => place.texts(),
         }

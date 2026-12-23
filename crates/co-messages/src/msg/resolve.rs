@@ -45,7 +45,7 @@ impl Sending {
         let sender = self
             .room
             .read(|mailroom| mailroom.inbox(member).ask(item).map(|ask| ask.sender.clone()));
-        let reach = self.staff.reach(self.now())?;
+        let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let asker = match sender {
             Some(sender) => Some(Asker { item, sender, member }.named(to, directory)?),
@@ -79,7 +79,7 @@ impl Sending {
         let sender = self
             .room
             .read(|mailroom| mailroom.open_ask(member, item).map(|ask| ask.sender.clone()))?;
-        let reach = self.staff.reach(self.now())?;
+        let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let named = directory.resolve(to)?;
         let taker = match named.as_slice() {

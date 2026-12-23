@@ -1,0 +1,55 @@
+//! The name git gives a commit or a tree.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+/// The full sha of a commit or a tree: 40 hex digits. Any case reads, and it is kept in lowercase, as git prints it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Sha(String);
+
+/// A text that is not 40 hex digits.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("not a sha: 40 hex digits")]
+pub struct NotASha;
+
+impl Sha {
+    /// Its 40 digits.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for Sha {
+    type Err = NotASha;
+
+    fn from_str(sha: &str) -> Result<Sha, NotASha> {
+        if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Ok(Sha(sha.to_ascii_lowercase()))
+        } else {
+            Err(NotASha)
+        }
+    }
+}
+
+impl fmt::Display for Sha {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for Sha {
+    type Error = NotASha;
+
+    fn try_from(sha: String) -> Result<Sha, NotASha> {
+        sha.parse()
+    }
+}
+
+impl From<Sha> for String {
+    fn from(sha: Sha) -> String {
+        sha.0
+    }
+}

@@ -12,6 +12,7 @@ use co_ledger::notes::{
 /// The move of a note its reader takes as written.
 const LIVE: Move = Move::Live {
     topic: None,
+    found: None,
     text: None,
 };
 
@@ -61,7 +62,7 @@ fn form() -> Form {
         program: None,
         without: Without::Harm(place("! [remote rejected]")),
         source: Source::File {
-            repository: "ada/company".into(),
+            repository: "ada/company".parse().expect("a repo"),
             path: "docs/flow.md".into(),
             quote: "never a workflow file".into(),
         },
@@ -175,6 +176,7 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
     assert_eq!(needed(&log, id), form().needed);
     let to = Move::Live {
         topic: Some(topic.clone()),
+        found: None,
         text: None,
     };
     log.move_to(id, to.clone())?;
@@ -206,6 +208,7 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
                 id,
                 Move::Live {
                     topic: Some(topic),
+                    found: None,
                     text: None
                 }
             )
@@ -496,7 +499,7 @@ fn a_reason_with_a_credential_moves_nothing() -> Outcome {
 fn the_notes_on_a_source_are_found_by_its_place_until_they_end() -> Outcome {
     let mut log = Log::new();
     let file = |path: &str| Source::File {
-        repository: "ada/company".into(),
+        repository: "ada/company".parse().expect("a repo"),
         path: path.into(),
         quote: "another line".into(),
     };
@@ -637,6 +640,7 @@ fn a_note_goes_live_with_its_text_put_right() -> Result<(), Refusal> {
     let id = log.add(form())?;
     let live = |text: &str| Move::Live {
         topic: None,
+        found: None,
         text: serde_json::from_str(&format!("{text:?}")).expect("a text as the log reads one"),
     };
     let long = "a".repeat(Text::LONGEST + 1);

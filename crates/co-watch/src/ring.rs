@@ -55,12 +55,6 @@ pub trait Staffed {
     fn is_claude(&self, session: &CompanySession) -> bool;
     /// Whether `session`'s member is off: nothing rings or wakes it.
     fn off(&self, session: &CompanySession) -> bool;
-    /// Whether a pause of `session`'s member stands now: its launcher starts no turn until it resumes.
-    fn paused(&self, session: &CompanySession) -> bool;
-    /// When the last pause of `session`'s member ended.
-    fn pause_ended(&self, session: &CompanySession) -> Option<At>;
-    /// When the first pause that stands now ends, at which its member's messages ring again.
-    fn pause_ends(&self) -> Option<Timestamp>;
     /// Whether the owner's hold stands; none when the roster did not read, which the ringer takes for neither.
     fn held(&self) -> Option<bool>;
 }
@@ -235,12 +229,9 @@ pub struct Waking {
     pub stopped: bool,
 }
 
-/// The messages a member's session or launcher was rung for, and since when its last pause ended then: a pause that
-/// ended since rings it for them again.
+/// The messages a member's session or launcher was rung for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rung {
-    /// When the member's last pause ended, as the roster said at the ring.
-    pub since: Option<At>,
     /// The messages it was rung for.
     pub ids: Vec<MessageId>,
     /// When it was rung; none in a ring saved without it, which is not rung a second time.
@@ -498,7 +489,7 @@ impl Ringer {
                     ids: summons,
                     again: false,
                 };
-                self.ring(&*staff, &mut kept, &mut tick, call);
+                self.ring(&mut kept, &mut tick, call);
                 continue;
             }
             let ids: Vec<MessageId> = ids.iter().map(|p| p.id).collect();
@@ -508,7 +499,7 @@ impl Ringer {
                 let idle = self.idle(&records, &member, resumed.as_ref());
                 let limited = idle.as_ref().is_some_and(|idle| self.limited(idle));
                 let too_long = idle.is_some_and(|idle| idle.too_long(self.clock.now()));
-                if too_long && !limited && !staff.paused(&member) {
+                if too_long && !limited {
                     unheard.extend(self.unheard(&mut kept, &mut tick, &member, &ids));
                 }
                 let call = Call {
@@ -516,7 +507,7 @@ impl Ringer {
                     ids,
                     again: serves && limited,
                 };
-                self.ring(&*staff, &mut kept, &mut tick, call);
+                self.ring(&mut kept, &mut tick, call);
                 continue;
             }
             let woken: BTreeSet<MessageId> = kept.state.woken.get(&member).into_iter().flatten().copied().collect();
@@ -646,7 +637,6 @@ impl Ringer {
                     && !kept.state.wakes.contains_key(*member)
                     && staff.is_member(member)
                     && staff.is_claude(member)
-                    && !staff.paused(member)
             })
             .filter_map(|(member, conversation)| {
                 let idle = self.idle(records, member, Some(conversation))?;
@@ -695,7 +685,7 @@ impl Ringer {
     }
 
     /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the
-    /// kill of a wake the owner's hold asked to end, a pause's end. None while no such time is ahead.
+    /// kill of a wake the owner's hold asked to end. None while no such time is ahead.
     pub fn next(&self) -> Option<Timestamp> {
         let now = self.clock.now();
         let timed: Vec<Timestamp> = {
@@ -713,11 +703,7 @@ impl Ringer {
                 .filter_map(|waking| Timestamp::from(waking.held_at?).checked_add(HOLD_GRACE).ok());
             retries.chain(limits).chain(kills).collect()
         };
-        timed
-            .into_iter()
-            .chain(self.staff.read().pause_ends())
-            .filter(|at| *at > now)
-            .min()
+        timed.into_iter().filter(|at| *at > now).min()
     }
 
     /// The claude of each wake an earlier ringer left that still runs, by pid and start time: its exit settles the
@@ -871,19 +857,17 @@ impl Ringer {
         Ok(())
     }
 
-    /// Rings the call's member for its messages unless it is paused or already heard every one of them since its last
-    /// pause ended.
-    fn ring(&self, staff: &dyn Staffed, kept: &mut Kept, tick: &mut Tick, call: Call<'_>) {
+    /// Rings the call's member for its messages unless it already heard every one of them.
+    fn ring(&self, kept: &mut Kept, tick: &mut Tick, call: Call<'_>) {
         let Call { member, ids, again } = call;
-        if ids.is_empty() || staff.paused(member) {
+        if ids.is_empty() {
             return;
         }
-        let since = staff.pause_ended(member);
         let heard: BTreeSet<&MessageId> = kept
             .state
             .rung
             .get(member)
-            .filter(|rung| rung.since == since && !again)
+            .filter(|_| !again)
             .into_iter()
             .flat_map(|rung| &rung.ids)
             .collect();
@@ -898,7 +882,6 @@ impl Ringer {
         }
         if self.doorbell.ring(member) {
             let rung = Rung {
-                since,
                 ids,
                 at: Some(At::from(self.clock.now())),
                 step: Step::Rung,

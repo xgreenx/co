@@ -212,6 +212,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer() -> Res
             name: MemberName("dev-1".to_owned()),
             session: session("local_dev-1"),
             rang: true,
+            due: None,
             deaf: None,
         }],
         unopened: Vec::new(),

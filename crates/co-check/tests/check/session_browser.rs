@@ -52,7 +52,7 @@ fn base_pr(number: u64, head: &str, opened: Timestamp) -> ListedPr {
             .parse()
             .expect("a PR link"),
         author: Login::from("app/dependabot"),
-        head_sha: head.into(),
+        head_sha: head.parse().expect("a sha"),
         files: vec!["README.md".into(), "session-browser/Dockerfile".into()],
         state: PrState::Open,
         opened: At::from(opened),
@@ -125,7 +125,7 @@ impl Testnet {
                 path: ".github/workflows/session-browser.yml".into(),
                 head_repo: REPO.into(),
                 head_branch: "main".into(),
-                head_sha: (*commit).into(),
+                head_sha: commit.parse().expect("a sha"),
                 status: "completed".into(),
                 conclusion: Some(Conclusion::Success),
                 event: "push".into(),

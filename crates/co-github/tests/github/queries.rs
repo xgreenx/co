@@ -12,6 +12,8 @@ use co_github::{
     ReviewDecision, ReviewState, RollupState,
 };
 
+use crate::{repo, sha};
+
 const READABLE: &str = "https://github.com/acme/tools/pull/114";
 const HIDDEN: &str = "https://github.com/acme/site/pull/7";
 const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -53,39 +55,30 @@ fn quoted(name: &str) -> String {
     name.replace('\n', "\\n")
 }
 
-/// GitHub's compare: each file a path and the old path of a rename.
-fn compared(entries: &[(&str, Option<&str>)]) -> String {
-    let rows: Vec<String> = entries
-        .iter()
-        .map(|(name, old)| {
-            let status = if old.is_some() { "renamed" } else { "modified" };
-            format!(
-                r#"{{"filename": "{}", {}"status": "{status}", "patch": "@@ -1 +1 @@\n-a\n+b", "changes": 2}}"#,
-                quoted(name),
-                before(*old)
-            )
-        })
-        .collect();
-    format!(
-        r#"{{"status": "ahead", "files": [{}], "merge_base_commit": {{"sha": "{}"}}}}"#,
-        rows.join(", "),
-        "f".repeat(40)
-    )
-}
-
-/// The field of a renamed file's old path, which GitHub leaves out of any other.
-fn before(old: Option<&str>) -> String {
-    old.map(|old| format!(r#""previous_filename": "{old}", "#))
-        .unwrap_or_default()
-}
-
-/// A PR's own file list.
+/// GitHub's list of files, each a path and the old path of a rename.
 fn listed(entries: &[(&str, Option<&str>)]) -> String {
     let rows: Vec<String> = entries
         .iter()
-        .map(|(name, old)| format!(r#"{{{}"filename": "{}"}}"#, before(*old), quoted(name)))
+        .map(|(name, old)| {
+            let (status, old) = old.map_or(("modified", String::new()), |old| {
+                ("renamed", format!(r#""previous_filename": "{old}", "#))
+            });
+            format!(
+                r#"{{"filename": "{}", {old}"status": "{status}", "patch": "@@ -1 +1 @@\n-a\n+b", "changes": 2}}"#,
+                quoted(name)
+            )
+        })
         .collect();
     format!("[{}]", rows.join(", "))
+}
+
+/// GitHub's compare over the files of `entries`.
+fn compared(entries: &[(&str, Option<&str>)]) -> String {
+    format!(
+        r#"{{"status": "ahead", "files": {}, "merge_base_commit": {{"sha": "{}"}}}}"#,
+        listed(entries),
+        "f".repeat(40)
+    )
 }
 
 /// Break: read the batch's data only from a call that exits 0.
@@ -274,7 +267,7 @@ fn a_fork_s_pr_from_a_branch_of_the_same_name_heads_no_stack() {
     assert_eq!(
         script
             .gh()
-            .head_of(&"acme/tools".parse().expect("a repo"), "failure-close")
+            .head_of(&repo("acme/tools"), "failure-close")
             .expect("the head"),
         Some(reference("https://github.com/acme/tools/pull/279"))
     );
@@ -282,7 +275,7 @@ fn a_fork_s_pr_from_a_branch_of_the_same_name_heads_no_stack() {
     assert_eq!(
         script
             .gh()
-            .head_of(&"acme/tools".parse().expect("a repo"), "failure-close")
+            .head_of(&repo("acme/tools"), "failure-close")
             .expect("the head"),
         None
     );
@@ -402,10 +395,12 @@ fn a_merge_base_is_the_compares_merge_base_commit_and_no_commit_is_refused() {
         Answer::ok(r#"{"merge_base_commit": null}"#),
     ]);
     let gh = script.gh();
-    let base = gh.merge_base("o/r", "refs/heads/main", HEAD).expect("the merge base");
-    assert_eq!(base, OLD);
+    let base = gh
+        .merge_base(&repo("o/r"), "refs/heads/main", HEAD)
+        .expect("the merge base");
+    assert_eq!(base, sha(OLD));
     let refused = gh
-        .merge_base("o/r", "refs/heads/main", HEAD)
+        .merge_base(&repo("o/r"), "refs/heads/main", HEAD)
         .expect_err("null is no commit");
     assert!(matches!(&refused, GitHubError::Shape { .. }), "{refused}");
     let calls = script.calls();
@@ -444,9 +439,10 @@ fn a_prs_text_holds_what_our_app_and_the_repos_people_wrote_there() {
         comment("eve", "User", "NONE", "from outside"),
         comment(namesake, "User", "NONE", "from a namesake"),
     ];
-    let pull = r#"{"title": "the title", "body": null, "head": {"sha": "h"}, "base": {"ref": "main"}}"#;
+    let pull =
+        format!(r#"{{"title": "the title", "body": null, "head": {{"sha": "{HEAD}"}}, "base": {{"ref": "main"}}}}"#);
     let answers = [
-        pull.to_owned(),
+        pull,
         "the change".to_owned(),
         format!("[{}]", comments.join(", ")),
         r#"[{"user": null, "author_association": "MEMBER", "body": null}]"#.to_owned(),
@@ -463,7 +459,7 @@ fn a_prs_commits_come_whole_from_every_page() {
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"[{{"sha": "{OLD}"}}][{{"sha": "{HEAD}"}}]"#))]);
     assert_eq!(
         script.gh().pr_commits(&reference(READABLE)).expect("the commits"),
-        [OLD, HEAD]
+        [sha(OLD), sha(HEAD)]
     );
     let call = &script.calls()[0];
     let repo = &reference(READABLE).repo;
@@ -489,8 +485,8 @@ fn a_review_with_a_null_commit_or_author_reads_as_empty() {
 fn a_compare_route_encodes_its_branch() {
     let script = ScriptedGh::new(&[Answer::failed("HTTP 404"), Answer::failed("HTTP 404")]);
     let github = script.gh();
-    let _ = github.compare("o/r", "refs/heads/fix#1?x", HEAD);
-    let _ = github.contains("o/r", HEAD, "refs/heads/a%b");
+    let _ = github.compare(&repo("o/r"), "refs/heads/fix#1?x", HEAD);
+    let _ = github.contains(&repo("o/r"), &sha(HEAD), "refs/heads/a%b");
     let calls = script.calls();
     assert!(
         calls[0].contains(&format!("repos/o/r/compare/refs/heads/fix%231%3Fx...{HEAD}")),
@@ -510,7 +506,7 @@ fn a_hidden_merge_method_reads_as_off() {
     let script = ScriptedGh::new(&[Answer::ok(
         r#"{"default_branch": "main", "allow_merge_commit": true, "allow_squash_merge": true}"#,
     )]);
-    let methods = script.gh().merge_methods("o/r").expect("the methods");
+    let methods = script.gh().merge_methods(&repo("o/r")).expect("the methods");
     assert_eq!((methods.rebase, methods.merge, methods.squash), (false, true, true));
 }
 
@@ -720,7 +716,7 @@ fn a_repos_newest_prs_carry_their_paths_and_when_each_merged() {
     let pr = |url: &str, state, merged: Option<&str>| ListedPr {
         reference: reference(url),
         author: Login::from("app/dependabot"),
-        head_sha: HEAD.into(),
+        head_sha: sha(HEAD),
         files: vec!["a".into(), "b/c".into()],
         state,
         opened: at("2026-12-14T06:46:16+00:00"),
@@ -730,7 +726,7 @@ fn a_repos_newest_prs_carry_their_paths_and_when_each_merged() {
         pr(READABLE, PrState::Merged, Some("2026-12-14T15:19:53+00:00")),
         pr(HIDDEN, PrState::Closed, None),
     ];
-    assert_eq!(script.gh().newest_prs("Acme/Tools").expect("a list"), prs);
+    assert_eq!(script.gh().newest_prs(&repo("Acme/Tools")).expect("a list"), prs);
 }
 
 /// GitHub lists a labelled PR among the issues, and its link keeps the repo's own case, while co names it lowercase. Break: the link compared with case.
@@ -740,7 +736,10 @@ fn an_issue_of_a_repo_named_in_capitals_is_read() {
         r#"[{"number": 8, "html_url": "https://github.com/Acme/Tools/pull/8", "pull_request": {"url": "https://api.github.com/repos/Acme/Tools/pulls/8"}},
             {"number": 7, "html_url": "https://github.com/Acme/Tools/issues/7"}]"#,
     )]);
-    let issues = script.gh().issues("acme/tools", "red-team", "app").expect("the issues");
+    let issues = script
+        .gh()
+        .issues(&repo("acme/tools"), "red-team", "app")
+        .expect("the issues");
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].number, 7);
 }
@@ -752,6 +751,6 @@ fn an_issue_number_past_its_range_is_a_shape_error() {
     let script = ScriptedGh::new(&[Answer::ok(format!(
         r#"[{{"number": {past}, "html_url": "https://github.com/Acme/Tools/issues/{past}"}}]"#
     ))]);
-    let issues = script.gh().issues("acme/tools", "red-team", "app");
+    let issues = script.gh().issues(&repo("acme/tools"), "red-team", "app");
     assert!(matches!(issues, Err(GitHubError::Shape { .. })), "{issues:?}");
 }

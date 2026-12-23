@@ -1,5 +1,5 @@
 //! A plain folder of tasks for the suites that act on one: the build's templates and routing, a clock stopped at
-//! [`AT`], and Python's `TaskCase`, a task staffed and in execution.
+//! [`AT`], and a task staffed and in execution.
 
 use std::fs;
 use std::path::Path;
@@ -140,7 +140,7 @@ impl TaskFolder {
         &self.suite
     }
 
-    /// Python's `TaskCase`: a task in execution with its manager, an author, a peer bound to it, a team lead, a
+    /// A task in execution with its manager, an author, a peer bound to it, a team lead, a
     /// security auditor who agreed the route and an architect, each named `dry-` and its key; the author linked PR 9.
     pub fn staffed(&self) -> Task {
         let manager = session("local_manager");

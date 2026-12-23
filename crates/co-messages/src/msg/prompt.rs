@@ -118,7 +118,7 @@ impl Answer<PromptRoute> for Prompting {
             Ok(heard) => heard,
             Err(delivery) => return Ok(delivery),
         };
-        let reach = self.staff.reach(now.into())?;
+        let reach = self.staff.reach()?;
         Ok(Delivery::Carries(Reading::received(&reach, &heard)?))
     }
 }
@@ -167,7 +167,7 @@ impl Prompting {
         if fresh.is_empty() {
             return Ok(posted);
         }
-        let reach = self.staff.reach(now.into())?;
+        let reach = self.staff.reach()?;
         let received = Reading::received(&reach, &fresh)?;
         let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
         posted.pending |= left > 0 || !shown.is_empty();

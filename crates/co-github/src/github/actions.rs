@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::At;
+use co_core::{At, Sha};
 use serde::Deserialize;
 
 use crate::github::stamp::Stamp;
@@ -24,7 +24,7 @@ pub struct ActionsRun {
     /// The branch it ran from.
     pub head_branch: String,
     /// Its commit.
-    pub head_sha: String,
+    pub head_sha: Sha,
     /// Its latest attempt's status.
     pub status: String,
     /// Once completed, its conclusion.

@@ -12,12 +12,9 @@ use super::{Left, Roster, RosterError, Session};
 use crate::store::{Store, StoreError};
 use crate::task::{Task, Tasks};
 
-/// How long a member of each role stays quiet after its first unread line, so a burst of lines is one delivery; a
-/// member of no listed role keeps [`QUIET_DEFAULT`].
+/// How long a member of each role stays quiet after its first unread line, so a burst of lines is one delivery. A line
+/// wakes a member of no listed role at once, and the rest of its burst comes with that turn's tool results.
 const QUIET: [(&str, Duration); 1] = [(MANAGER, Duration::from_secs(300))];
-
-/// The quiet window of a member whose roles [`QUIET`] does not list.
-const QUIET_DEFAULT: Duration = Duration::from_secs(60);
 
 /// The company's members, as the tasks and the roster name them. A session that left the staff is no member, whatever
 /// task still names it. That stops a mistake, not a forger: a caller's session is read from Claude Code's records, which
@@ -210,14 +207,14 @@ impl Directory {
             .map_or(member, String::as_str)
     }
 
-    /// The member's quiet window: the longest of its roles', or [`QUIET_DEFAULT`].
+    /// The member's quiet window: the longest of its roles', or none.
     pub fn quiet(&self, member: &str) -> Duration {
         QUIET
             .iter()
             .filter(|(role, _)| self.holds(role, member))
             .map(|(_, quiet)| *quiet)
             .max()
-            .unwrap_or(QUIET_DEFAULT)
+            .unwrap_or_default()
     }
 
     /// Whether `member` holds `role` in an open task, or as a standing member.

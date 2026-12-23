@@ -4,20 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::fs::symlink;
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use clap::Parser;
 use co_cli::Command as _;
 use co_cli::cmd::company::CompanyArgs;
 use co_core::company::{CHECKOUT, OWNER};
-use co_core::daemon::{Reply, Request, Route, StoreId};
-use co_core::{At, Body, Build, Env, Home, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
+use co_core::daemon::{Request, Route as _};
+use co_core::{At, Body, Build, Env, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
@@ -30,6 +28,8 @@ use co_store::task::{Step, TaskFile, Tasks};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// A plan with one row free for a developer.
 const PLAN: &str = concat!(
@@ -111,6 +111,7 @@ impl Post {
             name: MemberName(outgoing.address.replace("local_", "dry-")),
             session: outgoing.address.parse().expect("a session"),
             rang: true,
+            due: None,
             deaf: None,
         };
         SentTo {
@@ -172,38 +173,22 @@ impl Case {
     /// one is named, else takes it, takes each resolution, and names the queue it holds, empty until a test fills it,
     /// for every other route: the notices it took.
     fn post(&self, stands: Option<&str>, refusal: Option<&str>) -> Post {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
-                    continue;
-                }
-                // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
-                let asked: Request<Option<Written>> = serde_json::from_str(&line).expect("a request");
-                let reply = match (asked.route.as_str(), asked.ask, &refusal) {
-                    (StandsRoute::NAME, _, _) => serde_json::to_string(&Reply::Answer(stands.clone())),
-                    (SendRoute::NAME, Some(_), Some(refusal)) => {
-                        serde_json::to_string(&Reply::<SentTo>::Refused(refusal.clone()))
-                    }
-                    (SendRoute::NAME, Some(Written::Message(outgoing)), None) => {
-                        serde_json::to_string(&Reply::Answer(taken.take(outgoing)))
-                    }
-                    (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => {
-                        serde_json::to_string(&Reply::Answer(taken.resolve(resolve)))
-                    }
-                    _ => serde_json::to_string(&Reply::Answer(&taken.1.lock().expect("the queue").open)),
-                };
-                (&stream)
-                    .write_all(format!("{}\n", reply.expect("a reply")).as_bytes())
-                    .ok();
-            }
-        });
+        // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
+        stand_in.serve(
+            move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
+                (StandsRoute::NAME, _, _) => Answer::of(&stands),
+                (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
+                (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
+                (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
+                _ => Answer::of(&taken.1.lock().expect("the queue").open),
+            },
+        );
         post
     }
 
@@ -718,28 +703,19 @@ fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
     assert!(!ran.err.contains("the offers"), "the write frees nothing: {}", ran.err);
 }
 
-/// test_an_offer_skips_a_member_a_person_stopped, and one its usage limit paused. Breaks: drop the stop from the
-/// filter, and dev-a gets row C while a person's stop stands; drop the pause, and dev-b gets it while paused.
+/// test_an_offer_skips_a_member_a_person_stopped. Break: drop the stop from the filter, and dev-a gets row C while a
+/// person's stop stands.
 #[test]
-fn an_offer_skips_a_member_a_person_stopped_or_its_limit_paused() {
+fn an_offer_skips_a_member_a_person_stopped() {
     let case = Case::new();
     let post = case.daemon();
-    for key in ["dev-a", "dev-b", "dev-c"] {
+    for key in ["dev-a", "dev-c"] {
         case.hire(key, "developer");
     }
     case.stop("dev-a");
-    let now = Timestamp::now();
-    case.staff(Change::Paused {
-        at: At::from(now),
-        name: "dev-b".into(),
-        until: At::from(now + SignedDuration::from_hours(1)),
-        reason: "the five-hour limit".into(),
-        asking: Vec::new(),
-    });
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     case.plan(&format!("{OWNED}{row}\n"));
     assert_eq!(post.inbox("dev-a"), Vec::<String>::new(), "a person stopped it");
-    assert_eq!(post.inbox("dev-b"), Vec::<String>::new(), "its limit paused it");
     assert_eq!(post.inbox("dev-c"), [case.offer("", "C", row)]);
 }
 
@@ -1594,17 +1570,48 @@ fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_read
     .expect("findings");
     let typed = changes.display().to_string();
     let cases: [(&[&str], QueueCheck); 5] = [
-        (&["verdict", "T-1", URL, "approve"], QueueCheck::Forward),
-        (&["verdict", "T-1", URL, "changes"], QueueCheck::Stop(Stop::Changes)),
+        (&["verdict", "T-0001", URL, "approve"], QueueCheck::Forward),
+        (&["verdict", "T-0001", URL, "changes"], QueueCheck::Stop(Stop::Changes)),
         (
-            &["verdict", "T-1", URL, "--findings", &typed],
+            &["verdict", "T-0001", URL, "--findings", &typed],
             QueueCheck::Stop(Stop::Changes),
         ),
-        (&["verdict", "T-1", "route", "approve"], QueueCheck::Forward),
+        (&["verdict", "T-0001", "route", "approve"], QueueCheck::Forward),
         (&["pr", "diff", URL], QueueCheck::Read),
     ];
     for (args, check) in cases {
         assert_eq!(action(args).queue(), check, "{args:?}");
+    }
+}
+
+/// A misspelt task, link or subject is refused as the command line is read, before any store is opened.
+///
+/// Break: take one of them as text, and its misspelling reaches the store.
+#[test]
+fn a_misspelt_task_or_link_is_no_command() {
+    let cases: [(&[&str], &str); 7] = [
+        (&["verdict", "t-0001", URL, "approve"], "not a task id"),
+        (
+            &["verdict", "T-0001", "http://github.com/o/r/pull/9", "approve"],
+            "not a PR link, a release",
+        ),
+        (
+            &["verdict", "T-0001", "release:one", "approve"],
+            "not a PR link, a release",
+        ),
+        (&["take", "T-0001/..", "Core"], "not a task id"),
+        (&["pr", "link", "T-1", URL], "not a task id"),
+        (&["pr", "diff", "9"], "not a PR link"),
+        (&["pr", "link", "T-0001", URL, "--branch", "b"], "--head <HEAD>"),
+    ];
+    for (args, why) in cases {
+        let refused = Line::try_parse_from(["co"].iter().chain(args))
+            .err()
+            .map(|e| e.to_string());
+        assert!(
+            refused.as_ref().is_some_and(|said| said.contains(why)),
+            "{args:?}: {refused:?}"
+        );
     }
 }
 
