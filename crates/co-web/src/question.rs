@@ -13,6 +13,7 @@ use co_page::follow::{FollowRoute, Marks};
 use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
+use co_page::words::WordsRoute;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -68,6 +69,8 @@ pub(crate) enum Question {
     Traffic,
     /// How the company's own switches stand.
     Switches,
+    /// What the owner said, and what came back.
+    Words,
     /// Which parts of the page changed.
     Follow,
     /// What to read before one press on several buttons.
@@ -83,6 +86,7 @@ impl Question {
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
+            WordsRoute::NAME => Some(Question::Words),
             FollowRoute::NAME => Some(Question::Follow),
             ReadListRoute::NAME => Some(Question::ReadList),
             _ => None,
@@ -106,6 +110,9 @@ impl Question {
             Question::Switches => fields
                 .none()
                 .and_then(|ask| answer::<SwitchesRoute>(&ask, daemon, DEADLINE)),
+            Question::Words => fields
+                .none()
+                .and_then(|ask| answer::<WordsRoute>(&ask, daemon, DEADLINE)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
             Question::ReadList => answer::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }

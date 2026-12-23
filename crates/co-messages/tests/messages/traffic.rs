@@ -375,6 +375,24 @@ fn a_member_without_a_name_is_left_out() {
     assert!(!wire.contains(stranger), "{wire}");
 }
 
+/// Break: take a word's number for a member's name, and it flies over the page as one.
+#[test]
+fn the_owner_s_word_and_its_answer_are_no_member_s_messages() {
+    let desk = Desk::open();
+    let word = desk.send(MINUTE * 2, "is the oven off?", |sent| {
+        (sent.sender, sent.name) = ("W-0001".to_owned(), "owner".to_owned());
+    });
+    desk.send(MINUTE, "it is", |sent| {
+        sent.to = vec!["W-0001".to_owned()];
+        sent.follows = Some(word);
+    });
+
+    let moves = desk.moves();
+
+    assert_eq!(Desk::ids(&moves), []);
+    assert!(moves.asks.is_empty(), "{:?}", moves.asks);
+}
+
 /// Each of the peer's messages goes by another address, a role or a meeting. Break: judge a recipient by its id alone, or
 /// keep what was judged of a member that got a new name.
 #[test]

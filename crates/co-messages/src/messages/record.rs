@@ -130,11 +130,12 @@ pub struct Sent {
     pub id: MessageId,
     /// When it was logged.
     pub at: At,
-    /// The sending member's id, or a sender no roster names: [`WATCHER`](super::WATCHER), [`PANEL`](super::PANEL).
+    /// The sending member's id, or a sender no roster names: [`WATCHER`](super::WATCHER), [`PANEL`](super::PANEL), the
+    /// number of the owner's word.
     pub sender: String,
     /// The sender's name as recipients read it.
     pub name: String,
-    /// The members it reached, by id.
+    /// The members it reached, by id; for an answer to the owner, the word it answers.
     pub to: Vec<String>,
     /// What its sender addressed: a member, a name, a role or `manager`.
     pub address: String,
