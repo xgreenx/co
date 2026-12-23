@@ -1,0 +1,140 @@
+// The space in 3D. A picture is drawn by the processor here, so it is small and nothing asks how fast it is.
+
+import type { Page } from '@playwright/test'
+import { expect, test } from './open.js'
+
+test.use({ viewport: { width: 900, height: 600 } })
+
+const title = (page: Page, id: string) => page.locator(`.space-title[data-task="${id}"]`)
+const seen = (page: Page, id: string) => page.locator(`.space-title[data-task="${id}"]:not(.space-unseen)`)
+
+async function middle(page: Page, selector: string) {
+  const box = (await page.locator(selector).boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+async function enter(page: Page) {
+  await page.getByRole('button', { name: 'In 3D' }).click()
+  await expect(page.locator('.space-sky canvas')).toBeVisible()
+  await expect(seen(page, 'T-0001')).toBeVisible()
+}
+
+test('the space shows every task and counts what waits', async ({ company, page }, info) => {
+  await company.open()
+  await enter(page)
+  await expect(page.locator('.space-sun')).toHaveText('5wait on you')
+  for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) await expect(seen(page, id)).toBeVisible()
+  await expect(title(page, 'T-0001')).toHaveText(/Garden shop72%/)
+  await expect(page.locator('.space-arrow:visible')).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('space.png') })
+})
+
+test('a press flies to a planet, a second one opens its task', async ({ company, page }, info) => {
+  await company.open()
+  await enter(page)
+  const words = await middle(page, '.space-title[data-task="T-0001"]')
+  const box = (await title(page, 'T-0001').boundingBox())!
+  await page.mouse.click(words.x, box.y - 12)
+  // Close by, its name stays; the others and the sun lie outside, each with its arrow.
+  await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
+  await expect(seen(page, 'T-0001')).toBeVisible()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  const sky = await middle(page, '.space-sky')
+  await expect
+    .poll(async () => {
+      await page.mouse.click(sky.x, sky.y)
+      return page.getByRole('dialog', { name: 'Garden shop' }).isVisible()
+    })
+    .toBe(true)
+  await page.screenshot({ path: info.outputPath('near.png') })
+})
+
+for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
+  test(`the wheel over the words of ${id} comes close to it`, async ({ company, page }) => {
+    await company.open()
+    await enter(page)
+    const words = await middle(page, `.space-title[data-task="${id}"]`)
+    await page.mouse.move(words.x, words.y)
+    for (let i = 0; i < 60; i++) await page.mouse.wheel(0, -60)
+    await expect(page.locator('.space-title[data-task]:not(.space-unseen)')).toHaveCount(1)
+    await expect(seen(page, id)).toBeVisible()
+  })
+}
+
+test('an arrow leads to what lies outside, and one key back', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await page.locator('.space-sky').focus()
+  for (let i = 0; i < 6; i++) await page.keyboard.press('+')
+  await page.locator('.space-arrow', { hasText: 'Garden shop · 2' }).click()
+  const arrow = page.locator('.space-arrow.space-asks', { hasText: 'wait on you' })
+  await arrow.click()
+  await expect(page.locator('.space-sun:not(.space-unseen)')).toBeVisible()
+  await page.getByRole('button', { name: 'Whole space' }).click()
+  await expect(page.locator('.space-arrow:visible')).toHaveCount(0)
+  await expect(seen(page, 'T-0003')).toBeVisible()
+})
+
+test('the keyboard reaches every task and opens it', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await title(page, 'T-0004').focus()
+  await page.keyboard.press('Tab')
+  await expect(title(page, 'T-0005')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Choir plan' })).toBeVisible()
+})
+
+test('a new answer changes a planet and leaves the view', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
+  company.answers['page.tasks']!.tasks.pop()
+  company.move('prs')
+  await expect(title(page, 'T-0001')).toHaveText(/76%/)
+  await expect(title(page, 'T-0005')).toHaveCount(0)
+  await expect(page.locator('.space-arrow:visible')).toHaveCount(0)
+})
+
+test('a planet that went and came back is painted again', async ({ company, page }) => {
+  await company.open()
+  const painted = await page.evaluate(async (tasks) => {
+    const [{ space }, { plain }] = await Promise.all(['/space/space.js', '/space/look/plain.js'].map((file) => import(file)))
+    let count = 0
+    const planet = (of: object) => ({ ...plain.planet(of), paint: async () => { count++ } })
+    const place = document.body.appendChild(document.createElement('div'))
+    const shape = space(place, () => {}, () => {}, { ...plain, planet })
+    const after: number[] = []
+    for (const answer of [tasks, tasks, undefined, tasks]) {
+      shape.update({ tasks: answer })
+      await new Promise((done) => setTimeout(done))
+      after.push(count)
+    }
+    shape.close()
+    return after
+  }, company.answers['page.tasks'])
+  expect(painted).toEqual([5, 5, 5, 10])
+})
+
+test('the choice stays, and the flat map is one press away', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await page.reload()
+  await expect(seen(page, 'T-0001')).toBeVisible()
+  await page.getByRole('button', { name: 'Flat map' }).click()
+  await expect(page.locator('.map-planet[data-task="T-0001"]')).toBeVisible()
+  await expect(page.locator('.space-sky')).toHaveCount(0)
+})
+
+test('without 3D the flat map stays and offers nothing else', async ({ company, page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('shape', 'space')
+    const real = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
+      return kind.startsWith('webgl') ? null : Reflect.apply(real, this, [kind, ...rest])
+    } as typeof real
+  })
+  await company.open()
+  await expect(page.locator('.map-planet[data-task="T-0001"]')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'In 3D' })).toBeHidden()
+})
