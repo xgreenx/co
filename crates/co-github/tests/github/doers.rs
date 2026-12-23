@@ -98,6 +98,7 @@ fn merge() -> Act {
     Act::Merge {
         pr: PR.parse().expect("a pull request"),
         head: sha(HEAD),
+        base: "main".into(),
         how: MergeMethod::Squash,
         approves: false,
     }
@@ -162,18 +163,18 @@ fn writes(script: &ScriptedGh) -> usize {
 /// Break: merge whatever the pull request ends at, without `sha`.
 #[test]
 fn the_owners_account_merges_at_the_head_that_was_named() {
-    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
+    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
     let script = ScriptedGh::new(&[open(), open(), Answer::ok("{}"), merged]);
     let company = Company::new(script.gh());
     let (doers, owner) = (company.doers(), doer("owner"));
     let before = doers.before(&merge(), &owner).expect("it can start");
     assert_eq!(
         (before.by.as_deref(), before.base.as_deref()),
-        (Some(OWNER_LOGIN), Some("main"))
+        (Some(&*OWNER_LOGIN), Some("main"))
     );
     let done = Seen::Done {
         link: Some(PR.into()),
-        by: Some(OWNER_LOGIN.into()),
+        by: Some(OWNER_LOGIN.to_owned()),
     };
     assert_eq!(doers.start(&merge(), &owner, &before), done);
     let call = ["api", "-X", "PUT", "repos/acme/site/pulls/12/merge", "--input", "-"];
@@ -196,7 +197,7 @@ fn the_app_approves_on_its_own_sign_in() {
     let company = Company::new(Gh::new(gh));
     let (doers, app) = (company.doers(), doer("app"));
     let before = doers.before(&approve(), &app).expect("it can start");
-    assert_eq!(before.by.as_deref(), Some(APP_LOGIN));
+    assert_eq!(before.by.as_deref(), Some(&*APP_LOGIN));
     let seen = doers.start(&approve(), &app, &before);
     assert!(matches!(seen, Seen::Unknown { until: Some(_), .. }), "{seen:?}");
     let token = fs::read_to_string(folder.path().join("token")).expect("the write ran");
@@ -212,7 +213,7 @@ fn a_merge_that_a_rule_holds_back_doesnt_start() {
         let company = Company::new(script.gh());
         let refused = company.doers().before(&merge(), &doer("owner"));
         assert!(matches!(refused, Err(ActError::Stands(_))), "{state}: {refused:?}");
-        let seen = company.doers().start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
+        let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{state}: {seen:?}");
         assert_eq!(writes(&script), 0);
     }
@@ -332,7 +333,7 @@ fn what_github_refuses_is_not_done() {
     let refused = Answer::failed("gh: Pull Request is not mergeable (HTTP 405)");
     let script = ScriptedGh::new(&[open(), refused, open()]);
     let company = Company::new(script.gh());
-    let seen = company.doers().start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
+    let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
     let Seen::NotDone { why } = seen else {
         panic!("{seen:?}")
     };
@@ -367,13 +368,34 @@ fn a_merge_other_than_the_one_started_is_not_done() {
     }
 }
 
+/// Break: compare GitHub's branch with the one read a moment ago instead of the act's, and a pull request turned to
+/// another branch after the owner read it merges there.
+#[test]
+fn a_merge_into_another_branch_than_the_one_read_never_starts() {
+    let script = ScriptedGh::new(&[pull(HEAD, "release", None)]);
+    let refused = Company::new(script.gh()).doers().before(&merge(), &doer("owner"));
+    assert!(matches!(refused, Err(ActError::Stands(_))), "{refused:?}");
+    assert_eq!(writes(&script), 0);
+
+    let script = ScriptedGh::new(&[pull(HEAD, "release", None)]);
+    let before = Before {
+        base: Some("release".into()),
+        ..before(&OWNER_LOGIN)
+    };
+    let seen = Company::new(script.gh())
+        .doers()
+        .start(&merge(), &doer("owner"), &before);
+    assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
+    assert_eq!(writes(&script), 0);
+}
+
 /// Break: start on what stood there at the press, not on what stands there now.
 #[test]
 fn nothing_starts_once_the_base_or_the_head_has_changed() {
     for changed in [pull(HEAD, "release", None), pull(OTHER, "main", None)] {
         let script = ScriptedGh::new(&[changed]);
         let company = Company::new(script.gh());
-        let seen = company.doers().start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
+        let seen = company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
         assert_eq!(writes(&script), 0);
     }
@@ -382,14 +404,14 @@ fn nothing_starts_once_the_base_or_the_head_has_changed() {
 /// Break: start without the lock, and a member's merge and the button's run at once.
 #[test]
 fn a_page_has_one_start_at_a_time() {
-    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
+    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
     let script = ScriptedGh::new(&[open(), Answer::ok("{}"), merged]);
     let company = Company::new(script.gh());
     let locks = company.home.path().join("locks");
     fs::create_dir(&locks).expect("the locks' folder");
     let held = File::create(locks.join("https---github-com-acme-site-pull-12")).expect("a lock");
     held.lock().expect("it is held");
-    let start = || company.doers().start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
+    let start = || company.doers().start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
     let seen = start();
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
     assert!(script.calls().is_empty());
@@ -429,6 +451,7 @@ fn an_act_of_two_steps_has_no_single_start() {
     let act = Act::Merge {
         pr: PR.parse().expect("a pull request"),
         head: sha(HEAD),
+        base: "main".into(),
         how: MergeMethod::Squash,
         approves: true,
     };

@@ -639,6 +639,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "wait list --follow",
                 "wait show 1",
                 "browser list",
+                "word show W-0001",
                 "next",
                 "webhook",
                 "hook-listen",

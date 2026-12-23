@@ -165,7 +165,7 @@ pub struct Mark(String);
 
 impl Mark {
     /// The mark of `read`: another one as soon as any part of it differs.
-    fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
+    pub fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
         Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(read)?))))
     }
 }
