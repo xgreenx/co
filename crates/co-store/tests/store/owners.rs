@@ -8,7 +8,9 @@ use co_core::{
     Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, Plan, PrLinked, PrOutside,
     PrSettled, PrState, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
 };
-use co_github::{MergeStatus, ReviewDecision};
+use co_fixtures::Suite;
+use co_fixtures::github::{Batch, FakeGitHub};
+use co_github::{Carries, Carry, Known, MergeStatus, ReviewDecision};
 use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
 use indexmap::IndexMap;
 
@@ -206,13 +208,18 @@ impl Around {
     }
 
     fn owners(&self, task: &Task) -> Owners {
+        self.owners_by(task, &mut NoCarry)
+    }
+
+    /// The task's owners, with `carry` telling which earlier verdicts count.
+    fn owners_by(&self, task: &Task, carry: &mut impl Carries) -> Owners {
         let staffing = Staffing { gone: &self.gone };
         let moves = Moves {
             staffing: &staffing,
             rows: &self.rows,
             merges: &self.merges,
         };
-        task.turns(&mut NoCarry).next_owners(&moves)
+        task.turns(carry).next_owners(&moves)
     }
 }
 
@@ -876,4 +883,27 @@ fn clarification_and_done_rest() {
         .owners(&task(steps(&[Step::Clarification])))
         .is(&[], &held);
     Around::new().owners(&task(steps(&[Step::Done]))).is(&[], "done");
+}
+
+/// A PR whose earlier verdicts GitHub does not tell of keeps the task from resting as idle, and is named unread. Break:
+/// drop the reason from `pr_owners`, and the team lead is asked to close a task whose PR is open.
+#[test]
+fn a_pr_whose_earlier_verdicts_github_does_not_tell_of_holds_the_task() {
+    let earlier = Verdict {
+        sha: Some("b".repeat(40)),
+        base_sha: Some("c".repeat(40)),
+        ..verdict(URL, "security-auditor", Decision::Approve)
+    };
+    let mut bodies = steps(&[Step::Execution]);
+    bodies.push((AUDIT, earlier.into()));
+    bodies.extend(reviewed(&[]));
+    let github = FakeGitHub {
+        failing: [Batch::Bases].into(),
+        ..FakeGitHub::new()
+    };
+    let suite = Suite::open().expect("a folder");
+    let mut carry = Carry::new(&github, Known::new(suite.root()), Carry::monotonic());
+    let owners = Around::new().owners_by(&task(bodies), &mut carry);
+    owners.is(&[], &format!("{URL}: GitHub did not tell which earlier verdicts count"));
+    assert_eq!(owners.unread, [URL]);
 }
