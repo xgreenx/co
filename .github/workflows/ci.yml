@@ -2,6 +2,7 @@ name: CI
 
 on:
   # A pull request's run never tests less than main's: `co update` takes its success for the same files on main.
+  # `macos.yml` tests main on macOS.
   pull_request:
     branches: [main]
   push:
@@ -53,11 +54,7 @@ jobs:
             run: |
               cargo nextest run --locked --no-fail-fast
               cargo test --locked --doc
-    steps: &steps
-      - name: Say that a machine came
-        id: machine
-        run: echo "came=yes" >> "$GITHUB_OUTPUT"
-
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -81,8 +78,7 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Restore the dependencies' build
-        # Any other run builds everything itself, so its result rests on its own files alone.
-        if: github.ref == 'refs/heads/main'
+        # Main alone saves it, without the workspace's own output: each run builds the workspace from its own files.
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -119,71 +115,17 @@ jobs:
           JOB: ${{ matrix.id }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
-  # GitHub gives a job up when no macOS machine takes it within 15 minutes. Its result is `abandoned`,
-  # which GitHub's documentation does not list, or `cancelled`, and it hands on no output: the next one tries again. A job
-  # that had a machine is the last, whatever its result.
-  macos:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    outputs:
-      machine: ${{ steps.machine.outputs.came }}
-      passed: ${{ steps.passed.outputs.macos }}
-    strategy: &macos
-      matrix:
-        include:
-          - name: Lints and tests on macOS
-            id: macos
-            os: macos-15
-            nextest: universal-apple-darwin
-            sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
-            run: |
-              cargo clippy --locked --all-targets -- -D warnings
-              cargo nextest run --locked --no-fail-fast
-    steps: *steps
-
-  macos-again:
-    name: Lints and tests on macOS, second try
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos.result) && !needs.macos.outputs.machine }}
-    needs: [macos]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    outputs:
-      machine: ${{ steps.machine.outputs.came }}
-      passed: ${{ steps.passed.outputs.macos }}
-    strategy: *macos
-    steps: *steps
-
-  macos-last:
-    name: Lints and tests on macOS, third try
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos-again.result) && !needs.macos-again.outputs.machine }}
-    needs: [macos-again]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    outputs:
-      machine: ${{ steps.machine.outputs.came }}
-      passed: ${{ steps.passed.outputs.macos }}
-    strategy: *macos
-    steps: *steps
-
   # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed.
   ci:
     name: ci
     if: always()
-    needs: [check, macos, macos-again, macos-last]
+    needs: [check]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
-      - name: Linux and one macOS job passed every step
+      - name: Lints and tests passed every step
         env:
           LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
-          MACOS: ${{ needs.macos.result }} ${{ needs.macos-again.result }} ${{ needs.macos-last.result }}
-          PASSED: ${{ needs.macos.outputs.passed }}${{ needs.macos-again.outputs.passed }}${{ needs.macos-last.outputs.passed }}
         run: |
-          echo "Linux: $LINUX; macOS: $MACOS; passed: $PASSED"
+          echo "Linux: $LINUX"
           [ "$LINUX" = "success yes yes" ]
-          [ "$PASSED" = yes ]
-          case "${MACOS//abandoned/cancelled}" in
-            "success skipped skipped" | "cancelled success skipped" | "cancelled cancelled success") ;;
-            *) exit 1 ;;
-          esac
