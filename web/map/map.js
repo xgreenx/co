@@ -13,7 +13,7 @@ import { small } from './small.js'
 /** @import { Parts, Shape } from '../answers.js' */
 /** @import { Place, Places } from './places.js' */
 
-/** The orbits lie on a wide screen and stand on a high one. */
+/** The orbits lie in a wide window and stand in a high one, however much of it the head of the page takes. */
 const WIDE = 1.4
 const HIGH = 0.72
 /** What the first view shows beyond the innermost orbit: its planets and their signs. */
@@ -119,7 +119,7 @@ export function map(place, open) {
     const asks = new Map(shown.map(({ id }) => [id, all.filter((wait) => wait.task === id).length]))
     const first = !spread
     const bodies = shown.map((task) => body(task, asks.get(task.id) ?? 0))
-    const now = places(bodies, half.x < half.y ? HIGH : WIDE, spread)
+    const now = places(bodies, innerWidth < innerHeight ? HIGH : WIDE, spread)
     planets = []
     for (const [id, one] of drawnPlanets) {
       if (now.at.has(id)) continue
