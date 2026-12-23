@@ -3,23 +3,20 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::Regex;
 
 /// A run of backticks, which opens or closes a code span or a fenced block.
-static TICKS: LazyLock<Regex> = LazyLock::new(|| Regex::new("`+").expect("a valid pattern"));
+static TICKS: LazyLock<Regex> = pattern!("`+");
 
 /// An HTML comment, a Markdown link with its text, or a bare link.
-static LINKED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->|\[[^\[\]]*\]\([^()\s]*\)|https?://\S+").expect("a valid pattern"));
+static LINKED: LazyLock<Regex> = pattern!(r"(?s)<!--.*?-->|\[[^\[\]]*\]\([^()\s]*\)|https?://\S+");
 
 /// `#123` or `PR 123` that no name, path or number runs into, so neither `owner/repo#123` nor `&#39;`.
-static NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:^|[^\w/&#.-])((?:PRs? )?#\d+|PRs? \d+)\b").expect("a valid pattern"));
+static NUMBER: LazyLock<Regex> = pattern!(r"(?:^|[^\w/&#.-])((?:PRs? )?#\d+|PRs? \d+)\b");
 
 /// `@name` as GitHub reads a login; one before a `/` is a team or a package's scope.
-static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^\w@/.`+-])@([A-Za-z\d](?:-?[A-Za-z\d]){0,38})(?:$|[^\w/-])").expect("a valid pattern")
-});
+static LOGIN: LazyLock<Regex> = pattern!(r"(?:^|[^\w@/.`+-])@([A-Za-z\d](?:-?[A-Za-z\d]){0,38})(?:$|[^\w/-])");
 
 /// A Markdown text, one space in place of each code span, fenced block, HTML comment and link.
 #[derive(Clone, Debug, PartialEq, Eq)]
