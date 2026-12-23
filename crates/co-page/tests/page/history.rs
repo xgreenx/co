@@ -9,7 +9,7 @@ use co_ledger::decisions::Draft;
 use co_page::history::{Ask, HistoryRoute, Past, TaskHistory, What};
 use co_store::store::Store;
 
-use crate::day::{Page, linked, settled};
+use crate::day::{Page, created, linked, settled};
 use crate::decisions::cart;
 
 const DEV: &str = "local_dev";
@@ -60,6 +60,7 @@ fn told(past: &Past) -> Vec<String> {
 #[test]
 fn merges_and_decisions_stand_newest_first_each_with_its_time() {
     let page = Page::open();
+    page.log("T-0002", 0, DEV, created());
     page.merges("T-0001", 60, &pull(1));
     page.merges("T-0001", 120, &pull(2));
     page.merges("T-0002", 120, &pull(2));
