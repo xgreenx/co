@@ -19,6 +19,7 @@ use crate::refusal::Refusal;
 use crate::role::MANAGER;
 use crate::subject::Repo;
 
+mod acts;
 mod approvals;
 mod buttons;
 mod guides;
@@ -30,13 +31,14 @@ mod projects;
 mod routing;
 mod wake;
 
+pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
+pub use merge::{Account, AskedMethod, ByRepoError, MergeTable, MergedBy, UnknownWord};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
