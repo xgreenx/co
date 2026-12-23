@@ -13,7 +13,7 @@ use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::rank::{Rank, RankError, Ranks};
+use crate::orbit::{Orbit, OrbitError, Orbits, Place};
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{Store, StoreError};
 use crate::task::{NoCarry, Round, Seat, Seated, Step, Stepped, Task, Tasks, Turn};
@@ -154,8 +154,10 @@ pub struct Listed {
     pub prs: Vec<Pr>,
     /// Its open blockers.
     pub blockers: Vec<OpenBlocker>,
-    /// Its rank in the company's list; none when unranked or closed.
-    pub rank: Option<Rank>,
+    /// How soon it is wanted; none while nobody has placed it, or closed.
+    pub orbit: Option<Orbit>,
+    /// Since when it stands on its orbit.
+    pub placed: Option<At>,
     /// How many of the owner's decisions hold in it, by [`Board::with_decisions`]; none on a closed one.
     #[serde(default)]
     pub decisions: usize,
@@ -163,7 +165,7 @@ pub struct Listed {
 
 impl Listed {
     /// `task` as the board shows it, its seats held by the standing members in `standing`.
-    pub fn of(task: &Task, standing: &Seating, rank: Option<Rank>) -> Listed {
+    pub fn of(task: &Task, standing: &Seating, place: Option<Place>) -> Listed {
         let mut linked: IndexMap<&str, At> = IndexMap::new();
         for event in &task.events {
             if let Body::PrLinked(link) = &event.body {
@@ -220,13 +222,14 @@ impl Listed {
             members: task.members.iter().map(member).collect(),
             prs,
             blockers,
-            rank,
+            orbit: place.map(|place| place.orbit),
+            placed: place.map(|place| place.since),
             decisions: 0,
         }
     }
 }
 
-/// Every task that loads, the open ones in rank order and the rest by id, and each task that does not load with why.
+/// Every task that loads, the open ones by orbit and the closed ones last, and each task that does not load with why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
     /// The tasks.
@@ -241,9 +244,9 @@ pub enum BoardError {
     /// The staff log reads as no roster.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// The ranks log reads as no order, or the tasks could not be listed.
+    /// The log of moves does not read.
     #[error(transparent)]
-    Rank(#[from] RankError),
+    Orbit(#[from] OrbitError),
     /// The store's git did not say what is unpublished.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -258,10 +261,10 @@ impl From<BoardError> for Refusal {
     }
 }
 
-/// The store's tasks in the order `co task list` prints them: the open ones by rank, then the closed ones by id.
+/// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
 struct Lineup {
-    /// Each task that loads, with its rank; none for a task with no rank, or closed.
-    tasks: Vec<(Task, Option<Rank>)>,
+    /// Each task that loads, with its place; none for one nobody has placed, or closed.
+    tasks: Vec<(Task, Option<Place>)>,
     /// Each task whose log does not load, with why.
     broken: BTreeMap<String, String>,
 }
@@ -269,19 +272,15 @@ struct Lineup {
 impl Lineup {
     /// The tasks of `store`, read without its lock.
     fn of(store: &Store) -> Result<Lineup, BoardError> {
-        let listing = store.tasks().map_err(RankError::from)?;
-        let ranks = Ranks::of(store)?;
-        let open = listing.open();
-        let shown = ranks.shown(&open);
-        let ids = listing.tasks.iter().map(|task| task.id.as_str());
-        let ordered: Vec<String> = ranks.ordered(&open, ids).into_iter().map(str::to_owned).collect();
-        let mut by_id: BTreeMap<String, Task> = listing.tasks.into_iter().map(|task| (task.id.clone(), task)).collect();
-        let tasks = ordered
-            .iter()
-            .filter_map(|id| Some((by_id.remove(id)?, shown.get(id).copied())))
-            .collect();
+        let mut listing = store.tasks()?;
+        let orbits = Orbits::of(store)?;
+        orbits.sort(&mut listing.tasks);
+        let tasks = listing.tasks.into_iter().map(|task| {
+            let place = orbits.place(&task);
+            (task, place)
+        });
         Ok(Lineup {
-            tasks,
+            tasks: tasks.collect(),
             broken: listing.broken,
         })
     }
@@ -295,7 +294,7 @@ impl Board {
         let tasks = lineup
             .tasks
             .iter()
-            .map(|(task, rank)| Listed::of(task, &standing, *rank))
+            .map(|(task, place)| Listed::of(task, &standing, *place))
             .collect();
         Ok(Board {
             tasks,
@@ -380,7 +379,7 @@ impl Links {
     }
 }
 
-/// `co task list`'s table: each task's rank, id, step and title, the open ones in rank order, then the closed ones;
+/// `co task list`'s table: each task's orbit, id, step and title, the open ones by orbit, then the closed ones;
 /// under an open task how many of the owner's decisions hold, with their page, and each PR merged or closed, else whose
 /// move it waits on; each task whose log does not load; and the store's commits origin does not have yet, with the
 /// log of the `co publish` that pushes them.
@@ -400,10 +399,10 @@ impl Table {
         let open = lineup.tasks.iter().map(|(task, _)| task).filter(|task| task.open());
         let links = Links::of(github, open);
         let mut table = String::new();
-        for (task, rank) in &lineup.tasks {
-            let rank = rank.map_or_else(|| "-".to_owned(), |rank| rank.to_string());
+        for (task, place) in &lineup.tasks {
+            let orbit = place.map_or_else(|| "-".to_owned(), |place| place.orbit.to_string());
             let step = task.step().to_string();
-            table += &format!("{rank:<5}  {}  {step:<13}  {}\n", task.id, task.title);
+            table += &format!("{orbit:<5}  {}  {step:<13}  {}\n", task.id, task.title);
             if !task.open() {
                 continue;
             }

@@ -1,6 +1,5 @@
 //! `task`, `queue` and `publish`: the task store's commands.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::process::ExitCode;
@@ -14,10 +13,10 @@ use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
 use co_review::company::{Company as Review, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
+use co_store::orbit::{Move, Orbit};
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
-use co_store::rank::{Kind, Ranks};
 use co_store::roster::Directory;
 use co_store::store::Store;
 use co_store::task::{NoCarry, Task, Tasks};
@@ -52,13 +51,12 @@ pub enum TaskArgs {
 /// `co task`: the task store.
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
-    /// every task with its step, open ones in rank order
+    /// every task with its step, open ones by orbit: now, next, later, then those without a place
     List(ListArgs),
     /// one task on one screen: its step, members, open PRs, blockers and open rows
     Show(ShowArgs),
-    /// the whole order of the feature or the tooling tasks, first to last (manager): the first open feature ranks 1,
-    /// tooling 2.1, 2.2, …, the other features 3, 4, …
-    Rank(RankArgs),
+    /// place an open task on an orbit, last of those there: how soon it is wanted (manager)
+    Move(MoveArgs),
     /// add repos to a running task, or take them off (manager)
     Repos(ReposArgs),
     /// open a task folder; this session becomes its manager (the manager of an open task, or anyone in an empty store)
@@ -213,47 +211,29 @@ impl QueueArgs {
     }
 }
 
-/// `co task rank`.
+/// `co task move`.
 #[derive(Debug, Args)]
-pub struct RankArgs {
-    /// feature or tooling
-    pub kind: Kind,
-    /// the tasks, first to last
-    #[arg(required = true, value_name = "id")]
-    pub ids: Vec<String>,
+pub struct MoveArgs {
+    /// the task
+    pub id: TaskId,
+    /// now, next or later
+    pub to: Orbit,
 }
 
-impl RankArgs {
-    /// Writes the order through `store` as the caller's, refused unless it runs as a manager, and returns the ranks
-    /// after it.
-    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Ranked, Refusal> {
+impl MoveArgs {
+    /// Writes the move through `store` as the caller's, refused unless it runs as a manager.
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
         let directory = Directory::load(store)?;
-        if !directory.manages(company.session()?) {
-            return Err(Refusal::new("the order of tasks belongs to the manager"));
-        }
-        let ranks = store.rank(self.kind, &self.ids, At::from(company.now()))?;
-        let open = store.tasks()?.open();
-        Ok(Ranked { ranks, open })
-    }
-}
-
-/// The ranks after an order and the open tasks they rank, printed one ranked open task a line, first to last, its
-/// rank padded to five.
-struct Ranked {
-    /// The orders after the write.
-    ranks: Ranks,
-    /// The open tasks' ids.
-    open: BTreeSet<String>,
-}
-
-impl fmt::Display for Ranked {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let shown = self.ranks.shown(&self.open);
-        for id in self.ranks.ordered(&self.open, shown.keys().map(String::as_str)) {
-            if let Some(rank) = shown.get(id) {
-                writeln!(f, "{:<5}  {id}", rank.to_string())?;
-            }
-        }
+        let member = directory.member(company.session()?);
+        let Some(manager) = member.filter(|member| directory.is_manager(member)) else {
+            return Err(Refusal::new("the manager places the tasks"));
+        };
+        store.move_to_orbit(Move {
+            at: At::from(company.now()),
+            session: manager.to_owned(),
+            task: self.id.clone(),
+            to: self.to,
+        })?;
         Ok(())
     }
 }
@@ -264,7 +244,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Show(_)) => QueueCheck::Read,
             TaskArgs::Queue(_) => QueueCheck::Read,
-            TaskArgs::Task(TaskCommand::Rank(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             // A process each write starts, which waits on no one's queue.
@@ -313,11 +293,11 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task new: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
-            TaskArgs::Task(TaskCommand::Rank(rank)) => {
-                let ranked = rank.write(&ctx.company, ctx.company.store(&checked)?)?;
+            TaskArgs::Task(TaskCommand::Move(moved)) => {
+                moved.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
-                    .write_all(ranked.to_string().as_bytes())
-                    .map_err(|e| Refusal::new(format!("co task rank: {e}")))?;
+                    .write_all(format!("{:<5}  {}\n", moved.to.to_string(), moved.id.as_str()).as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?),
