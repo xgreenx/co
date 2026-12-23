@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AtDoor, Press, Stand } from '../answers.js'
+import type { AtDoor, PressedList, ReadyList, Sent, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
@@ -16,9 +16,11 @@ export class Company {
   /** A route here answers only once its promise has resolved. */
   held: Partial<Record<keyof Answers, Promise<void>>> = {}
   /** What the page sent. */
-  sent: Press[] = []
+  sent: Sent[] = []
   /** Answers a press; none where nobody does. */
-  press: (sent: Press) => Stand | undefined | Promise<Stand | undefined> = () => undefined
+  press: (sent: Sent) => Stand | PressedList | undefined | Promise<Stand | PressedList | undefined> = () => undefined
+  /** The question for several. */
+  ask: (items: number[]) => ReadyList | undefined = () => undefined
   /** Whether this browser is let in: the server shows any other the door, and answers it nothing. */
   inside = true
   /** Answers a step at the door, with the pass it brings. */
@@ -36,6 +38,10 @@ export class Company {
         const name = url.pathname.slice('/answers/'.length)
         this.asked.push(name)
         if (!this.inside) return route.fulfill({ status: 403 })
+        if (name === 'press.ask') {
+          const json = this.ask(url.searchParams.get('items')!.split(',').map(Number))
+          return json ? route.fulfill({ json }) : route.fulfill({ status: 503 })
+        }
         if (name === 'page.follow') {
           // The server answers at once when the caller holds other marks, else when one moves.
           const held = Object.entries(this.marks).every(([mark, at]) => url.searchParams.get(mark) === `${at}`)
@@ -47,7 +53,7 @@ export class Company {
         return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
       }
       if (url.pathname === '/press') {
-        const sent: Press = route.request().postDataJSON()
+        const sent: Sent = route.request().postDataJSON()
         this.sent.push(sent)
         const json = await this.press(sent)
         return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
