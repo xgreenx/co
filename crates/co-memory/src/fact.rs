@@ -4,12 +4,13 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::scope::FactScope;
 
-static SKILL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9:_-]*$").expect("a valid pattern"));
+static SKILL: LazyLock<Regex> = pattern!(r"^[a-z0-9][a-z0-9:_-]*$");
 
 /// A fact's id in the graph, `F148`: every store answers with the graph's own numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

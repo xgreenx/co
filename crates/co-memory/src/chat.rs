@@ -4,10 +4,10 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use co_core::RunError;
+use co_core::{RunError, pattern};
 use regex::Regex;
 
-static MODEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^claude-[a-z0-9][a-z0-9.-]*$").expect("a valid pattern"));
+static MODEL: LazyLock<Regex> = pattern!(r"^claude-[a-z0-9][a-z0-9.-]*$");
 
 /// A Claude model's id, `claude-opus-5-6`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
