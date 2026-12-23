@@ -73,13 +73,13 @@ test('an address with a question opens it', async ({ company, page }) => {
 
 test('an answered question leaves, and the open one and its focus stay', async ({ company, page }) => {
   await company.open('/#waits/2')
-  const link = page.locator('#waits').getByRole('link', { name: 'Merge acme/site/pull/12' })
-  await link.focus()
+  const button = page.locator('#waits').getByRole('button', { name: 'Merge' })
+  await button.focus()
   await expect(page.locator('#read')).toContainText('Read at')
   company.answers['page.waits']!.items.shift()
   company.move('waits')
   await expect(page.locator('#waits details')).toHaveCount(3)
-  await expect(link).toBeFocused()
+  await expect(button).toBeFocused()
 })
 
 test('a link that leads elsewhere now is drawn anew', async ({ company, page }) => {
