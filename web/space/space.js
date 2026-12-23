@@ -432,8 +432,8 @@ export function space(place, open, lost, look = plain) {
     }
     for (const one of fresh) one.painted = true
     if (!ready) await heaven.paint?.(renderer)
-    if (!ready) await crew.paint?.()
     for (const one of fresh) if (bodies.get(one.id) === one) await one.planet.paint?.(renderer)
+    if (!ready) await crew.paint?.()
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)
     if (signal.aborted) return
