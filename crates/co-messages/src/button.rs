@@ -203,6 +203,13 @@ impl Shown {
         }
     }
 
+    /// Each text of it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
+        let notes = self.notes.iter().map(String::as_str);
+        [self.words.as_str()].into_iter().chain(facts).chain(notes)
+    }
+
     /// Its mark. What else the owner reads, as a note, changes none.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
         Mark::of_button(&self.act, self.failed)
@@ -257,6 +264,18 @@ pub enum Sent {
         /// The list's number.
         list: u32,
     },
+}
+
+impl Sent {
+    /// The items it is about.
+    pub fn items(&self) -> Vec<u32> {
+        match self {
+            Sent::Press(press) | Sent::GoOn { press, .. } => vec![press.item],
+            Sent::PressList(press) => press.items.iter().map(|pick| pick.item).collect(),
+            Sent::Skip { item, .. } => vec![*item],
+            Sent::Ask { .. } | Sent::Word(_) | Sent::End { .. } => Vec::new(),
+        }
+    }
 }
 
 /// What the owner can press now.
@@ -317,4 +336,21 @@ pub enum Stand {
         /// The page on GitHub to look at.
         link: String,
     },
+}
+
+impl Stand {
+    /// Each text of it, the links among them.
+    pub fn texts(&self) -> Vec<&str> {
+        match self {
+            Stand::Ready(ready) => ready.shown.texts().collect(),
+            Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
+            Stand::Listed { .. } => Vec::new(),
+            Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),
+            Stand::Done { link, .. } | Stand::Unanswered { link, .. } => vec![link],
+            Stand::Failed { why, link, next, .. } => {
+                let next = next.iter().flat_map(|next| next.shown.texts());
+                [why.as_str()].into_iter().chain(link.as_deref()).chain(next).collect()
+            }
+        }
+    }
 }

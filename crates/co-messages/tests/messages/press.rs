@@ -21,15 +21,15 @@ use co_store::store::Store;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
+pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
-const PR: &str = "https://github.com/acme/site/pull/12";
+pub(crate) const PR: &str = "https://github.com/acme/site/pull/12";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 const BROWSER: &str = "the laptop";
 const BOSS: &str = "local_boss";
 
 /// The merge of the pull request, with the owner's approval first or without.
-fn merge(approves: bool) -> Act {
+pub(crate) fn merge(approves: bool) -> Act {
     merge_at(HEAD, approves)
 }
 
@@ -53,14 +53,14 @@ fn done() -> Seen {
     Seen::Done { link: None, by: None }
 }
 
-fn runs() -> Seen {
+pub(crate) fn runs() -> Seen {
     Seen::Runs {
         link: RUN.to_owned(),
         waits: false,
     }
 }
 
-fn not_done(why: &str) -> Seen {
+pub(crate) fn not_done(why: &str) -> Seen {
     Seen::NotDone { why: why.to_owned() }
 }
 
@@ -87,6 +87,16 @@ pub fn hold(pr: &str) -> Record {
         by: "local_lead".to_owned(),
         at: Noon.now().into(),
         reason: "The index is missing.".to_owned(),
+    })
+}
+
+/// The end of [`hold`] on `pr`.
+pub fn lifted(pr: &str) -> Record {
+    Record::PrUnheld(PrUnhold {
+        pr: pr.parse().expect("a pull request"),
+        holder: "local_lead".to_owned(),
+        by: "local_lead".to_owned(),
+        at: Noon.now().into(),
     })
 }
 
@@ -125,8 +135,14 @@ impl Secrets for Password {
 
 /// GitHub and the doers: what stops an act, what each start and each later read shows, and what was asked of them.
 #[derive(Default)]
-struct World {
-    stops: Mutex<Vec<String>>,
+pub(crate) struct World {
+    /// How often GitHub was asked how an act stands.
+    pub(crate) looked: Mutex<usize>,
+    /// What happens while it is asked.
+    pub(crate) meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Whether it gives no answer.
+    pub(crate) silent: Mutex<bool>,
+    pub(crate) stops: Mutex<Vec<String>>,
     stops_next: Mutex<Vec<String>>,
     notes: Mutex<Vec<String>>,
     starts: Mutex<Vec<Seen>>,
@@ -150,6 +166,12 @@ impl World {
 
 impl Looks for World {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
+        *self.looked.lock().expect("the count") += 1;
+        let meanwhile = self.meanwhile.lock().expect("what happens").take();
+        meanwhile.into_iter().for_each(|happens| happens());
+        if *self.silent.lock().expect("the silence") {
+            return Err(Refusal::new("GitHub gave no answer"));
+        }
         Ok(self.shown(act, &self.stops))
     }
 
@@ -183,15 +205,15 @@ impl Acting for World {
 }
 
 /// A company whose owner's list holds item 1 with a button.
-struct Page {
-    world: Arc<World>,
-    pressing: Pressing,
+pub(crate) struct Page {
+    pub(crate) world: Arc<World>,
+    pub(crate) pressing: Pressing,
     _folder: TempDir,
 }
 
 impl Page {
     /// The page whose button does `act`; each start shows the next of `starts`.
-    fn with(act: Act, starts: Vec<Seen>) -> Page {
+    pub(crate) fn with(act: Act, starts: Vec<Seen>) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let history = History {
             tasks: "9a8b7c".into(),
@@ -236,7 +258,7 @@ impl Page {
         }
     }
 
-    fn item(&self) -> Option<Item> {
+    pub(crate) fn item(&self) -> Option<Item> {
         self.pressing
             .room
             .read(|mailroom| mailroom.awaited_items().next().map(Item::from))
@@ -313,7 +335,7 @@ impl Page {
     }
 
     /// Presses what the owner reads now, and lets the act run to its answer.
-    fn press(&self) {
+    pub(crate) fn press(&self) {
         self.pressing.press(&self.read(), BROWSER).expect("a press").finish();
     }
 
@@ -398,16 +420,7 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert!(matches!(page.refused(&press), NotPressed::OnHold(1, why) if why == [line.as_str()]));
     assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
 
-    let lifted = PrUnhold {
-        pr: PR.parse().expect("a pull request"),
-        holder: "local_lead".to_owned(),
-        by: "local_lead".to_owned(),
-        at: Noon.now().into(),
-    };
-    page.pressing
-        .room
-        .add(vec![Record::PrUnheld(lifted)])
-        .expect("the lift");
+    page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
     page.pressing.press(&press, BROWSER).expect("a press").finish();
     assert_eq!(page.started(), [(merge(false), true)]);
 }

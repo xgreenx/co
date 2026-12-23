@@ -13,6 +13,7 @@ use crate::answer::{Answer, Asking};
 use crate::button::list::{NotNow, PressedList};
 use crate::button::{Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
+use crate::msg::buttons::KeptButtons;
 use crate::word::{WordMail, Worded};
 
 /// What the owner's browser sends.
@@ -53,6 +54,8 @@ pub struct Presses {
     pub door: Arc<Door>,
     /// What a press does.
     pub pressing: Pressing,
+    /// Where each button stands between two presses.
+    pub buttons: Arc<KeptButtons>,
     /// Where the owner's words go.
     pub words: Arc<WordMail>,
 }
@@ -136,6 +139,7 @@ impl Serves for Presses {
             return Ok(None);
         };
         Ok(Some(self.take(&browser, &sent).unwrap_or_else(|why| {
+            self.buttons.refused(&sent.items());
             Became::Word(Worded::Refused(self.pressing.told(&why)))
         })))
     }

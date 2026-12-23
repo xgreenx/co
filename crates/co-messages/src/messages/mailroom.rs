@@ -587,8 +587,8 @@ impl Mailroom {
         self.index.later.get(&n).map_or(&[], Vec::as_slice)
     }
 
-    /// How often the owner's list changed since the log's start: it tells one state of the list from another, over a
-    /// restart too.
+    /// How often the owner's list changed since the log's start, or a hold that may close a button of it: it tells one
+    /// state of the list from another, over a restart too.
     pub fn list_changes(&self) -> u64 {
         self.index.list_changes
     }
@@ -1085,7 +1085,7 @@ struct Index {
     lists: BTreeMap<u32, KeptList>,
     /// The number of the last pressed list; 0 before the first.
     last_list: u32,
-    /// How many records changed the owner's list.
+    /// How many records changed the owner's list or a hold.
     list_changes: u64,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
     /// to tell of its end.
@@ -1188,11 +1188,13 @@ impl Index {
             }
             Record::Ungated(_) => self.gate = None,
             Record::PrHeld(hold) => {
+                self.list_changes += 1;
                 let holds = self.holds.entry(hold.pr.clone()).or_default();
                 holds.retain(|held| held.by != hold.by);
                 holds.push(hold.clone());
             }
             Record::PrUnheld(PrUnhold { pr, holder, .. }) => {
+                self.list_changes += 1;
                 if let Some(holds) = self.holds.get_mut(pr) {
                     holds.retain(|held| held.by != *holder);
                 }
