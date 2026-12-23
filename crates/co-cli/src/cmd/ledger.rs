@@ -38,6 +38,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use crate::cmd::reading::AppReads;
 use crate::{Checked, Command, Context};
 
 /// `decision`, `recall`, `needs`, `remind` and `note`.
@@ -217,7 +218,11 @@ impl Command for LedgerArgs {
                     .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
                 let real = company.env().clone().real();
                 let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-                needs.run(&office, &Gh::new(tool("gh")), company.daemon()?)?
+                needs.run(
+                    &office,
+                    &Gh::new(tool("gh")).reading_with(AppReads(company.build().clone())),
+                    company.daemon()?,
+                )?
             }
             LedgerArgs::Remind(remind) => remind.run(&office)?,
             LedgerArgs::Note(note) => note.run(&office)?,

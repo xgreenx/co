@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use co_core::At;
 use co_github::{Act, Seen};
 
-use crate::button::{Ready, Stand};
+use crate::button::list::News;
+use crate::button::{Ready, ShownPart, Stand};
 use crate::messages::record::{PressSeen, Pressed};
 
 /// The last press of an item's button.
@@ -92,6 +93,39 @@ impl PressedAct {
                 at: self.since,
                 link: page(),
             },
+        }
+    }
+
+    /// What a list hears of it: none while its step has no answer, or another step comes.
+    pub(crate) fn news(&self) -> Option<News> {
+        let page = || self.act().map(|act| act.page()).unwrap_or_default();
+        Some(match &self.seen.as_ref()?.seen {
+            Seen::Done { .. } if self.goes_on() => return None,
+            Seen::Done { link, .. } => News::Done {
+                link: link.clone().unwrap_or_else(page),
+            },
+            Seen::Runs { link, waits: false } => News::Runs { link: link.clone() },
+            Seen::Runs { link, waits: true } => News::Waits { link: link.clone() },
+            Seen::NotDone { why } => News::Failed {
+                why: self.failure(why),
+                link: Some(page()),
+                next: None,
+            },
+            Seen::Unknown { until: Some(_), .. } => return None,
+            Seen::Unknown { until: None, .. } => News::Unanswered { link: page() },
+        })
+    }
+
+    /// That it failed, among what the owner reads before the next press: that press has another mark, so the one before,
+    /// sent twice, starts nothing.
+    pub(crate) fn failed(&self) -> Option<ShownPart> {
+        let PressSeen { at, seen, .. } = self.seen.as_ref()?;
+        match seen {
+            Seen::NotDone { why } => Some(ShownPart::new(
+                "Last press",
+                format!("failed {at}: {}", self.failure(why)),
+            )),
+            Seen::Done { .. } | Seen::Runs { .. } | Seen::Unknown { .. } => None,
         }
     }
 

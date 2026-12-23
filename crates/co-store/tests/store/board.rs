@@ -345,7 +345,13 @@ fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
     case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
     case.at("10:03").verdict("developer", Decision::Approve, HEAD, GROUPS);
     case.at("10:05").block("developer", 1, "Which lock?");
-    case.at("10:06").by("manager", Moved { to: Orbit::Next });
+    case.at("10:06").by(
+        "manager",
+        Moved {
+            to: Orbit::Next,
+            word: None,
+        },
+    );
     let listed = Listed::of(&case.task(), &Seating::default());
     let json = StoreJson { ascii: false }.write(&listed)?;
     assert_eq!(json, WRITTEN);
@@ -692,7 +698,7 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
         .map(|name| folder.create(name))
         .collect::<Result<_, _>>()?;
     for (id, to) in [(&ids[0], Orbit::Later), (&ids[2], Orbit::Now)] {
-        folder.append(id, "manager", Moved { to }, None)?;
+        folder.append(id, "manager", Moved { to, word: None }, None)?;
     }
     let board = Board::of(&folder.store, &StaffLimits::default())?;
     let listed: Vec<_> = board
@@ -819,7 +825,13 @@ fn the_board_writes_its_document() -> Outcome {
     let mut case = Case::new();
     case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
     case.at("10:02").block("developer", 1, "Which lock?");
-    case.at("10:06").by("manager", Moved { to: Orbit::Next });
+    case.at("10:06").by(
+        "manager",
+        Moved {
+            to: Orbit::Next,
+            word: None,
+        },
+    );
     let listed = Listed::of(&case.task(), &Seating::default());
     let board = Board {
         tasks: vec![listed],

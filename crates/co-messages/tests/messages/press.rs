@@ -14,6 +14,7 @@ use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending,
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
+use co_store::store::Store;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -55,7 +56,7 @@ fn not_done(why: &str) -> Seen {
 }
 
 /// The details of an item whose manager advises against it.
-fn warned() -> Details {
+pub fn warned() -> Details {
     Details {
         task: None,
         step: "waits".to_owned(),
@@ -71,7 +72,7 @@ fn warned() -> Details {
 }
 
 /// A clock that stands still.
-struct Noon;
+pub struct Noon;
 
 impl Clock for Noon {
     fn now(&self) -> Timestamp {
@@ -80,7 +81,7 @@ impl Clock for Noon {
 }
 
 /// A text with the word `password` holds a credential.
-struct Password;
+pub struct Password;
 
 impl Secrets for Password {
     fn secret(&self, text: &str) -> Option<String> {
@@ -187,6 +188,7 @@ impl Page {
         let acts = Acts::read(&folder.path().join("none"), false).expect("the owner does each");
         let pressing = Pressing {
             room,
+            store: Arc::new(Store::folder(folder.path().join("store"))),
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),
