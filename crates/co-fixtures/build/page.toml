@@ -1,6 +1,9 @@
 # What the owner's page never shows: a task with every pull request it links, a row of a plan, a pull request, or a
 # decision. A record that names one of them stays out whole.
 unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0005/P-0009"]
+# What a person's name stands beside, a word as in x:name, /x/name and name.x, or a site as in x.example/name and
+# name.x.example: a text with one stays out.
+platforms = ["x", "x.example"]
 
 # The creature the members of a role are, by role, from the page's own list. A role without one gets the plain creature.
 [creatures]

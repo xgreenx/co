@@ -39,7 +39,7 @@ export async function happened(since, signal) {
 }
 
 /** A moment as the daemon reads it: to the second and with its offset, never with a Z. @param {string} at */
-const moment = (at) => new Date(at).toISOString()
+const moment = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, '+00:00')
 
 /**
  * The marks as soon as one differs from those held, or the same ones when the server's wait ends.

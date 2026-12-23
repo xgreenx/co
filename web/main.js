@@ -5,9 +5,14 @@ import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
+<<<<<<< page-look
+import { roles } from './roles.js'
+import { follow, press, read } from './source.js'
+=======
 import { follow, happened, press, read } from './source.js'
 import { missed } from './src/life/missed.js'
 import { arrive, leave } from './src/life/visit.js'
+>>>>>>> page-missed
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -48,7 +53,11 @@ const acts = buttons(send, look, draw)
 const list = waitsPage(byId('waits'), acts)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
+<<<<<<< page-look
+const setups = roles(byId('roles'))
+=======
 const news = missed(byId('missed'), open)
+>>>>>>> page-missed
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -56,7 +65,11 @@ const VIEWS = /** @type {const} */ ([
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
   ['versions', 'to-versions'],
+<<<<<<< page-look
+  ['roles', 'to-roles'],
+=======
   ['missed', 'to-missed'],
+>>>>>>> page-missed
 ])
 /** @type {string} */
 let view = 'shape'
@@ -65,8 +78,13 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+<<<<<<< page-look
+/** @type {string | undefined} */
+let role
+=======
 /** When the visit before this one ended. @type {string | undefined} */
 let since
+>>>>>>> page-missed
 
 function draw() {
   const { waits } = parts
@@ -90,9 +108,20 @@ function draw() {
   list.update(parts, named())
   ranks.update(parts)
   pins.update(parts)
+<<<<<<< page-look
+  drawRole()
+=======
   news.update(parts, since)
+>>>>>>> page-missed
   drawView()
   drawCard()
+}
+
+/** Draws the role that the address names; a card over it leaves it. */
+function drawRole() {
+  const name = location.hash.match(/^#roles\/(.+)$/)?.[1]
+  if (!location.hash.startsWith('#task/')) role = name
+  setups.update(parts, role)
 }
 
 /** The button between the flat map and the space. */
@@ -191,7 +220,8 @@ card.addEventListener('cancel', (event) => {
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
   drawView()
-  if (view === 'versions') readVersions()
+  drawRole()
+  readOpened()
   drawCard()
   const key = named()
   if (key) list.show(key)
@@ -216,18 +246,29 @@ async function take(part, from, signal, ask = read) {
   draw()
 }
 
-/** The last ask for the versions. @type {AbortController | undefined} */
+/**
+ * Reads what is asked for only when its view is open. The roles are long and change seldom, so one answer stays until
+ * the page is opened anew.
+ */
+function readOpened() {
+  if (view === 'versions') readBeside('versions', 'versions.read')
+  if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+}
+
+/** The last ask beside the others. @type {AbortController | undefined} */
 let asked
 
 /**
- * Reads the versions beside the other parts, since the daemon may look at GitHub first. No mark tells of a new one, so
- * an open view asks along with the others, and the daemon keeps its answer.
+ * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
+ * view asks along with the others, and the daemon keeps its answer.
+ * @param {keyof Parts} part
+ * @param {string} route
  */
-function readVersions() {
+function readBeside(part, route) {
   asked?.abort()
   if (!running) return
   asked = new AbortController()
-  take('versions', 'versions.read', AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+  take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
 /** The last ask for what the owner missed. @type {AbortController | undefined} */
@@ -259,8 +300,12 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
+<<<<<<< page-look
+      readOpened()
+=======
       if (view === 'versions') readVersions()
       if (parts.missed == null) readMissed()
+>>>>>>> page-missed
       await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
