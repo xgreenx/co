@@ -647,6 +647,13 @@ impl Recorded {
         ) + "\n"
     }
 
+    /// The line that answers a failed call with `text`, as JSON writes it.
+    fn failed(text: &str) -> String {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{text}","is_error":true,"tool_use_id":"toolu_02"}}]}}}}"#
+        ) + "\n"
+    }
+
     /// Appends `text`.
     fn write(&self, text: &str) -> io::Result<()> {
         let mut transcript = OpenOptions::new().create(true).append(true).open(&self.transcript)?;
@@ -697,6 +704,21 @@ fn a_refused_first_call_is_told() -> Result<(), Box<dyn Error>> {
     let conversation = Recorded::open()?;
     assert_eq!(conversation.next()?, "", "no transcript yet");
     conversation.write(&Recorded::answer("sed -n 5p .tasks/T-0071/plan.md", true))?;
+    let told = conversation.next()?;
+    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    Ok(())
+}
+
+/// Break: read the first wording alone; the call refused for its path is told nothing. Break: take each answer that ends
+/// so; the output of a failed command is told as a refusal.
+#[test]
+fn a_call_refused_for_a_path_is_told_too() -> Result<(), Box<dyn Error>> {
+    let conversation = Recorded::open()?;
+    assert_eq!(conversation.next()?, "", "no transcript yet");
+    let answer = "sed to '/home/ada/company/plan.md' was blocked by a deny rule.";
+    conversation.write(&Recorded::failed(&format!("Exit code 1\\n{answer}")))?;
+    assert_eq!(conversation.next()?, "", "printed by a command that failed");
+    conversation.write(&Recorded::failed(answer))?;
     let told = conversation.next()?;
     assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
     Ok(())
