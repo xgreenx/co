@@ -13,6 +13,7 @@ use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, TI
 use jiff::Timestamp;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -566,4 +567,31 @@ fn a_head_s_checks_read_as_github_s_rollup() {
     ] {
         assert_eq!(Checks::from(&checks(HEAD, state)), expected, "{state:?}");
     }
+}
+
+/// Break: ask for the checks of a PR no longer open, which then stands as open again.
+#[test]
+fn ci_heard_while_the_merge_is_read_opens_nothing_again() {
+    let board = Board::open();
+    let opened = Settlement {
+        state: PrState::Open,
+        ..board.github.settled[MERGED].clone()
+    };
+    *board.github.settled_first.lock().expect("a lock") = Some([(MERGED.to_owned(), opened)].into());
+    assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Open);
+    let number = Some(pr(MERGED).number);
+    board.hears(Kind::PullRequest, number, None);
+    *board.github.settled_first.lock().expect("a lock") = Some(board.github.settled.clone());
+    // The fake answers once `batched` is free, so the event comes while the read is in flight.
+    let held = board.github.batched.lock().expect("a lock");
+    thread::scope(|scope| {
+        let read = scope.spawn(|| board.draw(&[MERGED]).prs[&pr(MERGED)].state);
+        while !read.is_finished() && board.github.settled_first.lock().expect("a lock").is_some() {
+            thread::yield_now();
+        }
+        board.hears(Kind::CheckSuite, number, None);
+        drop(held);
+        assert_eq!(read.join().expect("a read"), PrState::Merged);
+    });
+    assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
 }
