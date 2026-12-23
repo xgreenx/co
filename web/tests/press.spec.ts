@@ -216,7 +216,7 @@ test('a button on the page of what waits acts at once and tells there what becam
   await expect(ask).toContainText('It runs.')
   await expect(ask.locator('.press')).toHaveCount(0)
   await expect(all).toHaveAttribute('open')
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: false }])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
   stand(company, { is: 'done', at: AT, link: 'https://github.com/acme/site/pull/12' })
   await expect(ask.getByRole('heading', { name: /^Done, / })).toBeVisible()
 })
@@ -245,12 +245,13 @@ function two(company: Company) {
 }
 
 test('the red tile merges at once beside its link, then the next one takes its place', async ({ company, page }, info) => {
-  await page.clock.install()
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
   two(company)
   company.press = () => pressed
   await company.open('/#task/T-0001')
   const tile = page.locator('#card .needs')
   await expect(tile).toContainText('Merge the calendar')
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
   await expect(tile).toContainText('1 more')
   await expect(tile.getByRole('link', { name: 'acme/site#12' })).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
   await tile.locator('.press').click()
@@ -270,11 +271,12 @@ test('the red tile merges at once beside its link, then the next one takes its p
 })
 
 test('one that is answered elsewhere gives its place to the next, which takes no press at first', async ({ company, page }) => {
-  await page.clock.install()
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
   const { second } = two(company)
   await company.open('/#task/T-0001')
   const tile = page.locator('#card .needs')
   await expect(tile).toContainText('Merge the calendar')
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
   company.answers['page.waits']!.items = [second]
   company.move('waits')
   await expect(tile).toContainText('Merge the bill')

@@ -70,7 +70,7 @@
 :is(.needs, .page .ask) .changed { color: #fff; font-weight: 700; }
 /* Every way to answer stays in reach, however little room there is. */
 .needs > .body { overflow-y: auto; scrollbar-width: none; }
-.say { display: -webkit-box; overflow: hidden; font-size: 1.125rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.needs .say { display: -webkit-box; overflow: hidden; font-size: 1.125rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .why { display: none; margin-top: 0.5rem; }
 /* The words open the page of the tile; what can be pressed lies over that. */
 .tile :is(.button, a) { position: relative; z-index: 1; }

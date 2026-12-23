@@ -213,8 +213,22 @@ test('a form loads when its button is pressed, and says so when it can’t', asy
   await expect(page.getByRole('dialog', { name: 'A new task' })).toBeVisible()
 })
 
+test('a small phone shows each answer whole', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 360, height: 560 })
+  const waits = company.answers['page.waits']!
+  const choices = ['yes, in every town from the first of June', 'yes, but in Berlin alone', 'no', 'ask me again in July']
+  waits.items = waits.items.slice(0, 1).map((item) => ({ ...item, recommend: choices[1]!, details: { ...item.details!, choices: choices.map((say) => ({ say, then: 'It is done.' })) } }))
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(tile.locator('.advise')).toHaveText('yes, but in Berlin aloneadvised')
+  await page.screenshot({ path: info.outputPath('answers.png') })
+  for (const name of [...choices.filter((_, n) => n !== 1), 'Another answer', 'Later']) {
+    await expect(tile.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+  }
+})
+
 test('the red tile takes one answer after the other, and asks none again', async ({ company, page }, info) => {
-  await page.clock.install()
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
   writes(company, 'Item 1: yes')
   const waits = company.answers['page.waits']!
   const [first] = waits.items
@@ -224,6 +238,7 @@ test('the red tile takes one answer after the other, and asks none again', async
   const tile = page.locator('#card .needs')
   await expect(tile).toContainText('Offer delivery on Sundays?')
   await expect(tile).toContainText('1 more')
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
   await expect(tile.locator('.advise')).toHaveText('yesadvised')
   await page.screenshot({ path: info.outputPath('question.png') })
   await tile.locator('.advise').click()
