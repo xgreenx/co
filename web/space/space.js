@@ -20,6 +20,7 @@ import { titles } from './titles.js'
 import { touch } from './touch.js'
 import { view } from './view.js'
 
+/** @import { Object3D } from 'three' */
 /** @import { Parts, Shape, Task } from '../answers.js' */
 /** @import { Places } from '../map/places.js' */
 /** @import { Thing } from './hands.js' */
@@ -437,8 +438,24 @@ export function space(place, open, lost, look = plain) {
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)
     if (signal.aborted) return
+    if (!ready) warm()
     ready = true
     ask()
+  }
+
+  /** Draws all once in one dot, the hidden too: the first draw with a program holds a picture up. */
+  function warm() {
+    /** @type {Object3D[]} */
+    const hidden = []
+    scene.traverse((one) => {
+      if (!one.visible) hidden.push(one)
+      one.visible = true
+    })
+    renderer.setScissor(0, 0, 1, 1)
+    renderer.setScissorTest(true)
+    renderer.render(scene, V.eye)
+    renderer.setScissorTest(false)
+    for (const one of hidden) one.visible = false
   }
 
   function resize() {

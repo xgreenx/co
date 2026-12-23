@@ -17,9 +17,10 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson, WordId};
 use co_store::roster::Directory;
+use jiff::Timestamp;
 use serde::Serialize;
 
-use record::{Awaited, Ending, Merge, MergeLine, MessageId, Sent, Wake};
+use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
 use crate::msg::moved::MovedFrom;
@@ -119,6 +120,33 @@ impl Awaited {
             text,
             at,
             wake,
+        }
+    }
+}
+
+impl Awaited {
+    /// The watcher's message to who added it that the owner put it off, or took it back, as `later` says.
+    pub(crate) fn moved(&self, later: &AwaitedLater) -> WatcherNotice {
+        let (n, word) = (self.n, later.word);
+        let text = match later.until {
+            Some(until) => {
+                let until = Timestamp::from(until).strftime("%Y-%m-%d %H:%M");
+                format!(
+                    "{OWNER} put item {n} off ({word}): it comes back at {until} UTC. {}",
+                    self.what
+                )
+            }
+            None => format!(
+                "{OWNER} took item {n} back ({word}): it waits on {OWNER} again. {}",
+                self.what
+            ),
+        };
+        WatcherNotice {
+            address: self.by.clone(),
+            to: vec![self.by.clone()],
+            text,
+            at: later.at,
+            wake: Wake::Ride,
         }
     }
 }
