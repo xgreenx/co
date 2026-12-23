@@ -51,8 +51,8 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
 }
 
 /// The owner reads a blocker whole, each answer with what follows it, and a role reads it as before. Break: record a
-/// blocker to the owner whose details are missing or whose question is too long or of two lines, or keep the options given in place of
-/// the choices.
+/// blocker to the owner whose details are missing or whose question is too long or of two lines, or keep the options
+/// given in place of the choices.
 #[test]
 fn a_blocker_to_the_owner_carries_all_it_takes_to_decide() -> Outcome {
     let desk = Desk::open()?;
