@@ -391,6 +391,13 @@ export interface Parts {
   missed?: Missed | null
   notes?: Notes | null
   roles?: Roles | null
+  look?: PageLook | null
+}
+
+/** `page.look`: how the page draws the company. The page looks each word up in a list of its own. */
+export interface PageLook {
+  /** The kind of creature the members of a role are, by role. */
+  creatures: Record<string, string>
 }
 
 /** `page.talk`: what was said about a task, the newest first. */
