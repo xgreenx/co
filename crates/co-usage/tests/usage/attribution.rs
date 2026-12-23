@@ -182,6 +182,19 @@ fn a_pr_number_names_its_task_and_verdicts_count_as_reviews() {
     );
 }
 
+/// Break: look for a verdict in a heredoc's body or a quoted argument, and telling of one makes the turn a review.
+#[test]
+fn a_verdict_that_a_message_quotes_makes_no_review() {
+    let company = Company::new();
+    let send = "co msg send dev-2 --body-file - <<'EOF'\nI ran:\nco verdict T-0002 approve\nEOF";
+    let note = "co block T-0002 --reason 'run co verdict T-0002 approve first'";
+    company.transcript("m").write(&[
+        Line::user("Go on with T-0002", "12:00"),
+        Line::assistant("m1", 1, vec![Tool::bash("b1", send), Tool::bash("b2", note)], ""),
+    ]);
+    assert_eq!(Inputs::of(&company.answer(&co()), "T-0002").kinds, [("work", 1)]);
+}
+
 /// Break: count a listed member's review by the name of its role, and an architect's verdict is work.
 #[test]
 fn a_turn_with_a_verdict_is_a_review_on_its_task_whoever_gave_it() {
@@ -205,7 +218,10 @@ fn a_turn_with_a_verdict_is_a_review_on_its_task_whoever_gave_it() {
         Line::assistant(
             "m3",
             4,
-            vec![Tool::bash("b3", &format!("bin/co verdict T-0002 {PR_7} approve"))],
+            vec![Tool::bash(
+                "b3",
+                &format!("C=~/bin/co; cd /tmp && $C verdict T-0002 {PR_7} approve"),
+            )],
             "",
         ),
     ]);

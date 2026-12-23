@@ -20,8 +20,8 @@ pub(crate) static MESSAGE: LazyLock<Regex> = pattern!(r"(?m)^M-\d+ from ");
 /// A message as co's hooks and prompts carry it to a session: its header line, then its text with every line quoted. A
 /// header line quoted in another's text is none, and one too long to carry has no text under it.
 static CARRIED: LazyLock<Regex> = pattern!(r"(?m)^(M-\d+) from .*((?:\n> .*)+)");
-/// A verdict or a thread entry a member writes: which of the two, and its task.
-pub(crate) static ENTRY: LazyLock<Regex> = pattern!(r"\b(verdict|thread)\s+(T-\d{4,})\b");
+/// The task of a verdict or thread entry a member writes.
+pub(crate) static VERDICT: LazyLock<Regex> = pattern!(r"\b(?:verdict|thread)\s+(T-\d{4,})\b");
 /// What ties a transcript to the app id `co`'s log names: the messages its own `co msg send` reports and its `co msg
 /// read` marks. A send's other output, a message quoted in a body, names nothing.
 pub(crate) static SEND: LazyLock<Regex> = pattern!(r"\bmsg\s+send\b");

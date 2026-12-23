@@ -1,11 +1,13 @@
 //! A turn: a prompt and every request until the next.
 
+use co_core::TaskId;
+use co_core::shell::Ran;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::json::Raw;
-use crate::refs::{ENTRY, MESSAGE, Sorted, reads_inbox, refs};
+use crate::refs::{MESSAGE, Sorted, VERDICT, reads_inbox, refs};
 use crate::tokens::Tokens;
 
 /// The tools that launch a subagent.
@@ -151,12 +153,10 @@ impl Turn {
             {
                 self.open.reads.push(call.to_owned());
             }
-            for entry in ENTRY.captures_iter(&command) {
-                let task = entry[2].to_owned();
-                if &entry[1] == "verdict" {
-                    self.verdicts.merge(vec![task.clone()]);
-                }
-                self.ask(vec![task]);
+            let verdicts: Vec<String> = VERDICT.captures_iter(&command).map(|c| c[1].to_owned()).collect();
+            if !verdicts.is_empty() {
+                self.verdicts.merge(command.verdicts());
+                self.ask(verdicts);
             }
         }
     }
@@ -199,5 +199,24 @@ impl Turn {
     pub fn close(&mut self) {
         self.tokens = self.total();
         self.open = Open::default();
+    }
+}
+
+/// What a Bash command does in the company.
+trait Judges {
+    /// The tasks it runs `co verdict` on: a verdict in a message's text or another argument is none.
+    fn verdicts(&self) -> Vec<String>;
+}
+
+impl Judges for str {
+    fn verdicts(&self) -> Vec<String> {
+        // `$HOME` stands before a program's folder at most, which `Ran` drops.
+        let line = Ran::with_variables(self, "");
+        let judging = Ran::all(&line)
+            .into_iter()
+            .filter(|ran| ran.program == "co" && ran.verb() == Some("verdict"));
+        judging
+            .filter_map(|ran| ran.args.into_iter().find(|arg| arg.parse::<TaskId>().is_ok()))
+            .collect()
     }
 }
