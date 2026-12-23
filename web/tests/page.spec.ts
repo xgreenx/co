@@ -98,19 +98,17 @@ test('the page is small', async ({ company, page }) => {
   expect(company.bytes).toBeLessThan(150_000)
 })
 
-test('a view loads its files when it is opened, its style first', async ({ company, page }) => {
+test('a view loads its script when it is opened', async ({ company, page }) => {
   await company.open()
   await page.getByRole('button', { name: garden }).waitFor()
   const before = company.bytes
   await expect(page.locator('#ring > *')).toHaveCount(0)
   await page.getByRole('link', { name: 'Interactions' }).click()
-  const legend = page.locator('#ring aside')
-  await legend.waitFor()
+  await page.locator('#ring aside').waitFor()
   expect(company.bytes).toBeGreaterThan(before)
-  expect(await legend.evaluate((one) => getComputedStyle(one).overflowWrap)).toBe('anywhere')
 })
 
-for (const [name, file] of [['ring', 'ring/ring.css'], ['notes', 'notes.js']])
+for (const [name, file] of [['ring', 'ring/ring.js'], ['notes', 'notes.js']])
   test(`a view whose ${file} does not load says so, and the page can be loaded again`, async ({ company, page }) => {
     await company.open()
     await expect(page.locator('#read')).toContainText('Read at')

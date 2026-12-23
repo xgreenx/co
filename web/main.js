@@ -1,7 +1,7 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
 import { fill } from './card.js'
-import { clock, el, style } from './dom.js'
+import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { question } from './question.js'
@@ -63,13 +63,14 @@ const VIEWS = /** @type {const} */ ([
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
 ])
-/** The views whose files load when they are opened. @type {Partial<Record<typeof VIEWS[number][0], (place: HTMLElement) => Promise<View>>>} */
+/**
+ * The views whose scripts load when they are opened. Their styles stand in the page: a sheet that comes later makes
+ * Safari scroll to the view that the address names, whenever the page grows.
+ * @type {Partial<Record<typeof VIEWS[number][0], (place: HTMLElement) => Promise<View>>>}
+ */
 const LATER = {
   priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
-  ring: async (place) => {
-    const [{ ring }] = await Promise.all([import('./ring/ring.js'), style('/ring/ring.css')])
-    return ring(place, open)
-  },
+  ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place),

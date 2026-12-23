@@ -98,14 +98,3 @@ export function ending(address) {
 export function once(event) {
   if (event.repeat) event.preventDefault()
 }
-
-/** Adds a style sheet to the page and waits until it holds. @param {string} href */
-export const style = (href) =>
-  new Promise((loaded, failed) => {
-    const sheet = el('link', '')
-    sheet.rel = 'stylesheet'
-    sheet.href = href
-    sheet.addEventListener('load', loaded)
-    sheet.addEventListener('error', failed)
-    document.head.append(sheet)
-  })
