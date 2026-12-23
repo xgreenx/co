@@ -237,7 +237,7 @@ void main() {
       .05,
       1.02 - edge - .30 * smoothstep(.45, .9, noise(vec3(q.y * 5., edge * 2., mark * 5.))) * smoothstep(.5, 1., edge)
     );
-    float rim = pow(1. - max(dot(n, V), 0.), 2.5);
+    float rim = pow(1. - clamp(dot(n, V), 0., 1.), 2.5);
     float wet = pow(max(dot(raised(n, vein + rib, .02), normalize(sun + V)), 0.), 40.);
     c =
       mix(dusk, bark, w) * (.8 + 1.5 * max(dot(n, sun), 0.)) + meat * (vein + rib) * 1.1 +
@@ -273,7 +273,8 @@ void main() {
       high - scales * smoothstep(.004, .014, wide),
       (sheet ? .075 : limb ? .014 : .060) * mix(.30, 1., soft)
     );
-    float face = max(dot(n, V), 0.);
+    // Two vectors a unit long can come out a hair above 1, and the rim's pow takes nothing below 0.
+    float face = clamp(dot(n, V), 0., 1.);
     float rim = pow(1. - face, 3.5);
     float key = max(dot(n, sun), 0.);
     float gleam = max(dot(n, normalize(sun + V)), 0.);
