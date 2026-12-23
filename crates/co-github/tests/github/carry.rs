@@ -11,7 +11,7 @@ use co_core::{Decision, Home, Verdict};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Repo, TRUNK};
 use co_fixtures::tasks::URL;
 use co_github::carry::{FRESH, KEPT_COMPARES};
-use co_github::{Carry, CarryError, Compare, FileDiff, GitHubError, Known, Lines};
+use co_github::{Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, Known, Lines};
 use tempfile::TempDir;
 
 use crate::{repo, sha};
@@ -497,6 +497,7 @@ mod files {
                 filename: GATE_PY.into(),
                 status: "modified".into(),
                 previous_filename: None,
+                blob: None,
                 patch: Some(patch.into()),
                 changes,
             }],
@@ -504,10 +505,81 @@ mod files {
         }
     }
 
+    /// A PR whose file `test`, holding `content`, moved to `moved`; and the commit of the move.
+    fn moved(name: &str, content: &[u8]) -> (Case, String) {
+        let case = Case::new(name);
+        case.on(TRUNK);
+        fs::write(case.path().join("test"), content).expect("a file");
+        case.commit("the file");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", TRUNK]);
+        case.git(&["mv", "test", "moved"]);
+        let a = case.commit("the PR moves the file");
+        (case, a)
+    }
+
+    /// Break: `FileDiff::moved` always None.
+    #[test]
+    fn a_file_the_pr_only_moved_carries() {
+        let (mut case, a) = moved("a_file_the_pr_only_moved_carries", b"one\ntwo\n");
+        case.main_moves("main moved");
+        let b = case.merge_base(&[]);
+        case.head(&b);
+        assert_eq!(case.carried(&b), vec![a]);
+    }
+
+    /// GitHub counts no changed line in a binary file, so a push that edits a moved one reads as the same move but for
+    /// its blob. Break: `Lines::of` leaving the blob out.
+    #[test]
+    fn a_push_that_edits_a_moved_binary_file_carries_nothing() {
+        let mut binary: Vec<u8> = (0..4096_u32).map(|n| (n % 251) as u8).collect();
+        let (mut case, a) = moved("a_push_that_edits_a_moved_binary_file_carries_nothing", &binary);
+        let tip = case.git(&["rev-parse", TRUNK]);
+        let given = verdict(&a, Some(&tip));
+        case.git(&["commit", "-q", "--allow-empty", "-m", "a push that changes nothing"]);
+        let same = case.git(&["rev-parse", "HEAD"]);
+        case.based(&same, &tip);
+        assert!(case.kept(&same, &given));
+        binary[9] = 0;
+        fs::write(case.path().join("moved"), &binary).expect("a file");
+        let edited = case.commit("a push that edits the file");
+        case.based(&edited, &tip);
+        let compare = case.github.compare(&repo(REPO), TRUNK, &edited).expect("a compare");
+        let file = &compare.files[0];
+        assert_eq!((file.status.as_str(), file.changes, &file.patch), ("renamed", 0, &None));
+        assert!(!case.kept(&edited, &given));
+    }
+
     /// Break: `Lines::of` skipping a file with no patch.
     #[test]
-    fn a_rename_with_no_edit_has_no_patch_and_voids() {
-        let mut case = Case::new("a_rename_with_no_edit_has_no_patch_and_voids");
+    fn a_file_with_no_patch_that_is_no_move_is_an_error() {
+        let hidden = |status: &str, blob: Option<&str>, changes: u64| {
+            let mut compare = compare("", changes);
+            let file = &mut compare.files[0];
+            file.status = status.into();
+            file.blob = blob.map(str::to_owned);
+            file.patch = None;
+            Lines::of(&compare, false)
+        };
+        assert!(hidden("renamed", Some("b"), 0).is_ok());
+        for (status, blob, changes) in [
+            ("renamed", None, 0),
+            ("renamed", Some("b"), 9000),
+            ("modified", Some("b"), 0),
+            ("added", Some("b"), 0),
+        ] {
+            let read = hidden(status, blob, changes);
+            assert!(
+                matches!(read, Err(GitHubError::NoPatch { .. })),
+                "{status} {blob:?} {changes}: {read:?}"
+            );
+        }
+    }
+
+    /// Break: `Lines::of` leaving a moved file out.
+    #[test]
+    fn a_file_the_merge_itself_moves_voids() {
+        let mut case = Case::new("a_file_the_merge_itself_moves_voids");
         case.change(GATE_PY, 3, "x = 1", "the PR's line");
         case.main_moves("main moved");
         case.on("feature");

@@ -87,8 +87,9 @@ mod reads {
     #[test]
     fn a_compare_keeps_each_files_patch_and_old_path() {
         let answer = format!(
-            r#"{{"status": "ahead", "merge_base_commit": {{"sha": "{}"}}, "files": [{{"filename": "b.py", "status": "renamed", "previous_filename": "a.py", "patch": "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", "changes": 2}}, {{"filename": "logo.png", "status": "added", "changes": 0}}]}}"#,
-            "f".repeat(40)
+            r#"{{"status": "ahead", "merge_base_commit": {{"sha": "{}"}}, "files": [{{"filename": "b.py", "status": "renamed", "previous_filename": "a.py", "sha": "{}", "patch": "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", "changes": 2}}, {{"filename": "logo.png", "status": "added", "changes": 0}}]}}"#,
+            "f".repeat(40),
+            "b".repeat(40)
         )
         .replace('\n', "\\n");
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
@@ -98,6 +99,7 @@ mod reads {
                 filename: "b.py".into(),
                 status: "renamed".into(),
                 previous_filename: Some("a.py".into()),
+                blob: Some("b".repeat(40)),
                 patch: Some("@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file".into()),
                 changes: 2,
             },
@@ -105,6 +107,7 @@ mod reads {
                 filename: "logo.png".into(),
                 status: "added".into(),
                 previous_filename: None,
+                blob: None,
                 patch: None,
                 changes: 0,
             },
