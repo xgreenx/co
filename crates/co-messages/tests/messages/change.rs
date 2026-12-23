@@ -95,7 +95,7 @@ impl Desk {
             let line = self.room.read(|mailroom| mailroom.line(sent.id)).expect("a line");
             line.message().expect("a message").text
         };
-        let to = |sent: &SentTo| sent.to.iter().map(|to| to.session.clone()).collect();
+        let to = |sent: &SentTo| sent.to.iter().map(|to| to.session.to_string()).collect();
         sent.iter().map(|sent| (logged(sent), to(sent))).collect()
     }
 
