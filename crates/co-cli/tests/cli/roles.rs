@@ -11,10 +11,11 @@ use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::slice;
 
 use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
-use co_core::{AskedMethod, At, Build, Config, Env};
+use co_core::{AskedMethod, At, Build, Changed, Config, Env, Ruling};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, session};
@@ -492,14 +493,14 @@ fn a_cards_pin_is_read_from_the_ref_files_without_a_process() -> Outcome {
 
 /// A file of origin's main is read from the newest commit there: an edit the main checkout's folder holds does not
 /// count, nor a commit on a branch, and a file main does not hold is refused by its name. Break: read the folder in
-/// `MainHead::file`, or leave out its fetch.
+/// `MainHead::file`, or leave out the fetch of `MainHead::newest`.
 #[test]
 fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     let world = World::open()?;
     let env = world.env();
     let (root, path) = (&world.root, "build/approvals.toml");
     let head = MainHead::of(&env, root);
-    let absent = head.file(path).map_err(|refused| refused.to_string());
+    let absent = head.file(&head.newest()?, path).map_err(|refused| refused.to_string());
     assert!(absent.as_ref().is_err_and(|why| why.contains(path)), "{absent:?}");
     write(&root.join(path), "one\n")?;
     root.run(&["add", path]);
@@ -508,12 +509,13 @@ fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     write(&root.join(path), "two\n")?;
     root.run(&["commit", "-qam", "another"]);
     write(&root.join(path), "three\n")?;
-    assert_eq!(head.file(path)?, "one\n");
+    assert_eq!(head.file(&head.newest()?, path)?, "one\n");
     Ok(())
 }
 
 /// What decides a merge is the gate main holds: neither the loaded one nor an edit in the main
-/// checkout's folder. Break: answer the loaded config in `MainHead::gated`.
+/// checkout's folder, and so are the paths of an importance it names. Breaks, each in turn: answer the loaded config in
+/// `MainHead::gated`; or take those paths from the loaded routing.
 #[test]
 fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
     let world = World::open()?;
@@ -521,20 +523,41 @@ fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
     let (root, path) = (&world.root, "build/approvals.toml");
     let sample = Build::compiled();
     let (loaded, approvals) = (Config::load(&sample)?, sample.text("approvals.toml")?);
+    let (paths, routing) = ("build/routing.toml", sample.text("routing.toml")?);
+    let (row, gate) = (r#"globs = ["build/approvals.toml", "#, r#"globs = ["docs/gate.md", "#);
+    assert!(routing.contains(row), "{row}");
     let method = |asked: &str| {
         let row = r#""ada/company" = "squash""#;
         assert!(approvals.contains(row), "{row}");
         approvals.replace(row, &format!(r#""ada/company" = "{asked}""#))
     };
     write(&root.join(path), &method("merge"))?;
-    root.run(&["add", path]);
-    root.run(&["commit", "-qm", "approvals"]);
+    write(&root.join(paths), &routing.replace(row, gate))?;
+    root.run(&["add", path, paths]);
+    root.run(&["commit", "-qm", "the tables"]);
     write(&root.join(path), &method("rebase"))?;
+    write(&root.join(paths), &routing)?;
     let gated = MainHead::of(&env, root).gated(&loaded)?;
     assert_eq!(
         gated.approvals.merge.method_of(&"ada/company".parse()?),
         AskedMethod::Merge
     );
+    let file = Changed {
+        path: "docs/gate.md",
+        previous: None,
+        lines: Some(vec!["a line"]),
+    };
+    let ruled = |config: &Config, checked: bool| {
+        let table = &config.approvals.merge;
+        table.ruling(
+            &"ada/company".parse().expect("a repo"),
+            slice::from_ref(&file),
+            |_, _| checked,
+        )
+    };
+    assert_eq!(ruled(&loaded, false), Ruling::Company);
+    assert!(matches!(ruled(&gated, false), Ruling::Owner(_)));
+    assert_eq!(ruled(&gated, true), Ruling::Company);
     Ok(())
 }
 

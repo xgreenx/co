@@ -202,11 +202,8 @@ impl<'a> Company<'a> {
         if !approvers.is_empty() {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
-        let ruling = match capped {
-            true => Ruling::Owner(Critical::Unlisted),
-            false => self.ruling(pr, &files, &state),
-        };
-        if let Ruling::Owner(why) = ruling {
+        let table = &self.config.approvals.merge;
+        if let Ruling::Owner(why) = state.approved.said.ruling(table, &pr.repo, &files) {
             more.push(ShownPart::new("It needs you for", Self::plain(why)));
         }
         if merges.is_none() && by_itself {
