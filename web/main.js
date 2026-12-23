@@ -327,6 +327,7 @@ function readBeside(part, route) {
   asked?.stop.abort()
   const stop = new AbortController()
   const mine = { part, stop, signal: AbortSignal.any([stop.signal, running.signal]) }
+  const then = told
   asked = mine
   if (part === 'roles') staffAsked = told?.staff
   take(part, route, mine.signal)
@@ -334,8 +335,8 @@ function readBeside(part, route) {
     .finally(() => {
       if (asked !== mine) return
       asked = undefined
-      // The staff may have changed while the answer was on its way.
-      if (part === 'roles' && parts.roles && told?.staff !== staffAsked) readOpened()
+      // What a mark told of while the answer was on its way may not be in it.
+      if (told !== then) readOpened()
     })
 }
 

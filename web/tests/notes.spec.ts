@@ -133,3 +133,17 @@ test('the focus stays on a note when another one changes', async ({ company, pag
   await expect(page.locator('#note-N-0003')).toContainText('three years')
   await expect(how).toBeFocused()
 })
+
+test('a note written while the notes are read stands there once they come', async ({ company, page }) => {
+  await company.open()
+  const slow = Promise.withResolvers<void>()
+  company.held['page.notes'] = slow.promise
+  await page.getByRole('link', { name: 'What we know' }).click()
+  await expect.poll(() => company.reads()).toContain('page.notes')
+  company.answers['page.notes']!.waiting = 7
+  company.answers['page.waits']!.hidden = 2
+  company.move('store', 'waits')
+  await expect(page.locator('#count')).toContainText('2 of them not shown here')
+  slow.resolve()
+  await expect(page.getByRole('region', { name: 'What we know' })).toContainText('7 more notes')
+})
