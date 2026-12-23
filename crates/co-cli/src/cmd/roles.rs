@@ -72,8 +72,6 @@ pub enum CatalogAction {
     Gen,
     /// Fail when an export, a task's prompts or .claude/agents/ are wrong in the company checkout you stand in.
     Check,
-    /// How far the pin trails the personality repository's main, from GitHub.
-    Outdated,
     /// Print a file of a personality commit, inside or outside the working set.
     Show {
         /// The file's path in the personality repository.
@@ -146,10 +144,7 @@ impl CatalogAction {
     fn reads(&self) -> Reads {
         match self {
             CatalogAction::Gen | CatalogAction::Check => Reads::Own,
-            CatalogAction::Outdated
-            | CatalogAction::Show { .. }
-            | CatalogAction::Brief { .. }
-            | CatalogAction::Review { .. } => Reads::Named,
+            CatalogAction::Show { .. } | CatalogAction::Brief { .. } | CatalogAction::Review { .. } => Reads::Named,
             CatalogAction::Sync { .. } | CatalogAction::Release { .. } => Reads::Started,
         }
     }
@@ -344,7 +339,6 @@ impl Run<'_, '_> {
                 out.print(at.read(&path).map_err(Run::refuse)?)?;
                 Ok(ExitCode::SUCCESS)
             }
-            CatalogAction::Outdated => self.outdated(out),
             CatalogAction::Brief {
                 role,
                 task: task_id,
@@ -448,32 +442,6 @@ impl Run<'_, '_> {
             true => ExitCode::SUCCESS,
             false => ExitCode::FAILURE,
         })
-    }
-
-    /// How far the pin trails the personality's main, and which loaded files the commits since change.
-    fn outdated(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let (ahead, files) = self.personality.behind().map_err(Run::refuse)?;
-        let short = self.catalog.pin.short();
-        if ahead == 0 {
-            out.print(format_args!("pin {short} is {}'s main\n", self.personality.pin.repo))?;
-            return Ok(ExitCode::SUCCESS);
-        }
-        let loaded = self.compose().loaded();
-        let mut changed: Vec<&String> = files.iter().filter(|f| loaded.contains(*f)).collect();
-        changed.sort();
-        let of_them = match changed.is_empty() {
-            true => String::new(),
-            false => {
-                let names: Vec<&str> = changed.iter().map(|f| f.as_str()).collect();
-                format!(", of them loaded at start: {}", names.join(", "))
-            }
-        };
-        out.print(format_args!(
-            "main is {ahead} commits ahead of the pin {short}; {} files changed{of_them}.\nA bump applies to new \
-             tasks; open ones keep their pin: build/roles.md.\n",
-            files.len()
-        ))?;
-        Ok(ExitCode::SUCCESS)
     }
 
     /// The manager's session: `--manager`, else this Claude Code session's.
