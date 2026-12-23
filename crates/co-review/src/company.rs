@@ -7,7 +7,7 @@ use std::str::FromStr;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LearnedOwed, MANAGER, Pinned,
-    Plan, PullRequestRef, PythonText, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Taken, Unassigned,
+    Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Taken, Unassigned,
 };
 use co_github::github::gh::is_full_sha;
 use co_github::{GitHub, PinState};
@@ -74,8 +74,7 @@ impl FromStr for Pin {
         match is_full_sha(text) {
             true => Ok(Pin(text.to_owned())),
             false => Err(Refusal::new(format!(
-                "a pin is a full 40-character company commit, not {}",
-                text.repr()
+                "a pin is a full 40-character company commit, not {text:?}"
             ))),
         }
     }
@@ -182,8 +181,7 @@ impl Company<'_> {
         }
         if !name.is_empty() && !sidebar_name(name) {
             return Err(Refusal::new(format!(
-                "the name {} is not lowercase letters, digits and dashes.",
-                name.repr()
+                "the name {name:?} is not lowercase letters, digits and dashes."
             )));
         }
         let held = |position: &str| self.config.approvals.positions.iter().any(|held| held == position);
@@ -201,7 +199,7 @@ impl Company<'_> {
             ));
         }
         if !held(on_behalf) {
-            return Err(Refusal::new(format!("no position {}", on_behalf.repr())));
+            return Err(Refusal::new(format!("no position {on_behalf:?}")));
         }
         Ok(on_behalf)
     }
@@ -531,12 +529,11 @@ impl Company<'_> {
                 None => String::new(),
             };
             if !Session::is_id(member) {
-                return Err(Refusal::new(format!("{} is no session id: {}", member.repr(), Session::ID_FORMS)).into());
+                return Err(Refusal::new(format!("{member:?} is no session id: {}", Session::ID_FORMS)).into());
             }
             if !sidebar_name(name) {
                 return Err(Refusal::new(format!(
-                    "session name {}: lowercase letters, digits and dashes, as in the sidebar",
-                    name.repr()
+                    "session name {name:?}: lowercase letters, digits and dashes, as in the sidebar"
                 ))
                 .into());
             }
@@ -592,10 +589,8 @@ impl Company<'_> {
                 let mut names: Vec<&str> = linking.values().map(|name| name.as_str()).collect();
                 names.sort_unstable();
                 Err(Refusal::new(format!(
-                    "--reviews binds a peer developer to a member of {} that links PRs, by name; {} is none of [{}]",
+                    "--reviews binds a peer developer to a member of {} that links PRs, by name; {reviews:?} is none of {names:?}",
                     task.id,
-                    reviews.repr(),
-                    names.iter().map(|name| name.repr()).collect::<Vec<_>>().join(", ")
                 ))
                 .into())
             }
@@ -629,16 +624,7 @@ impl Company<'_> {
             true => String::new(),
             false => format!(", or a role on a company brief ({})", briefs.join(", ")),
         };
-        Err(Refusal::new(format!(
-            "no assignable role {}; roles: [{}]{tail}",
-            role.repr(),
-            positions
-                .iter()
-                .map(|position| position.repr())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))
-        .into())
+        Err(Refusal::new(format!("no assignable role {role:?}; roles: {positions:?}{tail}")).into())
     }
 
     /// Adds repos to a running task, after those named at intake: its PRs may link there and its members' gh and git

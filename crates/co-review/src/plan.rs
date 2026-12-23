@@ -6,8 +6,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    DecisionId, HookRoom, MANAGER, PassedOver, Plan, PullRequestRef, PyLines, Refusal, Row, StaffLimits, TEAM_LEAD,
-    Work,
+    DecisionId, HookRoom, MANAGER, PassedOver, Plan, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD, Work,
 };
 use co_github::{GitHub, PrState};
 use co_store::roster::{Member, Roster, Session};
@@ -249,26 +248,19 @@ impl Rewrite<'_> {
     }
 }
 
-/// A text's lines as Python's `str.splitlines` reads them, `co task show` reading a file the same way.
+/// A text's lines.
 #[derive(PartialEq, Eq)]
 struct Lines<'a>(Vec<&'a str>);
 
 impl<'a> Lines<'a> {
     /// Each line without its end.
     fn of(text: &'a str) -> Lines<'a> {
-        Lines(text.py_lines())
+        Lines(text.lines().collect())
     }
 
-    /// Each line with the end Python's `str.splitlines(keepends=True)` gives it.
+    /// Each line with its end.
     fn ended(text: &'a str) -> Lines<'a> {
-        let mut start = 0;
-        let mut lines = Vec::new();
-        for (line, end) in text.lines_with_ends() {
-            let next = start + line.len() + end.len();
-            lines.push(&text[start..next]);
-            start = next;
-        }
-        Lines(lines)
+        Lines(text.split_inclusive('\n').collect())
     }
 
     /// The lines that differ in `now`, each `-` line of this text before the `+` line put in its place, the first
@@ -290,7 +282,7 @@ impl<'a> Lines<'a> {
 
 /// A task's `plan.md` as `co plan` last wrote it. A take or an unassign writes the whole file as co's plan, and the
 /// push gate's authors come from it, so either writes only while the file reads exactly so.
-pub struct LastPlanned<'a> {
+pub(crate) struct LastPlanned<'a> {
     /// The task.
     pub task_id: &'a str,
     /// The text `co plan` last wrote; empty when it wrote none.

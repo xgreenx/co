@@ -1,5 +1,5 @@
 //! A verdict reads GitHub's carry for the PR it judges before it takes the store lock, and reuses those answers under
-//! the lock however long it waited for it (Python's `Store.warm` and `Carry.steady`), so no co command waiting on the
+//! the lock however long it waited for it, so no co command waiting on the
 //! lock waits on GitHub too.
 
 use std::cell::Cell;
