@@ -1,7 +1,7 @@
 //! Several buttons pressed at once: what the owner reads before, the press, and how far the list came.
 //!
 //! The daemon runs a list, so a page that closes changes nothing. One item runs at a time, in the order of the press.
-//! At its turn an item is read from GitHub anew and runs only if its mark is still the one it was chosen with. At the first
+//! At its turn an item is read from GitHub anew and runs only if it still has the mark it was read at. At the first
 //! one that is not done the list stops until the owner says how it goes on.
 
 use std::collections::BTreeSet;
