@@ -45,6 +45,7 @@ mod staff;
 mod subject;
 mod template;
 mod text;
+mod tool_use;
 mod verdict;
 
 pub use at::{At, AtError};
@@ -98,4 +99,5 @@ pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
 pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
