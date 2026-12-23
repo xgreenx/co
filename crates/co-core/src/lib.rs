@@ -69,7 +69,7 @@ pub use ids::{CompanySession, IdError, MemberName, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
-pub use line::{Held, Line};
+pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use plan::{Plan, Row};
