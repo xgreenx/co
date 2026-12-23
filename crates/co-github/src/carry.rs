@@ -383,9 +383,8 @@ impl<'a> Carry<'a> {
         }
     }
 
-    /// Whether the PR's base branch holds the base tip `verdict` was given on, so its reviewer was shown every line the
-    /// PR adds to that branch. One given on another branch, or with no recorded base tip, was not. The failure of a
-    /// read is kept with the commit the verdict was given at.
+    /// Whether the PR's base branch holds the base tip `verdict` was given on; no for one with no recorded base tip. The
+    /// failure of a read is kept with the commit the verdict was given at.
     pub fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         let given = verdict.sha.as_deref().unwrap_or_default();
         let (Ok(pr), Some(read_on)) = (url.parse::<PullRequestRef>(), read_on(verdict)) else {
@@ -505,8 +504,7 @@ impl<'a> Carry<'a> {
     /// patch against the base's tip is now the one it had on top of the other's head, as [`Carry::same`] compares two.
     /// While the other is open nothing is kept, since its lines would reach the base through this PR unread; nor where
     /// the base or `head` lacks what it merged as, since the patch then holds its lines too.
-    /// The verdict was given on the base branch or on the other PR: on a third one, still open, its reviewer was not
-    /// shown that one's lines. Where two merged ones fit, nothing says which it stood on, so nothing is kept either.
+    /// The verdict was given on the base branch or on the other PR. Where two merged ones fit, nothing says which it stood on, so nothing is kept either.
     fn landed(&mut self, pr: &PullRequestRef, base: &Base, head: &str, verdict: &Verdict) -> Result<bool> {
         let (Some(given), Some(read_on)) = (verdict.sha.as_deref(), read_on(verdict)) else {
             return Ok(false);

@@ -500,8 +500,7 @@ mod landed {
         assert!(pair.kept());
     }
 
-    /// The PR stood on a second one above the one that landed, and that second one is still open. Break: leave out what
-    /// base the verdict was given on.
+    /// Break: leave out what base the verdict was given on.
     #[test]
     fn an_open_pr_between_keeps_nothing() {
         let mut pair = pair("an_open_pr_between_keeps_nothing");
