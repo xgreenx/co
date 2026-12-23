@@ -10,7 +10,7 @@ use co_core::{
 use co_fixtures::github::opened;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, step, verdict_of};
-use co_github::{Login, PullRequest};
+use co_github::Login;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_store::task::{NoCarry, Step, Task, Tasks};
 

@@ -13,7 +13,7 @@ use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verd
 use co_github::github::pull_request::Account;
 use co_github::{
     ActionsRun, Activity, Asked, Association, Ci, Compare, GitHubReview, Head, Issue, IssueText, Login, Note, PrState,
-    ReviewState, RollupState, SearchHit, SearchKind, Settlement,
+    ReviewState, RollupState, RunEvent, RunStatus, SearchHit, SearchKind, Settlement,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -400,9 +400,9 @@ fn run(from: &str, status: &str, conclusion: &str, attempt: u64) -> ActionsRun {
         head_repo: REPO.into(),
         head_branch: from.into(),
         head_sha: MERGE.parse().expect("a sha"),
-        status: status.into(),
+        status: RunStatus::from(status.to_owned()),
         conclusion: conclusion.parse().ok(),
-        event: "release".into(),
+        event: RunEvent::Other,
         id: 5,
         attempt,
     }
