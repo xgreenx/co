@@ -1,0 +1,52 @@
+// Where a button stands, in words, and all that is read before a press.
+
+import { el, moment, onGitHub } from './dom.js'
+
+/** @import { Ready, Shown, Stand } from './answers.js' */
+
+/** What a press at this stand would do. @param {Stand | null | undefined} stand @returns {Ready | null} */
+export const next = (stand) => (stand?.is === 'ready' ? stand : stand?.is === 'failed' ? stand.next : null)
+
+/** @param {unknown} one @param {unknown} other */
+export const same = (one, other) => JSON.stringify(one) === JSON.stringify(other)
+
+/**
+ * Every part of what a press does, then what still has to be read.
+ * @param {Shown} shown
+ * @param {Set<string>} [changed] the names of the parts to mark
+ */
+export const parts = ({ facts, notes }, changed) => [
+  el(
+    'dl',
+    '',
+    ...facts.flatMap(({ name, text }) => [el('dt', changed?.has(name) ? 'changed' : '', name), el('dd', '', text)]),
+  ),
+  ...(notes.length ? [el('h4', '', 'Read before you press'), lines(notes)] : []),
+]
+
+/** What became of a press, or why there is none. @param {Exclude<Stand, { is: 'ready' }>} stand */
+export function said(stand) {
+  switch (stand.is) {
+    case 'stopped':
+      return [el('h4', '', 'It can’t be pressed now'), lines(stand.why)]
+    case 'listed':
+      return [el('h4', '', 'Pressed with others'), el('p', '', 'It waits for its turn.')]
+    case 'pressed':
+      return [el('h4', '', `Pressed, ${moment(stand.at)}`), el('p', '', 'It runs.'), ...link(stand.link)]
+    case 'done':
+      return [el('h4', '', `Done, ${moment(stand.at)}`), ...link(stand.link)]
+    case 'failed':
+      return [el('h4', '', `Failed, ${moment(stand.at)}`), el('p', '', stand.why), ...link(stand.link)]
+    case 'unanswered':
+      return [
+        el('h4', '', `Pressed, ${moment(stand.at)}, and nothing says what became of it`),
+        ...onGitHub(stand.link, 'Look on GitHub'),
+      ]
+  }
+}
+
+/** What shows an act on GitHub. @param {string | null} address */
+const link = (address) => (address ? onGitHub(address) : [])
+
+/** @param {string[]} texts */
+const lines = (texts) => el('ul', '', ...texts.map((text) => el('li', '', text)))

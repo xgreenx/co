@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson};
+use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson, WordId};
 use co_store::roster::Directory;
 use serde::Serialize;
 
@@ -132,6 +132,11 @@ impl Sent {
             })
     }
 
+    /// The owner's word it carries; none for any other sender's.
+    pub fn word(&self) -> Option<WordId> {
+        self.sender.parse().ok()
+    }
+
     /// Whether `member` may open it: its sender, or a member it went to.
     pub fn opens_to(&self, member: &str) -> bool {
         self.sender == member || self.to.iter().any(|to| to == member)
@@ -142,10 +147,11 @@ impl Sent {
         self.wakes() == Wake::Now
     }
 
-    /// Whether it ends its recipient's quiet window at once: a line from the owner's panel or a manager, an
+    /// Whether it ends its recipient's quiet window at once: a line from the owner or a manager, an
     /// answer to the recipient's own ask, which unblocks it, or the watcher's word of the owner's hold or lift.
     pub fn rushes(&self, directory: &Directory) -> bool {
         self.sender == PANEL
+            || self.word().is_some()
             || self.answer
             || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
             || directory.holds(MANAGER, &self.sender)

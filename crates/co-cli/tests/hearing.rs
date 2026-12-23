@@ -265,10 +265,11 @@ impl Held {
 }
 
 #[test]
-fn under_a_hold_only_the_managers_and_the_watchers_word_of_it_are_heard() {
+fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_heard() {
     let company = Company::new();
     company.roster(&[HIRED[0], HIRED[1], HOLD]);
     let hearing = company.hearing();
+    assert!(hearing.look().heard(&Company::sent("W-0001", "is the oven off?")));
     assert!(hearing.look().heard(&Company::sent(MANAGER, "merge it")));
     assert!(hearing.look().heard(&Company::sent(WATCHER, &HELD)));
     assert!(!hearing.look().heard(&Company::sent(WATCHER, "a PR moved")));
@@ -298,11 +299,12 @@ fn a_manager_waits_out_its_quiet_window_and_every_other_member_none() {
 }
 
 #[test]
-fn a_managers_line_the_owners_panel_an_answer_and_the_word_of_a_hold_end_the_window_at_once() {
+fn a_managers_line_the_owners_an_answer_and_the_word_of_a_hold_end_the_window_at_once() {
     let company = Company::new();
     let hearing = company.hearing();
     assert!(hearing.look().rushes(&Company::sent(MANAGER, "merge it")));
     assert!(hearing.look().rushes(&Company::sent(&PANEL, "what is next?")));
+    assert!(hearing.look().rushes(&Company::sent("W-0001", "is the oven off?")));
     assert!(hearing.look().rushes(&Company::sent(WATCHER, &HELD)));
     assert!(hearing.look().rushes(&Company::sent(WATCHER, &LIFTED)));
     let answer = Sent {

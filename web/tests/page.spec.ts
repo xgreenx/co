@@ -176,3 +176,17 @@ test('a wait that never ends is given up and tried again', async ({ company, pag
   await page.evaluate(() => dispatchEvent(new Event('expire')))
   await expect(read).toHaveText('No connection. Trying again.')
 })
+
+test('on a phone the tabs are one row, and the open one is in sight', async ({ company, page }) => {
+  await page.setViewportSize({ width: 412, height: 839 })
+  await company.open('/#roles')
+  const last = page.getByRole('link', { name: 'Roles', exact: true })
+  await expect(last).toHaveAttribute('aria-current', 'page')
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await page.goto('http://page.test/#')
+  const first = page.getByRole('link', { name: 'Tasks', exact: true })
+  await expect(first).toBeInViewport({ ratio: 1 })
+  expect((await last.boundingBox())!.y).toBe((await first.boundingBox())!.y)
+  const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  expect(wider).toBe(false)
+})
