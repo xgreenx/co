@@ -491,14 +491,14 @@ fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_
     Ok(())
 }
 
-/// Break: drop `merger_of` from `may_merge`, and the refusal names the missing task instead.
+/// Break: drop `company_merges` from `mergeable`, and the refusal names the missing task instead.
 #[test]
 fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
     let desk = Desk::open()?;
     for (url, says) in [
         (
             format!("https://github.com/{SECOND_REPO}/pull/4"),
-            format!("{OWNER} merges in"),
+            format!("{OWNER} merges https://github.com/{SECOND_REPO}/pull/4 (build/approvals.toml): alerts/a.yaml: "),
         ),
         (pr!(4).to_owned(), "no task links".to_owned()),
     ] {
@@ -509,6 +509,7 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         github.ci.insert(url.to_owned(), ci);
         github.merge_state.insert(url.to_owned(), merge);
         github.activities.insert(url.to_owned(), activity);
+        github.files.insert(url.to_owned(), vec!["alerts/a.yaml".to_owned()]);
         let pr: PullRequestRef = url.parse()?;
         let co = desk.co("manager");
         let state = co.state(&github, &pr)?;
@@ -525,6 +526,64 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
             [],
             "who may merge is no stop of the PR"
         );
+    }
+    Ok(())
+}
+
+/// Where the owner merges, the company merges a routine change, and one its table asks a reviewer about once that
+/// reviewer's last verdict approves this head and says so. Break: ask `merger_of` alone, take the check at any head or
+/// of any decision, or keep an earlier verdict beside the last one.
+#[test]
+fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is_said() -> Outcome {
+    let url = format!("https://github.com/{SECOND_REPO}/pull/4");
+    let desk = Desk::open()?.with_second_repo()?;
+    let linked = PrLinked {
+        url: url.clone(),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    let refusal = |path: &str| -> Outcome<Option<String>> {
+        let mut github = github();
+        let ci = github.ci.remove(URL).ok_or("PR 9's checks")?;
+        let merge = github.merge_state.remove(URL).ok_or("PR 9's merge state")?;
+        let activity = github.activities.remove(URL).ok_or("PR 9's activity")?;
+        github.ci.insert(url.clone(), ci);
+        github.merge_state.insert(url.clone(), merge);
+        github.activities.insert(url.clone(), activity);
+        github.files.insert(url.clone(), vec![path.to_owned()]);
+        let request = MergeRequest {
+            pr: url.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            read: true,
+        };
+        let co = desk.co("manager");
+        let state = co.state(&github, &request.pr)?;
+        let refused = co.mergeable(&github, &request, &state).err();
+        Ok(refused.map(|why| why.to_string()))
+    };
+    assert_eq!(refusal("docs/flow.md")?, None);
+    let live = "live/shop.yaml";
+    let said = |role: &str, decision, sha: &str, check: &str| Verdict {
+        subject: url.clone(),
+        sha: Some(sha.to_owned()),
+        checks: vec![check.to_owned()],
+        ..verdict_of(role, decision)
+    };
+    for (role, decision, sha, check, merges) in [
+        ("developer", Decision::Approve, HEAD, "on-testnet", false),
+        ("team-lead", Decision::Approve, OLD, "on-testnet", false),
+        ("team-lead", Decision::Changes, HEAD, "on-testnet", false),
+        ("team-lead", Decision::Approve, HEAD, "on testnet", false),
+        ("team-lead", Decision::Approve, HEAD, "on-testnet", true),
+        ("team-lead", Decision::Approve, HEAD, "", false),
+    ] {
+        desk.write_as(role, said(role, decision, sha, check))?;
+        match (refusal(live)?, merges) {
+            (None, true) => {}
+            (Some(why), false) => assert!(why.contains("--checks on-testnet"), "{why}"),
+            (refused, _) => return Err(format!("{role} {decision:?} {sha} {check}: {refused:?}").into()),
+        }
     }
     Ok(())
 }

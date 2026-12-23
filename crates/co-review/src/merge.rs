@@ -6,8 +6,12 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, Decision, GateName, MANAGER, MergedBy, PrState, PullRequestRef, Refusal, Sha};
-use co_github::{FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState};
+use co_core::{
+    AskedMethod, Changed, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
+};
+use co_github::{
+    FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState,
+};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
@@ -224,6 +228,17 @@ impl State {
         (!named.is_empty()).then(|| named.join(", "))
     }
 
+    /// Whether the last verdict of a reviewer in `role` approves `sha` and carries `check`.
+    fn said(&self, sha: &Sha, role: &str, check: &str) -> bool {
+        let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
+        last.any(|verdict| {
+            verdict.role == role
+                && verdict.decision == Decision::Approve
+                && verdict.sha == sha.as_str()
+                && verdict.checks.iter().any(|said| said == check)
+        })
+    }
+
     /// Whether the manager holds the merge: their last verdict asks for changes at the PR's head.
     fn held(&self) -> bool {
         let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
@@ -337,14 +352,15 @@ impl Company<'_> {
     }
 
     /// Whether this session may merge `request`'s PR now, from `state` and what `github` tells of its reviews and its
-    /// repository. Refused for a session that is no owner of the merge gate, in a repo the owner merges, and while one
-    /// of its [`Company::stops`] stands.
+    /// files. Refused for a change the owner merges, for a session that is no owner of the merge gate, and while one of
+    /// its [`Company::stops`] stands.
     pub fn mergeable<'r>(
         &self,
         github: &impl GitHub,
         request: &'r MergeRequest,
         state: &State,
     ) -> Result<Mergeable<'r>, CompanyError> {
+        self.company_merges(github, request, state)?;
         self.may_merge(&request.pr)?;
         let stops = self.stops(github, request, state)?;
         if let Some(refusal) = Stop::refusal(&stops, &request.pr) {
@@ -433,19 +449,35 @@ impl Company<'_> {
         method.ok_or_else(|| Refusal::new(format!("{repo} allows no {asked}; {by} asks for one.")))
     }
 
-    /// Refused unless the company merges in `pr`'s repo, and this session holds a position in the PR's task that owns
-    /// the merge gate.
-    fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
-        let approvals = &self.config.approvals;
-        if approvals.merge.merger_of(&pr.repo) == MergedBy::Owner {
-            return Err(Refusal::new(format!("{OWNER} merges in {} (build/approvals.toml).", pr.repo)).into());
+    /// Refused where the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the
+    /// check an approve at the head lifts that with, or because GitHub lists only some of them.
+    fn company_merges(&self, github: &impl GitHub, request: &MergeRequest, state: &State) -> Result<(), CompanyError> {
+        let MergeRequest { pr, sha, .. } = request;
+        let owners = |why: Critical| Refusal::new(format!("{OWNER} merges {pr} (build/approvals.toml): {why}."));
+        let files = match github.pr_files(pr) {
+            Err(GitHubError::Capped { .. }) => return Err(owners(Critical::Unlisted).into()),
+            read => read?,
+        };
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let table = &self.config.approvals.merge;
+        match table.ruling(&pr.repo, &changed, |role, check| state.said(sha, role, check)) {
+            Ruling::Company => Ok(()),
+            Ruling::Owner(why) => Err(owners(why).into()),
         }
+    }
+
+    /// Refused unless this session holds a position in the PR's task that owns the merge gate.
+    fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
         let url = pr.to_string();
         let listing = self.store.tasks()?;
         let Some(task) = listing.task_of(&url) else {
             return Err(Refusal::new(format!("no task links {pr}; its author links it first: co pr link.")).into());
         };
-        let owners = approvals.gate(GateName::Merge).map(|gate| gate.owners.as_slice());
+        let owners = self
+            .config
+            .approvals
+            .gate(GateName::Merge)
+            .map(|gate| gate.owners.as_slice());
         let owners: Vec<&str> = owners.unwrap_or_default().iter().map(String::as_str).collect();
         self.member(task, &owners)?;
         Ok(())
