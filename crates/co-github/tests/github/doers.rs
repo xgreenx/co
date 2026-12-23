@@ -201,12 +201,12 @@ fn an_app_that_cant_sign_in_is_said_before_the_start() {
     assert!(matches!(refused, Err(ActError::SignIn(_))), "{refused:?}");
 }
 
-/// A program gets the act and an environment that names no key. Break: hand it this process's environment, or believe
-/// its answer.
+/// A program gets the act and an environment that names no key. Break: hand it this process's environment, believe its
+/// answer, or say "not done" while GitHub may still be late to show it.
 #[test]
-fn a_program_that_answers_and_did_nothing_reads_as_not_done() {
+fn a_program_that_answers_and_did_nothing_is_never_done() {
     let script = ScriptedGh::new(&[open()]);
-    let company = Company::new(script.gh());
+    let mut company = Company::new(script.gh());
     company.program(
         "cat > \"$HOME/input\"; env > \"$HOME/env\"\n\
          echo '{\"v\":1,\"link\":\"https://github.com/acme/site/actions/runs/3\"}'",
@@ -214,7 +214,7 @@ fn a_program_that_answers_and_did_nothing_reads_as_not_done() {
     let seen = company
         .doers()
         .start(&merge(), &doer("program:deploy as bot-of-acme"), &before("bot-of-acme"));
-    let Seen::NotDone { why } = seen else {
+    let Seen::Unknown { why, until: Some(_) } = seen else {
         panic!("{seen:?}")
     };
     assert!(why.contains("https://github.com/acme/site/actions/runs/3"), "{why}");
@@ -227,6 +227,9 @@ fn a_program_that_answers_and_did_nothing_reads_as_not_done() {
         let known = ["PATH", "HOME", "LANG", "PWD", "OLDPWD", "SHLVL", "_"];
         assert!(known.contains(&name), "{line}");
     }
+    company.now = LATE;
+    let seen = company.doers().seen(&merge(), &before("bot-of-acme"), None);
+    assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
 }
 
 /// Break: tell a link of another place.
@@ -240,7 +243,7 @@ fn a_link_out_of_the_acts_repository_is_dropped() {
         let company = Company::new(script.gh());
         company.program(&format!("echo '{{\"v\":1,\"link\":\"{link}\"}}'"));
         let seen = company.doers().start(&merge(), &doer("program:deploy"), &before("ada"));
-        let Seen::NotDone { why } = seen else {
+        let Seen::Unknown { why, until: Some(_) } = seen else {
             panic!("{seen:?}")
         };
         assert!(!why.contains("http"), "{why}");

@@ -280,11 +280,6 @@ pub(crate) enum Stood {
 
 /// How a doer ended.
 pub(crate) enum Ended {
-    /// The program answered, with a link into the act's repository or none.
-    Said {
-        /// The link.
-        link: Option<String>,
-    },
     /// Nothing was started, or GitHub said no, and why.
     Refused(String),
     /// Nobody can tell from its end alone, and why.

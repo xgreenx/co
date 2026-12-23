@@ -169,10 +169,6 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
                 by: Some(by),
             },
             (Ok(Stood::Never(why)), _) | (Ok(Stood::Waits(_)), Ended::Refused(why)) => not_done(why),
-            (Ok(Stood::Waits(_)), Ended::Said { link }) => {
-                let see = link.map(|link| format!(" and names {link}")).unwrap_or_default();
-                not_done(format!("its program ended well{see}, and GitHub shows nothing of it"))
-            }
             (Ok(Stood::Waits(_)), Ended::Open(why)) => Seen::Unknown {
                 why,
                 until: Some(Self::late(before.at)),
