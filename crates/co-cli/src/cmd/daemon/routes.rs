@@ -5,7 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
