@@ -16,7 +16,7 @@ use crate::github::listed::{Listed, NewestPr, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Merged, Note, PullRequest, SearchHit, SearchKind, Settlement,
+    Note, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::rest::{
     Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, RunJob,
@@ -295,18 +295,6 @@ impl GitHub for Gh {
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
         let commit: GitCommit = self.api.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
         Ok(commit.parents.into_iter().map(|parent| parent.sha).collect())
-    }
-
-    fn tree(&self, repo: &Repo, sha: &Sha) -> Result<Sha> {
-        let commit: GitCommit = self.api.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
-        Ok(commit.tree.sha)
-    }
-
-    fn merged_with(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Merged>> {
-        let prs: Vec<Pull> = self
-            .api
-            .list(&format!("repos/{repo}/commits/{sha}/pulls?per_page=100"))?;
-        Ok(prs.into_iter().filter_map(Pull::merged).collect())
     }
 
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare> {

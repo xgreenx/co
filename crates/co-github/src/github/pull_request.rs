@@ -65,17 +65,6 @@ pub struct PullRequest {
     pub base_sha: String,
 }
 
-/// A merged PR as GitHub names it for a commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Merged {
-    /// The commit its merge made on the base branch.
-    pub commit: Sha,
-    /// Its base branch.
-    pub base: String,
-    /// Its head commit.
-    pub head_sha: Sha,
-}
-
 impl PullRequest {
     /// Whether someone outside the company opened it: a person other than the owner.
     pub fn outside(&self) -> bool {
