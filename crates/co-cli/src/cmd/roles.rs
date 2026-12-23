@@ -3,7 +3,7 @@
 use std::cell::OnceCell;
 use std::env;
 use std::fmt;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -132,10 +132,26 @@ pub struct SessionArgs {
     pin: String,
 }
 
+/// The checkout an action works on, where the caller stands in another one than its `bin/co`.
+enum Reads {
+    /// The one the caller stands in.
+    Own,
+    /// That of its `bin/co`, which it names on standard error: its output is read or handed on as a whole.
+    Named,
+    /// That of its `bin/co`.
+    Started,
+}
+
 impl CatalogAction {
-    /// Whether it works on the checkout the caller stands in, whichever `bin/co` started it.
-    fn on_own_checkout(&self) -> bool {
-        matches!(self, CatalogAction::Gen | CatalogAction::Check)
+    fn reads(&self) -> Reads {
+        match self {
+            CatalogAction::Gen | CatalogAction::Check => Reads::Own,
+            CatalogAction::Outdated
+            | CatalogAction::Show { .. }
+            | CatalogAction::Brief { .. }
+            | CatalogAction::Review { .. } => Reads::Named,
+            CatalogAction::Sync { .. } | CatalogAction::Release { .. } => Reads::Started,
+        }
     }
 }
 
@@ -159,14 +175,27 @@ impl Command for RolesArgs {
             }
             Action::Catalog(command) => command,
         };
-        let root = match command.on_own_checkout() {
-            true => {
-                let folder = env::current_dir().map_err(|e| Run::refuse(format_args!("no working folder: {e}")))?;
-                let root = ctx.company.checkout_at(&folder);
+        let own = || {
+            env::current_dir()
+                .map(|folder| ctx.company.checkout_at(&folder))
+                .map_err(|e| Run::refuse(format_args!("no working folder: {e}")))
+        };
+        let root = match command.reads() {
+            Reads::Own => {
+                let root = own()?;
                 ctx.out.print(format_args!("company checkout: {}\n", root.display()))?;
                 root
             }
-            false => root,
+            Reads::Named => {
+                let own = own()?;
+                if own.canonicalize().ok() != root.canonicalize().ok() {
+                    let (read, own) = (root.display(), own.display());
+                    let told = format!("co roles: this reads {read}; for {own}, where you stand, run {own}/bin/co");
+                    writeln!(io::stderr(), "{told}").ok();
+                }
+                root
+            }
+            Reads::Started => root,
         };
         let catalog = Catalog::load(&Build::at(root.join("build"))).map_err(Run::refuse)?;
         let personality = Personality::new(&root, catalog.pin.clone(), None);
