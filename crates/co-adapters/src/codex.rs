@@ -229,8 +229,8 @@ impl Codex {
             return Err(AdapterError::SignIn {
                 vendor: Vendor::Codex,
                 why: format!(
-                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, {OWNER}'s step in \
-                     SETUP.md",
+                    "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, which {OWNER} \
+                     runs in a terminal",
                     card.name,
                     self.home.display()
                 ),
