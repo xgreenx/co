@@ -39,6 +39,7 @@ use co_usage::Tally;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::Prs;
+use co_watch::unnamed::StoreScreens;
 
 use super::Daemon;
 use super::hearing::StoreHearing;
@@ -59,11 +60,19 @@ pub struct Routes<'d> {
     limits: Arc<StaffLimits>,
     /// What the routes have read of GitHub to tell which earlier verdicts count.
     carry: Arc<KeptCarry>,
+    /// The judge of what the owner's page shows.
+    screens: Arc<StoreScreens>,
 }
 
 impl<'d> Routes<'d> {
-    /// The routes of `daemon` over `room`, reading the members through `staff`.
-    pub fn of(daemon: &'d Daemon, room: Arc<Room>, staff: Arc<KeptStaff>) -> Result<Routes<'d>, Refusal> {
+    /// The routes of `daemon` over `room`, reading the members through `staff` and judging what the page shows by
+    /// `screens`.
+    pub fn of(
+        daemon: &'d Daemon,
+        room: Arc<Room>,
+        staff: Arc<KeptStaff>,
+        screens: Arc<StoreScreens>,
+    ) -> Result<Routes<'d>, Refusal> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
@@ -75,6 +84,7 @@ impl<'d> Routes<'d> {
             clock,
             hearing: Arc::new(hearing),
             limits: Arc::new(daemon.limits()?),
+            screens,
             daemon,
         })
     }
@@ -153,7 +163,7 @@ impl<'d> Routes<'d> {
             room: self.room.clone(),
             staff: self.staff.clone(),
             works: self.staff.clone(),
-            screens: self.daemon.screens(self.staff.clone()),
+            screens: self.screens.clone(),
             clock: self.clock.clone(),
             judged: Mutex::default(),
         };
