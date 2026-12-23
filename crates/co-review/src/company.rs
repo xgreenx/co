@@ -672,9 +672,7 @@ impl Company<'_> {
 
     /// Places an open task on an orbit, last of those there. A caller who is no manager and a closed task are refused.
     pub fn place(&mut self, task_id: &str, to: Orbit) -> Result<Task, CompanyError> {
-        let directory = Directory::load(self.store)?;
-        let member = directory.member(&self.session);
-        if !member.is_some_and(|member| directory.is_manager(member)) {
+        if !Directory::load(self.store)?.manages(&self.session) {
             return Err(Refusal::new("the manager places the tasks").into());
         }
         let store = self.store;
