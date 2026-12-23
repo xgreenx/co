@@ -335,6 +335,7 @@ impl PageScreen {
 /// Where the page's routes get the judge of what they answer.
 pub trait Screens: Send + Sync {
     /// The judge as the list and the store stand now, the same one while neither changed. Refused where either does not
-    /// read: nothing goes out unjudged.
+    /// read: nothing goes out unjudged. It reads the staff itself, so an ask from inside a read of the staff would wait
+    /// for itself for good: ask for the judge first.
     fn screen(&self) -> Result<Arc<PageScreen>, Refusal>;
 }

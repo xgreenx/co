@@ -13,6 +13,8 @@ use crate::pattern;
 use crate::refusal::Refusal;
 
 static TASK: LazyLock<Regex> = pattern!(r"^T-[0-9]{4,}$");
+/// A task's id anywhere in a text.
+static TASK_IN: LazyLock<Regex> = pattern!(r"\bT-[0-9]{4,}\b");
 static SESSION: LazyLock<Regex> =
     pattern!(r"^(?:local_[a-z0-9][a-z0-9-]*|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$");
 
@@ -38,6 +40,13 @@ impl From<IdError> for Refusal {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct TaskId(String);
+
+impl TaskId {
+    /// The ids `text` names, in its order.
+    pub fn named_in(text: &str) -> impl Iterator<Item = TaskId> {
+        TASK_IN.find_iter(text).map(|id| TaskId(id.as_str().to_owned()))
+    }
+}
 
 /// A member's name on the staff, a standing address such as `manager`, or the session of a member without a name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
