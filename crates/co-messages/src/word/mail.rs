@@ -81,6 +81,7 @@ impl WordMail {
         Changes {
             store: &self.pause.store,
             routing: &self.routing,
+            room: &self.room,
             words: &self.words,
         }
     }
@@ -88,9 +89,7 @@ impl WordMail {
     /// Refuses a word that the program itself has to carry out: the page would call it done while nothing changes.
     fn carried(word: &Word) -> Result<(), String> {
         match word {
-            Word::Stop | Word::Later { .. } => {
-                Err("co can't do this from the page yet: nothing has changed. Tell the manager.".to_owned())
-            }
+            Word::Stop => Err("co can't do this from the page yet: nothing has changed. Tell the manager.".to_owned()),
             _ => Ok(()),
         }
     }
@@ -113,7 +112,7 @@ impl WordMail {
                 self.pause.tell(said, &task)?;
                 self.send(said, &said.sentence)
             }
-            Ok(Applied::Nothing | Applied::Builds { .. }) => self.send(said, &said.sentence),
+            Ok(Applied::Nothing | Applied::Item(_) | Applied::Builds { .. }) => self.send(said, &said.sentence),
             Err(why) if why.passes() => Err(why.into()),
             Err(why) => self.send(said, &format!("{} That changed nothing: {why}.", said.sentence)),
         }

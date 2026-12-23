@@ -998,6 +998,8 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         page.get("/answers/press.ask?items=4");
         assert_eq!(company.asked::<ReadListRoute>().len(), 2);
         let own = format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64));
+        page.post("/press", &cookie(), r#"{"send":"end","list":3}"#);
+        assert_eq!(reads(), 0, "a sender without a pass makes nobody read again");
         page.post("/press", &own, r#"{"send":"end","list":3}"#);
         assert_eq!(reads(), 1, "read again after the page sent something");
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");

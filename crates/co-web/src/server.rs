@@ -12,7 +12,7 @@ use co_messages::word::LONGEST;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
-use crate::answer::Answer;
+use crate::answer::{Answer, NoAnswer};
 use crate::door::{Door, PAGE};
 use crate::files::File;
 use crate::question::{Question, Shared};
@@ -169,8 +169,13 @@ impl<D: Daemon + Sync> Server<D> {
             "/door/enter" => Ok(door.enter(&body)),
             "/press" => {
                 let answer = door.press(&body);
-                // Without an answer too: the daemon may have written it all the same.
-                self.shared.forget();
+                // Without an answer of the daemon too: it may have written it all the same.
+                if !matches!(
+                    answer,
+                    Err(_) | Ok(Answer::Forbidden | Answer::Without(NoAnswer::Unfit))
+                ) {
+                    self.shared.forget();
+                }
                 answer
             }
             _ => Ok(Answer::NotFound),

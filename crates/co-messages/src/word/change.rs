@@ -88,11 +88,15 @@ impl NotChanged {
     /// Whether it may pass by itself: a file that did not read, not an answer to the word.
     pub(crate) fn passes(&self) -> bool {
         match self {
-            NotChanged::Closed(_) | NotChanged::Idle(_) | NotChanged::Since { .. } => false,
+            NotChanged::Closed(_)
+            | NotChanged::Idle(_)
+            | NotChanged::Since { .. }
+            | NotChanged::Word(NotSaid::Gone(_)) => false,
             NotChanged::Word(_)
             | NotChanged::Roster(_)
             | NotChanged::Line(_)
             | NotChanged::Task(_)
+            | NotChanged::Mailroom(_)
             | NotChanged::Store(_) => true,
         }
     }
