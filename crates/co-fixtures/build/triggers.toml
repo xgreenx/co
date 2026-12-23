@@ -33,7 +33,10 @@ say = { live = true, line = "Write each pull request as its full link." }
 
 [[rule]]
 name = "refused-sed"
-when = [{ output = '(?s)^Permission to use Bash with command .*\bsed\s+-n\b.* has been denied\.' }]
+when = [
+  { output = '(?s)^Permission to use Bash with command .*\bsed\s+-n\b.* has been denied\.' },
+  { output = "^sed to '.*' was blocked by a deny rule\\.$" },
+]
 say = { live = true, line = "A rule refused the whole line. Read the file with Read, `cat` or `tail`." }
 
 [[rule]]
