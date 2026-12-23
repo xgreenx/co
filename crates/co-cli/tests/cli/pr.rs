@@ -232,25 +232,7 @@ impl Checkout {
 
     /// What `git <args>` prints in the checkout.
     fn git(&self, args: &[&str]) -> String {
-        let done = Command::new("git")
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.com",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(self.folder.path())
-            .output()
-            .expect("git runs");
-        assert!(
-            done.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&done.stderr)
-        );
-        String::from_utf8_lossy(&done.stdout).trim().to_owned()
+        self.folder.path().run(args)
     }
 
     /// `text` committed as `file`: the new head.
