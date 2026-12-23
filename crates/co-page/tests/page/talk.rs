@@ -8,7 +8,7 @@ use co_core::{Build, Config, MemberName, Refusal, StaffLimits, SystemClock, Task
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{MessageId, Parked, Record, Sent, Until};
+use co_messages::messages::record::{Awaited, MessageId, Parked, Record, Sent, Until};
 use co_messages::messages::room::Room;
 use co_messages::word::{Company, Word, WordMail, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
@@ -16,15 +16,24 @@ use co_store::store::Store;
 
 use crate::day::{Page, assigned, at};
 use crate::decisions::cart;
+use crate::waits::{details, item};
 
 const DEV: &str = "local_dev";
 
-/// A company that has every member, kind of worker and task a word names.
+/// The item 1 of the owner's list, a question on T-0001.
+fn question() -> Awaited {
+    Awaited {
+        details: Some(details("Paint it again.")),
+        ..item(1, "Which colour?")
+    }
+}
+
+/// A company that has every member, kind of worker and task a word names, and [`question`] alone on the owner's list.
 struct Everybody;
 
 impl Company for Everybody {
-    fn item(&self, _: u32) -> Option<Item> {
-        None
+    fn item(&self, n: u32) -> Option<Item> {
+        (n == 1).then(|| Item::from(&question()))
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -100,26 +109,38 @@ impl Said {
 
     /// Answers `item`, a message of the word `word`, as the developer.
     fn answer(&self, word: WordId, item: MessageId, text: &str) {
-        let answer = Sent {
+        self.sends(Sent {
+            answer: true,
+            address: "owner".to_owned(),
+            ..self.on(item, &word.to_string(), text)
+        });
+    }
+
+    fn sends(&self, sent: Sent) {
+        self.mail.room.add(vec![Record::Sent(sent)]).expect("a message");
+    }
+
+    /// The developer's message to `to` that passes `item` on.
+    fn on(&self, item: MessageId, to: &str, text: &str) -> Sent {
+        Sent {
             id: self.mail.room.read(Mailroom::next_id),
             at: "2027-01-01T00:00:00+00:00".parse().expect("a moment"),
             sender: DEV.to_owned(),
             name: "dev-1".to_owned(),
-            to: vec![word.to_string()],
-            address: "owner".to_owned(),
+            to: vec![to.to_owned()],
+            address: to.to_owned(),
             text: text.to_owned(),
             meeting: None,
             notice: false,
             no_deadline: false,
-            answer: true,
+            answer: false,
             reply: Some(item),
             moved_from: None,
             asks_back: false,
             follows: None,
             offer: false,
             wake: None,
-        };
-        self.mail.room.add(vec![Record::Sent(answer)]).expect("the answer");
+        }
     }
 
     /// What dev-1 has not read, in the order it came.
@@ -179,14 +200,15 @@ fn reader(member: &str, asked: bool, read: bool) -> WordReader {
     }
 }
 
-/// Break: put a decision at the first saying that holds its words, whatever its day, at the first of its day before the
-/// one of its moment, or leave out one that no saying holds.
+/// Break: put a decision at a saying of another day that holds its words, at the first of its day before the one of its
+/// moment, or leave out one that no saying holds.
 #[test]
 fn a_decision_stands_at_the_words_of_its_moment_or_brings_them() {
     let said = Said::open();
     let lines = [
         "# T-0001\n".to_owned(),
         saying("2026-12-16T08:00Z", "Yes, red."),
+        saying("2026-12-16T09:00Z", "Tin wheels."),
         saying("2026-12-17T08:00Z", "Yes, red."),
         saying("2026-12-17T09:30Z", "Yes,  red. And big."),
         saying("2026-12-18", "Ring the bell."),
@@ -220,6 +242,7 @@ fn a_decision_stands_at_the_words_of_its_moment_or_brings_them() {
             ("Tin\nwheels.", vec!["P-0002".to_owned(), "P-0003".to_owned()]),
             ("Yes,  red. And big.", vec!["P-0001".to_owned()]),
             ("Yes, red.", none()),
+            ("Tin wheels.", none()),
             ("Yes, red.", none()),
         ]
     );
@@ -383,6 +406,25 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
     assert_eq!(text, Some("It is.\nAnd it is clean."));
 }
 
+/// Break: show the member who passed an ask on as the one who holds it.
+#[test]
+fn an_ask_that_was_passed_on_shows_who_holds_it_now() {
+    let said = Said::open();
+    said.page
+        .log("T-0001", 1, "local_manager", assigned("reviewer", "local_two", "rev-2"));
+    said.write(1, "is the oven off?");
+    said.mail.deliver().expect("it goes");
+    let ask = said.unread()[0];
+    said.mail.room.mark_read(DEV, &[ask], at(30)).expect("a read");
+    said.sends(said.on(ask, "local_two", "Is it?"));
+
+    let talk = said.general();
+    let What::Word { readers, .. } = &talk.entries[0].what else {
+        panic!("a word in {talk:?}")
+    };
+    assert_eq!(readers[0], reader("rev-2", true, false));
+}
+
 /// Break: drop an answer the page may not show, and the owner waits for one that came, or show one to a held word.
 #[test]
 fn what_the_page_never_shows_is_counted_or_empty() {
@@ -398,8 +440,8 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
 }
 
-/// Break: put a word in the general talk that names its task, or that takes such a word back, or leave the decision on
-/// it at a saying with the same words.
+/// Break: put a word in the general talk that names its task, answers an item of one, or takes such a word back, or leave
+/// the decision on it at a saying with the same words.
 #[test]
 fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let said = Said::open();
@@ -410,6 +452,16 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let paused = said.say(1, pause);
     said.say(2, Word::Undo { word: paused });
     let typed = said.write(3, "Yes, red.");
+    said.mail
+        .room
+        .add(vec![Record::Awaited(question())])
+        .expect("an item of the list");
+    let blue = Word::Answer {
+        item: 1,
+        mark: Item::from(&question()).mark().expect("a mark"),
+        text: "Blue.".into(),
+    };
+    said.say(4, blue);
     said.page
         .write("T-0001", "intake.md", &saying("2026-12-17T09:30Z", "Yes, red."));
     said.page.says([Draft {
@@ -427,7 +479,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         };
         talk.entries.iter().filter_map(word).collect()
     };
-    assert_eq!(ids(&said.of("T-0001")), [2, 1]);
+    assert_eq!(ids(&said.of("T-0001")), [4, 2, 1]);
     let general = said.general();
     assert_eq!(ids(&general), [3]);
     assert_eq!(heard(&general.entries[0]), ("Yes, red.", vec!["P-0001".to_owned()]));

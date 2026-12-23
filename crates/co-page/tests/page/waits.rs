@@ -18,7 +18,7 @@ const TURNED: &str = "Open <b>the\u{202e} shop</b>\u{200b}";
 const PLAIN: &str = "Open <b>the shop</b>";
 
 /// Whole details on T-0001, with `undo`.
-fn details(undo: &str) -> Details {
+pub(crate) fn details(undo: &str) -> Details {
     Details {
         task: Some("T-0001".parse().expect("a task")),
         step: "The menu is written.".into(),
@@ -38,7 +38,7 @@ fn details(undo: &str) -> Details {
 }
 
 /// The item `n` of the owner's list.
-fn item(n: u32, what: &str) -> Awaited {
+pub(crate) fn item(n: u32, what: &str) -> Awaited {
     Awaited {
         n,
         by: "local_manager".into(),
