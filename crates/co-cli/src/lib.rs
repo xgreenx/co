@@ -4,9 +4,7 @@
 #![deny(missing_docs)]
 #![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
 
-/// Each area's commands, one clap enum per area. Each top-level name belongs to one area; `msg`'s
-/// `watch` subcommand carries the arguments `cmd::watch` declares as a `clap::Args` (`MsgWatch`), which run the
-/// watcher.
+/// Each area's commands, one clap enum per area. Each top-level name belongs to one area.
 pub mod cmd {
     pub mod agent;
     pub mod check;
@@ -595,10 +593,10 @@ pub enum Area {
     /// `hook`: Claude Code's hooks into co.
     #[command(flatten)]
     Hook(HookArgs),
-    /// `msg` and `meet`: messages and meetings.
+    /// `msg`: the company's messages.
     #[command(flatten)]
     Msg(MsgArgs),
-    /// `clean`, `next` and `hook-listen`; `msg watch`'s arguments and the watcher they run, which `msg` carries.
+    /// `next` and `hook-listen`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
     /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`, `thread`, `verdict`, `block`, `resolve` and `run`: task actions.

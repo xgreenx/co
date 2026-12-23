@@ -1,4 +1,4 @@
-//! `msg` and `meet`: messages and meetings. `msg watch` carries `cmd::watch::MsgWatch`.
+//! `msg`: the company's messages, and the ringer that wakes their readers.
 
 mod asks;
 mod filtered;
@@ -29,10 +29,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crate::{Checked, Command, Context};
+use crate::{COMPANY_TASKS, Checked, Command, Context};
 use filtered::Filtered as _;
 
-/// `msg` and `meet`: messages and meetings.
+/// `msg`: the company's messages.
 #[derive(Debug, Subcommand)]
 pub enum MsgArgs {
     /// The company's messages: send to a session, a role or the manager; read; wait; ring.
@@ -73,9 +73,6 @@ impl Command for MsgArgs {
         }
     }
 }
-
-/// The variable naming a plain folder of tasks to run against, for tests and dry runs.
-const COMPANY_TASKS: &str = "COMPANY_TASKS";
 
 /// Where a msg command runs: the store whose daemon serves the mail, the caller's session and its home.
 #[derive(Clone, Debug, PartialEq, Eq)]

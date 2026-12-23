@@ -41,8 +41,7 @@ const LOCK: &str = "ring.lock";
 /// The model a wake runs on.
 const WAKE_MODEL: &str = "claude-opus-5-6";
 
-/// Where each wake prints its result, `<member>.json`, beside Python's wakes folder and apart from it, so neither
-/// watcher reads the other's results as its own.
+/// Where each wake prints its result, `<member>.json`, in the watcher's folder.
 const WAKES: &str = "ring-wakes";
 
 /// `co msg ring`: rings and wakes members for the co daemon's messages until stopped; launchd keeps it running.
@@ -344,7 +343,7 @@ impl Machine {
         Self::staff(&self.home, &directory, &roster).map_err(|e| unread(&e))
     }
 
-    /// The cuts of `directory`'s staff on the machine `home` runs on, as Python's `cuts_of` reads them: counted over
+    /// The cuts of `directory`'s staff on the machine `home` runs on: counted over
     /// the standing members and the managers, each judged in its current conversation, with `roster`'s lifts.
     pub fn staff(home: &Home, directory: &Directory, roster: &Roster) -> Result<cuts::Staff, StateError> {
         let state = RingState::read(&RingState::file(home))?;
@@ -415,7 +414,7 @@ impl Processes for Machine {
         kill_process_group(group, signal).map_err(io::Error::from)
     }
 
-    /// Python's `transcript_cwd`: the first `cwd` of a transcript of `conversation`, in any project, that is a folder.
+    /// The first `cwd` of a transcript of `conversation`, in any project, that is a folder.
     fn folder(&self, conversation: &SessionId) -> Option<PathBuf> {
         self.transcripts(conversation)
             .into_iter()
