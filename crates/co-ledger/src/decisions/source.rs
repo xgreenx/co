@@ -41,12 +41,17 @@ impl Source {
         let Some(path) = self.path.strip_prefix(STORE) else {
             return Ok(None);
         };
-        let folder = path.split_once('/').map_or(path, |(folder, _)| folder);
-        let upper = folder.to_uppercase();
-        if Task::is_id(&upper) && upper != folder {
-            return Err(Refusal::new(format!("{folder} is no task")));
+        match self.task() {
+            Some(folder) if !Task::is_id(folder) => Err(Refusal::new(format!("{folder} is no task"))),
+            _ => Ok(Some(path)),
         }
-        Ok(Some(path))
+    }
+
+    /// The folder of the task whose file it cites, as it is spelt there; none for any other place.
+    pub fn task(&self) -> Option<&str> {
+        let path = self.path.strip_prefix(STORE)?;
+        let folder = path.split_once('/').map_or(path, |(folder, _)| folder);
+        Task::is_id(&folder.to_uppercase()).then_some(folder)
     }
 
     /// Whether the line it cites in `text`, the cited file's whole text, holds the first line of `words`, compared
