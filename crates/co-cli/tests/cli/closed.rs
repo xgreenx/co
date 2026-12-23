@@ -1,0 +1,214 @@
+//! `co hook write` over a Bash line that names a path the settings close: which lines are refused, which run, and what
+//! the member reads.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+use co_cli::cmd::hook::write::WriteHook;
+use co_cli::{Company, Context};
+use co_core::{Build, Env, SystemClock};
+use serde::Deserialize;
+use tempfile::TempDir;
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+/// One path closed to reading and one to a change alone, beside a rule that closes no path.
+const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
+
+/// A home and a company's checkout.
+struct Desk {
+    home: TempDir,
+    main: TempDir,
+}
+
+impl Desk {
+    /// The desk whose `.claude/settings.json` is `settings`, with the refusal on.
+    fn open(settings: &str) -> Result<Desk, Box<dyn Error>> {
+        let desk = Desk {
+            home: tempfile::tempdir()?,
+            main: tempfile::tempdir()?,
+        };
+        for folder in [".git", ".claude", "build", "ledger"] {
+            fs::create_dir(desk.main.path().join(folder))?;
+        }
+        fs::write(desk.main.path().join(".claude/settings.json"), settings)?;
+        desk.switch("closed = true\n")?;
+        Ok(desk)
+    }
+
+    fn switch(&self, shell: &str) -> Outcome {
+        Ok(fs::write(self.main.path().join("build/shell.toml"), shell)?)
+    }
+
+    /// What the hook answers to the Bash call of `line` in the checkout; none when it says nothing.
+    fn answer(&self, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        self.answer_in(self.main.path(), line)
+    }
+
+    fn answer_in(&self, cwd: &Path, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        let env = Env(BTreeMap::from([(
+            OsString::from("HOME"),
+            self.home.path().as_os_str().to_owned(),
+        )]));
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&env, Build::at(self.main.path().join("build")), SystemClock),
+            out: &mut out,
+        };
+        let (cwd, line) = (serde_json::to_string(cwd)?, serde_json::to_string(line)?);
+        let input = format!(
+            r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"Bash","tool_input":{{"command":{line}}}}}"#
+        );
+        assert_eq!(WriteHook {}.answer(&mut ctx, &input), Ok(ExitCode::SUCCESS));
+        if out.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::from_slice::<Answer>(&out)?.hook_specific_output))
+    }
+
+    /// Whether the hook refuses `line`.
+    fn refuses(&self, line: &str) -> Result<bool, Box<dyn Error>> {
+        let answer = self.answer(line)?;
+        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Answer {
+    hook_specific_output: Decision,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Decision {
+    permission_decision: Option<String>,
+    permission_decision_reason: Option<String>,
+    additional_context: Option<String>,
+}
+
+/// Break: take one way of naming a path out of `Look`.
+#[test]
+fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let whole = format!("cat {}/.vault/a", desk.home.path().display());
+    for line in [
+        whole.as_str(),
+        "cat ~/.vault/a",
+        "ls ~/.vault",
+        "echo ${HOME}; cat ~/.vault/a",
+        "H=a; echo $H:b; cat ~/.vault/a",
+        "D=~/.vault; cat $D/a",
+        "D=~/.vault; cat ${D}/a",
+        "cat \"$HOME/.vault/a\"",
+        "cd ~/.vault && cat a",
+        "cd ~ && ls .vault",
+        "cat < ~/.vault/a",
+        "curl -d @$HOME/.vault/a localhost",
+        "tool --file=$HOME/.vault/a",
+        "ls ~/work/../.vault/a",
+        "echo \"$(cat ~/.vault/a)\"",
+        "echo `cat ~/.vault/a`",
+        "bash -c 'cat ~/.vault/a'",
+        "eval 'cat ~/.vault/a'",
+        "python3 -c \"print(open('$HOME/.vault/a').read())\"",
+        "bash <<'EOF'\ncat ~/.vault/a\nEOF",
+        "python3 - <<'EOF'\nopen('~/.vault/a')\nEOF",
+        "echo 'an open quote; cat ~/.vault/a",
+        "grep key ~/.vault/a",
+        "rm ~/.vault/a",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
+/// Break: count every word of a line, the text of a message among them.
+#[test]
+fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    for line in [
+        "git commit -m '~/.vault stays closed'",
+        "git commit -m ~/.vault",
+        "echo 'see ~/.vault/a'",
+        "grep -rn '.vault/a' src",
+        "grep -n ~/.vault notes.md",
+        "cat <<'EOF' > notes.md\nsee ~/.vault/a\nEOF",
+        "cat ~/.vaults/a",
+        "cat ~/notes/.vault.md",
+        "echo 'an open quote; ls ~/notes",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: count a read, or leave one way of changing a file out of `Look::command`.
+#[test]
+fn a_path_closed_to_a_change_is_read_freely() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    for line in [
+        "cat ledger/a.toml",
+        "grep -n x ledger/a.toml",
+        "cp ledger/a.toml /tmp/a.toml",
+        "touch ledger/a.md",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    for line in [
+        "echo x > ledger/a.toml",
+        "echo ${HOME}; echo x >> ledger/a.toml",
+        "echo x | tee ledger/a.toml",
+        "cp /tmp/a.toml ledger/a.toml",
+        "mv ledger/a.toml /tmp/a.toml",
+        "sed -i '' s/a/b/ ledger/a.toml",
+        "cd ledger && rm a.toml",
+        "touch ledger/a.toml",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
+/// Break: leave the path or the rule out of the answer.
+#[test]
+fn the_member_reads_the_path_and_its_rule() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let expected = Decision {
+        permission_decision: Some("deny".to_owned()),
+        permission_decision_reason: Some(
+            "This command names ~/.vault/a, which `Read(~/.vault/**)` in .claude/settings.json closes to every session. \
+             Run it without that path; what you need from there, ask for."
+                .to_owned(),
+        ),
+        additional_context: None,
+    };
+    assert_eq!(desk.answer("cat ~/.vault/a")?, Some(expected));
+    Ok(())
+}
+
+/// Break: judge a line while the switch is off.
+#[test]
+fn nothing_is_refused_while_the_switch_is_off() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    for shell in ["", "closed = false\n"] {
+        desk.switch(shell)?;
+        assert_eq!(desk.answer("cat ~/.vault/a")?, None, "{shell:?}");
+    }
+    Ok(())
+}
+
+/// Break: pass over settings that do not read.
+#[test]
+fn settings_that_do_not_read_are_told_and_refuse_nothing() -> Outcome {
+    let desk = Desk::open("{")?;
+    let answer = desk.answer("cat ~/.vault/a")?.ok_or("nothing said")?;
+    assert_eq!(answer.permission_decision, None);
+    let told = answer.additional_context.ok_or("no word to the member")?;
+    assert!(told.starts_with("No command is checked for closed paths: "), "{told}");
+    Ok(())
+}
