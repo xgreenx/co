@@ -582,7 +582,7 @@ mod held {
         );
     }
 
-    /// Lines as nextest, cargo's own runner and clippy print them. Break: read the summary's `error: test run failed`, or
+    /// Lines as nextest, cargo's own runner, Playwright and clippy print them. Break: read the summary's `error: test run failed`, or
     /// a test that passed, as a name.
     #[test]
     fn a_log_names_its_failed_tests_and_lints() {
@@ -590,6 +590,7 @@ mod held {
             2026-12-23T18:05:10.1234567Z \u{1b}[31;1m        FAIL\u{1b}[0m [   0.006s] (2798/2802) co-web::web served::whole\n\
             2026-12-23T18:05:10.1234567Z      TIMEOUT [  60.006s] (2799/2802) co-watch waits\n\
             2026-12-23T18:05:10.1234567Z test links::name_a_link ... FAILED\n\
+            2026-12-23T18:05:10.1234567Z   1) [android] › tests/map.spec.ts:26:1 › tell @everyone, https://example.com \n\
             2026-12-23T18:05:10.1234567Z   = help: for further information visit \
             https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#too_many_arguments\n\
             2026-12-23T18:05:10.1234567Z error: test run failed\n";
@@ -597,9 +598,30 @@ mod held {
             "co-watch waits",
             "co-web::web served::whole",
             "links::name_a_link",
+            "tests/map.spec.ts in android",
             "too_many_arguments",
         ];
         assert_eq!(JobLog(log).failures(), named.map(str::to_owned).into());
+    }
+
+    /// A pull request's own test prints what it likes. Break: take any word as a test's binary, or a name of any length.
+    #[test]
+    fn a_log_names_nothing_that_is_no_name() {
+        let long = "a".repeat(201);
+        for name in [
+            "https://example.com/x reads",
+            "@name reads",
+            "\u{7}bell reads",
+            &format!("{long} reads"),
+            &long,
+        ] {
+            let log = format!("        FAIL [   0.006s] (1/2) {name}\ntest {name} ... FAILED\n");
+            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{name:?}");
+        }
+        assert_eq!(
+            JobLog(&format!("error: could not compile `{long}`\n")).failures(),
+            BTreeSet::new()
+        );
     }
 
     /// Cargo's last line of a crate stands under a lint's too, where the lint says more. Break: name no crate, and two

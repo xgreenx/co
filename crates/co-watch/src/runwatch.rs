@@ -40,12 +40,17 @@ const RUN_LINES: usize = 20;
 /// A job log line's timestamp prefix, as GitHub writes it.
 static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
 /// A failed test as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`, or cargo's own runner,
-/// `test module::test ... FAILED`; and the page clippy names for a lint, `…/index.html#lint`.
+/// `test module::test ... FAILED`; and the page clippy names for a lint, `…/index.html#lint`. Letters, digits and what a
+/// path holds: a pull request's own test prints what it likes, and a name goes into a message.
 static FAILURE: LazyLock<Regex> = pattern!(
-    r"^\s*(?:FAIL|TIMEOUT|ABORT|SIG[A-Z]+) \[[^\]]*\] (?:\([\d/ ]+\) )?(\S+ [\w:]+)$|^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$"
+    r"^\s*(?:FAIL|TIMEOUT|ABORT|SIG[A-Z]+) \[[^\]]*\] (?:\([\d/ ]+\) )?([\w:./$-]+ [\w:]+)$|^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$"
 );
+/// A failed page test as Playwright lists it, `  1) [browser] › file:line:column › title`. Its title is free text.
+static PAGE_FAILURE: LazyLock<Regex> = pattern!(r"^\s+\d+\) \[([\w -]+)\] › ([\w./-]+\.[cm]?[jt]sx?):\d+:\d+ › ");
 /// A crate cargo gave up on, as its last line of it names it.
 static UNBUILT: LazyLock<Regex> = pattern!(r"^error: could not compile `([\w-]+)`");
+/// The longest name taken from a log, in bytes.
+const NAME: usize = 200;
 /// The colour codes a step printed.
 static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
 /// What a held row compares between failures: a count that moved is the same alert.
@@ -392,16 +397,22 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
 pub struct JobLog<'a>(pub &'a str);
 
 impl JobLog<'_> {
-    /// What failed, by name: the tests and lints, or, where it names none, the crates that do not compile.
+    /// What failed, by name: the tests and lints, or, where it names none, the crates that do not compile. A page's test
+    /// is named by its browser and file. None longer than [`NAME`].
     pub fn failures(&self) -> BTreeSet<String> {
         let (mut failures, mut unbuilt) = (BTreeSet::new(), BTreeSet::new());
         for raw in self.0.every_line() {
             let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
             if let Some(found) = FAILURE.captures(&line) {
                 failures.extend(found.iter().skip(1).flatten().map(|name| name.as_str().to_owned()));
+            } else if let Some(found) = PAGE_FAILURE.captures(&line) {
+                failures.insert(format!("{} in {}", &found[2], &found[1]));
             } else if let Some(found) = UNBUILT.captures(&line) {
                 unbuilt.insert(format!("{} does not compile", &found[1]));
             }
+        }
+        for names in [&mut failures, &mut unbuilt] {
+            names.retain(|name| name.len() <= NAME);
         }
         if failures.is_empty() { unbuilt } else { failures }
     }
