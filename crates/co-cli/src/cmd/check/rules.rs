@@ -18,6 +18,8 @@ use syn::{
 };
 use thiserror::Error;
 
+use super::Part;
+
 /// The macros of `tracing` that log a line.
 const LOGS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
 /// How many parameters a function takes beside `self` before they make a struct.
@@ -118,7 +120,7 @@ impl Rules {
 
     /// The hints on the lines `added` to `file`, whose whole text is `text`, in the order of the lines. A file that is
     /// no Rust gets one hint, where its syntax breaks.
-    pub fn read(&self, file: &Path, text: &str, added: &Added) -> Vec<Hint> {
+    pub fn read(&self, file: &Path, part: Part, text: &str, added: &Added) -> Vec<Hint> {
         let hint = |(line, words)| Hint {
             file: file.to_path_buf(),
             line,
@@ -137,7 +139,7 @@ impl Rules {
         own.visit_file(&syntax);
         let mut reading = Reading {
             own: own.types,
-            in_tests: file.components().any(|part| part.as_os_str() == "tests"),
+            in_tests: part == Part::Tests,
             of_trait: false,
             free: Vec::new(),
             found: BTreeSet::new(),

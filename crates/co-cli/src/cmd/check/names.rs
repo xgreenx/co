@@ -8,6 +8,7 @@ use std::path::Path;
 use co_core::ConfigError;
 use regex::{Match, Regex};
 
+use super::Part;
 use super::rules::Added;
 
 /// The build folder's file of names, a pattern a line. In a folder that lies in the checked workspace a pattern is
@@ -19,8 +20,6 @@ const ID: &str = r"\b[PDTMRN]-0*[1-9][0-9]+\b";
 const DIGITS: usize = 3;
 /// A line's end or another space as code and JSON write it; its last letter is no part of the word after it.
 const ESCAPE: &str = r"\\(?:[nrt]|u[0-9a-fA-F]{4})";
-/// The folder whose files hold made-up ids.
-const TESTS: &str = "tests";
 
 /// What a text of co's code never holds.
 #[derive(Debug)]
@@ -82,16 +81,19 @@ impl Names {
         })
     }
 
-    /// Each name and id on the lines `added` to `file`, whose content is `text`, and each name in its path.
-    pub fn read(&self, file: &Path, text: &str, added: &Added) -> Vec<Named> {
+    /// Each name and id on the lines `added` to `file`, whose content is `text`, and each name in its path. An id in a
+    /// crate's tests is made up.
+    pub fn read(&self, file: &Path, part: Part, text: &str, added: &Added) -> Vec<Named> {
         let path = file.display().to_string();
         let mut found: Vec<Named> = self.names(&path).map(|word| Named::at(&path, word)).collect();
-        let tests = file.components().any(|part| part.as_os_str() == TESTS);
         for (number, line) in (1..).zip(text.lines()).filter(|(number, _)| added.holds(*number)) {
             let place = format!("{path}:{number}");
             for said in [Cow::Borrowed(line), self.escapes.replace_all(line, " ")] {
                 let names = self.names(&said).map(|word| Named::at(&place, word));
-                let ids = self.ids(&said).filter(|_| !tests).map(|word| Named::at(&place, word));
+                let ids = self
+                    .ids(&said)
+                    .filter(|_| part == Part::Code)
+                    .map(|word| Named::at(&place, word));
                 for word in names.chain(ids) {
                     if !found.contains(&word) {
                         found.push(word);

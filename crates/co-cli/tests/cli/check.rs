@@ -311,7 +311,7 @@ fn a_check_of_nothing_is_refused() {
 const NAME: &str = concat!("Love", "lace");
 
 /// Break: search the whole file, and the name that stood there before is told too; or leave out a new file, and its
-/// name passes.
+/// name passes; or take any folder called `tests` for a crate's own, and the id under `src/tests` passes.
 #[test]
 fn a_change_that_names_the_company_is_refused_before_any_step() {
     let checkout = Checkout::open();
@@ -327,13 +327,16 @@ fn a_change_that_names_the_company_is_refused_before_any_step() {
 
     checkout.library("base", &SOUND.replace("Its number.", &format!("The number of {NAME}.")));
     checkout.held("crates/base/src/new.rs", "//! As decided in P-0042.\n");
+    checkout.held("crates/base/src/tests/data.rs", "//! As decided in P-0042.\n");
+    checkout.held("crates/base/tests/data.rs", "//! As decided in P-0042.\n");
     checkout.write("README.md", &format!("The company of {NAME}.\n"));
     let ran = checkout.check(&[]);
 
     assert_ne!(ran.code, Some(0));
     assert_eq!(ran.out, "");
     let told = format!(
-        "nothing ran:\n  build/rust/crates/base/src/lib.rs:3: {NAME}\n  build/rust/crates/base/src/new.rs:1: P-0042\n\
+        "nothing ran:\n  build/rust/crates/base/src/lib.rs:3: {NAME}\n  build/rust/crates/base/src/new.rs:1: P-0042\n  \
+         build/rust/crates/base/src/tests/data.rs:1: P-0042\n\
          A name belongs"
     );
     assert!(ran.err.contains(&told), "{}", ran.err);
@@ -379,13 +382,18 @@ fn without_a_merge_base_every_file_is_searched_for_names() {
 mod names {
     use std::path::Path;
 
+    use co_cli::cmd::check::Part;
     use co_cli::cmd::check::names::Names;
     use co_cli::cmd::check::rules::Added;
 
     /// What a new file at `path` with `text` names, for a company of the words `ada` and `acme(?:-labs)?`.
     fn told(path: &str, text: &str) -> Vec<String> {
+        told_in(Part::Code, path, text)
+    }
+
+    fn told_in(part: Part, path: &str, text: &str) -> Vec<String> {
         let names = Names::of("ada\nacme(?:-labs)?\n", "ada/co").expect("the words");
-        let found = names.read(Path::new(path), text, &Added::Every);
+        let found = names.read(Path::new(path), part, text, &Added::Every);
         found.iter().map(ToString::to_string).collect()
     }
 
@@ -421,7 +429,7 @@ mod names {
         let text = "P-0001 T-0010 M-231000 P-42 X-1234\n";
         assert_eq!(told("src/a.rs", text), ["src/a.rs:1: T-0010", "src/a.rs:1: M-231000"]);
         assert_eq!(
-            told("crates/a/tests/a.rs", "T-0010 ada\n"),
+            told_in(Part::Tests, "crates/a/tests/a.rs", "T-0010 ada\n"),
             ["crates/a/tests/a.rs:1: ada"]
         );
     }
@@ -604,6 +612,7 @@ fn a_rules_hits_are_told_on_the_added_lines_alone_and_fail_nothing() {
 
 /// The rules over one new file, in a workspace whose one crate is `co-core`.
 mod rules {
+    use co_cli::cmd::check::Part;
     use co_cli::cmd::check::rules::{Added, Rules};
 
     use super::*;
@@ -613,7 +622,8 @@ mod rules {
 
     /// Each hint on the file at `path` as `<line>: <its first words>`, up to the colon.
     fn told(path: &str, text: &str) -> Vec<String> {
-        let hints = Rules::of(["co-core"]).read(Path::new(path), text, &Added::Every);
+        let part = if path == TEST { Part::Tests } else { Part::Code };
+        let hints = Rules::of(["co-core"]).read(Path::new(path), part, text, &Added::Every);
         let hints = hints.iter().map(ToString::to_string);
         hints
             .map(|hint| hint.trim_start_matches(path).trim_start_matches(':').to_owned())
@@ -776,7 +786,7 @@ fn third(root: &Path, at: u8) {}
         let diff = "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +0,0 @@\n-a\n-b\n@@ -4 +2 @@ fn a() {\n-c\n+@@ -1 +9 @@\n@@ -9,0 +8,2 @@\n+d\n+e\n";
         let added: Added = diff.parse().expect("the diff");
         let text = "pub(super) type A = u8;\n".repeat(10);
-        let hints = Rules::of([]).read(Path::new(SOURCE), &text, &added);
+        let hints = Rules::of([]).read(Path::new(SOURCE), Part::Code, &text, &added);
         let lines: Vec<String> = hints.iter().map(ToString::to_string).collect();
         assert_eq!(lines.len(), 3, "{lines:?}");
         for (hint, line) in lines.iter().zip([2, 8, 9]) {

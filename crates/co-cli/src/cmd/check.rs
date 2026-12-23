@@ -177,6 +177,26 @@ struct Member {
     needs: BTreeSet<String>,
 }
 
+impl Member {
+    /// The part of the crate that holds the file at `held`, from the workspace.
+    fn part(&self, held: &Path) -> Part {
+        if held.starts_with(self.folder.join(TESTS)) {
+            Part::Tests
+        } else {
+            Part::Code
+        }
+    }
+}
+
+/// The part of the workspace a file is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// A crate's own `tests` folder. One of that name under `src` is code.
+    Tests,
+    /// Everything else.
+    Code,
+}
+
 /// The files changed since the commit this branch shares with origin/main, from the checkout's root.
 struct Changed {
     /// That commit.
@@ -313,7 +333,7 @@ impl Checkout {
             }
             match fs::read(self.root.join(file)) {
                 // A new file that is empty or binary adds no line, and its path may still hold a name.
-                Ok(text) => found.extend(names.read(file, &String::from_utf8_lossy(&text), &added)),
+                Ok(text) => found.extend(names.read(file, self.part(file), &String::from_utf8_lossy(&text), &added)),
                 // Deleted, or another repository's folder, of which git lists the folder alone.
                 Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::IsADirectory) => {}
                 Err(e) => return Err(told(e.into())),
@@ -376,8 +396,10 @@ impl Checkout {
             };
             match self.member(file) {
                 Some(member) => {
-                    let tests = held.starts_with(member.folder.join(TESTS));
-                    let crates = if tests { &mut tested } else { &mut touched };
+                    let crates = match member.part(held) {
+                        Part::Tests => &mut tested,
+                        Part::Code => &mut touched,
+                    };
                     crates.insert(member.name.clone());
                 }
                 None => return Ok(Scope::Whole(Whole::Shared(file.clone()))),
@@ -418,6 +440,14 @@ impl Checkout {
         let readers = readers.split('\0').filter_map(|file| self.member(Path::new(file)));
         crates.extend(readers.map(|member| member.name.clone()));
         Ok(crates)
+    }
+
+    /// The part of the workspace that holds the file at `path`, from the root.
+    fn part(&self, path: &Path) -> Part {
+        match (path.strip_prefix(self.workspace), self.member(path)) {
+            (Ok(held), Some(member)) => member.part(held),
+            _ => Part::Code,
+        }
     }
 
     /// The crate that holds the file at `path`, from the root.
@@ -529,7 +559,7 @@ impl Checkout {
         if added.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(rules.read(file, &fs::read_to_string(self.root.join(file))?, added))
+        Ok(rules.read(file, self.part(file), &fs::read_to_string(self.root.join(file))?, added))
     }
 
     /// Runs `cargo <args>` over `scope` in the workspace, `rest` its last arguments.
