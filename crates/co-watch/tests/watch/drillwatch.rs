@@ -2,6 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
+use std::path::PathBuf;
 use std::slice;
 use std::time::Duration;
 
@@ -137,10 +138,34 @@ fn a_day_with_no_night_by_five_is_told_once() {
     assert_eq!(drill.pass("2026-12-20T04:00:00Z"), []);
 }
 
+/// Break: take a history that is not there for an empty one, and a company without a drill hears of it each day.
+#[test]
+fn a_company_that_never_had_a_history_hears_of_no_drill() {
+    let mut drill = Drill::new();
+
+    assert_eq!(drill.pass("2026-12-20T03:00:00Z"), []);
+    assert_eq!(drill.duty.follows(), Vec::<PathBuf>::new());
+}
+
+/// Break: take every history that is not there for one that never was, and nobody hears that the drill's folder went.
+#[test]
+fn a_history_that_is_gone_is_told_as_a_missed_night() {
+    let mut drill = Drill::new();
+    drill.passes("2026-12-19");
+    assert_eq!(drill.pass("2026-12-20T02:59:59Z"), []);
+    fs::remove_file(&drill.duty.history).expect("the history goes");
+
+    let tells = drill.pass("2026-12-20T03:00:00Z");
+
+    assert_eq!(tells.len(), 1, "{tells:?}");
+}
+
 /// Break: `every` counting a day from now, and a pass after a night's line puts off the look at 05:00.
 #[test]
 fn the_next_pass_is_at_five() {
-    let duty = Drill::new().duty;
+    let drill = Drill::new();
+    drill.passes("2026-12-19");
+    let duty = &drill.duty;
     let wait = |now: &str| duty.every(at(now));
 
     assert_eq!(wait("2026-12-20T02:01:00Z"), Duration::from_secs(59 * 60));

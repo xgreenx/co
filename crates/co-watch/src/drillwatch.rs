@@ -119,11 +119,11 @@ impl DrillWatch {
         }
     }
 
-    /// The history's text; a history no night wrote yet is empty.
-    fn text(&self) -> io::Result<String> {
+    /// The history's text; none where no night wrote one.
+    fn text(&self) -> io::Result<Option<String>> {
         match fs::read_to_string(&self.history) {
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-            read => read,
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            read => read.map(Some),
         }
     }
 }
@@ -147,11 +147,19 @@ impl Duty for DrillWatch {
     }
 
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.history.clone()]
+        match self.history.try_exists() {
+            Ok(false) => Vec::new(),
+            Ok(true) | Err(_) => vec![self.history.clone()],
+        }
     }
 
     fn pass(&mut self, told: &mut DrillTold, now: Timestamp) -> io::Result<Vec<Tell>> {
-        let text = self.text()?;
+        let text = match self.text()? {
+            Some(text) => text,
+            // A company that never had a history runs no drill; one whose history is gone misses its nights.
+            None if told.lines.is_none_or(|read| read == 0) => return Ok(Vec::new()),
+            None => String::new(),
+        };
         // A line still being written has no newline yet; the write that ends it brings the next pass.
         let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         let lines: Vec<&str> = whole.lines().collect();
