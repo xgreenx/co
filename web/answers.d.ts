@@ -391,7 +391,35 @@ export interface Parts {
   missed?: Missed | null
   notes?: Notes | null
   roles?: Roles | null
+  wishes?: Wishes | null
   look?: PageLook | null
+}
+
+/** `page.wishes`: what the owner wished for, in the list's order. */
+export interface Wishes {
+  wishes: Wish[]
+  /** How many plans that a wish names can't be read; such a wish keeps its written state. */
+  unread: number
+}
+
+export interface Wish {
+  number: number | null
+  /** An action is something the owner does on the page. */
+  kind: 'action' | 'wish'
+  /** The heading it stands under. */
+  section: string | null
+  wish: string
+  what: string | null
+  /** When the owner said it, in the list's words. */
+  said: string | null
+  /** How far it is, in the list's words; a dropped one says why. */
+  state: string
+  /** The list's own state, where the rows say otherwise; the same as `state` where every row is done. */
+  written: string | null
+  rows: { task: string; row: string; state: 'waiting' | 'held' | 'done' | 'dropped' }[]
+  /** The rows the list names and no plan has. */
+  lost: { task: string; row: string }[]
+  prs: Pick<TaskPr, 'owner' | 'repo' | 'number'>[]
 }
 
 /** `page.look`: how the page draws the company. The page looks each word up in a list of its own. */
