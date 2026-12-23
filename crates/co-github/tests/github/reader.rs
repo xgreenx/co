@@ -44,6 +44,38 @@ fn settled(title: &str, association: &str) -> String {
     )
 }
 
+/// A post of a person GitHub ties to the repository by `association`: a comment, or a review where `submitted`.
+fn post(association: &str, submitted: bool) -> String {
+    let rest = if submitted {
+        r#""submittedAt": "2026-11-01T10:00:00Z", "comments": {"totalCount": 0}"#
+    } else {
+        r#""createdAt": "2026-11-01T10:00:00Z""#
+    };
+    format!(
+        r#"{{"author": {{"login": "bo", "__typename": "User"}}, "authorAssociation": "{association}", "url": "c", "body": "Why?", {rest}}}"#
+    )
+}
+
+/// A PR of `activity.graphql` with one comment and one review: the ties of who opened it, commented and reviewed.
+fn activity([opener, commenter, reviewer]: [&str; 3]) -> String {
+    format!(
+        r#"{{"pullRequest": {{"author": {{"login": "cy", "__typename": "User"}}, "authorAssociation": "{opener}",
+            "commits": {{"nodes": []}}, "comments": {{"nodes": [{}]}}, "reviews": {{"nodes": [{}]}}}}}}"#,
+        post(commenter, false),
+        post(reviewer, true)
+    )
+}
+
+/// An open PR of `head.graphql` by a person GitHub ties to the repository by `association`.
+fn head(association: &str) -> String {
+    format!(
+        r#"{{"pullRequest": {{"headRefOid": "cccccccccccccccccccccccccccccccccccccccc", "additions": 1, "deletions": 0,
+            "changedFiles": 1, "state": "OPEN", "isDraft": false, "author": {{"login": "bo", "__typename": "User"}},
+            "authorAssociation": "{association}", "baseRefName": "main", "timelineItems": {{"nodes": []}},
+            "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#
+    )
+}
+
 /// GitHub's answer for the PRs of one query, in its order.
 fn batch(prs: &[String]) -> Answer {
     let fields: Vec<String> = prs
@@ -95,6 +127,33 @@ fn whom_the_app_takes_for_an_outsider_the_other_login_is_asked_of() {
         );
         assert!(read.values().all(|pr| !pr.title.outside), "{stranger}");
     }
+}
+
+/// Break: ask only who opened the PR, only the comments, or only the reviews; the note of a colleague is then an
+/// outsider's.
+#[test]
+fn a_poster_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
+    let member = "MEMBER";
+    for ties in [
+        ["NONE", member, member],
+        [member, "NONE", member],
+        [member, member, "NONE"],
+    ] {
+        let script = ScriptedGh::new(&[batch(&[activity(ties)]), batch(&[activity([member; 3])])]);
+        let read = reads(&script).activity(&prs(&[URL])).expect("the activity");
+        assert_eq!(script.tokens(), [APP, HOLDER], "{ties:?}");
+        let notes: Vec<bool> = read.values().flat_map(|pr| &pr.notes).map(|note| note.member).collect();
+        assert_eq!(notes, [true, true], "{ties:?}");
+    }
+}
+
+/// Break: take the App's word, and the head is an outsider's.
+#[test]
+fn a_heads_opener_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
+    let script = ScriptedGh::new(&[batch(&[head("CONTRIBUTOR")]), batch(&[head("MEMBER")])]);
+    let read = reads(&script).heads(&prs(&[URL])).expect("the head");
+    assert_eq!(script.tokens(), [APP, HOLDER]);
+    assert!(read.values().all(|head| head.member));
 }
 
 /// The checks of a head hold commit statuses, which no token of the App's reads: they would read as none, and a red PR

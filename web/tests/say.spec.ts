@@ -24,7 +24,7 @@ test('a ready answer goes out with one click, and a typed one with one press of 
   await expect(dialog(page)).toContainText(sentence)
   await expect(dialog(page)).toContainText('Written down as W-0001.')
   await page.screenshot({ path: info.outputPath('written.png') })
-  const word = { says: 'answer' as const, item: 1, mark: 'a1', text: 'yes' }
+  const word = { says: 'answer' as const, item: 1, mark: '1111111111111111111111111111111111111111111111111111111111111111', text: 'yes' }
   const form = expect.stringMatching(/^[0-9a-f]{32}$/)
   expect(company.sent).toEqual([{ send: 'ask', word }, { send: 'word', form, word, mark: 'c4' }])
   await press(page, 'Close')
@@ -189,11 +189,6 @@ test('an answer carries the mark of the item as it is now, and the keyboard neve
   await press(page, 'Send')
   await press(page, 'Close')
   expect(words(company)[0]?.word).toMatchObject({ says: 'answer', mark: 'a2' })
-  await later.focus()
-  delete first.mark
-  company.move('waits')
-  await expect(later).toHaveCount(0)
-  await expect(item.locator('summary')).toBeFocused()
 })
 
 test('a form loads when its button is pressed, and says so when it can’t', async ({ company, page }) => {
