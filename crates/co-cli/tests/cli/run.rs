@@ -186,7 +186,7 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     let link = "https://github.com/ada/engine/actions/runs/7";
     assert!(
         said.starts_with(&format!(
-            "not queued: the same files passed on GitHub, on Linux: {link}\n"
+            "not queued: on GitHub, on Linux, with the commit merged into its base, all passed: {link}\n"
         )),
         "{said}"
     );
@@ -200,6 +200,17 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     assert!(said.contains("GitHub has not tested these files"), "{said}");
     case.ended(2);
     assert_eq!(case.journal(), "cargo test\ncargo test\n");
+}
+
+/// Break: ask GitHub for a measurement too, and it ends without a number.
+#[test]
+fn a_run_that_goes_alone_never_takes_githubs_answer() {
+    let case = Case::new();
+    case.checked("success");
+    let said = case.passes("ada", &["add", "--front", "measurement", "--", "cargo", "test"]);
+    assert!(said.starts_with("run 1 waits"), "{said}");
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test\n");
 }
 
 #[test]

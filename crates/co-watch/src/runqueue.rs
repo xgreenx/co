@@ -1,11 +1,15 @@
 //! What GitHub's checks say of a run the machine's queue was asked for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use co_core::{Ci, NamedTests, Repo, RunRef, Sha};
 use co_github::{Conclusion, GitHub, GitHubError, JobAttempt, RunEvent};
-use co_run::Results;
+
+use crate::runwatch::{JobLog, Results};
+
+/// How many tests an answer names.
+const FEW: usize = 3;
 
 /// A command whose commit GitHub's jobs may have tested.
 #[derive(Clone, Copy, Debug)]
@@ -34,7 +38,7 @@ pub enum Said {
         /// The failed jobs.
         jobs: Vec<String>,
     },
-    /// They ended without an answer, such as cancelled ones, or their log has none of the tests.
+    /// They ended without an answer, such as cancelled ones, or their log lacks a test that the command names.
     Silent(RunRef),
     /// No pull request has the commit.
     Unseen,
@@ -45,22 +49,33 @@ pub enum Said {
 pub struct Answer {
     /// The workflow run.
     pub run: RunRef,
-    /// The tests that failed; none when all passed.
-    pub failed: Vec<String>,
+    /// How the tests that the command names ended; none for a command that names none, whose jobs all passed.
+    pub tests: Option<Results>,
+}
+
+/// The first few names of a list, and how many more it has.
+struct Few<'a>(&'a BTreeSet<String>);
+
+impl fmt::Display for Few<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.0.iter().take(FEW).map(String::as_str).collect();
+        f.write_str(&names.join(", "))?;
+        match self.0.len().saturating_sub(FEW) {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
 }
 
 impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.failed.is_empty() {
-            write!(f, "passed on GitHub, on Linux: {}", self.run)
-        } else {
-            write!(
-                f,
-                "failed on GitHub, on Linux: {}: {}",
-                self.failed.join(", "),
-                self.run
-            )
+        f.write_str("on GitHub, on Linux, with the commit merged into its base, ")?;
+        match &self.tests {
+            None => f.write_str("all passed")?,
+            Some(Results { passed, failed }) if failed.is_empty() => write!(f, "these passed: {}", Few(passed))?,
+            Some(Results { failed, .. }) => write!(f, "these failed: {}", Few(failed))?,
         }
+        write!(f, ": {}", self.run)
     }
 }
 
@@ -100,26 +115,30 @@ impl Asked<'_> {
 
     fn of(&self, run: RunRef, jobs: &BTreeMap<String, JobAttempt>, github: &dyn GitHub) -> Result<Said, GitHubError> {
         let check = jobs.get(&self.ci.check).and_then(|job| job.conclusion.as_ref());
-        // Its log tells a test that passed from one that no job ran.
-        let named = NamedTests::of(self.command);
-        if let (Some(named), Some(tests)) = (&named, self.tests(jobs)) {
-            match tests.conclusion {
-                None => return Ok(Said::Going(run)),
+        // The log alone tells a test that passed from one that no job ran.
+        if let Some(named) = NamedTests::of(self.command) {
+            let Some(tests) = self.tests(jobs) else {
+                return Ok(Said::Silent(run));
+            };
+            return Ok(match tests.conclusion {
+                None => Said::Going(run),
                 Some(Conclusion::Success | Conclusion::Failure) => {
                     let log = github.job_log(self.repo, tests.id)?;
-                    return Ok(match Results::of(named, &log) {
-                        Some(Results { failed, .. }) => Said::Answered(Answer { run, failed }),
-                        None => Said::Silent(run),
-                    });
+                    JobLog(&log).results(&named).map_or_else(
+                        || Said::Silent(run.clone()),
+                        |results| {
+                            Said::Answered(Answer {
+                                run: run.clone(),
+                                tests: Some(results),
+                            })
+                        },
+                    )
                 }
-                Some(_) => return Ok(Said::Silent(run)),
-            }
+                Some(_) => Said::Silent(run),
+            });
         }
         if check == Some(&Conclusion::Success) {
-            return Ok(Said::Answered(Answer {
-                run,
-                failed: Vec::new(),
-            }));
+            return Ok(Said::Answered(Answer { run, tests: None }));
         }
         if check.is_none() {
             return Ok(Said::Going(run));

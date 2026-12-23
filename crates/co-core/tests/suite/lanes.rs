@@ -118,24 +118,35 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     assert_eq!(check("ada/other", "cargo test -p engine"), None);
 }
 
+/// Break: read one crate or one suite alone, and `cargo test only_on_macos` counts as a run that names nothing.
 #[test]
-fn tests_are_named_where_no_option_changes_what_runs() {
-    let named = NamedTests::of(&words("cargo test --locked -p engine turns -- --nocapture stops"));
-    let named = named.expect("tests");
-    assert_eq!(named.package, "engine");
-    assert_eq!(named.names, ["turns", "stops"]);
-    let named = NamedTests::of(&words("cargo test -p engine --test suite turns")).expect("tests");
-    assert_eq!(named.suite.as_deref(), Some("suite"));
+fn a_command_that_picks_tests_says_which() {
+    for (line, packages, suites, names) in [
+        (
+            "cargo test --locked -p engine turns -- --nocapture stops",
+            "engine",
+            "",
+            "turns stops",
+        ),
+        ("cargo test turns", "", "", "turns"),
+        ("cargo test --workspace turns", "", "", "turns"),
+        ("cargo test -p engine -p wheel turns", "engine wheel", "", "turns"),
+        ("cargo test --test suite --test other turns", "", "suite other", "turns"),
+        ("cargo test -p engine --test suite", "engine", "suite", ""),
+        ("cargo nextest run -p engine turns", "engine", "", "turns"),
+    ] {
+        let named = NamedTests {
+            packages: words(packages),
+            suites: words(suites),
+            names: words(names),
+        };
+        assert_eq!(NamedTests::of(&words(line)), Some(named), "{line}");
+    }
     for line in [
         "cargo test -p engine",
-        "cargo test turns",
-        "cargo test -p engine -p wheel turns",
-        "cargo check -p engine turns",
-        "cargo test -p engine turns -- --ignored",
-        "cargo test -p engine turns -- --exact",
-        "cargo test -p engine --features slow turns",
-        "cargo test -p engine --release turns",
-        "cargo test -p engine --test suite --test other turns",
+        "cargo test --locked",
+        "cargo nextest run",
+        "cargo check -p engine",
     ] {
         assert_eq!(NamedTests::of(&words(line)), None, "{line}");
     }

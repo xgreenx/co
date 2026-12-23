@@ -90,7 +90,7 @@ pub enum End {
     Unstarted(String),
     /// Its repository's script found that nothing may run now, such as on a full disk; its output says why.
     Refused,
-    /// GitHub had tested the same files when its turn came, and said this.
+    /// GitHub had tested its commit when its turn came, and said this.
     Answered(String),
     /// A hold reached its time.
     Released,

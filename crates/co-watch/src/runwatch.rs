@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{EveryLine, MANAGER, Repo, pattern};
+use co_core::{EveryLine, MANAGER, NamedTests, Repo, pattern};
 use co_github::github::GitHub;
 use co_github::{
     Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
@@ -39,12 +39,16 @@ const RUN_LINES: usize = 20;
 /// What a held row's failure adds: its alert holds over several runs and has no task yet.
 /// A job log line's timestamp prefix, as GitHub writes it.
 static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
-/// A failed test as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`, or cargo's own runner,
-/// `test module::test ... FAILED`; and the page clippy names for a lint, `…/index.html#lint`. Only what a crate, a
-/// binary and a path of modules hold: a pull request's own test prints what it likes, and a name goes into a message.
-static FAILURE: LazyLock<Regex> = pattern!(
-    r"^\s*(?:FAIL|TIMEOUT|ABORT|SIG[A-Z]+) \[[^\]]*\] (?:\([\d/ ]+\) )?([\w-]+(?:::[\w/-]+)? [\w:]+)$|^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$"
-);
+/// A test's end as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`: its status, its crate, its
+/// binary and its name. `[> 60.000s]` is of a test that goes on. Only what a crate, a binary and a path of modules hold:
+/// a pull request's own test prints what it likes, and a name goes into a message.
+static RESULT: LazyLock<Regex> =
+    pattern!(r"^\s*([A-Z][A-Z0-9 +-]*?) \[ *[\d.]+s\] (?:\([\d/ ]+\) )?([\w-]+)(?:::([\w/-]+))? ([\w:]+)$");
+/// A failed test as cargo's own runner prints it, `test module::test ... FAILED`; and the page clippy names for a lint,
+/// `…/index.html#lint`.
+static FAILURE: LazyLock<Regex> = pattern!(r"^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$");
+/// The statuses of a test that passed; one that leaves a process behind passes too.
+const PASSED: [&str; 2] = ["PASS", "LEAK"];
 /// A failed page test as Playwright lists it, `  1) [browser] › file:line:column › title`. Its title is free text.
 static PAGE_FAILURE: LazyLock<Regex> = pattern!(r"^\s+\d+\) \[([\w -]+)\] › ([\w./-]+\.[cm]?[jt]sx?):\d+:\d+ › ");
 /// A crate cargo gave up on, as its last line of it names it.
@@ -393,6 +397,55 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
     }
 }
 
+/// How one test ended.
+struct TestEnd {
+    package: String,
+    /// Its test program; none for the crate's own.
+    suite: Option<String>,
+    name: String,
+    passed: bool,
+}
+
+impl TestEnd {
+    /// The end that a log line without its stamp and colours tells of.
+    fn of(line: &str) -> Option<TestEnd> {
+        let found = RESULT.captures(line)?;
+        Some(TestEnd {
+            package: found[2].to_owned(),
+            suite: found.get(3).map(|suite| suite.as_str().to_owned()),
+            name: found[4].to_owned(),
+            passed: PASSED.contains(&&found[1]),
+        })
+    }
+
+    /// Whether `named` picks it.
+    fn is_of(&self, named: &NamedTests) -> bool {
+        let suite = |asked: &String| self.suite.as_ref() == Some(asked);
+        (named.packages.is_empty() || named.packages.contains(&self.package))
+            && (named.suites.is_empty() || named.suites.iter().any(suite))
+            && (named.names.is_empty() || named.names.iter().any(|part| self.name.contains(part)))
+    }
+}
+
+impl fmt::Display for TestEnd {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.package)?;
+        if let Some(suite) = &self.suite {
+            write!(f, "::{suite}")?;
+        }
+        write!(f, " {}", self.name)
+    }
+}
+
+/// The results of the tests a command picks, each as `engine::suite turns::first`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Results {
+    /// Those that passed.
+    pub passed: BTreeSet<String>,
+    /// Those that did not.
+    pub failed: BTreeSet<String>,
+}
+
 /// A job log: the output of each of its steps between GitHub's own lines.
 pub struct JobLog<'a>(pub &'a str);
 
@@ -403,7 +456,11 @@ impl JobLog<'_> {
         let (mut failures, mut unbuilt) = (BTreeSet::new(), BTreeSet::new());
         for raw in self.0.every_line() {
             let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
-            if let Some(found) = FAILURE.captures(&line) {
+            if let Some(end) = TestEnd::of(&line) {
+                if !end.passed {
+                    failures.insert(end.to_string());
+                }
+            } else if let Some(found) = FAILURE.captures(&line) {
                 failures.extend(found.iter().skip(1).flatten().map(|name| name.as_str().to_owned()));
             } else if let Some(found) = PAGE_FAILURE.captures(&line) {
                 failures.insert(format!("{} in {}", &found[2], &found[1]));
@@ -415,6 +472,38 @@ impl JobLog<'_> {
             names.retain(|name| name.len() <= NAME);
         }
         if failures.is_empty() { unbuilt } else { failures }
+    }
+
+    /// How the tests that `named` picks ended; none where a crate, a suite or a name of it has no test here, since the
+    /// job never ran what it means.
+    pub fn results(&self, named: &NamedTests) -> Option<Results> {
+        let ends = self.0.every_line().filter_map(|raw| {
+            let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
+            TestEnd::of(&line).filter(|end| end.is_of(named))
+        });
+        let ends: Vec<TestEnd> = ends.collect();
+        let seen = named
+            .packages
+            .iter()
+            .all(|asked| ends.iter().any(|end| end.package == *asked))
+            && named
+                .suites
+                .iter()
+                .all(|asked| ends.iter().any(|end| end.suite.as_ref() == Some(asked)))
+            && named
+                .names
+                .iter()
+                .all(|asked| ends.iter().any(|end| end.name.contains(asked)));
+        if !seen || ends.is_empty() {
+            return None;
+        }
+        let (passed, failed): (Vec<_>, Vec<_>) = ends.iter().partition(|end| end.passed);
+        // A summary at the end names a failed test again.
+        let once = |ends: Vec<&TestEnd>| ends.into_iter().map(TestEnd::to_string).collect::<BTreeSet<_>>();
+        Some(Results {
+            passed: once(passed),
+            failed: once(failed),
+        })
     }
 
     /// The last [`STEP_LINES`] output lines of each step that ended in `##[error]`, without GitHub's timestamps,

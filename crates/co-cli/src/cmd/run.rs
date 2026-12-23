@@ -196,8 +196,12 @@ impl<'c, 'e> Queue<'c, 'e> {
         place.hand_to(command.args(["run", TURN]).arg(entry))
     }
 
-    /// What GitHub's jobs say of the run; none where only this machine answers it.
+    /// What GitHub's jobs say of the run; none where only this machine answers it, as it does a run that goes alone: its
+    /// result is this machine's time.
     fn github(&self, what: &What) -> Result<Option<Said>, Refusal> {
+        if what.alone {
+            return Ok(None);
+        }
         let (Some(repo), None) = (&what.repo, &what.mac) else {
             return Ok(None);
         };
@@ -236,14 +240,19 @@ impl fmt::Display for Told {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
             Ok(None) => Ok(()),
-            Ok(Some(Said::Answered(answer))) => writeln!(f, "the same files {answer}"),
+            Ok(Some(Said::Answered(answer))) => writeln!(f, "{answer}"),
             Ok(Some(Said::Going(run))) => {
-                writeln!(f, "GitHub tests the same files now, and its answer ends this run: {run}")
+                writeln!(
+                    f,
+                    "GitHub tests this commit, merged into its base, now; its answer ends this run if it comes before the turn: {run}"
+                )
             }
             Ok(Some(Said::Red { run, jobs })) => writeln!(f, "GitHub's jobs failed: {}: {run}", jobs.join(", ")),
             Ok(Some(Said::Silent(run))) => writeln!(f, "GitHub's jobs gave no answer to it: {run}"),
             Ok(Some(Said::Unseen)) => {
-                f.write_str("GitHub has not tested these files: commit them and push a draft pull request, and its answer ends this run\n")
+                f.write_str(
+                    "GitHub has not tested these files: commit them and push a draft pull request; its answer ends this run if it comes before the turn\n",
+                )
             }
             Err(error) => writeln!(f, "GitHub did not say whether it tested these files: {error}"),
         }
@@ -281,7 +290,7 @@ impl AddArgs {
         let github = match queue.github(&what) {
             Ok(Some(Said::Answered(answer))) => {
                 return Ok(format!(
-                    "not queued: the same files {answer}\n`--mac \"<why>\"` runs them here all the same\n"
+                    "not queued: {answer}\n`--mac \"<why>\"` runs them here all the same\n"
                 ));
             }
             said => Told(said).to_string(),
