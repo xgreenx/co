@@ -138,6 +138,7 @@ fn question(what: &str) -> Item {
         link: None,
         since: at("2026-12-23T10:00:00+00:00"),
         details: None,
+        button: None,
     }
 }
 
