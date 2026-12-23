@@ -276,7 +276,7 @@ impl Company {
         self.log(task.id, at, LEAD, step.into())?;
         if let Some(to) = task.orbit {
             let placed = format!("2026-05-0{}T08:00:00+00:00", nth + 1);
-            self.log(task.id, &placed, LEAD, Moved { to }.into())?;
+            self.log(task.id, &placed, LEAD, Moved { to, word: None }.into())?;
         }
         let folder = self.tasks().join(task.id);
         if let Some(goal) = task.goal {
