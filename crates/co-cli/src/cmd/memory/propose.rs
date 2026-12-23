@@ -9,7 +9,7 @@ mod told;
 mod witness;
 
 use std::error::Error;
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, iter};
 
