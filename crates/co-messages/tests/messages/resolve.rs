@@ -9,14 +9,15 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::details::{Details, Draft};
 use co_core::{At, Clock, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Link, ListRoute, Recommend};
+use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Link, ListRoute};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, RunNow, Sent, Until, Wake};
+use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Sent, Until, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
@@ -176,6 +177,22 @@ struct Desk {
     runs: Arc<Mutex<BTreeMap<u64, RunNow>>>,
 }
 
+/// Details that leave nothing out.
+fn whole() -> Draft {
+    let choices = ["yes: it goes live", "no: it waits"].map(|choice| choice.parse().expect("a choice"));
+    Draft {
+        task: Some("T-0001".parse().expect("a task")),
+        step: Some("Drawn.".to_owned()),
+        why: Some("The printer waits.".to_owned()),
+        act: Some(vec!["Open it.".to_owned(), "Press it.".to_owned()]),
+        because: Some("It is cheaper.".to_owned()),
+        choices: Some(choices.into()),
+        takes: Some(Duration::from_secs(300)),
+        undo: Some("Until it prints.".to_owned()),
+        holds: None,
+    }
+}
+
 /// The owner's list, asked of a desk.
 trait OwnersList {
     /// `who`'s item to do `what`, which waits on `link`, its number.
@@ -192,7 +209,8 @@ impl OwnersList for Desk {
     fn add(&self, who: &'static str, what: &str, link: Option<&str>) -> Result<u32, String> {
         let add = Add {
             what: what.to_owned(),
-            recommend: Recommend::Yes,
+            recommend: "yes".parse().expect("an answer"),
+            details: whole(),
             link: link.map(|link| {
                 link.parse()
                     .map_or_else(|_| Link::Run(link.parse().expect("a run")), Link::PullRequest)
@@ -242,6 +260,104 @@ fn only_a_manager_adds_an_item_or_takes_one_off() {
         assert_eq!(done.map(|item| item.n), Err(refused.to_owned()));
     }
     assert_eq!(desk.listed(BOSS), [1]);
+}
+
+/// Break: take a new item without its details, as a `co` older than them sends it, and the owner has to ask back.
+#[test]
+fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
+    let desk = Desk::new();
+    let add = |details| {
+        let add = Add {
+            what: "Merge the menu.".to_owned(),
+            recommend: "yes".parse().expect("an answer"),
+            link: None,
+            details,
+        };
+        Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
+    };
+    let refused = add(Draft::default()).expect_err("no details");
+    let all = "--task, --step, --why, --act, --because, --choice, --takes, --undo";
+    assert!(refused.contains(all), "{refused}");
+    for (details, said) in [
+        (
+            Draft {
+                why: Some("One.\nTwo.".to_owned()),
+                ..whole()
+            },
+            "one line",
+        ),
+        (
+            Draft {
+                holds: Some(vec!["nobody".parse().expect("a name")]),
+                ..whole()
+            },
+            "nobody",
+        ),
+    ] {
+        let refused = add(details).expect_err("a refusal");
+        assert!(refused.contains(said), "{refused}");
+    }
+    assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
+}
+
+/// Break: log the edit as a new item, and its number, its adder or its moment changes; or fold no edit, and the next
+/// start loses it.
+#[test]
+fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
+    let desk = Desk::new();
+    let old = Record::Awaited(Awaited {
+        n: 1,
+        by: BOSS.to_owned(),
+        at: desk.at(),
+        what: "Merge the menu.".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        run: None,
+        details: None,
+    });
+    let logged = desk.room.append(|_| Ok::<_, Refusal>((vec![old], ())), |_, ()| ());
+    logged.expect("an old item");
+    let added = desk.at();
+    desk.wind(SignedDuration::from_mins(5));
+
+    let edit = |who, n, details| {
+        let edit = Edit {
+            n,
+            what: None,
+            recommend: None,
+            details,
+        };
+        Desk::ask::<EditRoute, _>(desk.sending.clone(), who, &edit)
+    };
+    let part = || Draft {
+        why: Some("The printer waits.".to_owned()),
+        ..Draft::default()
+    };
+    let refused = edit(BOSS, 1, part()).expect_err("an old item holds no other detail");
+    assert!(refused.contains("--task, --step, --act"), "{refused}");
+    assert!(edit(ME, 1, whole()).expect_err("no manager").contains("a manager's"));
+    assert!(edit(BOSS, 2, whole()).expect_err("no item").contains("no item 2"));
+
+    let held = Draft {
+        holds: Some(vec!["other".parse().expect("a member")]),
+        ..whole()
+    };
+    edit(BOSS, 1, held).expect("whole details");
+    let later = Draft {
+        why: Some("The printer left.".to_owned()),
+        ..Draft::default()
+    };
+    let item = edit(BOSS, 1, later).expect("one detail of whole ones");
+    assert_eq!((item.n, item.what.as_str(), item.since), (1, "Merge the menu.", added));
+    let Some(Details { why, step, holds, .. }) = &item.details else {
+        panic!("no details: {item:?}");
+    };
+    assert_eq!(
+        (why.as_str(), step.as_str(), holds.len()),
+        ("The printer left.", "Drawn.", 1)
+    );
+    let listed = Desk::ask::<ListRoute, _>(desk.sending.clone(), ME, &()).expect("the list");
+    assert_eq!(listed, [item]);
 }
 
 /// PR 13 merged, PR 14 does not read. Break: log the item before the read, and one that nothing ends stands there.

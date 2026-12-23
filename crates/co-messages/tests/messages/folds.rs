@@ -347,6 +347,7 @@ impl Queues {
                 | Record::Gated(_)
                 | Record::Ungated(_)
                 | Record::Awaited(_)
+                | Record::AwaitedEdited(_)
                 | Record::AwaitedDone(_)
                 | Record::AwaitedRunDone(_)
                 | Record::RunEnded(_) => {}

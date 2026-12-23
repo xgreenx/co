@@ -1,0 +1,305 @@
+//! All the owner needs to decide on what waits for them: the task and its step, the situation, what to do and what
+//! follows, how long it takes, how it is undone, and what stands still until then.
+
+use std::fmt;
+use std::str::FromStr;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{MemberName, OneLine as _, Refusal, TaskId};
+
+/// What the owner reads of an item that waits for them, whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Details {
+    /// The task it belongs to.
+    pub task: TaskId,
+    /// Where the task stands.
+    pub step: String,
+    /// The situation.
+    pub why: String,
+    /// What the owner does, one entry a click.
+    pub act: Vec<String>,
+    /// Why the manager advises it.
+    pub because: String,
+    /// The answers the owner can give, each with what follows it: two or more, the recommended one among them.
+    pub choices: Vec<Choice>,
+    /// How long it takes the owner.
+    #[serde(with = "jiff::fmt::serde::unsigned_duration::friendly::compact::required")]
+    pub takes: Duration,
+    /// How it is taken back, or that it can't be.
+    pub undo: String,
+    /// What stands still until the owner answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holds: Vec<Hold>,
+}
+
+/// An answer the owner can give, in a word or a few: `yes`, `no`, `the second draft`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Say(String);
+
+impl Say {
+    /// The most characters it has.
+    pub const LONGEST: usize = 40;
+
+    /// The answer's words.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A text that is no answer to choose.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is no answer to choose: one line of 1 to {max} characters without a colon", max = Say::LONGEST)]
+pub struct SayError(String);
+
+impl FromStr for Say {
+    type Err = SayError;
+
+    fn from_str(text: &str) -> Result<Say, SayError> {
+        let said = text.trim();
+        let long = said.chars().count() > Say::LONGEST;
+        match said.is_empty() || long || said.contains(':') || !said.is_one_line() {
+            true => Err(SayError(text.to_owned())),
+            false => Ok(Say(said.to_owned())),
+        }
+    }
+}
+
+impl TryFrom<String> for Say {
+    type Error = SayError;
+
+    fn try_from(text: String) -> Result<Say, SayError> {
+        text.parse()
+    }
+}
+
+impl From<Say> for String {
+    fn from(say: Say) -> String {
+        say.0
+    }
+}
+
+impl fmt::Display for Say {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// One answer the owner can give and what follows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    /// The answer.
+    pub say: Say,
+    /// What follows it.
+    pub then: String,
+}
+
+/// A text that gives no answer with what follows it.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ChoiceError {
+    /// No colon, or nothing after it.
+    #[error("{0:?} does not say what follows the answer: write it as `yes: the menu goes live`")]
+    Then(String),
+    /// The answer before the colon is none.
+    #[error(transparent)]
+    Say(#[from] SayError),
+}
+
+impl FromStr for Choice {
+    type Err = ChoiceError;
+
+    fn from_str(text: &str) -> Result<Choice, ChoiceError> {
+        let (say, then) = text
+            .split_once(':')
+            .map(|(say, then)| (say, then.trim()))
+            .filter(|(_, then)| !then.is_empty())
+            .ok_or_else(|| ChoiceError::Then(text.to_owned()))?;
+        Ok(Choice {
+            say: say.parse()?,
+            then: then.to_owned(),
+        })
+    }
+}
+
+impl Choice {
+    /// Refused unless `choices` are two answers or more, each given once, `recommended` among them.
+    fn offered(choices: &[Choice], recommended: &Say) -> Result<(), DraftError> {
+        let mut said: Vec<&str> = choices.iter().map(|choice| choice.say.as_str()).collect();
+        said.sort_unstable();
+        let given = said.len();
+        said.dedup();
+        if given < 2 || said.len() < given {
+            return Err(DraftError::Choices);
+        }
+        match said.contains(&recommended.as_str()) {
+            true => Ok(()),
+            false => Err(DraftError::Recommended(recommended.to_string(), said.join(", "))),
+        }
+    }
+}
+
+impl fmt::Display for Choice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.say, self.then)
+    }
+}
+
+/// What stands still until the owner answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hold {
+    /// A member.
+    Member(MemberName),
+    /// A row of a task's plan.
+    Row {
+        /// The task.
+        task: TaskId,
+        /// The row's name.
+        row: String,
+    },
+}
+
+/// A text that names neither a member nor a task's row.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is neither a member, such as `ada`, nor a task's row, such as `T-0001/Menu`")]
+pub struct HoldError(String);
+
+impl FromStr for Hold {
+    type Err = HoldError;
+
+    fn from_str(text: &str) -> Result<Hold, HoldError> {
+        let refused = || HoldError(text.to_owned());
+        match text.split_once('/') {
+            Some((task, row)) if !row.is_empty() && !row.contains(char::is_whitespace) => Ok(Hold::Row {
+                task: task.parse().map_err(|_| refused())?,
+                row: row.to_owned(),
+            }),
+            None if text.parse::<TaskId>().is_err() => text.parse().map(Hold::Member).map_err(|_| refused()),
+            _ => Err(refused()),
+        }
+    }
+}
+
+impl fmt::Display for Hold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Hold::Member(name) => name.fmt(f),
+            Hold::Row { task, row } => write!(f, "{task}/{row}"),
+        }
+    }
+}
+
+/// [`Details`] as a command gives them: each one it leaves out is none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Draft {
+    /// [`Details::task`].
+    pub task: Option<TaskId>,
+    /// [`Details::step`].
+    pub step: Option<String>,
+    /// [`Details::why`].
+    pub why: Option<String>,
+    /// [`Details::act`].
+    pub act: Option<Vec<String>>,
+    /// [`Details::because`].
+    pub because: Option<String>,
+    /// [`Details::choices`].
+    pub choices: Option<Vec<Choice>>,
+    /// [`Details::takes`].
+    pub takes: Option<Duration>,
+    /// [`Details::undo`].
+    pub undo: Option<String>,
+    /// [`Details::holds`]; an empty one takes the held ones away.
+    pub holds: Option<Vec<Hold>>,
+}
+
+/// Why a draft gives no whole details.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DraftError {
+    /// Every detail it leaves out, by its option.
+    #[error("the owner needs more to decide, and nothing was recorded; add {}", .0.join(", "))]
+    Missing(Vec<&'static str>),
+    /// Fewer than two answers, or one given twice.
+    #[error("the owner chooses between two answers or more, each given once: `--choice \"yes: …\" --choice \"no: …\"`")]
+    Choices,
+    /// The recommended answer is none of them.
+    #[error("the recommended answer {0:?} is none of the choices: {1}")]
+    Recommended(String, String),
+}
+
+impl From<DraftError> for Refusal {
+    fn from(error: DraftError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
+/// The details found missing so far, by their options.
+#[derive(Default)]
+struct Missing(Vec<&'static str>);
+
+impl Missing {
+    /// `value`, or `option` noted as missing.
+    fn unless<T>(&mut self, option: &'static str, value: Option<T>) -> Option<T> {
+        if value.is_none() {
+            self.0.push(option);
+        }
+        value
+    }
+
+    /// The text given, else the held one; a blank one is missing.
+    fn text(&mut self, option: &'static str, given: Option<String>, held: Option<&String>) -> Option<String> {
+        let text = given.map_or_else(|| held.cloned(), |given| Some(given.trim().to_owned()));
+        self.unless(option, text.filter(|text| !text.is_empty()))
+    }
+}
+
+impl Draft {
+    /// Each text it gives.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        [&self.step, &self.why, &self.because, &self.undo]
+            .into_iter()
+            .flatten()
+            .chain(self.act.iter().flatten())
+            .map(String::as_str)
+            .chain(self.choices.iter().flatten().map(|choice| choice.then.as_str()))
+    }
+
+    /// The details it gives, and `held`'s where it gives none; refused unless they are whole, with every one still
+    /// missing, and unless `recommended` is one of the choices.
+    pub fn over(self, held: Option<&Details>, recommended: &Say) -> Result<Details, DraftError> {
+        let mut missing = Missing::default();
+        let task = missing.unless("--task", self.task.or_else(|| held.map(|held| held.task.clone())));
+        let step = missing.text("--step", self.step, held.map(|held| &held.step));
+        let why = missing.text("--why", self.why, held.map(|held| &held.why));
+        let act = self.act.or_else(|| held.map(|held| held.act.clone()));
+        let act = act.map(|act| act.iter().map(|click| click.trim().to_owned()).collect::<Vec<_>>());
+        let whole = |act: &Vec<String>| !act.is_empty() && act.iter().all(|click| !click.is_empty());
+        let act = missing.unless("--act", act.filter(whole));
+        let because = missing.text("--because", self.because, held.map(|held| &held.because));
+        let choices = self.choices.or_else(|| held.map(|held| held.choices.clone()));
+        let choices = missing.unless("--choice", choices.filter(|choices| !choices.is_empty()));
+        let takes = self.takes.or_else(|| held.map(|held| held.takes));
+        let takes = missing.unless("--takes", takes.filter(|takes| !takes.is_zero()));
+        let undo = missing.text("--undo", self.undo, held.map(|held| &held.undo));
+        let holds = self.holds.or_else(|| held.map(|held| held.holds.clone()));
+        match (task, step, why, act, because, choices, takes, undo) {
+            (Some(task), Some(step), Some(why), Some(act), Some(because), Some(choices), Some(takes), Some(undo)) => {
+                Choice::offered(&choices, recommended)?;
+                Ok(Details {
+                    task,
+                    step,
+                    why,
+                    act,
+                    because,
+                    choices,
+                    takes,
+                    undo,
+                    holds: holds.unwrap_or_default(),
+                })
+            }
+            _ => Err(DraftError::Missing(missing.0)),
+        }
+    }
+}

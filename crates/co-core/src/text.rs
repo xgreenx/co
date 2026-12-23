@@ -24,6 +24,18 @@ impl EveryLine for str {
     }
 }
 
+/// A text that stands on one line wherever it is shown.
+pub trait OneLine {
+    /// Whether no reader starts a new line in it, and no terminal reads a command.
+    fn is_one_line(&self) -> bool;
+}
+
+impl OneLine for str {
+    fn is_one_line(&self) -> bool {
+        !self.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    }
+}
+
 /// A letter, digit or `_`, as a regex's `\w` reads one.
 pub(crate) fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

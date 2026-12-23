@@ -21,8 +21,8 @@ use thiserror::Error;
 use super::inbox::Inbox;
 use super::recent::Recent;
 use super::record::{
-    Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
-    Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
+    Awaited, AwaitedDone, AwaitedEdited, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
+    MessageId, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
 use super::traffic::Traffic;
 use crate::envelope::{Prompting, Seq};
@@ -1072,6 +1072,12 @@ impl Index {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());
+            }
+            Record::AwaitedEdited(edited) => {
+                self.list_changes += 1;
+                if let Some(item) = self.items.get_mut(&edited.n) {
+                    edited.write_on(item);
+                }
             }
             Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
                 self.list_changes += 1;

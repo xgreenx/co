@@ -1,0 +1,94 @@
+//! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
+
+use std::time::Duration;
+
+use co_core::details::{Choice, Details, Draft, DraftError, Hold, Say};
+
+/// The answer `text`.
+fn say(text: &str) -> Say {
+    text.parse().expect("an answer")
+}
+
+/// A draft with the answers `choices` and every other detail but what stands still.
+fn draft(choices: &[&str]) -> Draft {
+    let choices = choices.iter().map(|choice| choice.parse().expect("a choice"));
+    Draft {
+        task: Some("T-0001".parse().expect("a task")),
+        step: Some("Drawn.".to_owned()),
+        why: Some("The printer waits.".to_owned()),
+        act: Some(vec!["Open it.".to_owned()]),
+        because: Some("It is cheaper.".to_owned()),
+        choices: Some(choices.collect()),
+        takes: Some(Duration::from_secs(300)),
+        undo: Some("Until it prints.".to_owned()),
+        holds: None,
+    }
+}
+
+/// Break: stop at the first detail missing, or take a blank one for given.
+#[test]
+fn a_draft_names_every_detail_it_lacks_at_once() {
+    let mut lacking = draft(&["yes: it goes live", "no: it waits"]);
+    lacking.step = None;
+    lacking.act = Some(vec!["Open it.".to_owned(), " ".to_owned()]);
+    lacking.undo = Some("  ".to_owned());
+    let missing = DraftError::Missing(vec!["--step", "--act", "--undo"]);
+    assert_eq!(lacking.over(None, &say("yes")), Err(missing));
+}
+
+/// Break: drop the check of the recommended answer, or count an answer given twice as two.
+#[test]
+fn the_owner_chooses_between_different_answers_and_the_recommended_one_is_among_them() {
+    let three = ["the first: red", "the second: blue", "neither: a new one"];
+    assert!(draft(&three).over(None, &say("the second")).is_ok());
+    for few in [&three[..1], &["yes: red", "yes: blue"]] {
+        assert_eq!(draft(few).over(None, &say("yes")), Err(DraftError::Choices), "{few:?}");
+    }
+    let refused = draft(&three).over(None, &say("yes"));
+    assert!(matches!(refused, Err(DraftError::Recommended(..))), "{refused:?}");
+}
+
+#[test]
+fn an_answer_is_short_and_says_what_follows() {
+    let choice: Choice = "yes : it goes live: today ".parse().expect("a choice");
+    assert_eq!(choice.to_string(), "yes: it goes live: today");
+    let long = "y".repeat(Say::LONGEST + 1);
+    for wrong in [
+        "yes",
+        "yes:",
+        ": it goes live",
+        "y\nes: it goes live",
+        &format!("{long}: it"),
+    ] {
+        assert!(wrong.parse::<Choice>().is_err(), "{wrong:?}");
+    }
+}
+
+/// Break: read a task's id as a member's name, and its sign stands on nobody.
+#[test]
+fn what_stands_still_is_a_member_or_a_task_s_row() {
+    for text in ["ada", "T-0001/Menu"] {
+        assert_eq!(text.parse::<Hold>().map(|hold| hold.to_string()), Ok(text.to_owned()));
+    }
+    for wrong in ["", "T-0001", "T-0001/", "Menu/Card", "T-0001/The menu", "-ada"] {
+        assert!(wrong.parse::<Hold>().is_err(), "{wrong:?}");
+    }
+}
+
+/// The page that draws an item reads these names. Break: rename a field.
+#[test]
+fn whole_details_keep_their_names_on_the_wire() {
+    let mut given = draft(&["yes: it goes live", "no: it waits"]);
+    given.holds = Some(vec![
+        "ada".parse().expect("a member"),
+        "T-0001/Menu".parse().expect("a row"),
+    ]);
+    let details = given.over(None, &say("yes")).expect("whole details");
+    let wire = concat!(
+        r#"{"task":"T-0001","step":"Drawn.","why":"The printer waits.","act":["Open it."],"because":"It is cheaper.","#,
+        r#""choices":[{"say":"yes","then":"it goes live"},{"say":"no","then":"it waits"}],"takes":"5m","#,
+        r#""undo":"Until it prints.","holds":[{"member":"ada"},{"row":{"task":"T-0001","row":"Menu"}}]}"#
+    );
+    assert_eq!(serde_json::to_string(&details).expect("JSON"), wire);
+    assert_eq!(serde_json::from_str::<Details>(wire).expect("details"), details);
+}

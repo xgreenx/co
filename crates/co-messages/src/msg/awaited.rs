@@ -1,15 +1,18 @@
-//! `wait.add`, `wait.done`, `wait.list` and `wait.follow`: the daemon's answers on the owner's list. Who manages is the
+//! `wait.add`, `wait.edit`, `wait.done`, `wait.list` and `wait.follow`: the daemon's answers on the owner's list. Who manages is the
 //! daemon's to know, from the caller's process and the staff, never the ask's to say.
 
 use std::fmt;
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef, Refusal};
+use co_core::details::{Draft, Hold};
+use co_core::{At, OneLine as _, PullRequestRef, Refusal};
 
 use crate::answer::{Answer, Asking};
-use crate::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute};
+use crate::awaited::{
+    Add, AddRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute, NotListed,
+};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Awaited, AwaitedDone, AwaitedRun, Ending, Record, RunEnding};
+use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding};
 use crate::send::Sending;
 
 impl Sending {
@@ -23,6 +26,26 @@ impl Sending {
             true => Ok(()),
             false => Err(Refusal::new("the owner's list is a manager's to change")),
         }
+    }
+
+    /// Refused when `what`, or a text of `details`, is of more than one line or holds a credential, or when a member
+    /// `details` names as held is none.
+    fn readable(&self, what: Option<&str>, details: &Draft) -> Result<(), Refusal> {
+        let texts: Vec<&str> = what.into_iter().chain(details.texts()).map(str::trim).collect();
+        if texts.iter().any(|text| !text.is_one_line()) {
+            return Err(Refusal::new(
+                "each text of an item is one line: say it in a sentence or two, and give `--act` once a click",
+            ));
+        }
+        if texts.iter().any(|text| !text.is_empty()) {
+            self.check(&texts.join("\n"))?;
+        }
+        let held = details.holds.iter().flatten().filter_map(|hold| match hold {
+            Hold::Member(name) => Some(name),
+            Hold::Row { .. } => None,
+        });
+        let directory = self.staff.reach()?.directory;
+        held.map(|name| directory.resolve(name.as_str()).map(drop)).collect()
     }
 
     /// Reads `link` once more after an item on it logged, and takes the item off when `link` ended meanwhile: its
@@ -79,16 +102,13 @@ fn items(mailroom: &Mailroom) -> Vec<Item> {
 
 impl Answer<AddRoute> for Sending {
     /// Puts the item on the list for a manager. A text of more than one line, an empty one or one with a credential is
-    /// refused, and so is a link that ended already or does not read.
+    /// refused, and so are details that are not whole and a link that ended already or does not read.
     fn answer(&self, asking: &Asking, add: Add) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = add.what.trim();
         self.check(what)?;
-        if what.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
-            return Err(Refusal::new(
-                "an item is one line: say in one sentence what the owner is to do",
-            ));
-        }
+        self.readable(Some(what), &add.details)?;
+        let details = add.details.over(None, &add.recommend)?;
         let (pr, run) = self.waited(add.link.clone())?;
         let staged = |mailroom: &Mailroom| {
             let item = Awaited {
@@ -96,9 +116,10 @@ impl Answer<AddRoute> for Sending {
                 by: asking.member.to_string(),
                 at: self.clock.now().into(),
                 what: what.to_owned(),
-                recommend: add.recommend,
+                recommend: add.recommend.clone(),
                 link: pr.clone(),
                 run: run.clone(),
+                details: Some(details.clone()),
             };
             let added = Item::from(&item);
             Ok::<_, Refusal>((vec![Record::Awaited(item)], added))
@@ -114,6 +135,40 @@ impl Answer<AddRoute> for Sending {
     }
 }
 
+impl Answer<EditRoute> for Sending {
+    /// Writes the item anew for a manager, what the edit leaves out as it stood; refused for a number that names none
+    /// on the list, and while its details are not whole.
+    fn answer(&self, asking: &Asking, edit: Edit) -> Result<Item, Refusal> {
+        self.managers_alone(asking)?;
+        let what = edit.what.as_deref().map(str::trim);
+        if let Some(what) = what {
+            self.check(what)?;
+        }
+        self.readable(what, &edit.details)?;
+        let staged = |mailroom: &Mailroom| {
+            let mut item = mailroom
+                .awaited_items()
+                .find(|item| item.n == edit.n)
+                .cloned()
+                .ok_or(NotListed(edit.n))?;
+            let recommend = edit.recommend.as_ref().unwrap_or(&item.recommend).clone();
+            let edited = AwaitedEdited {
+                n: edit.n,
+                by: asking.member.to_string(),
+                at: self.clock.now().into(),
+                what: what.unwrap_or(&item.what).to_owned(),
+                details: edit.details.clone().over(item.details.as_ref(), &recommend)?,
+                recommend,
+            };
+            edited.write_on(&mut item);
+            Ok::<_, Refusal>((vec![Record::AwaitedEdited(edited)], Item::from(&item)))
+        };
+        self.room
+            .append(staged, |_, item| item)
+            .map_err(|e| e.or(|e| Refusal::new(format!("the item's edit did not log: {e}"))))
+    }
+}
+
 impl Answer<DoneRoute> for Sending {
     /// Takes the item off the list for a manager; refused for a number that names none on it.
     fn answer(&self, asking: &Asking, n: u32) -> Result<Item, Refusal> {
@@ -123,13 +178,13 @@ impl Answer<DoneRoute> for Sending {
                 .awaited_items()
                 .find(|item| item.n == n)
                 .map(Item::from)
-                .ok_or_else(|| Refusal::new(format!("no item {n} is on the owner's list; `co wait list` prints it")))?;
+                .ok_or(NotListed(n))?;
             let done = AwaitedDone {
                 n,
                 at: self.clock.now().into(),
                 ending: Ending::Removed(asking.member.to_string()),
             };
-            Ok((vec![Record::AwaitedDone(done)], item))
+            Ok::<_, Refusal>((vec![Record::AwaitedDone(done)], item))
         };
         self.room
             .append(staged, |_, item| item)

@@ -1,4 +1,5 @@
-//! The owner's list on the wire: what waits on the owner now. A manager adds an item and takes it off; a pull request's
+//! The owner's list on the wire: what waits on the owner now. A manager adds an item, writes it
+//! anew and takes it off; a pull request's
 //! merge, close or approval by the owner takes off the item that names it, and so does a workflow run's approval or
 //! end. Every member reads the list, and a manager follows it.
 
@@ -6,11 +7,11 @@ use std::fmt;
 use std::time::Duration;
 
 use co_core::daemon::Route;
+use co_core::details::{Details, Draft, Say};
 use co_core::{At, PullRequestRef, Refusal, RunRef};
 use serde::{Deserialize, Serialize};
 
 use crate::messages::record::Awaited;
-pub use crate::messages::record::Recommend;
 
 /// The version of the list's JSON line.
 const VERSION: u8 = 1;
@@ -23,12 +24,26 @@ pub struct Item {
     /// What the owner is asked to do.
     pub what: String,
     /// What the manager recommends.
-    pub recommend: Recommend,
+    pub recommend: Say,
     /// What ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
     /// When it was added.
     pub since: At,
+    /// What the owner needs to decide on it; none on an old item until a manager fills them in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+/// A number that names no item on the owner's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("no item {0} is on the owner's list; `co wait list` prints it")]
+pub struct NotListed(pub u32);
+
+impl From<NotListed> for Refusal {
+    fn from(error: NotListed) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// What ends an item by itself. On the wire it is its link.
@@ -55,13 +70,14 @@ impl From<&Awaited> for Item {
         Item {
             n: item.n,
             what: item.what.clone(),
-            recommend: item.recommend,
+            recommend: item.recommend.clone(),
             link: match (&item.link, &item.run) {
                 (Some(pr), _) => Some(Link::PullRequest(pr.clone())),
                 (None, Some(run)) => Some(Link::Run(run.link.clone())),
                 (None, None) => None,
             },
             since: item.at,
+            details: item.details.clone(),
         }
     }
 }
@@ -106,9 +122,36 @@ pub struct Add {
     /// What the owner is asked to do, in one line.
     pub what: String,
     /// What the manager recommends.
-    pub recommend: Recommend,
+    pub recommend: Say,
     /// What ends it.
     pub link: Option<Link>,
+    /// What the owner needs to decide on it. A `co` older than the details sends none, and the daemon names them all as
+    /// missing.
+    #[serde(default)]
+    pub details: Draft,
+}
+
+/// `wait.edit`: a manager writes an item on the owner's list anew, whichever manager added it.
+pub struct EditRoute;
+
+impl Route for EditRoute {
+    const NAME: &'static str = "wait.edit";
+    type Ask = Edit;
+    type Answer = Item;
+}
+
+/// What changes on an item; what is none stays.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    /// The item's number.
+    pub n: u32,
+    /// What the owner is asked to do, in one line.
+    pub what: Option<String>,
+    /// What the manager recommends.
+    pub recommend: Option<Say>,
+    /// What the owner needs to decide on it.
+    pub details: Draft,
 }
 
 /// `wait.done`: a manager takes the item with this number off the owner's list, whichever manager added it.
