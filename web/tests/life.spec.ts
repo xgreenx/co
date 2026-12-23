@@ -81,3 +81,16 @@ test('a blocker for the owner sends a light to the owner', () => {
   expect(shown[0].id).not.toBe(shown[1].id)
   expect(acts([blocked('team-lead')], [])).toMatchObject([{ act: 'planet', what: 'blocked' }])
 })
+
+/** Break: leave the member out of the id, or the number of an equal event. */
+test('events of one second are told apart, the same way in every answer', () => {
+  const event = { at: at(1), task: 'T-0001', kind: 'judged', pr: SHOP, decision: 'approve' } as const
+  const taken = { at: at(1), task: 'T-0001', by: 'dev-1', kind: 'taken', row: null } as const
+  const ids = (events: Happened[]) => acts(events, []).map(({ id }) => id)
+  const both = ids([{ ...event, by: 'rev-1' }, { ...event, by: 'rev-2' }])
+  expect(new Set(both).size).toBe(4)
+  expect(ids([{ ...event, by: 'rev-2' }])).toEqual(both.slice(2))
+  const twice = ids([taken, taken])
+  expect(new Set(twice).size).toBe(2)
+  expect(ids([taken, taken])).toEqual(twice)
+})
