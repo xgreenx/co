@@ -84,7 +84,7 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
 /// Break: read the batch's data only from a call that exits 0.
 #[test]
 fn a_pr_github_cannot_resolve_drops_alone() {
-    let pr = r#"{"author": {"login": "APP"}, "authorAssociation": "NONE", "commits": {"nodes": [{"commit": {"committedDate": "2026-10-28T16:00:00Z", "url": "c", "message": "fix", "author": {"user": {"login": "OWNER"}}, "parents": {"totalCount": 1}}}]}, "reviews": {"nodes": []}, "comments": {"nodes": []}}"#
+    let pr = r#"{"author": {"login": "APP", "__typename": "Bot"}, "authorAssociation": "NONE", "commits": {"nodes": [{"commit": {"committedDate": "2026-10-28T16:00:00Z", "url": "c", "message": "fix", "author": {"user": {"login": "OWNER"}}, "parents": {"totalCount": 1}}}]}, "reviews": {"nodes": []}, "comments": {"nodes": []}}"#
         .replace("APP", APP_LOGIN.trim_start_matches("app/"))
         .replace("OWNER", OWNER_LOGIN);
     let script = ScriptedGh::new(&[unresolved(format!(
