@@ -14,12 +14,14 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::{At, PullRequestRef, RunRef, WATCHER};
+use co_github::Act;
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
+use super::presses::{Press, Presses};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
@@ -550,6 +552,16 @@ impl Mailroom {
         self.index.list_changes
     }
 
+    /// The last press of `item`'s button, as long as the item is on the list or more is to come of the press.
+    pub fn press(&self, item: u32) -> Option<&Press> {
+        self.index.presses.of(item)
+    }
+
+    /// The presses that more is to come of, by their items' numbers.
+    pub fn open_presses(&self) -> impl Iterator<Item = &Press> {
+        self.index.presses.open()
+    }
+
     /// The number the next item on the owner's list gets.
     pub(crate) fn next_item(&self) -> u32 {
         self.index.last_item.saturating_add(1)
@@ -997,6 +1009,8 @@ struct Index {
     items: BTreeMap<u32, Awaited>,
     /// The number of the last item put on the owner's list; 0 before the first.
     last_item: u32,
+    /// The last press of each item's button.
+    presses: Presses,
     /// How many records changed the owner's list.
     list_changes: u64,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
@@ -1107,6 +1121,7 @@ impl Index {
                 if let Some(item) = self.items.get_mut(&edited.n) {
                     edited.write_on(item);
                 }
+                self.presses.settle(edited.n);
             }
             Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
                 self.list_changes += 1;
@@ -1115,6 +1130,7 @@ impl Index {
                 {
                     self.merge_told.entry(pr).or_default().insert(by);
                 }
+                self.presses.settle(*n);
             }
             Record::AwaitedRunDone(AwaitedRunDone { n, ending, .. }) => {
                 self.list_changes += 1;
@@ -1122,6 +1138,35 @@ impl Index {
                     && matches!(ending, RunEnding::Approved(_))
                 {
                     self.approved_runs.entry(run.link).or_default().insert(by);
+                }
+                self.presses.settle(*n);
+            }
+            Record::Pressed(step) => {
+                self.list_changes += 1;
+                self.presses.started(step);
+            }
+            Record::PressSeen(read) => {
+                self.list_changes += 1;
+                let done = self.presses.seen(read).filter(|press| press.is_done()).and_then(Press::act);
+                // A press that is done ends its item, whatever the item waits on, and its manager was told so.
+                if let Some(act) = done
+                    && let Some(Awaited { by, .. }) = self.items.remove(&read.n)
+                {
+                    match act {
+                        Act::Merge { pr, .. } => {
+                            self.merge_told.entry(pr).or_default().insert(by);
+                        }
+                        Act::ApproveRun { run, .. } => {
+                            self.approved_runs.entry(run).or_default().insert(by);
+                        }
+                        Act::Approve { .. }
+                        | Act::StartWorkflow { .. }
+                        | Act::Rerun { .. }
+                        | Act::PublishRelease { .. } => {}
+                    }
+                }
+                if !self.items.contains_key(&read.n) {
+                    self.presses.settle(read.n);
                 }
             }
             Record::RunEnded(RunEnded { run, .. }) => {
