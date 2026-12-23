@@ -9,11 +9,12 @@ use std::time::Duration;
 use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use serde::de::IgnoredAny;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MERGED, MergeStateRaw, MergedAnswer, SettledRaw,
+    StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::process::{Run, Tool};
@@ -437,6 +438,33 @@ impl GitHub for Gh {
         route.push_str(&format!("&per_page={RUNS}"));
         let page: Runs = self.api.rest(&route)?;
         Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
+    }
+
+    fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+        let head = head.to_string();
+        let texts = [("owner", repo.owner()), ("name", repo.name()), ("head", head.as_str())];
+        let answer: MergedAnswer = self.api.graphql(MERGED, &texts)?;
+        let found = answer
+            .repository
+            .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })?;
+        let commits = found.object.ok_or_else(|| GitHubError::NoRef {
+            repo: repo.to_owned(),
+            refs: head.clone(),
+        })?;
+        let merged = commits
+            .history
+            .nodes
+            .into_iter()
+            .take_while(|commit| Some(&commit.oid) != after);
+        Ok(merged
+            .map(|commit| Landed {
+                pr: commit.associated_pull_requests.nodes.first().map(|pr| PullRequestRef {
+                    repo: repo.to_owned(),
+                    number: pr.number,
+                }),
+                commit: commit.oid,
+            })
+            .collect())
     }
 
     /// A job's id is its check run's.

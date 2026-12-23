@@ -94,7 +94,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
 | `projects.toml` | the repositories of each project |
-| `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of |
+| `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `checks.toml`, `checks` | your own programs that the daemon runs on a timer, and who hears what they print |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |

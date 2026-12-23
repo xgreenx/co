@@ -20,7 +20,7 @@ use co_github::github::GitHub;
 use co_github::{
     Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
 };
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use toml::de::Error as TomlError;
@@ -39,6 +39,11 @@ const RUN_LINES: usize = 20;
 /// What a held row's failure adds: its alert holds over several runs and has no task yet.
 /// A job log line's timestamp prefix, as GitHub writes it.
 static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
+/// A failed test as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`, or cargo's own runner,
+/// `test module::test ... FAILED`; and the page clippy names for a lint, `…/index.html#lint`.
+static FAILURE: LazyLock<Regex> = pattern!(
+    r"^\s*(?:FAIL|TIMEOUT|ABORT|SIG[A-Z]+) \[[^\]]*\] (?:\([\d/ ]+\) )?(\S+ [\w:]+)$|^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$"
+);
 /// The colour codes a step printed.
 static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
 /// What a held row compares between failures: a count that moved is the same alert.
@@ -69,11 +74,48 @@ pub struct Watched {
     pub gate: Option<String>,
 }
 
+/// A `[[main]]` row of `build/runs.toml`: a repository whose main branch's checks are watched.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MainRow {
+    /// The repository.
+    pub repo: Repo,
+    /// Its main branch.
+    pub branch: String,
+    /// The job that passes when the tests did, by its workflow file.
+    pub workflows: BTreeMap<String, String>,
+    /// How long a red branch waits for its repair before the team lead hears again, such as `30m`.
+    pub repair: SignedDuration,
+}
+
+impl MainRow {
+    /// The `[[main]]` rows of the runs file at `path`.
+    pub fn load(path: &Path) -> Result<Vec<MainRow>, RunsFileError> {
+        RunsFile::read(path).map(|file| file.main)
+    }
+}
+
 /// `build/runs.toml`: its rows.
 #[derive(Deserialize)]
 struct RunsFile {
     #[serde(default)]
     watch: Vec<Watched>,
+    #[serde(default)]
+    main: Vec<MainRow>,
+}
+
+impl RunsFile {
+    /// The file at `path`.
+    fn read(path: &Path) -> Result<RunsFile, RunsFileError> {
+        let text = fs::read_to_string(path).map_err(|source| RunsFileError::Unread {
+            path: path.to_owned(),
+            source,
+        })?;
+        toml::from_str(&text).map_err(|source| RunsFileError::Unparsed {
+            path: path.to_owned(),
+            source,
+        })
+    }
 }
 
 /// Why `build/runs.toml` gave no rows.
@@ -110,16 +152,9 @@ pub enum RunsFileError {
 }
 
 impl Watched {
-    /// The rows of the runs file at `path`.
+    /// The `[[watch]]` rows of the runs file at `path`.
     pub fn load(path: &Path) -> Result<Vec<Watched>, RunsFileError> {
-        let text = fs::read_to_string(path).map_err(|source| RunsFileError::Unread {
-            path: path.to_owned(),
-            source,
-        })?;
-        let file: RunsFile = toml::from_str(&text).map_err(|source| RunsFileError::Unparsed {
-            path: path.to_owned(),
-            source,
-        })?;
+        let file = RunsFile::read(path)?;
         match file
             .watch
             .iter()
@@ -355,6 +390,19 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
 pub struct JobLog<'a>(pub &'a str);
 
 impl JobLog<'_> {
+    /// Each test and lint the log names as failed: by nextest, by cargo's own test runner, or by clippy's link to the
+    /// lint.
+    pub fn failures(&self) -> BTreeSet<String> {
+        let mut failures = BTreeSet::new();
+        for raw in self.0.every_line() {
+            let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
+            if let Some(found) = FAILURE.captures(&line) {
+                failures.extend(found.iter().skip(1).flatten().map(|name| name.as_str().to_owned()));
+            }
+        }
+        failures
+    }
+
     /// The last [`STEP_LINES`] output lines of each step that ended in `##[error]`, without GitHub's timestamps,
     /// colour codes and its own `##[…]` lines.
     pub fn failing_lines(&self) -> Vec<String> {

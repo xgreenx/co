@@ -12,9 +12,9 @@ use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
-    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merger,
-    Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Settlement,
-    WorkflowRun,
+    GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod, MergeMethods, MergeState,
+    Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
+    Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -132,6 +132,10 @@ pub struct FakeGitHub {
     pub jobs: BTreeMap<(String, u64), Vec<u64>>,
     /// Each job's log by repository and job id.
     pub logs: BTreeMap<(String, u64), String>,
+    /// The runs of each workflow file, by repository and file, newest first.
+    pub runs_of: Mutex<BTreeMap<(String, String), Vec<WorkflowRun>>>,
+    /// A branch's commits, newest first, by repository.
+    pub merged_in: BTreeMap<String, Vec<Landed>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -805,8 +809,21 @@ impl GitHub for FakeGitHub {
             .ok_or_else(|| Self::none(format!("no log of job {job} in {repo}")))
     }
 
-    fn runs(&self, _repo: &RepoName, _workflow: &str, _event: &str, _branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
-        Ok(Vec::new())
+    fn runs(&self, repo: &RepoName, workflow: &str, _event: &str, _branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
+        let runs = self.runs_of.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(runs
+            .get(&(repo.to_string(), workflow.to_owned()))
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn merged(&self, repo: &RepoName, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+        let commits = self.merged_in.get(&repo.to_string()).cloned().unwrap_or_default();
+        Ok(commits
+            .into_iter()
+            .skip_while(|merged| merged.commit != *head)
+            .take_while(|merged| Some(&merged.commit) != after)
+            .collect())
     }
 
     fn annotations(&self, _repo: &RepoName, _check_run: u64) -> Result<Vec<Annotation>> {

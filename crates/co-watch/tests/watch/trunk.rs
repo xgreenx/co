@@ -1,0 +1,313 @@
+//! The checks on a watched main branch: who hears that they are red, of what, and that they pass again.
+
+use crate::notices::{FromSocket as _, Ground, Heard, NoParks, Staffs as _, Worker, managing, run_ended};
+use co_core::daemon::Reply;
+use co_core::{PrLinked, PullRequestRef, Sha};
+use co_fixtures::github::FakeGitHub;
+use co_fixtures::tasks::{REPO, TaskFolder, session};
+use co_github::{Conclusion, JobAttempt, Landed, WorkflowRun};
+use co_messages::messages::record::Wake;
+use co_watch::runwatch::MainRow;
+use jiff::SignedDuration;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How long a red branch waits for its repair.
+const REPAIR: SignedDuration = SignedDuration::from_mins(30);
+/// What nextest prints of a failed test up to its name, after GitHub's timestamp.
+const FAILED: &str = "2026-12-23T18:05:10.123Z         FAIL [   0.011s] (2788/2792) co-web::web ";
+
+/// How the jobs of a run ended.
+#[derive(Clone, Copy)]
+enum Jobs {
+    /// Every one passed.
+    Passed,
+    /// The gate passed, though the run counts as failed: a job got its machine at the second try.
+    SecondTry,
+    /// These tests failed.
+    Red(&'static [&'static str]),
+    /// None got a machine.
+    NoMachine,
+    /// A newer push came before any started.
+    Cancelled,
+}
+
+impl Jobs {
+    /// How GitHub counts the run.
+    fn conclusion(self) -> Conclusion {
+        match self {
+            Jobs::Passed => Conclusion::Success,
+            Jobs::SecondTry | Jobs::Red(_) | Jobs::NoMachine => Conclusion::Failure,
+            Jobs::Cancelled => Conclusion::Cancelled,
+        }
+    }
+
+    /// The jobs of run `n`.
+    fn attempts(self, n: u64) -> Vec<JobAttempt> {
+        let job = |name: &str, machine, conclusion| JobAttempt {
+            id: n,
+            name: name.into(),
+            attempt: 1,
+            machine,
+            conclusion: Some(conclusion),
+        };
+        let given_up = || job("Tests", false, Conclusion::Cancelled);
+        match self {
+            Jobs::Passed | Jobs::Cancelled => Vec::new(),
+            Jobs::SecondTry => vec![
+                given_up(),
+                job("Tests, second try", true, Conclusion::Success),
+                job("ci", true, Conclusion::Success),
+            ],
+            Jobs::Red(_) => vec![
+                job("Tests", true, Conclusion::Failure),
+                job("ci", true, Conclusion::Failure),
+            ],
+            Jobs::NoMachine => vec![given_up(), job("ci", false, Conclusion::Skipped)],
+        }
+    }
+}
+
+/// The commit of run `n`.
+fn commit(n: u64) -> Sha {
+    format!("{n:040x}").parse().expect("a sha")
+}
+
+/// The link of run `n`.
+fn link(n: u64) -> String {
+    format!("https://github.com/{REPO}/actions/runs/{n}")
+}
+
+/// The link of the pull request run `n` tested.
+fn pr(n: u64) -> PullRequestRef {
+    PullRequestRef {
+        repo: REPO.parse().expect("a repo"),
+        number: n,
+    }
+}
+
+/// A watched main branch whose runs end one after another, each of the pull request of its number: the staffed task's
+/// developer linked 9, its peer 10 and 12, and nobody any other.
+struct Branch {
+    folder: TaskFolder,
+    task: String,
+    ground: Ground,
+}
+
+impl Branch {
+    /// The branch whose runs ended as `runs` say, oldest first.
+    fn of(runs: &[(u64, Jobs)], repair: SignedDuration) -> Branch {
+        let folder = TaskFolder::open();
+        let task = folder.staffed().id;
+        for n in [10, 12] {
+            let linked = PrLinked {
+                url: pr(n).to_string(),
+                author: String::new(),
+            };
+            folder
+                .append(&task, &session("local_peer"), linked.into(), None)
+                .expect("a link");
+        }
+        let jobs = |(n, jobs): &(u64, Jobs)| ((REPO.to_owned(), *n), jobs.attempts(*n));
+        let log = |(n, jobs): &(u64, Jobs)| match jobs {
+            Jobs::Red(tests) => {
+                let lines: Vec<String> = tests.iter().map(|test| format!("{FAILED}{test}\n")).collect();
+                Some(((REPO.to_owned(), *n), lines.concat()))
+            }
+            _ => None,
+        };
+        let landed = |(n, _): &(u64, Jobs)| Landed {
+            commit: commit(*n),
+            pr: Some(pr(*n)),
+        };
+        let github = FakeGitHub {
+            attempts: runs.iter().map(jobs).collect(),
+            logs: runs.iter().filter_map(log).collect(),
+            merged_in: BTreeMap::from([(REPO.to_owned(), runs.iter().rev().map(landed).collect())]),
+            ..FakeGitHub::default()
+        };
+        let row = MainRow {
+            repo: REPO.parse().expect("a repo"),
+            branch: "main".into(),
+            workflows: BTreeMap::from([("ci.yml".to_owned(), "ci".to_owned())]),
+            repair,
+        };
+        let mut ground = Ground::of(&folder, github);
+        ground.mains = vec![row];
+        let branch = Branch { folder, task, ground };
+        branch.list(runs);
+        branch
+    }
+
+    /// Has GitHub list `runs`, newest first.
+    fn list(&self, runs: &[(u64, Jobs)]) {
+        let run = |(n, jobs): &(u64, Jobs)| WorkflowRun {
+            id: *n,
+            workflow: "ci.yml".into(),
+            head: commit(*n),
+            url: link(*n),
+            started: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
+            conclusion: Some(jobs.conclusion()),
+            attempt: 1,
+        };
+        let listed = runs.iter().rev().map(run).collect();
+        let mut runs_of = self.ground.github.runs_of.lock().expect("unpoisoned runs");
+        runs_of.insert((REPO.to_owned(), "ci.yml".to_owned()), listed);
+    }
+
+    /// A daemon over it.
+    fn daemon(&self) -> Worker {
+        Worker::start(&self.ground, self.folder.routing(), false, Arc::new(NoParks))
+    }
+}
+
+impl Worker {
+    /// Hands the route the end of a run on main.
+    fn run_ends(&self) {
+        assert_eq!(
+            self.notices.asked(&run_ended(&commit(1).to_string())),
+            Reply::Answer(())
+        );
+    }
+
+    /// Nothing is told for a while, which nothing announces.
+    fn quiet(&self) {
+        let told = self.told.recv_timeout(Duration::from_millis(500));
+        assert!(told.is_err(), "{told:?}");
+    }
+
+    /// The next `n` notices, by member.
+    fn next_to(&self, n: usize) -> BTreeMap<String, (String, Wake)> {
+        let heard = (0..n).map(|_| self.next());
+        heard.map(|(to, text, wake): Heard| (to, (text, wake))).collect()
+    }
+}
+
+/// `text` told to each of `members`.
+fn told(members: &[&str], text: &str, wake: Wake) -> BTreeMap<String, (String, Wake)> {
+    let member = |key: &&str| (format!("local_{key}"), (text.to_owned(), wake));
+    members.iter().map(member).collect()
+}
+
+/// Break: read the run's own conclusion and not its gate, and run 7 is blamed; count a cancelled run, and run 8 is;
+/// forget what the log holds, and the restarted daemon tells it all again.
+#[test]
+fn a_red_main_is_told_once_to_who_broke_it_and_the_lead_and_so_is_its_repair() {
+    let mut runs = vec![
+        (6, Jobs::Passed),
+        (7, Jobs::SecondTry),
+        (8, Jobs::Cancelled),
+        (9, Jobs::Red(&["every_file_is_served"])),
+    ];
+    let all = [
+        runs.as_slice(),
+        &[
+            (10, Jobs::Red(&["every_file_is_served"])),
+            (11, Jobs::Passed),
+            (12, Jobs::Red(&["x"])),
+        ],
+    ]
+    .concat();
+    let branch = Branch::of(&all, REPAIR);
+    branch.list(&runs);
+    let daemon = branch.daemon();
+
+    let red = format!(
+        "`ci` is red on main of {REPO}, {}: co-web::web every_file_is_served. {} brought it. Also merged since the last \
+         pass: {}. Repair it, or tell your team lead whose it is.",
+        link(9),
+        pr(9),
+        pr(8)
+    );
+    assert_eq!(daemon.next_to(2), told(&["developer", "team-lead"], &red, Wake::Now));
+
+    runs.push(all[4]);
+    branch.list(&runs);
+    let daemon = branch.daemon();
+    daemon.quiet();
+    runs.push(all[5]);
+    branch.list(&runs);
+    daemon.run_ends();
+    let passes = format!("`ci` passes again on main of {REPO} after {}: {}", link(9), link(11));
+    assert_eq!(
+        daemon.next_to(2),
+        told(&["developer", "team-lead"], &passes, Wake::Ride)
+    );
+
+    runs.push(all[6]);
+    branch.list(&runs);
+    daemon.run_ends();
+    let red = daemon.next_to(2);
+    assert_eq!(red.keys().collect::<Vec<_>>(), ["local_peer", "local_team-lead"]);
+    assert!(red.values().all(|(text, _)| text.contains(&link(12))), "{red:?}");
+}
+
+/// Break: tell the first red run's author alone, and what a later merge breaks beside it is told to nobody; tell each
+/// red run whole, and the later author is asked for the first one's test too.
+#[test]
+fn a_failure_is_told_to_who_brought_it_though_main_was_red_already() {
+    let runs = [
+        (8, Jobs::Passed),
+        (9, Jobs::Red(&["first"])),
+        (10, Jobs::Red(&["first", "second"])),
+    ];
+    let branch = Branch::of(&runs, REPAIR);
+    let daemon = branch.daemon();
+    let heard: Vec<Heard> = (0..4).map(|_| daemon.next()).collect();
+    for (member, run, test) in [("local_developer", 9, "first"), ("local_peer", 10, "second")] {
+        let texts: Vec<&String> = heard
+            .iter()
+            .filter(|(to, ..)| to == member)
+            .map(|(_, text, _)| text)
+            .collect();
+        let [text] = texts.as_slice() else {
+            panic!("{member}: {texts:?}");
+        };
+        assert!(text.contains(&format!("{}: co-web::web {test}. ", link(run))), "{text}");
+    }
+    assert_eq!(heard.iter().filter(|(to, ..)| to == "local_team-lead").count(), 2);
+}
+
+/// Break: count a run without a machine as red, and its author hunts a failure that is none; as passed, and what was red
+/// before it is told as repaired.
+#[test]
+fn a_run_without_a_machine_is_told_to_the_lead_as_that() {
+    let runs = [(8, Jobs::Passed), (9, Jobs::NoMachine)];
+    let branch = Branch::of(&runs, REPAIR);
+    let daemon = branch.daemon();
+    let none = format!(
+        "`ci` on main of {REPO} got no machine from GitHub: {}. No test failed.",
+        link(9)
+    );
+    assert_eq!(daemon.next(), ("local_team-lead".to_owned(), none, Wake::Ride));
+}
+
+/// Break: wait for news alone, and a red main nobody repairs is told to nobody on a quiet evening.
+#[test]
+fn a_red_main_nobody_repairs_is_told_to_the_lead_without_news() {
+    let repair = SignedDuration::from_millis(200);
+    let branch = Branch::of(&[(9, Jobs::Red(&["first"]))], repair);
+    let daemon = branch.daemon();
+    daemon.next_to(2);
+    daemon.quiet();
+    let mut now = branch.ground.clock.0.lock().expect("an unpoisoned clock");
+    *now += repair;
+    drop(now);
+    let still = format!(
+        "`ci` is still red on main of {REPO}, {}: nobody repaired it in 200ms. dry-developer was told.",
+        link(9)
+    );
+    assert_eq!(daemon.next(), ("local_team-lead".to_owned(), still, Wake::Now));
+}
+
+/// Break: look for the pull request in the open tasks alone, and one whose merge closed its task has no author; tell
+/// nobody of one no task links, and a red main stays unheard.
+#[test]
+fn a_red_run_of_a_pull_request_no_task_links_goes_to_the_managers() {
+    let branch = Branch::of(&[(6, Jobs::Passed), (7, Jobs::Red(&["first"]))], REPAIR);
+    branch.folder.log_staff(&[managing("local_manager")]);
+    let (to, text, wake) = branch.daemon().next();
+    assert_eq!((to.as_str(), wake), ("local_manager", Wake::Now), "{text}");
+    assert!(!branch.task.is_empty() && text.contains(&pr(7).to_string()), "{text}");
+}

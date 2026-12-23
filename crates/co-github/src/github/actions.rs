@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::{At, Sha};
+use co_core::{At, PullRequestRef, Sha};
 use serde::{Deserialize, Deserializer};
 
 use crate::github::stamp::Stamp;
@@ -70,6 +70,8 @@ impl ActionsRun {
 /// One attempt at a job of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobAttempt {
+    /// GitHub's id, which its log and its check run have.
+    pub id: u64,
     /// The job's name.
     pub name: String,
     /// The run's attempt it belongs to, from 1. A re-run lists a job it kept again, as it ended.
@@ -87,6 +89,8 @@ pub struct WorkflowRun {
     pub id: u64,
     /// The workflow file.
     pub workflow: String,
+    /// Its commit.
+    pub head: Sha,
     /// Its page.
     pub url: String,
     /// When its latest attempt started.
@@ -95,6 +99,25 @@ pub struct WorkflowRun {
     pub conclusion: Option<Conclusion>,
     /// Its latest attempt, from 1.
     pub attempt: u64,
+}
+
+/// A commit of a branch and the pull request that brought it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landed {
+    /// The commit.
+    pub commit: Sha,
+    /// The pull request; none for a commit pushed without one.
+    pub pr: Option<PullRequestRef>,
+}
+
+impl fmt::Display for Landed {
+    /// The pull request's link, else the commit.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.pr {
+            Some(pr) => pr.fmt(f),
+            None => self.commit.fmt(f),
+        }
+    }
 }
 
 /// One annotation of a check run.

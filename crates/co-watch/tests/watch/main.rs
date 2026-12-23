@@ -30,6 +30,7 @@ mod runs;
 mod safeguards;
 mod state;
 mod storelink;
+mod trunk;
 mod unnamed;
 mod watcher;
 mod weekly;
