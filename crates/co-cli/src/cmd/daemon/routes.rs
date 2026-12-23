@@ -24,7 +24,7 @@ use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
-use co_messages::queue::{GateRoute, OpenRoute, ResolveRoute};
+use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_review::company::CompanyError;
@@ -168,6 +168,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<UnreadRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<OpenRoute, _>::of(reading, identify)),
         ]
     }

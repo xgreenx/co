@@ -23,7 +23,7 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
@@ -52,6 +52,8 @@ pub trait GitHub {
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
     /// Each PR's state and opener.
     fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>>;
+    /// The base branch of each PR, with its tip.
+    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>>;
     /// How each PR merged or closed.
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>>;
     /// Every path the PR changes at its head, with the old path of each rename.

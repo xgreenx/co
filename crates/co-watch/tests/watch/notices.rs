@@ -5,8 +5,8 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, FieldList, Home,
-    IssueWatch, Limit, MANAGER, Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing,
-    RunError, RunRef, StaffLimits, Unassigned, Verdict,
+    IssueWatch, Limit, MANAGER, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError,
+    RunRef, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
@@ -410,7 +410,7 @@ fn event_on(kind: Kind, number: Option<u64>) -> Box<RawValue> {
 /// A `kind` event on `number` of the task's repo, its CI `going` on or ended.
 fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
     let event = GitHubEvent {
-        delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind,
         repo: REPO.parse().expect("a repo"),
         number,
@@ -424,7 +424,7 @@ fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
 /// The event of comment `id` on PR 9 of the task's repo, by one from outside it.
 fn outside(by: By, id: u64) -> Box<RawValue> {
     let event = GitHubEvent {
-        delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::IssueComment,
         repo: REPO.parse().expect("a repo"),
         number: Some(9),
@@ -441,7 +441,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
 /// The end of a run at `sha` of the task's repo, which no PR's head is.
 fn run_ended(sha: &str) -> Box<RawValue> {
     let event = GitHubEvent {
-        delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::WorkflowRun,
         repo: REPO.parse().expect("a repo"),
         number: None,
@@ -1015,9 +1015,6 @@ trait Links {
     /// `url` linked to `task` by `member`.
     fn link_as(&self, member: &str, task: &str, url: &str);
 
-    /// `url` of `task` held by its team lead until `until` settles.
-    fn hold(&self, task: &str, url: &str, until: &str);
-
     /// PR 9 of `task` approved at `sha` by `member`, a standing reviewer when it has no role there.
     fn approve(&self, task: &str, member: &str, sha: &str);
 
@@ -1037,15 +1034,6 @@ impl Links for TaskFolder {
         };
         self.append(task, &session(member), linked.into(), None)
             .expect("a link");
-    }
-
-    fn hold(&self, task: &str, url: &str, until: &str) {
-        let held = PrHeld {
-            url: url.into(),
-            until: until.into(),
-        };
-        self.append(task, &session("local_team-lead"), held.into(), None)
-            .expect("a hold");
     }
 
     fn approve(&self, task: &str, member: &str, sha: &str) {
@@ -1190,22 +1178,6 @@ fn a_merge_wakes_the_member_whose_pr_was_stacked_on_it() {
     }
 }
 
-/// Break: look for the stacked PRs alone, and a landing order recorded with `co pr hold` wakes nobody at its end.
-#[test]
-fn a_merge_wakes_the_member_whose_pr_was_held_until_it() {
-    let held = |folder: &TaskFolder, task: &Task| {
-        twelve_linked(folder, task);
-        folder.hold(&task.id, &pr(12), URL);
-    };
-    let watched = Watched::with(heads([(pr(12), onto("main"))]), false, held);
-
-    watched.event(Kind::PullRequest, Some(9));
-
-    assert_eq!(watched.next(), watched.merged());
-    let freed = format!("{}, held until it", pr(12));
-    assert_eq!(watched.next(), watched.freed("local_architect", &freed));
-}
-
 /// Break: tell the linker of the merge whoever else hears of it, and it reads the merge twice; one notice per PR, and
 /// the developer is woken twice.
 #[test]
@@ -1213,30 +1185,28 @@ fn a_merge_that_frees_the_linker_s_own_prs_is_one_notice_naming_them() {
     let own = |folder: &TaskFolder, task: &Task| {
         folder.link(&task.id, &pr(12));
         folder.link(&task.id, &pr(13));
-        folder.hold(&task.id, &pr(13), URL);
     };
-    let watched = Watched::with(heads([(pr(12), onto(BRANCH)), (pr(13), onto("main"))]), false, own);
+    let watched = Watched::with(heads([(pr(12), onto(BRANCH)), (pr(13), onto(BRANCH))]), false, own);
 
     watched.event(Kind::PullRequest, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
 
-    let freed = format!("{}, stacked on it; {}, held until it", pr(12), pr(13));
+    let freed = format!("{}, stacked on it; {}, stacked on it", pr(12), pr(13));
     assert_eq!(watched.next(), watched.freed("local_developer", &freed));
     assert_eq!(watched.next(), watched.reviewed());
 }
 
-/// Break: read who waited at a merge alone, and a hold until a PR that closed ends with nobody told; tell the linker
+/// Break: read who waited at a merge alone, and a close wakes nobody; tell the linker
 /// too, and it reads a close it made itself.
 #[test]
 fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
     let waited = |folder: &TaskFolder, task: &Task| {
         twelve_linked(folder, task);
         folder.link_as("local_peer", &task.id, &pr(13));
-        folder.hold(&task.id, &pr(13), URL);
     };
     let github = FakeGitHub {
         settled: [(URL.to_owned(), settlement(PrState::Closed))].into(),
-        ..heads([(pr(12), onto(BRANCH)), (pr(13), onto("main"))])
+        ..heads([(pr(12), onto(BRANCH)), (pr(13), onto(BRANCH))])
     };
     let watched = Watched::with(github, false, waited);
     let told = |member: &str, waited: &str| {
@@ -1248,7 +1218,7 @@ fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
 
     let stacked = format!("{}, stacked on it", pr(12));
     assert_eq!(watched.next(), told("local_architect", &stacked));
-    let held = format!("{}, held until it", pr(13));
+    let held = format!("{}, stacked on it", pr(13));
     assert_eq!(watched.next(), told("local_peer", &held));
     watched.event(Kind::PullRequest, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
@@ -1843,7 +1813,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         watched.event(Kind::PullRequest, Some(number));
     }
     let event = GitHubEvent {
-        delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::PullRequest,
         repo: "initech/node".parse().expect("a repo"),
         number: Some(20),
@@ -3160,11 +3130,13 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         pr: pr.parse().expect("a PR"),
         sha: sha.into(),
         tested_on: None,
+        joint: false,
     };
     [Record::Sent(ask), Record::MergeLine(line)]
 }
 
-/// The manager's queue and the watcher's lines to the developer, once PR 12's webhook settled as `github` reads it.
+/// The manager's queue and the watcher's lines to the developer, once the news of PR 12's merge from the command that
+/// merged it, then GitHub's own, settled as `github` reads it.
 fn merge_settled(records: &[Record], github: FakeGitHub) -> (Vec<String>, Vec<Sent>) {
     let folder = tempfile::tempdir().expect("a folder");
     let room = folder.room(records);
@@ -3173,6 +3145,10 @@ fn merge_settled(records: &[Record], github: FakeGitHub) -> (Vec<String>, Vec<Se
         clock: Arc::new(Stopped),
     });
     let watched = Watched::settling(github, false, |_, _| {}, settles);
+    let twelve = pr(12).parse().expect("a PR");
+    let news = GitHubEvent::merged(&twelve, &HEAD.parse().expect("a sha"));
+    let news = to_raw_value(&news).expect("an event's JSON");
+    assert_eq!(watched.notices.asked(&news), Reply::Answer(()));
     watched.event(Kind::PullRequest, Some(12));
     // One worker takes news in order, so PR 9's merge told means PR 12's settle is done.
     watched.event(Kind::PullRequest, Some(9));
@@ -3546,7 +3522,7 @@ impl Merges for Watched {
     fn merge_of(&self, url: &str) {
         let pr: PullRequestRef = url.parse().expect("a PR");
         let event = GitHubEvent {
-            delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+            delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
             kind: Kind::PullRequest,
             repo: pr.repo,
             number: Some(pr.number),

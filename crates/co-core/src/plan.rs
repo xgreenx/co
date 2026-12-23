@@ -36,6 +36,11 @@ static TOOK: LazyLock<Regex> = pattern!(r"^([\w-]+) \(took; was (free \([\w-]+\)
 /// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
 /// written short or wrong in its place, such as `due 12-24`.
 static DUE: LazyLock<Regex> = pattern!(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b");
+/// What a cell on the rows beside a row says of rows it does not wait for: `before C1`, `every row but Core`, `not with
+/// M`.
+static NOT_FIRST: LazyLock<Regex> = pattern!(r"(?i)\b(?:before|but|not)\b[^;]*");
+/// The state of an open row somebody can work on or has in a pull request: `open`, alone or with the request's link.
+static AT_WORK: LazyLock<Regex> = pattern!(r"(?i)^(?:open(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
 
 fn name_char(c: char) -> bool {
@@ -69,6 +74,8 @@ pub struct Row {
     pub state: Option<String>,
     /// The `files it owns` or `files` cell, empty in a table with neither.
     pub files: String,
+    /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
+    pub beside: String,
 }
 
 impl Row {
@@ -119,6 +126,30 @@ impl Row {
     /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
     pub fn names(&self, name: &str) -> bool {
         !name.is_empty() && whole(&self.owner, name, name_char).is_some()
+    }
+
+    /// Whether its `runs in parallel with` cell names `other`, by its id, as more than a note in parentheses, a row it
+    /// goes before or the one row it cannot run beside.
+    fn beside_names(&self, other: &Row) -> bool {
+        let cell = PARENS.replace_all(&self.beside, "");
+        whole(&NOT_FIRST.replace_all(&cell, ""), other.id(), name_char).is_some()
+    }
+
+    /// Whether it waits for `other`, a row of its plan: it names that row beside it and is not named back, as two rows
+    /// that run side by side name each other.
+    fn waits_for(&self, other: &Row) -> bool {
+        self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
+    }
+
+    /// Its state where that says the row waits: `parked (…)`, `held`, or `open (…)` with what it waits for.
+    pub fn on_hold(&self) -> Option<&str> {
+        self.state.as_deref().filter(|state| !AT_WORK.is_match(state))
+    }
+
+    /// The ids of the rows it waits for among `rows`, the open ones of its plan.
+    pub fn first_of<'a>(&self, rows: &'a [Row]) -> Vec<&'a str> {
+        let first = rows.iter().filter(|other| self.waits_for(other));
+        first.map(Row::id).collect()
     }
 
     /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as
@@ -356,6 +387,7 @@ impl Plan {
                         .any(|h| h == "state")
                         .then(|| get("state").unwrap_or_default()),
                     files: get("files it owns").or_else(|| get("files")).unwrap_or_default(),
+                    beside: get("runs in parallel with").unwrap_or_default(),
                 });
             }
         }
@@ -525,39 +557,61 @@ impl Plan {
             .collect()
     }
 
-    /// The rows here closed as done where `before` held one of the same id open.
+    /// The rows here closed as done where `before` held one of the same id open, without those `before` already held as
+    /// they read here.
     pub fn ended_since(&self, before: &Plan) -> Vec<Row> {
-        let old = before.open_rows();
+        let old = before.rows();
         let mut rows = self.rows();
-        rows.retain(|row| row.done() && old.iter().any(|held| held.id() == row.id()));
+        rows.retain(|row| {
+            row.done()
+                && old.iter().any(|held| held.open() && held.id() == row.id())
+                && old.iter().all(|held| held.line != row.line)
+        });
         rows
     }
 
+    /// Each id that several rows carry here, more than in `before` and one of them open, with the line and the label of
+    /// each of those rows.
+    pub fn repeated_since(&self, before: &Plan) -> Vec<String> {
+        let (rows, Ids(old)) = (self.rows(), Ids::from(before.rows().as_slice()));
+        let Ids(ids) = Ids::from(rows.as_slice());
+        ids.into_iter()
+            .filter(|(id, count)| *count > 1.max(old.get(id).copied().unwrap_or_default()))
+            .filter_map(|(id, _)| {
+                let named: Vec<&Row> = rows.iter().filter(|row| row.id() == id).collect();
+                named.iter().any(|row| row.open()).then(|| {
+                    let lines: Vec<String> = self
+                        .text
+                        .lines()
+                        .enumerate()
+                        .filter_map(|(at, line)| {
+                            let row = named.iter().find(|row| row.line == line.trim())?;
+                            Some(format!("line {} \"{}\"", at + 1, Row::cut(&row.label)))
+                        })
+                        .collect();
+                    format!("{id}: {}", lines.join(", "))
+                })
+            })
+            .collect()
+    }
+
     /// The open rows here that read `free (<role>)` where the same row in `before` was not free for that role. A row
-    /// is matched by its id, so editing a free row's text frees nothing, and by its label where `before` holds its id
-    /// twice. A row whose id another row here shares is left out, as `co take` refuses it.
+    /// is matched by its id, so editing a free row's text frees nothing. A row whose id another row here shares is left
+    /// out, and one whose id `before` held twice was left out until now, so it counts as freed.
     pub fn freed_since(&self, before: &Plan) -> Vec<Row> {
         let old = before.rows();
         let twice = Ids::from(old.as_slice()).twice();
-        let by_id: HashMap<&str, Option<&str>> = old
+        let was: HashMap<&str, Option<&str>> = old
             .iter()
             .filter(|r| !twice.contains(r.id()))
             .map(|r| (r.id(), r.free_for()))
             .collect();
-        let by_label: HashMap<&str, Option<&str>> = old.iter().map(|r| (r.label.as_str(), r.free_for())).collect();
         let Ids(ids) = Ids::from(self.rows().as_slice());
         self.open_rows()
             .into_iter()
             .filter(|r| {
-                let Some(role) = r.free_for() else {
-                    return false;
-                };
-                let was = if twice.contains(r.id()) {
-                    by_label.get(r.label.as_str())
-                } else {
-                    by_id.get(r.id())
-                };
-                ids.get(r.id()) == Some(&1) && was.copied().flatten() != Some(role)
+                r.free_for()
+                    .is_some_and(|role| ids.get(r.id()) == Some(&1) && was.get(r.id()).copied().flatten() != Some(role))
             })
             .collect()
     }

@@ -598,6 +598,43 @@ fn a_held_carry_reuses_the_pr_s_base_past_a_minute() {
     assert_eq!(github.pulls(), 2);
 }
 
+/// The first question that needs a base reads those of all expected PRs in one query, and each answers its own PR's
+/// questions; a question that needs none reads none, and a PR nobody expected is read as well. Break: read the asked
+/// PR's base alone, or read them in `expect`.
+#[test]
+fn the_bases_of_the_expected_prs_are_read_once_at_the_first_need() {
+    let cache = TempDir::new().expect("a folder");
+    let known = Known::new(cache.path());
+    let [second, third] = [10, 11].map(|n| format!("https://github.com/{REPO}/pull/{n}"));
+    let (sha, given, tip) = ("d".repeat(40), "e".repeat(40), "f".repeat(40));
+    let mut github = FakeGitHub::new();
+    for url in [URL, &second, &third] {
+        github.add(url, &sha, &[GATE_PY]);
+    }
+    let (repo, own) = (REPO.parse().expect("a repo"), sha.parse().expect("a sha"));
+    known.keep_parents(&repo, &own, &[given.parse().expect("a sha")]);
+    let mut carry = Carry::new(&github, known, Carry::monotonic());
+    carry.expect(&[URL, &second]);
+    assert_eq!(carry.heads(URL, &sha).expect("no merge"), Vec::<String>::new());
+    assert_eq!(github.pulls(), 0, "a head that is no merge needs no base");
+
+    let given = verdict(&given, Some(&tip));
+    for (url, reads) in [(URL, 1), (&second, 1), (&third, 2)] {
+        carry.kept(url, &sha, &given).expect("GitHub answers");
+        assert_eq!(github.pulls(), reads, "{url}");
+    }
+}
+
+/// Break: take a PR GitHub names no base of for one that carries nothing, and a verdict that may count reads as gone.
+#[test]
+fn a_pr_with_no_base_named_is_not_read() {
+    let cache = TempDir::new().expect("a folder");
+    let github = FakeGitHub::new();
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+    let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
+    carry.kept(URL, &"d".repeat(40), &given).expect_err("no base is named");
+}
+
 mod compares {
     use super::*;
 

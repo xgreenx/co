@@ -4,6 +4,7 @@
 //! character outside the control range written as itself. Writers at newer commits share the log, so a reader skips a
 //! kind it does not know and fields it does not know, and a field a line predates takes its default.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -229,6 +230,15 @@ pub struct Taken {
     pub repos: Vec<String>,
 }
 
+/// The task's leads heard that a member has no row to start after these.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastRows {
+    /// The member's session.
+    pub member: String,
+    /// The rows it held then or had just finished, each with its task: `T-0001 A`.
+    pub rows: BTreeSet<String>,
+}
+
 /// A Claude session joined the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Joined {
@@ -363,7 +373,7 @@ pub struct PrSettled {
     pub state: PrState,
 }
 
-/// A linked PR that merges only once another linked PR settles.
+/// A linked PR that was to merge only once another linked PR settled, as logs of the past hold it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHeld {
     /// The held PR's link.
@@ -787,6 +797,7 @@ bodies! {
     DispatchStarted => "dispatch-started",
     ActGranted => "act-granted",
     Taken => "taken",
+    LastRows => "last-rows",
 }
 
 /// One line of a task's log: when, by which session, and what.

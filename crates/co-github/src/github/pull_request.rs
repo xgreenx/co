@@ -192,15 +192,20 @@ pub struct MergeMethods {
 }
 
 impl MergeMethods {
-    /// How a PR lands where the company asks for `asked`: a squash only where the repo allows one; a rebase where it
-    /// allows one and GitHub can rebase the branch, else a merge commit, else a squash. None where it allows none.
+    /// How a PR lands where the company asks for `asked`: a squash or a merge commit only where the repo allows one; a
+    /// rebase where it allows one and GitHub can rebase the branch, else a merge commit, else a squash. None where it
+    /// allows none.
     pub fn choose(self, asked: AskedMethod, rebaseable: bool) -> Option<MergeMethod> {
         let squash = self.squash.then_some(MergeMethod::Squash);
-        if asked == AskedMethod::Squash {
-            return squash;
+        let merge = self.merge.then_some(MergeMethod::Merge);
+        match asked {
+            AskedMethod::Squash => squash,
+            AskedMethod::Merge => merge,
+            AskedMethod::Rebase => {
+                let rebase = (self.rebase && rebaseable).then_some(MergeMethod::Rebase);
+                rebase.or(merge).or(squash)
+            }
         }
-        let rebase = (self.rebase && rebaseable).then_some(MergeMethod::Rebase);
-        rebase.or(self.merge.then_some(MergeMethod::Merge)).or(squash)
     }
 }
 
@@ -604,6 +609,15 @@ impl Head {
     pub fn stacked_on(&self, branch: &str) -> bool {
         self.state == PrState::Open && (self.base == branch || self.deleted_base.as_deref() == Some(branch))
     }
+}
+
+/// The branch a PR merges into, and the commit at its tip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    /// The branch.
+    pub branch: String,
+    /// Its tip.
+    pub tip: String,
 }
 
 /// How a PR settled on GitHub.

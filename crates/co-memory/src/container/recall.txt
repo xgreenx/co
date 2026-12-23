@@ -1,3 +1,0 @@
-A member of the company is at work. Its whole conversation so far and the tool call it is making now follow. Tell it what you remember that it needs for this call: people, decisions, rules, fixes or quirks it may not know, in a few sentences. If you remember nothing it needs, reply with the one word: nothing. Do not change your memory.
-
-{text}
