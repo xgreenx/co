@@ -1,6 +1,6 @@
 // The card at a task: what it is for, what waits on the owner, who is on it.
 
-import { called, day, el, prLink } from './dom.js'
+import { called, clock, day, el, prLink } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
@@ -12,20 +12,22 @@ const state = ({ owners, free_for, on_hold }) =>
 /** Who moves next on a pull request, in words. */
 const MOVES = { author: 'its author goes on', reviewers: 'under review', merge: 'ready to merge' }
 
+/** What a member does, in words. */
+const STATES = {
+  working: 'at work',
+  idle: 'at rest',
+  headless: 'wakes for messages',
+  down: 'not running',
+  off: 'held by its limits',
+}
+
 /**
  * @param {string} name
- * @param {Task} task
  * @param {Member | undefined} member
  */
-function person(name, task, member) {
-  const said = member?.said?.task === task.id ? member.said.text : ''
-  return el(
-    'li',
-    'work',
-    el('b', '', name),
-    el('span', '', said),
-    el('span', 'quiet', !member ? '' : member.working ? 'now' : 'at rest'),
-  )
+function person(name, member) {
+  const now = member ? `${STATES[member.state]}${member.since ? ` since ${clock(new Date(member.since))}` : ''}` : ''
+  return el('li', '', el('span', '', name), el('span', 'quiet', now))
 }
 
 /**
@@ -66,8 +68,8 @@ export function fill(card, task, all, close) {
     )
   }
   if (on.length) {
-    const lines = on.map((name) => person(name, task, members?.find((member) => member.name === name)))
-    parts.push(el('h3', '', 'On it, and what each did last'), el('ul', '', ...lines))
+    const lines = on.map((name) => person(name, members?.members.find((member) => member.name === name)))
+    parts.push(el('h3', '', 'On it'), el('ul', 'pieces', ...lines))
   }
   if (task.rows.length) {
     const lines = task.rows.map((row) => el('li', '', el('span', '', row.label ?? row.id ?? 'A piece not shown here'), el('span', 'quiet', state(row))))
@@ -76,7 +78,7 @@ export function fill(card, task, all, close) {
   // Those on the owner stand above, in full.
   const others = task.blockers.filter(({ id }) => !asks.some((wait) => wait.key === `${task.id}-${id}`))
   if (others.length) {
-    const lines = others.map(({ id, what, to }) => el('li', '', el('span', '', what ?? id), el('span', 'quiet', to ? `waits for ${to}` : '')))
+    const lines = others.map(({ id, what, to }) => el('li', '', el('span', '', what ?? id ?? 'Not shown here'), el('span', 'quiet', to ? `waits for ${to}` : '')))
     parts.push(el('h3', '', 'What holds it up'), el('ul', 'pieces', ...lines))
   }
   if (task.prs.length) {

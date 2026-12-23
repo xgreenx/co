@@ -47,7 +47,7 @@ function draw() {
   const { waits } = parts
   const all = waiting(waits).length + (waits?.hidden ?? 0)
   const unread = parts.tasks?.unread ?? 0
-  byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} can't be read` : ''
+  byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} not read whole` : ''
   byId('count').replaceChildren(
     ...(waits
       ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']

@@ -4,7 +4,7 @@
 export interface Tasks {
   /** The open tasks by orbit, the longest placed first, those on none last. */
   tasks: Task[]
-  /** How many tasks have a log that can't be read, open or not. */
+  /** How many tasks are missing or lack a part, since a file can't be read. */
   unread: number
 }
 
@@ -76,7 +76,7 @@ export interface Decision {
 
 /** An open blocker of a task. */
 export interface Blocker {
-  id: string
+  id: string | null
   by: string | null
   what: string | null
   /** Whom it waits for. */
@@ -156,16 +156,18 @@ export interface Image {
   releases: string[]
 }
 
-/** `page.members` */
-export type Members = Member[]
+/** `page.members`: the standing members, by role then name. */
+export interface Members {
+  members: Member[]
+}
 
 export interface Member {
   name: string
-  role: string
-  working: boolean
-  since: string
-  /** Its last closing sentence and the task it was said for. */
-  said: { task: string; text: string } | null
+  role: string | null
+  /** At work; waiting for input; run by wakes alone; without a session; held by its limits. */
+  state: 'working' | 'idle' | 'headless' | 'down' | 'off'
+  /** Since when it works or idles. */
+  since: string | null
 }
 
 /** `page.follow`: a mark for each part, which moves when the part does. */

@@ -23,11 +23,9 @@ test('the card opens by a press, tells the task, and closes by "back"', async ({
   const card = page.getByRole('dialog', { name: 'Garden shop' })
   await expect(card).toContainText('18 of 25 pieces done')
   await expect(card).toContainText('Offer delivery on Sundays?')
-  await expect(card).toContainText('The calendar shows the days without delivery.')
+  await expect(card.locator('.pieces').first()).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since \d\d:00rev-1wakes for messages$/)
   // A step has the question's whole width, not a column of the lists beside it.
   await expect(card.locator('.ask ol li').first()).toHaveCSS('display', 'list-item')
-  // A sentence said for another task does not stand here.
-  await expect(card).not.toContainText('The scans are sorted by year.')
   await expect(card.getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
   await page.screenshot({ path: info.outputPath('card.png') })
   await page.goBack()
@@ -127,16 +125,17 @@ test('a task shows its open pieces, and its id where the title may not be shown'
     'Scans: sorted by yearfree for a developer',
     'A piece not shown hereon hold: the museum',
   ])
-  await expect(page.locator('#unread')).toHaveText("1 task can't be read")
+  await expect(page.locator('#unread')).toHaveText('1 task not read whole')
 })
 
 test('a blocker stands on the card once, whoever it waits for', async ({ company, page }) => {
   const [, buses] = company.answers['page.tasks']!.tasks
+  buses.blockers.push({ id: null, by: null, what: null, to: null, since: '2026-05-04T10:35:00Z' })
   buses.blockers.push({ id: 'B2', by: 'rev-1', what: 'The list of stops', to: 'dev-2', since: '2026-05-04T10:40:00Z' })
   await company.open('/#task/T-0002')
   const card = page.getByRole('dialog', { name: 'Bus times' })
   await expect(card.getByText('Which town comes second?')).toHaveCount(1)
-  await expect(card.locator('.pieces').last()).toHaveText('The list of stopswaits for dev-2')
+  await expect(card.locator('.pieces').last()).toHaveText('Not shown hereThe list of stopswaits for dev-2')
 })
 
 test('only a task that nobody and nothing moves stands still', async ({ company, page }) => {
