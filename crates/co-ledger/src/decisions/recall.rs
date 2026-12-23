@@ -2,13 +2,14 @@
 //! first, and one record without them. Then where the company's own texts come nearest.
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, Refusal};
+use co_core::{DecisionId, Refusal, pattern};
 use co_store::task::Tasks;
 use regex::Regex;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
+use std::sync::LazyLock;
 use thiserror::Error;
 
 use super::asker::{Asker, Nearness, Standing, State};
@@ -36,6 +37,12 @@ const GLIMPSE: usize = 300;
 /// How many characters a printed line holds.
 const WIDTH: usize = 400;
 
+/// The day of words of the owner's: their name, and the date within a few words of it.
+static OWNER_DATE: LazyLock<Regex> = pattern!(&format!(
+    r#"{}\b[^"\n]{{0,80}}?\b(20\d\d-\d\d-\d\d)"#,
+    regex::escape(OWNER)
+));
+
 /// What stands before each further line of a record.
 const INDENT: &str = "    ";
 
@@ -43,6 +50,8 @@ const INDENT: &str = "    ";
 #[derive(Clone, Debug, PartialEq)]
 struct Hit {
     head: String,
+    /// How the decision stands, which ends its head however much of that is cut.
+    stands: String,
     held: Matched,
     lines: Vec<String>,
     /// How many characters of it print; all of a record a bare id names.
@@ -170,7 +179,7 @@ impl Hit {
         let mut left = self.room;
         let strength = Strength { held: self.held, of };
         let (head, mut mark) = begun(&self.head, &mut left);
-        wrapped(&format!("{head}{mark}{strength}"), "", f)?;
+        wrapped(&format!("{head}{mark}{}{strength}", self.stands), "", f)?;
         for line in &self.lines {
             if !mark.is_empty() {
                 break;
@@ -183,18 +192,24 @@ impl Hit {
     }
 }
 
-/// The first `left` characters of `text`, and the mark of a cut when it has more; `left` is then what is left of them.
-fn begun<'t>(text: &'t str, left: &mut usize) -> (&'t str, &'static str) {
-    match text.char_indices().nth(*left) {
-        Some((end, _)) => {
-            *left = 0;
-            (&text[..end], "…")
-        }
-        None => {
-            *left -= text.chars().count();
-            (text, "")
-        }
-    }
+/// The first `left` characters of `text`, and when it has more the mark of a cut, with the dates of the owner's words
+/// behind it, which may change what stands before it; `left` is then what is left of them.
+fn begun<'t>(text: &'t str, left: &mut usize) -> (&'t str, String) {
+    let Some((end, _)) = text.char_indices().nth(*left) else {
+        *left -= text.chars().count();
+        return (text, String::new());
+    };
+    *left = 0;
+    let dates = OWNER_DATE.captures_iter(text).filter_map(|dated| dated.get(1));
+    let behind: BTreeSet<&str> = dates
+        .filter(|date| date.end() > end)
+        .map(|date| date.as_str())
+        .collect();
+    let mark = match behind.is_empty() {
+        true => "…".to_owned(),
+        false => format!("…, then {OWNER} {}", Vec::from_iter(behind).join(", ")),
+    };
+    (&text[..end], mark)
 }
 
 /// Writes `text` after `indent` in lines of up to [`WIDTH`] characters, broken between words, each further one after
@@ -295,6 +310,7 @@ impl Ledger {
         );
         Some(Hit {
             head: standing.line(decision),
+            stands: String::new(),
             held: Matched::default(),
             lines,
             room: usize::MAX,
@@ -315,6 +331,7 @@ impl Unit {
             .map(|unit| format!("named by {}", unit.head()));
         Hit {
             head: self.head(),
+            stands: String::new(),
             held: Matched::default(),
             lines: self
                 .lines
@@ -358,9 +375,10 @@ impl<'r> Found<'r> {
     /// `room` characters of the record as it prints: a decision with those it superseded under it, any other with its
     /// lines.
     fn hit(&self, ledger: &Ledger, room: usize) -> Hit {
-        let (head, lines, holds) = match &self.record {
+        let (head, stands, lines, holds) = match &self.record {
             Record::Decision(decision, standing) => (
-                standing.line(decision),
+                decision.line(),
+                standing.told(),
                 ledger
                     .replaced(decision.id)
                     .iter()
@@ -368,10 +386,11 @@ impl<'r> Found<'r> {
                     .collect(),
                 standing.state == State::Holds,
             ),
-            Record::Unit(unit, _) => (unit.head(), vec![unit.numbered()], false),
+            Record::Unit(unit, _) => (unit.head(), String::new(), vec![unit.numbered()], false),
         };
         Hit {
             head,
+            stands,
             held: self.answer.matched,
             lines,
             room,

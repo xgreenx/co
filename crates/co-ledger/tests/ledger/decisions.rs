@@ -1437,6 +1437,52 @@ fn a_long_record_is_cut_and_wrapped() -> Outcome {
     Ok(())
 }
 
+/// A record cut before a later ruling of the owner's names its day, an entry's amendment as well as a row's; one behind
+/// which none stands ends in the bare mark. Break: leave the days out of the mark.
+#[test]
+fn a_cut_names_the_days_the_owner_spoke_behind_it() -> Outcome {
+    let mut records = Records::new();
+    let rungs = "one more rung ".repeat(80);
+    records.docs = format!(
+        "# Decisions\n\n- **D-001 The ladder** ({OWNER}, 2026-11-01): \"use the ladder\". {rungs}\n  - **Amended** ({OWNER}, \
+         2026-12-04): \"no ladder\". Then ({OWNER}, 2026-12-05): \"a rope\".\n"
+    );
+    let row = format!("- The ladder stands in the shed. {rungs}\n");
+    records.task("T-0001", "Shed", &[("plan.md", &row)]);
+    let printed = records.recalled(&["ladder"])?;
+    let cuts: Vec<&str> = printed
+        .lines()
+        .filter_map(|line| line.split_once('…'))
+        .map(|cut| cut.1)
+        .collect();
+    assert_eq!(
+        cuts[..2],
+        [&format!(", then {OWNER} 2026-12-04, 2026-12-05"), ""],
+        "{printed}"
+    );
+    Ok(())
+}
+
+/// How a decision stands prints however long the decision is. Break: cut it with the rest of the line.
+#[test]
+fn a_cut_decision_still_says_how_it_stands() -> Outcome {
+    let mut records = Records::new();
+    let settles = "one more rung ".repeat(80);
+    let long = row(
+        "2026-12-20",
+        "~/acme/app/reports/restarts.md:41",
+        &settles,
+        "take the ladder",
+    );
+    records.add(long.reach(Reach::of("company".parse()?, Ends::Used)?))?;
+    let printed = records.recalled(&["ladder"])?;
+    assert!(
+        printed.contains("… [the company; over: used] [exact phrase]\n"),
+        "{printed}"
+    );
+    Ok(())
+}
+
 /// A blank term counts for nothing, and a search with none is refused.
 #[test]
 fn recall_needs_a_term() {
