@@ -38,6 +38,7 @@ use co_messages::word::{self, PauseNotices, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
+use co_page::history::TaskHistory;
 use co_page::look::Looks;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
@@ -442,6 +443,12 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),
         };
+        let history = TaskHistory {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let wishes = WishList {
             build: self.daemon.build.clone(),
             store: store.clone(),
@@ -474,6 +481,7 @@ impl<'d> Routes<'d> {
             Arc::new(switched),
             Arc::new(waits),
             Arc::new(talk),
+            Arc::new(history),
         ]
     }
 }

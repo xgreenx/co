@@ -4,6 +4,7 @@ mod button;
 mod day;
 mod decisions;
 mod follow;
+mod history;
 mod list;
 mod look;
 mod members;

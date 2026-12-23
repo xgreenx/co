@@ -1,7 +1,6 @@
 //! `page.talk`: everything said about one task: the owner's words, what came back, and the decisions that stand on them.
 
 mod pieces;
-mod place;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,12 +18,10 @@ use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
 
-pub use place::{Place, PlaceError};
-
 use crate::decisions::Places;
+use crate::place::{Number, Place};
 use crate::reader::Reader;
 use pieces::{Piece, Pieces, Recorded};
-use place::Number;
 
 /// `page.talk`: what was said about a task, the newest first.
 pub struct TalkRoute;
@@ -173,10 +170,7 @@ impl Serves for TaskTalk {
             .and_then(|task| places.of_task(task.as_str()))
             .unwrap_or_default();
         if let Some(task) = &task {
-            let shown = title.filter(|title| !reader.screen.names([task.as_str(), title], repos));
-            if shown.is_none() {
-                return Err(Refusal::new(format!("page.talk: no task {task}")));
-            }
+            reader.may_show(TalkRoute::NAME, task, title.as_deref(), repos)?;
         }
         let sayings = match &task {
             Some(task) => Saying::all(&self.store.text(task.as_str(), TaskFile::Intake)?),
@@ -199,12 +193,7 @@ impl Serves for TaskTalk {
             repos,
             task: task.as_ref(),
         };
-        let mut rest = all
-            .into_iter()
-            .rev()
-            .filter(|(place, _)| before.is_none_or(|before| *place < before));
-        let part: Vec<(Place, Piece<'_>)> = rest.by_ref().take(TalkRoute::MOST).collect();
-        let next = rest.next().and(part.last()).map(|(place, _)| *place);
+        let (part, next) = Place::part(all, before.as_ref(), TalkRoute::MOST);
         let of = part.len();
         let mut entries = Vec::with_capacity(of);
         for (place, piece) in part {
@@ -272,8 +261,8 @@ impl TaskTalk {
             Piece::Answer { to, message } => (Some(message.at), judge.answer(to, message)),
         };
         Ok(what.map(|what| Entry {
-            place,
             day: place.day(),
+            place,
             at,
             what,
         }))
@@ -364,8 +353,8 @@ impl Judge<'_> {
     fn settled(&self, recorded: &[Recorded<'_>]) -> Option<Vec<Settled>> {
         let mut settled = Vec::new();
         for &(decision, by) in recorded {
-            let repos = self.shown(decision)?;
-            if by.is_none_or(|by| self.shown(by).is_some()) {
+            let repos = self.reader.repos_of(decision, self.places)?;
+            if by.is_none_or(|by| self.reader.repos_of(by, self.places).is_some()) {
                 settled.push(Settled {
                     id: decision.id,
                     text: self.reader.line(&decision.settles, &repos),
@@ -374,13 +363,6 @@ impl Judge<'_> {
             }
         }
         Some(settled)
-    }
-
-    /// The repositories of `decision`; none where the page may not show it, or the log of a task it names does not read.
-    fn shown(&self, decision: &Decision) -> Option<Vec<Repo>> {
-        let repos = self.places.of_decision(decision)?;
-        let hides = self.reader.hides(decision, decision.reach.as_ref(), &repos);
-        (!hides).then_some(repos)
     }
 
     fn until(&self, until: &Until) -> Option<Line> {

@@ -12,6 +12,7 @@ use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::decisions::DecisionsRoute;
 use co_page::follow::{FollowRoute, Marks};
+use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
 use co_page::members::MembersRoute;
 use co_page::notes::NotesRoute;
@@ -83,6 +84,8 @@ pub(crate) enum Question {
     Switches,
     /// What was said about a task.
     Talk,
+    /// What was done in one task.
+    History,
     /// What the members learned.
     Notes,
     /// What the owner decided.
@@ -112,6 +115,7 @@ impl Question {
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
             TalkRoute::NAME => Some(Question::Talk),
+            HistoryRoute::NAME => Some(Question::History),
             NotesRoute::NAME => Some(Question::Notes),
             DecisionsRoute::NAME => Some(Question::Decisions),
             RolesRoute::NAME => Some(Question::Roles),
@@ -152,6 +156,7 @@ impl Question {
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
             Question::Talk => fields.ask().and_then(|ask| answer::<TalkRoute>(&ask, daemon)),
+            Question::History => fields.ask().and_then(|ask| answer::<HistoryRoute>(&ask, daemon)),
             Question::Notes => fields.none().and_then(|ask| answer::<NotesRoute>(&ask, daemon)),
             Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
             Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
