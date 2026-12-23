@@ -1,4 +1,5 @@
-# The tool servers a woken member's claude starts with, one table a server.
+# The tool servers a woken member's claude starts with, one table a server. A token never stands here, in a `url` neither:
+# every process of the user can read a claude's arguments, so `headers_helper` names the command that prints the header.
 
 [server.maps]
 url = "http://127.0.0.1:7000/mcp"
