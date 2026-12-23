@@ -14,7 +14,7 @@ use co_core::{Globs, Refusal, pattern};
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::cmd::hook::heard::{Asked, SAYS, SHELLS};
+use crate::cmd::hook::heard::{Asked, SAYS, SHELLS, is_interpreter};
 use crate::cmd::hook::write::at;
 
 /// The settings in a company's main checkout.
@@ -260,7 +260,15 @@ impl Look<'_> {
         run.then(|| self.line(&heredoc.body)).flatten()
     }
 
+    /// The closed path in a command, or in one that it starts.
     fn command(&mut self, ran: Ran) -> Option<Named> {
+        let started = handed_on(&ran);
+        let named = self.alone(ran);
+        named.or_else(|| started.into_iter().find_map(|ran| self.alone(ran)))
+    }
+
+    /// The closed path in a command as it stands.
+    fn alone(&mut self, ran: Ran) -> Option<Named> {
         let named = ran.args.iter().map(String::as_str).filter(|arg| !arg.starts_with('-'));
         let named = named.filter(|_| CHANGERS.contains(&ran.program.as_str()));
         let mut changed = ran.written().into_iter().chain(ran.edited()).chain(named);
@@ -281,9 +289,6 @@ impl Look<'_> {
             if named.is_some() {
                 return named;
             }
-        }
-        if let Some(named) = handed_on(&ran).and_then(|ran| self.command(ran)) {
-            return Some(named);
         }
         let named = self
             .named_args(&ran)
@@ -411,19 +416,20 @@ fn searched<'r>(mut args: impl Iterator<Item = &'r str> + Clone, valued: &str) -
     files
 }
 
-/// The shell or interpreter that `ran` starts, as `timeout 5 bash -c …` does; none where it starts none.
-fn handed_on(ran: &Ran) -> Option<Ran> {
+/// The shells and interpreters that `ran` starts, as `timeout 5 bash -c …` does: [`DEEPEST`] at most.
+fn handed_on(ran: &Ran) -> Vec<Ran> {
+    let program = |at: usize| ran.args[at].rsplit('/').next().unwrap_or_default();
     let started = |at: usize| Ran {
         set: Vec::new(),
-        program: ran.args[at].rsplit('/').next().unwrap_or_default().to_owned(),
+        program: program(at).to_owned(),
         spelled: ran.args[at].clone(),
         args: ran.args[at + 1..].to_vec(),
         into: Vec::new(),
         from: Vec::new(),
         then: Then::Other,
     };
-    let mut all = (0..ran.args.len()).map(started);
-    all.find(|ran| ran.interprets() || SHELLS.contains(&ran.program.as_str()))
+    let runs = |at: &usize| is_interpreter(program(*at)) || SHELLS.contains(&program(*at));
+    (0..ran.args.len()).filter(runs).take(DEEPEST).map(started).collect()
 }
 
 /// The words that the lists of `word` make, as `a/b` and `a/c` of `a/{b,c}`: [`MOST`] at most, and no more than
