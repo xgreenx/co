@@ -226,7 +226,7 @@ fn each_form_makes_its_sentence() {
     *desk.clock.0.lock().expect("the clock") += SignedDuration::from_mins(2);
     assert_eq!(desk.sentence(10, Word::Stop), "Stop all work.");
     assert_eq!(
-        desk.sentence(16, about("T-0001", " The oven is hot. ")),
+        desk.sentence(18, about("T-0001", " The oven is hot. ")),
         "About T-0001: The oven is hot."
     );
     assert_eq!(desk.sentence(17, Word::GoOn), "Go on with all work.");
