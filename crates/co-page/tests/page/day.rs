@@ -114,12 +114,6 @@ impl Page {
         };
         self.days.answer(&asking, ask).map_err(|refusal| refusal.to_string())
     }
-
-    /// What the page shows of everything after the tasks were opened.
-    fn shown(&self) -> Vec<Did> {
-        let events = self.ask(since(1)).events;
-        events.into_iter().map(|event| event.did).collect()
-    }
 }
 
 /// The moment `second` seconds into the day.
