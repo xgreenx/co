@@ -65,6 +65,8 @@ pub enum Setting {
     Approvals,
     /// Where the weekly budget's use is read.
     Budget,
+    /// What the acts behind the page's buttons do.
+    Buttons,
     /// The company's own checks.
     Checks,
     /// The members that run another vendor's program.
@@ -103,11 +105,12 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 21] = [
+    pub const ALL: [Setting; 22] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Budget,
+        Setting::Buttons,
         Setting::Checks,
         Setting::Harness,
         Setting::Issues,
@@ -134,6 +137,7 @@ impl Setting {
             Setting::App => "app.toml",
             Setting::Approvals => "approvals.toml",
             Setting::Budget => "budget.toml",
+            Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
@@ -159,7 +163,8 @@ impl Setting {
     pub fn at_start(self) -> bool {
         !matches!(
             self,
-            Setting::Harness
+            Setting::Buttons
+                | Setting::Harness
                 | Setting::Memory
                 | Setting::Notes
                 | Setting::Page
@@ -197,6 +202,7 @@ impl Setting {
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
             Setting::Budget => drop(Budget::load(&path)?),
+            Setting::Buttons => drop(build.buttons()?),
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
