@@ -108,6 +108,25 @@ test('a key held down reads what changed and presses nothing', async ({ company,
   expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
 })
 
+test('the space bar at a link of an item never presses its button, whatever is drawn again', async ({ company, page }) => {
+  await company.open('/#waits/2')
+  const link = open(page).getByRole('link', { name: 'Open it on GitHub' })
+  await expect(button(page)).toHaveText('Merge')
+  await link.focus()
+  merge(company).details!.because = 'Both reviewers have approved it.'
+  company.move('waits')
+  await expect(open(page)).toContainText('Both reviewers have approved it.')
+  await expect(link).toBeFocused()
+  await page.keyboard.press('Space')
+  stand(company, changed(company))
+  await expect(button(page)).toHaveText('I have read what changed')
+  await expect(link).toBeFocused()
+  await page.keyboard.press('Space')
+  await page.keyboard.press('Space')
+  await expect(button(page)).toHaveText('I have read what changed')
+  expect(company.sent).toEqual([])
+})
+
 test('the second question goes when what it asks about has changed', async ({ company, page }) => {
   ready(company).shown.again = 'Merge it?'
   await company.open('/#waits/2')
