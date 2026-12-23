@@ -1,0 +1,97 @@
+/* The map: planets round the sun, and what stays on the screen over them. Gradients alone, no filter: it is painted once.
+   Set by script: --x and --y, the middle; --size, the width; --lit, 0 to 1, how much is done; --away, away from the sun. */
+:root {
+  --cloud: light-dark(#ffffff2e, #ffffff0d);
+  --dusk: light-dark(#0d16200f, #0007);
+  --sun-core: #fff;
+  --sun-rim: light-dark(#ffe3bd, #cfe4f8);
+  --sun-air: light-dark(#ffc46e70, #9cc8f05c);
+  --sun-ink: #13202c;
+  --sun-count: #c4122a;
+  --lane: light-dark(#0d16200b, #a9cdf00d);
+}
+
+/* The map takes the height that the head of the page leaves. */
+body:has(.map:not([hidden])) { display: flex; flex-direction: column; min-height: 100dvh; }
+main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
+.map { position: relative; min-height: 26rem; overflow: hidden; }
+.map > .none { position: absolute; inset: auto 0 1rem; margin: 0; }
+.map-sky { position: absolute; inset: 3rem; overflow: hidden; border: 1px solid var(--line); border-radius: 1.6rem; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.map-dragged, .map-dragged * { cursor: grabbing; }
+.map-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.map-ground { position: absolute; top: 0; left: 0; overflow: visible; }
+
+/* An orbit is a broad soft band, with its name on it */
+.map-orbit { fill: none; stroke: var(--lane); stroke-width: 190; }
+.map-orbit.map-unplaced { stroke: var(--rim); stroke-width: 2; stroke-dasharray: 3 9; }
+.map-names { position: absolute; inset: 0; pointer-events: none; }
+.map-name { position: absolute; top: 0; left: 0; padding: 0.2rem 0.7rem; border-radius: 1rem; background: var(--ground); font-size: 1rem; font-weight: 600; white-space: nowrap; }
+
+.map-planet, .map-sun { position: absolute; top: 0; left: 0; display: grid; place-content: center; width: var(--size); height: var(--size); padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); font: inherit; text-align: center; text-decoration: none; transform: translate(calc(var(--x, 0px) - 50%), calc(var(--y, 0px) - 50%)); cursor: pointer; }
+.map-planet { z-index: 1; transition: transform 1.6s ease-in-out; }
+.map-planet > :not(.map-ball, .sign) { position: relative; }
+.map-planet > .sign { position: absolute; top: 14.6%; left: 85.4%; transform: translate(-50%, -50%); }
+.map-planet b { font-size: calc(var(--size) * 0.29); font-weight: 700; letter-spacing: -0.045em; line-height: 1; }
+.map-planet strong { padding: 0.15rem 0.7rem 0; font-size: max(0.8rem, calc(var(--size) * 0.08 + 0.15rem)); font-weight: 600; line-height: 1.12; overflow-wrap: anywhere; }
+.map-planet.stale, .map-planet.pending { --tone: var(--quiet); }
+.map-on { padding: 0 1.2rem; font-size: 0.8125rem; font-weight: 600; line-height: 1.2; }
+.map-quiet .map-on { display: none; }
+.map-quiet strong { padding: 0.1rem 0.35rem 0; }
+
+/* The ball: its lit part faces the sun, bands of cloud and a dark rim make it round */
+.map-ball { position: absolute; inset: 0; overflow: hidden; border-radius: 50%; background: var(--hollow); box-shadow: 0 0 3.2rem -0.3rem color-mix(in srgb, var(--tone) 60%, transparent), inset 0 0 0 1.5px color-mix(in srgb, var(--tone) 55%, var(--rim)); }
+.map-ball::before, .map-ball::after { content: ""; position: absolute; inset: 0; border-radius: 50%; }
+.map-ball::before {
+  transform: rotate(var(--away));
+  background:
+    radial-gradient(circle at 50% 100%, light-dark(#fff, color-mix(in srgb, var(--tone) 78%, #fff)) 0, light-dark(#ffffffa0, color-mix(in srgb, var(--tone) 50%, transparent)) 8%, transparent 25%),
+    linear-gradient(0deg, light-dark(color-mix(in srgb, var(--tone) 24%, #fff), color-mix(in srgb, var(--tone) 44%, var(--hollow))), light-dark(color-mix(in srgb, var(--tone) 34%, #fff), color-mix(in srgb, var(--tone) 29%, var(--hollow))) 60%);
+  -webkit-mask: linear-gradient(0deg, #000 calc(var(--lit) * 100% - 2%), transparent calc(var(--lit) * 100% + 2%));
+  mask: linear-gradient(0deg, #000 calc(var(--lit) * 100% - 2%), transparent calc(var(--lit) * 100% + 2%));
+}
+.map-ball::after { transform: rotate(-12deg); background: radial-gradient(circle closest-side, transparent 72%, var(--dusk) 100%), repeating-linear-gradient(2deg, transparent 0 7%, var(--cloud) 10% 12%, transparent 16% 21%, var(--cloud) 23%, transparent 27% 34%); }
+.stale .map-ball { box-shadow: inset 0 0 0 1.5px var(--rim); }
+.pending .map-ball { border: 2px dashed color-mix(in srgb, var(--tone) 60%, var(--rim)); box-shadow: none; }
+.pending .map-ball::before { display: none; }
+
+/* The sun; its air lies under the planets */
+.map-sun { background: radial-gradient(circle closest-side, var(--sun-core) 78%, var(--sun-rim) 100%); color: var(--sun-count); }
+.map-sun::before { content: ""; position: absolute; inset: -75%; z-index: -1; border-radius: 50%; background: radial-gradient(circle closest-side, transparent 39%, var(--sun-air) 40%, color-mix(in srgb, var(--sun-air) 36%, transparent) 58%, transparent 98%); pointer-events: none; }
+.map-sun b { font-size: 5.6rem; font-weight: 700; letter-spacing: -0.05em; line-height: 0.95; }
+.map-sun span { color: var(--sun-ink); font-size: 1.125rem; font-weight: 600; }
+
+/* From far the names grow and the small print goes; from farther still the names go too */
+.map-far :is(.map-on, .map-sun span) { display: none; }
+.map-far .map-planet strong { padding: 0.2rem 0.3rem 0; font-size: calc(var(--size) * 0.145); letter-spacing: -0.02em; line-height: 1.02; }
+.map-far .map-planet > .sign { min-width: 4rem; height: 4rem; font-size: 2.4rem; }
+.map-far .map-sun b { font-size: 8.5rem; }
+.map-farthest .map-planet b { font-size: calc(var(--size) * 0.42); }
+.map-farthest .map-planet b:not([hidden]) + strong { display: none; }
+.map-farthest .map-planet > .sign { min-width: 6rem; height: 6rem; border-radius: 3rem; font-size: 4rem; }
+
+/* What stays on the screen */
+.map-edge { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 0.5rem; min-height: 2.4rem; padding: 0 1rem; border: 1.5px solid var(--rim); border-radius: 2rem; background: var(--panel); color: var(--ink); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.map-edge.map-asks { border-color: var(--you); background: var(--panel-you); color: var(--you); }
+.map-edge .quiet { font-weight: 500; }
+.map-edge svg { width: 0.95rem; height: 0.95rem; fill: currentColor; }
+.map-left, .map-right { justify-content: center; min-width: 2.4rem; padding: 1rem 0; writing-mode: vertical-rl; }
+.map-corner { position: absolute; right: 3.8rem; bottom: 3.8rem; padding: 0.5rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--panel); }
+.map-corner svg { display: block; width: 13rem; margin-bottom: 0.4rem; cursor: pointer; }
+.map-corner rect { fill: var(--soft); stroke: var(--ink); }
+.map-dot { fill: var(--quiet); }
+.map-dot-asks { fill: var(--you); }
+.map-dot-sun { fill: none; stroke: var(--you); stroke-width: 24; }
+.map-corner .buttons { flex-wrap: nowrap; gap: 0.3rem; }
+.map-corner .button { padding: 0 0.9rem; border-radius: 0.8rem; }
+.map-corner .button:last-child { flex: 1; }
+
+@media (max-width: 37.5rem) {
+  /* the buttons stand under the sky, where they cover no planet */
+  .map-sky { inset: 2.8rem 2.6rem 6.2rem; }
+  .map-corner { right: 2.6rem; bottom: 0; padding: 0; border: 0; background: none; }
+  .map-corner svg { display: none; }
+  .map-edge .quiet { display: none; }
+  /* the first question lies under the map, not over it */
+  main:has(> .map:not([hidden])):has(+ .first:not([hidden])) { padding-bottom: 7rem; }
+}
+@media (forced-colors: active) { .map-planet, .map-edge { border: 1px solid; } }

@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use co_github::MergeMethod;
-use co_messages::button::{Act, Shown, ShownPart, WorkflowFile};
+use co_messages::button::list::{Chosen, ListPress, ListShown, MOST, NoList};
+use co_messages::button::{Act, Press, Ready, Sent, Shown, ShownPart, Stand, WorkflowFile};
 use serde::Deserialize;
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
@@ -149,4 +150,91 @@ fn a_workflow_s_file_is_a_bare_name() {
         assert!(name.parse::<WorkflowFile>().is_err(), "{name:?}");
     }
     assert!(serde_json::from_str::<WorkflowFile>(r#""../release.yml""#).is_err());
+}
+
+/// The start for each of `networks`, as items from 1 on.
+fn chosen(networks: &[&str]) -> Vec<Chosen> {
+    let items = (1..).zip(networks);
+    items
+        .map(|(item, network)| Chosen {
+            item,
+            shown: alone(start("network", network)),
+        })
+        .collect()
+}
+
+/// Break: leave an item or the order out of a list's mark, and a press runs what its question did not name.
+#[test]
+fn a_list_s_mark_is_another_one_as_soon_as_an_item_or_the_order_differs() {
+    let turned = chosen(&["test", "main"]).into_iter().rev().collect();
+    let mut renumbered = chosen(&["test", "main"]);
+    renumbered[1].item = 3;
+    let all = [
+        chosen(&["test", "main"]),
+        chosen(&["test", "side"]),
+        chosen(&["test"]),
+        turned,
+        renumbered,
+    ];
+    let mark = |items: &Vec<Chosen>| ListShown::of(items.clone()).expect("a list").mark().expect("a mark");
+    let marks: BTreeSet<String> = all.iter().map(|items| mark(items).to_string()).collect();
+    assert_eq!(marks.len(), all.len());
+}
+
+/// Break: take an item twice, and one press runs its act twice.
+#[test]
+fn a_list_holds_each_item_once_and_not_too_many() {
+    let twice = [chosen(&["test", "main"]), chosen(&["test"])].concat();
+    assert_eq!(ListShown::of(twice), Err(NoList::Twice(1)));
+    assert_eq!(ListShown::of(Vec::new()), Err(NoList::Empty));
+    assert!(ListShown::of(chosen(&["test"; MOST])).is_ok());
+    assert_eq!(ListShown::of(chosen(&["test"; MOST + 1])), Err(NoList::Many(MOST + 1)));
+}
+
+/// Break: name the inner type on the wire, and a page finds no `shown` beside `is`.
+#[test]
+fn a_button_that_can_be_pressed_says_so_beside_what_is_read() {
+    let shown = Box::new(alone(start("network", "test")));
+    let mark = shown.mark().expect("a mark");
+    let stand = Stand::Ready(Ready {
+        shown,
+        mark: mark.clone(),
+    });
+    let wire = serde_json::to_string(&stand).expect("its JSON");
+    assert!(wire.starts_with(r#"{"is":"ready","shown":{"act":{"does":"#), "{wire}");
+    assert!(wire.ends_with(&format!(r#""mark":"{mark}"}}"#)), "{wire}");
+    assert_eq!(serde_json::from_str::<Stand>(&wire).expect("it reads"), stand);
+}
+
+/// Break: let one kind of press read as another, or take a field nobody reads, and a page starts what it did not ask.
+#[test]
+fn a_page_sends_one_press_of_a_known_kind() {
+    let read = |wire: &str| serde_json::from_str::<Sent>(wire);
+    let mark = alone(start("network", "test")).mark().expect("a mark");
+    let press = Press {
+        item: 4,
+        mark: mark.clone(),
+        again: true,
+    };
+    let one = format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#);
+    assert_eq!(read(&one).expect("a press"), Sent::Press(press.clone()));
+    let list = format!(r#"{{"send":"press_list","items":[4,2],"mark":"{mark}"}}"#);
+    let expected = ListPress {
+        items: vec![4, 2],
+        mark: mark.clone(),
+    };
+    assert_eq!(read(&list).expect("a list"), Sent::PressList(expected));
+    let on = format!(r#"{{"send":"go_on","list":1,"press":{{"item":4,"mark":"{mark}","again":true}}}}"#);
+    assert_eq!(read(&on).expect("a step"), Sent::GoOn { list: 1, press });
+    let skip = r#"{"send":"skip","list":1,"item":4}"#;
+    assert_eq!(read(skip).expect("a step"), Sent::Skip { list: 1, item: 4 });
+    for wrong in [
+        format!(r#"{{"item":4,"mark":"{mark}","again":true}}"#),
+        format!(r#"{{"send":"press","item":4,"mark":"{mark}"}}"#),
+        format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true,"act":"merge"}}"#),
+        r#"{"send":"skip","list":1}"#.to_owned(),
+        r#"{"send":"run","item":4}"#.to_owned(),
+    ] {
+        assert!(read(&wrong).is_err(), "{wrong}");
+    }
 }
