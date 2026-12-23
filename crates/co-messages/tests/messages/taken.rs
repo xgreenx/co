@@ -22,7 +22,7 @@ impl Desk {
 fn a_mark_ends_the_ask_with_no_message_and_its_sender_is_shown_it_for_an_hour() {
     let desk = Desk::new();
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
-    let waits = desk.send(OTHER, "lead", "which base?");
+    let waits = desk.send(OTHER, "lead-1", "which base?");
     let ask = desk.send(LEAD, "me", "main moved");
     let park = Resolve::Park {
         item: waits,
@@ -32,7 +32,7 @@ fn a_mark_ends_the_ask_with_no_message_and_its_sender_is_shown_it_for_an_hour() 
     assert_eq!(desk.resolve(LEAD, park), Ok(Resolved::Parked(Until::Answer(ask))));
     assert_eq!((desk.open(ME).len(), desk.open(LEAD).len()), (1, 0));
 
-    assert_eq!(desk.taken(ME, ask), Ok("lead".to_owned()));
+    assert_eq!(desk.taken(ME, ask), Ok("lead-1".to_owned()));
     assert_eq!(desk.open(ME), []);
     let back = desk.open(LEAD);
     assert!(
@@ -55,7 +55,7 @@ fn a_mark_ends_the_ask_with_no_message_and_its_sender_is_shown_it_for_an_hour() 
 #[test]
 fn an_answer_is_marked_and_another_member_s_message_is_not() {
     let desk = Desk::new();
-    let ask = desk.send(ME, "lead", "which base?");
+    let ask = desk.send(ME, "lead-1", "which base?");
     let answer = Resolve::Re {
         item: ask,
         to: "me".to_owned(),
@@ -66,7 +66,7 @@ fn an_answer_is_marked_and_another_member_s_message_is_not() {
     let answer = desk.resolved(LEAD, answer).id;
     assert_eq!(desk.taken(OTHER, answer), Err(format!("{answer} is no message to you")));
     for _ in 0..2 {
-        assert_eq!(desk.taken(ME, answer), Ok("lead".to_owned()));
+        assert_eq!(desk.taken(ME, answer), Ok("lead-1".to_owned()));
     }
     let shown = desk.reading.taken(LEAD).expect("the marks");
     assert_eq!(shown.iter().map(|mark| mark.id).collect::<Vec<_>>(), [answer]);
