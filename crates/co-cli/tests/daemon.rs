@@ -592,6 +592,7 @@ impl Asker {
                     conversation: Some(conversation.unwrap_or_else(|e| panic!("{e}"))),
                     room: HookRoom::hook(),
                     requests: BTreeSet::new(),
+                    runs: BTreeSet::new(),
                 };
                 let posted = ask::<PostRoute>(&socket, &asked, DEADLINE).unwrap_or_else(|e| panic!("msg.post: {e}"));
                 let ids: Vec<MessageId> = posted.shown.ids().collect();
@@ -1178,6 +1179,16 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
         &["msg", "send", "dev-1", "--re", &answered, "--body-file", body],
     )
     .sent();
+    assert_eq!(turn_end(), "");
+
+    let taken = ask("taken");
+    read(&taken);
+    held_by(&taken);
+    let mark = co("local_peer", &["msg", "taken", &taken]);
+    assert_eq!(
+        (mark.code, mark.out),
+        (Some(0), format!("taken {taken}; dev-1 finds it in co next\n"))
+    );
     assert_eq!(turn_end(), "");
 
     let handed = ask("handed");

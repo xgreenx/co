@@ -32,6 +32,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `[gate.merge.own_checks]` in `approvals.toml`: the tasks in which an author's own approve is enough where no path and no tag asks for more.
 - `wake.toml`: the MCP servers a woken session starts with.
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
+- `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
 - `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
@@ -45,3 +46,4 @@ The first version with a number of its own. "Before" means a program built from 
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
 - `buttons.toml`: what each button of that page does, in a sentence.
 - No file, but a command: `co browser let-in` lets the owner's browser onto that page, by the code it shows.
+- No file, but a command: `co msg taken <id>` says that you have a message and nothing more. It ends the ask and sends nothing; the sender finds it in `co next` for an hour.

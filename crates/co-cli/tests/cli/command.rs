@@ -662,6 +662,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg send dev-2 --body-file -",
                 "msg hand M-0001 dev-2 --body-file -",
                 "msg park M-0001 --until M-0002 --reason later",
+                "msg taken M-0001",
                 "resolve T-0001 B-1 done",
                 "memory learned T-0001 nothing",
                 "memory read N-0001",

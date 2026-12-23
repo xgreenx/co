@@ -370,8 +370,9 @@ impl fmt::Display for Open<'_> {
             match item {
                 Item::Ask { id, from, at, .. } => write!(
                     f,
-                    "\n- ask {id} from {from} at {at}: answer it (co msg send {from} --re {id}, with --notice for an \
-                     acknowledgement), hand it on (co msg hand {id} <member>) or park it (co msg park {id} --until \
+                    "\n- ask {id} from {from} at {at}: answer it (co msg send {from} --re {id}), say only that you \
+                     have it (co msg taken {id}), hand it on (co msg hand {id} <member>) or park it (co msg park \
+                     {id} --until \
                      <event> --reason <why>)",
                 )?,
                 Item::Unread { id, from, at, .. } => {
