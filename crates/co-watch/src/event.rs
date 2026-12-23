@@ -43,7 +43,8 @@ pub enum WatchEvent {
 
 /// News of GitHub: what the webhook listener keeps from a signed delivery, or what a co command that changed a pull
 /// request tells: its kind, the repository, number and commit it names, and of a comment or a review from outside the
-/// repository, which one. The daemon reads every fact from GitHub; nothing here is trusted beyond naming what to read.
+/// repository, which one. The daemon reads every fact from GitHub but the head of a push; nothing else here is trusted
+/// beyond naming what to read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHubEvent {
     /// `X-GitHub-Delivery`, for dedupe; none from a co command.
@@ -63,6 +64,21 @@ pub struct GitHubEvent {
     /// of it. No checks are read for one.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub going: bool,
+    /// What a pull request's own event did to it; none from a co command, whose event has all of it read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<PrChange>,
+}
+
+/// What an event of a pull request did to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PrChange {
+    /// It merged, closed or opened again.
+    State,
+    /// Its branch was pushed to.
+    Pushed,
+    /// Anything else, such as a title, a label or a review asked for: it stays open at the same head.
+    Aside,
 }
 
 /// A comment or a review by somebody GitHub does not count among the repository's own people.
@@ -109,6 +125,7 @@ impl GitHubEvent {
             head: Some(head.clone()),
             outside: None,
             going: false,
+            change: None,
         }
     }
 }
