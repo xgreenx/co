@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use co_cli::cmd::hook::write::WriteHook;
@@ -20,10 +20,11 @@ type Outcome = Result<(), Box<dyn Error>>;
 /// One path closed to reading and one to a change alone, beside a rule that closes no path.
 const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
 
-/// A home and a company's checkout.
+/// A home, a company's checkout and a store of one developer.
 struct Desk {
     home: TempDir,
     main: TempDir,
+    tasks: TempDir,
 }
 
 impl Desk {
@@ -32,12 +33,14 @@ impl Desk {
         let desk = Desk {
             home: tempfile::tempdir()?,
             main: tempfile::tempdir()?,
+            tasks: tempfile::tempdir()?,
         };
         for folder in [".git", ".claude", "build", "ledger"] {
             fs::create_dir(desk.main.path().join(folder))?;
         }
         fs::write(desk.main.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
         fs::write(desk.main.path().join(".claude/settings.json"), settings)?;
+        fs::write(desk.main.path().join("build/memory.toml"), "only_way = true\n")?;
         desk.switch("closed = true\n")?;
         let hired = Change::Hired {
             at: "2026-12-22T08:00:00+00:00".parse()?,
@@ -46,15 +49,10 @@ impl Desk {
             role: "developer".to_owned(),
             harness: "claude".to_owned(),
         };
-        let folder = desk.tasks().join(FOLDER);
+        let folder = desk.tasks.path().join(FOLDER);
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("events.jsonl"), format!("{}\n", hired.line()?))?;
         Ok(desk)
-    }
-
-    /// The folder of the company's store.
-    fn tasks(&self) -> PathBuf {
-        self.main.path().join(".tasks")
     }
 
     fn switch(&self, shell: &str) -> Outcome {
@@ -67,11 +65,10 @@ impl Desk {
     }
 
     fn answer_in(&self, cwd: &Path, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
-        let tasks = self.tasks();
         let env = Env(BTreeMap::from(
             [
                 ("HOME", self.home.path().as_os_str()),
-                ("CO_STORE", tasks.as_os_str()),
+                ("CO_STORE", self.tasks.path().as_os_str()),
                 ("CLAUDE_CODE_HOST_SESSION_ID", "local_developer".as_ref()),
             ]
             .map(|(name, value)| (OsString::from(name), value.to_owned())),
