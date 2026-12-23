@@ -296,7 +296,7 @@ impl MergeTable {
             };
             let paths = routing.paths.iter();
             *rules = paths.filter(|rule| rule.importance == *importance).cloned().collect();
-            let pathless = |repo: &&Repo| !rules.iter().any(|rule| rule.covers(repo.as_str()));
+            let pathless = |repo: &&Repo| rules.is_empty() && !repo.as_str().is_empty();
             let mut without = row.repos.iter().filter(pathless).peekable();
             if without.peek().is_some() {
                 return Err(ConfigError::Unknown {

@@ -325,7 +325,10 @@ impl Merging {
         let mut merging = Merging::default();
         let mut at_merge = Vec::new();
         for task in open {
-            let managed = task.members.get(member).is_some_and(|role| role == MANAGER);
+            let managed = task
+                .members
+                .get(member)
+                .is_none_or(|role| role == MANAGER || !role.is_empty());
             let mut turns = task.turns(carry);
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
                 let Ok(Some(turn)) = turns.turn(url) else { continue };

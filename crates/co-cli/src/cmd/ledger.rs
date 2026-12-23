@@ -451,8 +451,8 @@ impl NeedsArgs {
             accounts: &BOARD_ACCOUNTS,
         };
         let staffed = Staffed::of(office.store, office.build)?;
-        let needs = Needs::of(&reads, office.now, |pr, said| {
-            Ok(office.judge(github).ruling(pr, said)? != Ruling::Company)
+        let needs = Needs::of(&reads, office.now, |pr, _| {
+            Ok(office.judge(github).ruling(pr, &co_store::task::Said::default())? != Ruling::Company)
         })?
         .shown(|task| staffed.shows(task, office.session));
         let waits = ask::<ListRoute>(daemon, &(), ANSWER)

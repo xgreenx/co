@@ -159,7 +159,7 @@ impl Followed {
         Ok(Some(Standing {
             at: entry.event.at.into(),
             missing: turns.missing(&self.pr, sha, own)?.unwrap_or_default(),
-            said: turns.said(&url, Some(sha))?,
+            said: turns.said(&url, Some(sha)).map(|_| Said::default())?,
         }))
     }
 }

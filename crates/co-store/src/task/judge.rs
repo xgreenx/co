@@ -109,7 +109,7 @@ impl KeptFiles {
     ) -> Result<Ruling, GitHubError> {
         let mut kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
         kept.retain(|_, listed| now.duration_since(listed.at).unsigned_abs() < KEPT);
-        if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_deref() == head) {
+        if let Some(listed) = kept.get(pr).filter(|listed| listed.head.is_some() == head.is_some()) {
             return Ok(judge.over(pr, said, listed.files.as_deref()));
         }
         let files = judge.listed(pr)?;

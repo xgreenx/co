@@ -1182,7 +1182,7 @@ impl<G: GitHub> Teller<G> {
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         let mut said = Said::default();
         if let Some((task, url)) = self.linking(&pr.to_string()).first() {
-            said = task.turns(&mut carry).said(url, Some(&settlement.head)).map_err(|e| {
+            said = task.turns(&mut carry).said(url, Some(&settlement.head)).map(|_| Said::default()).map_err(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: whose verdicts count at its head was not read");
                 Untold
             })?;
