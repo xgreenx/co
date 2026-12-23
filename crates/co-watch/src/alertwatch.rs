@@ -118,6 +118,7 @@ pub struct Cluster {
 /// `build/alerts.toml` as written.
 #[derive(Deserialize)]
 struct AlertsFile {
+    #[serde(default)]
     cluster: Vec<Cluster>,
     names: Vec<String>,
     series: String,

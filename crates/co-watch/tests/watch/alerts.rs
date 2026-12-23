@@ -533,6 +533,14 @@ fn a_platform_with_a_trailing_newline_reads_as_other() {
     assert_eq!(lines.len(), 3);
 }
 
+/// A company without a cluster keeps the file and leaves the rows out. Break: ask for `cluster`.
+#[test]
+fn a_source_without_a_cluster_reads() {
+    let rows = ALERTS.find("[[cluster]]").expect("the clusters");
+    let before = ALERTS[..rows].parse::<AlertSource>();
+    assert!(before.is_ok(), "{before:?}");
+}
+
 /// `build/alerts.toml`'s names are matched in Alertmanager's filter as written, so a name is a plain identifier.
 #[test]
 fn an_alert_name_that_is_no_identifier_is_refused() {

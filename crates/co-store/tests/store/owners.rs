@@ -288,9 +288,14 @@ fn triage_waits_on_each_member_whose_route_agreement_is_missing() {
         .is(&[(AUDIT, "agree the route")], "");
 }
 
+/// A routed task waits for its next step, not for a second route. Break: ask for the route whatever the task holds.
 #[test]
-fn triage_with_every_agreement_in_is_the_managers() {
-    Around::new().owners(&task(routed(&[]))).is(&[(MGR, "route it")], "");
+fn triage_with_every_agreement_in_is_the_managers_to_move_on() {
+    Around::new()
+        .owners(&task(routed(&[])))
+        .is(&[(MGR, "move triage on")], "");
+    let unrouted = task(steps(&[Step::Triage]));
+    Around::new().owners(&unrouted).is(&[(MGR, "route it")], "");
 }
 
 #[test]
