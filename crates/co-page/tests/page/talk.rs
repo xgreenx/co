@@ -69,7 +69,6 @@ impl Said {
         let page = Page::open();
         page.log("T-0001", 1, "local_manager", assigned("developer", DEV, "dev-1"));
         let Config { approvals, routing, .. } = Config::load(&Build::compiled()).expect("the settings");
-        let room = Arc::new(room);
         let folder = page.home.path().join("words");
         let words = Words::open(&folder, Arc::new(Everybody), approvals, Arc::new(SystemClock));
         let history = History {
@@ -77,7 +76,7 @@ impl Said {
             log: Vec::new(),
         };
         let folder = page.home.path().join("messages");
-        let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
+        let room = Arc::new(Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start")));
         let mail = WordMail {
             words: Arc::new(words),
             room: Arc::clone(&room),
