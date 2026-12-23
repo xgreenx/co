@@ -129,6 +129,9 @@ impl<D: Daemon + Sync> Server<D> {
         if let Some(shut) = door.shut()? {
             return Ok(shut);
         }
+        // Whoever names gzip with a weight gets the answer as it is.
+        let names_gzip = |takes: &str| takes.split(',').any(|one| one.trim() == "gzip");
+        let gzip = question.packs() && head.one("accept-encoding")?.is_some_and(names_gzip);
         let answer = question.ask(query, &self.daemon, &self.shared);
         // A wait for a change is long enough for the browser to be taken out meanwhile.
         if matches!(question, Question::Follow)
@@ -141,7 +144,7 @@ impl<D: Daemon + Sync> Server<D> {
                 tracing::debug!(?question, %reason, "co web: a question has no answer");
                 Answer::Without(reason)
             },
-            Answer::Json,
+            |text| Answer::Json { text, gzip },
         ))
     }
 
