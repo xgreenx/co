@@ -498,13 +498,14 @@ impl Config {
         Ok(config)
     }
 
-    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit. `routing`, the
-    /// text of that commit's routing.toml, gives the paths of the importances its rows name, and nothing else.
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit, and with
+    /// `routing`, the text of that commit's routing.toml, which says what each path needs.
     pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
         let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
         let (gate, mut merge) = file.gate.merge.split();
-        merge.route(&Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?)?;
         let mut config = self.clone();
+        config.routing = Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?;
+        merge.route(&config.routing)?;
         config.approvals.gates.insert(GateName::Merge, gate);
         config.approvals.merge = merge;
         config.check()?;
