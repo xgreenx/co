@@ -2,8 +2,7 @@
 //! messages that this conversation holds no delivery of beside the prompt that starts a turn, or to the tool result the
 //! working session reads next, so a message reaches a busy session with no wake of its own. A call that finds the
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
-//! nothing, unless that ask left a delivery on its way. A standing member's first call on a `.rs` file also adds the
-//! Rust rules, once a conversation ([`Rules`]).
+//! nothing, unless that ask left a delivery on its way.
 
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read as _, Write as _};
@@ -24,10 +23,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::Context;
+use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
-use crate::cmd::hook::rules::{Rules, ToolCall};
 use crate::cmd::msg::Desk;
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
@@ -268,15 +267,14 @@ impl PostHook {
     }
 
     /// Prints what to add to the prompt or tool result for the hook's input `text`: where the messages the call read
-    /// are when its output went to a file, the Rust rules when the conversation is due them and the call touched a `.rs` file, the line of the
-    /// trigger rule it fires, the messages with the line of the rule they fire, then the note the step needs; or
-    /// nothing. A part that fails adds nothing, with one line on standard
+    /// are when its output went to a file, the line of the trigger rule it fires, the messages with the line of the rule
+    /// they fire, then the note the step needs; or nothing. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
         let mut added = Vec::new();
         let mut event = Event::default();
         // The tool part reads apart from the input's routing fields, so a tool's own shape never holds the messages; a
-        // call it does not fit adds no rules and leaves the mark for a later one.
+        // call it does not fit fires no rule.
         let call = serde_json::from_str::<ToolCall>(text).ok();
         if let Some(call) = &call {
             added.extend(call.messages_in_file());
@@ -294,15 +292,7 @@ impl PostHook {
         match placed {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
-                let rules = Rules::of(&home);
                 let lines = Lines::of(&home);
-                // A trigger rule that says the same file speaks in their place.
-                if rules.is_due(&conversation)
-                    && !lines.says(ctx.company.build(), &conversation, &home.rust_rules())
-                    && let Some(call) = &call
-                {
-                    added.extend(rules.take(&conversation, call));
-                }
                 let refused = lines.refused(&conversation, text);
                 let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
                 let mut room = HookRoom::hook();

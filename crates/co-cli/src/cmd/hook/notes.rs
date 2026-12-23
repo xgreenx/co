@@ -16,10 +16,10 @@ use co_store::store::Store;
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
+use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::heard::Heard;
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::post::{Conversation, GAP};
-use crate::cmd::hook::rules::ToolCall;
 use crate::cmd::hook::workplace::Workplace;
 
 /// What a hook's input brought: the call that returned, or a message or prompt.

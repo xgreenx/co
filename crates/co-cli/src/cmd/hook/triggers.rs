@@ -28,8 +28,8 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 
 use crate::Context;
+use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::heard::commands;
-use crate::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::shell::{Ran, Then};
 
 /// The trigger table's name in the build folder.
