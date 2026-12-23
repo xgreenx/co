@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, PrState, PullRequestRef, PythonJson, RouteName, StaffLimits};
+use co_core::{At, Body, Group, PrState, PullRequestRef, RouteName, StaffLimits, StoreJson};
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -309,7 +309,7 @@ impl Board {
 
     /// The board's document, one line of JSON.
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        PythonJson { ascii: false }.write(&Document {
+        StoreJson { ascii: false }.write(&Document {
             v: VERSION,
             tasks: &self.tasks,
             unreadable: &self.unreadable,

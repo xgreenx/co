@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Projects, PyLines, Repo};
+use co_core::{EveryLine, Projects, Repo};
 use co_store::task::{Task, TaskFile, Tasks};
 
 use super::{Decision, Hold, Ledger, Level, Moment, Over, Reach, RowName};
@@ -133,7 +133,13 @@ impl<'l> Holding<'l> {
         ];
         for held in &self.own {
             page.push(format!("- {}", held.line()));
-            page.extend(held.decision.words.py_lines().iter().map(|line| format!("  > {line}")));
+            page.extend(
+                held.decision
+                    .words
+                    .every_line()
+                    .iter()
+                    .map(|line| format!("  > {line}")),
+            );
         }
         let company = self
             .wider

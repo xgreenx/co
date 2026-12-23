@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
-use co_core::{Command, CommandRunner, Env, Lenient, PyLines, PythonText, pattern};
+use co_core::{Command, CommandRunner, Env, Lenient, pattern};
 use co_roles::roles::Catalog;
 use co_session::transcript::Transcript;
 use indexmap::{IndexMap, IndexSet};
@@ -86,7 +86,7 @@ impl<'r> Cards<'r> {
         let main = self.main.as_deref()?;
         let Some(pin) = pin else {
             let path = main.join("personality").join("agents").join(format!("{role}.md"));
-            return fs::read_to_string(path).ok().map(|text| text.py_lines().len());
+            return fs::read_to_string(path).ok().map(|text| text.lines().count());
         };
         [
             (main.join(".git"), format!(".claude/agents/{role}.md")),
@@ -106,7 +106,7 @@ impl<'r> Cards<'r> {
                 .ok()?
                 .checked()
                 .ok()?;
-            Some(String::from_utf8_lossy(&shown.stdout).py_lines().len())
+            Some(String::from_utf8_lossy(&shown.stdout).lines().count())
         })
     }
 }
@@ -530,7 +530,7 @@ impl Agent {
         };
         if line.is("assistant") {
             let said = content.text();
-            let said = said.trim_python();
+            let said = said.trim();
             if !said.is_empty() {
                 self.last = Some(said.to_owned());
             }

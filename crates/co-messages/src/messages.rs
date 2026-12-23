@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, PythonJson};
+use co_core::{At, CompanySession, MANAGER, StoreJson};
 use co_store::roster::Directory;
 use serde::Serialize;
 
@@ -268,7 +268,7 @@ impl Prompt {
     /// The JSON line `co msg prompt` prints for the mod, as the Python co prints it: whole seconds of wait, rounded up.
     pub fn line(&self) -> Result<String, serde_json::Error> {
         let wait_s = self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0);
-        PythonJson { ascii: true }.write(&PromptLine {
+        StoreJson { ascii: true }.write(&PromptLine {
             ids: &self.ids,
             wait_s,
             reminder: &self.reminder,

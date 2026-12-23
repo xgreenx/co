@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::{PythonJson, pattern};
+use co_core::{StoreJson, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 
@@ -387,7 +387,7 @@ impl Compose<'_> {
 
     /// `text` as Python's `json.dumps(text, ensure_ascii=False)` writes it.
     fn json(text: &str) -> Result<String, PersonalityError> {
-        PythonJson { ascii: false }
+        StoreJson { ascii: false }
             .write(text)
             .map_err(|e| PersonalityError::Pin(format!("a description: {e}")))
     }

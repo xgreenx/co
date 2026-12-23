@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::time::{Duration, UNIX_EPOCH};
 
+use co_core::Presence;
 use co_usage::Ask;
 use serde::Serialize;
 
@@ -100,11 +101,16 @@ fn a_harness_member_reads_busy_from_its_turns_start_and_idle_from_its_end() {
     // 2026-11-01T12:30:00Z.
     let started = UNIX_EPOCH + Duration::from_secs(1_793_536_200);
     for (state, record, busy, (since, focus)) in [
-        ("working", Some(true), true, (Some("2026-11-01T12:30:00Z"), Vec::new())),
+        (
+            Presence::Working,
+            Some(true),
+            true,
+            (Some("2026-11-01T12:30:00Z"), Vec::new()),
+        ),
         // The turn ended after `co staff list` read it working: the record's end save says so.
-        ("working", Some(false), false, ended.clone()),
-        ("working", None, false, ended.clone()),
-        ("idle", Some(true), false, ended.clone()),
+        (Presence::Working, Some(false), false, ended.clone()),
+        (Presence::Working, None, false, ended.clone()),
+        (Presence::Idle, Some(true), false, ended.clone()),
     ] {
         let file = folder.join("record.json");
         if file.exists() {
@@ -123,7 +129,7 @@ fn a_harness_member_reads_busy_from_its_turns_start_and_idle_from_its_end() {
                 .unwrap_or_else(|e| panic!("{e}"));
         }
         if let Some(staff) = ask.staff.as_mut() {
-            staff[0].state = state.to_owned();
+            staff[0].state = state;
         }
         let document = company.answer(&ask);
         let live = &document.live["local_moss-1"];

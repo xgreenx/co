@@ -83,9 +83,55 @@ pub enum ConfigError {
         /// Why.
         source: Box<TomlError>,
     },
-    /// A file whose content breaks a rule of the company's.
-    #[error("{0}")]
-    Invalid(String),
+    /// Names no table of the files holds.
+    #[error("no {what} {}; known: {}", quoted(.named), quoted(.known))]
+    Unknown {
+        /// What they would name.
+        what: &'static str,
+        /// The names.
+        named: Vec<String>,
+        /// The names there are.
+        known: Vec<String>,
+    },
+    /// A setting that holds nothing where the company needs a value.
+    #[error("{place} is empty")]
+    Empty {
+        /// The file and the setting.
+        place: String,
+    },
+    /// A regular expression that does not compile.
+    #[error("{place}: {source}")]
+    Pattern {
+        /// The file and the setting.
+        place: String,
+        /// Why.
+        source: regex::Error,
+    },
+    /// A path glob that does not compile.
+    #[error("{place}: {source}")]
+    Glob {
+        /// The file and the setting.
+        place: String,
+        /// Why.
+        source: globset::Error,
+    },
+    /// A name that would leave the folder it stands in.
+    #[error("{place} {named:?} is no folder name")]
+    NoFolder {
+        /// The file and the setting.
+        place: String,
+        /// The name.
+        named: String,
+    },
+}
+
+/// Names as an error lists them, each in quotes.
+fn quoted(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("{name:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl From<ConfigError> for Refusal {
@@ -194,7 +240,10 @@ impl Build {
     /// The tasks whose texts no other member and no note's reader is shown, as `notes.toml` lists them.
     pub fn closed_tasks(&self) -> Result<ClosedTasks, ConfigError> {
         let closed = self.toml::<NotesFile>(NOTES)?.closed;
-        ClosedTasks::of(closed).map_err(|e| ConfigError::Invalid(format!("{NOTES}: closed: {e}")))
+        ClosedTasks::of(closed).map_err(|source| ConfigError::Pattern {
+            place: format!("{NOTES}: closed"),
+            source,
+        })
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.
@@ -333,19 +382,22 @@ impl Config {
         }
         let unknown: Vec<&&String> = named.iter().filter(|r| !roles.contains(**r)).collect();
         if !unknown.is_empty() {
-            return Err(ConfigError::Invalid(format!(
-                "roles {unknown:?} are not in approvals.toml"
-            )));
+            return Err(ConfigError::Unknown {
+                what: "role of approvals.toml",
+                named: unknown.into_iter().map(|role| (*role).clone()).collect(),
+                known: roles.into_iter().cloned().collect(),
+            });
         }
         if let Some(rule) = routing
             .paths
             .iter()
             .find(|r| !routing.importance.contains_key(&r.importance))
         {
-            return Err(ConfigError::Invalid(format!(
-                "path rule {:?} names unknown importance {:?}",
-                rule.globs.globs, rule.importance
-            )));
+            return Err(ConfigError::Unknown {
+                what: "importance of a path rule",
+                named: vec![rule.importance.clone()],
+                known: routing.importance.keys().cloned().collect(),
+            });
         }
         Ok(())
     }

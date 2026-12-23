@@ -45,30 +45,6 @@ fn another_spelling_of_a_repo_is_refused() {
     }
 }
 
-/// Break: take the first link of a text that links two, and an ask about both reads as one about the first.
-#[test]
-fn a_text_that_links_one_pull_request_names_it() {
-    let one = "https://github.com/acme/site/pull/12";
-    for text in [
-        one.to_owned(),
-        format!("Review {one}, please."),
-        format!("{one} is ready: see {one}/files"),
-        format!("{one} (https://github.com/Acme/Site/pull/12)"),
-        format!("{one}, for https://github.com/acme/site/issues/7"),
-    ] {
-        let named = PullRequestRef::sole_link(&text).map(|pr| pr.to_string());
-        assert_eq!(named.as_deref(), Some(one), "{text:?}");
-    }
-    for text in [
-        String::new(),
-        "PR 12 is ready".to_owned(),
-        format!("{one} and https://github.com/acme/site/pull/123"),
-        format!("{one} and https://github.com/acme/infra/pull/12"),
-    ] {
-        assert_eq!(PullRequestRef::sole_link(&text), None, "{text:?}");
-    }
-}
-
 #[test]
 fn each_subject_reads_and_prints_as_written() {
     for text in [

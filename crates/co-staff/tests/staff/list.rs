@@ -6,7 +6,8 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::{
-    At, LauncherRecord, Limit, MemberName, Never, Pid, ProcessStart, SessionRecords, StaffLimits, StaffList, Wakes,
+    At, LauncherRecord, Limit, MemberName, Never, Pid, Presence, ProcessStart, SessionRecords, StaffLimits, StaffList,
+    Wakes,
 };
 use co_fixtures::Suite;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -170,14 +171,14 @@ fn a_launcher_reads_idle_between_summons_and_working_during_one() -> Outcome {
         ..LauncherRecord::default()
     };
     between.save(&folder)?;
-    assert_eq!(launchers.state("kimi-1"), "idle");
+    assert_eq!(launchers.state("kimi-1"), Presence::Idle);
     LauncherRecord {
         harness: Some(me.clone()),
         busy: true,
         ..between.clone()
     }
     .save(&folder)?;
-    assert_eq!(launchers.state("kimi-1"), "working");
+    assert_eq!(launchers.state("kimi-1"), Presence::Working);
     LauncherRecord {
         launcher: Some(ProcessStart {
             started: "never".to_owned(),
@@ -186,7 +187,7 @@ fn a_launcher_reads_idle_between_summons_and_working_during_one() -> Outcome {
         ..LauncherRecord::default()
     }
     .save(&folder)?;
-    assert_eq!(launchers.state("kimi-1"), "down");
+    assert_eq!(launchers.state("kimi-1"), Presence::Down);
     Ok(())
 }
 

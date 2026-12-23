@@ -10,7 +10,7 @@ publish.workspace = true
 layer = 0
 
 [dependencies]
-# caseless: `default_case_fold_str`, Python's `str.casefold()`, for branch names and recalled words.
+# caseless: `default_case_fold_str`, Unicode's full case folding, for branch names and recalled words.
 caseless.workspace = true
 # The workspace forbids `unsafe`, so co-core reaches the operating system through these safe wrappers:
 # command-fds: the store lock passed to one child (`fd_mappings`).

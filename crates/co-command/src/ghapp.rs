@@ -20,9 +20,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_core::company::OWNER;
-use co_core::{
-    Build, Clock, Command, CommandRunner, ConfigError, Env, PyLines, PythonText, RunError, System, SystemClock,
-};
+use co_core::{Build, Clock, Command, CommandRunner, ConfigError, Env, RunError, System, SystemClock};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use nix::errno::Errno;
@@ -460,15 +458,15 @@ impl Http for Curl {
         let answer = Answer::of(&String::from_utf8_lossy(&done.stdout));
         if !done.succeeded() {
             let stderr = String::from_utf8_lossy(&done.stderr);
-            let said = format!("{} {}", stderr.trim_python(), GitHubMessage(&answer.body));
-            let said = said.trim_python().to_owned();
+            let said = format!("{} {}", stderr.trim(), GitHubMessage(&answer.body));
+            let said = said.trim().to_owned();
             return Err(match done.code {
                 Some(HTTP_ERROR) => AppError::Refused { method, url, said },
                 _ => AppError::Unreached { method, url, said },
             });
         }
         // A DELETE answers 204 with no body.
-        if answer.body.trim_python().is_empty() {
+        if answer.body.trim().is_empty() {
             return Ok(Answer::default());
         }
         if let Err(source) = serde_json::from_str::<IgnoredAny>(&answer.body) {
@@ -597,7 +595,7 @@ impl TokenCache {
         let command = Command::new(argv, self.deadline).env(system).input(request);
         let (detail, answer) = match System::default().run(&command) {
             Ok(done) => {
-                let stderr = String::from_utf8_lossy(&done.stderr).trim_python().to_owned();
+                let stderr = String::from_utf8_lossy(&done.stderr).trim().to_owned();
                 let detail = if done.succeeded() { String::new() } else { stderr };
                 (detail, String::from_utf8_lossy(&done.stdout).into_owned())
             }
@@ -616,8 +614,7 @@ struct Fields(BTreeMap<String, String>);
 impl Fields {
     fn of(text: &str) -> Fields {
         Fields(
-            text.py_lines()
-                .into_iter()
+            text.lines()
                 .filter_map(|line| line.split_once('='))
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect(),
@@ -817,7 +814,7 @@ impl<H: Http, C: Clock> App<H, C> {
         if !signed.succeeded() {
             return Err(AppError::Sign {
                 key: key.to_owned(),
-                said: String::from_utf8_lossy(&signed.stderr).trim_python().to_owned(),
+                said: String::from_utf8_lossy(&signed.stderr).trim().to_owned(),
             });
         }
         Ok(format!("{signing}.{}", URL_SAFE_NO_PAD.encode(&signed.stdout)))

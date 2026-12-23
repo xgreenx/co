@@ -1,8 +1,8 @@
-//! Shell words read as Python 3.14's `shlex` reads them.
+//! Shell words, checked against the answers of Python 3.14's `shlex`.
 //!
-//! Each table row is an input and Python's answer: `shlex.split(text)` for `SPLIT`; for `PUNCTUATED`, a
+//! Each table row is an input and that answer: `shlex.split(text)` for `SPLIT`; for `PUNCTUATED`, a
 //! `shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")` with `commenters = ""`, `whitespace = " \t\r"`
-//! and `whitespace_split = True`, as `command.py`'s `_words` builds it. An error
+//! and `whitespace_split = True`; an error
 //! row is the `ValueError` Python raises. Regenerate by running those calls on each input.
 
 use co_core::shlex::{LexError, Lexer};
@@ -139,19 +139,19 @@ const PUNCTUATED: &[(&str, Result<&[&str], LexError>)] = &[
 
 const PUNCTUATION: &str = "();<>|&\n";
 
-/// A table of texts with Python's answer for each.
+/// A table of texts with the answer for each.
 trait Table {
-    /// Each text whose Rust answer differs from Python's, with both answers.
+    /// Each text whose words differ from its answer, with both.
     fn wrong(&self, lex: impl Fn(&str) -> Lexer<'_>) -> Vec<String>;
 }
 
 impl Table for [(&str, Result<&[&str], LexError>)] {
     fn wrong(&self, lex: impl Fn(&str) -> Lexer<'_>) -> Vec<String> {
         self.iter()
-            .filter_map(|(text, python)| {
-                let rust: Result<Vec<String>, LexError> = lex(text).collect();
-                let python = python.map(|words| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
-                (rust != python).then(|| format!("{text:?}: rust {rust:?}, python {python:?}"))
+            .filter_map(|(text, answer)| {
+                let read: Result<Vec<String>, LexError> = lex(text).collect();
+                let answer = answer.map(|words| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
+                (read != answer).then(|| format!("{text:?}: read {read:?}, not {answer:?}"))
             })
             .collect()
     }
@@ -160,7 +160,7 @@ impl Table for [(&str, Result<&[&str], LexError>)] {
 /// `shlex.split`: quotes, escapes and their errors, no comments, no punctuation. Break: keep the backslash before
 /// every escaped character inside double quotes, and `"a\$b"` loses it.
 #[test]
-fn split_reads_as_python() {
+fn split_reads_quotes_and_escapes() {
     let wrong = SPLIT.wrong(|text| Lexer::split(text));
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -168,7 +168,7 @@ fn split_reads_as_python() {
 /// The command reader's lexer: a run of punctuation is one word, a newline is punctuation, a quoted empty word
 /// stays. Break: drop the pushback of the character that ends a punctuation run, and `a;b` loses its `b`.
 #[test]
-fn punctuated_reads_as_python() {
+fn punctuation_is_a_word_of_its_own() {
     let wrong = PUNCTUATED.wrong(|text| Lexer::punctuated(text, PUNCTUATION, " \t\r"));
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

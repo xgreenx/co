@@ -8,7 +8,7 @@ use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
 
-use co_core::{At, PullRequestRef, PythonJson};
+use co_core::{At, PullRequestRef, StoreJson};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -416,7 +416,7 @@ impl Record {
 
     fn write(&self, chain: Option<&str>) -> Result<String, serde_json::Error> {
         let ascii = matches!(self, Record::Read(_));
-        PythonJson { ascii }.write(&Versioned {
+        StoreJson { ascii }.write(&Versioned {
             v: VERSION,
             record: self,
             chain,

@@ -7,7 +7,7 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, Home, PyLines, System, pattern};
+use co_core::{Command, CommandRunner, Env, Home, System, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use thiserror::Error;
@@ -277,8 +277,7 @@ impl Checkout {
         };
         let words = squeezed(&quote.quote);
         let nearest = text
-            .py_lines()
-            .into_iter()
+            .lines()
             .enumerate()
             .filter(|(_, line)| squeezed(line).contains(&words))
             .map(|(at, _)| at + 1)

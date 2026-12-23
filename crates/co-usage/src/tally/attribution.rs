@@ -52,10 +52,7 @@ impl Tally {
     /// What one answer for `ask` at `now` reads each member's logs against, with Claude Code's session `records`.
     fn answering<'a>(&'a self, inner: &'a Inner, ask: &'a Ask, records: Sessions, now: Timestamp) -> Answering<'a> {
         let staff = ask.staff.iter().flatten();
-        let states = staff
-            .clone()
-            .map(|row| (row.session.as_str(), row.state.as_str()))
-            .collect();
+        let states = staff.clone().map(|row| (row.session.as_str(), row.state)).collect();
         let spenders = staff
             .filter(|row| Launcher::of(&self.places.harness, &row.name).spends().exists())
             .map(|row| row.session.as_str())
@@ -165,7 +162,7 @@ struct Answering<'a> {
     /// Claude Code's session records.
     records: Sessions,
     /// The standing members' states, by app id.
-    states: HashMap<&'a str, &'a str>,
+    states: HashMap<&'a str, Presence>,
     /// The standing members whose launcher records their turns, by app id: a message to one asks for its next turn.
     spenders: Vec<&'a str>,
     /// Each Claude id's transcripts.
@@ -379,7 +376,7 @@ impl<'a> Walk<'a> {
         let working = answering
             .states
             .get(member.key.as_str())
-            .is_some_and(|state| *state == Presence::Working.as_str());
+            .is_some_and(|state| *state == Presence::Working);
         let started = self
             .launcher
             .as_ref()

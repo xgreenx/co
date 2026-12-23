@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{PyLines, PythonText};
+use co_core::EveryLine;
 
 /// How many lines of the text a quote keeps.
 const LINES: usize = 3;
@@ -15,13 +15,13 @@ const CHARS: usize = 300;
 pub struct Quote(String);
 
 impl Quote {
-    /// The quote of `text`: its first [`LINES`] lines, cut at [`CHARS`] characters. A line ends at every boundary
-    /// [`PyLines`] knows, so a carriage return or a Unicode line separator in the text starts a quoted line of its own,
+    /// The quote of `text`: its first [`LINES`] lines, cut at [`CHARS`] characters. A line ends at every break
+    /// [`EveryLine`] knows, so a carriage return or a Unicode line separator in the text starts a quoted line of its own,
     /// never a line of the message.
     pub fn of(text: &str) -> Quote {
         let mut quoted = text
-            .trim_python()
-            .py_lines()
+            .trim()
+            .every_line()
             .into_iter()
             .take(LINES)
             .collect::<Vec<_>>()
@@ -29,7 +29,11 @@ impl Quote {
         if quoted.chars().count() > CHARS {
             quoted = quoted.chars().take(CHARS - 1).chain(['…']).collect();
         }
-        let marked: Vec<String> = quoted.py_lines().into_iter().map(|line| format!("> {line}")).collect();
+        let marked: Vec<String> = quoted
+            .every_line()
+            .into_iter()
+            .map(|line| format!("> {line}"))
+            .collect();
         Quote(marked.join("\n"))
     }
 

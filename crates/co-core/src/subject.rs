@@ -148,13 +148,6 @@ impl PullRequestRef {
     pub fn linked(text: &str) -> impl Iterator<Item = PullRequestRef> {
         PR_LINK.find_iter(text).filter_map(|link| link.as_str().parse().ok())
     }
-
-    /// The one pull request `text` links; none when it links none, or more than one.
-    pub fn sole_link(text: &str) -> Option<PullRequestRef> {
-        let mut linked = PullRequestRef::linked(text);
-        let first = linked.next()?;
-        linked.all(|other| other == first).then_some(first)
-    }
 }
 
 impl FromStr for PullRequestRef {
