@@ -222,7 +222,7 @@ fn every() -> Next {
         asks: vec![item("M-0001", true), item("M-0002", true)],
         learned: vec![task("T-0073")],
         held: vec![Halted {
-            task: task("T-0071"),
+            task: "T-0071".to_owned(),
             hold: hold("https://github.com/o/r/pull/6"),
         }],
         red: vec!["https://github.com/o/r/pull/9".to_owned()],
@@ -456,7 +456,7 @@ fn a_held_pr_is_nobodys_merge_and_its_manager_and_author_hear_who_holds_it() {
     desk.holds = Ok(vec![hold(URL)]);
     let held = Next {
         held: vec![Halted {
-            task: task(&desk.task),
+            task: desk.task.clone(),
             hold: hold(URL),
         }],
         ..Next::default()

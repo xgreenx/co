@@ -136,7 +136,7 @@ pub struct Next {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Halted {
     /// The task's id.
-    pub task: TaskId,
+    pub task: String,
     /// The hold.
     pub hold: HeldPr,
 }
