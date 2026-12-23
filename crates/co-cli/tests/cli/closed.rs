@@ -116,7 +116,6 @@ struct Decision {
 /// The call as it runs.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 struct Given {
-    #[expect(dead_code, reason = "only that a call runs changed is asked")]
     command: String,
 }
 
@@ -214,7 +213,8 @@ fn a_line_put_right_and_refused_stays_refused() -> Outcome {
     desk.switch("closed = true\non = true\nmembers = [\"dry-developer\"]\n")?;
     let right = desk.answer("git show $REV:crates/a.rs")?.ok_or("not put right")?;
     assert_eq!(right.permission_decision, None);
-    assert!(right.updated_input.is_some());
+    let runs = right.updated_input.map(|given| given.command);
+    assert_eq!(runs.as_deref(), Some("git show ${REV}:crates/a.rs"));
     let answer = desk
         .answer("git show $REV:crates/a.rs; cat ~/.vault/a")?
         .ok_or("runs")?;
