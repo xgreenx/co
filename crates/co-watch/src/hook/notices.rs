@@ -752,8 +752,8 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Reads each run somebody waits on, then takes as moved each pull request that merged or closed while no webhook
-    /// could say so, before this daemon started, with an ask waiting on it or its open task holding it open: one read of GitHub for them all, none when
-    /// there is no such ask or task, and one more for each that did.
+    /// could say so, before this daemon started, with an ask waiting on it or its open task holding it open: one read of
+    /// GitHub for them all, none when there is no such ask or task, and one more for each that did.
     fn catch_up(&mut self) {
         let repos: BTreeSet<Repo> = self.settles.runs().into_iter().map(|run| run.repo).collect();
         for repo in repos {
@@ -780,10 +780,11 @@ impl<G: GitHub> Teller<G> {
             Ok(read) => read,
             Err(e) => {
                 tracing::warn!(prs = prs.len(), error = %e, "co watch.github: the PRs waited on or linked were not read");
-                // No event comes again for one that merged meanwhile, so each is read at the next.
-                let reviews = listed.into_iter().map(|pr| Item::Pr(pr, News::Review));
-                let moves = prs.into_iter().map(|pr| Item::Pr(pr, News::Moved));
-                self.kept.extend(moves.chain(reviews));
+                // No event comes again for one that merged meanwhile, so each item's pull request is read at the next.
+                for pr in listed {
+                    self.kept.push_back(Item::Pr(pr.clone(), News::Moved));
+                    self.kept.push_back(Item::Pr(pr, News::Review));
+                }
                 return;
             }
         };

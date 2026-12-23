@@ -90,7 +90,8 @@ fn an_item_waits_on_a_run_or_a_pull_request() {
     let add = ["wait", "add", "Start it.", "--recommend", "yes"];
     let typed = Typed::try_parse_from(add.iter().chain(&["--run", run])).expect("a run");
     let daemon = Scripted::new().then(&item(4, None));
-    daemon.printed(typed.command).expect("an answer");
+    let (code, _) = daemon.printed(typed.command).expect("an answer");
+    assert_eq!(code, ExitCode::SUCCESS);
     let link = Link::Run(run.parse().expect("a run"));
     assert_eq!(daemon.asked::<AddRoute>(0).0.link, Some(link));
     for wrong in [&["--run", PR][..], &["--run", run, "--pr", PR]] {
