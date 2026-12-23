@@ -530,7 +530,7 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
         pr: url.parse().expect("a PR"),
         sha: head.parse().expect("a sha"),
         joint,
-        read: false,
+        read: None,
     };
     let lines = [
         line("M-0001", URL, &head, false),

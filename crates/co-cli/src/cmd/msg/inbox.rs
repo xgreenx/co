@@ -188,7 +188,7 @@ impl fmt::Display for Shown<'_> {
         let message = &self.message.message;
         let envelope = &message.envelope;
         writeln!(f, "{}", Header(self.message))?;
-        writeln!(f, "{}{}", message.text.trim_end(), Footer(envelope.kind))?;
+        writeln!(f, "{}{}", message.text.trim_end(), Footer(envelope))?;
         if envelope.meeting.is_some() {
             writeln!(
                 f,

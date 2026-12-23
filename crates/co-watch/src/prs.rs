@@ -1,7 +1,8 @@
 //! `prs.read`: where each pull request the board draws stands, and its title where the ask wants titles. A PR its task
 //! records as merged or closed is answered from the store, and its title read from GitHub once. The rest are kept from
 //! GitHub: read again once an event names one or its last read is [`PERIOD`] old, all of them in one read, and a read
-//! that fails leaves the last answer standing with its time.
+//! that fails leaves the last answer standing with its time. An event of CI has the checks alone read, and none where
+//! CI goes on as it did.
 
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
@@ -166,24 +167,69 @@ struct Told {
     at: Timestamp,
 }
 
-/// A PR read from GitHub: what it last told, when it was last asked, why that failed, and whether an event named the PR
-/// since.
+/// How much of a PR is read from GitHub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Extent {
+    /// The checks of an open PR, whose state and title stand.
+    Checks,
+    /// All of it.
+    Whole,
+}
+
+/// A PR read from GitHub: what it last told, when it was last asked, why that failed, and what an event since may have
+/// moved.
 #[derive(Default)]
 struct Kept {
     told: Option<Told>,
     asked: Timestamp,
     failed: Option<String>,
-    moved: bool,
+    moved: Option<Extent>,
 }
 
 impl Kept {
-    /// Whether GitHub is asked again at `now`.
-    fn due(&self, now: Timestamp) -> bool {
-        let open = self
-            .told
-            .as_ref()
-            .is_none_or(|told| told.standing.state == PrState::Open);
-        self.moved || (open && now.duration_since(self.asked).unsigned_abs() >= PERIOD)
+    /// What GitHub is asked again at `now`; none while what it told stands.
+    fn due(&self, now: Timestamp) -> Option<Extent> {
+        let old = now.duration_since(self.asked).unsigned_abs() >= PERIOD;
+        match &self.told {
+            // CI may have been heard while the read that found it ended was in flight.
+            Some(told) if told.standing.state != PrState::Open => self.moved.filter(|&moved| moved == Extent::Whole),
+            _ if old => Some(Extent::Whole),
+            Some(_) => self.moved,
+            None => self.moved.map(|_| Extent::Whole),
+        }
+    }
+
+    /// What `event`, which names this PR, may have moved of it: CI moves nothing of a PR not open, and nothing while it
+    /// goes on where it went on before.
+    fn moved_by(&self, event: &GitHubEvent) -> Option<Extent> {
+        if event.kind == Kind::PullRequest {
+            return Some(Extent::Whole);
+        }
+        let Some(told) = &self.told else {
+            return Some(Extent::Whole);
+        };
+        let goes_on = event.going && told.standing.ci == Checks::Pending;
+        (told.standing.state == PrState::Open && !goes_on).then_some(Extent::Checks)
+    }
+}
+
+/// The PRs GitHub is asked about in one read.
+#[derive(Default)]
+struct Due {
+    /// Those read whole.
+    whole: Vec<PullRequestRef>,
+    /// The open ones whose checks alone are read, with the title and the head they stand at.
+    checks: HashMap<PullRequestRef, (Title, String)>,
+}
+
+impl Due {
+    fn is_empty(&self) -> bool {
+        self.whole.is_empty() && self.checks.is_empty()
+    }
+
+    /// Each of them.
+    fn prs(&self) -> Vec<PullRequestRef> {
+        self.whole.iter().chain(self.checks.keys()).cloned().collect()
     }
 }
 
@@ -233,15 +279,21 @@ impl<G: GitHub> Prs<G> {
     }
 
     /// Those of `prs` GitHub is asked about now, each marked as asked: an event from here on has it read again.
-    fn take_due(&self, prs: &[&PullRequestRef], now: Timestamp) -> Vec<PullRequestRef> {
+    fn take_due(&self, prs: &[&PullRequestRef], now: Timestamp) -> Due {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut due = Vec::new();
+        let mut due = Due::default();
         for &pr in prs {
             let one = kept.entry(pr.clone()).or_default();
-            if one.due(now) {
-                one.asked = now;
-                one.moved = false;
-                due.push(pr.clone());
+            let Some(extent) = one.due(now) else { continue };
+            one.moved = None;
+            match (extent, &one.told) {
+                (Extent::Checks, Some(told)) => {
+                    due.checks.insert(pr.clone(), (told.title.clone(), told.head.clone()));
+                }
+                _ => {
+                    one.asked = now;
+                    due.whole.push(pr.clone());
+                }
             }
         }
         due
@@ -253,35 +305,53 @@ impl<G: GitHub> Prs<G> {
         let now = self.clock.now();
         let due = self.take_due(prs, now);
         if !due.is_empty() {
-            let read = self.read(&due, now);
-            self.keep(due, read);
+            let prs = due.prs();
+            let read = self.read(due, now);
+            self.keep(prs, read);
         }
         drop(reading);
     }
 
-    /// Where each of `prs` stands on GitHub: its state, and for an open one its checks.
-    fn read(&self, prs: &[PullRequestRef], at: Timestamp) -> Result<ByPr<Told>, GitHubError> {
-        let settlements = self.github.settlements(prs)?;
+    /// Where each PR of `due` stands on GitHub: its state, and for an open one its checks, all checks in one read.
+    fn read(&self, due: Due, at: Timestamp) -> Result<ByPr<Told>, GitHubError> {
+        let settlements = match due.whole.as_slice() {
+            [] => ByPr::new(),
+            whole => self.github.settlements(whole)?,
+        };
         let open = |pr: &&PullRequestRef| {
             let settlement = settlements.get(*pr);
             settlement.is_some_and(|settlement| settlement.state == PrState::Open)
         };
-        let open: Vec<PullRequestRef> = prs.iter().filter(open).cloned().collect();
+        let open: Vec<PullRequestRef> = due
+            .whole
+            .iter()
+            .filter(open)
+            .chain(due.checks.keys())
+            .cloned()
+            .collect();
         let checks = if open.is_empty() {
             ByPr::new()
         } else {
             self.github.checks(&open)?
         };
-        let told = settlements.into_iter().map(|(pr, settlement)| {
-            let told = Told {
-                standing: Standing::of(settlement.state, checks.get(&pr)),
-                title: settlement.title,
-                head: settlement.head,
+        let told = |pr: &PullRequestRef, state: PrState, title: Title, head: String| {
+            let ci = checks.get(pr);
+            Told {
+                standing: Standing::of(state, ci),
+                title,
+                head: ci.map_or(head, |ci| ci.head.clone()),
                 at,
-            };
+            }
+        };
+        let whole = settlements.into_iter().map(|(pr, settlement)| {
+            let told = told(&pr, settlement.state, settlement.title, settlement.head);
             (pr, told)
         });
-        Ok(told.collect())
+        let checked = due.checks.into_iter().map(|(pr, (title, head))| {
+            let told = told(&pr, PrState::Open, title, head);
+            (pr, told)
+        });
+        Ok(whole.chain(checked).collect())
     }
 
     /// Keeps what a read of `prs` told; one that failed leaves what was told before.
@@ -373,9 +443,12 @@ impl<G: Send + Sync> Hears for Prs<G> {
         let mut named = false;
         for (pr, one) in kept.iter_mut().filter(|(pr, _)| pr.repo == event.repo) {
             let at_head = one.told.as_ref().is_some_and(|told| Some(&told.head) == head.as_ref());
-            let names = event.number == Some(pr.number) || at_head;
-            one.moved |= names;
-            named |= names;
+            if event.number != Some(pr.number) && !at_head {
+                continue;
+            }
+            let moved = one.moved_by(event);
+            one.moved = one.moved.max(moved);
+            named |= moved.is_some();
         }
         drop(kept);
         if named {

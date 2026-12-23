@@ -111,9 +111,9 @@ export function view() {
       eye.updateProjectionMatrix()
       place()
     },
-    /** Where a point of the space is on the screen, how deep, and how many px a unit has there. @param {Vector3} spot */
+    /** Where a point of the space is on the screen, how deep, and how many px a unit has there. @param {{ x: number, y: number, z: number }} spot */
     seen(spot) {
-      v.copy(spot).applyMatrix4(eye.matrixWorldInverse)
+      v.set(spot.x, spot.y, spot.z).applyMatrix4(eye.matrixWorldInverse)
       const unit = size.h / 2 / HALF / Math.abs(v.z)
       return { x: size.w / 2 + v.x * unit, y: size.h / 2 - v.y * unit, deep: -v.z, unit }
     },

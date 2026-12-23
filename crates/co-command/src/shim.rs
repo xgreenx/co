@@ -4,6 +4,7 @@
 //! what in it a reader cannot follow. Beside it, the timeout shim.
 
 mod env;
+mod folder;
 mod gh;
 mod limit;
 mod login;
@@ -60,6 +61,9 @@ pub enum ShimError {
     /// `http_unix_socket` at a listener that every later read then sends the token to.
     #[error("{} prints, writes or drops {OWNER}'s GitHub credential, so the shim refuses it; {} runs", .0.form, .0.runs)]
     Credential(CredentialCall),
+    /// A flag that stands before the verb of a gh call, by its name, or an empty word there.
+    #[error("put the flags after the verb: {0:?} stands before it, and only -R, --repo, --help and --version may")]
+    EarlyFlag(String),
     /// The App gave no token for the repository a gh call writes to.
     #[error("no App token for this gh call: {0}")]
     App(#[from] AppError),
