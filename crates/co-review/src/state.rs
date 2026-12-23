@@ -179,15 +179,21 @@ impl LastVerdict {
 impl Company<'_> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
-        let url = pr.to_string();
-        let listing = self.store.tasks()?;
-        let reviews = listing
-            .task_of(&url)
-            .map(|task| (task.id.clone(), LastVerdict::all(task, &url)));
+        let reviews = self.reviews(pr)?;
         Ok(State {
             standing: Standing::read(github, pr)?,
             reviews,
         })
+    }
+
+    /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
+    /// links it.
+    pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
+        let url = pr.to_string();
+        let listing = self.store.tasks()?;
+        Ok(listing
+            .task_of(&url)
+            .map(|task| (task.id.clone(), LastVerdict::all(task, &url))))
     }
 }
 

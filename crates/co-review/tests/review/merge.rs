@@ -13,7 +13,7 @@ use co_github::{
     Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
     ReviewState, RollupState,
 };
-use co_review::merge::MergeRequest;
+use co_review::merge::{Attempt, MergeRequest};
 
 use crate::fixture::{Desk, Outcome, SECOND_REPO};
 
@@ -106,8 +106,11 @@ impl Merge<'_> {
             joint: false,
             read,
         };
-        let mut attempts = desk.co(key).merge(github, slice::from_ref(&request));
-        let attempt = attempts.pop().ok_or("the attempt")?;
+        let co = desk.co(key);
+        let attempt = co
+            .merge(github, slice::from_ref(&request))
+            .next()
+            .ok_or("the attempt")?;
         let refused = attempt.merged.err().map(|refused| refused.to_string());
         let merges = github.merged.lock().map_err(|_| "the merges")?.clone();
         match (refused, merges.as_slice()) {
@@ -478,7 +481,8 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
         })
     };
     let requests = [request(pr!(4))?, request(URL)?];
-    let attempts = desk.co("manager").merge(&github, &requests);
+    let co = desk.co("manager");
+    let attempts: Vec<Attempt<'_>> = co.merge(&github, &requests).collect();
     let [unread, merged] = attempts.as_slice() else {
         return Err(format!("{attempts:?}").into());
     };
@@ -490,6 +494,40 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
         *github.merged.lock().map_err(|_| "the merges")?,
         [(URL.to_owned(), HEAD.to_owned(), MergeMethod::Squash)]
     );
+    Ok(())
+}
+
+/// Break: check the store only as the PRs are read, and changes recorded while the first of several merges is missed.
+#[test]
+fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
+    for (role, read, stops) in [
+        ("developer", false, true),
+        ("developer", true, false),
+        ("manager", true, true),
+    ] {
+        let desk = Desk::open()?;
+        let github = github();
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            read,
+        };
+        let requests = [request.clone(), request];
+        let co = desk.co("team-lead");
+        let mut attempts = co.merge(&github, &requests);
+        assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+        let changes = Verdict {
+            sha: Some(HEAD.to_owned()),
+            ..verdict_of(role, Decision::Changes)
+        };
+        desk.write_as(role, changes)?;
+        let second = attempts.next().ok_or("the second")?.merged;
+        let refused = second.err().map(|why| why.to_string());
+        let says = |why: &String| why.contains("asked for changes while the merges ran");
+        assert_eq!(refused.as_ref().is_some_and(says), stops, "{role} {read}: {refused:?}");
+        assert_eq!(refused.is_some(), stops, "{role} {read}: {refused:?}");
+    }
     Ok(())
 }
 
@@ -512,8 +550,11 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
     let tried = |merge| -> Outcome<Result<MergeMethod, String>> {
         let mut github = github();
         github.methods.insert(REPO.to_owned(), methods(merge));
-        let mut attempts = desk.co("manager").merge(&github, slice::from_ref(&request));
-        let attempt = attempts.pop().ok_or("the attempt")?;
+        let co = desk.co("manager");
+        let attempt = co
+            .merge(&github, slice::from_ref(&request))
+            .next()
+            .ok_or("the attempt")?;
         Ok(attempt.merged.map_err(|refused| refused.to_string()))
     };
     assert_eq!(tried(true)?, Ok(MergeMethod::Merge));

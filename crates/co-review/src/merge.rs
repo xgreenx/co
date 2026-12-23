@@ -10,7 +10,7 @@ use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
 use crate::company::{Company, CompanyError};
-use crate::state::{Quoted, Standing, State};
+use crate::state::{LastVerdict, Quoted, Standing, State};
 
 /// One merge `co pr merge` is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,9 +160,14 @@ impl State {
 }
 
 impl Company<'_> {
-    /// Merges each of `requests` on its own, in their order: one refused stops no other. Every PR is read before the
-    /// first merges, so no merge leaves GitHub still working out whether the next one does.
-    pub fn merge<'r>(&self, github: &(impl GitHub + Merger), requests: &'r [MergeRequest]) -> Vec<Attempt<'r>> {
+    /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
+    /// PR is read before the first merges, so no merge leaves GitHub still working out whether the next one does; what
+    /// the company's store holds against one is read again right before it merges.
+    pub fn merge<'r>(
+        &self,
+        github: &(impl GitHub + Merger),
+        requests: &'r [MergeRequest],
+    ) -> impl Iterator<Item = Attempt<'r>> {
         let looked: Vec<(Option<State>, Result<Mergeable<'_>, Refusal>)> = requests
             .iter()
             .map(|request| match self.state(github, &request.pr) {
@@ -173,14 +178,32 @@ impl Company<'_> {
                 Err(unread) => (None, Err(unread.into())),
             })
             .collect();
-        let attempts = requests.iter().zip(looked).map(|(request, (state, mergeable))| {
+        requests.iter().zip(looked).map(|(request, (state, mergeable))| {
             let merged = mergeable.and_then(|mergeable| {
+                self.unstopped(request)?;
                 let method = mergeable.method();
                 mergeable.merge(github).map(|()| method)
             });
             Attempt { request, state, merged }
+        })
+    }
+
+    /// Refused when the store holds what stops `request` by now, though it held nothing when its PR was read.
+    fn unstopped(&self, request: &MergeRequest) -> Result<(), CompanyError> {
+        let MergeRequest { pr, sha, read, .. } = request;
+        self.may_merge(pr)?;
+        let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
+        let mut stops = changes.filter(|verdict| {
+            let held = verdict.role == MANAGER && verdict.sha == sha.as_str();
+            verdict.decision == Decision::Changes && (held || !read)
         });
-        attempts.collect()
+        match stops.next() {
+            Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(
+                "{pr} is not merged: {role} {by} asked for changes while the merges ran."
+            ))
+            .into()),
+            None => Ok(()),
+        }
     }
 
     /// Whether this session may merge `request`'s PR now, from `state` and what `github` tells of its reviews and its
