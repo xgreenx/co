@@ -175,7 +175,7 @@ fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -
         manager: "local_abc",
         reports: "lead-9",
         runs: 10,
-        about: "",
+        about: None,
         pin: PIN,
     };
     let refused = compose

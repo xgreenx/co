@@ -72,6 +72,17 @@ fn a_new_owner_leaves_every_other_character_as_written() {
     );
 }
 
+/// Break: count the text's lines another way than the tables do, and a line separator inside an earlier cell puts the new
+/// row above the table's last one.
+#[test]
+fn a_new_row_goes_under_the_last_one() {
+    let text = "## Work\n\n| task | owner |\r\n|---|---|\r\n| A\u{2028}b | free |\r\n| B | dev-2 |\r\n\nAfter.\n";
+    assert_eq!(
+        Plan::from(text).with_row("## Work", &["task", "owner"], &["C", "free"]),
+        "## Work\n\n| task | owner |\r\n|---|---|\r\n| A\u{2028}b | free |\r\n| B | dev-2 |\r\n| C | free |\n\nAfter.\n"
+    );
+}
+
 /// The one row of a plan whose owner cell is `owner` and files cell `files`.
 fn owned(owner: &str, files: &str) -> co_core::Row {
     let text = format!("| task | owner | files | state |\n|---|---|---|---|\n| A | {owner} | {files} | open |\n");

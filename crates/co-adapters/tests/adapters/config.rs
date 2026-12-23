@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use co_adapters::config::{ConfigError, HarnessToml};
 use co_adapters::{Install, Vendor};
-use co_core::{Build, MemberName};
+use co_core::Build;
+use co_fixtures::member_name;
 
 const HARNESS: &str = r#"
 [member.ruby-1]
@@ -31,19 +32,20 @@ fn build(text: &str) -> (tempfile::TempDir, Build) {
     (root, build)
 }
 
-fn name(name: &str) -> MemberName {
-    MemberName(name.to_owned())
-}
-
 #[test]
 fn a_member_reads_its_row_and_its_cli_under_the_home() {
     let (_root, build) = build(HARNESS);
     let config = HarnessToml::of(&build).expect("harness.toml parses");
 
-    let red = config.member(&name("ruby-1")).expect("ruby-1 has a row");
+    let red = config.member(&member_name("ruby-1")).expect("ruby-1 has a row");
     assert_eq!(red.work, PathBuf::from("acme/work/ruby-1"));
     assert!(red.postgres);
-    assert!(!config.member(&name("amber-1")).expect("amber-1 has a row").postgres);
+    assert!(
+        !config
+            .member(&member_name("amber-1"))
+            .expect("amber-1 has a row")
+            .postgres
+    );
     assert_eq!(config.skills(), ["no-water", "rust-code-quality"]);
 
     let install = config
@@ -68,9 +70,9 @@ fn a_member_or_cli_with_no_table_is_refused() {
     let (_root, build) = build(HARNESS);
     let config = HarnessToml::of(&build).expect("harness.toml parses");
 
-    let member = config.member(&name("moss-1")).expect_err("moss-1 has no row");
+    let member = config.member(&member_name("moss-1")).expect_err("moss-1 has no row");
     assert!(
-        matches!(member, ConfigError::NoMember(ref missing) if *missing == name("moss-1")),
+        matches!(member, ConfigError::NoMember(ref missing) if *missing == member_name("moss-1")),
         "{member:?}"
     );
     let cli = config

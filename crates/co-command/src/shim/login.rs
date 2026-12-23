@@ -90,7 +90,8 @@ impl Shim<'_> {
     }
 
     /// The real gh with `args`, [`Shim::gh_env`]'s environment and `input`, when given, as its standard input. A write
-    /// to the repository strangers read is searched first, its standard input read from `stdin` unless `input` holds it.
+    /// to the repository strangers read is searched first, its standard input read from
+    /// `stdin` unless `input` holds it.
     pub fn gh(
         &self,
         args: &[String],

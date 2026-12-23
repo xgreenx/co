@@ -42,15 +42,46 @@ pub(crate) struct Count {
     pub(crate) total_count: u64,
 }
 
-/// An author with its type, `User`, `Bot`, `Organization`…, which the REST API names `type`.
+/// What GitHub makes of an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+enum AuthorKind {
+    /// `Bot`: an App's account.
+    Bot,
+    /// Any other, such as `User` or `Organization`.
+    #[serde(other)]
+    Person,
+}
+
+/// An author, a bot or not.
 #[derive(Debug, Deserialize)]
+#[serde(from = "AuthorRaw")]
 pub(crate) struct Author {
     pub(crate) login: Login,
-    #[serde(rename = "__typename", alias = "type")]
-    kind: String,
+    bot: bool,
     /// GitHub's number of the account, which the REST API gives.
-    #[serde(default)]
     pub(crate) id: Option<u64>,
+}
+
+/// An author with its kind, which GraphQL names `__typename` and the REST API `type`.
+#[derive(Debug, Deserialize)]
+struct AuthorRaw {
+    login: Login,
+    #[serde(rename = "__typename", alias = "type")]
+    kind: AuthorKind,
+    #[serde(default)]
+    id: Option<u64>,
+}
+
+impl From<AuthorRaw> for Author {
+    /// GraphQL names an app without the mark of one, so its type gives it.
+    fn from(AuthorRaw { login, kind, id }: AuthorRaw) -> Self {
+        let bot = kind == AuthorKind::Bot;
+        Self {
+            login: if bot { login.of_app() } else { login },
+            bot,
+            id,
+        }
+    }
 }
 
 impl Author {
@@ -58,17 +89,17 @@ impl Author {
     fn ghost() -> Self {
         Self {
             login: Login::ghost(),
-            kind: "User".into(),
+            bot: false,
             id: None,
         }
     }
 
     pub(crate) fn bot(&self) -> bool {
-        self.kind == "Bot"
+        self.bot
     }
 }
 
-/// An author by login alone.
+/// An account by login alone: a commit's user, whose login marks an app, or who merged.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Named {
     login: Login,
@@ -78,7 +109,7 @@ pub(crate) struct Named {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ActivityRaw {
-    author: Option<Named>,
+    author: Option<Author>,
     author_association: Association,
     commits: Nodes<CommitNode>,
     comments: Nodes<CommentRaw>,
@@ -233,7 +264,7 @@ pub(crate) struct ChecksRaw {
     head_ref_name: String,
     base_ref_name: String,
     is_cross_repository: bool,
-    author: Option<Named>,
+    author: Option<Author>,
     is_draft: bool,
     head: Nodes<CheckedNode>,
 }
@@ -402,7 +433,7 @@ pub(crate) struct HeadRaw {
     changed_files: u64,
     state: PrState,
     is_draft: bool,
-    author: Option<Named>,
+    author: Option<Author>,
     author_association: Association,
     base_ref_name: String,
     timeline_items: Nodes<BaseMove>,

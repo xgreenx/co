@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
 use co_core::daemon::Caller;
-use co_core::{Callers, MemberName, Pid, Refusal, TaskId};
+use co_core::{Callers, CompanySession, Pid, Refusal, TaskId};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
@@ -248,11 +248,12 @@ impl Reach {
                 |left| left.refusal(),
             )
         })?;
+        let member: CompanySession = member
+            .parse()
+            .map_err(|e| Refusal::new(format!("member {member} has no session id: {e}")))?;
         Ok(Asking {
-            name: MemberName(self.directory.label(member).to_owned()),
-            member: member
-                .parse()
-                .map_err(|e| Refusal::new(format!("member {member} has no session id: {e}")))?,
+            name: self.directory.name_of(&member),
+            member,
             session: session
                 .id
                 .parse()

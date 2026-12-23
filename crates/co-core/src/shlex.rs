@@ -1,4 +1,5 @@
-//! Shell words as Python's `shlex` reads them in POSIX mode with `whitespace_split`.
+//! Shell words: a text split at whitespace, its quotes and escapes read as a POSIX shell reads them, with nothing
+//! expanded.
 
 use std::iter::FusedIterator;
 use std::str::Chars;
@@ -16,7 +17,7 @@ pub enum LexError {
     NoEscapedCharacter,
 }
 
-/// What the lexer is reading: Python's `shlex.state`, where the escape remembers the state it returns to.
+/// What the lexer is reading; an escape remembers the state it returns to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     Between,
@@ -34,8 +35,7 @@ enum Resume {
     DoubleQuote,
 }
 
-/// The words of a text, one at a time: Python's `shlex.shlex(text, posix=True, punctuation_chars=…)` with
-/// `whitespace_split` set and no comment characters.
+/// The words of a text, one at a time; a `#` starts no comment.
 #[derive(Clone, Debug)]
 pub struct Lexer<'a> {
     chars: Chars<'a>,
@@ -46,7 +46,7 @@ pub struct Lexer<'a> {
 }
 
 impl<'a> Lexer<'a> {
-    /// `shlex.split(text)`'s reading: words split at spaces, tabs and line ends, no punctuation, no comments.
+    /// Words split at spaces, tabs and line ends, no punctuation, no comments.
     pub fn split(text: &'a str) -> Lexer<'a> {
         Lexer::punctuated(text, "", " \t\r\n")
     }
@@ -66,7 +66,7 @@ impl<'a> Lexer<'a> {
         self.pushback.take().or_else(|| self.chars.next())
     }
 
-    /// The next word, None at the end: Python's `shlex.read_token`. An error ends the text, so it comes once.
+    /// The next word, None at the end. An error ends the text, so it comes once.
     fn word(&mut self) -> Result<Option<String>, LexError> {
         let mut token = String::new();
         let mut quoted = false;

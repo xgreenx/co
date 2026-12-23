@@ -162,7 +162,8 @@ struct RealGh<'a> {
 }
 
 impl RealGh<'_> {
-    /// Runs it in place of this process, from this folder, once what is wrong with the text it writes stands on standard
+    /// Runs it in place of this process, from this folder, once what is wrong with the
+    /// text it writes stands on standard
     /// error; returns only when it could not, with `gh-app: <why>` there.
     fn run(&self) -> ExitCode {
         let why = match env::current_dir() {

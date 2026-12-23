@@ -59,11 +59,10 @@ impl WrittenBy {
         self.author_association.unwrap_or_default()
     }
 
-    /// Whether it is one of the repository's own people or our App. GitHub calls our App, through which the members
-    /// write, no member of the repository.
+    /// Whether it is one of the repository's own people or our App; not for an author GitHub doesn't name. GitHub calls
+    /// our App, through which the members write, no member of the repository.
     pub fn inside(&self) -> bool {
-        let app = |user: &Author| user.bot() && user.login.is_app();
-        self.association().inside() || self.user.as_ref().is_some_and(app)
+        self.association().inside() || self.user.as_ref().is_some_and(|user| user.login.is_app())
     }
 
     /// Whether GitHub marks it a bot.
@@ -108,6 +107,27 @@ impl PostId {
             Self::Inline(id) => format!("repos/{repo}/pulls/comments/{id}"),
             Self::Review(id) => format!("repos/{repo}/pulls/{number}/reviews/{id}"),
         }
+    }
+}
+
+/// The texts of a PR, by who wrote them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrText {
+    /// By the repository's owner, members and collaborators, and by our App.
+    pub ours: String,
+    /// By anybody else, and by an author GitHub doesn't name.
+    pub outside: String,
+}
+
+impl PrText {
+    /// Adds `text`, on lines of its own.
+    pub fn add(&mut self, ours: bool, text: &str) {
+        let side = match ours {
+            true => &mut self.ours,
+            false => &mut self.outside,
+        };
+        side.push_str(text);
+        side.push('\n');
     }
 }
 
@@ -579,6 +599,8 @@ pub struct SearchHit {
     pub title: String,
     /// Who opened it.
     pub author: Account,
+    /// The opener's tie to the repository.
+    pub author_association: Association,
     /// When it was opened.
     #[serde(deserialize_with = "Stamp::at")]
     pub created_at: At,
@@ -593,6 +615,13 @@ pub struct SearchHit {
     /// Whether a PR is a draft; false for an issue.
     #[serde(default)]
     pub is_draft: bool,
+}
+
+impl SearchHit {
+    /// Whether one of the repository's own people, the App or the owner opened it.
+    pub fn opened_inside(&self) -> bool {
+        self.author_association.inside() || self.author.login.opened_by_us()
+    }
 }
 
 /// An account as gh's JSON names it.

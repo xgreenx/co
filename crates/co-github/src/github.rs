@@ -24,7 +24,7 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PostId, PullRequest, SearchHit, SearchKind, Settlement,
+    Note, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -74,9 +74,9 @@ pub trait GitHub {
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>>;
     /// Whether one of the repository's own people or our App wrote `posted` on `pr`, as GitHub tells this account.
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool>;
-    /// The texts of the PR: its title, description and change, and the reviews and comments, the inline ones too, of the
-    /// repository's owner, members and collaborators, and of our App.
-    fn pr_text(&self, pr: &PullRequestRef) -> Result<String>;
+    /// The texts of the PR by who wrote them: its title, description and change, which are its opener's, and the reviews
+    /// and comments, the inline ones too.
+    fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText>;
     /// The merge methods the repo's settings allow.
     fn merge_methods(&self, repo: &Repo) -> Result<MergeMethods>;
     /// The repo's default branch on GitHub.

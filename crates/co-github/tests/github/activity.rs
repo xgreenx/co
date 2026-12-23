@@ -82,10 +82,16 @@ fn review(at: Option<&str>, url: &str, inline: u32) -> String {
     )
 }
 
-/// One PR of the activity query, opened by `opener` with that tie to the repo.
-fn raw(opener: &str, association: &str, commits: &[String], comments: &[String], reviews: &[String]) -> String {
+/// One PR of the activity query, opened by `opener`, a login and its type, with that tie to the repo.
+fn raw(
+    (opener, kind): (&str, &str),
+    association: &str,
+    commits: &[String],
+    comments: &[String],
+    reviews: &[String],
+) -> String {
     format!(
-        r#"{{"author": {{"login": "{opener}"}}, "authorAssociation": "{association}", "commits": {{"nodes": [{}]}}, "comments": {{"nodes": [{}]}}, "reviews": {{"nodes": [{}]}}}}"#,
+        r#"{{"author": {{"login": "{opener}", "__typename": "{kind}"}}, "authorAssociation": "{association}", "commits": {{"nodes": [{}]}}, "comments": {{"nodes": [{}]}}, "reviews": {{"nodes": [{}]}}}}"#,
         commits.join(", "),
         comments.join(", "),
         reviews.join(", ")
@@ -105,7 +111,7 @@ fn read(pr: &str) -> Activity {
 }
 
 fn ours(commits: &[String], comments: &[String]) -> Activity {
-    read(&raw(OPENER, "NONE", commits, comments, &[]))
+    read(&raw((OPENER, "Bot"), "NONE", commits, comments, &[]))
 }
 
 #[test]
@@ -224,14 +230,17 @@ fn a_persons_newest_commit_on_our_pr_is_named_however_old_it_is() {
 
     assert_eq!(newest(&ours(&commits, &said)).as_deref(), Some("fix: two"));
     assert_eq!(newest(&ours(&commits[3..], &said)), None, "words are no commit");
-    assert_eq!(newest(&read(&raw("cy", "MEMBER", &commits, &said, &[]))), None);
+    assert_eq!(
+        newest(&read(&raw(("cy", "User"), "MEMBER", &commits, &said, &[]))),
+        None
+    );
 }
 
 #[test]
 fn commits_on_a_pr_someone_else_opened_ask_as_much_as_its_opener() {
     let pr = |association: &str| {
         read(&raw(
-            "drive-by",
+            ("drive-by", "User"),
             association,
             &[commit("2026-11-09T13:00:00Z", 1, Some("drive-by"), "fix: a thing")],
             &[
@@ -285,7 +294,7 @@ fn only_the_owners_login_signs_for_an_agent() {
 #[test]
 fn the_query_answer_reads_push_comments_and_reviews() {
     let read = read(&raw(
-        OPENER,
+        (OPENER, "Bot"),
         "NONE",
         &[commit("2026-10-05T13:38:35Z", 1, Some(OWNER_LOGIN), "fix: a thing")],
         &[comment(
@@ -317,15 +326,30 @@ fn the_query_answer_reads_push_comments_and_reviews() {
     assert_eq!(read.unanswered().map(|n| n.url.as_str()), Some("r2"));
 }
 
-/// Break: compare two logins by their spelling, and one app is three accounts.
+/// Break: compare two logins by their spelling, and one app is two accounts; by the name alone, and `acme` is one too.
 #[test]
 fn the_spellings_of_one_account_are_equal() {
     let app = Login::from("app/acme");
-    for spelling in ["acme[bot]", "acme", "Acme"] {
-        assert_eq!(app, Login::from(spelling));
+    assert_eq!(app, Login::from("Acme[bot]"));
+    assert_eq!(Login::from("acme"), Login::from("Acme"));
+    for other in ["acme", "app/acme-x"] {
+        assert_ne!(app, Login::from(other));
     }
-    assert_ne!(app, Login::from("acme-x"));
     let accounts = HashSet::from(["app/acme", "acme[bot]", "acme"].map(Login::from));
-    assert_eq!(accounts.len(), 1, "a set holds the account once");
+    assert_eq!(accounts.len(), 2, "a set holds the app once and the person beside it");
     assert_eq!(app.to_string(), "app/acme", "it prints as GitHub spelled it");
+}
+
+/// Break: drop the type GitHub gives beside the name.
+#[test]
+fn a_person_of_the_apps_name_is_another_account() {
+    let name = BOT_LOGIN.trim_end_matches("[bot]");
+    let at = "2026-10-05T14:00:00Z";
+    let member = |hour: u32| comment("bo", &format!("2026-10-05T{hour}:00:00Z"), "why?", "MEMBER", "User");
+    for (kind, app) in [("User", false), ("Bot", true)] {
+        let answered = [member(13), comment(name, at, "so", "NONE", kind)];
+        let read = read(&raw((name, kind), "NONE", &[], &answered, &[]));
+        assert_eq!(read.ours(), app, "{kind}");
+        assert_eq!(read.unanswered().is_none(), app, "{kind}");
+    }
 }

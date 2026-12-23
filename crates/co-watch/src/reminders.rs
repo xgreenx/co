@@ -31,7 +31,8 @@ pub struct RemindersTold {
 }
 
 impl DueReminders {
-    /// The notice's line of a reminder: its day, when the manager set it, how often it was postponed, and what it is for.
+    /// The notice's line of a reminder: its day, when the manager set it, how often it
+    /// was postponed, and what it is for.
     fn line(text: &mut String, reminder: &Reminder) {
         let set = Timestamp::from(reminder.at).day();
         let _ = write!(text, "\n- {}, due {}, set by you on {set}", reminder.id, reminder.due);

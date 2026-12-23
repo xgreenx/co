@@ -11,6 +11,8 @@ pub mod github;
 #[cfg(feature = "test-helpers")]
 pub mod logs;
 #[cfg(feature = "test-helpers")]
+mod names;
+#[cfg(feature = "test-helpers")]
 mod prepared;
 #[cfg(feature = "test-helpers")]
 mod program;
@@ -25,6 +27,8 @@ pub mod transcript;
 
 #[cfg(feature = "test-helpers")]
 pub use exits::ExitsWithin;
+#[cfg(feature = "test-helpers")]
+pub use names::member_name;
 #[cfg(feature = "test-helpers")]
 pub use prepared::Prepared;
 #[cfg(feature = "test-helpers")]

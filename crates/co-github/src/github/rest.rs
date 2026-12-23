@@ -93,22 +93,24 @@ impl From<Compared> for Compare {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Pull {
     pub(crate) title: String,
-    pub(crate) body: Option<String>,
     pub(crate) head: CommitName,
+    /// Its description, by whoever opened it.
+    #[serde(flatten)]
+    pub(crate) written: Written,
 }
 
-/// What an account wrote on a PR: a review or a comment.
+/// What an account wrote on a PR: its description, a review or a comment.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Written {
     #[serde(flatten)]
     writer: WrittenBy,
-    body: Option<String>,
+    pub(crate) body: Option<String>,
 }
 
 impl Written {
-    /// Its text, where one of the repository's own people or our App wrote it.
-    pub(crate) fn ours(self) -> Option<String> {
-        self.body.filter(|_| self.writer.inside())
+    /// Whether one of the repository's own people or our App wrote it.
+    pub(crate) fn ours(&self) -> bool {
+        self.writer.inside()
     }
 }
 

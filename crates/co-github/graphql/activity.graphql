@@ -3,7 +3,7 @@
 # comment and review with its author, the author's tie to the repo and what it says. co needs and co msg watch ask
 # this for open PRs, one aliased repository per PR.
 fragment Activity on PullRequest {
-  author { login }
+  author { login __typename }
   authorAssociation
   commits(last: 20) { nodes { commit { committedDate url message author { user { login } } parents { totalCount } } } }
   comments(last: 100) { nodes { author { login __typename } authorAssociation createdAt url body } }

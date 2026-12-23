@@ -79,10 +79,13 @@ pub struct Send {
     /// A review sent to `reviewer` may go to a free performance engineer when no reviewer is free.
     #[arg(long)]
     pub no_deadline: bool,
-    /// The ask of yours, `M-…`, this message answers: it leaves your queue, and `to` must name its sender. One that is
-    /// no open ask of yours is answered by a plain message.
+    /// The message to you, `M-…`, this one answers: an open ask leaves your queue, and `to` must name its sender. The
+    /// answer asks nothing back, unless `--ask` does. One `to` never sent you is answered by a new message.
     #[arg(long, conflicts_with = "no_deadline")]
     pub re: Option<MessageId>,
+    /// With `--re`: the answer asks one back, such as new work, and stays open for its reader until answered.
+    #[arg(long, requires = "re", conflicts_with = "notice")]
+    pub ask: bool,
     /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>` and
     /// `merges by <method>` above the body: the main commit the head last merged in, read from GitHub, and the method
     /// approvals.toml gives the repository. A line more names each test run approvals.toml asks for the files the
@@ -121,7 +124,7 @@ impl Send {
             }
             None => None,
         };
-        let mut plain = None;
+        let mut told = None;
         let sent = match self.re {
             Some(item) => {
                 let answer = Resolve::Re {
@@ -129,9 +132,14 @@ impl Send {
                     to: self.to.clone(),
                     text,
                     notice: self.notice,
+                    ask: self.ask,
                 };
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
-                plain = matches!(resolved, Resolved::Plain(_)).then_some(item);
+                told = match &resolved {
+                    Resolved::Plain(_) => Some(Told::New { item, to: &self.to }),
+                    Resolved::Sent(_) if !self.notice && !self.ask => Some(Told::Closes),
+                    Resolved::Sent(_) | Resolved::Parked(_) => None,
+                };
                 resolved.sent().map_err(Unexpected::Parked)?
             }
             None => {
@@ -153,10 +161,8 @@ impl Send {
             address: &self.to,
             sent: &sent,
         })?;
-        if let Some(item) = plain {
-            mail.out.print(format_args!(
-                "{item} is no open ask of yours, so it went as a plain message\n"
-            ))?;
+        if let Some(told) = told {
+            mail.out.print(told)?;
         }
         if let Some(landing) = landing {
             mail.out.print(landing)?;
@@ -180,6 +186,26 @@ impl Send {
                 ))
             })?;
         Ok(Some(MergeAsk { pr, sha, tested_on }))
+    }
+}
+
+/// What the sender of an answer reads under the line of its send.
+enum Told<'a> {
+    /// It closes as it is read.
+    Closes,
+    /// `to` never sent the sender `item`.
+    New { item: MessageId, to: &'a str },
+}
+
+impl fmt::Display for Told<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Told::Closes => writeln!(
+                f,
+                "no answer comes back to it, and it starts no harness member's turn; new work or a question goes with --ask"
+            ),
+            Told::New { item, to } => writeln!(f, "{item} is no message of {to}'s to you, so it went as a new message"),
+        }
     }
 }
 
@@ -245,7 +271,8 @@ impl fmt::Display for Unnamed {
 }
 
 /// The line `co msg send` prints: the id, the address, who got it, whose session rang, when a quiet window lets it wake
-/// the others and who cannot hear it; then a line for each member its limits kept it from, and one naming the messages it
+/// the others and who cannot hear it; then a line for each member its limits kept it
+/// from, and one naming the messages it
 /// cites that its sender or a recipient cannot open.
 pub(crate) struct Sent<'a> {
     /// The address it was sent to.
@@ -261,7 +288,7 @@ impl fmt::Display for Sent<'_> {
                 .to
                 .iter()
                 .filter(move |r| r.rang || !rang)
-                .map(|r| r.name.0.as_str())
+                .map(|r| r.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -270,10 +297,10 @@ impl fmt::Display for Sent<'_> {
         if !rang.is_empty() {
             write!(f, "; rang the session of {rang}")?;
         }
-        for (name, due) in self.sent.to.iter().filter_map(|r| Some((&r.name.0, r.due?))) {
+        for (name, due) in self.sent.to.iter().filter_map(|r| Some((&r.name, r.due?))) {
             write!(f, "; wakes {name} at {}", Timestamp::from(due).strftime("%H:%M:%SZ"))?;
         }
-        for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name.0, r.deaf.as_ref()?))) {
+        for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name, r.deaf.as_ref()?))) {
             write!(f, "; {name} was {deaf}")?;
         }
         writeln!(f)?;

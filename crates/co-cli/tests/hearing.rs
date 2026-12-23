@@ -87,6 +87,8 @@ impl Company {
             no_deadline: false,
             answer: false,
             reply: None,
+            asks_back: false,
+            follows: None,
             offer: false,
             wake: None,
         }

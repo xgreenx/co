@@ -13,7 +13,8 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, HookRoom, MemberName, Refusal, TaskId};
+use co_core::{At, Clock, CompanySession, HookRoom, Refusal, TaskId};
+use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{
     Delivery, EndedRoute, MessageId, PostAsk, PostRoute, Posted, PromptRoute, ReadRoute, WaitAsk,
@@ -81,6 +82,8 @@ fn sent(n: u32, sender: &str, ago: Duration, text: &str) -> Sent {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     }
@@ -132,7 +135,7 @@ struct As(&'static str);
 impl Identify for As {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
         Ok(Asking {
-            name: MemberName("dev-1".to_owned()),
+            name: member_name("dev-1"),
             member: DEV.parse().unwrap_or_else(|e| panic!("{e}")),
             session: self.0.parse().unwrap_or_else(|e| panic!("{e}")),
         })
@@ -810,7 +813,7 @@ fn a_session_of_a_member_the_roster_no_longer_holds_leaves_the_record() {
     const GONE: &str = "local_gone";
     let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "ready")]);
     let gone = Asking {
-        name: MemberName("dev-9".to_owned()),
+        name: member_name("dev-9"),
         member: GONE.parse().unwrap_or_else(|e| panic!("{e}")),
         session: GONE.parse().unwrap_or_else(|e| panic!("{e}")),
     };

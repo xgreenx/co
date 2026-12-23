@@ -84,7 +84,7 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
 /// Break: read the batch's data only from a call that exits 0.
 #[test]
 fn a_pr_github_cannot_resolve_drops_alone() {
-    let pr = r#"{"author": {"login": "APP"}, "authorAssociation": "NONE", "commits": {"nodes": [{"commit": {"committedDate": "2026-10-28T16:00:00Z", "url": "c", "message": "fix", "author": {"user": {"login": "OWNER"}}, "parents": {"totalCount": 1}}}]}, "reviews": {"nodes": []}, "comments": {"nodes": []}}"#
+    let pr = r#"{"author": {"login": "APP", "__typename": "Bot"}, "authorAssociation": "NONE", "commits": {"nodes": [{"commit": {"committedDate": "2026-10-28T16:00:00Z", "url": "c", "message": "fix", "author": {"user": {"login": "OWNER"}}, "parents": {"totalCount": 1}}}]}, "reviews": {"nodes": []}, "comments": {"nodes": []}}"#
         .replace("APP", APP_LOGIN.trim_start_matches("app/"))
         .replace("OWNER", OWNER_LOGIN);
     let script = ScriptedGh::new(&[unresolved(format!(
@@ -428,10 +428,11 @@ fn a_pr_reads_its_state_and_its_head_branch() {
     }
 }
 
-/// The members write through our App, which GitHub calls no member of the repository. Break: ask for the association
-/// alone.
+/// Each text of a PR stands on its writer's side, the title, the description and the change on its opener's. The members
+/// write through our App, which GitHub calls no member of the repository. Break: ask for the association alone, or take
+/// the opener for one of ours.
 #[test]
-fn a_prs_text_holds_what_our_app_and_the_repos_people_wrote_there() {
+fn a_prs_texts_stand_apart_by_who_wrote_them() {
     let namesake = BOT_LOGIN.trim_end_matches("[bot]");
     let comments = [
         comment(BOT_LOGIN, "Bot", "NONE", "from the app"),
@@ -439,19 +440,37 @@ fn a_prs_text_holds_what_our_app_and_the_repos_people_wrote_there() {
         comment("eve", "User", "NONE", "from outside"),
         comment(namesake, "User", "NONE", "from a namesake"),
     ];
-    let pull =
-        format!(r#"{{"title": "the title", "body": null, "head": {{"sha": "{HEAD}"}}, "base": {{"ref": "main"}}}}"#);
-    let answers = [
-        pull,
-        "the change".to_owned(),
-        format!("[{}]", comments.join(", ")),
-        r#"[{"user": null, "author_association": "MEMBER", "body": null}]"#.to_owned(),
-        "[]".to_owned(),
-    ]
-    .map(Answer::ok);
-    let script = ScriptedGh::new(&answers);
-    let text = script.gh().pr_text(&reference(READABLE)).expect("the text");
-    assert_eq!(text, "the title\n\nthe change\nfrom the app\nfrom a member");
+    let texts = |opener: &str| {
+        let pull = format!(
+            r#"{{"title": "the title", "body": null, {opener}, "head": {{"sha": "{HEAD}"}}, "base": {{"ref": "main"}}}}"#
+        );
+        let answers = [
+            pull,
+            "the change".to_owned(),
+            format!("[{}]", comments.join(", ")),
+            r#"[{"user": null, "author_association": "MEMBER", "body": null}]"#.to_owned(),
+            "[]".to_owned(),
+        ]
+        .map(Answer::ok);
+        let script = ScriptedGh::new(&answers);
+        script.gh().pr_text(&reference(READABLE)).expect("the texts")
+    };
+    let app = format!(r#""user": {{"login": "{BOT_LOGIN}", "type": "Bot"}}, "author_association": "NONE""#);
+    let ours = texts(&app);
+    assert_eq!(ours.ours, "the title\n\nthe change\nfrom the app\nfrom a member\n\n");
+    assert_eq!(ours.outside, "from outside\nfrom a namesake\n");
+    let nobody = r#""user": null, "author_association": "NONE""#;
+    for opener in [
+        r#""user": {"login": "eve", "type": "User"}, "author_association": "CONTRIBUTOR""#,
+        nobody,
+    ] {
+        let theirs = texts(opener);
+        assert_eq!(theirs.ours, "from the app\nfrom a member\n\n", "{opener}");
+        assert_eq!(
+            theirs.outside, "the title\n\nthe change\nfrom outside\nfrom a namesake\n",
+            "{opener}"
+        );
+    }
 }
 
 #[test]
@@ -540,7 +559,7 @@ fn comment_note(author: &str, text: &str) -> Note {
 fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
     let lines = [
         comment("bo", "User", "COLLABORATOR", "Why this order?"),
-        comment("github-actions", "Bot", "NONE", " "),
+        comment("github-actions[bot]", "Bot", "NONE", " "),
         comment(
             OWNER_LOGIN,
             "User",
@@ -556,7 +575,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
         bot: true,
         says: false,
         member: false,
-        ..comment_note("github-actions", " ")
+        ..comment_note("github-actions[bot]", " ")
     };
     let agent = Note {
         agent: true,

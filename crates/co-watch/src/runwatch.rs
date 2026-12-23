@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PyLines, PythonText, Repo, pattern};
+use co_core::{EveryLine, MANAGER, Repo, pattern};
 use co_github::github::GitHub;
 use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, WorkflowRun};
 use jiff::Timestamp;
@@ -339,7 +339,7 @@ impl JobLog<'_> {
     pub fn failing_lines(&self) -> Vec<String> {
         let (mut lines, mut step) = (Vec::new(), Vec::<String>::new());
         let (mut header, mut failed) = (false, false);
-        for raw in self.0.py_lines() {
+        for raw in self.0.every_line() {
             let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
             if line.starts_with("##[group]Run ") {
                 (step, header, failed) = (Vec::new(), true, false);
@@ -351,7 +351,7 @@ impl JobLog<'_> {
             } else if line == "##[endgroup]" && header {
                 // The step's header (its command, shell and env) ends; its output follows, groups of its own included.
                 (step, header) = (Vec::new(), false);
-            } else if !line.starts_with("##[") && !failed && !line.trim_python().is_empty() {
+            } else if !line.starts_with("##[") && !failed && !line.trim().is_empty() {
                 step.push(line);
             }
         }

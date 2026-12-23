@@ -1,4 +1,5 @@
-//! The commands a Bash line runs, each a program and its arguments, for a hook that looks at what a member ran. It reads
+//! The commands a Bash line runs, each a program and its arguments, for a hook that
+//! looks at what a member ran. It reads
 //! words, not a whole shell: quotes, escapes, comments and heredoc bodies are honoured, and a command inside a quoted
 //! substitution is not seen.
 

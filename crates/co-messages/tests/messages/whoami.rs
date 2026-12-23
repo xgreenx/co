@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
+use co_core::Refusal;
 use co_core::daemon::{Caller, Handler, Reply};
-use co_core::{MemberName, Refusal};
+use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::WhoamiRoute;
 use co_messages::msg::whoami::Whoami;
@@ -23,7 +24,7 @@ impl Identify for Joined {
             return Err(Refusal::new("no Claude Code process runs above the caller"));
         }
         Ok(Asking {
-            name: MemberName("dev-1".to_owned()),
+            name: member_name("dev-1"),
             member: "local_dev".parse().unwrap_or_else(|e| panic!("{e}")),
             session: "local_joined".parse().unwrap_or_else(|e| panic!("{e}")),
         })

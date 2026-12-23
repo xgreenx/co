@@ -37,7 +37,8 @@ pub struct SearchFiles {
 }
 
 impl SearchFiles {
-    /// The model under `home`'s `.cache/co/memory/models/`, where SETUP.md's step puts it, and the vectors in the store's
+    /// The model under `home`'s `.cache/co/memory/models/`, where SETUP.md's step puts
+    /// it, and the vectors in the store's
     /// folder.
     pub fn of(home: &Home, store: &Path) -> SearchFiles {
         SearchFiles {

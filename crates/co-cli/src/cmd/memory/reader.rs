@@ -139,7 +139,8 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         self.move_note(store, &asked, &judged, out)
     }
 
-    /// Moves the note `asked` about where `judged` puts it, and says so. One whose event stands keeps the reader's topic
+    /// Moves the note `asked` about where `judged` puts it, and says so. One whose
+    /// event stands keeps the reader's topic
     /// beside it, so a question finds it too.
     fn move_note(
         &self,

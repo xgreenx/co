@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use co_core::At;
 use co_core::company::OWNER;
 use co_core::daemon::{Reply, Request, Route, Socket, ask};
-use co_core::{At, MemberName};
+use co_fixtures::member_name;
 use co_messages::envelope::{MessageId, Received, ShowRoute, StandsRoute};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Item, OpenRoute};
@@ -98,7 +99,7 @@ fn a_queue_read_a_restart_cuts_after_its_ask_is_asked_again() {
     let daemon = Restarting::new();
     let open = vec![Item::Ask {
         id: id("M-202131"),
-        from: MemberName("lead-2".to_owned()),
+        from: member_name("lead-2"),
         at: at(),
         review: None,
     }];
@@ -128,6 +129,8 @@ fn a_shown_message_a_restart_cuts_after_its_ask_is_asked_again() {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     };

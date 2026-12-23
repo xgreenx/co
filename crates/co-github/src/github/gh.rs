@@ -16,7 +16,7 @@ use crate::github::listed::{Listed, NewestPr, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PostId, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Note, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
     Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, RunJob,
@@ -147,8 +147,8 @@ impl GitHub for Gh {
     fn search(&self, kind: SearchKind, owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>> {
         let kind_name = kind.to_string();
         let fields = match kind {
-            SearchKind::Prs => "url,title,author,createdAt,updatedAt,labels,assignees,isDraft",
-            SearchKind::Issues => "url,title,author,createdAt,updatedAt,labels,assignees",
+            SearchKind::Prs => "url,title,author,authorAssociation,createdAt,updatedAt,labels,assignees,isDraft",
+            SearchKind::Issues => "url,title,author,authorAssociation,createdAt,updatedAt,labels,assignees",
         };
         let owners: Vec<String> = owners.iter().map(|o| format!("--owner={o}")).collect();
         let mut args = vec![
@@ -344,7 +344,7 @@ impl GitHub for Gh {
         Ok(self.api.rest::<WrittenBy>(&posted.route(pr))?.inside())
     }
 
-    fn pr_text(&self, pr: &PullRequestRef) -> Result<String> {
+    fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText> {
         let (issue, pull) = (
             format!("repos/{}/issues/{}", pr.repo, pr.number),
             format!("repos/{}/pulls/{}", pr.repo, pr.number),
@@ -353,15 +353,21 @@ impl GitHub for Gh {
         let change = self
             .api
             .run(&["api", "-H", "Accept: application/vnd.github.diff", &pull])?;
-        let mut texts = vec![head.title, head.body.unwrap_or_default(), change];
+        let mut texts = PrText::default();
+        let ours = head.written.ours();
+        for text in [head.title, head.written.body.unwrap_or_default(), change] {
+            texts.add(ours, &text);
+        }
         for route in [
             format!("{issue}/comments?per_page=100"),
             format!("{pull}/reviews?per_page=100"),
             format!("{pull}/comments?per_page=100"),
         ] {
-            texts.extend(self.api.list::<Written>(&route)?.into_iter().filter_map(Written::ours));
+            for written in self.api.list::<Written>(&route)? {
+                texts.add(written.ours(), written.body.as_deref().unwrap_or_default());
+            }
         }
-        Ok(texts.join("\n"))
+        Ok(texts)
     }
 
     fn merge_methods(&self, repo: &Repo) -> Result<MergeMethods> {

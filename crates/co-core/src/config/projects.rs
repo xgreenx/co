@@ -61,7 +61,10 @@ impl Projects {
     pub(crate) fn of(name: &str, file: BTreeMap<ProjectName, Vec<String>>) -> Result<Projects, ConfigError> {
         let held = file.into_iter().map(|(project, globs)| {
             let globs = globs.iter().map(|glob| glob.to_lowercase()).collect();
-            let globs = Globs::new(globs).map_err(|e| ConfigError::Invalid(format!("{name}: {project}: {e}")))?;
+            let globs = Globs::new(globs).map_err(|source| ConfigError::Glob {
+                place: format!("{name}: {project}"),
+                source,
+            })?;
             Ok((project, globs))
         });
         held.collect::<Result<_, _>>().map(Projects)

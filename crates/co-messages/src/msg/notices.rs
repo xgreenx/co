@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, MANAGER, MemberName, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanySession, MANAGER, Refusal, StaffLimits};
 use co_store::publish::{LATE, Stall};
 use co_store::store::{Store, StoreError, Unpublished};
 use jiff::Timestamp;
@@ -410,7 +410,7 @@ impl WatcherNotice {
                 let to = sessions
                     .into_iter()
                     .map(|session| Recipient {
-                        name: MemberName(directory.label(session.as_str()).to_owned()),
+                        name: directory.name_of(&session),
                         rang: sent.prompts() && room.parked(session.as_str()),
                         due: None,
                         session,

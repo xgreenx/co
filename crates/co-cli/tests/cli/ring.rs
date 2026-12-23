@@ -13,9 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_cli::cmd::msg::ring::{Company, Machine};
-use co_core::{CompanySession, Home, Limit, MemberName, Never, SessionRecord, StaffLimits, SystemClock};
-use co_fixtures::Suite;
+use co_core::{CompanySession, Home, Limit, Never, SessionRecord, StaffLimits, SystemClock};
 use co_fixtures::store::GitStore;
+use co_fixtures::{Suite, member_name};
 use co_messages::members::KeptStaff;
 use co_session::session::SessionId;
 use co_store::roster::{Directory, FOLDER, Roster};
@@ -68,7 +68,7 @@ fn a_standing_members_session_is_a_member_and_an_unknown_one_is_not() {
 fn a_member_the_limits_keep_off_reads_as_off() {
     let limits = StaffLimits {
         limits: vec![Limit {
-            member: MemberName("dev-2".into()),
+            member: member_name("dev-2"),
             never: Never::Anything,
             reason: "a test".into(),
         }],

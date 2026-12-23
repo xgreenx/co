@@ -17,7 +17,8 @@ use co_cli::cmd::msg::ring::Company;
 use co_cli::cmd::staff::StaffArgs;
 use co_core::company::OWNER;
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, Home, MemberName, StaffLimits, SystemClock};
+use co_core::{At, Build, Env, Home, StaffLimits, SystemClock};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_fixtures::transcript::StopMark;
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
@@ -317,7 +318,7 @@ fn a_lift_clears_the_hold() {
                 ("local_team-lead", "dry-team-lead", false),
             ]
             .map(|(session, name, rang)| Recipient {
-                name: MemberName(name.to_owned()),
+                name: member_name(name),
                 session: session.parse().expect("a session"),
                 rang,
                 due: None,

@@ -153,7 +153,8 @@ pub enum StoreError {
         /// This store's checkout.
         here: PathBuf,
     },
-    /// The store's work tree is gone from its checkout while git still has its branch or its entry, and a read of a file
+    /// The store's work tree is gone from its checkout while git still has its branch
+    /// or its entry, and a read of a file
     /// never makes it again.
     #[error(
         "the task store {root} is gone, and git still has it. Unless `git worktree list` shows its branch elsewhere, bring it back: \
@@ -891,14 +892,28 @@ impl Store {
             self.make_tree(Remake::Yes)?;
             return Ok(());
         }
+        let first = self.first_commit(&main)?;
         self.exclude()?;
         let root = self.root.display().to_string();
         self.git_in(&main)
-            .run(&["worktree", "add", "-q", "--orphan", "-b", BRANCH, &root], None)?;
-        fs::write(self.root.join(".gitignore"), ".lock\n").map_err(|e| self.io(".gitignore", e))?;
-        self.run(&["add", ".gitignore"], None)?;
-        self.run(&["commit", "-q", "-m", "Start the task store"], None)?;
+            .run(&["worktree", "add", "-q", "-b", BRANCH, &root, &first], None)?;
         Ok(())
+    }
+
+    /// The commit a new store starts from, on no branch yet: when git refuses it, as it does without a user name, no
+    /// branch and no work tree stand.
+    fn first_commit(&self, main: &Path) -> Result<String, StoreError> {
+        let git = self.git_in(main);
+        let object = |args: &[&str], input: String| -> Result<String, RunError> {
+            let made = git.bytes(args, input.into_bytes())?;
+            Ok(String::from_utf8_lossy(&made).trim().to_owned())
+        };
+        let ignored = object(&["hash-object", "-w", "--stdin"], ".lock\n".to_owned())?;
+        let tree = object(&["mktree"], format!("100644 blob {ignored}\t.gitignore\n"))?;
+        Ok(object(
+            &["commit-tree", &tree, "-m", "Start the task store"],
+            String::new(),
+        )?)
     }
 
     /// Whether the store's work tree stands: only "not found" means that it does not, so a store this process may not
@@ -1184,7 +1199,8 @@ impl Store {
         }
     }
 
-    /// `task_id` when it is spelt as task folders are (`T-` and at least four digits); else no task. A disk that ignores
+    /// `task_id` when it is spelt as task folders are (`T-` and at least four digits);
+    /// else no task. A disk that ignores
     /// case, the Mac's, opens `t-0001` as T-0001's folder, so a lookup under another spelling would read or write
     /// T-0001 under a name it never had.
     fn spelt<'a>(&self, task_id: &'a str) -> Result<&'a str, StoreError> {

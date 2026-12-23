@@ -8,11 +8,11 @@
 mod item;
 mod store;
 
-pub use item::{Asked, Blocked, Item, Owner, Priority};
+pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
-use co_core::{At, PrState, PullRequestRef, PythonJson, Refusal, SubjectError, pattern};
+use co_core::{At, PrState, PullRequestRef, Refusal, StoreJson, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
@@ -351,7 +351,7 @@ impl Needs {
 
     /// The board as the pane reads it: `json.dumps` of every section, field by field.
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        PythonJson { ascii: false }.write(&Board::from(self))
+        StoreJson { ascii: false }.write(&Board::from(self))
     }
 
     /// The board as lines for a chat: a summary, then each section that has anything, then the message logs' size.
@@ -374,14 +374,14 @@ impl Needs {
                 "Merge",
                 self.merge
                     .iter()
-                    .map(|i| line(&[&i.url, &owner(i, &i.author), &i.blocker(), &i.title]))
+                    .map(|i| line(&[&i.url, &owner(i, &i.author), &i.blocker(), &i.title.to_string()]))
                     .collect(),
             ),
             (
                 "Before mainnet",
                 self.mainnet
                     .iter()
-                    .map(|i| line(&[&i.url, &i.label(), &i.title]))
+                    .map(|i| line(&[&i.url, &i.label(), &i.title.to_string()]))
                     .collect(),
             ),
             (
@@ -409,12 +409,15 @@ impl Needs {
                 "Review",
                 self.review
                     .iter()
-                    .map(|i| line(&[&i.url, &i.label(), &i.title]))
+                    .map(|i| line(&[&i.url, &i.label(), &i.title.to_string()]))
                     .collect(),
             ),
             (
                 "Review, PRs older than 90 days",
-                self.old_review.iter().map(|i| line(&[&i.url, &i.title])).collect(),
+                self.old_review
+                    .iter()
+                    .map(|i| line(&[&i.url, &i.title.to_string()]))
+                    .collect(),
             ),
             (
                 "Answer, ours",
@@ -442,7 +445,7 @@ impl Needs {
                             &i.url,
                             &owner(i, "no owner"),
                             if i.draft { "draft" } else { "" },
-                            &i.title,
+                            &i.title.to_string(),
                         ])
                     })
                     .collect(),

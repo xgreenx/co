@@ -1,6 +1,6 @@
 //! What the session hook's routes carry on the wire: its inbox ask, and whom the daemon takes it for.
 
-use co_core::MemberName;
+use co_fixtures::member_name;
 use co_messages::envelope::{Asking, InboxAsk};
 
 #[test]
@@ -21,7 +21,7 @@ fn whoami_answers_the_member_s_name_roster_id_and_calling_session() {
         serde_json::from_str(r#"{"name": "dev-2", "member": "local_dev-2", "session": "local_joined"}"#)
             .unwrap_or_else(|e| panic!("{e}"));
     let want = Asking {
-        name: MemberName("dev-2".to_owned()),
+        name: member_name("dev-2"),
         member: "local_dev-2".parse().unwrap_or_else(|e| panic!("{e}")),
         session: "local_joined".parse().unwrap_or_else(|e| panic!("{e}")),
     };

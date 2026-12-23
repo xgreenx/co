@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Vendor, Written};
 use co_core::company::OWNER;
-use co_core::{LimitWindow, MemberName, PlanLimit};
-use co_fixtures::Program;
+use co_core::{LimitWindow, PlanLimit};
+use co_fixtures::{Program, member_name};
 use tempfile::TempDir;
 
 use crate::heard::{Got, Recorded};
@@ -34,7 +34,7 @@ max_context_size = 262144
 fn card() -> Card {
     Card {
         role: "red-team".to_owned(),
-        name: MemberName("ruby-1".to_owned()),
+        name: member_name("ruby-1"),
         text: CARD.to_owned(),
     }
 }
