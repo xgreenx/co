@@ -310,7 +310,7 @@ fn activity(notes: &[Note]) -> Activity {
     Activity {
         pushed: Some(ago(28.0)),
         notes: notes.to_vec(),
-        opener: Login::from(APP),
+        opener: Login::from(&**APP),
     }
 }
 
@@ -1032,9 +1032,12 @@ fn a_question_the_owner_answered_on_a_later_answer_line_leaves() -> Outcome {
 fn a_task_belongs_to_the_project_of_its_first_repo() -> Outcome {
     let case = Case::new();
     let mut task = case.load()?;
-    task.repos = vec![format!("{}/core", OWNERS[1]), format!("{}/site", OWNERS[0])];
-    assert_eq!(Project::of(&task), Project::Account(OWNERS[1]));
-    assert_eq!(Project::of(&task).to_string(), OWNERS[1]);
+    task.repos = vec![
+        format!("{}/core", BOARD_ACCOUNTS[1]),
+        format!("{}/site", BOARD_ACCOUNTS[0]),
+    ];
+    assert_eq!(Project::of(&task), Project::Account(BOARD_ACCOUNTS[1]));
+    assert_eq!(Project::of(&task).to_string(), BOARD_ACCOUNTS[1]);
     task.repos = vec!["ada/company".into()];
     assert_eq!(Project::of(&task).to_string(), "company");
     task.repos = Vec::new();
