@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -43,17 +43,20 @@ impl RecallFile {
     }
 }
 
-/// The files `listed` names: the Markdown files right in it when it is a folder, sorted, else itself.
+/// The files `listed` names: the Markdown files right in it when it is a folder, sorted, else itself. `./docs/` names
+/// them as `docs` does.
 fn markdown(checkout: &Path, listed: &str) -> io::Result<Vec<String>> {
-    let path = checkout.join(listed);
+    let named = Path::new(listed).components().filter(|part| *part != Component::CurDir);
+    let listed: PathBuf = named.collect();
+    let path = checkout.join(&listed);
     if !path.is_dir() {
-        return Ok(vec![listed.to_owned()]);
+        return Ok(vec![listed.display().to_string()]);
     }
     let mut files = Vec::new();
     for entry in fs::read_dir(path)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
         if name.ends_with(".md") {
-            files.push(format!("{listed}/{name}"));
+            files.push(listed.join(name).display().to_string());
         }
     }
     files.sort();

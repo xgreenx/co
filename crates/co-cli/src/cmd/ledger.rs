@@ -13,7 +13,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, ask};
 use co_core::{
-    At, Build, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson, System,
+    At, Build, ClosedTasks, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson,
+    System,
 };
 use co_github::{Gh, GitHub};
 use co_ledger::Day;
@@ -246,18 +247,29 @@ pub struct Office<'o> {
     pub now: At,
 }
 
-/// The company's tasks and members, read once for a whole search.
+/// The company's tasks and members, read once for a whole search, and the tasks that stay with their members.
 struct Staffed {
     tasks: Vec<Task>,
     directory: Directory,
+    closed: ClosedTasks,
 }
 
 impl Staffed {
-    /// The tasks and members of `store`.
-    fn of(store: &Store) -> Result<Staffed, LedgerError> {
+    /// The tasks and members of `store`, `build` naming the closed ones.
+    fn of(store: &Store, build: &Build) -> Result<Staffed, LedgerError> {
         let tasks = store.tasks()?.tasks;
         let directory = Directory::of(&tasks, &Roster::of(store)?);
-        Ok(Staffed { tasks, directory })
+        Ok(Staffed {
+            tasks,
+            directory,
+            closed: build.closed_tasks()?,
+        })
+    }
+
+    /// Whether `session` may read what the task `id` keeps.
+    fn shows(&self, id: &str, session: &Session) -> bool {
+        let shows = |task| self.directory.shows(task, session, &self.closed);
+        self.closed.named(id).is_none() || self.task(id).is_some_and(shows)
     }
 
     /// The task `id`, when its log reads.
@@ -287,6 +299,14 @@ impl Office<'_> {
         Ok(Asker::of(moment, mine, &self.build.projects()?))
     }
 
+    /// Refused when `what` stays with the members of `task`, and the caller is none.
+    fn shown(&self, what: &str, task: &str) -> Result<(), LedgerError> {
+        match Staffed::of(self.store, self.build)?.shows(task, self.session) {
+            true => Ok(()),
+            false => Err(Refusal::new(format!("{what} stays with the members of {task}")).into()),
+        }
+    }
+
     /// Today in UTC, against which each end of a decision is held.
     fn today(&self) -> Date {
         Timestamp::from(self.now).to_zoned(TimeZone::UTC).date()
@@ -311,11 +331,7 @@ impl Office<'_> {
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
     /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
     fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, LedgerError> {
-        let closed = self.build.closed_tasks()?;
-        let shown = |id: &String| {
-            let shows = |task| staffed.directory.shows(task, self.session, &closed);
-            id.starts_with("T-") && (closed.named(id).is_none() || staffed.task(id).is_some_and(shows))
-        };
+        let shown = |id: &String| id.starts_with("T-") && staffed.shows(id, self.session);
         let tasks: Vec<String> = self.store.folders()?.into_iter().filter(shown).collect();
         let mut titles = BTreeMap::new();
         for task in &tasks {
@@ -395,9 +411,9 @@ impl RecallArgs {
             .all
             .then(|| daemon::ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
-        let staffed = Staffed::of(office.store)?;
+        let staffed = Staffed::of(office.store, office.build)?;
         let units = office.units(&staffed, mail.as_deref())?;
-        let ledger = Ledger::of(office.store)?;
+        let ledger = Ledger::of(office.store)?.shown(|task| staffed.shows(task, office.session));
         let hits = recall.search(&ledger, &units, &office.asker(&staffed)?, self.limit);
         let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
         let mut printed = notes.nearest + &hits.to_string();

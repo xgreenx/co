@@ -13,7 +13,7 @@ use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, Verdict};
+use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, TaskId, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
@@ -1030,6 +1030,66 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         let printed = desk.recall(&[unknown], false)?;
         assert!(printed.ends_with(&format!("\n\n{said}")), "{printed}");
     }
+    Ok(())
+}
+
+/// A decision that reaches a closed task alone prints for its members only, from recall, `co decision show` and
+/// `co decision list`; one the task records for the whole company prints for everybody. Break: leave the caller out of
+/// one of the three.
+#[test]
+fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
+    let desk = Desk::open();
+    let manager = session("local_manager");
+    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    let task: TaskId = "T-0008".parse()?;
+    let settled = |words: &str, settles: &str, reach: ReachFlags| DecisionAdd {
+        task: Some(task.clone()),
+        settles: settles.to_owned(),
+        reach,
+        ..decision(words)
+    };
+    let kept = settled("behind the clock", "the cellar key", reach("task", Some("all"), "task"));
+    desk.add("manager", kept)?;
+    let wide = settled("lock it", "the cellar door", reach("company", None, "replaced"));
+    desk.add("manager", wide)?;
+
+    let recalled = |key: &str| {
+        let recall = RecallArgs {
+            terms: vec!["cellar".to_owned()],
+            all: false,
+            limit: 5,
+            topics: false,
+            repo: None,
+        };
+        desk.by(key, |office| recall.run(office, &desk.mail))
+    };
+    let shown = |key: &str, id: &str| {
+        let show = DecisionShow {
+            id: id.parse().expect("an id"),
+        };
+        desk.by(key, |office| show.run(office))
+    };
+    let listed = |key: &str| {
+        let list = DecisionList {
+            task: Some(task.clone()),
+            row: None,
+            level: None,
+        };
+        desk.by(key, |office| list.run(office))
+    };
+    for printed in [recalled("manager")?, shown("manager", "P-0001")?, listed("manager")?] {
+        assert!(printed.contains("the cellar key"), "{printed}");
+    }
+    let other = recalled("developer")?;
+    assert!(
+        other.contains("the cellar door") && !other.contains("cellar key"),
+        "{other}"
+    );
+    let refused = |printed: Result<String, Refusal>| printed.map_err(|refusal| refusal.to_string());
+    let stays = |what: &str| Err(format!("{what} stays with the members of T-0008"));
+    assert_eq!(refused(shown("developer", "P-0001")), stays("P-0001"));
+    assert_eq!(refused(listed("developer")), stays("what is decided"));
+    assert!(shown("developer", "P-0002")?.contains("lock it"));
     Ok(())
 }
 
