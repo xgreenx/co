@@ -34,7 +34,7 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use guides::Guide;
 use guides::RecallFile;
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
+pub use merge::{Account, AskedMethod, Changed, Critical, Held, MergeTable, MergedBy, Ruling};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;

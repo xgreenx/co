@@ -48,10 +48,10 @@ mod verdict;
 pub use at::{At, AtError};
 pub use clock::{Clock, SystemClock};
 pub use config::{
-    Account, Approvals, AskedMethod, Build, ClosedTasks, Config, ConfigError, FieldList, Gate, GateName, Group, Groups,
-    Guide, IssueWatch, Limit, MergeTable, MergedBy, Never, PageList, PageScreen, PassedOver, PathRule, ProjectName,
-    ProjectNameError, Projects, Question, Route, Routing, Screens, StaffLimits, Stored, Unnamed, UnnamedError,
-    WakeServers, Work,
+    Account, Approvals, AskedMethod, Build, Changed, ClosedTasks, Config, ConfigError, Critical, FieldList, Gate,
+    GateName, Group, Groups, Guide, Held, IssueWatch, Limit, MergeTable, MergedBy, Never, PageList, PageScreen,
+    PassedOver, PathRule, ProjectName, ProjectNameError, Projects, Question, Route, Routing, Ruling, Screens,
+    StaffLimits, Stored, Unnamed, UnnamedError, WakeServers, Work,
 };
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,

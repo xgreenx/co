@@ -33,6 +33,33 @@ impl Globs {
     }
 }
 
+/// Paths a row names: those one of its globs matches and none of its globs after a `!` does.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(try_from = "Vec<String>")]
+pub(crate) struct Paths {
+    held: Globs,
+    left_out: Globs,
+}
+
+impl TryFrom<Vec<String>> for Paths {
+    type Error = globset::Error;
+
+    fn try_from(globs: Vec<String>) -> Result<Paths, globset::Error> {
+        let (left_out, held): (Vec<String>, Vec<String>) = globs.into_iter().partition(|glob| glob.starts_with('!'));
+        Ok(Paths {
+            held: Globs::new(held)?,
+            left_out: Globs::new(left_out.iter().map(|glob| glob[1..].to_owned()).collect())?,
+        })
+    }
+}
+
+impl Paths {
+    /// Whether they hold `path`.
+    pub(crate) fn hold(&self, path: &str) -> bool {
+        self.held.holds(path) && !self.left_out.holds(path)
+    }
+}
+
 /// A path as `PurePosixPath` reads it: no empty segments, no `.` segments, no trailing `/`.
 fn posix(path: &str) -> String {
     let lead = if path.starts_with("//") && !path.starts_with("///") {
