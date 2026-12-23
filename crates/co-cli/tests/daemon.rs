@@ -1555,7 +1555,6 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
             hired: String::new(),
             state: "idle".to_owned(),
             unread: 0,
-            paused: None,
             woke: None,
             limits: Vec::new(),
         }]),

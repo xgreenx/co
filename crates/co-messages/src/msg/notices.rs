@@ -129,7 +129,7 @@ impl WakeNotices {
             return Err(NoticeError::Ahead { since: ask.since, now });
         }
         WakeNotices::bounded(&ask.woken)?;
-        let reach = self.member(&ask.member, now)?;
+        let reach = self.member(&ask.member)?;
         let member = ask.member.as_str();
         let sent = self.room.read(|mailroom| {
             let traffic = mailroom.traffic();
@@ -187,7 +187,7 @@ impl WakeNotices {
             return Err(NoticeError::Small { tokens: ask.tokens });
         }
         let now: At = self.clock.now().into();
-        let reach = self.member(&ask.member, now)?;
+        let reach = self.member(&ask.member)?;
         let text = Large {
             name: reach.directory.label(ask.member.as_str()),
             member: &ask.member,
@@ -211,7 +211,7 @@ impl WakeNotices {
     /// Tells `ask.member`, whose last turn its plan's limit ended, to go on.
     pub fn limited(&self, ask: LimitedAsk) -> Result<SentTo, NoticeError> {
         let now: At = self.clock.now().into();
-        let reach = self.member(&ask.member, now)?;
+        let reach = self.member(&ask.member)?;
         let member = ask.member.as_str();
         self.post(
             &reach,
@@ -229,7 +229,7 @@ impl WakeNotices {
     /// sender that is no member now, as the watcher itself, is told nothing.
     pub fn unheard(&self, ask: UnheardAsk) -> Result<Vec<SentTo>, NoticeError> {
         let now: At = self.clock.now().into();
-        let reach = self.member(&ask.member, now)?;
+        let reach = self.member(&ask.member)?;
         let member = ask.member.as_str();
         let asked: HashSet<MessageId> = ask.ids.into_iter().collect();
         let mut waiting: BTreeMap<String, Vec<MessageId>> = BTreeMap::new();
@@ -268,7 +268,7 @@ impl WakeNotices {
         if ask.stall == Stall::Failing && waiting.age(Timestamp::from(now)) <= LATE {
             return Err(NoticeError::NotLate { waiting });
         }
-        let reach = self.staff.reach(now)?;
+        let reach = self.staff.reach()?;
         let managers = reach.directory.resolve(MANAGER)?;
         let key = (ask.stall, waiting.since);
         if !self.told().insert(key) {
@@ -300,9 +300,9 @@ impl WakeNotices {
         self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The staff at `now`, refused unless it names `member`.
-    fn member(&self, member: &CompanySession, now: At) -> Result<Reach, NoticeError> {
-        let reach = self.staff.reach(now)?;
+    /// The staff now, refused unless it names `member`.
+    fn member(&self, member: &CompanySession) -> Result<Reach, NoticeError> {
+        let reach = self.staff.reach()?;
         if !reach.directory.names.contains_key(member.as_str()) {
             return Err(NoticeError::NoMember(member.clone()));
         }
@@ -340,14 +340,12 @@ impl Handler for WakeNotices {
 
 /// The watcher's own messages to an address, which its timed duties send, logged as Python's `from_watcher` logs
 /// them: the address resolves as `co msg send` resolves it, so a role with standing members reaches one free member and
-/// `manager` every manager. Where a pause would refuse the send, as a paused recipient of a list or a role whose every
-/// member is paused does, it goes to the paused ones too and waits for the resume, which rings it. When every
-/// recipient is off it goes to the managers.
+/// `manager` every manager. When every recipient is off it goes to the managers.
 #[derive(Clone)]
 pub struct WatcherSends {
     /// The daemon's mailroom.
     pub room: Arc<Room>,
-    /// Who the members are: whom an address reaches and who is paused.
+    /// Who the members are: whom an address reaches.
     pub staff: Arc<dyn Staff>,
     /// The time each message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
@@ -361,7 +359,7 @@ impl WatcherSends {
     /// lock; under it, only the choice of recipient and the append run.
     pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
         let at: At = self.clock.now().into();
-        let reach = self.staff.reach(at)?;
+        let reach = self.staff.reach()?;
         let to = reach.directory.resolve(address)?;
         let (address, to) = match reach.but_off(to, &self.limits) {
             Ok(to) => (address, to),
@@ -379,16 +377,7 @@ impl WatcherSends {
                 }
                 .sent(mailroom.next_id())
             };
-            let Dispatched { to, .. } = match reach.recipients(&draft, to.clone(), mailroom, &self.limits) {
-                Ok(dispatched) => dispatched,
-                Err(_) => {
-                    let unpaused = Reach {
-                        directory: Arc::clone(&reach.directory),
-                        paused: BTreeMap::new(),
-                    };
-                    unpaused.recipients(&draft, to, mailroom, &self.limits)?
-                }
-            };
+            let Dispatched { to, .. } = reach.recipients(&draft, to.clone(), mailroom, &self.limits)?;
             let sent = Sent { to, ..draft };
             Ok::<_, NoticeError>((vec![Record::Sent(sent.clone())], sent.id))
         };

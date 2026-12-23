@@ -184,14 +184,9 @@ impl Case {
     /// The ringer's view of the company: whether it reads the owner's hold, as it does before ending each running wake.
     fn ringer_held(&self) -> Option<bool> {
         let store = Arc::new(Store::folder(self.folder.root()));
-        Company::of(
-            store.clone(),
-            Arc::new(KeptStaff::of(store)),
-            Arc::new(SystemClock),
-            StaffLimits::default(),
-        )
-        .read()
-        .held()
+        Company::of(store.clone(), Arc::new(KeptStaff::of(store)), StaffLimits::default())
+            .read()
+            .held()
     }
 }
 

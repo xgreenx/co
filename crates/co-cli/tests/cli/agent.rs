@@ -104,7 +104,6 @@ impl Desk {
             hired: String::new(),
             state: "idle".to_owned(),
             unread: 0,
-            paused: None,
             woke: None,
             limits: Vec::new(),
         };

@@ -1192,7 +1192,7 @@ impl Post<'_, '_> {
 
     /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
     /// writer, `gone` an unassign removed, a member busy with an open PR or a taken open row ([`Company::busy`]), and
-    /// a member a person stopped or its usage limit paused, naming the row and its take line; a row citing a
+    /// a member a person stopped, naming the row and its take line; a row citing a
     /// decision the owner took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A
     /// row that reaches nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a
     /// failure is only said.
@@ -1227,10 +1227,8 @@ impl Post<'_, '_> {
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
         let machine = Machine::of(home.clone(), kept, self.place.clock());
         let cuts = machine.cuts();
-        let paused = roster.pauses(self.place.now());
         let stood = |member: &Member| {
             busy.contains(&member.session)
-                || paused.contains_key(member.session.as_str())
                 || match member.session.parse::<CompanySession>() {
                     Ok(session) => cuts.cut(&session),
                     Err(_) => true,
