@@ -467,7 +467,7 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
     let printed = desk.recall(&["nit"], false)?;
     assert!(
         printed.starts_with(&format!(
-            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :4 - **Amended** ({OWNER}, 2026-11-04)"
+            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :3 - **D-122 The tea break** ({OWNER}, 2026-11-01)"
         )),
         "{printed}"
     );

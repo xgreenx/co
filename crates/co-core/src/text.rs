@@ -50,6 +50,9 @@ pub trait Fold {
 
 impl Fold for str {
     fn fold(&self) -> String {
-        caseless::default_case_fold_str(self)
+        match self.is_ascii() {
+            true => self.to_ascii_lowercase(),
+            false => caseless::default_case_fold_str(self),
+        }
     }
 }
