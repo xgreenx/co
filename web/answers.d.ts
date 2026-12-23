@@ -381,6 +381,7 @@ export interface Marks {
   prs: number
   unnamed: number
   quiet: number
+  deploys: number
 }
 
 /**

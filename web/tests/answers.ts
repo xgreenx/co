@@ -37,4 +37,5 @@ export const marks: Marks = {
   prs: 1,
   unnamed: 1,
   quiet: 1,
+  deploys: 1,
 }
