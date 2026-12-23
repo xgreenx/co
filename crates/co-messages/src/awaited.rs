@@ -55,8 +55,9 @@ impl fmt::Display for BlockerRef {
 pub struct OwnersBlocker {
     /// Which it is.
     pub blocker: BlockerRef,
-    /// What blocks.
-    pub what: String,
+    /// What blocks; none for a reader the task's texts do not reach, who gets no recommendation and no details either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
     /// The answer its asker recommends.
     pub recommend: String,
     /// When it was raised.

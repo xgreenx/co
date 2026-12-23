@@ -11,8 +11,12 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::company::OWNER_WORD;
-use co_core::{Assigned, Blocker, Body, Created, Event, Learned, LearnedOwed, Resolved, StepTaken, Unassigned};
-use co_messages::members::{KeptStaff, Staff};
+use co_core::{
+    Assigned, Blocker, Body, Build, CompanySession, Created, Event, Learned, LearnedOwed, Resolved, StepTaken,
+    Unassigned,
+};
+use co_messages::envelope::Asking;
+use co_messages::members::{KeptBlockers, KeptStaff, Staff};
 use co_messages::msg::awaited::Blockers as _;
 use co_messages::queue::Owing;
 use co_store::index::Index;
@@ -222,6 +226,43 @@ impl Logs {
     }
 }
 
+/// The ask of the member `member`.
+fn asking(member: &str) -> Asking {
+    let session: CompanySession = member.parse().unwrap_or_else(|e| panic!("{e}"));
+    Asking {
+        name: "dev-1".parse().unwrap_or_else(|e| panic!("{e}")),
+        member: session.clone(),
+        session,
+    }
+}
+
+/// The compiled tables close T-0008. Break: tell the words of a closed task's blocker to whoever asks, or leave it out.
+#[test]
+fn a_closed_tasks_blocker_tells_its_words_to_the_tasks_members_alone() {
+    let logs = Logs::open();
+    logs.task("T-0008", "local_dev");
+    logs.task("T-0009", "local_other");
+    for task in ["T-0008", "T-0009"] {
+        logs.block(task, "B1", OWNER_WORD);
+    }
+    let kept = KeptBlockers {
+        staff: Arc::new(KeptStaff::of(Arc::clone(&logs.store))),
+        build: Build::compiled(),
+    };
+    let read = |member: &str| {
+        let blockers = kept.to_owner(&asking(member)).unwrap_or_else(|e| panic!("{e}"));
+        let told = blockers.into_iter().map(|raised| {
+            let words = raised.what.map(|what| (what, raised.recommend));
+            (raised.blocker.to_string(), words)
+        });
+        told.collect::<Vec<_>>()
+    };
+    let words = || Some(("Which menu?".to_owned(), "the first".to_owned()));
+    let open = ("T-0009 B1".to_owned(), words());
+    assert_eq!(read("local_dev"), [("T-0008 B1".to_owned(), words()), open.clone()]);
+    assert_eq!(read("local_other"), [("T-0008 B1".to_owned(), None), open]);
+}
+
 /// Break: list each blocker of a task, or those of a closed one, and the owner is asked what waits on nobody.
 #[test]
 fn an_open_blocker_to_the_owner_is_read_until_it_is_resolved_or_its_task_closes() {
@@ -233,8 +274,12 @@ fn an_open_blocker_to_the_owner_is_read_until_it_is_resolved_or_its_task_closes(
     logs.block("T-0001", "B2", "team-lead");
     logs.block("T-0001", "B3", OWNER_WORD);
     let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let kept = KeptBlockers {
+        staff: Arc::new(kept),
+        build: Build::compiled(),
+    };
     let read = || {
-        let blockers = kept.to_owner().unwrap_or_else(|e| panic!("{e}"));
+        let blockers = kept.to_owner(&asking("local_dev")).unwrap_or_else(|e| panic!("{e}"));
         let named = blockers.iter().map(|blocker| blocker.blocker.to_string());
         named.collect::<Vec<_>>()
     };
