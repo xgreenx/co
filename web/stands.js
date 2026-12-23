@@ -37,6 +37,8 @@ export const parts = (shown, changed) => [facts(shown, changed), ...notes(shown)
 /** What became of a press, or why there is none. @param {Exclude<Stand, { is: 'ready' }>} stand */
 export function said(stand) {
   switch (stand.is) {
+    case 'unread':
+      return [el('h4', '', 'Its button comes once GitHub says how it stands')]
     case 'stopped':
       return [el('h4', '', 'It can’t be pressed now'), lines(stand.why)]
     case 'listed':

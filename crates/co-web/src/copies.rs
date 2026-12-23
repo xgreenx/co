@@ -69,6 +69,11 @@ impl Copies {
         outcome
     }
 
+    /// Forgets every answer: something was written.
+    pub(crate) fn forget(&self) {
+        self.places.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
     /// Where the copy for `asked` lies. The places nobody uses and whose copy is too old go.
     fn place(&self, asked: Asked) -> Place {
         let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);

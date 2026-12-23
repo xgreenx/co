@@ -1,13 +1,13 @@
 //! What a word of the owner's changes: whether all work is held, a task's orbit, the switch over its merges, its pause,
-//! how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back.
-//! The line it writes carries the word's number.
+//! how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
+//! another word ends that. The line it writes carries the word's number.
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
     At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId,
 };
 use co_github::NoCarry;
-use co_store::roster::{Change, FOLDER, Hold, Quieted, Roster, RosterError, Session};
+use co_store::roster::{Change, FOLDER, Hold, Proof, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, Task, Tasks as _};
 use thiserror::Error;
@@ -72,6 +72,9 @@ pub enum NotChanged {
     /// The word to take back is none this can take back.
     #[error(transparent)]
     Word(#[from] NotSaid),
+    /// The word lifts no hold: it was said before the one that stands.
+    #[error(transparent)]
+    Lift(#[from] Refusal),
     /// The staff log does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
@@ -87,6 +90,25 @@ pub enum NotChanged {
     /// The store took nothing.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+impl NotChanged {
+    /// Whether it may pass by itself: a file that did not read, not an answer to the word.
+    pub(crate) fn passes(&self) -> bool {
+        match self {
+            NotChanged::Closed(_)
+            | NotChanged::Idle(_)
+            | NotChanged::Since { .. }
+            | NotChanged::Lift(_)
+            | NotChanged::Word(NotSaid::Gone(_)) => false,
+            NotChanged::Word(_)
+            | NotChanged::Roster(_)
+            | NotChanged::Line(_)
+            | NotChanged::Task(_)
+            | NotChanged::Mailroom(_)
+            | NotChanged::Store(_) => true,
+        }
+    }
 }
 
 impl From<NotChanged> for Refusal {
@@ -116,6 +138,7 @@ impl Thing {
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Later { .. }
             | Word::Quiet { .. }
             | Word::Undo { .. } => None,
@@ -235,8 +258,10 @@ impl Changes<'_> {
             _ => None,
         };
         let names = undone.as_ref().map_or(Some(word), |undone| undone.word.as_ref());
-        if *word == Word::Stop {
-            return self.stop(said).map(|held| Applied::Work { held });
+        match word {
+            Word::Stop => return self.stop(said).map(|held| Applied::Work { held }),
+            Word::GoOn => return self.go_on(said).map(|held| Applied::Work { held }),
+            _ => {}
         }
         if let Some(Word::Later { item, until }) = names {
             let item = match &undone {
@@ -282,8 +307,8 @@ impl Changes<'_> {
     }
 
     /// Writes the owner's hold of all work under the number of `said`, also while one stands, so that nothing the owner
-    /// said before lifts it; whether one stands then. The same word again writes nothing: only the manager lifts, and
-    /// only another word holds again.
+    /// said before lifts it; whether one stands then. The same word again writes nothing: only
+    /// another word holds again.
     fn stop(&self, said: &Said) -> Result<bool, NotChanged> {
         self.store.write(|write| {
             let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
@@ -298,6 +323,25 @@ impl Changes<'_> {
             };
             write.add_lines(FOLDER, &[Change::from(hold).line()?], "held")?;
             Ok(true)
+        })
+    }
+
+    /// Lifts the owner's hold of all work under the number of `said`; whether one stands then. Where none stands, and for
+    /// the same word again, it writes nothing. It is refused for a word said before the hold.
+    fn go_on(&self, said: &Said) -> Result<bool, NotChanged> {
+        self.store.write(|write| {
+            let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
+            if roster.hold.is_none() || roster.lifts.contains(&said.id.to_string()) {
+                return Ok(roster.hold.is_some());
+            }
+            let proof = Proof::Word {
+                id: said.id,
+                at: said.at,
+                typed: &said.sentence,
+            };
+            let lift = roster.lift(&proof, write.now())?;
+            write.add_lines(FOLDER, &[lift.line()?], "lifted")?;
+            Ok(false)
         })
     }
 

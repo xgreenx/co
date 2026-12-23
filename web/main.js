@@ -9,7 +9,7 @@ import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Life, Marks, Parts } from './answers.js' */
+/** @import { Life, Marks, Parts, Routes } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -28,6 +28,8 @@ const DAY_MS = 60_000
 const AGAIN_MS = 5_000
 /** How long the list may take after a press without an answer. */
 const LOOK_MS = 10_000
+/** The longest a timer here waits: a browser fires one of 25 days at once. */
+const LONGEST_MS = 24 * 60 * 60_000
 
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
@@ -40,6 +42,15 @@ const look = () =>
     parts = { ...parts, waits: null }
     draw()
   })
+/** When the next thing put off comes back, which moves no mark. @type {ReturnType<typeof setTimeout> | undefined} */
+let returns
+/** @param {Parts['waits']} waits */
+function awaitNext(waits) {
+  clearTimeout(returns)
+  const [next] = waits?.later ?? []
+  // No sooner than a while from now, for a clock here that is ahead of the server's.
+  if (next) returns = setTimeout(look, Math.min(Math.max(Date.parse(next.until) - Date.now(), AGAIN_MS), LONGEST_MS))
+}
 /** How many reads began, and the last of them that is too old to be drawn. */
 let began = 0
 let old = 0
@@ -284,7 +295,7 @@ addEventListener('popstate', () => {
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  * @param {AbortSignal} signal
  */
 async function take(part, route, signal) {
@@ -294,6 +305,7 @@ async function take(part, route, signal) {
   if (part === 'waits') {
     if (mine <= old) return take(part, route, signal)
     old = mine
+    awaitNext(/** @type {Parts['waits']} */ (answer))
   }
   // An equal answer leaves the long text, and what is marked in it, as it is.
   const same = part === 'roles' && JSON.stringify(answer) === JSON.stringify(parts.roles)
@@ -320,7 +332,7 @@ async function takeDay(signal, moved = true) {
   const own = AbortSignal.any([asking.signal, signal])
   // The server reads a moment in whole seconds, with its offset.
   const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
-  const answer = await read(`page.day?${new URLSearchParams({ since })}`, own).catch(() => null)
+  const answer = await read('page.day', own, { since }).catch(() => null)
   if (own.aborted) return
   day = answer
   play()
@@ -350,7 +362,7 @@ let asked
  * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
  * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  */
 function readBeside(part, route) {
   if (!running || (asked?.part === part && !asked.signal.aborted)) return

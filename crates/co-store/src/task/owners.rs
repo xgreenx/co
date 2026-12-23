@@ -103,8 +103,8 @@ pub enum Merger {
 
 /// What the gate and GitHub tell a task's owners: who merges an approved PR, and its merge state.
 pub trait Merges {
-    /// Who merges `url` at its merge turn, in GitHub's merge `state`.
-    fn owner(&self, url: &str, state: Option<&MergeState>) -> Merger;
+    /// Who merges `url` at its merge turn, in GitHub's merge `state`; none where GitHub did not list its files.
+    fn owner(&self, url: &str, state: Option<&MergeState>) -> Option<Merger>;
 
     /// GitHub's merge state of `url`; none where GitHub did not answer.
     fn state(&self, url: &str) -> Option<MergeState>;
@@ -267,22 +267,23 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     Some(Stop::Rests(rest)) => held.push(format!("{url} {rest}")),
                     Some(Stop::Authors(fix)) => found.push(Found::new(&developer, format!("{url}: {fix}"), url)),
                     None => match moves.merges.owner(url, state.as_ref()) {
-                        Merger::Owner if self.cover_waits_on_manager(url, sha)? => {
+                        None => held.push(format!("{url}: whose merge it is is not read yet")),
+                        Some(Merger::Owner) if self.cover_waits_on_manager(url, sha)? => {
                             let why = format!(
                                 "{url}: your approve with `--checks covers:P-…`, naming the decision the other \
                                  covering approves name, or {OWNER} merges it"
                             );
                             found.push(Found::new(managers, why, url));
                         }
-                        Merger::Owner => held.push(format!("{url} waits on {OWNER}'s merge")),
-                        Merger::Manager => {
+                        Some(Merger::Owner) => held.push(format!("{url} waits on {OWNER}'s merge")),
+                        Some(Merger::Manager) => {
                             found.push(Found::new(
                                 managers,
                                 format!("{url}: your merge, under {OWNER}'s window"),
                                 url,
                             ));
                         }
-                        Merger::TeamLead => found.push(Found::new(&notify, format!("{url}: your merge"), url)),
+                        Some(Merger::TeamLead) => found.push(Found::new(&notify, format!("{url}: your merge"), url)),
                     },
                 }
             }

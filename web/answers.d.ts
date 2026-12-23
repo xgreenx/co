@@ -113,10 +113,14 @@ export interface Blocker {
 export interface Waits {
   items: Item[]
   blockers: OwnersBlocker[]
-  /** What was pressed together, until its items are gone. */
-  lists?: PressedList[]
+  /** What was pressed together last, until one of its items is pressed alone. */
+  lists: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** What the owner put off, the next to come back first: none of it waits. */
+  later: (Item & { until: string })[]
+  /** How many more are put off whose words stay out. */
+  later_hidden: number
   /** How many tasks have a log that cannot be read: more may wait there. */
   unread: number
 }
@@ -132,12 +136,16 @@ export interface Item {
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** The digest of the item as it is now: an answer in words to one that was written anew carries another. */
+  mark: string
   /** Where its button stands; none for an item that no press ends. */
-  stand?: Stand | null
+  stand: Stand | null
 }
 
 /** Where a button stands. */
 export type Stand =
+  /** GitHub has not said yet, or not for long. */
+  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
@@ -159,7 +167,7 @@ export interface Ready {
 export interface Shown {
   /** The button's words. */
   words: string
-  /** Every part of what the press does. */
+  /** Every part of what the press does. A long one goes on in the next of the same name. */
   facts: { name: string; text: string }[]
   /** What is good to know before a press, as a red check. */
   notes: string[]
@@ -390,6 +398,26 @@ export interface Marks {
   prs: number
   unnamed: number
   quiet: number
+}
+
+/**
+ * Every route the page asks, with its answer. The page's server answers one only where `Question` in
+ * `crates/co-web/src/question.rs` names it too.
+ */
+export interface Routes {
+  'page.tasks': Tasks
+  'page.waits': Waits
+  'page.members': Members
+  'page.notes': Notes
+  'page.roles': Roles
+  'page.rows': Rows
+  'page.talk': Talk
+  'page.wishes': Wishes
+  'page.look': PageLook
+  'versions.read': Versions
+  'msg.traffic': Moves
+  'page.day': Day
+  'page.follow': Marks
 }
 
 /** A part of the page: its answer, or none when its route gave none. */

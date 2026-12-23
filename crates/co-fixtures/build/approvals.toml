@@ -79,6 +79,13 @@ globs = [".github/**"]
 role = "security-auditor"
 check = "not-critical"
 
+# With `importance` in place of `globs`, the paths are those routing.toml gives that importance in the repo.
+[[gate.merge.asked]]
+repos = ["ada/company"]
+importance = "gate"
+role = "security-auditor"
+check = "not-critical"
+
 [[gate.merge.asked]]
 repos = ["acme/infra"]
 globs = ["overlays/live/shop-*.yaml"]
