@@ -31,6 +31,9 @@ const PRESS = 6
 const LARGE = 14
 const FINGER = 20
 const NEAR_WHEEL = 60
+/** A wheel that rests this long, or a pointer that goes this far, px, aims anew. */
+const WHEEL_RESTS_MS = 500
+const AIM_MOVES = 8
 const LARGER = 1.5
 const LINE = 30
 const WHEEL = 0.0032
@@ -62,6 +65,8 @@ export function hands(sky, V, does, close, signal) {
   let down
   /** @type {Thing | undefined} */
   let held
+  /** What the wheel began at. It comes to the middle, away from the pointer, and stays the goal. @type {{ thing: Thing | null, x: number, y: number, last: number } | undefined} */
+  let aimed
 
   /** @param {{ clientX: number, clientY: number }} event */
   const inSky = ({ clientX, clientY }) => {
@@ -105,8 +110,8 @@ export function hands(sky, V, does, close, signal) {
     does.moved()
   }
 
-  /** @param {number} factor @param {{ x: number, y: number }} q */
-  function zoom(factor, q) {
+  /** The thing at the pointer, for the wheel. @param {{ x: number, y: number }} q */
+  function around(q) {
     /** @type {Thing | null} */
     let to = null
     let least = NEAR_WHEEL
@@ -117,6 +122,17 @@ export function hands(sky, V, does, close, signal) {
         least = away
       }
     }
+    return to
+  }
+
+  /** @param {number} factor @param {{ x: number, y: number }} q */
+  function zoom(factor, q) {
+    const now = performance.now()
+    if (!aimed || now - aimed.last > WHEEL_RESTS_MS || Math.hypot(q.x - aimed.x, q.y - aimed.y) > AIM_MOVES) {
+      aimed = { thing: around(q), ...q, last: now }
+    }
+    aimed.last = now
+    const to = aimed.thing
     V.zoom(factor, { ...q, to: to && to.at, least: to ? close(to) * 0.62 : 260 })
     does.moved()
   }
@@ -238,6 +254,7 @@ export function hands(sky, V, does, close, signal) {
     drop(thing) {
       if (held === thing) held = undefined
       if (down?.thing === thing) down.thing = null
+      if (aimed?.thing === thing) aimed = undefined
     },
   }
 }

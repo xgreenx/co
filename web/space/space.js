@@ -240,7 +240,7 @@ export function space(place, open, lost, look = plain) {
       if (one === company && one.goal.distance - one.distance > 1) lively = true
     }
     if (!lively) join()
-    floor.frame(V.at, renderer.getPixelRatio())
+    floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: PLANET * 1.24 })
     const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: one.awake }))
     small.frame(lights, V.eye, V.size.h, clock)
     write()

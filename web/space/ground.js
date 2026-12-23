@@ -30,11 +30,11 @@ void main() {
 const LINES = `
 varying vec2 at;
 uniform vec4 rings;
-uniform vec3 tone;
+uniform vec3 tone, hole;
 void main() {
   float r = length(at), px = max(fwidth(r), 1e-4);
   vec4 near = smoothstep(vec4(px * 1.3), vec4(px * .2), abs(vec4(r) - rings));
-  gl_FragColor = vec4(tone * (near.x + near.y + near.z + near.w * .5) * .3, 0.);
+  gl_FragColor = vec4(tone * (near.x + near.y + near.z + near.w * .5) * .3 * smoothstep(hole.z * .97, hole.z + .001, distance(at, hole.xy)), 0.);
 }`
 
 export function ground() {
@@ -47,12 +47,13 @@ export function ground() {
     return points
   })
   const rings = { value: new Vector4() }
+  const hole = { value: new Vector3() }
   const orbits = new Mesh(
     new PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
     new ShaderMaterial({
       ...MIXED,
       depthTest: false,
-      uniforms: { rings, tone: { value: colour('#7fb4cc') } },
+      uniforms: { rings, hole, tone: { value: colour('#7fb4cc') } },
       vertexShader: `varying vec2 at; void main() { vec4 world = modelMatrix * vec4(position, 1.); at = world.xz; gl_Position = projectionMatrix * viewMatrix * world; }`,
       fragmentShader: LINES,
     }),
@@ -68,8 +69,13 @@ export function ground() {
       rings.value.fromArray(radii)
       orbits.scale.setScalar(Math.max(...radii) * 1.02)
     },
-    /** @param {{ x: number, z: number, far: number }} at @param {number} dots of the screen in a px */
-    frame({ x, z, far }, dots) {
+    /**
+     * @param {{ x: number, z: number, far: number }} at
+     * @param {number} dots of the screen in a px
+     * @param {{ x: number, z: number, wide: number } | undefined} ring of the planet he is near: the orbit's line ends there
+     */
+    frame({ x, z, far }, dots, ring) {
+      hole.value.set(ring?.x ?? 0, ring?.z ?? 0, ring?.wide ?? 0)
       uniforms.middle.value.set(x, 0, z)
       uniforms.far.value = far
       uniforms.dots.value = dots

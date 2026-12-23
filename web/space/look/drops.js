@@ -111,7 +111,7 @@ void main() {
 
   vec3 N = near - along * deep;
   float edge = pow(1. - deep, 3.), day = .5 + .5 * dot(N, toSun);
-  vec3 solid = cool * vec3(.022, .032, .05) * (.6 + day) + shed * (1. - .85 * skin) + drop * skin * (.7 + .3 * deep)
+  vec3 solid = cool * vec3(.022, .032, .05) * (.6 + day) + shed * (1. - .85 * skin) * smoothstep(0., .75, deep) + drop * skin * (.7 + .3 * deep)
     + cool * edge * (.06 + .62 * day * day) + warm * pow(max(dot(reflect(along, N), toSun), 0.), 40.) * .30;
   vec4 clear = vec4(solid, .90) * ball;
   clear.rgb += cool * vec3(.8, .9, 1.) * exp(-max(off - 1., 0.) * 13.) * (1. - ball) * (.05 + .12 * day);
