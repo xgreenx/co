@@ -7,9 +7,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use co_core::config::Build;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, CommandRunner, Refusal};
+use co_core::{At, Build, Clock, CommandRunner, Refusal};
 use co_disk::{Disk, Kind, KindName, Look, Stay, Thing, Users, UsersError};
 use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
