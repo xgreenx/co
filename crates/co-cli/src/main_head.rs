@@ -4,7 +4,7 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, GitDir, Refusal, System};
+use co_core::{Command, CommandRunner, Config, Env, GitDir, Refusal, System};
 use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Git, GitReads};
 
@@ -63,6 +63,13 @@ impl<'m> MainHead<'m> {
         let done = System::default().run(&show).and_then(|done| done.checked());
         let done = done.map_err(|e| unread(&e))?;
         String::from_utf8(done.stdout).map_err(|e| unread(&e))
+    }
+
+    /// `config` with the merge gate that the newest commit of origin/main holds. Who may merge is what reviewers let
+    /// into main: an edit in the main checkout's folder gives no one a merge.
+    pub fn gated(&self, config: &Config) -> Result<Config, Refusal> {
+        let approvals = self.file("build/approvals.toml")?;
+        Ok(config.with_merge_gate(&approvals)?)
     }
 
     fn newest(&self) -> Result<String, Refusal> {

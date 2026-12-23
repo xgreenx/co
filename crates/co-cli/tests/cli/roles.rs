@@ -14,7 +14,7 @@ use std::process::{Command, Output};
 
 use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
-use co_core::{At, Build, Env};
+use co_core::{AskedMethod, At, Build, Config, Env};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, session};
@@ -509,6 +509,32 @@ fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     root.run(&["commit", "-qam", "another"]);
     write(&root.join(path), "three\n")?;
     assert_eq!(head.file(path)?, "one\n");
+    Ok(())
+}
+
+/// What decides a merge, a pressed one too, is the gate main holds: neither the loaded one nor an edit in the main
+/// checkout's folder. Break: answer the loaded config in `MainHead::gated`.
+#[test]
+fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let sample = Build::compiled();
+    let (loaded, approvals) = (Config::load(&sample)?, sample.text("approvals.toml")?);
+    let method = |asked: &str| {
+        let row = r#""ada/company" = "squash""#;
+        assert!(approvals.contains(row), "{row}");
+        approvals.replace(row, &format!(r#""ada/company" = "{asked}""#))
+    };
+    write(&root.join(path), &method("merge"))?;
+    root.run(&["add", path]);
+    root.run(&["commit", "-qm", "approvals"]);
+    write(&root.join(path), &method("rebase"))?;
+    let gated = MainHead::of(&env, root).gated(&loaded)?;
+    assert_eq!(
+        gated.approvals.merge.method_of(&"ada/company".parse()?),
+        AskedMethod::Merge
+    );
     Ok(())
 }
 

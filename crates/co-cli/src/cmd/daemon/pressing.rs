@@ -7,7 +7,7 @@ use std::time::Duration;
 use std::{env, fs, io, thread};
 
 use co_command::ghapp::{App, AppConfig, Mint as _};
-use co_core::{Acts, ActsError, Approvals, Build, Config, Doer, Refusal, Repo, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Approvals, Build, Config, Doer, Env, Refusal, Repo, SystemClock, WATCHER};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers, Gh, Known, Programs, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::door::Door;
@@ -21,6 +21,7 @@ use co_watch::event::GitHubEvent;
 use co_watch::prs::Hears;
 
 use super::Daemon;
+use crate::main_head::MainHead;
 
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
@@ -85,12 +86,15 @@ struct LiveLooks {
     build: Build,
     store: Arc<Store>,
     known: Known,
+    /// The main checkout, whose origin's main says who may merge.
+    main: PathBuf,
 }
 
 impl Looks for LiveLooks {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
+        let config = &MainHead::of(&Env::current(), &self.main).gated(&self.config)?;
         let mut company = Company {
-            config: &self.config,
+            config,
             build: &self.build,
             store: &self.store,
             session: Session {
@@ -144,6 +148,7 @@ impl Daemon {
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: Known::home(&self.home),
+            main: self.main.clone(),
         };
         Ok(Pressing {
             room: Arc::clone(room),

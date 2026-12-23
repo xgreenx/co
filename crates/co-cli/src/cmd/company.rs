@@ -16,8 +16,8 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    At, Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords,
-    Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
+    At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row,
+    SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
@@ -900,13 +900,8 @@ impl Command for PrArgs {
         }
         let github = place.github()?.with_reserve();
         let cwd = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
-        // Who may merge is what reviewers let into main: an edit in the main checkout's folder gives no one a merge.
         let merged = match self {
-            PrArgs::Merge(_) => {
-                let main = place.main_checkout()?;
-                let approvals = MainHead::of(place.env(), &main).file("build/approvals.toml")?;
-                Some(place.config()?.with_merge_gate(&approvals)?)
-            }
+            PrArgs::Merge(_) => Some(place.gated()?),
             _ => None,
         };
         let config = match &merged {
@@ -1059,6 +1054,11 @@ impl crate::Company<'_> {
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
         })
+    }
+
+    /// This call's config with the merge gate as origin/main holds it: what decides a merge.
+    pub(crate) fn gated(&self) -> Result<Config, Refusal> {
+        MainHead::of(self.env(), &self.main_checkout()?).gated(self.config()?)
     }
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
