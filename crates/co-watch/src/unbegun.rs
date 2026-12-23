@@ -194,6 +194,14 @@ struct Over {
     kept: bool,
 }
 
+/// The two members of an ask.
+struct Between<'a> {
+    /// Who holds it.
+    reader: &'a StaffRow,
+    /// Who gets its answer.
+    asker: &'a StaffRow,
+}
+
 impl<A: Attendance> Unbegun<A> {
     /// The ask `held` names, while its member has neither begun nor answered it; none for a merge line, which waits on
     /// its merge.
@@ -248,8 +256,7 @@ impl<A: Attendance> Unbegun<A> {
         &self,
         over: &Over,
         review: Option<&Review>,
-        reader: &StaffRow,
-        asker: &StaffRow,
+        Between { reader, asker }: &Between<'_>,
         now: Timestamp,
     ) -> Vec<Tell> {
         let (first, doing, asked) = (&reader.name, Doing(reader.state), over.ask.id);
@@ -333,7 +340,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
                 continue;
             }
             if told.0.insert(held) {
-                tells.extend(self.tells(&over, review.as_ref(), reader, asker, now));
+                tells.extend(self.tells(&over, review.as_ref(), &Between { reader, asker }, now));
             }
         }
         Ok(tells)
