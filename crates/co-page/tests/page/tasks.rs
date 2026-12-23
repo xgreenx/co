@@ -132,27 +132,24 @@ fn the_open_tasks_come_by_orbit() {
 /// Break: count the pause from its second word, or answer a task nobody set as one whose merges need the owner.
 #[test]
 fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner() {
-    let page = Page::open();
-    let paused = |word: &str| -> Body {
-        let word = word.parse().expect("a word");
-        Paused { word }.into()
-    };
+    let word = |id: &str| id.parse().expect("a word");
+    let paused = |id| -> Body { Paused { word: word(id) }.into() };
+    let resumed = || -> Body { Resumed { word: word("W-0003") }.into() };
     let set = |on| -> Body { MergesWithoutOwner { on, decision: None }.into() };
-    let stands = || {
+    let after = |bodies: Vec<Body>| {
+        let page = Page::open();
+        for (second, body) in (1..).zip(bodies) {
+            page.log("T-0001", second, "local_manager", body);
+        }
         let task = page.standing().remove(0);
         (task.paused, task.merges_without_owner)
     };
-    assert_eq!(stands(), (None, true));
 
-    page.log("T-0001", 1, "local_manager", paused("W-0001"));
-    page.log("T-0001", 2, "local_manager", paused("W-0002"));
-    page.log("T-0001", 3, "local_manager", set(false));
-    assert_eq!(stands(), (Some(at(1)), false));
-
-    let word = "W-0003".parse().expect("a word");
-    page.log("T-0001", 4, "local_manager", Resumed { word }.into());
-    page.log("T-0001", 5, "local_manager", set(true));
-    assert_eq!(stands(), (None, true));
+    assert_eq!(after(Vec::new()), (None, true));
+    let twice = || vec![paused("W-0001"), paused("W-0002"), set(false)];
+    assert_eq!(after(twice()), (Some(at(1)), false));
+    let on_again = [twice(), vec![resumed(), set(true)]].concat();
+    assert_eq!(after(on_again), (None, true));
 }
 
 /// A listed task, a listed row and a row that names either leave no trace, not in the counts either. Break: count a row
