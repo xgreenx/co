@@ -2,6 +2,7 @@
 
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
+import { priorities } from './priorities.js'
 import { bubbles } from './shapes/bubbles.js'
 import { follow, read } from './source.js'
 import { waiting } from './waiting.js'
@@ -23,6 +24,16 @@ const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 const shape = bubbles(byId('shape'), open)
 const list = waitsPage(byId('waits'))
+const ranks = priorities(byId('priorities'), open)
+
+/** Each view's place and its link; the address names it, and the first where it names none. */
+const VIEWS = /** @type {const} */ ([
+  ['shape', 'to-tasks'],
+  ['waits', 'to-waits'],
+  ['priorities', 'to-priorities'],
+])
+/** @type {string} */
+let view = 'shape'
 
 /** @type {Parts} */
 let parts = {}
@@ -46,6 +57,7 @@ function draw() {
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
   list.update(parts, named())
+  ranks.update(parts)
   drawView()
   drawCard()
 }
@@ -53,14 +65,15 @@ function draw() {
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
 
-/** Shows the view that the address names, and the tasks where it names none. */
+/** Shows the view that the address names; a card opens over the view that stands. */
 function drawView() {
-  const onWaits = location.hash.startsWith('#waits')
-  byId('shape').hidden = onWaits
-  byId('waits').hidden = !onWaits
-  byId('first').hidden = onWaits || !waiting(parts.waits).length
-  byId('to-tasks').ariaCurrent = onWaits ? null : 'page'
-  byId('to-waits').ariaCurrent = onWaits ? 'page' : null
+  const name = location.hash.slice(1).split('/')[0]
+  if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
+  for (const [place, link] of VIEWS) {
+    byId(place).hidden = place !== view
+    byId(link).ariaCurrent = place === view ? 'page' : null
+  }
+  byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
 }
 
 function drawCard() {
