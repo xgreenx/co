@@ -20,6 +20,7 @@ pub use github::actions::{
 };
 pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
+pub use github::gate::{Gate, NO_MACHINE, Tested};
 pub use github::gh::Gh;
 pub use github::login::{FirstLine, Login};
 pub use github::pull_request::{

@@ -823,16 +823,14 @@ fn a_commit_that_has_not_passed_on_macos_is_built_and_said() {
                 s.run(MACOS).conclusion = None;
             },
         ),
-        ("no machine", Some("the newest run: no machine"), |s| {
-            s.tries(
-                MACOS,
-                &[
-                    (1, MAC, false, "cancelled"),
-                    (1, "macos", false, "skipped"),
-                    (1, "No macOS machine came", true, "success"),
-                ],
-            );
-        }),
+        (
+            "no machine",
+            Some("the newest run: no machine came, nothing was tested"),
+            |s| {
+                s.tries(MACOS, &[(1, MAC, false, "cancelled"), (1, "macos", false, "skipped")]);
+                s.run(MACOS).conclusion = Some(Conclusion::Failure);
+            },
+        ),
         ("none", Some("the newest run: none"), |s| {
             s.runs().retain(|run| run.id != MACOS);
         }),

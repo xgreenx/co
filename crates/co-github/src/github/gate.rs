@@ -1,0 +1,56 @@
+//! What a workflow run says of the files it tested, read from its jobs.
+
+use super::actions::{Conclusion, JobAttempt};
+
+/// What is said of a run whose tests got no machine.
+pub const NO_MACHINE: &str = "no machine came, nothing was tested";
+
+/// A workflow's job that passes when its tests did, by name. The run's own conclusion does not tell: GitHub ends a run
+/// as failed or cancelled once one job got no machine, though another try at that job passed.
+#[derive(Debug, Clone, Copy)]
+pub struct Gate<'a>(pub &'a str);
+
+/// What a run's jobs say of the files they tested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tested {
+    /// The [`Gate`] passed in the newest attempt, and no job is red.
+    Passed,
+    /// This job failed, or was cut off on its machine as a hanging test is.
+    Red(String),
+    /// No job of the newest attempt got a machine, and GitHub gave one up.
+    NoMachine,
+    /// None of these: a job waits or runs, or the run ended before any job started.
+    Open,
+}
+
+impl Gate<'_> {
+    /// What the `jobs` of a run at its newest `attempt` say, those of its older attempts included.
+    pub fn tested(self, attempt: u64, jobs: &[JobAttempt]) -> Tested {
+        if let Some(red) = self.red(jobs) {
+            return Tested::Red(red.to_owned());
+        }
+        let newest = || jobs.iter().filter(|job| job.attempt == attempt);
+        if newest().any(|job| job.name == self.0 && job.conclusion == Some(Conclusion::Success)) {
+            return Tested::Passed;
+        }
+        let tests = || newest().filter(|job| job.name != self.0);
+        let given_up = tests().any(|job| job.conclusion == Some(Conclusion::Cancelled));
+        if given_up && tests().all(|job| !job.machine && job.conclusion.is_some()) {
+            return Tested::NoMachine;
+        }
+        Tested::Open
+    }
+
+    /// A job that failed: one whose last ended attempt on a machine neither passed nor was skipped. A later attempt
+    /// that got no machine says nothing about the files.
+    fn red(self, jobs: &[JobAttempt]) -> Option<&str> {
+        let ended = || {
+            let ran = jobs.iter().filter(|job| job.machine && job.name != self.0);
+            ran.filter_map(|job| Some((job, job.conclusion.as_ref()?)))
+        };
+        ended()
+            .filter(|(_, how)| !matches!(how, Conclusion::Success | Conclusion::Skipped))
+            .find(|(job, _)| !ended().any(|(later, _)| later.name == job.name && later.attempt > job.attempt))
+            .map(|(job, _)| job.name.as_str())
+    }
+}

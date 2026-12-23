@@ -5,6 +5,7 @@ pub mod actions;
 mod api;
 pub mod checkout;
 pub mod error;
+pub mod gate;
 pub mod gh;
 mod graphql;
 mod listed;
