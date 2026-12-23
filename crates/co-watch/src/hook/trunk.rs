@@ -220,7 +220,7 @@ impl<G: GitHub> Trunk<G> {
         before: &'r [WorkflowRun],
         names: &BTreeSet<Failure>,
     ) -> Result<BTreeMap<Failure, &'r WorkflowRun>, GitHubError> {
-        let mut unseen: BTreeSet<&Failure> = names.iter().filter(|name| matches!(name, Failure::Test(_))).collect();
+        let mut unseen: BTreeSet<&Failure> = names.iter().collect();
         let mut seen = BTreeMap::new();
         for run in before.iter().rev() {
             if unseen.is_empty() {
@@ -305,7 +305,7 @@ impl<G: GitHub> Trunk<G> {
         let text = format!("{opening}: {}", red.told(&check.row.branch, &landed));
         let told = log.told_opening(&opening)?;
         for Hearers { author, lead, .. } in &hearers {
-            let asked = red.brought().next().map(|_| author);
+            let asked = red.seen.is_empty().then_some(author);
             for member in asked.into_iter().chain([lead]).collect::<BTreeSet<_>>() {
                 if !told.contains(member) {
                     log.once(member, &text, Wake::Now)?;
@@ -446,7 +446,7 @@ impl Red<'_> {
             landed
                 .iter()
                 .map(Landed::to_string)
-                .filter(|one| named.insert(one.clone())),
+                .filter(|one| !named.insert(one.clone()) || !one.is_empty()),
         );
         let mut told = format!("{brought}. {own} brought it{without}.");
         if !also.shown.is_empty() {
