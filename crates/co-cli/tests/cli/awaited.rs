@@ -136,7 +136,8 @@ fn an_item_is_shown_whole_as_its_options_gave_it() {
     let add = ["wait", "add", "Merge the menu.", "--recommend", "yes"];
     let typed = Typed::try_parse_from(add.iter().chain(&WHOLE)).expect("every detail");
     let daemon = Scripted::new().then(&item(4, None));
-    daemon.printed(typed.command).expect("an answer");
+    let added = daemon.printed(typed.command).expect("an answer");
+    assert_eq!(added.0, ExitCode::SUCCESS);
     let Add { details, recommend, .. } = daemon.asked::<AddRoute>(0).0;
     let details: Details = details.over(None, &recommend).expect("whole details");
 
@@ -169,7 +170,8 @@ fn an_edit_carries_what_was_given_alone() {
     let edited = |options: &[&str]| {
         let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(options)).expect("an edit");
         let daemon = Scripted::new().then(&item(4, None));
-        daemon.printed(typed.command).expect("an answer");
+        let (_, now) = daemon.printed(typed.command).expect("an answer");
+        assert!(now.starts_with("on the owner's list now: 4. "), "{now}");
         let edit = daemon.asked::<EditRoute>(0).0;
         assert_eq!((edit.n, &edit.what, &edit.recommend), (4, &None, &None));
         edit.details
