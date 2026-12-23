@@ -493,6 +493,9 @@ pub struct Ci {
     /// When the first of the failing checks that ran ended: later once a rerun of them fails, the same while more fail
     /// beside it. None when none failed or GitHub gives no time.
     pub failed: Option<At>,
+    /// When the newest of the checks that failed or still run came to be so: a failed one that ran ended, one that runs
+    /// started. None when there is none or GitHub gives no time.
+    pub last_owed: Option<At>,
     /// The name of each check that was cancelled and never failed otherwise: some of `failing`.
     pub cancelled: Vec<String>,
     /// The name of each check that has not ended.
