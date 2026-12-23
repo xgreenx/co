@@ -106,6 +106,17 @@ fn a_listed_task_whose_log_does_not_read_refuses() {
     assert!(!refused.contains(&page.task.id), "{refused}");
 }
 
+/// Break: hand on the store's own error, which holds the path of the log.
+#[test]
+fn a_listed_task_whose_log_does_not_open_refuses() {
+    let page = Page::hiding("");
+    let log = page.folder.root().join(&page.task.id).join("events.jsonl");
+    fs::remove_file(&log).expect("the log goes");
+    fs::create_dir(&log).expect("a folder in its place");
+    let refused = page.screens.screen().expect_err("a refusal").to_string();
+    assert!(!refused.contains(&page.task.id), "{refused}");
+}
+
 /// Break: drop the check of the task that records a decision, and any task's entry hides it alone.
 #[test]
 fn a_decision_stands_in_the_task_that_records_it() {
@@ -127,6 +138,25 @@ fn a_decision_stands_in_the_task_that_records_it() {
     fs::write(&ledger, row("")).expect("the ledger");
     assert!(page.hides(&["as P-0001 says"]));
     assert!(page.hides(&[&page.task.id]));
+}
+
+/// A list written after the duty started is heard of. Break: look for a judge with no list there.
+#[test]
+fn the_manager_hears_of_a_list_that_comes_later() {
+    let page = Page::hiding("/D1");
+    fs::remove_file(&page.list).expect("no list yet");
+    let mut duty = LostEntries {
+        screens: page.screens.clone(),
+        list: page.list.clone(),
+    };
+    assert_eq!(duty.follows(), [page.list.parent().expect("a folder")]);
+    let mut told = LostEntriesTold::default();
+    let mut pass = || duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass").len();
+    assert_eq!(pass(), 0);
+
+    page.list("/D1");
+
+    assert_eq!(pass(), 1);
 }
 
 /// Break: tell each lost entry at each pass, or keep it as told once it is found again.

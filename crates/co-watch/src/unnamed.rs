@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -56,7 +56,7 @@ impl StoreScreens {
         if listed.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let linked = self.staff.read(|index, _| {
+        let read = self.staff.read(|index, _| {
             // A log that does not read may link pull requests nobody would hide.
             if let Some(id) = listed.iter().find(|id| index.broken().contains_key(id.as_str())) {
                 return Err(StoreScreens::unread(format!("the log of {id} does not read")));
@@ -71,8 +71,8 @@ impl StoreScreens {
                 Some((TaskId::clone(id), held))
             });
             Ok(held.collect::<BTreeMap<TaskId, Stored>>())
-        })?;
-        let mut stored = linked?;
+        });
+        let mut stored = read.map_err(StoreScreens::unread)??;
         for (id, held) in &mut stored {
             let text = self
                 .store
@@ -129,7 +129,8 @@ impl Screens for StoreScreens {
     }
 }
 
-/// The duty that tells the manager, once each, of the entries of `page.toml` the store holds nothing for.
+/// The duty that tells the manager, once each, of the entries of `page.toml` the store holds nothing for; nothing while
+/// there is no such file.
 pub struct LostEntries {
     /// The judge, which knows them.
     pub screens: Arc<dyn Screens>,
@@ -155,11 +156,18 @@ impl Duty for LostEntries {
         EVERY
     }
 
+    /// The list for an edit of it, and its folder for a list that comes later or is replaced.
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.list.clone()]
+        let folder = self.list.parent().map(Path::to_owned);
+        let paths = folder.into_iter().chain([self.list.clone()]);
+        paths.filter(|path| path.exists()).collect()
     }
 
     fn pass(&mut self, told: &mut LostEntriesTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        if !self.list.exists() {
+            told.lost.clear();
+            return Ok(Vec::new());
+        }
         let lost: BTreeSet<String> = self
             .screens
             .screen()?

@@ -252,7 +252,7 @@ impl Hidden {
         for PullRequestRef { repo, number } in self.prs {
             // The list names few of them, so its repository and its number, anywhere in a record, are enough.
             let of = format!("(?i)(?:^|[^A-Za-z0-9_.-]){}(?:[^A-Za-z0-9_-]|$)", escape(repo.name()));
-            let number = format!("{START}0*{number}{STOP}");
+            let number = format!("(?i){START}(?:{PR}{GAP}{{0,3}})?0*{number}{STOP}");
             name(vec![of, number.clone()], None);
             name(vec![number], Some(repo));
         }

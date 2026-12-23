@@ -106,7 +106,7 @@ fn a_task_may_link_thousands_of_pull_requests() {
 }
 
 /// A pull request on the list is named by its repository and its number, wherever they stand. Break: ask for them side by
-/// side.
+/// side, or for the number without the word that touches it.
 #[test]
 fn a_record_names_a_listed_pull_request_by_repository_and_number() {
     let screen = screen();
@@ -115,6 +115,7 @@ fn a_record_names_a_listed_pull_request_by_repository_and_number() {
         "shop#70",
         "Shop 70",
         "PRs 69 and 70 of shop",
+        "PR70 of shop",
         "shop's PR 70",
         "gh pr view 70 --repo acme/shop",
         "the shop sold 70",
@@ -127,13 +128,14 @@ fn a_record_names_a_listed_pull_request_by_repository_and_number() {
         "shop 7",
         "my-shop#70",
         "PR 70 of shop-tools",
+        "PR701 of shop",
         "PR 70",
         "https://github.com/acme/other/pull/70",
     ] {
         assert!(!screen.names([text], &[]), "{text}");
     }
     let (shop, site): (Repo, Repo) = (id("acme/shop"), id("acme/site"));
-    for text in ["#70", "PRs 69 and 70", "pull requests 69, 70", "70"] {
+    for text in ["#70", "PR70", "PRs 69 and 70", "pull requests 69, 70", "70"] {
         assert!(screen.names([text], std::slice::from_ref(&shop)), "{text}");
         assert!(!screen.names([text], std::slice::from_ref(&site)), "{text}");
     }
