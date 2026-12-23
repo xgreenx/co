@@ -239,7 +239,7 @@ impl Case {
 /// A seat of `group`, standing so, held by `holders`, as the board lists it.
 fn seat(group: &str, state: Seated, holders: &[&str]) -> ListedSeat {
     ListedSeat {
-        group: vec![group.to_owned()],
+        roles: vec![group.to_owned()],
         state,
         holders: holders.iter().map(|who| id(who)).collect(),
     }
@@ -336,7 +336,7 @@ fn its_authors_own_position_is_nobodys_seat_unless_another_member_holds_it() {
 
 /// The board's document of the task `a_listed_task_writes_as_the_boards_document_and_reads_back` lists, as `co task list
 /// --json` wrote it before its tasks derived their serde.
-const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{"step": "intake", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "triage", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "execution", "at": "2026-12-17T10:00:00+00:00", "note": ""}], "members": [{"session": "local_manager", "role": "manager", "name": "", "repo": null, "claude": ["claude-manager"]}, {"session": "local_developer", "role": "developer", "name": "dry-developer", "repo": null, "claude": []}, {"session": "local_peer", "role": "developer", "name": "dry-peer", "repo": null, "claude": []}, {"session": "local_team-lead", "role": "team-lead", "name": "dry-team-lead", "repo": null, "claude": []}, {"session": "local_security-auditor", "role": "security-auditor", "name": "dry-security-auditor", "repo": null, "claude": []}, {"session": "local_architect", "role": "architect", "name": "dry-architect", "repo": null, "claude": []}], "prs": [{"url": "https://github.com/ada/company/pull/9", "author": "local_developer", "linked": "2026-12-17T10:00:00+00:00", "turn": {"who": "reviewers", "since": "2026-12-17T10:03:00+00:00", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "notify": ["local_peer", "local_security-auditor"], "missing": [["developer"], ["security-auditor"]], "decide": []}, "seats": [{"group": ["developer"], "state": "waiting", "holders": ["local_peer"]}, {"group": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}], "rounds": [{"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-17T10:01:00+00:00", "by": ["developer"]}]}], "blockers": [{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "2026-12-17T10:05:00+00:00"}], "rank": "2.2", "decisions": 0}"#;
+const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{"step": "intake", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "triage", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "execution", "at": "2026-12-17T10:00:00+00:00", "note": ""}], "members": [{"session": "local_manager", "role": "manager", "name": "", "repo": null, "claude": ["claude-manager"]}, {"session": "local_developer", "role": "developer", "name": "dry-developer", "repo": null, "claude": []}, {"session": "local_peer", "role": "developer", "name": "dry-peer", "repo": null, "claude": []}, {"session": "local_team-lead", "role": "team-lead", "name": "dry-team-lead", "repo": null, "claude": []}, {"session": "local_security-auditor", "role": "security-auditor", "name": "dry-security-auditor", "repo": null, "claude": []}, {"session": "local_architect", "role": "architect", "name": "dry-architect", "repo": null, "claude": []}], "prs": [{"url": "https://github.com/ada/company/pull/9", "author": "local_developer", "linked": "2026-12-17T10:00:00+00:00", "turn": {"who": "reviewers", "since": "2026-12-17T10:03:00+00:00", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "notify": ["local_peer", "local_security-auditor"], "missing": [["developer"], ["security-auditor"]], "decide": []}, "seats": [{"roles": ["developer"], "state": "waiting", "holders": ["local_peer"]}, {"roles": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}], "rounds": [{"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-17T10:01:00+00:00", "by": ["developer"]}]}], "blockers": [{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "2026-12-17T10:05:00+00:00"}], "rank": "2.2", "decisions": 0}"#;
 
 /// A task writes as the board's document and reads back to the same text.
 #[test]
@@ -840,7 +840,7 @@ fn the_board_writes_its_document() -> Outcome {
     let turn = format!(
         r#"{{"who": "author", "since": "{one}", "sha": "{OLD}", "notify": ["local_developer"], "missing": [], "decide": []}}"#
     );
-    let seats = r#"[{"group": ["developer"], "state": "changes", "holders": ["local_peer"]}, {"group": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}]"#;
+    let seats = r#"[{"roles": ["developer"], "state": "changes", "holders": ["local_peer"]}, {"roles": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}]"#;
     let rounds = format!(r#"[{{"sha": "{OLD}", "at": "{one}", "by": ["developer"]}}]"#);
     let pr = format!(
         r#"{{"url": "{URL}", "author": "local_developer", "linked": "{ten}", "turn": {turn}, "seats": {seats}, "rounds": {rounds}}}"#

@@ -456,8 +456,8 @@ impl From<&Stepped> for ListedStep {
 /// A review group a PR requires at its latest head, as the board lists it: how it stands and who holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedSeat {
-    /// The group.
-    pub group: Group,
+    /// Its roles: an approval of any one meets it.
+    pub roles: Group,
     /// How it stands.
     pub state: Seated,
     /// Who holds it.
@@ -467,7 +467,7 @@ pub struct ListedSeat {
 impl From<Seat> for ListedSeat {
     fn from(seat: Seat) -> ListedSeat {
         ListedSeat {
-            group: seat.group,
+            roles: seat.group,
             state: seat.state,
             holders: seat.holders,
         }
