@@ -164,17 +164,16 @@ fn plans_read_ahead_ask_git_no_more() -> Outcome {
     let branch = Branch::open()?;
     let first = branch.create("first")?;
     let second = branch.create("second")?;
-    let unplanned = branch.create("unplanned")?;
     branch.plan(&first, "| row | free |\n", "plan.md")?;
     branch.plan(&second, "| row | mine |\n", "plan.md")?;
     let snapshot = branch.store.snapshot()?;
-    let tasks = [first.as_str(), second.as_str(), unplanned.as_str()];
+    let tasks = [first.as_str(), second.as_str(), "T-0099"];
     snapshot.read_ahead(tasks, TaskFile::Plan)?;
     let main = branch.root.parent().ok_or("a store without its checkout")?;
     fs::rename(main.join(".git"), main.join("gone"))?;
     assert_eq!(snapshot.text(&first, TaskFile::Plan)?, "| row | free |\n");
     assert_eq!(snapshot.text(&second, TaskFile::Plan)?, "| row | mine |\n");
-    assert_eq!(snapshot.text(&unplanned, TaskFile::Plan)?, "");
+    assert_eq!(snapshot.text("T-0099", TaskFile::Plan)?, "", "no such task");
     Ok(())
 }
 
