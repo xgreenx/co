@@ -12,11 +12,13 @@ use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::details::{Details, Draft};
 use co_core::{At, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::member_name;
+use co_github::MergeMethod;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::awaited::{
     Add, AddRoute, BlockerRef, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Link, ListRoute,
     OwnersBlocker,
 };
+use co_messages::button::Act;
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -133,6 +135,15 @@ impl Secrets for Clean {
     }
 }
 
+/// Each text that says `hunter2` holds a credential.
+struct Password;
+
+impl Secrets for Password {
+    fn secret(&self, text: &str) -> Option<String> {
+        text.contains("hunter2").then(|| "a password".to_owned())
+    }
+}
+
 /// GitHub as a park reads it: PR 13 merged, PR 14 unread, PR 15 open at its first read and merged at every later one,
 /// every other open.
 #[derive(Default)]
@@ -237,6 +248,7 @@ impl OwnersList for Desk {
             what: what.to_owned(),
             recommend: "yes".parse().expect("an answer"),
             details: whole(),
+            button: None,
             link: link.map(|link| {
                 link.parse()
                     .map_or_else(|_| Link::Run(link.parse().expect("a run")), Link::PullRequest)
@@ -303,6 +315,7 @@ fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
             recommend: "yes".parse().expect("an answer"),
             link: None,
             details,
+            button: None,
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
     };
@@ -355,6 +368,7 @@ fn an_item_that_recommends_another_answer_is_logged_as_a_kind_of_its_own() {
                 choices: Some(choices.map(|choice| choice.parse().expect("a choice")).into()),
                 ..whole()
             },
+            button: None,
         };
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
         let log = fs::read_to_string(desk.folder.path().join("messages").join(CURRENT)).expect("the log");
@@ -378,6 +392,7 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
         link: None,
         run: None,
         details: None,
+        button: None,
     });
     let logged = desk.room.append(|_| Ok::<_, Refusal>((vec![old], ())), |_, ()| ());
     logged.expect("an old item");
@@ -390,6 +405,7 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
             what: None,
             recommend: None,
             details,
+            button: None,
         };
         Desk::ask::<EditRoute, _>(desk.sending.clone(), who, &edit)
     };
@@ -427,6 +443,120 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
     );
     let listed = Desk::ask::<ListRoute, _>(desk.sending.clone(), ME, &()).expect("the list");
     assert_eq!(listed, [item]);
+}
+
+/// The merge of PR `number` where it ends at `head`.
+fn merge(number: u64, head: char) -> Act {
+    Act::Merge {
+        pr: format!("https://github.com/ada/company/pull/{number}")
+            .parse()
+            .expect("a PR"),
+        head: head.to_string().repeat(40).parse().expect("a sha"),
+        how: MergeMethod::Squash,
+        approves: true,
+    }
+}
+
+/// Break: log the button beside the item and never fold it, and the next start loses it; or have an edit that names none
+/// take it off.
+#[test]
+fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_another() {
+    let desk = Desk::new();
+    let add = Add {
+        what: "Merge the menu.".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        details: whole(),
+        button: Some(merge(12, 'a')),
+    };
+    let added = Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
+    assert_eq!(added.button, Some(merge(12, 'a')));
+    assert_eq!(added.link, Some(Link::PullRequest(PR.parse().expect("a PR"))));
+
+    let edit = |what: Option<&str>, button| {
+        let edit = Edit {
+            n: 1,
+            what: what.map(str::to_owned),
+            recommend: None,
+            details: Draft::default(),
+            button,
+        };
+        Desk::ask::<EditRoute, _>(desk.sending.clone(), BOSS, &edit).expect("an edit")
+    };
+    assert_eq!(edit(Some("Merge the new menu."), None).button, Some(merge(12, 'a')));
+    let moved = edit(None, Some(merge(12, 'b')));
+    assert_eq!(moved.button, Some(merge(12, 'b')));
+
+    let opened = Mailroom::open(&desk.folder.path().join("messages")).expect("the log");
+    let kept: Vec<_> = opened.awaited_items().map(|item| item.button.clone()).collect();
+    assert_eq!(kept, [moved.button]);
+}
+
+/// Break: leave out the check, and an item that ends with one pull request merges another.
+#[test]
+fn a_button_about_something_else_than_its_item_is_refused() {
+    let desk = Desk::new();
+    let add = |link: Option<&str>, button| {
+        let add = Add {
+            what: "Merge the menu.".to_owned(),
+            recommend: "yes".parse().expect("an answer"),
+            link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
+            details: whole(),
+            button,
+        };
+        Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
+    };
+    let other = "the button is about https://github.com/ada/company/pull/16, and the item ends with";
+    let refused = add(Some(PR), Some(merge(16, 'a'))).expect_err("another PR");
+    assert_eq!(refused, format!("{other} {PR}"));
+
+    assert_eq!(add(Some(PR), None), Ok(1));
+    assert_eq!(add(None, None), Ok(2));
+    for (n, ends) in [(1, PR), (2, "nothing")] {
+        let edit = Edit {
+            n,
+            what: None,
+            recommend: None,
+            details: Draft::default(),
+            button: Some(merge(16, 'a')),
+        };
+        let refused = Desk::ask::<EditRoute, _>(desk.sending.clone(), BOSS, &edit).expect_err("another PR");
+        assert_eq!(refused, format!("{other} {ends}"));
+    }
+}
+
+/// Break: check the item's texts alone, and a workflow's input takes a key into the log.
+#[test]
+fn a_button_that_holds_a_credential_is_refused() {
+    let desk = Desk::new();
+    let sending = Sending {
+        secrets: Arc::new(Password),
+        ..desk.sending.clone()
+    };
+    let add = Add {
+        what: "Start the release.".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        details: whole(),
+        button: Some(Act::StartWorkflow {
+            repo: "ada/company".parse().expect("a repository"),
+            workflow: "release.yml".parse().expect("a workflow's file"),
+            branch: "main".to_owned(),
+            head: "a".repeat(40).parse().expect("a sha"),
+            inputs: [("key".to_owned(), "hunter2".to_owned())].into(),
+        }),
+    };
+    let refused = Desk::ask::<AddRoute, _>(sending, BOSS, &add).expect_err("a credential");
+    assert!(refused.contains("a password"), "{refused}");
+    assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
+}
+
+/// A later `co` may write an act this one has no name for. Break: read it as an error, and the daemon doesn't start.
+#[test]
+fn an_item_whose_button_is_of_an_unknown_kind_reads_without_one() {
+    let line = r#"{"n":1,"by":"local_boss","at":"2026-12-18T12:00:00+00:00","what":"Merge the menu.","recommend":"yes","button":{"does":"water_the_plants","pots":3}}"#;
+    let item: Awaited = serde_json::from_str(line).expect("an item");
+    assert_eq!((item.n, item.button), (1, None));
 }
 
 /// PR 13 merged, PR 14 does not read. Break: log the item before the read, and one that nothing ends stands there; or
