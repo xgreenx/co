@@ -27,6 +27,7 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
+use co_page::day::{DayRoute, Days};
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -37,6 +38,7 @@ use co_usage::Tally;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::Prs;
+use co_watch::unnamed::StoreScreens;
 
 use super::Daemon;
 use super::hearing::StoreHearing;
@@ -50,6 +52,8 @@ pub struct Routes<'d> {
     daemon: &'d Daemon,
     room: Arc<Room>,
     staff: Arc<KeptStaff>,
+    /// The judge of what the owner's page shows.
+    screens: Arc<StoreScreens>,
     github: Arc<Gh>,
     clock: Arc<SystemClock>,
     /// The judgements of members' stops.
@@ -60,14 +64,20 @@ pub struct Routes<'d> {
 }
 
 impl<'d> Routes<'d> {
-    /// The routes of `daemon` over `room`, reading the members through `staff`.
-    pub fn of(daemon: &'d Daemon, room: Arc<Room>, staff: Arc<KeptStaff>) -> Result<Routes<'d>, Refusal> {
+    /// The routes of `daemon` over `room`, reading the members through `staff` and judging the page's answers with `screens`.
+    pub fn of(
+        daemon: &'d Daemon,
+        room: Arc<Room>,
+        staff: Arc<KeptStaff>,
+        screens: Arc<StoreScreens>,
+    ) -> Result<Routes<'d>, Refusal> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
         Ok(Routes {
             room,
             staff,
+            screens,
             carry: Arc::new(KeptCarry::new(github.clone(), Known::home(&daemon.home))),
             github,
             clock,
@@ -98,7 +108,7 @@ impl<'d> Routes<'d> {
         Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))
     }
 
-    /// The handlers of `co msg`, the ringer and the managers' notice of a failed update.
+    /// The handlers of `co msg`, the ringer, the owner's page and the managers' notice of a failed update.
     fn messages(&self) -> Handlers {
         let Daemon { home, store, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
@@ -159,7 +169,12 @@ impl<'d> Routes<'d> {
             carry: self.carry.clone(),
             items: Arc::new(reading.clone()),
         };
+        let days = Days {
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         vec![
+            Arc::new(Served::<DayRoute, _>::of(days, identify.clone())),
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
             Arc::new(Served::<WhoamiRoute, _>::of(Whoami, identify.clone())),

@@ -33,6 +33,20 @@ pub struct Details {
     pub holds: Vec<Hold>,
 }
 
+impl Details {
+    /// Each text they hold: what a member wrote, and each task, row and member they name.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        let written = [&self.step, &self.why, &self.because, &self.takes, &self.undo];
+        let choices = self.choices.iter();
+        self.task
+            .iter()
+            .map(TaskId::as_str)
+            .chain(written.into_iter().chain(&self.act).map(String::as_str))
+            .chain(choices.flat_map(|choice| [choice.say.as_str(), &choice.then]))
+            .chain(self.holds.iter().flat_map(Hold::texts))
+    }
+}
+
 /// An answer the owner can give, in a word or a few: `yes`, `no`, `the second draft`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -187,6 +201,16 @@ impl FromStr for Hold {
             }),
             None if text.parse::<TaskId>().is_err() => text.parse().map(Hold::Member).map_err(|_| refused()),
             _ => Err(refused()),
+        }
+    }
+}
+
+impl Hold {
+    fn texts(&self) -> Vec<&str> {
+        match self {
+            Hold::Member(name) => vec![name.as_str()],
+            Hold::Row { task, row } => vec![task.as_str(), row],
+            Hold::Wait(_) => Vec::new(),
         }
     }
 }

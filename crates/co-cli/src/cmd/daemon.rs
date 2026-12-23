@@ -353,9 +353,15 @@ impl Daemon {
         let kept = Arc::new(KeptStaff::of(self.store.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
-        let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept))?;
+        let screens = Arc::new(StoreScreens::of(
+            Build::at(self.main.join(BUILD)),
+            self.config.approvals.clone(),
+            Arc::clone(&kept),
+            self.store.clone(),
+        ));
+        let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), screens.clone())?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
-        let duties = self.duties(&room, kept, &tally)?;
+        let duties = self.duties(&room, kept, &tally, screens)?;
         let listener = self.listener()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -555,8 +561,15 @@ impl Daemon {
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
-    /// the members and their plans through `kept`, the store's one fold.
-    fn duties(&self, room: &Arc<Room>, kept: Arc<KeptStaff>, tally: &Arc<Tally>) -> Result<Option<Running>, Refusal> {
+    /// the members and their plans through `kept`, the store's one fold; the lost entries of the page's list come from
+    /// `screens`, the judge its routes ask.
+    fn duties(
+        &self,
+        room: &Arc<Room>,
+        kept: Arc<KeptStaff>,
+        tally: &Arc<Tally>,
+        screens: Arc<StoreScreens>,
+    ) -> Result<Option<Running>, Refusal> {
         if !self.company {
             return Ok(None);
         }
@@ -620,11 +633,7 @@ impl Daemon {
             Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
-        let build = Build::at(self.main.join(BUILD));
-        if let Some(list) = build.page_file() {
-            let approvals = self.config.approvals.clone();
-            let screens = StoreScreens::of(build, approvals, Arc::clone(&kept), self.store.clone());
-            let screens = Arc::new(screens);
+        if let Some(list) = Build::at(self.main.join(BUILD)).page_file() {
             running.start(&duties, LostEntries { screens, list }).map_err(started)?;
         }
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
