@@ -210,6 +210,27 @@ fn a_daemon_reads_every_table_from_the_build_folder_it_was_given() -> Result<(),
     Ok(())
 }
 
+/// Break: ask only for the file, and a copy's daemon says of its test what holds for a company.
+#[test]
+fn only_a_company_without_the_app_s_file_lacks_an_app() -> Result<(), Box<dyn Error>> {
+    let folder = TempDir::new()?;
+    let build = folder.path().join("main").company()?;
+    let lab = Lab::open();
+    let home = || Home::at(lab.home.path());
+    let company = Daemon::over(&build, home(), None)?;
+    let copy = Daemon::over(&build, home(), Some(lab.store.root().to_owned()))?;
+    assert!(company.lacks_app());
+    assert!(!copy.lacks_app());
+
+    fs::write(build.path().join("app.toml"), "no = [toml")?;
+
+    assert!(
+        !company.lacks_app(),
+        "an App whose file does not read is still the company's"
+    );
+    Ok(())
+}
+
 /// The company's daemon keeps its socket, its log and its transcript reads under the user database's home, whatever
 /// `HOME` it starts with, so a second one meets the first one's writer lock. Break: `Daemon::over` keeps the home it is
 /// given for the company's store.

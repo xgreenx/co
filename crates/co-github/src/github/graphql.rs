@@ -10,7 +10,9 @@ use serde::de::DeserializeOwned;
 
 use crate::github::actions::{Annotation, Conclusion};
 use crate::github::login::{FirstLine, Login};
-use crate::github::pull_request::{Activity, Asked, Association, Base, Ci, Head, LinkState, Note, Settlement};
+use crate::github::pull_request::{
+    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Note, Settlement,
+};
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
 
@@ -519,6 +521,19 @@ pub(crate) struct MergeStateRaw {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BaseRepository {
     pub(crate) default_branch_ref: BranchRef,
+    rebase_merge_allowed: bool,
+    merge_commit_allowed: bool,
+    squash_merge_allowed: bool,
+}
+
+impl From<&BaseRepository> for MergeMethods {
+    fn from(repository: &BaseRepository) -> Self {
+        Self {
+            rebase: repository.rebase_merge_allowed,
+            merge: repository.merge_commit_allowed,
+            squash: repository.squash_merge_allowed,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
