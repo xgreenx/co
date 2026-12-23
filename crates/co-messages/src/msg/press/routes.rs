@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::thread;
 
-use co_core::Refusal;
 use co_core::daemon::{Route, Serves};
+use co_core::{Refusal, Way};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -108,7 +108,13 @@ impl Presses {
         };
         let begun = match sent {
             Sent::Ask { word } => return Ok(Some(Became::Word(self.words.ask(word)))),
-            Sent::Word(form) => return Ok(Some(Became::Word(self.words.say(&browser.name.to_string(), form)))),
+            Sent::Word(form) => {
+                return Ok(Some(Became::Word(self.words.say(
+                    &browser.name.to_string(),
+                    Way::Inside,
+                    form,
+                ))));
+            }
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;
                 let stand = begun.stand();

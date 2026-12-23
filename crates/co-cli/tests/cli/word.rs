@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
 use co_cli::cmd::word::{WordCommand, WordShow};
+use co_core::Way;
 use co_messages::word::{Said, ShowRoute, Word};
 
 use crate::msg::Scripted;
@@ -17,11 +18,17 @@ struct Typed {
 
 /// What `co word show` prints of the word 3, a `sentence` made by `word`.
 fn printed(sentence: &str, word: Option<Word>) -> String {
+    printed_by(Way::Inside, sentence, word)
+}
+
+/// The same for a word that came in by `way`.
+fn printed_by(way: Way, sentence: &str, word: Option<Word>) -> String {
     let said = Said {
         id: "W-0003".parse().expect("a word's number"),
         form: "1".repeat(32).parse().expect("a form's number"),
         at: "2026-12-23T18:00:00+00:00".parse().expect("a moment"),
         browser: "this Mac, Safari".to_owned(),
+        way,
         sentence: sentence.to_owned(),
         word,
     };
@@ -33,7 +40,7 @@ fn printed(sentence: &str, word: Option<Word>) -> String {
     String::from_utf8(out).expect("text")
 }
 
-/// Break: print a pressed sentence as typed, print a text as it comes, or mark its first line alone.
+/// Break: leave the way out, print a pressed sentence as typed, print a text as it comes, or mark its first line alone.
 #[test]
 fn a_word_prints_with_what_the_owner_typed_apart() {
     let head = "W-0003 at 2026-12-23T18:00:00+00:00 from this Mac, Safari\n";
@@ -52,6 +59,11 @@ fn a_word_prints_with_what_the_owner_typed_apart() {
     assert_eq!(printed("Stop all work.", Some(Word::Stop)), pressed);
     let unknown = format!("{head}with a form this co does not know:\n> Sing.\n");
     assert_eq!(printed("Sing.", None), unknown);
+    let outside = head.to_owned() + "said over the internet: no yes to mainnet, a release, money or rights\n";
+    assert_eq!(
+        printed_by(Way::Internet, "Sing.", None),
+        format!("{outside}with a form this co does not know:\n> Sing.\n")
+    );
 }
 
 /// Break: a subcommand that writes a word down.

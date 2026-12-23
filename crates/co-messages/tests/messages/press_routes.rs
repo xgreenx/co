@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use co_core::Way;
 use co_core::daemon::Serves as _;
 use co_messages::answer::Answer as _;
 use co_messages::button::list::ListStand;
@@ -174,7 +175,9 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     let words = &office.post.mail.words;
     let asked = words.ask(word.clone()).expect("a sentence");
     let number = "1".repeat(32).parse().expect("a form's number");
-    let said = words.say("Safari", number, &asked.mark, word).expect("it is written");
+    let said = words
+        .say("Safari", Way::Inside, number, &asked.mark, word)
+        .expect("it is written");
     assert_eq!(office.post.messages(said.id), []);
     for _ in 0..2 {
         office.presses().tend();

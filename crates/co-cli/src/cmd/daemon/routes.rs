@@ -103,11 +103,13 @@ impl<'d> Routes<'d> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
+        let limits = Arc::new(daemon.limits()?);
         let words = Words::open(
             &daemon.home.state_dir(&daemon.id).join(WORDS),
             Arc::new(Now {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
+                limits: Arc::clone(&limits),
                 build: daemon.build.clone(),
             }),
             daemon.config.approvals.clone(),
@@ -121,7 +123,7 @@ impl<'d> Routes<'d> {
             github,
             clock,
             hearing: Arc::new(hearing),
-            limits: Arc::new(daemon.limits()?),
+            limits,
             screens,
             begun: Arc::default(),
             daemon,

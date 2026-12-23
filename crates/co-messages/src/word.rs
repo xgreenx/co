@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::daemon::Route;
-use co_core::{At, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, WordId};
+use co_core::{At, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -46,6 +46,13 @@ pub enum Word {
         /// The member.
         to: MemberName,
         /// The line.
+        text: String,
+    },
+    /// Says something about a task, open or closed.
+    About {
+        /// The task.
+        task: TaskId,
+        /// What it is.
         text: String,
     },
     /// Asks for one worker of a kind more or less.
@@ -115,7 +122,9 @@ impl Word {
     /// text.
     pub fn typed(&self) -> Option<&str> {
         match self {
-            Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } => Some(text),
+            Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } | Word::About { text, .. } => {
+                Some(text)
+            }
             Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Free { .. }
@@ -137,6 +146,7 @@ impl Word {
             Word::Answer { .. }
             | Word::Task { .. }
             | Word::Line { .. }
+            | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Stop
@@ -156,6 +166,7 @@ impl Word {
             Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {text}"),
             Word::Task { text } => format!("A new task: {text}"),
             Word::Line { to, text } => format!("To {to}: {text}"),
+            Word::About { task, text } => format!("About {task}: {text}"),
             Word::Staff { role, more: true } => format!("One more {}.", Kind(role)),
             Word::Staff { role, more: false } => format!("One {} fewer.", Kind(role)),
             Word::Assign { member, task } => format!("{member} goes to {task}."),
@@ -252,6 +263,9 @@ pub struct Said {
     pub at: At,
     /// The browser it came from, by the name the owner let it in under.
     pub browser: String,
+    /// The way it came in.
+    #[serde(default, deserialize_with = "Way::known")]
+    pub way: Way,
     /// The sentence the owner sent.
     pub sentence: String,
     /// The form's fields; none for a form that a later `co` wrote.
@@ -263,6 +277,14 @@ impl Said {
     /// What the owner typed; none for a sentence the program wrote.
     pub fn typed(&self) -> Option<&str> {
         self.word.as_ref().and_then(Word::typed)
+    }
+
+    /// Its sentence as a message tells it: one from outside the company's network says so first.
+    pub fn told(&self) -> String {
+        match self.way {
+            Way::Inside => self.sentence.clone(),
+            Way::Internet => format!("Over the internet: {}", self.sentence),
+        }
     }
 
     /// The member it is a line to; none for the manager's, who reads every word.
@@ -281,14 +303,24 @@ impl Said {
         }
     }
 
-    /// What the owner typed, where it can end a hold or a stop: a line to a member never does.
+    /// What the owner typed, where it can end a hold or a stop: a line to a member never does, nor a sentence about a
+    /// task, nor anything that came over the internet.
     pub fn lifts(&self) -> Result<&str, NoQuote> {
-        match self.reader() {
-            Some(to) => Err(NoQuote::ToMember {
+        if self.way == Way::Internet {
+            return Err(NoQuote::Internet(self.id));
+        }
+        if let Some(to) = self.reader() {
+            return Err(NoQuote::ToMember {
                 id: self.id,
                 to: to.clone(),
+            });
+        }
+        match &self.word {
+            Some(Word::About { task, .. }) => Err(NoQuote::About {
+                id: self.id,
+                task: task.clone(),
             }),
-            None => self.quote(),
+            _ => self.quote(),
         }
     }
 }
@@ -310,6 +342,17 @@ pub enum NoQuote {
         /// The member.
         to: MemberName,
     },
+    /// It is about one task.
+    #[error("{id} is about {task}: only a line to the {MANAGER} lifts")]
+    About {
+        /// The word.
+        id: WordId,
+        /// The task.
+        task: TaskId,
+    },
+    /// It came from outside the company's network.
+    #[error("{0} came over the internet: it ends no hold and no stop")]
+    Internet(WordId),
 }
 
 impl From<NoQuote> for Refusal {

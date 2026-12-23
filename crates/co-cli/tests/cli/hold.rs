@@ -17,7 +17,7 @@ use co_cli::cmd::msg::ring::Company;
 use co_cli::cmd::staff::StaffArgs;
 use co_core::company::OWNER;
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, Home, StaffLimits, SystemClock, WordId};
+use co_core::{At, Build, Env, Home, StaffLimits, SystemClock, Way, WordId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_fixtures::transcript::StopMark;
@@ -424,6 +424,7 @@ fn said(id: &str, at: &str, word: Word) -> Said {
         form: "1".repeat(32).parse().expect("a form's number"),
         at: at.parse().expect("a moment"),
         browser: "this Mac, Safari".to_owned(),
+        way: Way::Inside,
         sentence: "as the page showed it".to_owned(),
         word: Some(word),
     }

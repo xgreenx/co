@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, WordId};
+use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
 use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
 use co_messages::messages::record::Sent;
@@ -33,6 +33,15 @@ impl Company for Everybody {
 
     fn open(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
+    /// The first task has a team lead.
+    fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
+        Ok((task.to_string() == "T-0001").then(|| ME.to_owned()))
     }
 }
 
@@ -109,6 +118,13 @@ pub(crate) fn line(to: &str, text: &str) -> Word {
     }
 }
 
+fn about(task: &str, text: &str) -> Word {
+    Word::About {
+        task: task.parse().expect("a task"),
+        text: text.to_owned(),
+    }
+}
+
 pub(crate) fn pause() -> Word {
     Word::Pause {
         task: "T-0001".parse().expect("a task"),
@@ -180,6 +196,43 @@ fn a_word_to_nobody_goes_to_the_managers_who_answer_what_the_program_does_not_do
         assert_eq!(sent[0].to, [BOSS], "{sent:?}");
         assert_eq!(sent[0].notice, notice, "{sent:?}");
     }
+}
+
+/// Breaks: ask the managers, who would answer beside the team lead; leave their copy out; or ask nobody about a task
+/// that has no team lead.
+#[test]
+fn a_sentence_about_a_task_asks_its_team_lead_or_else_the_managers() {
+    let post = Post::new();
+    let sent = post.say(1, about("T-0001", "is the oven off?"));
+    let to: Vec<_> = sent
+        .iter()
+        .map(|sent| (sent.address.as_str(), sent.to.as_slice(), sent.notice))
+        .collect();
+    let (lead, boss) = ([ME.to_owned()], [BOSS.to_owned()]);
+    assert_eq!(to, [("me", lead.as_slice(), false), ("manager", boss.as_slice(), true)]);
+    assert!(sent.iter().all(|sent| sent.text == "About T-0001: is the oven off?"));
+    let sent = post.say(2, about("T-0002", "is the oven off?"));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!((sent[0].to.as_slice(), sent[0].notice), (boss.as_slice(), false));
+}
+
+/// Break: tell the sentence alone, and its reader takes a yes from the internet for one from inside.
+#[test]
+fn a_word_from_the_internet_says_so_to_its_reader() {
+    let post = Post::new();
+    let words = &post.mail.words;
+    let word = line("me", "yes, open the shop");
+    let mark = words.ask(word.clone()).expect("a sentence").mark;
+    let form = "2".repeat(32).parse().expect("a form's number");
+    let said = words.say(SAFARI, Way::Internet, form, &mark, word).expect("written");
+    post.mail.deliver().expect("it goes");
+    let sent = post.messages(said.id);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(
+        sent.iter()
+            .all(|sent| sent.text == "Over the internet: To me: yes, open the shop"),
+        "{sent:?}"
+    );
 }
 
 /// Break: refuse a line whose member is off, and the word stands on the page and reaches nobody.

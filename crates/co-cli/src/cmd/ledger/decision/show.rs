@@ -64,6 +64,9 @@ impl fmt::Display for Whole<'_> {
             for line in word.sentence.every_line() {
                 writeln!(f, "> {}", WrittenOut(line))?;
             }
+            if let Some(limits) = word.way.limits() {
+                writeln!(f, "{limits}")?;
+            }
         }
         writeln!(f, "Settles: {}", decision.settles)?;
         if let Some(reach) = &decision.reach {

@@ -39,6 +39,14 @@ impl Company for Open {
     fn open(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
     }
+
+    fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
+    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
 }
 
 /// A staffed task and the owner's words about it.

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use co_core::{Approvals, At, Clock, MemberName, Refusal, TaskId, WordId};
+use co_core::{Approvals, At, Clock, MemberName, Refusal, TaskId, Way, WordId};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -38,6 +38,12 @@ pub trait Company: Send + Sync {
 
     /// Whether the task is open.
     fn open(&self, task: &TaskId) -> Result<bool, Refusal>;
+
+    /// Whether there is such a task, open or closed.
+    fn known(&self, task: &TaskId) -> Result<bool, Refusal>;
+
+    /// The session of the team lead at work on the task; none without one, and none for a closed task.
+    fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal>;
 }
 
 /// Why a word was not written down. None of these repeats what the owner typed.
@@ -73,6 +79,9 @@ pub enum NotSaid {
     /// The task is closed, or there is none.
     #[error("{0} is not open")]
     NotOpen(TaskId),
+    /// There is no such task.
+    #[error("there is no task {0}")]
+    NoTask(TaskId),
     /// The time to come back is over already.
     #[error("{0} is over already")]
     Past(At),
@@ -165,10 +174,15 @@ impl Words {
         self.asked(&word, &*self.log()?, self.clock.now())
     }
 
-    /// Writes down what the owner sent from `browser` with `form`, and answers it with its number; `mark` is that of the
+    /// The session of the team lead at work on `task`, as [`Company::lead`] finds it.
+    pub(super) fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
+        self.company.lead(task)
+    }
+
+    /// Writes down what the owner sent from `browser`, which came in by `way`, with `form`, and answers it with its number; `mark` is that of the
     /// sentence the owner read. The same form sent again answers the word it made, whatever has changed since. Nothing is
     /// written for a word that is refused.
-    pub fn say(&self, browser: &str, form: FormId, mark: &Mark, word: Word) -> Result<Said, NotSaid> {
+    pub fn say(&self, browser: &str, way: Way, form: FormId, mark: &Mark, word: Word) -> Result<Said, NotSaid> {
         let word = word.tidy()?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
@@ -190,6 +204,7 @@ impl Words {
             form,
             at: now.into(),
             browser: browser.to_owned(),
+            way,
             sentence: asked.sentence,
             word: Some(word),
         };
@@ -230,6 +245,7 @@ impl Words {
                 }
             }
             Word::Line { to, .. } => self.member(to)?,
+            Word::About { task, .. } if !self.company.known(task)? => return Err(NotSaid::NoTask(task.clone())),
             Word::Assign { member, task } => {
                 self.member(member)?;
                 self.task(task)?;
@@ -243,7 +259,7 @@ impl Words {
                     false => Err(NotSaid::Fixed(*word)),
                 };
             }
-            Word::Staff { .. } | Word::Task { .. } | Word::Stop | Word::Quiet { .. } => {}
+            Word::About { .. } | Word::Staff { .. } | Word::Task { .. } | Word::Stop | Word::Quiet { .. } => {}
         }
         Ok(String::new())
     }
@@ -294,7 +310,9 @@ impl Log {
 impl Word {
     /// The word with its text as it is kept: without white space around it, each line ended by `\n` alone.
     fn tidy(mut self) -> Result<Word, NotSaid> {
-        if let Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } = &mut self {
+        if let Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } | Word::About { text, .. } =
+            &mut self
+        {
             *text = text.trim().replace("\r\n", "\n");
             if text.is_empty() {
                 return Err(NotSaid::Empty);

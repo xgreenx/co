@@ -47,6 +47,7 @@ mod template;
 mod text;
 mod tool_use;
 mod verdict;
+mod way;
 
 pub use at::{At, AtError};
 pub use clock::{Clock, SystemClock};
@@ -94,3 +95,4 @@ pub use template::{Template, TemplateError};
 pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
+pub use way::Way;
