@@ -23,7 +23,7 @@ pub use said::{Said, SaidError};
 pub use source::{Source, SourceError};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, DecisionId, Refusal};
+use co_core::{Approvals, At, ClosedTasks, DecisionId, Refusal, TaskId};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -180,6 +180,11 @@ impl Decision {
             Some(Level::Repository(_) | Level::Project(_) | Level::Company) => None,
             None => self.task.as_deref(),
         }
+    }
+
+    /// The task of `closed` whose members alone read it; none for one that anybody may read.
+    pub fn kept_by<'c>(&self, closed: &'c ClosedTasks) -> Option<&'c TaskId> {
+        closed.named(self.reaches_only()?)
     }
 
     /// The ledger line `co recall` prints.

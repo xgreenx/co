@@ -38,11 +38,13 @@ const GOOD: &str = include_str!("propose/good.txt");
 /// What the member reads once its first note is kept.
 const KEPT: &str = "kept N-0001\nlearned in ada/company, by a call of yours that names it\n\
                     Run `co memory read N-0001` in the background: it tells you what its reader says.\n";
-/// A decision that holds and one that is over, both about workflow files, and one about something else.
+/// A decision that holds, one that is over and one that a closed task keeps, all about workflow files, and one about
+/// something else.
 const DECISIONS: &str = r#"{"v": 1, "kind": "added", "id": "P-0001", "at": "2026-12-20T10:00:00+00:00", "said": "2026-12-20", "words": "the manager pushes each workflow file", "settles": "who pushes a workflow file", "task": "", "source": "chat:1", "supersedes": ""}
 {"v": 1, "kind": "added", "id": "P-0002", "at": "2026-12-21T10:00:00+00:00", "said": "2026-12-21", "words": "push that workflow file yourself", "settles": "the push of a workflow file", "task": "", "source": "chat:2", "supersedes": ""}
 {"v": 1, "kind": "added", "id": "P-0003", "at": "2026-12-21T11:00:00+00:00", "said": "2026-12-21", "words": "tea at four", "settles": "when we drink tea", "task": "", "source": "chat:3", "supersedes": ""}
 {"v": 1, "kind": "ended", "id": "P-0002", "why": "it was pushed", "by": "dev-3", "at": "2026-12-21T12:00:00+00:00"}
+{"v": 1, "kind": "added", "id": "P-0004", "at": "2026-12-21T13:00:00+00:00", "said": "2026-12-21", "words": "no workflow file for the cellar", "settles": "the cellar has no workflow file", "task": "T-0008", "source": "chat:4", "supersedes": ""}
 "#;
 /// The moment each call runs at.
 const NOW: &str = "2026-12-22T15:00:00+00:00";
@@ -155,7 +157,7 @@ fn place(entry: &str, quote: &str) -> Place {
 
 /// A member sends the note, gets the questions, answers them, sees where the event would have come, and saves: the
 /// note then waits for its reader with the step its event happened at. The decisions near it stand beside the questions,
-/// those that are over left out. Break: keep it at the second call.
+/// those that are over or stay with a closed task left out. Break: keep it at the second call, or rank the whole ledger.
 #[test]
 fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     let member = Member::new()?;

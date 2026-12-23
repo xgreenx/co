@@ -338,11 +338,14 @@ impl Proposal<'_> {
         if answers.only_the_note() {
             answers.text().map_err(|wrong| Refusal::from(Back::from(wrong)))?;
             let notes = Notes::of(desk.store)?;
+            // A note is for every member, so the decisions beside it are those that anybody may read.
+            let decisions = checks.sources.decisions.clone();
+            let decisions = decisions.shown(|task| desk.screen.closed.named(task).is_none());
             let moment = Moment::at(desk.store, Timestamp::from(desk.now).to_zoned(TimeZone::UTC).date());
             desk.log(Outcome::Asked);
             return Ok(Questions {
                 note: answers.note(),
-                nearest: &Nearest::of(answers.note(), &notes, &checks.sources.decisions, &moment),
+                nearest: &Nearest::of(answers.note(), &notes, &decisions, &moment),
                 already: &checks.told.nearest(answers.note(), &[]),
             }
             .to_string());

@@ -1,7 +1,7 @@
 //! What we have already that is nearest to a note: the decision it rests on, the lines members read without any note,
 //! and the live notes.
 
-use co_core::Refusal;
+use co_core::{ClosedTasks, Refusal};
 use co_ledger::decisions::Ledger;
 use co_ledger::notes::{Notes, Source, Standing};
 use co_memory::search::Bm25;
@@ -20,6 +20,8 @@ pub(crate) struct Have<'h, 'c> {
     pub(crate) store: &'h Store,
     /// Every note.
     pub(crate) notes: &'h Notes,
+    /// The tasks whose decisions the reader is not shown.
+    pub(crate) closed: &'h ClosedTasks,
 }
 
 impl Have<'_, '_> {
@@ -34,7 +36,10 @@ impl Have<'_, '_> {
             let decision = newest.iter().find(|decision| decision.id == *id);
             have.extend(decision.map(|decision| Opened {
                 place: "the decision it rests on, which `co recall` finds".to_owned(),
-                text: decision.line(),
+                text: decision.kept_by(self.closed).map_or_else(
+                    || decision.line(),
+                    |task| format!("(left out: it stays with the members of {task})"),
+                ),
             }));
         }
         let build = self.company.build();
