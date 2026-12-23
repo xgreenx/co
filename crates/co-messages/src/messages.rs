@@ -150,6 +150,12 @@ impl Sent {
         self.reaches(member) && self.sender != member && self.asks_answer() && !self.offer
     }
 
+    /// Whether it asks its recipient for nothing: a notice or an offer, but for the watcher's word of the owner's hold,
+    /// which no step may run over unread.
+    pub fn quiet(&self) -> bool {
+        (self.notice || self.offer) && !(self.sender == WATCHER && self.text == *HELD)
+    }
+
     /// The message as `co msg inbox` and `co msg show` print it: its head line, its text, and for a meeting's message
     /// the command that answers its sender, run as `co`. `label` names each recipient.
     pub fn show(&self, label: impl Fn(&str) -> String, co: &str) -> String {

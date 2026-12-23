@@ -153,6 +153,7 @@ fn item(id: &str, ask: bool) -> Item {
             from,
             at,
             wake: Wake::Now,
+            quiet: false,
             landed: None,
         }
     }

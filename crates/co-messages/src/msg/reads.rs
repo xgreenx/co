@@ -147,6 +147,7 @@ impl Answer<OpenRoute> for Reading {
                 from: sent.member()?,
                 at: sent.at,
                 wake: sent.wakes(),
+                quiet: sent.quiet(),
                 landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
             })
         });
