@@ -14,7 +14,7 @@ use co_core::{Globs, Refusal, pattern};
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::cmd::hook::heard::{Asked, Inner, SAYS, SHELLS, commands};
+use crate::cmd::hook::heard::{Asked, SAYS, SHELLS};
 use crate::cmd::hook::write::at;
 
 /// The settings in a company's main checkout.
@@ -142,8 +142,7 @@ impl Look<'_> {
     fn line(&mut self, line: &str) -> Option<Named> {
         let started = self.folder.clone();
         let filled = Ran::with_variables(line, &self.home.to_string_lossy());
-        let ran = commands(&filled).into_iter().map(|Inner { ran, .. }| ran);
-        let named = ran.into_iter().find_map(|ran| self.command(ran));
+        let named = Ran::all(&filled).into_iter().find_map(|ran| self.command(ran));
         let named = named.or_else(|| self.inner(&Text::Line.inner(&filled), &started));
         let named = named.or_else(|| {
             let heredocs = Script::from(line).heredocs;
@@ -198,6 +197,14 @@ impl Look<'_> {
         }
         if let Some(named) = ran.set.iter().find_map(|set| self.word(set, false)) {
             return Some(named);
+        }
+        if let Some(script) = ran.script() {
+            let folder = self.folder.clone();
+            let named = self.line(&ran.args[script]);
+            self.folder = folder;
+            if named.is_some() {
+                return named;
+            }
         }
         let mut searches = SEARCHERS.contains(&ran.program.as_str());
         let speaks = SPEAKERS.contains(&ran.program.as_str());
