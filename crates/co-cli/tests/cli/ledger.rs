@@ -980,8 +980,8 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
     let desk = Desk::open();
     for settles in [
         "the board ships on Friday?",
-        "which text does the tab show",
-        "May a member merge",
+        "which train stops at the lake",
+        "May a passenger bring a bicycle",
     ] {
         let add = DecisionAdd {
             settles: settles.into(),

@@ -245,7 +245,8 @@ impl fmt::Display for Unnamed {
 }
 
 /// The line `co msg send` prints: the id, the address, who got it, whose session rang, when a quiet window lets it wake
-/// the others and who cannot hear it; then a line for each member its limits kept it from, and one naming the messages it
+/// the others and who cannot hear it; then a line for each member its limits kept it
+/// from, and one naming the messages it
 /// cites that its sender or a recipient cannot open.
 pub(crate) struct Sent<'a> {
     /// The address it was sent to.

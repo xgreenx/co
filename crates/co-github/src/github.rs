@@ -72,7 +72,8 @@ pub trait GitHub {
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>>;
     /// The comments on the PR's conversation, oldest first.
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>>;
-    /// The texts of the PR: its title, description and change, and the reviews and comments, the inline ones too, of the
+    /// The texts of the PR: its title, description and change, and the reviews and
+    /// comments, the inline ones too, of the
     /// repository's owner, members and collaborators, and of our App.
     fn pr_text(&self, pr: &PullRequestRef) -> Result<String>;
     /// The merge methods the repo's settings allow.

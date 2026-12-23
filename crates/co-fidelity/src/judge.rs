@@ -496,7 +496,8 @@ impl Day {
         format!("{}; {}", self.report, self.score())
     }
 
-    /// The judges' score: `judge 12 agree, 3 contradict, 4 none of 20 (1 failed); contradicts: reviewer 2, team-lead 1`.
+    /// The judges' score: `judge 12 agree, 3 contradict, 4 none of 20 (1 failed);
+    /// contradicts: reviewer 2, team-lead 1`.
     fn score(&self) -> String {
         let judged = &self.judgements;
         let count = |label: Label| judged.iter().filter(|j| j.label == label).count();

@@ -26,7 +26,8 @@ const DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// The caller's variables the session keeps: its PATH, home and user, so it signs in as the user does, and its locale.
 const KEPT: [&str; 4] = ["PATH", "HOME", "USER", "LANG"];
 /// What it runs with besides: none of the company's context, and the
-/// five-minute cache, whose writes cost 1.25 times the input and not twice: a reading's turns follow one another at once.
+/// five-minute cache, whose writes cost 1.25 times the input and not twice: a reading's
+/// turns follow one another at once.
 const SET: [(&str, &str); 4] = [
     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
     ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),

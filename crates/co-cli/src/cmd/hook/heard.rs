@@ -1,7 +1,9 @@
-//! What one step of a session says to a note's event: the commands that ran, the files they wrote, what they answered, or
+//! What one step of a session says to a note's event: the commands that ran, the files
+//! they wrote, what they answered, or
 //! a message that came. The hook asks it at each call, and `co memory propose` over the members' last days.
 //!
-//! Words count in what ran alone. A here-document, a quoted message body, a pattern a search looks for and the answer of
+//! Words count in what ran alone. A here-document, a quoted message body, a pattern a
+//! search looks for and the answer of
 //! a command that only reads say nothing.
 
 use std::collections::BTreeSet;
@@ -620,7 +622,8 @@ impl Transcripts {
 }
 
 impl Firings {
-    /// `event` over the last days of the members' `transcripts`: the end of each, at most the same length of all. A transcript that does not read is left out, logged.
+    /// `event` over the last days of the members' `transcripts`: the end of each, at most the same length of all. A
+    /// transcript that does not read is left out, logged.
     pub fn of(event: &Event, transcripts: &Transcripts) -> io::Result<Firings> {
         let since = SystemTime::now() - DAYS;
         let tails = Tail::recent(transcripts, since)?;
@@ -699,7 +702,8 @@ impl Tail {
         Ok(found.into_iter().map(tail).collect())
     }
 
-    /// The most bytes to read of each file so that all of them come to [`READ`]: a file shorter than its share leaves the
+    /// The most bytes to read of each file so that all of them come to [`READ`]: a file
+    /// shorter than its share leaves the
     /// rest to the longer ones.
     fn share(mut sizes: Vec<u64>) -> u64 {
         sizes.sort_unstable();

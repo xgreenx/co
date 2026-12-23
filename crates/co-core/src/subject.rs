@@ -95,7 +95,8 @@ impl FromStr for Repo {
     type Err = RepoError;
 
     /// Refuses any other spelling of a repo: a host, a URL, an scp address, a `.git` suffix or gh's `{owner}/{repo}`
-    /// placeholders, each of which gh or GitHub may read as some repo, and `.` or `..` as a part, which leaves a folder.
+    /// placeholders, each of which gh or GitHub may read as some repo, and `.` or `..`
+    /// as a part, which leaves a folder.
     fn from_str(text: &str) -> Result<Repo, RepoError> {
         let name = text.to_lowercase();
         let named =

@@ -211,7 +211,8 @@ impl Command for RolesArgs {
     }
 }
 
-/// The checkout's answer on whether a task pin is merged, its reader built on the first question: a serve with nothing new
+/// The checkout's answer on whether a task pin is merged, its reader built on the first
+/// question: a serve with nothing new
 /// asks none, and starts no git.
 struct Merged<'r, 'c> {
     company: &'r Company<'c>,

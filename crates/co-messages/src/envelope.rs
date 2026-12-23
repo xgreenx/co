@@ -229,7 +229,8 @@ pub struct Recipient {
     /// Its session.
     pub session: CompanySession,
     /// Whether its session had a `co msg wait` parked in the daemon as the send was answered, for a message due now.
-    /// Only a message that prompts now counts, not one that rides with the session's next wake, and from `msg.send` none
+    /// Only a message that prompts now counts, not one that rides with the session's
+    /// next wake, and from `msg.send` none
     /// that the owner's hold, a person's stop, a watcher's wake or its quiet window keeps from the wait; `co msg send`
     /// prints these as `rang the session of …`.
     pub rang: bool,

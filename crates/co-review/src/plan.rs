@@ -29,8 +29,8 @@ pub struct Changed {
     pub new: bool,
 }
 
-/// A row a `plan.md` write turned `free (<role>)`: the decisions the owner took lately that it cites, and the members `co
-/// take` gives it, or why it gives it to nobody.
+/// A row a `plan.md` write turned `free (<role>)`: the decisions the owner took lately
+/// that it cites, and the members `co take` gives it, or why it gives it to nobody.
 #[derive(Clone, Debug)]
 pub struct Freed {
     /// The row.
@@ -608,7 +608,8 @@ impl Company<'_> {
         Ok(brief(&self.decisions_for(&task, &rows, fits)?))
     }
 
-    /// What a member hears when rows of `plan.md` that name it change and none is new to it: those rows, and the owner's
+    /// What a member hears when rows of `plan.md` that name it change and none is new
+    /// to it: those rows, and the owner's
     /// decisions that name them.
     pub fn rows_changed(&self, task: &Task, rows: &[String]) -> Result<String, CompanyError> {
         let task_id = &task.id;

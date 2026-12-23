@@ -147,7 +147,8 @@ pub struct Showable<'c> {
 
 impl Showable<'_> {
     /// The text of the first live note one of `steps` needs that fits the room and the conversation was not shown, now
-    /// shown and written down. A ledger that does not read shows none, logged; so does a session of no member on the staff.
+    /// shown and written down. A ledger that does not read shows none, logged; so does
+    /// a session of no member on the staff.
     pub fn note(&self, steps: &[Brought<'_>]) -> Option<String> {
         if steps.is_empty() {
             return None;

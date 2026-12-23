@@ -1,4 +1,5 @@
-//! `co decision`: the owner's words on record, for whom each holds and what ends it, and the notes and members a new one
+//! `co decision`: the owner's words on record, for whom each holds and what ends it,
+//! and the notes and members a new one
 //! touches.
 
 mod asked;
@@ -59,7 +60,8 @@ pub enum DecisionCommand {
     Show(DecisionShow),
 }
 
-/// `co decision add`. While one of `--for`, `--rows`, `--ends` and `--replaces` is missing it records nothing, and prints
+/// `co decision add`. While one of `--for`, `--rows`, `--ends` and `--replaces` is
+/// missing it records nothing, and prints
 /// what each asks and the decisions nearest to it.
 #[derive(Debug, Args)]
 #[command(group(ArgGroup::new("words_from").required(true).args(["words", "words_file"])))]
