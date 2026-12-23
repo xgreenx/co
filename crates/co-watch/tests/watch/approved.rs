@@ -52,6 +52,7 @@ fn state(status: MergeStatus) -> MergeState {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     }
 }
@@ -266,8 +267,8 @@ fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
         ..verdict_of("developer", Decision::Approve)
     };
     merges.write("developer", approve);
+    merges.github().add(url, HEAD, &["docs/flow.md"]);
     merges.github().head_states.insert(url.into(), open());
-    merges.github().files.insert(url.into(), vec!["docs/flow.md".into()]);
     assert_eq!(merges.waits(), "its merge line");
 }
 

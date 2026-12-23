@@ -44,6 +44,7 @@ pub(crate) fn github() -> FakeGitHub {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     };
     let activity = Activity {
@@ -464,6 +465,10 @@ impl Carries for MainMerge {
     }
 
     fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
+        Ok(true)
+    }
+
+    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
         Ok(true)
     }
 
