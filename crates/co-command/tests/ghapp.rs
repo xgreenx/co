@@ -116,7 +116,7 @@ impl Http for &FakeGitHub {
             .iter()
             .find(|(_, installation)| url.contains(&format!("/{installation}/")))
             .expect("an installation of the App");
-        let names = asked.expect("the repositories asked").repositories;
+        let names = asked.expect("a token request").repositories.unwrap_or_default();
         let scoped = self
             .scoped
             .clone()
@@ -284,7 +284,7 @@ fn a_token_is_requested_for_the_one_repository_and_refused_when_scoped_wider() {
             "POST".to_owned(),
             "https://api.github.com/app/installations/11/access_tokens".to_owned(),
             Some(TokenAsk {
-                repositories: vec!["company".to_owned()],
+                repositories: Some(vec!["company".to_owned()]),
                 permissions: Permissions::of(&[("contents", "write"), ("issues", "write"), ("pull_requests", "write")]),
             }),
         )]
@@ -329,6 +329,59 @@ fn a_token_asks_for_code_pull_requests_and_issues_and_is_refused_with_any_other_
     let reversed = Permissions(granted.0.into_iter().rev().collect());
     let github = FakeGitHub::new().granted(reversed);
     assert_eq!(key.minted(&github, REPO).expect("a grant in any order"), token(1));
+}
+
+/// A reading token: every repository of the account, and no right to write. Break: ask with the rights of a write, or
+/// take any grant.
+#[test]
+fn a_reading_token_asks_for_no_write_and_is_refused_with_one() {
+    let key = Key::new();
+    let github = FakeGitHub::new().granted(Permissions::reading());
+    assert_eq!(key.app(&github).reading("Acme-Labs").expect("a token"), token(1));
+    assert!(Permissions::reading().0.values().all(|access| access == "read"));
+    assert_eq!(
+        github.calls(),
+        vec![(
+            "POST".to_owned(),
+            "https://api.github.com/app/installations/33/access_tokens".to_owned(),
+            Some(TokenAsk {
+                repositories: None,
+                permissions: Permissions::reading(),
+            }),
+        )]
+    );
+    let mut writes = Permissions::reading();
+    writes.0.insert("contents".to_owned(), "write".to_owned());
+    let mut narrower = Permissions::reading();
+    narrower.0.shift_remove("checks");
+    for granted in [writes, narrower, Permissions::granted()] {
+        let github = FakeGitHub::new().granted(granted.clone());
+        let refused = key.app(&github).reading("ada").refusal();
+        assert!(refused.ends_with("; refusing it"), "{granted:?}: {refused}");
+    }
+    let github = FakeGitHub::new();
+    let refused = key.app(&github).reading("elsewhere").refusal();
+    assert!(refused.ends_with("not elsewhere"), "{refused}");
+    assert_eq!(github.calls(), []);
+}
+
+/// The reading token and the writing one stand apart in the cache. Break: keep the reading one under a repository's
+/// name, and a push goes out with a token that may not write.
+#[test]
+fn a_kept_reading_token_answers_no_write() {
+    let key = Key::new();
+    let reads = FakeGitHub::new().granted(Permissions::reading());
+    for _ in 0..2 {
+        assert_eq!(key.app(&reads).reading("ada").expect("a token"), token(1));
+    }
+    assert_eq!(reads.calls().len(), 1);
+    let writes = FakeGitHub::new();
+    assert_eq!(key.minted(&writes, REPO).expect("a token"), token(1));
+    assert_eq!(writes.calls().len(), 1);
+    let refused = key
+        .app(&reads)
+        .credential("protocol=https\nhost=github.com\npath=ada\n");
+    assert!(refused.refusal().starts_with("git named no repository"));
 }
 
 /// TestToken.test_a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_any_request
@@ -508,7 +561,8 @@ fn a_kept_token_answers_for_its_own_repository_alone() {
             "{repo}"
         );
         let asked = github.calls().last().and_then(|call| call.2.clone()).expect("a body");
-        assert_eq!(asked.repositories, [repo.split('/').nth(1).expect("a name")], "{repo}");
+        let name = repo.split('/').nth(1).expect("a name");
+        assert_eq!(asked.repositories, Some(vec![name.to_owned()]), "{repo}");
     }
     assert_eq!(github.calls().len(), 4);
 }

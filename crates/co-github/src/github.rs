@@ -15,6 +15,7 @@ pub mod login;
 mod pause;
 mod process;
 pub mod pull_request;
+pub mod reader;
 pub(crate) mod rest;
 mod stamp;
 pub mod state;

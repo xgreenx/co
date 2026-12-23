@@ -25,6 +25,7 @@ pub mod cmd {
     pub mod msg;
     pub mod note;
     pub mod prs;
+    mod reading;
     pub mod roles;
     pub mod settings;
     pub mod shims;

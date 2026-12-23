@@ -34,5 +34,6 @@ pub use github::pull_request::{
     MergeMethods, MergeState, Note, Outcome, PinState, PostId, PrText, PullRequest, RequiredChecks, SearchHit,
     SearchKind, Settlement, Title, WrittenBy,
 };
+pub use github::reader::ReadTokens;
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
 pub use github::{ByPr, GitHub, Merger};

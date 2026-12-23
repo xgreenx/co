@@ -24,6 +24,7 @@ use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
+use crate::github::reader::ReadTokens;
 use crate::github::rest::{
     self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
     Runs, Side, Standing, Written,
@@ -65,6 +66,8 @@ impl Gh {
             api: Api {
                 tool: Tool::new(gh),
                 pauses: Pauses::default(),
+                tokens: None,
+                reserve: false,
             },
             files: Mutex::new(HashMap::new()),
         }
@@ -92,9 +95,32 @@ impl Gh {
         }
     }
 
+    /// The same, each read the App may make run with its token from `tokens`, on GitHub's count of its calls.
+    pub fn reading_with(self, tokens: impl ReadTokens + 'static) -> Self {
+        Self {
+            api: Api {
+                tokens: Some(Box::new(tokens)),
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, reading on the login `gh` holds once the App's limit is used up: for a verdict and a merge, which
+    /// wait for no limit.
+    pub fn with_reserve(self) -> Self {
+        Self {
+            api: Api {
+                reserve: true,
+                ..self.api
+            },
+            ..self
+        }
+    }
+
     /// The repo's open PR whose head is `branch` of the repo itself; a fork's branch of that name heads another PR.
     pub fn head_of(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>> {
-        let found: Vec<Listed> = self.api.json(&[
+        let found: Vec<Listed> = self.api.of(repo).json(&[
             "pr",
             "list",
             "-R",
@@ -111,7 +137,9 @@ impl Gh {
 
     /// How the PR stands now, in one read.
     pub(crate) fn pulled(&self, pr: &PullRequestRef) -> Result<Pulled> {
-        self.api.rest(&format!("repos/{}/pulls/{}", pr.repo, pr.number))
+        self.api
+            .holder()
+            .rest(&format!("repos/{}/pulls/{}", pr.repo, pr.number))
     }
 
     /// What GitHub answers to `method` at `route` with `body`, a write on the account of `sign`.
@@ -120,10 +148,11 @@ impl Gh {
             what: format!("the body for {route}"),
             answer: error.to_string(),
         })?;
-        let mut env = self.api.tool.env.clone().without_tokens();
-        if let Some(token) = sign.token {
-            env.0.insert("GH_TOKEN".into(), token.into());
-        }
+        let env = self.api.tool.env.clone();
+        let env = match sign.token {
+            Some(token) => env.with_token(token),
+            None => env.without_tokens(),
+        };
         let args = ["api", "-X", method, route, "--input", "-"];
         let command = self.api.tool.command(&args).env(env).input(body).hold(sign.lock);
         command.answer(&self.api.tool.process)
@@ -132,7 +161,7 @@ impl Gh {
     /// The head GitHub holds for the PR now.
     fn pr_head(&self, pr: &PullRequestRef) -> Result<String> {
         let route = format!("repos/{}/pulls/{}", pr.repo, pr.number);
-        Ok(self.api.rest::<Pull>(&route)?.head.sha.into())
+        Ok(self.api.of(&pr.repo).rest::<Pull>(&route)?.head.sha.into())
     }
 
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
@@ -189,7 +218,7 @@ impl GitHub for Gh {
         }
         let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
         args.extend(["--json", fields]);
-        let out = self.api.pauses.ask(Quota::GraphQl, || {
+        let out = self.api.pauses.ask(None, Quota::GraphQl, || {
             self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)
         })?;
         let viewed: ViewedPr = Api::read("gh pr view", &out)?;
@@ -208,7 +237,7 @@ impl GitHub for Gh {
         ];
         args.extend(flags);
         args.extend(owners.iter().map(String::as_str));
-        self.api.json(&args)
+        self.api.holder().json(&args)
     }
 
     fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
@@ -223,7 +252,7 @@ impl GitHub for Gh {
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
         let read = self.api.pull_requests::<ChecksRaw>(prs)?;
         let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
-        let refused = self.api.refused_runs(&failed)?;
+        let refused = self.api.holder().refused_runs(&failed)?;
         Ok(read
             .into_iter()
             .filter_map(|(pr, raw)| Some((pr, Ci::of(raw, &refused)?)))
@@ -344,7 +373,7 @@ impl GitHub for Gh {
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
         let route = format!("repos/{}/pulls/{}/files?per_page=100", pr.repo, pr.number);
-        let files: Vec<FileDiff> = self.api.list(&route)?;
+        let files: Vec<FileDiff> = self.api.of(&pr.repo).list(&route)?;
         if files.len() >= PR_FILES {
             return Err(GitHubError::Capped {
                 what: pr.to_string(),
@@ -356,12 +385,12 @@ impl GitHub for Gh {
     }
 
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
-        let commit: GitCommit = self.api.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
+        let commit: GitCommit = self.api.of(repo).rest(&format!("repos/{repo}/git/commits/{sha}"))?;
         Ok(commit.parents.into_iter().map(|parent| parent.sha).collect())
     }
 
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare> {
-        let compare: Compare = self.api.compared::<Compared>(repo, base, head)?.into();
+        let compare: Compare = self.api.of(repo).compared::<Compared>(repo, base, head)?.into();
         if compare.files.len() >= COMPARE_FILES {
             return Err(GitHubError::Capped {
                 what: format!("{repo}'s compare of {base} with {head}"),
@@ -373,18 +402,19 @@ impl GitHub for Gh {
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
-        let standing: Standing = self.api.compared(repo, ancestor.as_str(), head)?;
+        let standing: Standing = self.api.of(repo).compared(repo, ancestor.as_str(), head)?;
         Ok(standing.status != Side::Lacking)
     }
 
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha> {
-        let shared: MergeBase = self.api.compared(repo, base, head)?;
+        let shared: MergeBase = self.api.of(repo).compared(repo, base, head)?;
         Ok(shared.merge_base_commit.sha)
     }
 
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>> {
         let commits: Vec<CommitName> = self
             .api
+            .of(&pr.repo)
             .list(&format!("repos/{}/pulls/{}/commits?per_page=100", pr.repo, pr.number))?;
         Ok(commits.into_iter().map(|commit| commit.sha).collect())
     }
@@ -392,6 +422,7 @@ impl GitHub for Gh {
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
         let reviews: Vec<Review> = self
             .api
+            .holder()
             .list(&format!("repos/{}/pulls/{}/reviews?per_page=100", pr.repo, pr.number))?;
         Ok(reviews.into_iter().map(GitHubReview::from).collect())
     }
@@ -399,12 +430,13 @@ impl GitHub for Gh {
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
         let comments: Vec<Comment> = self
             .api
+            .holder()
             .list(&format!("repos/{}/issues/{}/comments?per_page=100", pr.repo, pr.number))?;
         Ok(comments.into_iter().map(Note::from).collect())
     }
 
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool> {
-        Ok(self.api.rest::<WrittenBy>(&posted.route(pr))?.inside())
+        Ok(self.api.holder().rest::<WrittenBy>(&posted.route(pr))?.inside())
     }
 
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText> {
@@ -412,9 +444,10 @@ impl GitHub for Gh {
             format!("repos/{}/issues/{}", pr.repo, pr.number),
             format!("repos/{}/pulls/{}", pr.repo, pr.number),
         );
-        let head: Pull = self.api.rest(&pull)?;
+        let head: Pull = self.api.holder().rest(&pull)?;
         let change = self
             .api
+            .holder()
             .run(&["api", "-H", "Accept: application/vnd.github.diff", &pull])?;
         let mut texts = PrText::default();
         let ours = head.written.ours();
@@ -426,7 +459,7 @@ impl GitHub for Gh {
             format!("{pull}/reviews?per_page=100"),
             format!("{pull}/comments?per_page=100"),
         ] {
-            for written in self.api.list::<Written>(&route)? {
+            for written in self.api.holder().list::<Written>(&route)? {
                 texts.add(written.ours(), written.body.as_deref().unwrap_or_default());
             }
         }
@@ -434,12 +467,17 @@ impl GitHub for Gh {
     }
 
     fn repo_default_branch(&self, repo: &Repo) -> Result<String> {
-        Ok(self.api.rest::<Repository>(&format!("repos/{repo}"))?.default_branch)
+        Ok(self
+            .api
+            .of(repo)
+            .rest::<Repository>(&format!("repos/{repo}"))?
+            .default_branch)
     }
 
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>> {
         let pages: Vec<Runs> = self
             .api
+            .of(repo)
             .pages(&format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"))?;
         let runs = pages.into_iter().flat_map(|page| page.workflow_runs);
         Ok(runs.map(ActionsRun::from).collect())
@@ -447,31 +485,41 @@ impl GitHub for Gh {
 
     fn run_stand(&self, run: &RunRef) -> Result<RunStand> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
-        let ended = self.api.rest::<rest::Run>(&route)?.ended();
+        let ended = self.api.of(&run.repo).rest::<rest::Run>(&route)?.ended();
         let waits = ended.is_none()
             && !self
                 .api
+                .of(&run.repo)
                 .rest::<Vec<IgnoredAny>>(&format!("{route}/pending_deployments"))?
                 .is_empty();
         // Read last, so an approval given since the run was read is in it.
-        let answers = self.api.rest::<Vec<Approval>>(&format!("{route}/approvals"))?;
+        let answers = self
+            .api
+            .of(&run.repo)
+            .rest::<Vec<Approval>>(&format!("{route}/approvals"))?;
         Ok(RunStand::of(ended, waits, answers))
     }
 
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>> {
-        let jobs = self.api.jobs(&format!("repos/{repo}/actions/runs/{run}/jobs"))?;
+        let jobs = self
+            .api
+            .of(repo)
+            .jobs(&format!("repos/{repo}/actions/runs/{run}/jobs"))?;
         Ok(jobs.into_iter().map(|job| job.id).collect())
     }
 
     fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>> {
         let jobs = self
             .api
+            .of(repo)
             .jobs(&format!("repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100"))?;
         Ok(jobs.into_iter().map(JobAttempt::from).collect())
     }
 
     fn job_log(&self, repo: &Repo, job: u64) -> Result<String> {
-        self.api.run(&["api", &format!("repos/{repo}/actions/jobs/{job}/logs")])
+        self.api
+            .of(repo)
+            .run(&["api", &format!("repos/{repo}/actions/jobs/{job}/logs")])
     }
 
     fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
@@ -484,13 +532,14 @@ impl GitHub for Gh {
             route.push_str(&format!("&branch={}", quoted(branch)));
         }
         route.push_str(&format!("&per_page={RUNS}"));
-        let page: Runs = self.api.rest(&route)?;
+        let page: Runs = self.api.of(repo).rest(&route)?;
         Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
     }
 
     /// A job's id is its check run's.
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>> {
         self.api
+            .holder()
             .rest(&format!("repos/{repo}/check-runs/{check_run}/annotations?per_page=100"))
     }
 
@@ -504,7 +553,10 @@ impl GitHub for Gh {
             ("ref", git_ref),
             ("at", &at),
         ];
-        let answer: FileAnswer = self.api.graphql(FILE, &texts)?;
+        let mut answer: FileAnswer = self.api.of(repo).graphql(FILE, &texts)?;
+        if answer.repository.is_none() && self.api.app(repo.owner()).is_some() {
+            answer = self.api.holder().graphql(FILE, &texts)?;
+        }
         let found = answer
             .repository
             .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })?;
@@ -532,7 +584,7 @@ impl GitHub for Gh {
             quoted(label),
             quoted(creator)
         );
-        let mut issues: Vec<ListedIssue> = self.api.rest(&route)?;
+        let mut issues: Vec<ListedIssue> = self.api.holder().rest(&route)?;
         issues.retain(|issue| !issue.is_pr());
         if let Some(other) = issues.iter().find(|issue| !issue.of(repo)) {
             return Err(GitHubError::Shape {
@@ -544,6 +596,8 @@ impl GitHub for Gh {
     }
 
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText> {
-        self.api.rest(&format!("repos/{}/issues/{}", issue.repo, issue.number))
+        self.api
+            .holder()
+            .rest(&format!("repos/{}/issues/{}", issue.repo, issue.number))
     }
 }

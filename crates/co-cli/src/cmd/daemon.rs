@@ -74,6 +74,7 @@ use spent::TallySpending;
 use staffed::StoreStaffed;
 
 use crate::cmd::msg::Print;
+use crate::cmd::reading::AppReads;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The store's message log, which the daemon's log starts from.
@@ -698,11 +699,12 @@ impl Daemon {
         Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone(), room))
     }
 
-    /// GitHub through the main checkout's real `gh` and `git`, past the shims.
+    /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
     fn github(&self) -> Arc<Gh> {
         let real = Env::current().real();
         let tool = |name: &str| real.which_real(name, &self.main).unwrap_or_else(|| PathBuf::from(name));
-        Arc::new(Gh::new(tool("gh")))
+        let build = Build::at(self.main.join(BUILD));
+        Arc::new(Gh::new(tool("gh")).reading_with(AppReads(build)))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

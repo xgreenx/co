@@ -885,6 +885,7 @@ d=$(dirname "$0")
 n=$(($(cat "$d/count") + 1))
 echo "$n" > "$d/count"
 for a in "$@"; do printf '%s\0' "$a"; done > "$d/call.$n"
+printf '%s' "$GH_TOKEN" > "$d/token.$n"
 case "$*" in *"--input -") cat > "$d/body.$n" ;; esac
 [ -f "$d/out.$n" ] || n=$(cat "$d/last")
 [ -f "$d/hang.$n" ] && exec sleep "$(cat "$d/hang.$n")"
@@ -928,13 +929,24 @@ impl ScriptedGh {
         fs::read_to_string(self.dir.path().join(format!("body.{n}"))).expect("a call with a body")
     }
 
-    /// The arguments of each call, in order.
-    pub fn calls(&self) -> Vec<Vec<String>> {
-        let count: usize = fs::read_to_string(self.dir.path().join("count"))
+    /// The token each call ran with, in order; empty for one on the login `gh` holds.
+    pub fn tokens(&self) -> Vec<String> {
+        (1..=self.count())
+            .map(|n| fs::read_to_string(self.dir.path().join(format!("token.{n}"))).unwrap_or_default())
+            .collect()
+    }
+
+    /// How many calls it answered.
+    fn count(&self) -> usize {
+        fs::read_to_string(self.dir.path().join("count"))
             .ok()
             .and_then(|c| c.trim().parse().ok())
-            .unwrap_or(0);
-        (1..=count)
+            .unwrap_or(0)
+    }
+
+    /// The arguments of each call, in order.
+    pub fn calls(&self) -> Vec<Vec<String>> {
+        (1..=self.count())
             .map(|n| {
                 let raw = fs::read_to_string(self.dir.path().join(format!("call.{n}"))).unwrap_or_default();
                 raw.split_terminator('\0').map(str::to_owned).collect()
