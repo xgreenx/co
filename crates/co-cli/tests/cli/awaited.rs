@@ -273,7 +273,7 @@ fn blocker() -> OwnersBlocker {
             task: "T-0001".parse().expect("a task"),
             id: "B2".to_owned(),
         },
-        what: "Which menu?".to_owned(),
+        what: Some("Which menu?".to_owned()),
         recommend: "the first".to_owned(),
         since: SINCE.parse().expect("a moment"),
         details: None,
@@ -287,9 +287,16 @@ fn a_blocker_to_the_owner_stands_in_the_list() {
         json: false,
         follow: false,
     });
-    let daemon = Scripted::new().then(&Vec::<Item>::new()).then(&vec![blocker()]);
+    let untold = OwnersBlocker {
+        what: None,
+        recommend: String::new(),
+        ..blocker()
+    };
+    let daemon = Scripted::new().then(&Vec::<Item>::new()).then(&vec![blocker(), untold]);
+    let ends = format!("Since {SINCE}. `co resolve T-0001 B2 \"<answer>\"` ends it.\n");
     let line = format!(
-        "T-0001 B2. Which menu? Recommended: the first. Since {SINCE}. `co resolve T-0001 B2 \"<answer>\"` ends it.\n"
+        "T-0001 B2. Which menu? Recommended: the first. {ends}\
+         T-0001 B2. What it says stays with the task's members. {ends}"
     );
     assert_eq!(daemon.printed(list), Ok((ExitCode::SUCCESS, line)));
 }

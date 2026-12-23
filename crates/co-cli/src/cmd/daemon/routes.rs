@@ -13,7 +13,7 @@ use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
 };
-use co_messages::members::{KeptStaff, Walk};
+use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::Following;
 use co_messages::msg::delivered::Deliveries;
@@ -171,7 +171,10 @@ impl<'d> Routes<'d> {
         };
         let following = Following {
             sending: sending.clone(),
-            blockers: self.staff.clone(),
+            blockers: Arc::new(KeptBlockers {
+                staff: self.staff.clone(),
+                build: self.daemon.build.clone(),
+            }),
         };
         let ringing = Ringing {
             room: self.room.clone(),
