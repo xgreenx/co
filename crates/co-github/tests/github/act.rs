@@ -15,6 +15,7 @@ fn merge(approves: bool) -> Act {
     Act::Merge {
         pr: PR.parse().expect("a pull request"),
         head: sha(HEAD),
+        base: "main".to_owned(),
         how: MergeMethod::Squash,
         approves,
     }

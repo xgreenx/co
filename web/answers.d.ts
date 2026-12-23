@@ -90,11 +90,15 @@ export interface Waits {
   blockers: OwnersBlocker[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** How many tasks have a log that cannot be read: more may wait there. */
+  unread: number
 }
 
 /** An item of the owner's list. */
 export interface Item {
   n: number
+  /** Who asks. */
+  by: string | null
   what: string
   recommend: string
   since: string
@@ -149,8 +153,11 @@ export interface Press {
 /** An open blocker to the owner. */
 export interface OwnersBlocker {
   blocker: { task: string; id: string }
+  /** Who asks. */
+  by: string | null
   what: string
-  recommend: string
+  /** None where its asker recommends none. */
+  recommend: string | null
   since: string
   details?: Details
 }
@@ -301,6 +308,58 @@ export interface Parts {
   waits?: Waits | null
   members?: Members | null
   versions?: Versions | null
+  roles?: Roles | null
+}
+
+/** `page.roles`: how each role is set up, in the company's order. */
+export interface Roles {
+  roles: RoleSetup[]
+  /** How many could not be read. */
+  unread: number
+}
+
+export interface RoleSetup {
+  id: string
+  title: string
+  description: string | null
+  model: string
+  effort: 'medium' | 'high'
+  tools: string[]
+  /** The skills its prompt names. */
+  skills: string[]
+  /** What it opens, and when. */
+  opens: { when: string; what: string }[]
+  /** The whole prompt, one part for each heading, in order. */
+  prompt: PromptPart[]
+  /** Who holds it now. */
+  members: RoleHolder[]
+  /** The reviews it gives. */
+  reviews: RoleReview[]
+  /** The last change of its prompt. */
+  changed: { at: string; subject: string | null; pr: Pick<TaskPr, 'owner' | 'repo' | 'number'> | null } | null
+}
+
+export interface PromptPart {
+  /** The heading's depth, 1 to 6; 0 for text before the first. */
+  depth: number
+  title: string | null
+  /** Markdown without its heading; none, as the title, for a part that is not shown. */
+  text: string | null
+}
+
+export interface RoleHolder {
+  name: string
+  /** Whether its session runs this very prompt; none when nobody recorded which it runs. */
+  current: boolean | null
+}
+
+export interface RoleReview {
+  /** What asks for it: `always`, or an importance. */
+  asked: string
+  /** Any one of these roles gives it. */
+  any_of: string[]
+  /** The paths that ask for it by themselves. */
+  paths: { repo: string; globs: string[] }[]
 }
 
 /** What the members do now: its answers go back a minute. */

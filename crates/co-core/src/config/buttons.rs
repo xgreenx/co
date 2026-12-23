@@ -123,6 +123,14 @@ pub enum Meaning {
 }
 
 impl Meaning {
+    /// What the act does; none where nobody wrote it down.
+    pub fn says(&self) -> Option<&str> {
+        match self {
+            Meaning::Unknown => None,
+            Meaning::Once(says) | Meaning::Twice(says) => Some(says),
+        }
+    }
+
     /// The second question; none where one press is enough.
     pub fn again(&self) -> Option<&str> {
         match self {
