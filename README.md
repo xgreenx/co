@@ -89,7 +89,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | File | What it decides |
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update` |
-| `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from |
+| `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
 | `routing.toml` | the triage questions, and which reviews a change needs |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
@@ -101,7 +101,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `shell.toml` | the members whose Bash commands are put right where zsh would misread them; without the file, none |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
-| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; without the file, the page gets no answer |
+| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; without `page.toml`, the page gets no answer |
 | `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers is unknown, and the owner is asked twice |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
@@ -249,7 +249,7 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 
 ## The owner's page
 
-`web/` is a page for the owner's browser: the open tasks, who is on them, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
+`web/` is a page for the owner's browser: the open tasks, who is on them, who works with whom, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
 
 ```sh
 cd web
@@ -258,3 +258,9 @@ npm run check
 npx playwright install chromium webkit
 npm test
 ```
+
+## Licence
+
+`co` is source-available under the [Functional Source License 1.1](LICENSE.md) (`FSL-1.1-ALv2`). You may use it, also at work, read it, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place or does much the same. Pass the licence and the copyright notices on with each copy, a changed one too. Two years after a version comes out, that version is also under Apache 2.0.
+
+These sentences are a summary; `LICENSE.md` decides.

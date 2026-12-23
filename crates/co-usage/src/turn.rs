@@ -1,5 +1,7 @@
 //! A turn: a prompt and every request until the next.
 
+use co_core::TaskId;
+use co_core::shell::Ran;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -56,6 +58,9 @@ pub struct Turn {
     /// tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<Vec<String>>,
+    /// The tasks it gave a verdict on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdicts: Vec<String>,
     /// Its requests' tokens once it closed.
     #[serde(default, skip_serializing_if = "Tokens::is_zero")]
     pub tokens: Tokens,
@@ -150,6 +155,7 @@ impl Turn {
             }
             let verdicts: Vec<String> = VERDICT.captures_iter(&command).map(|c| c[1].to_owned()).collect();
             if !verdicts.is_empty() {
+                self.verdicts.merge(command.verdicts());
                 self.ask(verdicts);
             }
         }
@@ -193,5 +199,24 @@ impl Turn {
     pub fn close(&mut self) {
         self.tokens = self.total();
         self.open = Open::default();
+    }
+}
+
+/// What a Bash command does in the company.
+trait Judges {
+    /// The tasks it runs `co verdict` on: a verdict in a message's text or another argument is none.
+    fn verdicts(&self) -> Vec<String>;
+}
+
+impl Judges for str {
+    fn verdicts(&self) -> Vec<String> {
+        // `$HOME` stands before a program's folder at most, which `Ran` drops.
+        let line = Ran::with_variables(self, "");
+        let judging = Ran::all(&line)
+            .into_iter()
+            .filter(|ran| ran.program == "co" && ran.verb() == Some("verdict"));
+        judging
+            .filter_map(|ran| ran.args.into_iter().find(|arg| arg.parse::<TaskId>().is_ok()))
+            .collect()
     }
 }

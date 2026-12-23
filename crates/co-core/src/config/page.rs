@@ -1,20 +1,27 @@
-//! `page.toml`: what the owner's page never shows, and the one judge of a text on its way there.
+//! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, and the file that keeps
+//! the builds quiet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use regex::{Error as RegexError, RegexSet, SetMatches, escape};
+use regex::{Error as RegexError, Regex, RegexSet, SetMatches, escape};
 use serde::Deserialize;
 
 use crate::config::{Approvals, ConfigError, PAGE};
 use crate::ids::TaskId;
-use crate::line::readings;
+use crate::line::{Held, readings};
+use crate::pattern;
 use crate::refusal::Refusal;
 use crate::row_id::DecisionId;
 use crate::subject::{PullRequestRef, Repo};
+
+mod shapes;
+
+use shapes::Shapes;
 
 /// No letter or digit before what follows.
 const START: &str = "(?:^|[^A-Za-z0-9])";
@@ -31,10 +38,36 @@ const BEFORE: &str = r"(?:#?[0-9]+(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?)*#?";
 /// The numbers of a list after it.
 const AFTER: &str = r"(?:(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?#?[0-9]+)*";
 
+/// The tasks of a list before the one looked for: `T-0007, 0008`, `T-0007/8`, `tasks 7 and 8`.
+const EARLIER: &str = r"(?:[0-9]+(?:\s?[,/&+]\s?(?:(?:and|or)\s)?|\s(?:and|or)\s)#?)*";
+/// The first and the last task of a range: `T-0007..T-0009`, `tasks 7 to 9`. A date after an id is none.
+static RANGE: LazyLock<Regex> = pattern!(
+    r"(?i)(?:^|[^a-z0-9])t(?:asks?[^a-z0-9]{0,3}|[^a-z0-9\s]?)([0-9]+)(?:(?:\.{2,3}|[…–—-]|\s(?:to|through|until)\s)(?:t[^a-z0-9\s]?)?|\s(?:\.{2,3}|[…–—-])\st[^a-z0-9\s]?)([0-9]+)(?:[^0-9-]|$)"
+);
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageFile {
-    pub(crate) unnamed: Vec<Unnamed>,
+    unnamed: Vec<Unnamed>,
+    /// What somebody's name stands beside: a word, `x`, or a site, `x.example`.
+    #[serde(default)]
+    platforms: Vec<String>,
+    /// The file that keeps this machine's builds quiet while it stands.
+    pub(crate) quiet: Option<String>,
+    /// Where the report of the pinned versions is; none for a company without one.
+    pub(crate) versions: Option<VersionsReport>,
+}
+
+/// Where a repository's own check keeps its report of the versions pinned for testnet and mainnet.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersionsReport {
+    /// The repository.
+    pub repository: Repo,
+    /// The check's workflow file.
+    pub workflow: String,
+    /// The artifact of its runs that holds the report.
+    pub artifact: String,
 }
 
 /// One thing the page never shows, as `page.toml` spells it.
@@ -145,16 +178,22 @@ pub struct Stored {
 /// The list as `page.toml` holds it. It judges nothing yet: [`PageList::screen`] first reads what the store holds of
 /// its tasks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PageList(Vec<Unnamed>);
+pub struct PageList {
+    entries: Vec<Unnamed>,
+    platforms: Vec<String>,
+}
 
 impl PageList {
-    pub(crate) fn of(entries: Vec<Unnamed>) -> PageList {
-        PageList(entries)
+    pub(crate) fn of(file: PageFile) -> PageList {
+        PageList {
+            entries: file.unnamed,
+            platforms: file.platforms,
+        }
     }
 
     /// Its entries, in the file's order.
     pub fn entries(&self) -> &[Unnamed] {
-        &self.0
+        &self.entries
     }
 
     /// The judge of what the page shows: `stored` is what the store holds of each task its entries name, with no entry
@@ -165,7 +204,7 @@ impl PageList {
     pub fn screen(&self, stored: &BTreeMap<TaskId, Stored>, approvals: Approvals) -> Result<PageScreen, ConfigError> {
         let mut hidden = Hidden::default();
         let mut missing = Vec::new();
-        for entry in &self.0 {
+        for entry in &self.entries {
             hidden.add(entry);
             let Some(task) = entry.task() else { continue };
             let held = stored.get(task);
@@ -181,12 +220,23 @@ impl PageList {
                 missing.push(entry.clone());
             }
         }
-        hidden
-            .screen(missing, approvals)
-            .map_err(|source| ConfigError::Pattern {
-                place: format!("{PAGE}: unnamed"),
-                source,
-            })
+        let refused = |key: &str, source| ConfigError::Pattern {
+            place: format!("{PAGE}: {key}"),
+            source,
+        };
+        let shapes = Shapes::of(&self.platforms).map_err(|source| refused("platforms", source))?;
+        let numbers = hidden.tasks.iter().filter_map(|task| Hidden::number(task).parse().ok());
+        let tasks = numbers.collect();
+        let (patterns, names) = hidden.patterns().map_err(|source| refused("unnamed", source))?;
+        Ok(PageScreen {
+            patterns,
+            names,
+            tasks,
+            missing,
+            approvals,
+            shapes,
+            tally: Arc::default(),
+        })
     }
 }
 
@@ -227,7 +277,8 @@ impl Hidden {
         }
     }
 
-    fn screen(self, missing: Vec<Unnamed>, approvals: Approvals) -> Result<PageScreen, RegexError> {
+    /// Every pattern, and which of them name an entry.
+    fn patterns(self) -> Result<(RegexSet, Vec<Name>), RegexError> {
         let mut patterns = Vec::new();
         let mut names = Vec::new();
         let mut name = |all: Vec<String>, within: Option<Repo>| {
@@ -271,21 +322,20 @@ impl Hidden {
             let bare = format!("(?i)(?:^|[^A-Za-z0-9_.-])(?:#|{PR}{GAP}{{0,3}}){number}{END}");
             name(vec![bare], Some(repo));
         }
-        Ok(PageScreen {
-            patterns: RegexSet::new(patterns)?,
-            names,
-            missing,
-            approvals,
-        })
+        Ok((RegexSet::new(patterns)?, names))
     }
 
     /// A task by its id, by the word and its number, or as its folders and branches spell it, `t8`, `t8-fix`.
     fn task(task: &TaskId) -> String {
-        let number = task.as_str().trim_start_matches(['T', '-', '0']);
+        let number = Hidden::number(task);
         format!(
-            "(?i){START}(?:{}|tasks?{GAP}{{0,3}}0*{number}){END}",
-            Hidden::id('t', number)
+            "(?i){START}(?:{}|tasks?{GAP}{{0,3}}{EARLIER}0*{number}){END}",
+            Hidden::id('t', &format!("{EARLIER}0*{number}"))
         )
+    }
+
+    fn number(task: &TaskId) -> &str {
+        task.as_str().trim_start_matches(['T', '-', '0'])
     }
 
     /// The number of an id after its letter: `t8`, `T-0008`, `T 0008`; `t 8` alone is the end of a word and a number.
@@ -295,13 +345,34 @@ impl Hidden {
 }
 
 /// The judge of what the owner's page shows. A record that names what is unnamed stays out whole; a text that holds a
-/// credential leaves its field empty.
+/// credential, or says by its shape who somebody is, leaves its field empty.
 #[derive(Clone, Debug)]
 pub struct PageScreen {
     patterns: RegexSet,
     names: Vec<Name>,
+    /// The numbers of the hidden tasks, which a range names without spelling them.
+    tasks: Vec<u64>,
     missing: Vec<Unnamed>,
     approvals: Approvals,
+    shapes: Shapes,
+    tally: Arc<Tally>,
+}
+
+/// The texts held so far by what holds them, each as its hash: a page asks for the same text again and again.
+#[derive(Debug, Default)]
+struct Tally(Mutex<BTreeMap<Held, BTreeSet<u64>>>);
+
+impl Tally {
+    /// Counts `text` once, and logs how many its kind has, without a word of it.
+    fn count(&self, held: Held, text: &str) {
+        let mut hash = DefaultHasher::new();
+        text.hash(&mut hash);
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let texts = counts.entry(held).or_default();
+        if texts.insert(hash.finish()) {
+            tracing::info!(kind = %held, texts = texts.len(), "held back from the owner's page");
+        }
+    }
 }
 
 impl PageScreen {
@@ -309,21 +380,40 @@ impl PageScreen {
     /// fields, ids and links as well as members' words: a row is named by its task in one and its id in another.
     /// `repos` are those of the record's task: a bare `#7` there is a pull request of one of them.
     pub fn names<'t>(&self, texts: impl IntoIterator<Item = &'t str>, repos: &[Repo]) -> bool {
-        let found: Vec<SetMatches> = texts
-            .into_iter()
-            .flat_map(readings)
-            .map(|text| self.patterns.matches(&text))
-            .filter(SetMatches::matched_any)
-            .collect();
+        let mut found: Vec<SetMatches> = Vec::new();
+        for text in texts.into_iter().flat_map(readings) {
+            if self.in_range(&text) {
+                return true;
+            }
+            found.extend(Some(self.patterns.matches(&text)).filter(SetMatches::matched_any));
+        }
         self.names.iter().any(|name| {
             name.within.as_ref().is_none_or(|repo| repos.contains(repo))
                 && name.at.clone().all(|at| found.iter().any(|text| text.matched(at)))
         })
     }
 
-    /// Whether `text` holds what looks like a credential.
-    pub(crate) fn secret(&self, text: &str) -> bool {
-        readings(text).any(|text| self.approvals.note_secret(&text).is_some())
+    /// Whether a hidden task lies in a range `text` names.
+    fn in_range(&self, text: &str) -> bool {
+        RANGE.captures_iter(text).any(|range| {
+            let (Ok(first), Ok(last)) = (range[1].parse::<u64>(), range[2].parse::<u64>()) else {
+                return false;
+            };
+            self.tasks.iter().any(|task| (first..=last).contains(task))
+        })
+    }
+
+    /// What holds `text` back from the page, counted by its kind.
+    pub(crate) fn held(&self, text: &str, repos: &[Repo]) -> Option<Held> {
+        let held = if self.names([text], repos) {
+            Held::Unnamed
+        } else if readings(text).any(|text| self.approvals.note_secret(&text).is_some()) {
+            Held::Secret
+        } else {
+            readings(text).find_map(|text| self.shapes.found(&text))?
+        };
+        self.tally.count(held, text);
+        Some(held)
     }
 
     /// The entries the store holds nothing for, whose tasks are hidden whole: the manager puts them right.
