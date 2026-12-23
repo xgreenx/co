@@ -20,10 +20,10 @@ use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 pub(crate) const BOSS: &str = "local_boss";
-const DEV: &str = "local_dev";
+pub(crate) const DEV: &str = "local_dev";
 
 /// A clock the test moves.
-struct Hands(Mutex<Timestamp>);
+pub(crate) struct Hands(pub(crate) Mutex<Timestamp>);
 
 impl Clock for Hands {
     fn now(&self) -> Timestamp {
@@ -33,7 +33,7 @@ impl Clock for Hands {
 
 /// The company: one manager, one developer, and what a person typed to each.
 #[derive(Default)]
-struct Office(Mutex<BTreeMap<String, Vec<Prompted>>>);
+pub(crate) struct Office(Mutex<BTreeMap<String, Vec<Prompted>>>);
 
 impl Staff for Office {
     fn reach(&self) -> Result<Reach, Refusal> {
@@ -43,6 +43,21 @@ impl Staff for Office {
                 ..Directory::default()
             }),
         })
+    }
+}
+
+impl Office {
+    /// Puts a prompt of `words` into `member`'s conversation, sent at `at`.
+    pub(crate) fn said(&self, member: &str, words: &str, person: bool, at: Timestamp) {
+        let prompt = Prompted {
+            uuid: "u-1".to_owned(),
+            at: SystemTime::from(at),
+            person,
+            words: words.to_owned(),
+            cwd: String::new(),
+        };
+        let mut typed = self.0.lock().expect("the chats");
+        typed.entry(member.to_owned()).or_default().push(prompt);
     }
 }
 
@@ -119,15 +134,7 @@ impl Desk {
 
     /// Puts a prompt of `words` into `member`'s conversation now.
     fn said(&self, member: &str, words: &str, person: bool) {
-        let prompt = Prompted {
-            uuid: "u-1".to_owned(),
-            at: SystemTime::from(self.clock.now()),
-            person,
-            words: words.to_owned(),
-            cwd: String::new(),
-        };
-        let mut typed = self.office.0.lock().expect("the chats");
-        typed.entry(member.to_owned()).or_default().push(prompt);
+        self.office.said(member, words, person, self.clock.now());
     }
 
     fn let_in(&self, member: &str, code: &EntryCode, name: &str) -> Result<BrowserIn, DoorError> {

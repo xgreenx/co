@@ -7,7 +7,7 @@ use co_core::At;
 use co_github::{Act, Seen};
 
 use crate::button::list::News;
-use crate::button::{Ready, ShownPart, Stand};
+use crate::button::{Ready, Stand};
 use crate::messages::record::{PressSeen, Pressed};
 
 /// The last press of an item's button.
@@ -116,17 +116,9 @@ impl PressedAct {
         })
     }
 
-    /// That it failed, among what the owner reads before the next press: that press has another mark, so the one before,
-    /// sent twice, starts nothing.
-    pub(crate) fn failed(&self) -> Option<ShownPart> {
-        let PressSeen { at, seen, .. } = self.seen.as_ref()?;
-        match seen {
-            Seen::NotDone { why } => Some(ShownPart::new(
-                "Last press",
-                format!("failed {at}: {}", self.failure(why)),
-            )),
-            Seen::Done { .. } | Seen::Runs { .. } | Seen::Unknown { .. } => None,
-        }
+    /// When it failed; none for one that did not.
+    pub(crate) fn failed(&self) -> Option<At> {
+        self.seen.as_ref().filter(|_| self.is_failed()).map(|read| read.at)
     }
 
     /// `why` its last step failed, with what an earlier one did: an approval stands though its merge failed.

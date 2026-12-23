@@ -101,10 +101,14 @@ impl Acts for Seen {
 
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         let notes = vec!["checks still running".to_owned()];
-        let again = Some("It can't be taken back. Go on?".to_owned());
         Ok(match self.stopped {
             Some(why) => Look::Stopped(vec![why.to_owned()]),
-            None => Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), notes, again))),
+            None => Look::Ready(Box::new(Shown::of(
+                act.clone(),
+                Vec::new(),
+                Some("The site gets it.".to_owned()),
+                notes,
+            ))),
         })
     }
 }
@@ -477,8 +481,8 @@ fn an_item_is_shown_with_what_its_button_does_now() {
         String::from_utf8(out).expect("UTF-8")
     };
     let open = format!(
-        "\nbutton: Approve\n  Pull request: {PR}\n  Commit: {HEAD}\n  to read: checks still running\n  asked once more: \
-         It can't be taken back. Go on?\n"
+        "\nbutton: Approve\n  Pull request: {PR}\n  Commit: {HEAD}\n  What it does: The site gets it.\n  \
+         to read: checks still running\n"
     );
     assert!(show(None).ends_with(&open), "{}", show(None));
     let closed = show(Some("the pull request is at another commit"));

@@ -17,7 +17,7 @@ fn listed(id: &str, attempt: &str) -> String {
 /// GitHub's run `id` at its `attempt`, of the branch `t9`.
 fn run(id: &str, attempt: &str) -> String {
     format!(
-        r#"{{"id": {id}, "html_url": "https://github.com/o/r/actions/runs/5", "path": ".github/workflows/ci.yml", "head_repository": {{"full_name": "O/r"}}, "head_branch": "t9", "head_sha": "{}", "event": "pull_request", "status": "completed", "conclusion": "success", "run_attempt": {attempt}, "run_started_at": "2026-12-18T10:00:00Z"}}"#,
+        r#"{{"id": {id}, "html_url": "https://github.com/o/r/actions/runs/5", "path": ".github/workflows/ci.yml", "head_repository": {{"full_name": "O/r"}}, "head_branch": "t9", "head_sha": "{}", "event": "pull_request", "status": "completed", "conclusion": "success", "run_attempt": {attempt}, "run_started_at": "2026-12-18T10:00:00Z", "updated_at": "2026-12-18T10:00:00Z"}}"#,
         sha(HEAD)
     )
 }

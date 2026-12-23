@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use co_core::{
-    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, ProviderId, Repo, Site, Stored,
-    TaskId,
+    Build, Command, CommandRunner, Config, ConfigError, Done, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage,
+    ProviderId, Repo, RunError, Shows, Site, Stored, TaskId,
 };
 use co_fixtures::logs::Warnings;
 
@@ -474,7 +474,8 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
 
 /// Breaks, each in turn: take `known = 0`, and whoever once signed in needs no proof; take a known browser that shows
 /// more than a new one; count the providers alone, and one provider with a passkey is refused; or take an address with a
-/// login in it, whose host is the text after the `@`.
+/// login in it, whose host is the text after the `@`. Or take a provider that says nothing of its nonce for one that sends
+/// none.
 #[test]
 fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -501,6 +502,10 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     assert_eq!((read.new, read.known), (2, 1));
     let vouches = &read.providers[&id::<ProviderId>("example")];
     assert_eq!(&*vouches.token, TOKEN);
+    assert_eq!((vouches.shows, vouches.nonce), (None, true));
+    let read = sign_in(2, 1, &format!("{one}shows = \"email\"\nnonce = false\n")).expect("the settings read");
+    let vouches = &read.providers[&id::<ProviderId>("example")];
+    assert_eq!((vouches.shows, vouches.nonce), (Some(Shows::Email), false));
     assert_eq!(sign_in(1, 1, "").expect("a passkey alone").providers.len(), 0);
 
     for (new, known) in [(0, 0), (1, 0), (1, 2), (3, 1)] {
@@ -527,6 +532,31 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     }
     let refused = sign_in(2, 1, &provider("Example", TOKEN));
     assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+}
+
+/// git, whose origin's main holds one text of `page.toml`.
+struct OriginMain(&'static str);
+
+impl CommandRunner for OriginMain {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        assert_eq!(command.argv(), ["git", "show", "refs/remotes/origin/main:./page.toml"]);
+        Ok(Done {
+            program: "git".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: self.0.into(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// Break: read the working tree, and whoever writes there names who vouches for the owner.
+#[test]
+fn who_vouches_for_the_owner_is_read_from_origin_s_main() {
+    let folder = tempfile::tempdir().expect("a folder");
+    fs::write(folder.path().join("page.toml"), "unnamed = []\n[site]\n").expect("the file");
+    let site = Build::at(folder.path()).site_on_main(&OriginMain("unnamed = []"));
+    assert_eq!(site.expect("the settings read"), None);
 }
 
 /// Without its list the page shows nothing. Break: read a missing file as an empty list.

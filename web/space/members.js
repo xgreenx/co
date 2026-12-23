@@ -126,6 +126,14 @@ export function members(spot) {
       return fresh
     },
 
+    /** Sends each member to where it went in the past. @param {Act[]} acts */
+    again(acts) {
+      for (const act of acts) {
+        const one = act.act === 'fly' && all.get(act.who)
+        if (one) one.visit = act.task
+      }
+    },
+
     /** @param {number} dt seconds @param {boolean} [still] each is where it belongs at once @returns {Flier[]} */
     step(dt, still = false) {
       clock += dt

@@ -513,7 +513,7 @@ fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     Ok(())
 }
 
-/// What decides a merge, a pressed one too, is the gate main holds: neither the loaded one nor an edit in the main
+/// What decides a merge is the gate main holds: neither the loaded one nor an edit in the main
 /// checkout's folder, and so are the paths of an importance it names. Breaks, each in turn: answer the loaded config in
 /// `MainHead::gated`; or take those paths from the loaded routing.
 #[test]

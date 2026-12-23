@@ -33,7 +33,7 @@ pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
 /// The programs whose `-c` or `-e` is code of their own.
 const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
 /// The options that hand an interpreter its program as an argument.
-const INLINE: [&str; 4] = ["-c", "-e", "-pe", "-ne"];
+const INLINE: [&str; 6] = ["-c", "-e", "-pe", "-ne", "--eval", "--print"];
 /// The endings of a program's file.
 const PROGRAMS: [&str; 9] = ["py", "sh", "js", "mjs", "ts", "rb", "pl", "rs", "zsh"];
 /// The programs whose arguments are text or patterns, which run nothing.
@@ -514,6 +514,11 @@ pub(crate) trait Asked {
     fn posts(&self) -> bool;
 }
 
+/// Whether `program`, by its name alone, runs programs in a language of their own.
+pub(crate) fn is_interpreter(program: &str) -> bool {
+    program.starts_with("python") || INTERPRETERS.contains(&program)
+}
+
 impl Asked for Ran {
     fn name(&self) -> &str {
         match self.program.as_str() {
@@ -527,7 +532,7 @@ impl Asked for Ran {
     }
 
     fn interprets(&self) -> bool {
-        self.program.starts_with("python") || INTERPRETERS.contains(&self.program.as_str())
+        is_interpreter(&self.program)
     }
 
     fn takes_a_program(&self) -> bool {

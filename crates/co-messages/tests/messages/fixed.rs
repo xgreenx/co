@@ -43,6 +43,15 @@ impl Desk {
     }
 }
 
+/// What `shown` says the act does.
+fn says(shown: &Shown) -> &str {
+    let part = shown.facts.iter().find(|part| part.name == "What it does");
+    &part.expect("each says something").text
+}
+
+/// What it says of an act that no entry covers.
+const UNKNOWN: &str = "Nobody wrote down what this does.";
+
 fn commit(sha: &str) -> Answer {
     Answer::ok(format!(r#"{{"sha": "{sha}"}}"#))
 }
@@ -50,7 +59,7 @@ fn commit(sha: &str) -> Answer {
 /// The run [`RUN`] of `roll.yml` at `sha`, from `main` of `from`.
 fn run_at(sha: &str, from: &str, event: &str, attempt: u32, status: &str) -> Answer {
     Answer::ok(format!(
-        r#"{{"id": 7, "html_url": "{RUN}", "path": ".github/workflows/roll.yml", "head_repository": {{"full_name": "{from}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "{event}", "status": "{status}", "conclusion": null, "run_attempt": {attempt}, "run_started_at": "2026-12-03T08:00:00Z"}}"#
+        r#"{{"id": 7, "html_url": "{RUN}", "path": ".github/workflows/roll.yml", "head_repository": {{"full_name": "{from}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "{event}", "status": "{status}", "conclusion": null, "run_attempt": {attempt}, "run_started_at": "2026-12-03T08:00:00Z", "updated_at": "2026-12-03T08:00:00Z"}}"#
     ))
 }
 
@@ -109,17 +118,13 @@ fn publish() -> Act {
     }
 }
 
-/// A known act says what it does before the first press; on mainnet its sentence is the second question too. Break:
-/// leave the sentence out of what is read first.
+/// Break: leave the sentence out of what is read.
 #[test]
 fn a_start_says_what_it_does() {
-    let says = "The network named above gets the image named above.";
-    let testnet = Desk::open(&[commit(HEAD)]).shown(&start("testnet"));
-    let mainnet = Desk::open(&[commit(HEAD)]).shown(&start("mainnet"));
-    assert_eq!((testnet.again, mainnet.again.as_deref()), (None, Some(says)));
-    for facts in [testnet.facts, mainnet.facts] {
-        let told = facts.iter().find(|part| part.name == "What it does");
-        assert_eq!(told.map(|part| part.text.as_str()), Some(says));
+    for network in ["testnet", "mainnet"] {
+        let shown = Desk::open(&[commit(HEAD)]).shown(&start(network));
+        assert_eq!(says(&shown), "The network named above gets the image named above.");
+        assert_eq!(shown.notes, Vec::<String>::new());
     }
 }
 
@@ -161,20 +166,23 @@ fn shared(sha: &str) -> Answer {
     Answer::ok(format!(r#"{{"merge_base_commit": {{"sha": "{sha}"}}}}"#))
 }
 
-/// Break: compare the attempt alone, and an older state goes over
-/// a newer one with one press.
+/// Break: compare the attempt alone, and nobody reads that an older state goes over a newer one.
 #[test]
-fn a_run_older_than_its_branch_is_asked_twice() {
-    let says = "Testnet gets the image.";
+fn a_run_older_than_its_branch_says_so() {
     let shown = |answers: [Answer; 2]| {
         let [last, compare] = answers;
         let run = run_at(HEAD, "acme/deployment", "push", 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
-        desk.shown(&approve_run("testnet")).again
+        let shown = desk.shown(&approve_run("testnet"));
+        assert_eq!(says(&shown), "Testnet gets the image.");
+        shown.notes
     };
-    assert_eq!(shown([commit(HEAD), shared(HEAD)]), None);
-    let behind = shown([commit(LATER), shared(HEAD)]).expect("a second question");
-    assert!(behind.starts_with(says) && behind.contains(LATER), "{behind}");
+    assert_eq!(shown([commit(HEAD), shared(HEAD)]), Vec::<String>::new());
+    let behind = shown([commit(LATER), shared(HEAD)]);
+    assert!(
+        matches!(behind.as_slice(), [note] if note.contains(LATER)),
+        "{behind:?}"
+    );
 }
 
 /// GitHub gives a tag's name as the run's branch, and the workflow is that of the tag's commit. Break: compare the
@@ -185,23 +193,26 @@ fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
     for [last, compare] in [[commit(LATER), shared(LATER)], [no_branch, shared(HEAD)]] {
         let run = run_at(HEAD, "acme/deployment", "push", 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
-        let again = desk.shown(&approve_run("testnet")).again;
-        assert_eq!(again.as_deref(), Some("I don't know what this does."));
+        assert_eq!(says(&desk.shown(&approve_run("testnet"))), UNKNOWN);
     }
 }
 
-/// Break: ask once, and the owner never reads which image it is.
+/// Break: leave the note out, and the owner takes the image for one that somebody read.
 #[test]
-fn a_run_started_by_hand_is_asked_twice() {
+fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
     for event in ["workflow_dispatch", "repository_dispatch"] {
         let run = run_at(HEAD, "acme/deployment", event, 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]);
-        let again = desk.shown(&approve_run("testnet")).again;
-        let told = "Testnet gets the image. GitHub doesn't tell what the run was started with.";
-        assert_eq!(again.as_deref(), Some(told), "{event}");
+        let shown = desk.shown(&approve_run("testnet"));
+        assert_eq!(says(&shown), "Testnet gets the image.", "{event}");
+        assert_eq!(
+            shown.notes,
+            ["GitHub doesn't tell what the run was started with."],
+            "{event}"
+        );
         let ended = run_at(HEAD, "acme/deployment", event, 1, "completed");
-        let again = Desk::open(&[ended, commit(HEAD)]).shown(&rerun()).again;
-        assert_eq!(again.as_deref(), Some("I don't know what this does."), "{event}");
+        let shown = Desk::open(&[ended, commit(HEAD)]).shown(&rerun());
+        assert_eq!(says(&shown), UNKNOWN, "{event}");
     }
 }
 
@@ -213,9 +224,9 @@ fn a_run_from_a_fork_is_unknown() {
         let run = run_at(HEAD, from, "pull_request", 1, "waiting");
         Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]).shown(&approve_run("testnet"))
     };
-    assert_eq!(shown("acme/deployment").again, None);
+    assert_eq!(says(&shown("acme/deployment")), "Testnet gets the image.");
     let fork = shown("passer-by/deployment");
-    assert_eq!(fork.again.as_deref(), Some("I don't know what this does."));
+    assert_eq!(says(&fork), UNKNOWN);
     assert!(
         fork.facts
             .iter()
@@ -223,16 +234,16 @@ fn a_run_from_a_fork_is_unknown() {
     );
 }
 
-/// Break: ask once, as for an act that is known.
+/// Break: leave out that it becomes the latest one.
 #[test]
-fn a_release_is_asked_twice_and_says_what_it_becomes() {
+fn a_release_says_what_it_becomes() {
     let none = || Answer::failed("gh: No commit found for SHA: tags/v1.4.0 (HTTP 422)");
     let as_read = || draft("Seeds by weight.", r#""sha256:aa""#);
     let shown = Desk::open(&[as_read(), none(), commit(HEAD)]).shown(&publish());
-    let again = shown.again.expect("a release is asked twice");
+    let says = says(&shown);
     assert!(
-        again.starts_with("This publishes v1.4.0 of acme/deployment as the latest release"),
-        "{again}"
+        says.starts_with("This publishes v1.4.0 of acme/deployment as the latest release"),
+        "{says}"
     );
 }
 

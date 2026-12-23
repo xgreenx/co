@@ -5,8 +5,8 @@
 
 use co_core::At;
 
-use crate::button::list::{ListItem, ListShown, ListStand, PressedList};
-use crate::button::{Act, Press, Ready, Stand};
+use crate::button::list::{ListItem, ListStand, Pick, PressedList};
+use crate::button::{Act, Press, Ready, Stand, Told as _};
 
 /// What became of an act that was started.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,12 +67,9 @@ pub enum NotNow {
     /// The item was started and may still run, or have run.
     #[error("item {0} was started already, so it is not started again")]
     Started(u32),
-    /// The item can't be pressed, or is no longer what the owner read.
+    /// The item can't be pressed, or its button does something else since.
     #[error("item {0} has changed since it was read")]
     Changed(u32),
-    /// The item asks a second question, and the press does not answer it.
-    #[error("item {0} asks a second question")]
-    Asks(u32),
     /// None of the list runs any more.
     #[error("the list has ended")]
     Ended,
@@ -92,24 +89,23 @@ impl ListItem {
 }
 
 impl PressedList {
-    /// The list `shown` with the number `list`, pressed at the moment `at`: its first item is next.
-    pub fn of(list: u32, at: At, shown: &ListShown) -> Result<PressedList, serde_json::Error> {
-        let items = shown.items.iter().map(|chosen| {
-            Ok(ListItem {
-                item: chosen.item,
-                words: chosen.shown.words.clone(),
-                mark: chosen.shown.mark()?,
-                stand: Stand::Listed { list },
-            })
+    /// The list of `items`, each with what its button does, under the number `list` and pressed at the moment `at`: its
+    /// first item is next.
+    pub fn of(list: u32, at: At, items: impl IntoIterator<Item = (Pick, Act)>) -> PressedList {
+        let items = items.into_iter().map(|(Pick { item, mark }, act)| ListItem {
+            item,
+            words: act.words().to_owned(),
+            mark,
+            stand: Stand::Listed { list },
         });
         let mut pressed = PressedList {
             list,
             at,
             stand: ListStand::Ended { at },
-            items: items.collect::<Result<_, serde_json::Error>>()?,
+            items: items.collect(),
         };
         pressed.advance(at);
-        Ok(pressed)
+        pressed
     }
 
     /// The item whose turn it is, while the list runs: `listed` until its act starts, then `pressed`.
@@ -145,12 +141,13 @@ impl PressedList {
             .map(|_| self.list)
     }
 
-    /// Whether `item` stands in it and it has not ended: such an item takes no press of its own.
+    /// Whether `item` waits for its turn in it, or is the one it runs or stopped at: such an item takes no press of its
+    /// own.
     pub fn holds(&self, item: u32) -> bool {
-        !self.is_ended() && self.items.iter().any(|listed| listed.item == item)
+        self.is_at(item) || self.waiting(item).is_some()
     }
 
-    /// The turn of `item`, which GitHub shows as `now`: the act to start where it is still what the owner read. None where
+    /// The turn of `item`, which GitHub shows as `now`: the act to start where its button still does what was pressed. None where
     /// somebody has done it meanwhile, and the next item is on; none for any other change, and the list has stopped.
     pub fn start(&mut self, item: u32, now: Stand, at: At) -> Result<Option<Act>, NotNow> {
         let turn = self.stand == ListStand::Runs { item };
@@ -210,9 +207,6 @@ impl PressedList {
             Stand::Ready(ready) if ready.mark == press.mark => ready,
             _ => return Err(NotNow::Changed(item)),
         };
-        if ready.shown.again.is_some() && !press.again {
-            return Err(NotNow::Asks(item));
-        }
         listed.mark = ready.mark;
         listed.words = ready.shown.words;
         listed.stand = Stand::Pressed { at, link: None };

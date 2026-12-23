@@ -11,6 +11,8 @@ use crate::{AskAgain, Gh, GitHub, MergeMethod, ReviewState};
 
 /// What GitHub says of a merge while it works out whether it can.
 const UNKNOWN: &str = "unknown";
+/// What marks a draft ready for review: REST has no call for it.
+const MARK_READY: &str = include_str!("../../graphql/mark_ready.graphql");
 
 /// An act on a pull request.
 #[derive(Clone, Copy, Debug)]
@@ -23,16 +25,16 @@ pub(crate) struct OnPull<'a> {
 
 impl Pulled {
     /// Why GitHub's own button wouldn't merge it now. The call that merges doesn't ask: from an account that no rule of
-    /// the branch binds, it merges all the same.
+    /// the branch binds, it merges all the same. Of a draft GitHub tells the rest once it is marked ready.
     fn held(&self) -> Option<String> {
         let into = &self.base.name;
         Some(match self.mergeable_state.as_str() {
+            state if self.draft && state != "dirty" => return None,
             // A failing check that no rule asks for leaves it `unstable`.
             "clean" | "has_hooks" | "unstable" => return None,
             "blocked" => format!("a rule of {into} holds it back, such as a check or an approval that it lacks"),
             "behind" => format!("it is behind {into}, and a rule asks for the newest"),
             "dirty" => format!("it conflicts with {into}"),
-            "draft" => "it is a draft".into(),
             UNKNOWN => "GitHub hasn't worked out yet whether it can merge".into(),
             other => format!("GitHub calls its merge {other:?}"),
         })
@@ -65,17 +67,35 @@ impl<'a> OnPull<'a> {
         self.merges.map(|(_, base)| base).or(before.base.as_deref())
     }
 
-    /// Why the act can't be done on `pull` now.
-    fn stops(self, pull: &Pulled, before: &Before) -> Option<String> {
+    /// Why the act can't be done on `pull` now, which has to go into `base` where that is known. An account marks a draft
+    /// ready before it merges it; a program of the company's own does not.
+    fn stops(self, pull: &Pulled, base: Option<&str>, by_program: bool) -> Option<String> {
         let into = &pull.base.name;
         match pull {
             _ if pull.merged => Some("it is merged already".into()),
             _ if pull.state != "open" => Some("it is closed".into()),
             _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
-            _ => match self.goes_into(before).filter(|base| *base != into) {
+            _ => match base.filter(|base| *base != into) {
                 Some(base) => Some(format!("it goes into {into} now, not into {base}")),
-                None => self.merges.and_then(|_| pull.held()),
+                None if self.merges.is_none() => None,
+                None if by_program && pull.draft => Some("it is a draft".into()),
+                None => pull.held(),
             },
+        }
+    }
+}
+
+impl OnPull<'_> {
+    /// Reads the open pull request `again` while `goes_on` holds for it.
+    fn settle(self, github: &Gh, again: AskAgain, pull: &mut Pulled, goes_on: impl Fn(&Pulled) -> bool) {
+        let goes_on = |pull: &Pulled| pull.state == "open" && goes_on(pull);
+        if goes_on(pull) {
+            again.until(|| {
+                github.pulled(self.pr).is_ok_and(|now| {
+                    *pull = now;
+                    !goes_on(pull)
+                })
+            });
         }
     }
 }
@@ -84,13 +104,9 @@ impl OnGitHub for OnPull<'_> {
     /// A merge that GitHub still works out, as right after an approval, is asked for `again`.
     fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError> {
         let mut pull = github.pulled(self.pr)?;
-        let unknown = |pull: &Pulled| pull.state == "open" && pull.mergeable_state == UNKNOWN;
-        if self.merges.is_some() && unknown(&pull) {
-            again.until(|| {
-                github.pulled(self.pr).is_ok_and(|now| {
-                    pull = now;
-                    !unknown(&pull)
-                })
+        if self.merges.is_some() {
+            self.settle(github, again, &mut pull, |pull| {
+                !pull.draft && pull.mergeable_state == UNKNOWN
             });
         }
         let newest = match self.merges {
@@ -102,7 +118,7 @@ impl OnGitHub for OnPull<'_> {
             base: Some(pull.base.name.clone()),
             ..before
         };
-        match self.stops(&pull, &before) {
+        match self.stops(&pull, self.goes_into(&before), before.program) {
             Some(why) => Err(ActError::Stands(why)),
             None => Ok(before),
         }
@@ -143,10 +159,32 @@ impl OnGitHub for OnPull<'_> {
                 ))
             });
         }
-        Ok(match self.stops(&pull, before) {
+        Ok(match self.stops(&pull, self.goes_into(before), before.program) {
             Some(why) if pull.merged || pull.state != "open" => Stood::Never(why),
             why => Stood::Waits(why),
         })
+    }
+
+    /// Marks a draft ready, since GitHub merges none, and reads it again: what holds it back shows only then.
+    fn prepare(&self, github: &Gh, again: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
+        let Some((_, base)) = self.merges else {
+            return Ok(None);
+        };
+        let mut pull = github.pulled(self.pr)?;
+        if !pull.draft {
+            return Ok(None);
+        }
+        let ready = MarkedReady {
+            query: MARK_READY,
+            variables: ReadyOf { id: &pull.node_id },
+        };
+        github.write("POST", "graphql", &ready, sign)?;
+        self.settle(github, again, &mut pull, |pull| {
+            pull.draft || pull.mergeable_state == UNKNOWN
+        });
+        let still = pull.draft.then(|| "GitHub still shows a draft".to_owned());
+        let why = still.or_else(|| self.stops(&pull, Some(base), false));
+        Ok(why.map(|why| format!("it was marked ready, and {why}")))
     }
 
     fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
@@ -170,6 +208,19 @@ impl OnGitHub for OnPull<'_> {
         }
         .map(|_| None)
     }
+}
+
+/// The body that marks a draft ready for review.
+#[derive(Serialize)]
+struct MarkedReady<'a> {
+    query: &'static str,
+    variables: ReadyOf<'a>,
+}
+
+/// The pull request that [`MARK_READY`] takes.
+#[derive(Serialize)]
+struct ReadyOf<'a> {
+    id: &'a str,
 }
 
 /// The body that merges a pull request. GitHub refuses it once the head is another one.

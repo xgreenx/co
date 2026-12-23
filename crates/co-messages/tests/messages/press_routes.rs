@@ -2,12 +2,14 @@
 
 use std::fs;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
 use co_messages::answer::Answer as _;
 use co_messages::button::list::ListStand;
 use co_messages::button::{Sent, Stand};
 use co_messages::door::Pass;
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::{Asked, Form, Word, Worded};
@@ -16,8 +18,11 @@ use co_store::store::CURRENT;
 
 use crate::door::{BOSS, Desk, asking, label};
 use crate::press_list::{Page, done, pages, runs};
-use crate::word::Press as _;
+use crate::word::{Press as _, inside};
 use crate::word_mail::{Post, line, pause};
+
+/// How long a list has to end.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The owner's list, and the door before it.
 struct Office {
@@ -127,9 +132,26 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
         }
         office.page.reads(1, done());
         office.presses().tend();
+        let deadline = Instant::now() + PATIENCE;
+        let ends = |mailroom: &Mailroom| mailroom.lists().all(|kept| kept.list.is_ended()).then_some(());
+        office.page.pressing.room.wait(deadline, ends).expect("the list ends");
         let started: &[u32] = if out { &[1] } else { &[1, 2] };
         assert_eq!(office.page.started(), pages(started), "out: {out}");
     }
+}
+
+/// Break: answer the daemon's refusal in place of the reason, and the owner reads that nothing answered.
+#[test]
+fn a_press_that_is_not_taken_says_why() {
+    let office = Office::new();
+    let (_, press, _) = office.desk.inside("Safari");
+    let mut old = office.page.alone(1);
+    old.mark = office.page.alone(2).mark;
+    let became = office.takes(&press, Sent::Press(old)).expect("the pass is good");
+    let wire = serde_json::to_string(&became).expect("its JSON");
+    assert_eq!(wire, r#"{"refused":"item 1 has changed since it was read"}"#);
+    assert_eq!(serde_json::from_str::<Became>(&wire).expect("it reads"), became);
+    assert_eq!(office.page.started(), pages(&[]));
 }
 
 /// `word` with the form `n` and the mark of its sentence, as the page sends it once the sentence was read.
@@ -180,7 +202,9 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     let words = &office.post.mail.words;
     let asked = words.ask(word.clone()).expect("a sentence");
     let number = "1".repeat(32).parse().expect("a form's number");
-    let said = words.say("Safari", number, &asked.mark, word).expect("it is written");
+    let said = words
+        .say(inside("Safari"), number, &asked.mark, word)
+        .expect("it is written");
     assert_eq!(office.post.messages(said.id), []);
     for _ in 0..2 {
         office.presses().tend();
