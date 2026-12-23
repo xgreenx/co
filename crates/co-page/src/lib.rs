@@ -12,6 +12,7 @@
 )]
 
 pub mod day;
+pub mod decisions;
 pub mod follow;
 pub mod link;
 pub mod members;

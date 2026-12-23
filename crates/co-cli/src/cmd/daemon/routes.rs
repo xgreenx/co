@@ -9,6 +9,7 @@ use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits,
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
+use co_messages::door::{Door, DoorListRoute, DoorLooks, Enters, Knocks, LetInRoute, PutOutRoute};
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -31,6 +32,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::word::{self, WordMail, Words};
 use co_page::day::Days;
+use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
@@ -215,6 +217,12 @@ impl<'d> Routes<'d> {
                 build: self.daemon.build.clone(),
             }),
         };
+        let door = Arc::new(Door::open(
+            state.join(Door::FILE),
+            self.staff.clone(),
+            self.hearing.clone(),
+            self.clock.clone(),
+        ));
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -249,6 +257,12 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
+            Arc::new(Knocks(door.clone())),
+            Arc::new(Enters(door.clone())),
+            Arc::new(DoorLooks(door.clone())),
+            Arc::new(Served::<LetInRoute, _>::of(door.clone(), identify.clone())),
+            Arc::new(Served::<PutOutRoute, _>::of(door.clone(), identify.clone())),
+            Arc::new(Served::<DoorListRoute, _>::of(door, identify.clone())),
             Arc::new(Served::<word::AskRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
@@ -348,6 +362,12 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             shown: self.daemon.home.notes_shown(),
         };
+        let decisions = EveryDecision {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -386,6 +406,7 @@ impl<'d> Routes<'d> {
             Arc::new(standings),
             Arc::new(rows),
             Arc::new(learned),
+            Arc::new(decisions),
             Arc::new(days),
             Arc::new(follows),
             Arc::new(crews),

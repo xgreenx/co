@@ -6,7 +6,8 @@ use co_core::{
     AskedMethod, Changed, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
 };
 use co_github::{
-    AskAgain, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState,
+    AskAgain, FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note,
+    RollupState,
 };
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
@@ -35,6 +36,8 @@ pub enum StopKind {
     ForGood,
     /// The approval GitHub asks for.
     Approval,
+    /// An approve of each review group its change needs.
+    Review,
     /// Whoever merges reads it.
     ToRead,
 }
@@ -143,17 +146,6 @@ impl State {
         (!named.is_empty()).then(|| named.join(", "))
     }
 
-    /// Whether the last verdict of a reviewer in `role` approves `sha` and carries `check`.
-    fn said(&self, sha: &Sha, role: &str, check: &str) -> bool {
-        let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        last.any(|verdict| {
-            verdict.role == role
-                && verdict.decision == Decision::Approve
-                && verdict.sha == sha.as_str()
-                && verdict.checks.iter().any(|said| said == check)
-        })
-    }
-
     /// Whether the manager holds the merge: their last verdict asks for changes at the PR's head.
     fn held(&self) -> bool {
         let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
@@ -211,7 +203,7 @@ impl Company<'_> {
     /// GitHub works it out for one of them it is asked `again`, and after that wait every PR is read anew. What the
     /// company's store holds against one is read again right before it merges.
     pub fn merge<'r>(
-        &self,
+        &mut self,
         github: &(impl GitHub + Merger),
         requests: &'r [MergeRequest],
         again: AskAgain,
@@ -236,7 +228,7 @@ impl Company<'_> {
                 mergeable,
             } = looked;
             let merged = mergeable.map_err(Refusal::from).and_then(|mergeable| {
-                self.unstopped(request)?;
+                self.unstopped(github, request)?;
                 let method = mergeable.method();
                 mergeable.merge(github).map(|()| method)
             });
@@ -245,7 +237,7 @@ impl Company<'_> {
     }
 
     /// Where the PR of each of `requests` stands now, and whether it may merge.
-    fn look<'r>(&self, github: &impl GitHub, requests: &'r [MergeRequest]) -> Vec<Looked<'r>> {
+    fn look<'r>(&mut self, github: &impl GitHub, requests: &'r [MergeRequest]) -> Vec<Looked<'r>> {
         let look = |request: &'r MergeRequest| match self.state(github, &request.pr) {
             Ok(state) => Looked {
                 request,
@@ -262,7 +254,7 @@ impl Company<'_> {
     }
 
     /// Refused when the store holds what stops `request` by now, though it held nothing when its PR was read.
-    fn unstopped(&self, request: &MergeRequest) -> Result<(), CompanyError> {
+    fn unstopped(&mut self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, read, .. } = request;
         self.may_merge(pr)?;
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
@@ -275,7 +267,10 @@ impl Company<'_> {
                 "{pr} is not merged: {role} {by} asked for changes while the merges ran."
             ))
             .into()),
-            None => Ok(()),
+            None => match self.approved(github, pr, sha.as_str())?.lacks(pr) {
+                Some(why) => Err(Refusal::new(format!("A review was taken back while the merges ran: {why}")).into()),
+                None => Ok(()),
+            },
         }
     }
 
@@ -299,10 +294,12 @@ impl Company<'_> {
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
-    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told;
-    /// it is held back, stacked, or goes into a branch that is not the repo's default; GitHub blocks it; a person's
-    /// changes request or the manager's changes at its head stand. To be read, and left out once `request` says it
-    /// was: open points, a reviewer's standing changes, and checks that failed or still run. An error while GitHub has not worked out whether it merges and nothing else stops it for good.
+    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told; it is held
+    /// back, stacked, or goes into a branch that is not the repo's default; GitHub blocks it; a person's changes
+    /// request or the manager's changes at its head stand; a review group its change needs has not approved it. To be
+    /// read, and left out once `request` says it was: open points, a reviewer's standing changes, and checks that
+    /// failed or still run. An error while GitHub has not worked out whether it merges and nothing else stops it for
+    /// good.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -353,6 +350,9 @@ impl Company<'_> {
                 vetoers.join(", ")
             )));
         }
+        if let (Some(_), Some(why)) = (&state.reviews, state.approved.lacks(pr)) {
+            stops.push(Stop::new(StopKind::Review, why));
+        }
         if !read {
             stops.extend(state.unread().map(|why| Stop::new(StopKind::ToRead, why)));
         }
@@ -374,18 +374,23 @@ impl Company<'_> {
     /// Refused where the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the
     /// check an approve at the head lifts that with, or because GitHub lists only some of them.
     fn company_merges(&self, github: &impl GitHub, request: &MergeRequest, state: &State) -> Result<(), CompanyError> {
-        let MergeRequest { pr, sha, .. } = request;
+        let MergeRequest { pr, .. } = request;
         let owners = |why: Critical| Refusal::new(format!("{OWNER} merges {pr} (build/approvals.toml): {why}."));
         let files = match github.pr_files(pr) {
             Err(GitHubError::Capped { .. }) => return Err(owners(Critical::Unlisted).into()),
             read => read?,
         };
-        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let table = &self.config.approvals.merge;
-        match table.ruling(&pr.repo, &changed, |role, check| state.said(sha, role, check)) {
+        match self.ruling(pr, &files, state) {
             Ruling::Company => Ok(()),
             Ruling::Owner(why) => Err(owners(why).into()),
         }
+    }
+
+    /// Whose merge the change of `files` that `pr` makes at `state`'s head is.
+    pub(crate) fn ruling(&self, pr: &PullRequestRef, files: &[FileDiff], state: &State) -> Ruling {
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let table = &self.config.approvals.merge;
+        table.ruling(&pr.repo, &changed, |role, check| state.approved.say(role, check))
     }
 
     /// Refused unless this session holds a position in the PR's task that owns the merge gate.

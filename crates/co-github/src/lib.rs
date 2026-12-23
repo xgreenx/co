@@ -19,8 +19,8 @@ pub use act::program::Programs;
 pub use act::{Act, ActError, Acting, Before, NotAWorkflowFile, RunApproval, Seen, WorkflowFile};
 pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
 pub use github::actions::{
-    ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, RunEvent, RunStand, RunStatus,
-    Unconcluded, WorkflowRun,
+    ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, Landed, RunEvent, RunStand,
+    RunStatus, Unconcluded, WorkflowRun,
 };
 pub use github::acts::{Asset, Placed, Publication, Release, Waiting};
 pub use github::again::AskAgain;
