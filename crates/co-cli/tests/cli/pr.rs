@@ -1,4 +1,4 @@
-//! `co pr link`, `merge`, `hold`, `tag` and `diff` as `co` takes them on its command line: what each prints and
+//! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
 use std::fs;
@@ -23,7 +23,6 @@ use crate::stand_in::{Answer, StandIn};
 /// A PR no task links yet.
 const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
 /// Another PR the staffed task links, which the fixture's PR 9 can wait on.
-const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/30");
 /// A PR from the same branch, linked after PR 31.
 const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/32");
 /// The branch the checkout and PR 31 share.
@@ -391,21 +390,6 @@ fn a_link_takes_the_checkout_a_harness_member_names() {
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(case.task().prs.contains_key(NEW));
-}
-
-/// Break: print nothing, or write no hold.
-#[test]
-fn a_hold_prints_what_the_pr_waits_on() {
-    let case = Case::new();
-    case.linked(FIRST);
-    let ran = case.co(
-        "team-lead",
-        &["pr", "hold", &case.task, URL, "--until", FIRST],
-        case.home.path(),
-    );
-    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    assert_eq!(ran.out, format!("{URL} waits on {FIRST}\n"));
-    assert_eq!(case.task().holds.get(URL).map(String::as_str), Some(FIRST));
 }
 
 /// Each prints every tag the PR carries after its write, in order. Break: print the importance named rather than the

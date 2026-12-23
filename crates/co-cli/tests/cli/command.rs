@@ -687,7 +687,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "note recheck N-0001 --because w",
                 "note end N-0001 --why wrong --because w",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
-                "pr hold T-0001 https://github.com/ada/company/pull/9 --until https://github.com/ada/company/pull/8",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",

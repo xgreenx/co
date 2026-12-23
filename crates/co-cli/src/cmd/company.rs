@@ -702,17 +702,6 @@ pub enum PrArgs {
         #[arg(long, requires = "head")]
         branch: Option<String>,
     },
-    /// Hold an approved PR back from its merge until another PR settles (team lead, manager): a landing order across
-    /// repos or onto a base only the owner retargets, which stacking one branch on the other cannot express.
-    Hold {
-        /// The task.
-        id: TaskId,
-        /// The PR held back.
-        url: PullRequestRef,
-        /// The PR that lands first; an open task links it.
-        #[arg(long)]
-        until: PullRequestRef,
-    },
     /// Add an importance's review groups to a PR, by what it touches (team lead): security for auth, proofs, keys or
     /// outside input; design for several modules or a public interface; performance for a hot path or a limit table.
     Tag {
@@ -750,9 +739,7 @@ impl Command for PrArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             PrArgs::Diff(_) | PrArgs::State { .. } => QueueCheck::Read,
-            PrArgs::Merge { .. } | PrArgs::Link { .. } | PrArgs::Hold { .. } | PrArgs::Tag { .. } => {
-                QueueCheck::Forward
-            }
+            PrArgs::Merge { .. } | PrArgs::Link { .. } | PrArgs::Tag { .. } => QueueCheck::Forward,
         }
     }
 
@@ -857,14 +844,6 @@ impl PrArgs {
                         format!("the notice to {before}"),
                     );
                 }
-            }
-            PrArgs::Hold { id, url, until } => {
-                let task = co.hold(id.as_str(), &url, &until)?;
-                let then = task
-                    .holds
-                    .get(&url.to_string())
-                    .map_or(until.to_string(), String::clone);
-                post.out.print(format_args!("{url} waits on {then}\n"))?;
             }
             PrArgs::Tag { url, importance, off } => {
                 let task = match off {

@@ -117,8 +117,6 @@ pub struct Pr {
     pub seats: Vec<ListedSeat>,
     /// Each head reviewers sent back.
     pub rounds: Vec<Round>,
-    /// The PR its merge waits on, `co pr hold`'s `--until`; none when not held.
-    pub held_until: Option<String>,
 }
 
 /// A blocker no resolution answered yet.
@@ -197,7 +195,6 @@ impl Listed {
                     turn: turn?,
                     seats: seats.into_iter().map(ListedSeat::from).collect(),
                     rounds: task.rounds(url),
-                    held_until: task.holds.get(url).cloned(),
                 })
             })
             .collect();
@@ -384,11 +381,7 @@ impl Table {
                     _ => {
                         let Ok(turn) = turns.turn(url);
                         let Some(turn) = turn else { continue };
-                        let held = task
-                            .holds
-                            .get(url)
-                            .map_or_else(String::new, |until| format!(", held until {until}"));
-                        table += &format!("  {url}  waiting on {} since {}{held}\n", turn.who, turn.since);
+                        table += &format!("  {url}  waiting on {} since {}\n", turn.who, turn.since);
                     }
                 }
             }

@@ -230,7 +230,7 @@ impl Company<'_> {
     }
 
     /// Refused unless the company merges in `pr`'s repo, and this session holds a position in the PR's task that owns
-    /// the merge gate; and while the task holds the PR back.
+    /// the merge gate.
     fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
         let approvals = &self.config.approvals;
         if approvals.merge.merger_of(&pr.repo) == MergedBy::Owner {
@@ -244,9 +244,6 @@ impl Company<'_> {
         let owners = approvals.gate(GateName::Merge).map(|gate| gate.owners.as_slice());
         let owners: Vec<&str> = owners.unwrap_or_default().iter().map(String::as_str).collect();
         self.member(task, &owners)?;
-        match task.holds.get(&url) {
-            Some(until) => Err(Refusal::new(format!("{pr} is held until {until} settles.")).into()),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }

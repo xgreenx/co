@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{
-    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Never, PrHeld, PrLinked, PrSettled,
-    PrState, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
+    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Never, PrLinked, PrSettled, PrState,
+    Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
@@ -274,23 +274,8 @@ fn a_pr_shows_its_turn_missing_groups_and_rounds() {
             at: at("10:02"),
             by: strings(&["developer", "security-auditor"]),
         }],
-        held_until: None,
     };
     assert_eq!(case.pr(URL, &Seating::default()), shown);
-}
-
-/// test_a_held_pr_shows_the_pr_its_merge_waits_on, its board half.
-#[test]
-fn a_held_pr_shows_the_pr_its_merge_waits_on() {
-    let mut case = Case::new();
-    case.link("developer", FIRST);
-    let held = PrHeld {
-        url: URL.into(),
-        until: FIRST.into(),
-    };
-    case.by("team-lead", held);
-    assert_eq!(case.pr(URL, &Seating::default()).held_until.as_deref(), Some(FIRST));
-    assert_eq!(case.pr(FIRST, &Seating::default()).held_until, None);
 }
 
 /// A PR linked again shows when it was last linked.
@@ -350,7 +335,7 @@ fn its_authors_own_position_is_nobodys_seat_unless_another_member_holds_it() {
 
 /// The board's document of the task `a_listed_task_writes_as_the_boards_document_and_reads_back` lists, as `co task list
 /// --json` wrote it before its tasks derived their serde.
-const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{"step": "intake", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "triage", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "execution", "at": "2026-12-17T10:00:00+00:00", "note": ""}], "members": [{"session": "local_manager", "role": "manager", "name": "", "repo": null, "claude": ["claude-manager"]}, {"session": "local_developer", "role": "developer", "name": "dry-developer", "repo": null, "claude": []}, {"session": "local_peer", "role": "developer", "name": "dry-peer", "repo": null, "claude": []}, {"session": "local_team-lead", "role": "team-lead", "name": "dry-team-lead", "repo": null, "claude": []}, {"session": "local_security-auditor", "role": "security-auditor", "name": "dry-security-auditor", "repo": null, "claude": []}, {"session": "local_architect", "role": "architect", "name": "dry-architect", "repo": null, "claude": []}], "prs": [{"url": "https://github.com/ada/company/pull/9", "author": "local_developer", "linked": "2026-12-17T10:00:00+00:00", "turn": {"who": "reviewers", "since": "2026-12-17T10:03:00+00:00", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "notify": ["local_peer", "local_security-auditor"], "missing": [["developer"], ["security-auditor"]], "decide": []}, "seats": [{"group": ["developer"], "state": "waiting", "holders": ["local_peer"]}, {"group": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}], "rounds": [{"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-17T10:01:00+00:00", "by": ["developer"]}], "held_until": null}], "blockers": [{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "2026-12-17T10:05:00+00:00"}], "rank": "2.2", "decisions": 0}"#;
+const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{"step": "intake", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "triage", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "execution", "at": "2026-12-17T10:00:00+00:00", "note": ""}], "members": [{"session": "local_manager", "role": "manager", "name": "", "repo": null, "claude": ["claude-manager"]}, {"session": "local_developer", "role": "developer", "name": "dry-developer", "repo": null, "claude": []}, {"session": "local_peer", "role": "developer", "name": "dry-peer", "repo": null, "claude": []}, {"session": "local_team-lead", "role": "team-lead", "name": "dry-team-lead", "repo": null, "claude": []}, {"session": "local_security-auditor", "role": "security-auditor", "name": "dry-security-auditor", "repo": null, "claude": []}, {"session": "local_architect", "role": "architect", "name": "dry-architect", "repo": null, "claude": []}], "prs": [{"url": "https://github.com/ada/company/pull/9", "author": "local_developer", "linked": "2026-12-17T10:00:00+00:00", "turn": {"who": "reviewers", "since": "2026-12-17T10:03:00+00:00", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "notify": ["local_peer", "local_security-auditor"], "missing": [["developer"], ["security-auditor"]], "decide": []}, "seats": [{"group": ["developer"], "state": "waiting", "holders": ["local_peer"]}, {"group": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}], "rounds": [{"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-17T10:01:00+00:00", "by": ["developer"]}]}], "blockers": [{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "2026-12-17T10:05:00+00:00"}], "rank": "2.2", "decisions": 0}"#;
 
 /// A task writes as the board's document and reads back to the same text.
 #[test]
@@ -795,7 +780,7 @@ fn the_board_writes_its_document() -> Outcome {
     let seats = r#"[{"group": ["developer"], "state": "changes", "holders": ["local_peer"]}, {"group": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}]"#;
     let rounds = format!(r#"[{{"sha": "{OLD}", "at": "{one}", "by": ["developer"]}}]"#);
     let pr = format!(
-        r#"{{"url": "{URL}", "author": "local_developer", "linked": "{ten}", "turn": {turn}, "seats": {seats}, "rounds": {rounds}, "held_until": null}}"#
+        r#"{{"url": "{URL}", "author": "local_developer", "linked": "{ten}", "turn": {turn}, "seats": {seats}, "rounds": {rounds}}}"#
     );
     let blocker =
         format!(r#"{{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "{two}"}}"#);
