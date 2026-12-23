@@ -29,6 +29,8 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
+use co_page::day::Days;
+use co_page::tasks::OpenTasks;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -244,7 +246,7 @@ impl<'d> Routes<'d> {
         Ok(vec![Arc::new(arrivals), prs, Arc::new(wakes)])
     }
 
-    /// The handlers of the company's views: the board, the queue and the staff list.
+    /// The handlers of the company's views: the board, the queue, the staff list and the owner's page.
     fn views(&self) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
         let build = self.daemon.build.clone();
@@ -268,6 +270,21 @@ impl<'d> Routes<'d> {
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
-        vec![Arc::new(boards), Arc::new(queues), Arc::new(standings)]
+        let open = OpenTasks {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let days = Days {
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        vec![
+            Arc::new(boards),
+            Arc::new(queues),
+            Arc::new(standings),
+            Arc::new(days),
+            Arc::new(open),
+        ]
     }
 }
