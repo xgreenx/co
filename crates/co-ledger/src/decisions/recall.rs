@@ -308,6 +308,7 @@ impl Unit {
             .map(|unit| format!("named by {}", unit.head()));
         Hit {
             head: self.head(),
+            stands: String::new(),
             held: Matched::default(),
             lines: self
                 .lines
