@@ -249,7 +249,10 @@ fn a_signed_delivery_reaches_the_daemon_as_its_kind_repo_number_and_head() {
     let taken = hook.taken();
     assert_eq!(taken.len(), 1);
     let event = &taken[0];
-    assert_eq!(event.delivery.to_string(), DELIVERY);
+    assert_eq!(
+        event.delivery.as_ref().map(ToString::to_string).as_deref(),
+        Some(DELIVERY)
+    );
     assert_eq!(event.kind, Kind::PullRequest);
     assert_eq!(event.repo.as_str(), "ada/company");
     assert_eq!(event.number, Some(67));
@@ -730,7 +733,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
     assert_eq!(*prs.0.lock().expect("an unpoisoned list"), [], "a text is no event");
 
     let event = GitHubEvent {
-        delivery: DELIVERY.parse().expect("a delivery id"),
+        delivery: Some(DELIVERY.parse().expect("a delivery id")),
         kind: Kind::PullRequest,
         repo: "ada/company".parse().expect("a repo"),
         number: Some(9),

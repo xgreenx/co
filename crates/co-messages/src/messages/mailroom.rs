@@ -486,6 +486,11 @@ impl Mailroom {
         lines.iter().filter(|line| !self.answered(line.id))
     }
 
+    /// The merge line `id`, answered or not, until its pull request's merge is logged.
+    pub fn merge_line(&self, id: MessageId) -> Option<&MergeLine> {
+        self.index.merging.values().flatten().find(|line| line.id == id)
+    }
+
     /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
     /// pull request's merge answers.
     pub fn review_ask(&self, ask: &Sent) -> Option<ReviewAsk> {

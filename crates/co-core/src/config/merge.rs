@@ -73,6 +73,8 @@ pub enum AskedMethod {
     Rebase,
     /// One commit of the whole change.
     Squash,
+    /// A merge commit, which keeps each commit of the branch as it is.
+    Merge,
 }
 
 impl fmt::Display for AskedMethod {
@@ -80,6 +82,7 @@ impl fmt::Display for AskedMethod {
         f.write_str(match self {
             AskedMethod::Rebase => "rebase",
             AskedMethod::Squash => "squash",
+            AskedMethod::Merge => "merge commit",
         })
     }
 }

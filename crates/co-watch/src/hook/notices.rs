@@ -333,12 +333,12 @@ impl Notices {
             _ if event.kind == Kind::Issues => Item::Issues(repo),
             (Some(News::Ci), None, Some(head)) if event.kind == Kind::WorkflowRun => Item::Runs(repo, head.clone()),
             _ => {
-                tracing::debug!(delivery = %event.delivery, kind = %event.kind, "co watch.github: no news to read");
+                tracing::debug!(delivery = event.delivery.as_ref().map(display), kind = %event.kind, "co watch.github: no news to read");
                 return Ok(());
             }
         };
         self.waiting.add(news).inspect_err(|full| {
-            tracing::warn!(delivery = %event.delivery, error = %full, "co watch.github: refused");
+            tracing::warn!(delivery = event.delivery.as_ref().map(display), error = %full, "co watch.github: refused");
         })
     }
 }

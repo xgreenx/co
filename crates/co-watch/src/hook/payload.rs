@@ -111,7 +111,7 @@ impl Payload {
             Kind::Push => (None, Some(self.after?)),
         };
         Some(GitHubEvent {
-            delivery,
+            delivery: Some(delivery),
             kind,
             repo,
             number,

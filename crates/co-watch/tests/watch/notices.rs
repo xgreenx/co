@@ -396,7 +396,7 @@ impl FromSocket for Notices {
 /// A `kind` event on `number` of the task's repo, as the listener hands it on.
 fn event_on(kind: Kind, number: Option<u64>) -> Box<RawValue> {
     let event = GitHubEvent {
-        delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind,
         repo: REPO.parse().expect("a repo"),
         number,
@@ -409,7 +409,7 @@ fn event_on(kind: Kind, number: Option<u64>) -> Box<RawValue> {
 /// The event of comment `id` on PR 9 of the task's repo, by one from outside it.
 fn outside(by: By, id: u64) -> Box<RawValue> {
     let event = GitHubEvent {
-        delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::IssueComment,
         repo: REPO.parse().expect("a repo"),
         number: Some(9),
@@ -425,7 +425,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
 /// The end of a run at `sha` of the task's repo, which no PR's head is.
 fn run_ended(sha: &str) -> Box<RawValue> {
     let event = GitHubEvent {
-        delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::WorkflowRun,
         repo: REPO.parse().expect("a repo"),
         number: None,
@@ -1796,7 +1796,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         watched.event(Kind::PullRequest, Some(number));
     }
     let event = GitHubEvent {
-        delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::PullRequest,
         repo: "initech/node".parse().expect("a repo"),
         number: Some(20),
@@ -3093,11 +3093,13 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         pr: pr.parse().expect("a PR"),
         sha: sha.into(),
         tested_on: None,
+        joint: false,
     };
     [Record::Sent(ask), Record::MergeLine(line)]
 }
 
-/// The manager's queue and the watcher's lines to the developer, once PR 12's webhook settled as `github` reads it.
+/// The manager's queue and the watcher's lines to the developer, once the news of PR 12's merge from the command that
+/// merged it, then GitHub's own, settled as `github` reads it.
 fn merge_settled(records: &[Record], github: FakeGitHub) -> (Vec<String>, Vec<Sent>) {
     let folder = tempfile::tempdir().expect("a folder");
     let room = folder.room(records);
@@ -3106,6 +3108,10 @@ fn merge_settled(records: &[Record], github: FakeGitHub) -> (Vec<String>, Vec<Se
         clock: Arc::new(Stopped),
     });
     let watched = Watched::settling(github, false, |_, _| {}, settles);
+    let twelve = pr(12).parse().expect("a PR");
+    let news = GitHubEvent::merged(&twelve, &HEAD.parse().expect("a sha"));
+    let news = to_raw_value(&news).expect("an event's JSON");
+    assert_eq!(watched.notices.asked(&news), Reply::Answer(()));
     watched.event(Kind::PullRequest, Some(12));
     // One worker takes news in order, so PR 9's merge told means PR 12's settle is done.
     watched.event(Kind::PullRequest, Some(9));
@@ -3403,7 +3409,7 @@ impl Merges for Watched {
     fn merge_of(&self, url: &str) {
         let pr: PullRequestRef = url.parse().expect("a PR");
         let event = GitHubEvent {
-            delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+            delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
             kind: Kind::PullRequest,
             repo: pr.repo,
             number: Some(pr.number),

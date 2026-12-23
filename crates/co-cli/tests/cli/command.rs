@@ -230,7 +230,7 @@ impl Command for Settling {
         QueueCheck::Forward
     }
 
-    fn settles(&self, item: &Item, _company: &Company<'_>) -> bool {
+    fn passes(&self, item: &Item, _company: &Company<'_>) -> bool {
         matches!(item, Item::Ask { id, .. } if *id == self.0)
     }
 
@@ -280,7 +280,7 @@ fn a_verdict_settles_only_the_author_s_ask_for_a_review_of_its_pr() {
     let settles = |subject: &str, item: &Item| {
         let words = ["co", "verdict", &task, subject, "approve"];
         let area = Words::try_parse_from(words).expect("a verdict").area;
-        area.settles(item, &company)
+        area.passes(item, &company)
     };
     let of = |pr: &str, sender: &str| {
         let review = ReviewAsk {
@@ -312,6 +312,31 @@ fn a_verdict_settles_only_the_author_s_ask_for_a_review_of_its_pr() {
     );
     assert!(!settles("route", &of(URL, "local_developer")), "a verdict on the route");
     assert!(!settles(URL, &ask_of("M-0001", "dev-2", None)), "no PR of its own");
+}
+
+/// Break: let a merge wait on its merger's asks, and no merge line can be merged while it, an ask itself, is open; let
+/// it pass an unread message, and one that says the PR must not merge is missed.
+#[test]
+fn a_merge_passes_its_merger_s_asks_and_no_unread_message() {
+    let case = Case::new("local_manager");
+    let company = Company::new(&case.env, Build::compiled(), SystemClock);
+    let unread = Item::Unread {
+        id: "M-0002".parse().expect("an id"),
+        from: member_name("dev-2"),
+        at: "2026-12-17T18:01:00+00:00".parse().expect("a moment"),
+        wake: Wake::Now,
+        landed: None,
+    };
+    let ask = ask_of("M-0001", "dev-2", None);
+    let passes = |words: &[&str], item: &Item| {
+        let words = ["co", "pr"].iter().chain(words);
+        let area = Words::try_parse_from(words).expect("a command").area;
+        area.passes(item, &company)
+    };
+    let merge = ["merge", "--re", "M-0001"];
+    assert!(passes(&merge, &ask));
+    assert!(!passes(&merge, &unread));
+    assert!(!passes(&["tag", URL, "security"], &ask), "another step on a PR");
 }
 
 /// A transcript that holds the message `M-0002`, whose answer the model has not written there yet.
@@ -688,6 +713,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "note end N-0001 --why wrong --because w",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
+                "pr merge --re M-0001 M-0002",
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",
             ][..],

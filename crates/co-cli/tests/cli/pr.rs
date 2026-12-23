@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+use clap::Parser;
+use co_cli::cmd::company::MergeArgs;
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
 use co_core::{Assigned, PrLinked};
@@ -13,7 +15,9 @@ use co_fixtures::github::Repo;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
 use co_fixtures::{Program, account, name};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
+use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
+use co_review::merge::MergeRequest;
 use co_store::task::{Task, Tasks};
 use serde::Serialize;
 use tempfile::TempDir;
@@ -453,4 +457,76 @@ fn a_merge_from_a_copy_of_the_store_asks_github_nothing() {
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(ran.err.contains("the company's own store"), "{}", ran.err);
     assert!(!case.tools.path().join("gh.calls").exists());
+}
+
+/// `co pr merge`'s arguments, on their own.
+#[derive(Debug, Parser)]
+struct Merging {
+    #[command(flatten)]
+    args: MergeArgs,
+}
+
+impl Merging {
+    fn of(words: &[&str]) -> Result<MergeArgs, clap::Error> {
+        let words = ["merge"].iter().chain(words);
+        Merging::try_parse_from(words).map(|merging| merging.args)
+    }
+}
+
+/// The merge line `id` for `url` at `sha`.
+fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
+    MergeLine {
+        id: id.parse().expect("an id"),
+        by: "local_developer".to_owned(),
+        pr: url.parse().expect("a PR"),
+        sha: sha.to_owned(),
+        tested_on: None,
+        joint,
+    }
+}
+
+/// Break: end at the first id that is no merge line, and the good ones do not merge; take a short sha, and the head
+/// that merges is not the one its author named; keep a PR two lines name twice, and its second merge fails.
+#[test]
+fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
+    let head = "a".repeat(40);
+    let request = |url: &str, joint| MergeRequest {
+        pr: url.parse().expect("a PR"),
+        sha: head.parse().expect("a sha"),
+        joint,
+        read: false,
+    };
+    let lines = [
+        line("M-0001", URL, &head, false),
+        line("M-0002", FIRST, &head, true),
+        line("M-0003", URL, &head, false),
+        line("M-0004", NEW, "abc1234", false),
+    ];
+    let args = Merging::of(&["--re", "M-0009", "M-0001", "M-0002", "M-0003", "M-0004"]).expect("merge lines");
+    let (requests, refused) = args.requests(&lines);
+    assert_eq!(requests, [request(URL, false), request(FIRST, true)]);
+    let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
+    let [unknown, short] = refused.as_slice() else {
+        panic!("{refused:?}");
+    };
+    assert!(unknown.starts_with("M-0009 is no merge line"), "{unknown}");
+    assert!(short.starts_with("M-0004 names no full commit"), "{short}");
+
+    let args = Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
+    assert_eq!(args.requests(&[]).0, [request(URL, true)]);
+}
+
+/// Break: drop a `requires`, and a call without a head reaches GitHub.
+#[test]
+fn a_merge_names_its_lines_or_one_pr_at_its_head() {
+    let head = "a".repeat(40);
+    for words in [
+        &[][..],
+        &[URL],
+        &["--at", &head],
+        &["--re", "M-0001", "--joint"],
+        &["--re", "M-0001", "--at", &head],
+    ] {
+        assert!(Merging::of(words).is_err(), "{words:?}");
+    }
 }

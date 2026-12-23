@@ -172,6 +172,7 @@ impl Sending {
                                 pr: merge.pr,
                                 sha: merge.sha,
                                 tested_on: Some(merge.tested_on),
+                                joint: merge.joint,
                             })
                         });
                         let records = [Record::Sent(sent.clone())].into_iter().chain(line).collect();

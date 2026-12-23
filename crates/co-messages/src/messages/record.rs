@@ -336,6 +336,9 @@ pub struct MergeLine {
     /// The main commit that head was tested on; none in a line written before co named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested_on: Option<String>,
+    /// Whether it is a joint request, which merges by a merge commit whatever the repository's method.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub joint: bool,
 }
 
 /// How a pull request merged, as GitHub reads it: the head it merged and the commit the merge made on its base.
