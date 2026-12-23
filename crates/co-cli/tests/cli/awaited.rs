@@ -96,6 +96,17 @@ impl Acts for Seen {
                 head,
             },
             Wanted::Rerun(run) => Act::Rerun { run, attempt: 2, head },
+            Wanted::StartWorkflow {
+                workflow,
+                branch,
+                inputs,
+            } => Act::StartWorkflow {
+                repo: workflow.repo,
+                workflow: workflow.file,
+                branch: branch.unwrap_or_else(|| "main".to_owned()),
+                head,
+                inputs,
+            },
         })
     }
 
@@ -422,6 +433,37 @@ fn a_button_is_named_by_one_word_and_read_from_github() {
     let approved = does(&run, &["--button", "approve-run", "--environment", "staging"]);
     assert!(matches!(approved, Act::ApproveRun { environment, .. } if environment == "staging"));
     assert_eq!(asked_act(&pr, &[]), Ok(None));
+}
+
+/// A workflow's start is about no pull request and no run. Break: split an input at its last `=`, or keep the later of
+/// two with one name.
+#[test]
+fn a_button_starts_a_workflow_with_its_inputs() {
+    let start = ["--button", "start-workflow"];
+    let workflow = [
+        "--workflow",
+        "https://github.com/ada/company/actions/workflows/roll.yml",
+    ];
+    let typed = |more: &[&str]| asked_act(&[], &[&start, &workflow, more].concat());
+    let act = typed(&["--input", "network=testnet", "--input", "note=a=b", "--branch", "next"]);
+    let inputs = [("network", "testnet"), ("note", "a=b")];
+    let started = Act::StartWorkflow {
+        repo: "ada/company".parse().expect("a repository"),
+        workflow: "roll.yml".parse().expect("a workflow's file"),
+        branch: "next".to_owned(),
+        head: HEAD.parse().expect("a sha"),
+        inputs: inputs.map(|(name, value)| (name.to_owned(), value.to_owned())).into(),
+    };
+    assert_eq!(act, Ok(Some(started)));
+
+    let refused = |act: Result<Option<Act>, String>| act.expect_err("no such button");
+    assert!(refused(typed(&["--input", "network=a", "--input", "network=b"])).contains("`network` twice"));
+    assert!(refused(typed(&["--input", "network"])).contains("name=value"));
+    assert!(refused(asked_act(&[], &start)).contains("--workflow <link>"));
+    let elsewhere = ["--button", "merge", "--input", "network=a"];
+    assert!(refused(asked_act(&["--pr", PR], &elsewhere)).contains("start-workflow"));
+    let file = ["--button", "start-workflow", "--workflow", "roll.yml"];
+    assert!(refused(asked_act(&[], &file)).contains("not a workflow's link"));
 }
 
 /// Break: drop the environment without a word, and its writer believes that it was taken.

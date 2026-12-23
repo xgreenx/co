@@ -123,6 +123,55 @@ fn a_start_says_what_it_does() {
     }
 }
 
+/// The file of `roll.yml` at a commit, as GitHub gives it; none where the commit has no such file.
+fn file(text: Option<&str>) -> Answer {
+    let file = text.map_or("null".to_owned(), |text| {
+        format!(r#"{{"text": "{}"}}"#, text.replace('\n', "\\n"))
+    });
+    Answer::ok(format!(
+        r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {file}}}}}}}"#
+    ))
+}
+
+const ROLL: &str = "on:
+  workflow_dispatch:
+    inputs:
+      network: {required: true}
+      image: {default: shop}
+";
+
+/// The act that starts `roll.yml` on `branch` with `network` alone, against `answers`.
+fn started(answers: &[Answer], branch: Option<&str>) -> Result<Act, FixedError> {
+    let desk = Desk::open(answers);
+    let github = desk.gh.gh();
+    let fixed = Fixed {
+        github: &github,
+        buttons: &desk.buttons,
+    };
+    let workflow = "https://github.com/acme/deployment/actions/workflows/roll.yml";
+    let inputs = BTreeMap::from([("network".to_owned(), "testnet".to_owned())]);
+    fixed.start_of(&workflow.parse().expect("a workflow"), branch, inputs)
+}
+
+/// Break: leave the default out, and the owner starts what the button never said.
+#[test]
+fn a_start_is_read_from_the_workflow_on_its_branch() {
+    let main = || Answer::ok(r#"{"default_branch": "main"}"#);
+    let act = started(&[main(), commit(HEAD), file(Some(ROLL))], None);
+    assert_eq!(act.expect("an act"), start("testnet"));
+    let act = started(&[commit(HEAD), file(Some(ROLL))], Some("main"));
+    assert_eq!(act.expect("an act"), start("testnet"));
+
+    let none = Answer::failed("gh: No commit found for SHA: heads/next (HTTP 422)");
+    let gone = started(&[none], Some("next"));
+    assert!(
+        matches!(&gone, Err(FixedError::NoBranch { branch, .. }) if branch == "next"),
+        "{gone:?}"
+    );
+    let gone = started(&[commit(HEAD), file(None)], Some("main"));
+    assert!(matches!(gone, Err(FixedError::NoWorkflow { .. })), "{gone:?}");
+}
+
 /// Break: show the start without a look at the branch.
 #[test]
 fn a_branch_that_moved_stops_the_start() {
