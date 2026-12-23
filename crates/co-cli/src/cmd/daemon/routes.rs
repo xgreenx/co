@@ -35,6 +35,7 @@ use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
+use co_page::rows::TaskPlan;
 use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
@@ -324,6 +325,11 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let rows = TaskPlan {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let learned = LiveNotes {
             store: store.clone(),
             staff: self.staff.clone(),
@@ -360,6 +366,7 @@ impl<'d> Routes<'d> {
             Arc::new(wishes),
             Arc::new(queues),
             Arc::new(standings),
+            Arc::new(rows),
             Arc::new(learned),
             Arc::new(days),
             Arc::new(follows),
