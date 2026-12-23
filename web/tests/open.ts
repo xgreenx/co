@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { Press, Stand } from '../answers.js'
+import type { AtDoor, Press, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
@@ -19,6 +19,10 @@ export class Company {
   sent: Press[] = []
   /** Answers a press; none where nobody does. */
   press: (sent: Press) => Stand | undefined | Promise<Stand | undefined> = () => undefined
+  /** Whether this browser is let in: the server shows any other the door, and answers it nothing. */
+  inside = true
+  /** Answers a step at the door, with the pass it brings. */
+  door: (step: string, pass: string | null) => AtDoor | undefined = () => undefined
   private asked: string[] = []
   private moved = Promise.withResolvers<void>()
 
@@ -31,6 +35,7 @@ export class Company {
       if (url.pathname.startsWith('/answers/')) {
         const name = url.pathname.slice('/answers/'.length)
         this.asked.push(name)
+        if (!this.inside) return route.fulfill({ status: 403 })
         if (name === 'page.follow') {
           // The server answers at once when the caller holds other marks, else when one moves.
           const held = Object.entries(this.marks).every(([mark, at]) => url.searchParams.get(mark) === `${at}`)
@@ -47,7 +52,12 @@ export class Company {
         const json = await this.press(sent)
         return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
       }
-      const file = url.pathname === '/' ? '/index.html' : url.pathname
+      if (url.pathname.startsWith('/door/')) {
+        const json = this.door(url.pathname.slice('/door/'.length), route.request().postDataJSON())
+        return json ? route.fulfill({ json }) : route.fulfill({ status: 502 })
+      }
+      const start = this.inside ? '/index.html' : '/door.html'
+      const file = url.pathname === '/' ? start : url.pathname
       const body = await readFile(new URL(`..${file}`, import.meta.url))
       this.bytes += body.length
       return route.fulfill({ body, contentType: TYPES[extname(file)] })

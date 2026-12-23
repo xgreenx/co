@@ -32,6 +32,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::word::{self, Words};
 use co_page::day::Days;
+use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
@@ -349,6 +350,12 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             shown: self.daemon.home.notes_shown(),
         };
+        let decisions = EveryDecision {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -381,6 +388,7 @@ impl<'d> Routes<'d> {
             Arc::new(standings),
             Arc::new(rows),
             Arc::new(learned),
+            Arc::new(decisions),
             Arc::new(days),
             Arc::new(follows),
             Arc::new(crews),
