@@ -34,10 +34,12 @@ use co_page::day::Days;
 use co_page::follow::Follows;
 use co_page::look::Looks;
 use co_page::members::Crews;
+use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
+use co_page::wishes::WishList;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -323,6 +325,12 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let learned = LiveNotes {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            shown: self.daemon.home.notes_shown(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -332,6 +340,12 @@ impl<'d> Routes<'d> {
         };
         let waits = OwnerWaits {
             room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let wishes = WishList {
+            build: self.daemon.build.clone(),
+            store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
@@ -347,8 +361,10 @@ impl<'d> Routes<'d> {
         vec![
             Arc::new(setups),
             Arc::new(boards),
+            Arc::new(wishes),
             Arc::new(queues),
             Arc::new(standings),
+            Arc::new(learned),
             Arc::new(days),
             Arc::new(looks),
             Arc::new(follows),

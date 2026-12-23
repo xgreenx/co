@@ -316,6 +316,11 @@ impl Build {
         PageLook::of(self.toml(PAGE)?, roles.into_keys())
     }
 
+    /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
+    pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.wishes)
+    }
+
     /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
     /// none, and without `page.toml`.
     pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {

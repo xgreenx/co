@@ -45,6 +45,7 @@ mod staff;
 mod subject;
 mod template;
 mod text;
+mod tool_use;
 mod verdict;
 
 pub use at::{At, AtError};
@@ -76,7 +77,7 @@ pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use passage::Passage;
-pub use plan::{Plan, Row};
+pub use plan::{Plan, Row, TableLine};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
@@ -98,4 +99,5 @@ pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
 pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
