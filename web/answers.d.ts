@@ -260,8 +260,16 @@ export interface Parts {
   versions?: Versions | null
 }
 
+/** What the members do now: its answers go back a minute. */
+export interface Life {
+  day?: Day | null
+  moves?: Moves | null
+}
+
 /** One way to draw the tasks. */
 export interface Shape {
   update(parts: Parts): void
+  /** Where it shows the members, each new answer on what they do. */
+  live?(life: Life): void
   close(): void
 }

@@ -9,7 +9,7 @@ import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Marks, Parts } from './answers.js' */
+/** @import { Life, Marks, Parts } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -17,6 +17,13 @@ const PARTS = /** @type {const} */ ([
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
 ])
+/** What a shape that shows the members reads besides, each with its mark. */
+const LIFE = /** @type {const} */ ([
+  ['day', 'page.day', 'store'],
+  ['moves', 'msg.traffic', 'mail'],
+])
+/** So far back it asks: nothing older is played. */
+const LIFE_MS = 60_000
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
 
@@ -42,6 +49,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** @type {Life} */
+let life = {}
 
 function draw() {
   const { waits } = parts
@@ -90,6 +99,7 @@ async function choose(name) {
   }
   depth.textContent = next ? 'Flat map' : 'In 3D'
   shape.update(parts)
+  if (running) void takeLife(running.signal)
 }
 
 /** Where 3D fails, the flat map stands in. */
@@ -183,6 +193,27 @@ async function take(part, route, signal) {
   draw()
 }
 
+/** The last ask for what the members do. @type {AbortController | undefined} */
+let asking
+
+/**
+ * Reads what the members do, where the shape shows it. A new ask ends the one before.
+ * @param {AbortSignal} signal
+ * @param {(mark: keyof Marks) => boolean} [moved]
+ */
+async function takeLife(signal, moved = () => true) {
+  const asks = LIFE.filter(([part, , mark]) => shape.live && (life[part] == null || moved(mark)))
+  if (!asks.length) return
+  asking?.abort()
+  asking = new AbortController()
+  const own = AbortSignal.any([asking.signal, signal])
+  const since = new URLSearchParams({ since: new Date(Date.now() - LIFE_MS).toISOString() })
+  const answers = await Promise.all(asks.map(async ([part, route]) => [part, await read(`${route}?${since}`, own).catch(() => null)]))
+  if (own.aborted) return
+  life = { ...life, ...Object.fromEntries(answers) }
+  shape.live?.(life)
+}
+
 /** The last ask for the versions. @type {AbortController | undefined} */
 let asked
 
@@ -206,15 +237,21 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        asking?.abort()
         parts = {}
         marks = undefined
+        life = {}
+        shape.live?.(life)
         draw()
       }
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
       if (view === 'versions') readVersions()
-      await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
+      await Promise.all([
+        ...moved.map(([part, route]) => take(part, route, signal)),
+        takeLife(signal, (mark) => marks?.[mark] !== next[mark]),
+      ])
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
     } catch {

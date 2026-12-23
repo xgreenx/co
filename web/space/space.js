@@ -9,6 +9,7 @@ import { ORBITS } from '../orbits.js'
 import { Scene, Vector3, WebGLRenderer } from '../three/three.js'
 import { waiting } from '../waiting.js'
 import { arrows } from './arrows.js'
+import { crowd } from './crowd.js'
 import { ground } from './ground.js'
 import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
@@ -74,7 +75,8 @@ export function space(place, open, lost, look = plain) {
   const heaven = look.sky({ radius: SUN })
   const small = look.far()
   const floor = ground()
-  scene.add(heaven.behind, heaven.sun, floor.group, small.object)
+  const crew = crowd(look.flock(), (task) => (task === null ? sun : bodies.get(task)))
+  scene.add(heaven.behind, heaven.sun, floor.group, small.object, crew.object)
   renderer.setClearColor('#05070c')
 
   const count = el('b', '')
@@ -244,6 +246,8 @@ export function space(place, open, lost, look = plain) {
     floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: PLANET * 1.24 })
     const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: one.awake }))
     small.frame(lights, V.eye, V.size.h, clock)
+    const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
+    const flown = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
     write()
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
@@ -252,7 +256,7 @@ export function space(place, open, lost, look = plain) {
     }
     if (blunt) resize()
     if (!travels() || alone > GONE_MS) return
-    const a = alone < TOUCHED_MS ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
+    const a = alone < TOUCHED_MS || flown ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
     timer = window.setTimeout(ask, 1000 / a - 10)
   }
 
@@ -496,7 +500,13 @@ export function space(place, open, lost, look = plain) {
       none.hidden = !!tasks?.tasks.length
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
       lay(parts)
+      crew.update(parts)
       ask()
+    },
+    live(life) {
+      crew.live(life, travels() && performance.now() - touched < GONE_MS)
+      // Else the next picture comes by itself, or none is wanted.
+      if (still.matches) ask()
     },
     close() {
       off.abort()
@@ -507,6 +517,7 @@ export function space(place, open, lost, look = plain) {
       for (const one of [...bodies.values()]) drop(one)
       heaven.close()
       small.close()
+      crew.close()
       floor.close()
       renderer.dispose()
       if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()

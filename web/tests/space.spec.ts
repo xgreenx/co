@@ -116,6 +116,45 @@ test('a planet that went and came back is painted again', async ({ company, page
   expect(painted).toEqual([5, 5, 5, 10])
 })
 
+test('what the members do is read in 3D alone, and only as far as it moved', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  expect(company.reads()).not.toContain('msg.traffic')
+  await enter(page)
+  const life = () => company.reads().filter((name) => ['page.day', 'msg.traffic'].includes(name))
+  await expect.poll(life).toEqual(['page.day', 'msg.traffic'])
+  company.move('mail')
+  await expect.poll(life).toEqual(['msg.traffic'])
+})
+
+test('a member flies to the task whose row it takes', async ({ company, page }) => {
+  await company.open()
+  const { 'page.tasks': tasks, 'page.members': members } = company.answers
+  const states = await page.evaluate(async (parts) => {
+    const files = ['/space/space.js', '/space/look/plain.js', '/three/three.js']
+    const [{ space }, { plain }, { Group }] = await Promise.all(files.map((file) => import(file)))
+    const seen = new Set<string>()
+    const frame = (fliers: { name: string, state: string }[]) => {
+      for (const { name, state } of fliers) if (name === 'dev-1') seen.add(state)
+    }
+    const flock = () => ({ object: new Group(), frame, close() {} })
+    const place = document.body.appendChild(document.createElement('div'))
+    place.style.cssText = 'position:fixed;inset:0'
+    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    const moves = { asks: [], messages: [], more: false }
+    const day = (...events: object[]) => ({ day: { events, next: null, unread: 0 }, moves })
+    shape.update(parts)
+    shape.live(day())
+    await new Promise((done) => setTimeout(done, 300))
+    const before = [...seen]
+    shape.live(day({ kind: 'taken', row: 'Scans', at: new Date().toISOString(), task: 'T-0004', by: 'dev-1' }))
+    await new Promise((done) => setTimeout(done, 1000))
+    shape.close()
+    return [before, [...seen]]
+  }, { tasks, members })
+  expect(states).toEqual([['work'], ['work', 'way']])
+})
+
 test('the choice stays, and the flat map is one press away', async ({ company, page }) => {
   await company.open()
   await enter(page)

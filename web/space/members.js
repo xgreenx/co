@@ -119,15 +119,15 @@ export function members(spot) {
       }
     },
 
-    /** @param {number} dt seconds @returns {Flier[]} */
-    step(dt) {
+    /** @param {number} dt seconds @param {boolean} [still] each is where it belongs at once @returns {Flier[]} */
+    step(dt, still = false) {
       clock += dt
-      for (const one of all.values()) if (!one.flight && clock > one.until && flying() < AT_ONCE) send(one, one.now.task)
+      for (const one of all.values()) if (!one.flight && clock >= one.until && (still || flying() < AT_ONCE)) send(one, one.now.task)
       return [...all.values()].map((one) => {
         const { name, role, state } = one.now
         const goal = hover(one)
         const last = one.at
-        const share = one.flight ? (clock - one.flight.since) / one.flight.takes : 1
+        const share = one.flight && !still ? (clock - one.flight.since) / one.flight.takes : 1
         if (one.flight && share < 1) {
           const { from } = one.flight
           const s = share * share * (3 - 2 * share)

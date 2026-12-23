@@ -2,7 +2,9 @@
 
 import { expect, test } from '@playwright/test'
 import type { Act, Standing } from '../answers.js'
+import { hides } from '../space/crowd.js'
 import { members } from '../space/members.js'
+import { Vector3 } from '../three/three.js'
 
 const NOW = Date.parse('2026-05-04T10:00:00Z')
 const planets = new Map([['T-0001', { x: 300, y: 0, z: 0 }], ['T-0002', { x: -300, y: 0, z: 0 }]])
@@ -74,4 +76,20 @@ test('who waits looks at the one it waits for, and who speaks to the owner at th
   expect(Bo!.state).toBe('ask')
   expect(Bo!.to.x).toBeGreaterThan(250)
   expect(after(all, 5).Bo!.state).toBe('work')
+})
+
+test('without motion each is at its place at once', () => {
+  const all = crowd(stands('Ada', 'T-0001'))
+  all.step(0, true)
+  all.stand([stands('Ada', 'T-0002')])
+  const [ada] = all.step(0, true)
+  expect(ada.state).toBe('work')
+  expect(far(ada, 'T-0002')).toBeLessThan(25)
+})
+
+test('a planet hides who is behind it, not who is before or beside it', () => {
+  const eye = new Vector3(0, 0, 100)
+  const ball = { at: { x: 0, y: 0, z: 0 }, radius: 10 }
+  const hidden = [{ x: 0, y: 5, z: -20 }, { x: 0, y: 0, z: 20 }, { x: 15, y: 0, z: -20 }].map((at) => hides(ball, at, eye))
+  expect(hidden).toEqual([true, false, false])
 })
