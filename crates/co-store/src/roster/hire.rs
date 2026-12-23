@@ -1,0 +1,81 @@
+//! Members join the staff and leave it: each hire and fire checked against the roster as it stands.
+
+use co_core::company::{OWNER_LOGIN, OWNER_WORD};
+use co_core::{At, Build, MANAGER, PANEL, Refusal, WATCHER};
+use jiff::Timestamp;
+
+use super::{CLAUDE, Change, Roster, Session};
+
+/// A Claude Code session to put on the staff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hire<'h> {
+    /// Its session id.
+    pub session: &'h str,
+    /// The name it gets, its address for messages.
+    pub name: &'h str,
+    /// Its role, one of `roles.toml`'s.
+    pub role: &'h str,
+}
+
+impl Roster {
+    /// `hire`'s line at `now`, its role read in `build`. A message goes to a member's name before a role's, so a name
+    /// that is a role's or the owner's is refused, and so is one co sends under; and the later hire of a name takes the place of the earlier, so a
+    /// name on the staff is refused too.
+    pub fn hire(&self, hire: Hire<'_>, build: &Build, now: Timestamp) -> Result<Change, Refusal> {
+        let Hire { session, name, role } = hire;
+        if !Session::is_id(session) {
+            return Err(Refusal::new(format!(
+                "{session:?} is no session id: {}",
+                Session::ID_FORMS
+            )));
+        }
+        if !Session::is_name(name) {
+            return Err(Refusal::new(format!("session name {name:?}: {}", Session::NAME_FORM)));
+        }
+        let roles = build.staff_roles()?;
+        if !roles.contains(role) {
+            let roles: Vec<&str> = roles.iter().map(String::as_str).collect();
+            return Err(Refusal::new(format!(
+                "no member of the staff has the role {role:?}; roles: {}",
+                roles.join(", ")
+            )));
+        }
+        if roles.contains(name) || [MANAGER, OWNER_WORD, OWNER_LOGIN, PANEL, WATCHER].contains(&name) {
+            return Err(Refusal::new(format!(
+                "{name} is the name of a role, of the owner or of co itself: give the member another"
+            )));
+        }
+        if let Some(held) = self.member(name) {
+            return Err(Refusal::new(format!(
+                "{name} is session {} on the staff: give another name, or first run `co staff fire {name}`",
+                held.session
+            )));
+        }
+        if let Some(held) = self.by_session(session) {
+            let held = &held.name;
+            return Err(Refusal::new(format!(
+                "session {session} is {held} on the staff: first run `co staff fire {held}`"
+            )));
+        }
+        Ok(Change::Hired {
+            at: At::exact(now),
+            session: session.to_owned(),
+            name: name.to_owned(),
+            role: role.to_owned(),
+            harness: CLAUDE.to_owned(),
+        })
+    }
+
+    /// The line at `now` by which the member `name` leaves the staff; refused when it is not on it.
+    pub fn fire(&self, name: &str, now: Timestamp) -> Result<Change, Refusal> {
+        if self.member(name).is_none() {
+            return Err(Refusal::new(format!(
+                "no member {name:?} on the staff: `co staff list` names them"
+            )));
+        }
+        Ok(Change::Fired {
+            at: At::exact(now),
+            name: name.to_owned(),
+        })
+    }
+}

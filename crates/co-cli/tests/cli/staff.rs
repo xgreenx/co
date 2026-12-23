@@ -456,9 +456,7 @@ fn a_session_off_the_staff_reads_nothing_and_is_refused_without_the_hook() -> Ou
     let refused = hall.card("developer", false).err().map(|r| r.reason().to_owned());
     assert_eq!(
         refused.as_deref(),
-        Some(
-            "this session is not on the staff, and co hires no one: the manager gives its work to a member on the staff"
-        )
+        Some("this session is not on the staff: its manager puts it there with `co staff hire`")
     );
     Ok(())
 }

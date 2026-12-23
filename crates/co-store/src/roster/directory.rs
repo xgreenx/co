@@ -153,6 +153,18 @@ impl Directory {
         staff.find(|member| self.names.get(*member).is_some_and(|held| held == name))
     }
 
+    /// The session, other than `session`, that has `name` in an open task and no place on the staff: a hire under the
+    /// name would take its messages.
+    pub fn loses(&self, name: &str, session: &str) -> Option<&str> {
+        let at_work = |member: &String| self.roles.values().any(|members| members.contains(member));
+        self.names
+            .iter()
+            .filter(|(member, held)| *held == name && *member != session)
+            .map(|(member, _)| member)
+            .find(|member| !self.staff.contains(*member) && at_work(member))
+            .map(String::as_str)
+    }
+
     /// The session that answers for `member` now: when it left the staff, the standing member that has its name, if any
     /// does; else its own.
     pub fn heir<'a>(&'a self, member: &'a str) -> &'a str {
