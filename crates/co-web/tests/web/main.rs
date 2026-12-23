@@ -162,8 +162,9 @@ fn follows(moves: u64) -> String {
     )
 }
 
-/// The headers of a request that the proxy brings from the owner's device to the page's host.
-const OWNER: &str = "Host: page.test\r\nProxy-Login: owner@page.test\r\nX-Forwarded-For: 192.0.2.7\r\n";
+/// The headers of a request that the proxy brings from the owner's device: for a socket file it writes `Host` anew.
+const OWNER: &str =
+    "Host: localhost\r\nProxy-Host: page.test\r\nProxy-Login: owner@page.test\r\nX-Forwarded-For: 192.0.2.7\r\n";
 
 /// The cookie of the browser that is let in.
 fn cookie() -> String {
@@ -196,6 +197,7 @@ impl Page {
         let site = Site {
             host: "page.test".parse().expect("a host"),
             owner: "Owner@page.test".parse().expect("a login"),
+            asked: "Proxy-Host".parse().expect("a header"),
             login: "Proxy-Login".parse().expect("a header"),
             outside: "Proxy-Outside".parse().expect("a header"),
         };
@@ -350,16 +352,18 @@ fn a_request_with_a_body_is_refused() {
     }
 }
 
-/// Break: answer any `Host`, and a stranger's name that is led to this machine reads the page as its own.
+/// Breaks, each in turn: answer any host, and a stranger's name that is led to this machine reads the page as its own; or
+/// read `Host`, which the proxy writes anew, and the owner gets nothing.
 #[test]
 fn a_request_to_another_host_gets_nothing() {
     let page = Page::open();
     for host in [
         "",
-        "Host: stranger.test\r\n",
-        "Host: page.test.stranger.test\r\n",
-        "Host: page.test:8443\r\n",
-        "X-Forwarded-Host: page.test\r\n",
+        "Host: localhost\r\n",
+        "Host: page.test\r\n",
+        "Host: page.test\r\nProxy-Host: stranger.test\r\n",
+        "Host: localhost\r\nProxy-Host: page.test.stranger.test\r\n",
+        "Host: localhost\r\nProxy-Host: page.test:8443\r\n",
     ] {
         for path in ["/", "/answers/page.tasks", "/none"] {
             let owner = "Proxy-Login: owner@page.test\r\n";
@@ -371,9 +375,10 @@ fn a_request_to_another_host_gets_nothing() {
             );
         }
     }
-    let twice = page.send("GET / HTTP/1.1\r\nHost: page.test\r\nHost: stranger.test\r\n\r\n");
+    let twice = page.send("GET / HTTP/1.1\r\nProxy-Host: page.test\r\nProxy-Host: stranger.test\r\n\r\n");
     assert_eq!(twice.status, "HTTP/1.1 400 Bad Request");
-    let capitals = page.send("GET / HTTP/1.1\r\nHost: Page.Test\r\nproxy-login: owner@page.test\r\n\r\n");
+    let capitals =
+        page.send("GET / HTTP/1.1\r\nHost: localhost\r\nproxy-host: Page.Test\r\nproxy-login: owner@page.test\r\n\r\n");
     assert_eq!(capitals.status, "HTTP/1.1 200 OK");
 }
 
@@ -414,7 +419,10 @@ fn a_request_that_the_proxy_does_not_bring_from_the_owner_gets_nothing() {
         "Proxy-Login: owner@page.test\r\nProxy-Outside: ?1\r\n",
     ] {
         for start in ["GET / HTTP/1.1", "GET /look.css HTTP/1.1", "POST /door/knock HTTP/1.1"] {
-            let answer = page.send(&format!("{start}\r\nHost: page.test\r\n{headers}{}\r\n", cookie()));
+            let answer = page.send(&format!(
+                "{start}\r\nHost: localhost\r\nProxy-Host: page.test\r\n{headers}{}\r\n",
+                cookie()
+            ));
             assert_eq!(
                 (answer.status.as_str(), answer.body.as_str()),
                 ("HTTP/1.1 403 Forbidden", ""),

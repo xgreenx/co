@@ -413,30 +413,33 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
         fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{site}")).expect("the file");
         build.site()
     };
-    let site = |host: &str, owner: &str, login: &str, outside: &str| {
+    let site = |host: &str, owner: &str, asked: &str, login: &str, outside: &str| {
         read(&format!(
-            "[site]\nhost = {host:?}\nowner = {owner:?}\nlogin = {login:?}\noutside = {outside:?}\n"
+            "[site]\nhost = {host:?}\nowner = {owner:?}\nasked = {asked:?}\nlogin = {login:?}\noutside = {outside:?}\n"
         ))
     };
-    let (host, owner, login, outside) = ("mac.example:8443", "ada@example", "Proxy-Login", "Proxy-Outside");
+    let (host, owner) = ("mac.example:8443", "ada@example");
+    let (asked, login, outside) = ("Proxy-Host", "Proxy-Login", "Proxy-Outside");
     assert_eq!(read("").expect("the settings read"), None);
     assert_eq!(
-        site(host, owner, login, outside).expect("the settings read"),
+        site(host, owner, asked, login, outside).expect("the settings read"),
         Some(Site {
             host: id(host),
             owner: id(owner),
+            asked: id(asked),
             login: id(login),
             outside: id(outside),
         })
     );
     for refused in [
-        site("", owner, login, outside),
-        site("https://mac.example", owner, login, outside),
-        site(host, "", login, outside),
-        site(host, "ada example", login, outside),
-        site(host, owner, "", outside),
-        site(host, owner, login, ""),
-        site(host, owner, login, "Proxy-Outside:"),
+        site("", owner, asked, login, outside),
+        site("https://mac.example", owner, asked, login, outside),
+        site(host, "", asked, login, outside),
+        site(host, "ada example", asked, login, outside),
+        site(host, owner, "", login, outside),
+        site(host, owner, asked, "", outside),
+        site(host, owner, asked, login, ""),
+        site(host, owner, asked, login, "Proxy-Outside:"),
         read("[site]\nhost = \"mac.example\"\n"),
     ] {
         assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");

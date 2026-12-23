@@ -1,4 +1,4 @@
-//! `[site]` of `page.toml`: the address of the owner's page, its owner, and how the proxy before it names a sender.
+//! `[site]` of `page.toml`: the address of the owner's page, its owner, and how the proxy before it names both.
 
 use std::fmt;
 use std::ops::Deref;
@@ -6,9 +6,9 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
-/// Where the owner's page stands, and the headers by which its proxy says who sends a request.
+/// Where the owner's page stands, and the headers by which its proxy says who asks for what address.
 ///
-/// The proxy writes both headers itself, whatever the sender put there.
+/// The proxy writes each of these headers itself, whatever the sender put there.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Site {
@@ -16,6 +16,8 @@ pub struct Site {
     pub host: SiteName,
     /// The owner's login, as the proxy writes it.
     pub owner: SiteName,
+    /// The header with the host the browser asked for: `Host`, or another where the proxy writes its own name there.
+    pub asked: HeaderName,
     /// The header with the sender's login.
     pub login: HeaderName,
     /// The header that only a request from the open internet carries.
