@@ -1,0 +1,3 @@
+# The company's own texts that `co recall` searches, cut at their headings: files of the checkout, and folders whose
+# Markdown files count.
+guides = ["docs/keys.md"]

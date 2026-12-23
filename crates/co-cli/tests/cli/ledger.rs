@@ -13,7 +13,7 @@ use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, Verdict};
+use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, TaskId, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
@@ -44,6 +44,10 @@ const INFRA: &str = "https://github.com/acme/infra/pull/46";
 
 /// The issue the board lists as blocking.
 const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
+
+/// What ends every answer to a question.
+const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
+                         your team lead.\n";
 
 /// The review groups each PR's verdicts require.
 const GROUPS: [&[&str]; 2] = [&["developer"], &["security-auditor"]];
@@ -467,7 +471,7 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
     let printed = desk.recall(&["nit"], false)?;
     assert!(
         printed.starts_with(&format!(
-            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :4 - **Amended** ({OWNER}, 2026-11-04)"
+            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :3 - **D-122 The tea break** ({OWNER}, 2026-11-01)"
         )),
         "{printed}"
     );
@@ -480,17 +484,75 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
     );
     assert_eq!(
         desk.recall(&["nothing like this"], false)?,
-        format!("none: no record of {OWNER}'s words matches\n")
+        format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
     );
     assert_eq!(
         desk.recall(&["board on Friday"], false)?,
-        format!("none: no record of {OWNER}'s words matches\n")
+        format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
     );
     let all = desk.recall(&["board on Friday"], true)?;
     assert!(
         all.starts_with(&format!("{} (threads/pr-9.md) [exact phrase]\n", desk.task)),
         "{all}"
     );
+    Ok(())
+}
+
+/// `co recall` names the places in the company's own texts, the sample's `docs/keys.md`, that come nearest: each row
+/// under its headings, a comment in its code being none, with the file and the line. Break: leave the texts out, or
+/// weigh them among the tasks' rows, whose places they then take.
+#[test]
+fn recall_names_the_nearest_places_in_the_companys_own_texts() -> Outcome {
+    let printed = Desk::open().recall(&["who tells the locksmith of a lost key"], false)?;
+    assert!(
+        printed.contains(
+            "\nnearest in the company's own texts:\nA lost key (docs/keys.md) [3 of 4 words]\n    :7 1. Tell the front desk \
+             the same day.\nA lost key (docs/keys.md) [3 of 4 words]\n    :8 2. The locksmith changes the \
+             cylinder:\nA lost key (docs/keys.md) [3 of 4 words]\n    :10 ```sh # by its number,"
+        ),
+        "{printed}"
+    );
+    Ok(())
+}
+
+/// Every answer to a question ends with where else to look and whom to ask; a bare id is no question. Break: end a bare
+/// id's print with it too.
+#[test]
+fn recall_says_where_else_to_look() -> Outcome {
+    let desk = Desk::open();
+    let asked = desk.recall(&["who tells the locksmith of a lost key"], false)?;
+    assert!(asked.ends_with(NONE_FITS), "{asked}");
+    let named = desk.recall(&["D-004"], false)?;
+    assert!(!named.contains(NONE_FITS.trim()), "{named}");
+    Ok(())
+}
+
+/// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members: recall finds its rows and threads
+/// for them alone. Break: read every task's files for any caller.
+#[test]
+fn recall_leaves_out_a_task_that_stays_with_its_members() -> Outcome {
+    let desk = Desk::open();
+    let manager = session("local_manager");
+    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    let task = desk.folder.root().join("T-0008");
+    fs::write(task.join("plan.md"), "- The cellar key hangs behind the clock.\n")?;
+    fs::create_dir_all(task.join("threads"))?;
+    let thread = format!("{OWNER} (2026-11-20): \"move the cellar key\"\n");
+    fs::write(task.join("threads").join("pr-9.md"), thread)?;
+    let asked = |key: &str| {
+        let recall = RecallArgs {
+            terms: vec!["where is the cellar key".to_owned()],
+            all: true,
+            limit: 5,
+            topics: false,
+            repo: None,
+        };
+        desk.by(key, |office| recall.run(office, &desk.mail))
+    };
+    let member = asked("manager")?;
+    assert_eq!(member.matches("T-0008 ").count(), 2, "{member}");
+    let other = asked("developer")?;
+    assert!(!other.contains("cellar"), "{other}");
     Ok(())
 }
 
@@ -604,12 +666,14 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
     assert_eq!(found.matches("(message M-79100)").count(), 1, "{found}");
     assert_eq!(
         desk.recall(&["nothing like this"], true)?,
-        format!("none: no record of {OWNER}'s words matches\nmessages: only those to or from you were searched\n")
+        format!(
+            "none: no record of {OWNER}'s words matches\nmessages: only those to or from you were searched\n{NONE_FITS}"
+        )
     );
     assert_eq!(*desk.mail.asked.borrow(), [InboxAsk { all: true, after: None }; 3]);
     assert_eq!(
         desk.recall(&["nothing like this"], false)?,
-        format!("none: no record of {OWNER}'s words matches\n")
+        format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
     );
     assert_eq!(desk.mail.asked.borrow().len(), 3);
     Ok(())
@@ -928,7 +992,9 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
     let source = "  source: D-004, docs/decisions.md";
     let nearest = format!("the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n");
-    let more = format!("\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n");
+    let more = format!(
+        "\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n{NONE_FITS}"
+    );
     let decisions = printed.strip_prefix(&nearest).and_then(|rest| rest.strip_suffix(&more));
     assert!(decisions.is_some_and(|text| !text.is_empty()), "{printed}");
     assert!(
@@ -957,10 +1023,73 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         "{lock}"
     );
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";
-    for (unknown, said) in [("kubernetes", again), ("P-0002", "No note names it.")] {
+    for (unknown, said) in [
+        ("kubernetes", format!("{again}\n{NONE_FITS}")),
+        ("P-0002", "No note names it.\n".to_owned()),
+    ] {
         let printed = desk.recall(&[unknown], false)?;
-        assert!(printed.ends_with(&format!("\n\n{said}\n")), "{printed}");
+        assert!(printed.ends_with(&format!("\n\n{said}")), "{printed}");
     }
+    Ok(())
+}
+
+/// A decision that reaches a closed task alone prints for its members only, from recall, `co decision show` and
+/// `co decision list`; one the task records for the whole company prints for everybody. Break: leave the caller out of
+/// one of the three.
+#[test]
+fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
+    let desk = Desk::open();
+    let manager = session("local_manager");
+    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    let task: TaskId = "T-0008".parse()?;
+    let settled = |words: &str, settles: &str, reach: ReachFlags| DecisionAdd {
+        task: Some(task.clone()),
+        settles: settles.to_owned(),
+        reach,
+        ..decision(words)
+    };
+    let kept = settled("behind the clock", "the cellar key", reach("task", Some("all"), "task"));
+    desk.add("manager", kept)?;
+    let wide = settled("lock it", "the cellar door", reach("company", None, "replaced"));
+    desk.add("manager", wide)?;
+
+    let recalled = |key: &str| {
+        let recall = RecallArgs {
+            terms: vec!["cellar".to_owned()],
+            all: false,
+            limit: 5,
+            topics: false,
+            repo: None,
+        };
+        desk.by(key, |office| recall.run(office, &desk.mail))
+    };
+    let shown = |key: &str, id: &str| {
+        let show = DecisionShow {
+            id: id.parse().expect("an id"),
+        };
+        desk.by(key, |office| show.run(office))
+    };
+    let listed = |key: &str| {
+        let list = DecisionList {
+            task: Some(task.clone()),
+            row: None,
+            level: None,
+        };
+        desk.by(key, |office| list.run(office))
+    };
+    for printed in [recalled("manager")?, shown("manager", "P-0001")?, listed("manager")?] {
+        assert!(printed.contains("the cellar key"), "{printed}");
+    }
+    let other = recalled("developer")?;
+    assert!(
+        other.contains("the cellar door") && !other.contains("cellar key"),
+        "{other}"
+    );
+    let refused = |printed: Result<String, Refusal>| printed.map_err(|refusal| refusal.to_string());
+    let stays = |what: &str| Err(format!("{what} stays with the members of T-0008"));
+    assert_eq!(refused(shown("developer", "P-0001")), stays("P-0001"));
+    assert_eq!(refused(listed("developer")), stays("what is decided"));
+    assert!(shown("developer", "P-0002")?.contains("lock it"));
     Ok(())
 }
 

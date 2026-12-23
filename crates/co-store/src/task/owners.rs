@@ -329,8 +329,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// for the merge owner's move, or for [`Merges::owner`] to judge an approval GitHub still needs. A draft is its
     /// author's, whoever merges it. A PR whose base is another open PR's head waits on that PR: merged now, it would
     /// land in that PR's branch. GitHub reports BEHIND only where a branch rule requires an up-to-date branch, the one
-    /// case a PR merges main. `rebaseable` is false only for a PR GitHub cannot rebase in a repo that merges by rebase
-    /// alone, and counts once GitHub has computed the state: while it reads UNKNOWN, `canBeRebased` is false too.
+    /// case a PR merges main. A PR GitHub cannot rebase is its author's only in a repo that merges by rebase alone, and
+    /// once GitHub has computed the state: while it reads UNKNOWN, `canBeRebased` is false too.
     fn merge_stop(state: Option<&MergeState>) -> Option<Stop> {
         let state = state?;
         let settled = match state.state {
@@ -347,7 +347,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             Stop::Rests(format!("waits on {base}, its base, to merge first"))
         } else if matches!(state.status, MergeStatus::Dirty | MergeStatus::Behind) {
             Stop::Authors("merge main".to_owned())
-        } else if !state.rebaseable && state.status != MergeStatus::Unknown {
+        } else if !state.rebaseable && state.methods.rebase_alone() && state.status != MergeStatus::Unknown {
             Stop::Authors("open it again from main with its own commits: GitHub cannot rebase it".to_owned())
         } else if state.decision == Some(ReviewDecision::ChangesRequested) {
             Stop::Authors("answer the changes requested on GitHub".to_owned())

@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Refusal, Repo, Row, TaskId};
+use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Refusal, Row, TaskId};
 use co_github::{ByPr, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::queue::{Item, OpenRoute};
@@ -335,29 +335,9 @@ impl<'r> Merging<'r> {
                 }
             }
         }
-        merging.methods(github);
         let untold = at_merge.into_iter().filter(|url| merging.state(url).is_none());
         merging.untold = untold.collect();
         merging
-    }
-
-    /// Reads the merge methods of each repo with a PR GitHub cannot rebase, which counts as such only where the repo
-    /// merges by rebase alone, as the gate's merge method does: elsewhere a merge commit or a squash lands it, and so
-    /// it does where the methods do not read.
-    fn methods(&mut self, github: &dyn GitHub) {
-        let mut alone: BTreeMap<Repo, bool> = BTreeMap::new();
-        for (pr, state) in self.states.iter_mut().filter(|(_, state)| !state.rebaseable) {
-            let repo = &pr.repo;
-            let rebase_alone = *alone.entry(repo.clone()).or_insert_with(|| {
-                github
-                    .merge_methods(repo)
-                    .inspect_err(|error| {
-                        tracing::warn!(%error, %repo, "co_watch::next::Merging::methods: the merge methods did not read");
-                    })
-                    .is_ok_and(|methods| methods.rebase && !methods.merge)
-            });
-            state.rebaseable = !rebase_alone;
-        }
     }
 
     /// The PRs of `task` at their merge turn whose merge state GitHub did not tell.

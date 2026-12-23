@@ -13,7 +13,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, ask};
 use co_core::{
-    At, Build, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson, System,
+    At, Build, ClosedTasks, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson,
+    System,
 };
 use co_github::{Gh, GitHub};
 use co_ledger::Day;
@@ -23,9 +24,9 @@ use co_ledger::reminders::{self, Reminders};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
-use co_store::roster::{Directory, Session};
+use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
-use co_store::task::{TaskFile, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -60,9 +61,9 @@ pub enum LedgerArgs {
 /// `co recall`.
 #[derive(Debug, Args)]
 pub struct RecallArgs {
-    /// Words or an id. A quoted phrase also matches by its words; an exact phrase ranks first. Each hit ends with
-    /// what it holds, `[exact phrase]` or `[2 of 7 words]`: a hit on only some words is weak evidence that the
-    /// owner ruled.
+    /// Words or an id. A quoted phrase also matches by its words, whatever their endings; an exact phrase ranks first.
+    /// Four of five hits hold the owner's words, the fifth is the best row without them. Each says what it holds,
+    /// `[exact phrase]` or `[2 of 7 words]`: a hit on only some words is weak evidence that the owner ruled.
     #[arg(required_unless_present = "topics")]
     pub terms: Vec<String>,
     /// Also messages and threads, which only relay the owner; of the messages, only those to or from you.
@@ -139,6 +140,10 @@ const MESSAGES: &str = "messages";
 
 /// How many records a search prints, best first.
 const RECORDS: usize = 5;
+
+/// What ends every answer to a question: how well the records match does not tell whether one of them answers.
+const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
+your team lead.\n";
 
 /// What a `recall --all` that matched nothing adds: the daemon holds the mail and shows a member only its
 /// own, so a quote relayed to others is not searched.
@@ -242,6 +247,37 @@ pub struct Office<'o> {
     pub now: At,
 }
 
+/// The company's tasks and members, read once for a whole search, and the tasks that stay with their members.
+struct Staffed {
+    tasks: Vec<Task>,
+    directory: Directory,
+    closed: ClosedTasks,
+}
+
+impl Staffed {
+    /// The tasks and members of `store`, `build` naming the closed ones.
+    fn of(store: &Store, build: &Build) -> Result<Staffed, LedgerError> {
+        let tasks = store.tasks()?.tasks;
+        let directory = Directory::of(&tasks, &Roster::of(store)?);
+        Ok(Staffed {
+            tasks,
+            directory,
+            closed: build.closed_tasks()?,
+        })
+    }
+
+    /// Whether `session` may read what the task `id` keeps.
+    fn shows(&self, id: &str, session: &Session) -> bool {
+        let shows = |task| self.directory.shows(task, session, &self.closed);
+        self.closed.named(id).is_none() || self.task(id).is_some_and(shows)
+    }
+
+    /// The task `id`, when its log reads.
+    fn task(&self, id: &str) -> Option<&Task> {
+        self.tasks.iter().find(|task| task.id == id)
+    }
+}
+
 impl Office<'_> {
     /// The caller's name on the staff, or its session when it is no member.
     pub fn caller(&self) -> Result<String, LedgerError> {
@@ -253,15 +289,22 @@ impl Office<'_> {
     }
 
     /// The caller as recall sorts decisions for them: by the open tasks they are on, today.
-    fn asker(&self) -> Result<Asker<'_, Store>, LedgerError> {
-        let directory = Directory::load(self.store)?;
-        let me = directory.member(self.session);
-        let tasks = self.store.tasks()?.tasks;
-        let mine = tasks
+    fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, Store>, LedgerError> {
+        let me = staffed.directory.member(self.session);
+        let mine = staffed
+            .tasks
             .iter()
             .filter(|task| task.open() && me.is_some_and(|me| task.members.contains_key(me)));
         let moment = Moment::at(self.store, self.today());
         Ok(Asker::of(moment, mine, &self.build.projects()?))
+    }
+
+    /// Refused when `what` stays with the members of `task`, and the caller is none.
+    fn shown(&self, what: &str, task: &str) -> Result<(), LedgerError> {
+        match Staffed::of(self.store, self.build)?.shows(task, self.session) {
+            true => Ok(()),
+            false => Err(Refusal::new(format!("{what} stays with the members of {task}")).into()),
+        }
     }
 
     /// Today in UTC, against which each end of a decision is held.
@@ -285,15 +328,11 @@ impl Office<'_> {
     }
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
-    /// meetings, then with `mail` the messages, the store's own and then each of `mail` it does not hold, and each
-    /// task's review threads; and each task's title.
-    fn units(&self, mail: Option<&[Received]>) -> Result<(Vec<Unit>, BTreeMap<String, String>), LedgerError> {
-        let tasks: Vec<String> = self
-            .store
-            .folders()?
-            .into_iter()
-            .filter(|folder| folder.starts_with("T-"))
-            .collect();
+    /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
+    /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
+    fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, LedgerError> {
+        let shown = |id: &String| id.starts_with("T-") && staffed.shows(id, self.session);
+        let tasks: Vec<String> = self.store.folders()?.into_iter().filter(shown).collect();
         let mut titles = BTreeMap::new();
         for task in &tasks {
             titles.insert(
@@ -316,13 +355,14 @@ impl Office<'_> {
                 units.extend(Unit::of_file(task, &titles[task], file, &self.store.text(task, file)?));
             }
         }
+        units.extend(self.build.guides()?.iter().flat_map(Unit::of_guide));
         if let Some(mail) = mail {
             let logged = Unit::of_messages(&self.store.read_log(MESSAGES)?)?;
             let held: HashSet<String> = logged.iter().map(|unit| unit.file.clone()).collect();
             units.extend(logged);
             units.extend(
                 mail.iter()
-                    .map(|received| {
+                    .flat_map(|received| {
                         let envelope = &received.message.envelope;
                         let heading = format!("{} to {}", envelope.name, envelope.address);
                         Unit::of_message(&envelope.id.to_string(), &heading, &received.message.text)
@@ -343,11 +383,11 @@ impl Office<'_> {
                 threads.sort();
                 for name in threads {
                     let text = self.store.text_at(&format!("{task}/threads/{name}"))?;
-                    units.push(Unit::of_thread(task, &name, &text));
+                    units.extend(Unit::of_thread(task, &name, &text));
                 }
             }
         }
-        Ok((units, titles))
+        Ok(units)
     }
 
     /// Whether the owner, rather than a team lead, merges `pr` at its merge turn, by the merge table.
@@ -357,9 +397,9 @@ impl Office<'_> {
 }
 
 impl RecallArgs {
-    /// The member's live note nearest to these terms. Then the records that carry the owner's words on them, best first,
-    /// `limit` of them; with `all`, the caller's mail too, every message to or from it that `daemon` holds. Then the
-    /// other notes near them.
+    /// The member's live note nearest to these terms. Then the `limit` best records, four of five with the owner's words
+    /// on them, and the nearest places in the company's own texts; with `all`, the caller's mail too, every message to or
+    /// from it that `daemon` holds. Then the other notes near them, and whom to ask where none of it answers.
     pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, LedgerError> {
         let known = Known::of(office.store, office.session, office.home)?;
         if self.topics {
@@ -371,16 +411,19 @@ impl RecallArgs {
             .all
             .then(|| daemon::ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
-        let (units, titles) = office.units(mail.as_deref())?;
-        let ledger = Ledger::of(office.store)?;
-        let title = |task: &str| titles.get(task).cloned().unwrap_or_default();
-        let hits = recall.search(&ledger, &units, title, &office.asker()?);
+        let staffed = Staffed::of(office.store, office.build)?;
+        let units = office.units(&staffed, mail.as_deref())?;
+        let ledger = Ledger::of(office.store)?.shown(|task| staffed.shows(task, office.session));
+        let hits = recall.search(&ledger, &units, &office.asker(&staffed)?, self.limit);
         let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
-        let mut printed = notes.nearest + &hits.text(self.limit);
+        let mut printed = notes.nearest + &hits.to_string();
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);
         }
         printed.push_str(&notes.rest);
+        if hits.asks() {
+            printed.push_str(NONE_FITS);
+        }
         Ok(printed)
     }
 }

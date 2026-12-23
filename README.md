@@ -29,7 +29,9 @@ A member hears of a message from `co msg wait`, which its card has it run in the
 
 ## Build
 
-You need macOS or Linux, git and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`.
+You need git and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. Git needs your `user.name` and `user.email`: `co` commits too.
+
+A company runs on macOS. On Linux `co` builds and its tests run, but it knows no Claude Code session there, so its commands refuse.
 
 ```sh
 cargo build --locked -p co-cli
@@ -72,7 +74,7 @@ target/debug/co task list
 cat "$CO_STORE/T-0002/status.md"
 ```
 
-`route` answers the sample's triage questions. "Yes" to `unknown` sends the task to discovery before anybody plans it.
+`route` answers the sample's triage questions. "Yes" to `unknown` sends the task to discovery before anybody plans it. The sample has no `origin`, so `task list` ends by saying what is unpublished.
 
 ## Set up a company
 
@@ -91,17 +93,20 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
+| `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `harness.toml` | the members that run another vendor's program |
 
 1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
    - **The owner's GitHub login,** `login` of `company.toml`: `creator` in `issues.toml`.
-   - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`.
+   - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`. Delete the rows of those you have no counterpart for: a table takes each repository once.
    - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`. Without an App, delete the file: `co` then asks for none of its settings. A member that runs another vendor's program (`harness.toml`) does not start without it.
-   - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there.
+   - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. Make the folder `work` names: the members' clones go there, and `clones` in `approvals.toml` names it too.
    - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks.
-   - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml` and `projects.toml`; keep the files.
+   - **Your own texts:** `guides` in `recall.toml`.
+   - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml`, `projects.toml` and `harness.toml`; keep the files. The `rust` rule in `triggers.toml` says a file of rules: name your own there, or take `file` out.
+   - **The sample's tasks:** write `T-0001`, your first one, for `task` in `reviews.toml` and `history_task` in `company.toml`. In `notes.toml` write `task = ""` and `closed = []`.
    - **The roles:** `co` knows nine by name, so keep them in `roles.toml`: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name.
-   - **What is left:** `grep -rniE 'ada|acme' build` finds it.
+   - **What is left:** `grep -rnwiE 'ada|acme' build` finds it. The `commit` in `roles.toml` comes with the role prompts, step 3.
 2. **Program:** build it with your settings and put it into the company's `bin`, where the members' texts name it. It reads the other files from the folder `CO_BUILD` at run time, so keep that folder in place.
    ```sh
    export CO_SETTINGS=/path/to/company/build/company.toml CO_BUILD=/path/to/company/build
@@ -109,15 +114,22 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    mkdir -p /path/to/company/bin && cp target/release/co /path/to/company/bin/co
    /path/to/company/bin/co settings
    ```
-   `co settings` reads the files the daemon needs and names the first that is wrong. Build again after a change of `company.toml`.
-3. **Task store:** commit the settings and push them to `origin`'s branch `main`, then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
+   `co settings` reads the settings and names the first that is wrong. Build again after a change of `company.toml`.
+
+   Keep the program and the prompts' exports out of git: put `/bin/co` and `/personality/` into `.gitignore`.
+3. **Role prompts:** they come from a second repository, `[personality] repo` in `roles.toml`, at the commit named there. That repository holds `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each role's `card`, and the files that `read` and `[[personality.start]]` name. `docs/org.md` has one row for each card, which goes into that role's prompt. A role with a `text` uses that file of yours instead of its card.
+
+   Git fetches that commit from GitHub, so push it first. In `roles.toml`, `heading` of `[[personality.start]]` is a heading of your own file, and the rows of `[common] read` go into every prompt. Then `bin/co roles gen` writes the prompts to `.claude/agents`.
+4. **Task store:** commit `.gitignore`, `build`, `docs` and `.claude`, and push them to `origin`'s branch `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
    bin/co task new --repo your-org/your-repo "Set up the company"
    git -C .tasks push -u origin tasks
    ```
    Fill in the goal, the constraints and the definition of done in the task's `intake.md`: a member reads them first.
-4. **Daemon:** keep `co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command.
-5. **GitHub App:** two small programs, both executable, let git and `gh` act as your App. Each write to the tasks then publishes itself; without the App, push `.tasks` by hand.
+5. **Daemon:** keep `bin/co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command.
+
+   `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. Sign in with `claude` itself: a wake gets no key or token from your environment.
+6. **GitHub App:** two small programs, both executable, let git and `gh` act as your App. Each write to the tasks then publishes itself; without the App, push `.tasks` by hand.
    ```sh
    #!/bin/sh
    # bin/gh-app: git's credential helper
@@ -128,18 +140,20 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    # bin/shims/gh: stands before the real gh on a session's PATH
    exec "$(dirname "$0")/../co" gh-app gh "$@"
    ```
-6. **Role prompts:** they come from a second repository, `[personality] repo` in `roles.toml`, at the commit named there. `co roles gen` writes them to `.claude/agents`. Commit that folder to `main` and push it: a member reads its prompt from the commit its card names, never from the files beside it. That repository holds `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each role's `card`, and the files that `read` and `[[personality.start]]` name. `docs/org.md` has one row for each card, which goes into that role's prompt. A role with a `text` uses that file of yours instead of its card.
 7. **Sessions:** `co hook settings` prints what ties a Claude Code session to `co`: the hooks, and git's settings for the App in `env`. With a `.claude/settings.json` of your own there, add these keys to it in place of the command below. At each start of a session `co shims` names what is missing.
    ```sh
    mkdir -p .claude && bin/co hook settings > .claude/settings.json
    ```
-8. **A second member:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it:
+   Commit and push it, with the two programs of step 6: a member in another clone or worktree has no hooks without them.
+8. **A second member:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it. Its id is what `echo ${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}` prints in it:
    ```sh
    bin/co staff hire <its session id> developer --name dev-1
    bin/co assign T-0001 developer <its session id> --name dev-1
    echo "Say in one line that you are here." | bin/co msg send dev-1 --body-file -
    ```
    It gets both messages at its next prompt, and its card, `co staff card`, at each start.
+
+   Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
 
 ## Test
 

@@ -321,7 +321,7 @@ impl RingState {
     ) {
         let mut newest: BTreeMap<CompanySession, &SessionRecord> = BTreeMap::new();
         for record in records.0.iter().filter(|record| alive(record)) {
-            let Some(member) = record.host_session_id.as_deref().and_then(|host| host.parse().ok()) else {
+            let Some(member) = record.session().and_then(|session| session.parse().ok()) else {
                 continue;
             };
             let newer = newest
@@ -467,7 +467,7 @@ impl Ringer {
         kept.state.note(
             &records,
             |record| self.processes.alive(record),
-            |member| staff.is_claude(member),
+            |member| staff.is_member(member) && staff.is_claude(member),
         );
         for Due { name, session, ids } in due {
             let name = name.clone();
@@ -971,7 +971,14 @@ impl Kept {
             }
             Err(end) => {
                 self.forget(wake);
-                if matches!(end, WakeEnd::Failed(_)) && !held {
+                if let WakeEnd::Failed(why) = &end
+                    && !held
+                {
+                    tracing::warn!(
+                        member = wake.member.as_str(),
+                        why,
+                        "co_watch::ring: the wake failed; the member's messages wake it again after a wait"
+                    );
                     self.failed.insert(wake.member.clone(), now);
                 }
                 Ran::Ended(end)

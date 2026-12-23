@@ -49,6 +49,16 @@ pub const HOST_SESSION: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 /// The first bytes of bin/shims/gh and bin/shims/git carry this marker, so a PATH entry holding them is skipped.
 const SHIM_MARKER: &[u8] = b"co shim";
 
+/// The folder of the system's own programs. Its `git` on macOS is a stub, which looks up the developer tools' git at
+/// each start and takes twice git's own start over it.
+const SYSTEM_BIN: &str = "/usr/bin";
+
+/// Where `xcode-select -s` links the developer folder it is told to use.
+const SELECTED: &str = "/var/db/xcode_select_link";
+
+/// The developer folder macOS uses while none is selected.
+const XCODE: &str = "/Applications/Xcode.app/Contents/Developer";
+
 /// What git calls a repository's own: the variables that point git at another repository, index, object store or
 /// ref namespace than the folder's. Git sets them for a hook and for all a hook starts.
 const REPOSITORY: [&str; 15] = [
@@ -167,8 +177,8 @@ pub struct SessionRecord {
     pub updated_at: Option<i64>,
     /// `busy` while its claude runs a turn.
     pub status: Option<String>,
-    /// The conversations it ran before, each left by a `/clear` or a resume; none where claude writes them in a shape
-    /// co does not read, so a change of theirs hides no session.
+    /// The names a person gave its session and changed later; a `/clear` alone adds none. None where claude writes them
+    /// in a shape co does not read, so a change of theirs hides no session.
     #[serde(
         default,
         deserialize_with = "FormerName::known",
@@ -177,11 +187,11 @@ pub struct SessionRecord {
     pub former_names: Vec<FormerName>,
 }
 
-/// A conversation a claude ran before the one it runs now.
+/// A name a session had, with the conversation it was given in: the one the session runs, or one before a `/clear`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormerName {
-    /// Its id.
+    /// That conversation's id.
     pub session_id: Option<String>,
 }
 
@@ -202,7 +212,7 @@ impl SessionRecords {
         serde_json::from_slice(&fs::read(self.0.join(format!("{}.json", pid.0))).ok()?).ok()
     }
 
-    /// The Claude conversations `member`'s processes ran: the one each runs, and those it ran before.
+    /// The Claude conversations the records of `member`'s processes name ([`SessionRecord::conversations`]).
     pub fn conversations_of(&self, member: &str) -> BTreeSet<String> {
         let records = self.all().0;
         let mine = records.iter().filter(|record| record.runs_for(member));
@@ -307,17 +317,32 @@ impl Env {
         Env(env::vars_os().collect())
     }
 
-    /// The environment for the gh and git co runs itself, which its shims would judge again: PATH without the
-    /// folders that hold a company shim.
-    pub fn real(mut self) -> Env {
+    /// The environment for the gh and git co runs itself: [`Env::real_with`] the developer tools this machine uses.
+    pub fn real(self) -> Env {
+        let developer = fs::read_link(SELECTED).unwrap_or_else(|_| PathBuf::from(XCODE));
+        self.real_with(&developer.join("usr/bin"))
+    }
+
+    /// PATH without the folders that hold a company shim, which would judge co's own gh and git again; and `tools`,
+    /// where it holds a git, once and right before `/usr/bin`, so git starts without the system's stub.
+    pub fn real_with(mut self, tools: &Path) -> Env {
         let path = self
             .0
             .get(OsStr::new("PATH"))
             .cloned()
             .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
+        let mut dirs: Vec<PathBuf> = env::split_paths(&path)
+            .filter(|d| !["gh", "git"].iter().any(|t| d.join(t).is_shim()))
+            .collect();
+        let system = dirs.iter().position(|d| d == Path::new(SYSTEM_BIN));
+        if let Some(system) = system
+            && !dirs.iter().any(|d| d == tools)
+            && tools.join("git").is_file()
+        {
+            dirs.insert(system, tools.to_owned());
+        }
         let mut kept = OsString::new();
-        let dirs = env::split_paths(&path).filter(|d| !["gh", "git"].iter().any(|t| d.join(t).is_shim()));
-        for (n, dir) in dirs.enumerate() {
+        for (n, dir) in dirs.into_iter().enumerate() {
             if n > 0 {
                 kept.push(":");
             }

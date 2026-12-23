@@ -3,9 +3,9 @@
 //! The ledger is one log outside every task, `decisions/events.jsonl` on the tasks branch; `co decision add` appends a
 //! decision to it, and `co decision fix` a corrected time that every read applies over the decision's own row. A later
 //! row also says for whom a decision holds, or ends it; whether it holds is asked of a [`Moment`], never stored. `co
-//! recall` prints the decision or `docs/decisions.md` entry a bare id names first, whole, then searches the ledger with
-//! `docs/decisions.md`, then the task files, then meetings, and with `--all` the messages and threads, by each term as
-//! a phrase and by its words, and prints the owner's lines from each hit.
+//! recall` prints the decision or `docs/decisions.md` entry a bare id names first, whole, then the best of the ledger,
+//! `docs/decisions.md` and the rows of the task files and meetings, with `--all` of the messages and threads too, by
+//! each term as a phrase and by its words: four with the owner's words, then one without.
 
 mod asker;
 mod near;
@@ -18,7 +18,7 @@ mod source;
 pub use asker::Asker;
 pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
 pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
-pub use recall::{Hit, Hits, Recall, Tier, Unit};
+pub use recall::{Hits, Numbered, Recall, Tier, Unit};
 pub use said::{Said, SaidError};
 pub use source::{Source, SourceError};
 
@@ -108,11 +108,13 @@ pub struct Sorting {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked(Draft);
 
-/// The current decisions by id, each superseded one under the id that replaced it, and how many were ever added.
+/// The current decisions by id, each superseded one under the id that replaced it and with the id of its successor, and
+/// how many were ever added.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ledger {
     current: BTreeMap<DecisionId, Decision>,
     replaced: BTreeMap<DecisionId, Vec<Decision>>,
+    successors: BTreeMap<DecisionId, DecisionId>,
     ended: BTreeMap<DecisionId, String>,
     added: u32,
 }
@@ -170,6 +172,16 @@ impl From<CheckError> for Refusal {
 }
 
 impl Decision {
+    /// The one task it holds for, which is the one that records it until somebody sorts it; none for one that reaches
+    /// further.
+    pub fn reaches_only(&self) -> Option<&str> {
+        match self.reach.as_ref().map(Reach::level) {
+            Some(Level::Task { task, .. }) => Some(task.as_str()),
+            Some(Level::Repository(_) | Level::Project(_) | Level::Company) => None,
+            None => self.task.as_deref(),
+        }
+    }
+
     /// The ledger line `co recall` prints.
     pub fn line(&self) -> String {
         format!(
@@ -252,13 +264,18 @@ impl FromStr for Ledger {
                 replaced.insert(decision.id, chain);
             }
         }
-        let gone: BTreeSet<DecisionId> = every.values().filter_map(|d| d.supersedes).collect();
+        let successors: BTreeMap<DecisionId, DecisionId> =
+            every.values().filter_map(|d| Some((d.supersedes?, d.id))).collect();
         #[expect(clippy::expect_used, reason = "no ledger holds 2^32 decisions")]
         let added = u32::try_from(every.len()).expect("a ledger holds fewer than 2^32 decisions");
-        let current = every.into_iter().filter(|(id, _)| !gone.contains(id)).collect();
+        let current = every
+            .into_iter()
+            .filter(|(id, _)| !successors.contains_key(id))
+            .collect();
         Ok(Ledger {
             current,
             replaced,
+            successors,
             ended,
             added,
         })
@@ -269,6 +286,17 @@ impl Ledger {
     /// The decisions the store's log records.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Ledger, LogError> {
         LOG.text(tasks)?.parse()
+    }
+
+    /// It without the decisions, current or replaced, that reach only a task `shows` refuses. One that such a
+    /// decision replaced stays over.
+    pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Ledger {
+        let kept = |decision: &Decision| decision.reaches_only().is_none_or(&shows);
+        self.current.retain(|_, decision| kept(decision));
+        for older in self.replaced.values_mut() {
+            older.retain(kept);
+        }
+        self
     }
 
     /// The current decisions, in the order they were added.
@@ -444,10 +472,8 @@ impl Ledger {
 
     /// Whether `decision` holds at `moment`, or why it is over.
     pub fn hold(&self, decision: &Decision, moment: &Moment<'_, impl Tasks + ?Sized>) -> Hold {
-        if !self.current.contains_key(&decision.id)
-            && let Some(new) = self.replacing(decision.id).first()
-        {
-            return Hold::Over(Over::Replaced(new.id));
+        if let Some(new) = self.successors.get(&decision.id) {
+            return Hold::Over(Over::Replaced(*new));
         }
         if let Some(why) = self.ended.get(&decision.id) {
             return Hold::Over(Over::Ended(why.clone()));

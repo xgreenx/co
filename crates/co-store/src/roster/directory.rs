@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use co_core::{CompanySession, MANAGER, MemberName, Refusal, SessionRecord, SessionRecords};
+use co_core::{ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, SessionRecord, SessionRecords};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -145,6 +145,15 @@ impl Directory {
             name,
             heir: self.standing(name),
         })
+    }
+
+    /// Whether `session` may read the texts of `task`: anybody, but for a task `closed` holds, which stays with its
+    /// members, less those that left the staff.
+    pub fn shows(&self, task: &Task, session: &Session, closed: &ClosedTasks) -> bool {
+        closed.named(&task.id).is_none()
+            || task
+                .member_of(session)
+                .is_some_and(|member| self.left(member).is_none())
     }
 
     /// The standing member named `name`.

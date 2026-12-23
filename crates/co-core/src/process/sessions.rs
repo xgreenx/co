@@ -73,7 +73,16 @@ impl SessionRecord {
             .any(|id| id.as_deref() == Some(member))
     }
 
-    /// The Claude conversations its process ran: the one it runs, then those it ran before.
+    /// The session a member it runs for has: the app's, else the conversation of a session no app started.
+    pub fn session(&self) -> Option<&str> {
+        [&self.host_session_id, &self.session_id]
+            .into_iter()
+            .filter_map(|id| id.as_deref())
+            .find(|id| !id.is_empty())
+    }
+
+    /// The Claude conversations it names: the one its process runs, then those its former names were given in. One that
+    /// a `/clear` left is missing unless its session was renamed in it and again later.
     pub fn conversations(&self) -> impl Iterator<Item = &str> {
         iter::once(&self.session_id)
             .chain(self.former_names.iter().map(|name| &name.session_id))
@@ -127,14 +136,10 @@ impl Sessions {
         (mine, claude)
     }
 
-    /// The state of the member whose app session id is `host`: working or idle by its live records, which `alive`
+    /// The state of the member whose session is `member`: working or idle by its live records, which `alive`
     /// tells, else headless when it `woke`, else down.
-    pub fn presence(&self, host: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Presence {
-        let live: Vec<&SessionRecord> = self
-            .0
-            .iter()
-            .filter(|r| r.host_session_id.as_deref() == Some(host) && alive(r))
-            .collect();
+    pub fn presence(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Presence {
+        let live: Vec<&SessionRecord> = self.0.iter().filter(|r| r.runs_for(member) && alive(r)).collect();
         match live.as_slice() {
             [] if woke => Presence::Headless,
             [] => Presence::Down,
