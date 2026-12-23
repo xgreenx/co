@@ -83,7 +83,7 @@ impl Desk {
             log: Vec::new(),
         };
         let folder = tasks.suite().root().join("messages");
-        let mailroom = Mailroom::start(&folder, &history, NOW.parse().expect("a moment")).expect("a mailroom");
+        let mailroom = Mailroom::start(&folder, &history, at("2026-12-20T10:00:00+00:00")).expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
         // Two jobs, the second after a person's approval; run 7 was tried twice.
         let job = |attempt, name: &str, status: RunStatus, conclusion| JobAttempt {
