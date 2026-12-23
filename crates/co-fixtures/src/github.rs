@@ -13,7 +13,7 @@ use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
     Head, Issue, IssueText, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merger,
-    Note, PinState, Posted, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
+    Note, PinState, PostId, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -83,7 +83,7 @@ pub struct FakeGitHub {
     /// How often a conversation was read whole.
     pub conversation_reads: AtomicUsize,
     /// What the repository's own people posted, of what is asked for alone.
-    pub by_insiders: BTreeSet<Posted>,
+    pub by_insiders: BTreeSet<PostId>,
     /// How often one post was asked for its writer.
     pub writer_reads: AtomicUsize,
     /// Each repository's merge methods, lowercase; others allow all three.
@@ -698,7 +698,7 @@ impl GitHub for FakeGitHub {
         Ok(self.posted.get(&pr.to_string()).cloned().unwrap_or_default())
     }
 
-    fn by_insider(&self, _: &PullRequestRef, posted: Posted) -> Result<bool> {
+    fn by_insider(&self, _: &PullRequestRef, posted: PostId) -> Result<bool> {
         self.writer_reads.fetch_add(1, Ordering::Relaxed);
         Ok(self.by_insiders.contains(&posted))
     }

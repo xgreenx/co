@@ -16,7 +16,7 @@ use crate::github::listed::{Listed, NewestPr, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, Posted, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Note, PostId, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
     Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, RunJob,
@@ -340,7 +340,7 @@ impl GitHub for Gh {
         Ok(comments.into_iter().map(Note::from).collect())
     }
 
-    fn by_insider(&self, pr: &PullRequestRef, posted: Posted) -> Result<bool> {
+    fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool> {
         Ok(self.api.rest::<WrittenBy>(&posted.route(pr))?.inside())
     }
 

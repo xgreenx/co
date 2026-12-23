@@ -8,7 +8,7 @@ use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_github::{
-    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note, Posted,
+    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note, PostId,
     PullRequest, ReviewDecision, ReviewState, RollupState,
 };
 
@@ -579,9 +579,9 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
 fn one_post_s_writer_is_read_where_it_stands() {
     let line = r#"{"user": {"login": "bo", "type": "User"}, "author_association": "MEMBER"}"#;
     for (posted, route, link) in [
-        (Posted::Comment(5), "issues/comments/5", "issuecomment-5"),
-        (Posted::Inline(5), "pulls/comments/5", "discussion_r5"),
-        (Posted::Review(5), "pulls/114/reviews/5", "pullrequestreview-5"),
+        (PostId::Comment(5), "issues/comments/5", "issuecomment-5"),
+        (PostId::Inline(5), "pulls/comments/5", "discussion_r5"),
+        (PostId::Review(5), "pulls/114/reviews/5", "pullrequestreview-5"),
     ] {
         let script = ScriptedGh::new(&[Answer::ok(line)]);
         let pr = reference(READABLE);

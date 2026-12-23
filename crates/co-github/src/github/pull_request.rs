@@ -81,7 +81,7 @@ impl WrittenBy {
 /// What an account wrote on a pull request, by GitHub's number for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Posted {
+pub enum PostId {
     /// A comment on the conversation.
     Comment(u64),
     /// A comment on a line of the change.
@@ -90,7 +90,7 @@ pub enum Posted {
     Review(u64),
 }
 
-impl Posted {
+impl PostId {
     /// Its link on `pr`.
     pub fn on(self, pr: &PullRequestRef) -> String {
         match self {

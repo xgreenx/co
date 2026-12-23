@@ -5,7 +5,7 @@
 use crate::event::{By, GitHubEvent, OutsidePost};
 use crate::hook::delivery::{Delivery, Kind};
 use co_core::{Repo, Sha};
-use co_github::{Posted, WrittenBy};
+use co_github::{PostId, WrittenBy};
 use serde::Deserialize;
 
 /// The fields of a delivery's JSON body the listener reads.
@@ -40,7 +40,7 @@ struct Wrote {
 
 impl Wrote {
     /// What it is to the daemon as `posted` on a repository, unless one of the repository's own people wrote it.
-    fn outside(&self, posted: impl FnOnce(u64) -> Posted) -> Option<OutsidePost> {
+    fn outside(&self, posted: impl FnOnce(u64) -> PostId) -> Option<OutsidePost> {
         (!self.writer.inside()).then(|| OutsidePost {
             posted: posted(self.id),
             by: By::of(&self.writer),
@@ -95,9 +95,9 @@ impl Payload {
         // Only its own people reach a private repository.
         let outside = match kind {
             _ if private => None,
-            Kind::IssueComment => self.comment?.outside(Posted::Comment),
-            Kind::PullRequestReviewComment => self.comment?.outside(Posted::Inline),
-            Kind::PullRequestReview => self.review?.outside(Posted::Review),
+            Kind::IssueComment => self.comment?.outside(PostId::Comment),
+            Kind::PullRequestReviewComment => self.comment?.outside(PostId::Inline),
+            Kind::PullRequestReview => self.review?.outside(PostId::Review),
             _ => None,
         };
         let (number, head) = match kind {

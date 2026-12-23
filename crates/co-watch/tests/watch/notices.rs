@@ -12,7 +12,7 @@ use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, Ci, Compare, GitHubReview, Head, Issue, IssueText, Login, Note, Posted,
+    ActionsRun, Activity, Asked, Association, Ci, Compare, GitHubReview, Head, Issue, IssueText, Login, Note, PostId,
     ReviewState, RollupState, RunEvent, RunStatus, SearchHit, SearchKind, Settlement,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
@@ -391,7 +391,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
         number: Some(9),
         head: None,
         outside: Some(OutsidePost {
-            posted: Posted::Comment(id),
+            posted: PostId::Comment(id),
             by,
         }),
     };
@@ -2283,7 +2283,7 @@ fn comments_from_outside_give_one_link_an_hour_and_no_read() {
 #[test]
 fn a_contributor_is_asked_about_once_and_heard_as_a_member_when_it_is_one() {
     let github = FakeGitHub {
-        by_insiders: [Posted::Comment(1)].into(),
+        by_insiders: [PostId::Comment(1)].into(),
         conversations: conversation(vec![comment("bo", 1)]),
         ..merged()
     };

@@ -3,7 +3,7 @@
 use crate::hook::{Delivery, Kind};
 use co_core::daemon::Route;
 use co_core::{MemberName, Refusal, Repo, Sha};
-use co_github::{Posted, WrittenBy};
+use co_github::{PostId, WrittenBy};
 use co_messages::envelope::MessageId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -64,7 +64,7 @@ pub struct GitHubEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsidePost {
     /// The comment or the review.
-    pub posted: Posted,
+    pub posted: PostId,
     /// Who wrote it.
     pub by: By,
 }

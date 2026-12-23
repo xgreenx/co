@@ -22,7 +22,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_command::ghapp::{
     Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, GhApp, Http, InstallationToken, JwtHead, LEFT, Mint,
-    Operation, Permissions, Scoped, TokenAsk, Told, Waits,
+    Operation, Permissions, Scoped, Signals, TokenAsk, Waits,
 };
 use co_command::git::GitSettings;
 use co_core::company::{CHECKOUT, OWNER};
@@ -943,7 +943,7 @@ struct Deliveries {
     asked: RefCell<Vec<u64>>,
     /// When each ask read the first page.
     asks: RefCell<Vec<Instant>>,
-    /// Told that events were missed at each of the first so many asks.
+    /// Signals that events were missed at each of the first so many asks.
     missing: RefCell<(usize, Option<SyncSender<()>>)>,
 }
 
@@ -1142,7 +1142,7 @@ fn a_hundred_words_of_missed_events_are_one_ask_after_the_wait() {
         longest: Duration::from_millis(20),
     };
 
-    app.follow(&asked, &Told { arrived, missed }, waits);
+    app.follow(&asked, &Signals { arrived, missed }, waits);
 
     let asks = github.asks.borrow();
     assert_eq!(asks.len(), 2, "the start's and one more");
@@ -1163,7 +1163,7 @@ fn the_wait_doubles_up_to_the_longest_while_events_go_on_being_missed() {
         longest: Duration::from_millis(40),
     };
 
-    app.follow(&asked, &Told { arrived, missed }, waits);
+    app.follow(&asked, &Signals { arrived, missed }, waits);
 
     let asks = github.asks.borrow();
     let waited = asks.windows(2).map(|pair| pair[1] - pair[0]);

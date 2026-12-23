@@ -41,7 +41,7 @@ impl Waits {
 }
 
 /// What the App waits on to ask for failed deliveries again.
-pub struct Told {
+pub struct Signals {
     /// Each event the listener hands on, at which a failed ask runs again.
     pub arrived: Receiver<()>,
     /// Each word of the listener's that it may have missed some, on a channel of one place.
@@ -107,14 +107,14 @@ impl<H: Http, C: Clock> App<H, C> {
         clippy::disallowed_methods,
         reason = "nothing announces that GitHub gave up on an attempt; it does so in a time of its own"
     )]
-    pub fn follow(&self, asked: &Asked, told: &Told, waits: Waits) {
-        self.bring(asked, &told.arrived);
-        while told.missed.recv().is_ok() {
+    pub fn follow(&self, asked: &Asked, signals: &Signals, waits: Waits) {
+        self.bring(asked, &signals.arrived);
+        while signals.missed.recv().is_ok() {
             let mut wait = waits.first;
             loop {
                 thread::sleep(wait);
-                self.bring(asked, &told.arrived);
-                match told.missed.recv_timeout(waits.longest) {
+                self.bring(asked, &signals.arrived);
+                match signals.missed.recv_timeout(waits.longest) {
                     Ok(()) => wait = (wait * 2).min(waits.longest),
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return,
