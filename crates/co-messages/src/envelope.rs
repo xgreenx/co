@@ -148,8 +148,9 @@ pub struct Received {
 }
 
 impl Received {
-    /// `sent` as a session receives it, each recipient labelled by `label`; the owner, whom an answer goes to, is none. A recipient the log names by no session, an
-    /// old task row keyed by a name, is left out of `to` and the labels, with a warning naming it.
+    /// `sent` as a session receives it, each recipient labelled by `label`; the owner, whom an answer goes to, is none.
+    /// A recipient the log names by no session, an old task row keyed by a name, is left out of `to` and the labels,
+    /// with a warning naming it.
     pub fn of(sent: &Sent, label: impl Fn(&str) -> String) -> Result<Received, SenderError> {
         let sender: Sender = sent.sender.parse()?;
         let (to, labels) = sent
