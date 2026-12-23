@@ -438,8 +438,10 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
 /// checks to the author alone, or read those of another head as this one's.
 #[test]
 fn a_merge_line_says_how_the_required_checks_stand() {
+    /// What a case changes in the checks of a head whose checks run.
+    type Change = fn(&mut Ci);
     const HELD: &str = "the manager can't merge this yet\n";
-    let told = |name: &str, change: fn(&mut Ci)| {
+    let told = |name: &str, change: Change| {
         line_told(name, "Reviewed.\n", move |github, url, head| {
             github.add(url, "", &["src/main.rs"]);
             let mut ci = ci_at(head, Some(RollupState::Pending), "feature", "main");
@@ -447,7 +449,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
             github.ci.insert(url.to_owned(), ci);
         })
     };
-    let cases: [(&str, fn(&mut Ci), &str, &str); 5] = [
+    let cases: [(&str, Change, &str, &str); 5] = [
         (
             "checks-red",
             |ci| ci.failing = vec!["ci".to_owned()],
