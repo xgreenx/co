@@ -51,9 +51,10 @@ impl Company<'_> {
             Act::Merge {
                 pr,
                 head,
+                base,
                 how,
                 approves,
-            } => (pr, head, Some(*how), *approves),
+            } => (pr, head, Some((base, *how)), *approves),
             Act::Approve { pr, head } => (pr, head, None, true),
             Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::ApproveRun { .. } | Act::PublishRelease { .. } => {
                 return Ok(None);
@@ -89,7 +90,13 @@ impl Company<'_> {
         notes.extend(state.unread(&files));
         let mut why = Vec::new();
         match merges {
-            Some(how) => {
+            Some((base, how)) => {
+                if state.standing.ci.base != *base {
+                    why.push(format!(
+                        "{pr} goes into {} now, not into {base}.",
+                        state.standing.ci.base
+                    ));
+                }
                 why.extend(blocks);
                 why.extend(approval.into_iter().filter(|_| !approves).map(|stop| stop.why));
                 why.extend(state.refuses(pr, how));
@@ -114,9 +121,11 @@ impl Company<'_> {
         let ci = &state.standing.ci;
         let mut more = vec![
             ShownPart::new("Opened by", &ci.opener),
-            ShownPart::new("Goes into", &ci.base),
             ShownPart::new("Files", files.len()),
         ];
+        if merges.is_none() {
+            more.push(ShownPart::new("Goes into", &ci.base));
+        }
         if !approvers.is_empty() {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }

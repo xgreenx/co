@@ -13,11 +13,17 @@ use co_messages::button::{Act, Shown};
 use crate::fixture::{Desk, Outcome};
 use crate::merge::{github, with};
 
-/// PR 9's merge, with the owner's approval first or without.
+/// PR 9's merge into `main`, with the owner's approval first or without.
 fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
+    merge_into("main", how, approves)
+}
+
+/// [`merge`] into `base`.
+fn merge_into(base: &str, how: MergeMethod, approves: bool) -> Outcome<Act> {
     Ok(Act::Merge {
         pr: URL.parse()?,
         head: HEAD.parse()?,
+        base: base.to_owned(),
         how,
         approves,
     })
@@ -94,9 +100,9 @@ fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
     );
     fs::write(folder.path().join("buttons.toml"), known)?;
     let buttons = Build::at(folder.path()).buttons()?;
-    let act = merge(MergeMethod::Squash, false)?;
     let into = |base: &str| -> Outcome<Shown> {
         let github = with(|ci, _, _| ci.base = base.to_owned())?;
+        let act = merge_into(base, MergeMethod::Squash, false)?;
         match desk.co("manager").before_press(&github, &buttons, &act)? {
             Some(Look::Ready(shown)) => Ok(*shown),
             look => Err(format!("it can't be pressed: {look:?}").into()),
@@ -108,8 +114,23 @@ fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
         (Some("The site gets it."), None)
     );
     let other = into("release")?;
-    assert_eq!(fact(&other, "What it does"), None);
+    assert_eq!(
+        (fact(&other, "Goes into"), fact(&other, "What it does")),
+        (Some("release"), None)
+    );
     assert_eq!(other.again.as_deref(), Meaning::Unknown.again());
+    Ok(())
+}
+
+/// Break: show the branch GitHub names in place of the act's, and nothing tells the two apart.
+#[test]
+fn a_merge_that_goes_into_another_branch_by_now_is_stopped() -> Outcome {
+    let desk = Desk::open()?;
+    let moved = with(|ci, _, _| ci.base = "release".to_owned())?;
+    let why = desk.stopped(&moved, &merge(MergeMethod::Squash, true)?)?;
+    assert!(why.contains("goes into release now, not into main"), "{why}");
+    let shown = desk.ready(&moved, &approval()?)?;
+    assert_eq!(fact(&shown, "Goes into"), Some("release"));
     Ok(())
 }
 
