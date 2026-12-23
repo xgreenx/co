@@ -34,7 +34,7 @@ pub struct Reading {
 impl Reading {
     /// Who a message can reach now: the staff, read before any lock.
     fn reach(&self) -> Result<Reach, Refusal> {
-        self.staff.reach(self.now())
+        self.staff.reach()
     }
 
     fn now(&self) -> At {

@@ -2,6 +2,6 @@ disallowed-macros = [
     { path = "serde_json::json", reason = "a serde type owns each JSON document" },
 ]
 disallowed-methods = [
-    { path = "std::thread::sleep", reason = "wait on the event; co_fixtures::Unannounced samples what nothing announces" },
-    { path = "std::thread::yield_now", reason = "wait on the event; co_fixtures::Unannounced samples what nothing announces" },
+    { path = "std::thread::sleep", reason = "wait on the event that means it happened" },
+    { path = "std::thread::yield_now", reason = "wait on the event that means it happened" },
 ]

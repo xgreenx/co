@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::Repo;
+use crate::{Repo, Sha};
 
 /// A checkout's git entry: the git folder in the main checkout, a file naming it in a linked work tree.
 const DOT_GIT: &str = ".git";
@@ -23,8 +23,6 @@ const ORIGIN: &str = r#"[remote "origin"]"#;
 /// A GitHub address of a repository, as a remote's `url` writes it.
 static GITHUB: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$").expect("a valid pattern"));
-/// A full commit id, as git prints it.
-static SHA1: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}$").expect("a valid pattern"));
 
 /// The git folder a checkout's work trees share, as the checkout's own files name it.
 pub struct GitDir {
@@ -82,19 +80,16 @@ impl GitDir {
     /// The commit a ref every work tree shares names, such as `refs/remotes/origin/main`, from its own file or else
     /// `packed-refs`. None where neither holds a commit id for it: a symbolic ref, an unreadable file, or a ref git
     /// keeps elsewhere.
-    pub fn commit(&self, reference: &str) -> Option<String> {
+    pub fn commit(&self, reference: &str) -> Option<Sha> {
         match fs::read_to_string(self.common.join(reference)) {
-            Ok(text) => {
-                let id = text.trim_end();
-                return SHA1.is_match(id).then(|| id.to_owned());
-            }
+            Ok(text) => return text.trim_end().parse().ok(),
             Err(e) if e.kind() != ErrorKind::NotFound => return None,
             Err(_) => {}
         }
         let packed = fs::read_to_string(self.common.join(PACKED_REFS)).ok()?;
         packed.lines().find_map(|line| {
             let (id, name) = line.split_once(' ')?;
-            (name == reference && SHA1.is_match(id)).then(|| id.to_owned())
+            (name == reference).then(|| id.parse().ok())?
         })
     }
 }

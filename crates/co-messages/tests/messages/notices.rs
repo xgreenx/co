@@ -2,7 +2,7 @@
 //! from `co-watch`, written by the daemon from the facts it checks, as Python's watcher writes them; and the watcher's
 //! own messages its timed duties send.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::notices::{NoticeError, WakeNotices, WatcherSends};
 use co_store::publish::Stall;
-use co_store::roster::{Directory, Pause};
+use co_store::roster::Directory;
 use co_store::store::{Store, Writers};
 use jiff::Timestamp;
 use serde_json::value::to_raw_value;
@@ -89,7 +89,7 @@ fn directory() -> Directory {
 struct Fixed(Reach);
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         Ok(self.0.clone())
     }
 }
@@ -197,7 +197,6 @@ impl Desk {
             room: Arc::clone(&room),
             staff: Arc::new(Fixed(Reach {
                 directory: Arc::new(directory()),
-                paused: Default::default(),
             })),
             clock: Arc::new(Stopped),
             compact: COMPACT,
@@ -661,21 +660,6 @@ impl Desk {
     }
 }
 
-/// The staff with `paused` paused until a day from now.
-fn paused(member: &str) -> Reach {
-    let pause = Pause {
-        name: "me".into(),
-        harness: "claude".into(),
-        until: now() + Duration::from_secs(24 * 3600),
-        reason: "the plan's limit".into(),
-        asking: Vec::new(),
-    };
-    Reach {
-        directory: Arc::new(directory()),
-        paused: [(member.to_owned(), pause)].into(),
-    }
-}
-
 /// Python's `from_watcher` with `notice=False`, as `watch_runs` asks the managers of a billing block: from the
 /// watcher, to every manager, a message that waits on an answer.
 /// Break: log every watcher message as a notice, and the billing ask waits on no one.
@@ -684,7 +668,6 @@ fn a_watcher_s_ask_to_the_managers_waits_on_an_answer() {
     let desk = Desk::new();
     let sends = desk.watcher(Reach {
         directory: Arc::new(directory()),
-        paused: Default::default(),
     });
     let id = sends
         .send("manager", "billing stopped the runs", false, Wake::Now)
@@ -713,13 +696,14 @@ fn a_watcher_s_ask_to_the_managers_waits_on_an_answer() {
     );
 }
 
-/// Python's `from_watcher`: when every standing member of the role is paused, the watcher's message goes to them still
-/// and waits for the resume, where a member's send is refused.
-/// Break: refuse it as `co msg send` does, and an alert under a lead's usage pause is never told.
+/// Python's `from_watcher`: a watcher's message to a role goes to its standing member and wakes as the duty says.
+/// Break: log every watcher message as one that wakes at once, and a notice that rides wakes its reader.
 #[test]
-fn a_watcher_s_message_to_a_role_whose_members_are_all_paused_goes_to_them_still() {
+fn a_watcher_s_message_to_a_role_goes_to_its_member_and_wakes_as_named() {
     let desk = Desk::new();
-    let sends = desk.watcher(paused(ME));
+    let sends = desk.watcher(Reach {
+        directory: Arc::new(directory()),
+    });
     let id = sends
         .send("developer", "an alert fires", true, Wake::Ride)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -736,7 +720,9 @@ fn a_watcher_s_message_to_a_role_whose_members_are_all_paused_goes_to_them_still
 fn a_watcher_s_message_to_no_member_is_refused_and_logs_nothing() {
     let desk = Desk::new();
     let before = desk.seq();
-    let sends = desk.watcher(paused(ME));
+    let sends = desk.watcher(Reach {
+        directory: Arc::new(directory()),
+    });
     let refused = sends
         .send("no-such-role", "an alert fires", true, Wake::Now)
         .map(|id| id.to_string());
@@ -752,7 +738,6 @@ fn a_watcher_s_message_to_a_member_that_is_off_goes_to_the_managers() {
     let desk = Desk::new();
     let reach = Reach {
         directory: Arc::new(directory()),
-        paused: BTreeMap::new(),
     };
     let name = reach.directory.label(ME).to_owned();
     let sends = WatcherSends {

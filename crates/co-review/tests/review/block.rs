@@ -1,4 +1,4 @@
-//! test_task.py's Blockers cases and its credential check on blocks: whom a blocker goes to, who answers it, and the
+//! `co block` and `co resolve`: whom a blocker goes to, who answers it, and the
 //! text both carry.
 
 use co_core::company::OWNER_WORD;
@@ -11,7 +11,7 @@ fn token() -> String {
     format!("token ghp_{}", "a".repeat(36))
 }
 
-/// test_addressee_follows_chain_and_topic: a blocker goes up its role's chain, or to a named topic's owner, and an
+/// A blocker goes up its role's chain, or to a named topic's owner, and an
 /// unknown topic is refused; it keeps the question, options and recommendation as asked. Break: always escalate by
 /// role, and the design blocker goes to the team lead.
 #[test]
@@ -42,7 +42,7 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
     Ok(())
 }
 
-/// test_unknown_blocker, and a blocker answered once is answered: a second answer is refused. Break: drop the
+/// Unknown blocker, and a blocker answered once is answered: a second answer is refused. Break: drop the
 /// resolutions test, and B1 takes a second answer.
 #[test]
 fn an_unknown_or_answered_blocker_is_refused() -> Outcome {
@@ -57,7 +57,7 @@ fn an_unknown_or_answered_blocker_is_refused() -> Outcome {
     Ok(())
 }
 
-/// test_only_addressee_or_manager_resolves: the role a blocker is addressed to answers it, or the manager, and
+/// The role a blocker is addressed to answers it, or the manager, and
 /// `status.md` shows the answer. Break: let any member answer, and the peer's answer is recorded.
 #[test]
 fn only_the_addressee_or_the_manager_answers_a_blocker() -> Outcome {
@@ -78,7 +78,7 @@ fn only_the_addressee_or_the_manager_answers_a_blocker() -> Outcome {
     Ok(())
 }
 
-/// test_block_and_resolve_text_is_checked_for_credentials: a credential in a blocker's question, options or
+/// A credential in a blocker's question, options or
 /// recommendation, or in its answer, is refused and nothing is written. Break: check only the question, and the token
 /// in the options is written.
 #[test]

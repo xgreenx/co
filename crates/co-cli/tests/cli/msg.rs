@@ -469,13 +469,13 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         )),
         ..recipient("dev-3", false)
     };
-    let paused = Recipient {
-        deaf: Some("paused until 2026-12-18 02:00 UTC: its codex usage limit".to_owned()),
+    let left = Recipient {
+        deaf: Some("off the staff: no member reads it".to_owned()),
         ..recipient("dev-5", false)
     };
     let sent = SentTo {
         id: id("M-74008"),
-        to: vec![stopped, recipient("dev-4", true), paused],
+        to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
         passed_over: Vec::new(),
     };
@@ -495,7 +495,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         format!(
             "sent M-74008 to developer: dev-3, dev-4, dev-5; rang the session of dev-4\
          ; dev-3 was stopped by a person at 20:10 UTC: it hears nothing before {OWNER}'s word\
-         ; dev-5 was paused until 2026-12-18 02:00 UTC: its codex usage limit\n"
+         ; dev-5 was off the staff: no member reads it\n"
         )
     );
 }

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::{DecisionId, NoteId, PullRequestRef};
+use co_core::{DecisionId, NoteId, PullRequestRef, Repo};
 use co_ledger::notes::{AnyOf, Event, How, Known, NoForm, On, Program, Shown, Text, Topic, Touch};
 
 /// Opens the answer of a member who can't show the line asked for.
@@ -148,8 +148,8 @@ pub enum Said {
     Message(String),
     /// A file of a repository.
     File {
-        /// `owner/name`.
-        repository: String,
+        /// The repository.
+        repository: Repo,
         /// The path in it.
         path: String,
     },
@@ -484,11 +484,10 @@ impl Said {
         }
         let mut parts = name.splitn(3, '/');
         let (owner, repository, path) = (parts.next()?, parts.next()?, parts.next()?);
-        let spelt = [owner, repository, path]
-            .iter()
-            .all(|part| !part.is_empty() && !part.contains(char::is_whitespace));
-        (spelt && !owner.contains(':')).then(|| Said::File {
-            repository: format!("{owner}/{repository}"),
+        let spelt = !path.is_empty() && !path.contains(char::is_whitespace);
+        let repository = format!("{owner}/{repository}").parse().ok().filter(|_| spelt)?;
+        Some(Said::File {
+            repository,
             path: path.to_owned(),
         })
     }

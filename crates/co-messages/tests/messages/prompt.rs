@@ -111,7 +111,7 @@ fn directory() -> Directory {
 struct Fixed(Reach);
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         Ok(self.0.clone())
     }
 }
@@ -305,7 +305,6 @@ impl Desk {
             room: Arc::clone(&self.room),
             staff: Arc::new(Fixed(Reach {
                 directory: Arc::new(directory()),
-                paused: BTreeMap::new(),
             })),
             hearing,
             deliveries: Arc::clone(&self.deliveries),
@@ -404,7 +403,6 @@ impl Desk {
             room: Arc::clone(&self.room),
             staff: Arc::new(Fixed(Reach {
                 directory: Arc::new(directory()),
-                paused: BTreeMap::new(),
             })),
             owing: Arc::new(OwesNone),
             deliveries: Arc::clone(&self.deliveries),

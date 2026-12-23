@@ -22,8 +22,6 @@ mod suite;
 pub mod tasks;
 #[cfg(feature = "test-helpers")]
 pub mod transcript;
-#[cfg(feature = "test-helpers")]
-mod unannounced;
 
 #[cfg(feature = "test-helpers")]
 pub use exits::ExitsWithin;
@@ -33,5 +31,3 @@ pub use prepared::Prepared;
 pub use program::Program;
 #[cfg(feature = "test-helpers")]
 pub use suite::Suite;
-#[cfg(feature = "test-helpers")]
-pub use unannounced::Unannounced;

@@ -1,19 +1,20 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
+use co_core::{Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::github::actions::{ActionsRun, Conclusion, Issue, Job, JobAttempt, WorkflowRun};
 use crate::github::graphql::{Author, Post};
-use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Merged, Note, PrFile, member};
+use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Merged, Note, member};
 use crate::github::stamp::Stamp;
 use crate::github::state::ReviewState;
 
 /// A commit by its sha: a parent, a PR's head, a line of a PR's commits.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CommitName {
-    pub(crate) sha: String,
+    pub(crate) sha: Sha,
 }
 
 /// A commit as git holds it.
@@ -73,21 +74,8 @@ impl From<Compared> for Compare {
         Self {
             status: compared.status,
             files: compared.files,
-            merge_base: compared.merge_base_commit.sha,
+            merge_base: compared.merge_base_commit.sha.into(),
         }
-    }
-}
-
-/// A file of a PR's own list.
-#[derive(Debug, Deserialize)]
-pub(crate) struct ListedFile {
-    filename: String,
-    previous_filename: Option<String>,
-}
-
-impl From<ListedFile> for PrFile {
-    fn from(file: ListedFile) -> Self {
-        Self(file.filename, file.previous_filename)
     }
 }
 
@@ -106,14 +94,14 @@ pub(crate) struct Pull {
     pub(crate) head: CommitName,
     base: Base,
     merged_at: Option<Stamp>,
-    merge_commit_sha: Option<String>,
+    merge_commit_sha: Option<Sha>,
 }
 
 impl Pull {
     /// It as a merged PR; none while it is not.
     pub(crate) fn merged(self) -> Option<Merged> {
-        self.merged_at.map(|_| Merged {
-            commit: self.merge_commit_sha.unwrap_or_default(),
+        self.merged_at.and(self.merge_commit_sha).map(|commit| Merged {
+            commit,
             base: self.base.branch,
             head_sha: self.head.sha,
         })
@@ -207,7 +195,7 @@ impl ListedIssue {
     }
 
     /// Whether its page is the one of its number in `repo`, which GitHub names in the repo's own case.
-    pub(crate) fn of(&self, repo: &str) -> bool {
+    pub(crate) fn of(&self, repo: &Repo) -> bool {
         let page = format!("https://github.com/{repo}/issues/{}", self.number);
         self.html_url.eq_ignore_ascii_case(&page)
     }
@@ -244,7 +232,7 @@ pub(crate) struct Run {
     head_repository: Option<RepoName>,
     /// None for a run of no branch.
     head_branch: Option<String>,
-    head_sha: String,
+    head_sha: Sha,
     event: String,
     status: String,
     conclusion: Option<Conclusion>,

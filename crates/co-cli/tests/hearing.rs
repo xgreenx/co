@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
+use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,7 +17,6 @@ use co_cli::cmd::daemon::staffed::StoreStaffed;
 use co_cli::cmd::msg::ANSWER;
 use co_core::company::OWNER;
 use co_core::{CompanySession, Home, Pid, SessionRecord, SystemClock};
-use co_fixtures::Unannounced;
 use co_fixtures::tasks::TaskFolder;
 use co_fixtures::transcript::StopMark;
 use co_messages::members::KeptStaff;
@@ -44,6 +43,8 @@ const CLAUDE: &str = "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f6";
 const MANAGER_CLAUDE: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 /// The test that runs as a live claude: [`a_claude_asleep`].
 const ASLEEP: &str = "a_claude_asleep";
+/// What [`a_claude_asleep`] prints once it runs.
+const RUNS: &str = "co-hearing-test: runs";
 /// A line of an ordinary turn, which holds no marker.
 const TURN: &str = r#"{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp":"2026-12-17T10:45:00.000Z","isSidechain":false,"message":{"content":[{"type":"text","text":"go on"}]}}"#;
 const HIRED: [&str; 2] = [
@@ -132,16 +133,6 @@ impl Company {
         Company::write(&self.path(&format!(".claude/sessions/{pid}.json")), &record);
     }
 
-    /// The record of the conversation `claude` a claude runs for `member`.
-    fn running(claude: &str, member: &str) -> SessionRecord {
-        SessionRecord {
-            session_id: Some(claude.to_owned()),
-            host_session_id: Some(member.to_owned()),
-            updated_at: Some(1),
-            ..SessionRecord::default()
-        }
-    }
-
     /// The developer's conversation, ended `ago` by a person's stop.
     fn stop(&self, ago: Duration) {
         self.conversation(&format!("{}\n", Company::marker(ago)));
@@ -149,7 +140,13 @@ impl Company {
 
     /// The developer's current conversation, holding `text`, and its record; the transcript's path.
     fn conversation(&self, text: &str) -> PathBuf {
-        self.record(1, &Company::running(CLAUDE, DEV));
+        let record = SessionRecord {
+            session_id: Some(CLAUDE.to_owned()),
+            host_session_id: Some(DEV.to_owned()),
+            updated_at: Some(1),
+            ..SessionRecord::default()
+        };
+        self.record(1, &record);
         let transcript = self.path(&format!(".claude/projects/-dev/{CLAUDE}.jsonl"));
         Company::write(&transcript, text);
         transcript
@@ -163,7 +160,13 @@ impl Company {
 
     /// The manager's current conversation, one ordinary turn in a project folder of its own, and its record.
     fn manager_turn(&self) {
-        self.record(2, &Company::running(MANAGER_CLAUDE, MANAGER));
+        let record = SessionRecord {
+            session_id: Some(MANAGER_CLAUDE.to_owned()),
+            host_session_id: Some(MANAGER.to_owned()),
+            updated_at: Some(1),
+            ..SessionRecord::default()
+        };
+        self.record(2, &record);
         Company::write(
             &self.path(&format!(".claude/projects/-mgr/{MANAGER_CLAUDE}.jsonl")),
             &format!("{TURN}\n"),
@@ -175,27 +178,31 @@ impl Company {
     fn claude(&self, env: &[(&str, &str)]) -> Running {
         let mut command = Command::new(std::env::current_exe().unwrap_or_else(|e| panic!("{e}")));
         command
-            .args([ASLEEP, "--exact", "--ignored"])
+            .args([ASLEEP, "--exact", "--ignored", "--nocapture"])
             .env_remove("CLAUDECODE")
             .stdin(Stdio::piped())
-            .stdout(Stdio::null());
+            .stdout(Stdio::piped());
         for (name, value) in env {
             command.env(name, value);
         }
-        let child = command.spawn().unwrap_or_else(|e| panic!("{e}"));
+        let mut child = command.spawn().unwrap_or_else(|e| panic!("{e}"));
         let pid = child.id();
         let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
         // Until it runs past exec, the process shows this one's arguments and environment.
-        let claude = Unannounced("the claude's environment").gives(|| {
-            Pid(raw)
-                .read()
-                .filter(|proc| proc.env.is_some() && proc.argv.iter().any(|arg| arg == ASLEEP))
-        });
+        let said = child.stdout.take().unwrap_or_else(|| panic!("the claude's output"));
+        let runs = BufReader::new(said)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.ends_with(RUNS));
+        assert!(runs, "the claude {pid} ended before it ran");
+        let shown = Pid(raw).read().filter(|shown| shown.env.is_some());
+        let shown = shown.unwrap_or_else(|| panic!("the claude {pid} shows no environment"));
         let record = SessionRecord {
             pid: Some(raw),
-            proc_start: Some(claude.start().started),
-            updated_at: None,
-            ..Company::running(CLAUDE, DEV)
+            proc_start: Some(shown.start().started),
+            session_id: Some(CLAUDE.to_owned()),
+            host_session_id: Some(DEV.to_owned()),
+            ..SessionRecord::default()
         };
         self.record(pid, &record);
         Running(child)
@@ -484,11 +491,12 @@ fn present_names_the_live_members_and_the_running_wakes() {
     assert_eq!(waking, Some([MANAGER.to_owned()].into()));
 }
 
-/// The claude [`Company::claude`] starts: it runs until the test ends it or is gone.
+/// The claude [`Company::claude`] starts: it says that it runs, then waits until the test ends it or is gone.
 #[test]
 #[ignore = "Company::claude runs it, with the environment its test names"]
 fn a_claude_asleep() {
-    io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
+    println!("{RUNS}");
+    io::copy(&mut io::stdin(), &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// The safeguard stops duty reads each member's current transcript under its name, the manager's too, and leaves out

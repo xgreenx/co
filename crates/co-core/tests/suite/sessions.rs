@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::time::{Duration, SystemTime};
 
-use co_core::{Paused, Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes};
+use co_core::{Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes};
 
 fn record(host: &str, session: &str, status: &str, updated: i64) -> SessionRecord {
     SessionRecord {
@@ -24,7 +24,6 @@ fn row(session: &str, state: &str) -> StaffRow {
         hired: "2026-12-01".to_owned(),
         state: state.to_owned(),
         unread: 0,
-        paused: None,
         woke: None,
         limits: Vec::new(),
     }
@@ -177,29 +176,24 @@ fn the_last_wake_ended_at_its_result_s_time_unless_it_failed() {
 /// `co staff list --json` prints one line: the rows and what follows them, a letter past ASCII as itself.
 #[test]
 fn the_list_prints_as_one_line_of_json() {
-    let mut paused = row("local_b", "paused until 2026-12-13 00:00 UTC");
-    paused.name = "ü-1".to_owned();
-    paused.hired = "2026-12-02".to_owned();
-    paused.paused = Some(Paused {
-        until: "2026-12-13T00:00:00+00:00".to_owned(),
-        reason: "limit".to_owned(),
-    });
+    let mut down = row("local_b", "down");
+    down.name = "ü-1".to_owned();
+    down.hired = "2026-12-02".to_owned();
     let mut idle = row("local_a", "idle");
     idle.name = "dev-1".to_owned();
     idle.unread = 2;
     idle.woke = Some("2026-12-12T03:00:05+00:00".to_owned());
     let list = StaffList {
         v: 1,
-        staff: vec![idle, paused],
+        staff: vec![idle, down],
     };
     assert_eq!(
         list.to_json().expect("it writes"),
         concat!(
             r#"{"v": 1, "staff": [{"session": "local_a", "name": "dev-1", "role": "developer", "hired": "2026-12-01", "#,
-            r#""state": "idle", "unread": 2, "paused": null, "woke": "2026-12-12T03:00:05+00:00"}, {"session": "#,
-            r#""local_b", "name": "ü-1", "role": "developer", "hired": "2026-12-02", "state": "paused until "#,
-            r#"2026-12-13 00:00 UTC", "unread": 0, "paused": {"until": "2026-12-13T00:00:00+00:00", "reason": "#,
-            r#""limit"}, "woke": null}]}"#
+            r#""state": "idle", "unread": 2, "woke": "2026-12-12T03:00:05+00:00"}, {"session": "#,
+            r#""local_b", "name": "ü-1", "role": "developer", "hired": "2026-12-02", "state": "down", "#,
+            r#""unread": 0, "woke": null}]}"#
         )
     );
 }

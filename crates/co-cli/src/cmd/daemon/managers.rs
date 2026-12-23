@@ -58,7 +58,7 @@ impl Managers {
             return Ok(Told::Before);
         }
         let at: At = self.clock.now().into();
-        let to = self.staff.reach(at)?.directory.resolve(MANAGER)?;
+        let to = self.staff.reach()?.directory.resolve(MANAGER)?;
         let text = format!("{failed}\n\nThe last lines of {}:\n{}", self.log.display(), self.tail());
         let staged = |mailroom: &Mailroom| {
             let sent = Sent {

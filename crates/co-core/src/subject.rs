@@ -32,7 +32,11 @@ const GIT_DEADLINE: Duration = Duration::from_secs(10);
 /// A GitHub repository, `owner/name`. GitHub matches it without case, so the company keeps it lowercase.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct Repo(String);
+pub struct Repo {
+    text: String,
+    /// Where its `/` stands.
+    slash: usize,
+}
 
 /// A text that is not `owner/name`.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -42,7 +46,17 @@ pub struct RepoError(String);
 impl Repo {
     /// `owner/name`, lowercase.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// The account it belongs to.
+    pub fn owner(&self) -> &str {
+        &self.text[..self.slash]
+    }
+
+    /// Its name, without the owner.
+    pub fn name(&self) -> &str {
+        &self.text[self.slash + 1..]
     }
 
     /// Whether `text` names it whole, as `owner/name` or in a link: `owner/name-x` and `x-owner/name` are others.
@@ -70,7 +84,7 @@ impl TryFrom<String> for Repo {
 
 impl From<Repo> for String {
     fn from(repo: Repo) -> String {
-        repo.0
+        repo.text
     }
 }
 
@@ -81,17 +95,18 @@ impl FromStr for Repo {
     /// placeholders, each of which gh or GitHub may read as some repo, and `.` or `..` as a part, which leaves a folder.
     fn from_str(text: &str) -> Result<Repo, RepoError> {
         let name = text.to_lowercase();
-        if REPO.is_match(text) && !name.ends_with(".git") && !name.split('/').any(|part| part == "." || part == "..") {
-            Ok(Repo(name))
-        } else {
-            Err(RepoError(text.to_owned()))
+        let named =
+            REPO.is_match(text) && !name.ends_with(".git") && !name.split('/').any(|part| part == "." || part == "..");
+        match name.find('/') {
+            Some(slash) if named => Ok(Repo { text: name, slash }),
+            _ => Err(RepoError(text.to_owned())),
         }
     }
 }
 
 impl fmt::Display for Repo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
