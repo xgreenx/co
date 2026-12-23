@@ -4,6 +4,7 @@
 //! its parent until it execs, a listener among them, and some of them start their own binary again at an entry point
 //! named on its command line.
 
+mod acts;
 mod at;
 mod config;
 mod corpus;

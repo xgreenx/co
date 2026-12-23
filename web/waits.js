@@ -1,6 +1,6 @@
 // The page of all that waits on the owner: each opens where it stands.
 
-import { el } from './dom.js'
+import { called, el } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
@@ -54,7 +54,8 @@ export function waits(place) {
       all.forEach((wait, i) => {
         const { item, what, task, body } = drawn.get(wait.key) ?? make(wait.key)
         what.textContent = wait.what
-        task.textContent = parts.tasks?.find((one) => one.id === wait.task)?.title ?? ''
+        const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
+        task.textContent = its ? called(its) : ''
         const fresh = el('div', '', ...whole(wait, parts))
         // The same words stay as they are, and with them the focus on a link.
         if (!fresh.isEqualNode(body)) body.replaceChildren(...fresh.childNodes)

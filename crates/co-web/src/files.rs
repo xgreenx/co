@@ -30,69 +30,8 @@ pub(crate) struct File {
     pub(crate) text: &'static str,
 }
 
-/// Every file a browser loads.
-const FILES: &[File] = &[
-    File {
-        path: "/",
-        kind: Kind::Html,
-        text: include_str!("../../../web/index.html"),
-    },
-    File {
-        path: "/look.css",
-        kind: Kind::Css,
-        text: include_str!("../../../web/look.css"),
-    },
-    File {
-        path: "/frame.css",
-        kind: Kind::Css,
-        text: include_str!("../../../web/frame.css"),
-    },
-    File {
-        path: "/main.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/main.js"),
-    },
-    File {
-        path: "/card.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/card.js"),
-    },
-    File {
-        path: "/dom.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/dom.js"),
-    },
-    File {
-        path: "/orbits.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/orbits.js"),
-    },
-    File {
-        path: "/priorities.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/priorities.js"),
-    },
-    File {
-        path: "/source.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/source.js"),
-    },
-    File {
-        path: "/waiting.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/waiting.js"),
-    },
-    File {
-        path: "/waits.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/waits.js"),
-    },
-    File {
-        path: "/shapes/bubbles.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/shapes/bubbles.js"),
-    },
-];
+/// Every file a browser loads: `build.rs` writes the list from the folder `web`.
+const FILES: &[File] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
 
 impl File {
     /// The file at `path`, compared as sent.
