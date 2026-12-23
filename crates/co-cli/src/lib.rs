@@ -14,6 +14,7 @@
 pub mod cmd {
     pub mod agent;
     pub mod awaited;
+    pub mod browser;
     pub mod company;
     pub mod daemon;
     pub mod env_file;
@@ -26,6 +27,7 @@ pub mod cmd {
     pub mod note;
     pub mod prs;
     pub mod roles;
+    pub mod run;
     pub mod settings;
     pub mod shims;
     pub mod staff;
@@ -56,12 +58,13 @@ use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, hook::HookArgs,
-    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs,
-    roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
-    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    agent::AgentArgs, awaited::WaitCommand, browser::BrowserCommand, company::CompanyArgs, daemon::DaemonArgs,
+    hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs,
+    prs::PrsArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs,
+    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    word::WordCommand,
 };
-use co_core::company::Settings;
+use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
 use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
 use co_messages::members::KeptStaff;
@@ -100,12 +103,12 @@ const QUEUE_DEADLINE: Duration = Duration::from_secs(10);
 /// forward steps, since its store refuses every write ([`Company::store`]). A verdict is the one command whose
 /// arguments choose its level, approve a forward step and changes a stop, over one body.
 pub trait Command: Sized {
-    /// How the command meets its caller's queue: [`Context::run`] refuses a `Forward` while the caller has an open
-    /// item, and a `Read` gets a store open to read only.
+    /// How the command meets its caller's queue: [`Context::run`] refuses a `Forward` while an open item of the
+    /// caller's holds it, and a `Read` gets a store open to read only.
     fn queue(&self) -> QueueCheck;
 
-    /// Whether this forward step does not wait on `item`, an open item of its caller's: one it settles, for example.
-    fn passes(&self, _item: &Item, _company: &Company<'_>) -> bool {
+    /// Whether this forward step does not wait on `item`, an open item of its caller's.
+    fn passes(&self, _item: &Item) -> bool {
         false
     }
 
@@ -136,8 +139,10 @@ pub use gate::Checked;
 /// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run`] makes a
 /// [`Checked`], and only a check that is no read opens the company's store to write.
 mod gate {
-    use super::{Command, Company, Context, Copied, ExitCode, Landing, Open, QueueCheck, Refusal, Shared};
+    use super::{Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
+    use crate::cmd::msg::Show;
     use co_core::System;
+    use co_messages::envelope::MessageId;
     use co_messages::queue::Item;
     use co_store::store::Store;
     use std::cell::OnceCell;
@@ -213,7 +218,7 @@ mod gate {
             if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
                 let look = || -> Result<Vec<Item>, Refusal> {
                     let mut open = self.company.queue()?;
-                    open.retain(|item| item.holds_a_step() && !command.passes(item, &self.company));
+                    open.retain(|item| item.holds_a_step() && !command.passes(item));
                     Ok(open)
                 };
                 let mut open = look()?;
@@ -221,10 +226,32 @@ mod gate {
                     open = landing.wait(look)?;
                 }
                 if !open.is_empty() {
-                    return Err(Refusal::new(Open(&open).to_string()));
+                    return Err(Refusal::new(self.held(open).to_string()));
                 }
             }
             command.run(self, Checked::at(level))
+        }
+
+        /// What `open` refuses a step with: each unread message is printed and marked read, unless a filter may drop
+        /// the print; one that does not print stays unread, and the refusal names it.
+        fn held(&mut self, open: Vec<Item>) -> Held {
+            let filtered = self.company.filtered();
+            let (shown, open) = open.into_iter().partition(|item| match item {
+                Item::Unread { id, .. } if !filtered => self.show(*id).map_or_else(
+                    |error| {
+                        tracing::warn!(%id, %error, "an unread message does not show");
+                        false
+                    },
+                    |()| true,
+                ),
+                Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
+            });
+            Held { shown, open }
+        }
+
+        /// Prints the caller's message `id`, then marks it read.
+        fn show(&mut self, id: MessageId) -> Result<(), Refusal> {
+            Show { id }.print(self.company.daemon()?, self.company.home()?, &mut *self.out)
         }
     }
 
@@ -294,7 +321,40 @@ mod gate {
     }
 }
 
-/// A caller's open items, as the refusal of its forward step names them.
+/// What refuses a caller's forward step.
+struct Held {
+    /// The messages the refusal printed, read by now.
+    shown: Vec<Item>,
+    /// The items still open.
+    open: Vec<Item>,
+}
+
+impl fmt::Display for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.shown.is_empty() {
+            write!(
+                f,
+                "you had {} unread message(s), printed with this refusal and now read: act on them, then run this again",
+                self.shown.len()
+            )?;
+            // The print may have gone to a file of the reader's own, so each is named here too.
+            for item in &self.shown {
+                if let Item::Unread { id, from, at, .. } = item {
+                    write!(f, "\n- {id} from {from} at {at}: co msg show {id} prints it again")?;
+                }
+            }
+        }
+        if !self.shown.is_empty() && !self.open.is_empty() {
+            writeln!(f)?;
+        }
+        if !self.open.is_empty() {
+            write!(f, "{}", Open(&self.open))?;
+        }
+        Ok(())
+    }
+}
+
+/// A caller's open items, as a refusal and the block of its turn's end name them.
 struct Open<'a>(&'a [Item]);
 
 impl fmt::Display for Open<'_> {
@@ -601,7 +661,11 @@ impl Cli {
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         if let Err(e) = Settings::check() {
-            writeln!(io::stderr(), "co: {e}").ok();
+            let refusal = match (e, &self.command) {
+                (SettingsError::Missing(file), Area::Update(_)) => UpdateArgs::restored(file.clone()),
+                (e, _) => Refusal::new(e.to_string()),
+            };
+            writeln!(io::stderr(), "co: {refusal}").ok();
             return ExitCode::FAILURE;
         }
         let env = Env::current();
@@ -648,6 +712,9 @@ pub enum Area {
     /// The owner's list: what waits on the owner now. A manager adds an item and takes it off.
     #[command(subcommand)]
     Wait(WaitCommand),
+    /// The browsers let onto the owner's page. A manager lets one in and takes it out.
+    #[command(subcommand)]
+    Browser(BrowserCommand),
     /// The owner's words from the page, looked up by their number.
     #[command(subcommand)]
     Word(WordCommand),
@@ -684,6 +751,9 @@ pub enum Area {
     /// Where each pull request whose link is on standard input stands: its state, its head's checks, and how old an
     /// answer GitHub did not renew is.
     Prs(PrsArgs),
+    /// The machine's one queue of builds and tests.
+    #[command(subcommand)]
+    Run(RunCommand),
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
@@ -703,6 +773,7 @@ impl Command for Area {
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
             Area::Wait(args) => args.queue(),
+            Area::Browser(args) => args.queue(),
             Area::Word(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
@@ -715,14 +786,15 @@ impl Command for Area {
             Area::Knowledge(args) => args.queue(),
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
+            Area::Run(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
         }
     }
 
-    fn passes(&self, item: &Item, company: &Company<'_>) -> bool {
+    fn passes(&self, item: &Item) -> bool {
         match self {
-            Area::Company(args) => args.passes(item, company),
+            Area::Company(args) => args.passes(item),
             _ => false,
         }
     }
@@ -737,6 +809,7 @@ impl Command for Area {
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
             Area::Wait(args) => checked.hand(ctx, args),
+            Area::Browser(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
@@ -749,6 +822,7 @@ impl Command for Area {
             Area::Knowledge(args) => checked.hand(ctx, args),
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
+            Area::Run(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
         }

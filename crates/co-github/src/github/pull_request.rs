@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, Changed, PrState, PullRequestRef, company};
+use co_core::{AskedMethod, At, Changed, PrState, PullRequestRef, Sha, company};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
@@ -180,6 +180,8 @@ pub struct MergeState {
     pub into_default: bool,
     /// The merge methods its repo allows.
     pub methods: MergeMethods,
+    /// Whether somebody set GitHub to merge it by itself, once nothing its base's rules ask is missing.
+    pub by_itself: bool,
 }
 
 /// The merge methods a repo's settings allow.
@@ -657,6 +659,19 @@ pub struct Base {
     pub branch: String,
     /// Its tip.
     pub tip: String,
+}
+
+/// A PR that was merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merged {
+    /// Its number.
+    pub number: u64,
+    /// The head it was merged at.
+    pub head: Sha,
+    /// The branch it was merged into.
+    pub base: String,
+    /// The commit it was merged as.
+    pub landed: Sha,
 }
 
 /// A PR's title, its opener's words.

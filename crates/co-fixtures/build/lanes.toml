@@ -1,0 +1,4 @@
+# What `co run` may start.
+programs = ["cargo test", "cargo check"]
+
+[front.pin]

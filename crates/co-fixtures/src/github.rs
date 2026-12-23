@@ -12,13 +12,14 @@ use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
-    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merger,
-    Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Settlement,
-    WorkflowRun,
+    GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod, MergeMethods, MergeState,
+    Merged, Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit,
+    SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
 use crate::prepared::Folder;
+use crate::tasks::BASE_TIP;
 use crate::{Prepared, Program, store, tasks};
 
 /// The repository every fake answer names.
@@ -89,6 +90,8 @@ pub struct FakeGitHub {
     pub main: BTreeSet<String>,
     /// Each PR's GitHub reviews by its link.
     pub posted: BTreeMap<String, Vec<GitHubReview>>,
+    /// The merged PRs that commits of each other one belong to.
+    pub landed: Vec<Merged>,
     /// Each PR's commits older than its head.
     pub older: BTreeMap<String, Vec<String>>,
     /// The comments on each PR's conversation by its link, oldest first; a test adds one with [`FakeGitHub::say`].
@@ -123,6 +126,10 @@ pub struct FakeGitHub {
     pub merge_state: BTreeMap<String, MergeState>,
     /// What the first reads of the PRs' merge states answer, one each, in place of `merge_state`.
     pub merge_states_first: Mutex<VecDeque<BTreeMap<String, MergeState>>>,
+    /// The runs of a repository's workflow by the event that started them and their branch, newest first.
+    pub workflow_runs: Mutex<BTreeMap<[String; 4], Vec<WorkflowRun>>>,
+    /// The file each run kept, by the run's id and the artifact's name.
+    pub run_files: BTreeMap<(u64, String), String>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
     /// How each run stands, by its link; one not here is not found.
@@ -135,6 +142,8 @@ pub struct FakeGitHub {
     pub jobs: BTreeMap<(String, u64), Vec<u64>>,
     /// Each job's log by repository and job id.
     pub logs: BTreeMap<(String, u64), String>,
+    /// A branch's commits, newest first, by repository.
+    pub merged_in: BTreeMap<String, Vec<Landed>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -257,6 +266,8 @@ pub enum Asked {
     MergeBase(String, String, String),
     /// A file's text, by its repository, path and ref.
     FileText(String, String, String),
+    /// The file a run kept, by the run's id and the artifact's name.
+    RunFile(u64, String),
 }
 
 /// A local repository as the fake and the suites drive it.
@@ -338,6 +349,7 @@ impl FakeGitHub {
         let reference: PullRequestRef = url.parse().expect("a PR link");
         let mut pr = opened(reference, head);
         pr.base = TRUNK.into();
+        pr.base_sha = BASE_TIP.into();
         pr.changed_count = files.len() as u64;
         self.prs.insert(url.to_owned(), pr);
         self.files
@@ -752,6 +764,10 @@ impl GitHub for FakeGitHub {
         commits.iter().map(|sha| Self::sha(sha)).collect()
     }
 
+    fn merged_below(&self, _pr: &PullRequestRef) -> Result<Vec<Merged>> {
+        Ok(self.landed.clone())
+    }
+
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
         Ok(self.posted.get(&pr.to_string()).cloned().unwrap_or_default())
     }
@@ -818,8 +834,27 @@ impl GitHub for FakeGitHub {
             .ok_or_else(|| Self::none(format!("no log of job {job} in {repo}")))
     }
 
-    fn runs(&self, _repo: &RepoName, _workflow: &str, _event: &str, _branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
-        Ok(Vec::new())
+    fn runs(&self, repo: &RepoName, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
+        let asked = [repo.to_string().as_str(), workflow, event, branch.unwrap_or_default()].map(str::to_owned);
+        let runs = self.workflow_runs.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(runs.get(&asked).cloned().unwrap_or_default())
+    }
+
+    fn run_file(&self, run: &RunRef, name: &str, _most: u64) -> Result<String> {
+        self.read(Asked::RunFile(run.id, name.to_owned()))?;
+        self.run_files
+            .get(&(run.id, name.to_owned()))
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
+    }
+
+    fn merged(&self, repo: &RepoName, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+        let commits = self.merged_in.get(&repo.to_string()).cloned().unwrap_or_default();
+        Ok(commits
+            .into_iter()
+            .skip_while(|merged| merged.commit != *head)
+            .take_while(|merged| Some(&merged.commit) != after)
+            .collect())
     }
 
     fn annotations(&self, _repo: &RepoName, _check_run: u64) -> Result<Vec<Annotation>> {

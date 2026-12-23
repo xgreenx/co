@@ -14,6 +14,7 @@ mod reach;
 mod recall;
 mod said;
 mod source;
+mod spoken;
 
 pub use asker::Asker;
 pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
@@ -21,6 +22,7 @@ pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, R
 pub use recall::{Hits, Numbered, Recall, Tier, Unit};
 pub use said::{Said, SaidError};
 pub use source::{Source, SourceError};
+pub use spoken::Spoken;
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, ClosedTasks, DecisionId, Refusal, TaskId};
@@ -68,6 +70,9 @@ pub struct Decision {
     /// For whom it holds and what ends it; none until somebody sorts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<Reach>,
+    /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<Spoken>,
     /// The line it was recorded with, where a later row gave it a new `settles`: often the question as it was asked,
     /// which a search finds it by. No row holds it.
     #[serde(skip)]
@@ -91,6 +96,8 @@ pub struct Draft {
     pub supersedes: Option<DecisionId>,
     /// For whom it holds and what ends it, as [`Reach::check`] let it through.
     pub reach: Option<Reach>,
+    /// The word from the owner's page that holds the words, looked up in this Mac's own log.
+    pub word: Option<Spoken>,
 }
 
 /// What a later row says of a recorded decision: for whom it holds and what ends it, and what it settles.
@@ -215,7 +222,12 @@ impl Draft {
         let ends = self.reach.as_ref().map(|reach| reach.ends().to_string());
         clean(
             approvals,
-            &format!("{words}\n{settles}\n{}\n{}", self.source, ends.unwrap_or_default()),
+            &format!(
+                "{words}\n{settles}\n{}\n{}\n{}",
+                self.source,
+                ends.unwrap_or_default(),
+                self.word.as_ref().map_or("", |word| &word.sentence)
+            ),
         )?;
         if let Some(task) = &self.task
             && !(Task::is_id(task) && tasks.folders()?.contains(task))
@@ -326,6 +338,20 @@ impl Ledger {
             .unwrap_or_default()
     }
 
+    /// Every decision ever recorded, the last recorded first, each with the one that replaced it.
+    pub fn history(&self) -> Vec<(&Decision, Option<&Decision>)> {
+        let mut history: Vec<_> = self
+            .current()
+            .flat_map(|head| {
+                let older = self.replaced(head.id);
+                let by = [head].into_iter().chain(older).map(Some);
+                [head].into_iter().chain(older).zip([None].into_iter().chain(by))
+            })
+            .collect();
+        history.sort_by_key(|(decision, _)| Reverse(decision.id));
+        history
+    }
+
     /// Each recorded quote, folded, to the current decision that holds it or replaced the one that did.
     pub fn quotes(&self) -> HashMap<String, DecisionId> {
         let mut held: HashMap<String, DecisionId> = self.current().map(|d| (d.words.folded(), d.id)).collect();
@@ -367,6 +393,11 @@ impl Ledger {
                 "{older} is superseded or unknown; current: {current}"
             )));
         }
+        if let Some(word) = &draft.word {
+            let older = draft.supersedes.into_iter();
+            let anew = older.flat_map(|id| self.replaced(id).iter().map(|older| older.id).chain([id]));
+            word.unused(self.every().into_values(), &anew.collect())?;
+        }
         let decision = Decision {
             id: DecisionId::after(self.added),
             at: now,
@@ -377,6 +408,7 @@ impl Ledger {
             source: draft.source,
             supersedes: draft.supersedes,
             reach: draft.reach,
+            word: draft.word,
             asked: None,
         };
         let line = LOG.line(&Line {

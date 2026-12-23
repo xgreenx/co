@@ -1,0 +1,139 @@
+//! `page.rows`: how far each row of a plan is, what it comes after, and what stays off the page.
+
+use std::sync::Arc;
+
+use co_core::Line;
+use co_core::daemon::Serves as _;
+use co_page::plans::RowState;
+use co_page::rows::{Ask, PlanRow, Rows, TaskPlan};
+
+use crate::day::{Page, created};
+use crate::tasks::{plan, texts};
+
+/// A plan of `rows`, each `task | owner | runs in parallel with | state`.
+fn ordered(rows: &[&str]) -> String {
+    let head = "| task | owner | runs in parallel with | state |\n|---|---|---|---|\n";
+    let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+    format!("# Plan\n\n{head}{rows}")
+}
+
+impl Page {
+    /// The route's answer for `task` over this company.
+    fn rows(&self, task: &str) -> Result<Vec<PlanRow>, String> {
+        let route = TaskPlan {
+            store: self.store(),
+            staff: Arc::clone(&self.days.staff),
+            screens: Arc::clone(&self.days.screens),
+        };
+        let ask = Ask {
+            task: task.parse().expect("a task"),
+        };
+        let answer = route.serve(ask).map_err(|refusal| refusal.to_string());
+        answer.map(|Rows { rows }| rows)
+    }
+}
+
+/// `lines` with a space between two.
+fn words(lines: &[Line]) -> String {
+    lines.iter().map(Line::as_str).collect::<Vec<_>>().join(" ")
+}
+
+/// Break: leave out a closed row, take a row beside another for one that waits, or give the second `Cart` the first one's
+/// id.
+#[test]
+fn each_row_says_how_far_it_is_and_which_come_first() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    let rows = [
+        "Core the first | dev-1 | any | done",
+        "Cart | dev-1 | Till | done",
+        "Till | dev-1 | Cart | open",
+        "Cart again | free (developer) | after Core and Till | open",
+        "Sign | dev-1 | after the paint dries | open",
+        "Attic | dev-1 | before Sign | dropped",
+    ];
+    page.write("T-0001", "plan.md", &ordered(&rows));
+
+    let rows = page.rows("T-0001").expect("the rows");
+
+    assert_eq!(
+        texts(rows.iter().map(|row| &row.id)),
+        ["Core", "Cart", "Till", "Cart~2", "Sign", "Attic"]
+    );
+    let states: Vec<RowState> = rows.iter().map(|row| row.state).collect();
+    let (done, held, waiting) = (RowState::Done, RowState::Held, RowState::Waiting);
+    assert_eq!(states, [done, done, held, waiting, held, RowState::Dropped]);
+    let after: Vec<String> = rows.iter().map(|row| words(&row.after)).collect();
+    assert_eq!(after, ["", "", "", "Core Till", "", ""]);
+    let told: Vec<String> = rows.iter().map(|row| words(&row.words)).collect();
+    assert_eq!(told, ["", "", "", "Core and Till", "the paint dries", ""]);
+    let owners: Vec<usize> = rows.iter().map(|row| row.owners.len()).collect();
+    assert_eq!(owners, [1, 1, 1, 0, 1, 1]);
+}
+
+/// Break: read a row of another task beside this one as one it waits for, or show one the list holds.
+#[test]
+fn a_row_of_another_task_comes_first_where_a_clause_says_so() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    let theirs = [
+        "Ink | dev-1 | done",
+        "Pen | dev-1 | open",
+        "Prices | dev-1 | open",
+        "Quill | dev-1 | open",
+    ];
+    page.write("T-0004", "plan.md", &plan(&theirs));
+    let rows = [
+        "Cart | dev-1 | T-0004 Pen | open",
+        "Till | dev-1 | after T-0004 Ink, `till.rs` after T-0004 Pen and T-0004 Ink | open",
+        "Sign | dev-1 | after T-0004 Ink to Quill | open",
+        "Door | dev-1 | after Quill (T-0004) | open",
+    ];
+    page.write("T-0001", "plan.md", &ordered(&rows));
+
+    let rows = page.rows("T-0001").expect("the rows");
+
+    let elsewhere = |row: &PlanRow| {
+        let first = row.elsewhere.iter();
+        let first = first.map(|first| (first.task.to_string(), first.row.as_str().to_owned(), first.state));
+        first.collect::<Vec<_>>()
+    };
+    let ink = ("T-0004".to_owned(), "Ink".to_owned(), RowState::Done);
+    let pen = ("T-0004".to_owned(), "Pen".to_owned(), RowState::Waiting);
+    let quill = ("T-0004".to_owned(), "Quill".to_owned(), RowState::Waiting);
+    let first: Vec<_> = rows.iter().map(elsewhere).collect();
+    assert_eq!(
+        first,
+        [vec![], vec![ink.clone(), pen.clone()], vec![ink, pen, quill], vec![]]
+    );
+    assert_eq!(words(&rows[3].words), "Quill (T-0004)");
+}
+
+/// Break: tell a listed task from one that does not exist, or show a row that names what the list holds.
+#[test]
+fn what_the_list_holds_looks_like_nothing() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    let theirs = [
+        "Ink | dev-1 | done",
+        "Prices | dev-1 | open",
+        "Pen | dev-1 | open after Prices",
+    ];
+    page.write("T-0004", "plan.md", &plan(&theirs));
+    page.write("T-0008", "plan.md", &plan(&["Cart | dev-1 | open"]));
+    page.write(
+        "T-0001",
+        "plan.md",
+        &ordered(&["Cart | dev-1 | after #71 | open", "Till | dev-1 | any | open"]),
+    );
+
+    let told = |task: &str| page.rows(task).map(|rows| rows.len());
+
+    let ids = |task: &str| {
+        let rows = page.rows(task).expect("the rows");
+        texts(rows.iter().map(|row| &row.id)).join(" ")
+    };
+    assert_eq!((ids("T-0001"), ids("T-0004")), ("Till".into(), "Ink".into()));
+    let refused = |task: &str| told(task).expect_err("no task").replace(task, "it");
+    assert_eq!(refused("T-0008"), refused("T-0999"));
+}

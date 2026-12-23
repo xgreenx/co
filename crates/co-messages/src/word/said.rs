@@ -154,6 +154,11 @@ impl Words {
         self.log()?.get(id).cloned()
     }
 
+    /// Every word, oldest first.
+    pub fn all(&self) -> Result<Vec<Said>, NotSaid> {
+        Ok(self.log()?.said().to_vec())
+    }
+
     /// The sentence `word` makes now, with its mark; refused for a word that can't be said.
     pub fn ask(&self, word: Word) -> Result<Asked, NotSaid> {
         let word = word.tidy()?;

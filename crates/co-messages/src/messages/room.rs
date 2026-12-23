@@ -40,6 +40,8 @@ pub enum Part {
     Prs,
     /// What the owner's page never shows.
     Unnamed,
+    /// Whether this machine builds quietly.
+    Quiet,
 }
 
 /// How often each part changed since the daemon started.
@@ -49,6 +51,7 @@ struct Moves {
     staff: AtomicU64,
     prs: AtomicU64,
     unnamed: AtomicU64,
+    quiet: AtomicU64,
 }
 
 impl Moves {
@@ -58,6 +61,7 @@ impl Moves {
             Part::Staff => &self.staff,
             Part::Prs => &self.prs,
             Part::Unnamed => &self.unnamed,
+            Part::Quiet => &self.quiet,
         }
     }
 }

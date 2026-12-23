@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use co_core::company::OWNER_WORD;
 use co_core::{At, Refusal};
 
 use crate::answer::{Answer, Asking};
@@ -33,7 +34,10 @@ impl Answer<GateRoute> for Sending {
                         since: at,
                         asks: asks
                             .iter()
-                            .map(|ask| (ask.id, directory.label(&ask.sender).to_owned()))
+                            .map(|ask| match ask.word() {
+                                Some(_) => (ask.id, OWNER_WORD.to_owned()),
+                                None => (ask.id, directory.label(&ask.sender).to_owned()),
+                            })
                             .collect(),
                     };
                     told.push(Listed {
@@ -79,7 +83,7 @@ impl fmt::Display for OlderAsks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "The ask gate stands from {}: an ask sent to you from now on holds your forward steps until you answer it \
+            "The ask gate stands from {}: an ask sent to you from now on keeps your turn from ending until you answer it \
              (`co msg send <sender> --re <id> --body-file -`, with `--notice` for an acknowledgement), hand it on \
              (`co msg hand <id> <member> --body-file -`) or park it (`co msg park <id> --until <M-…, PR link or time> \
              --reason <why>`). These older asks of yours stay out of your queue:",

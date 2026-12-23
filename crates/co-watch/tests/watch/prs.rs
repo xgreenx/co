@@ -175,6 +175,7 @@ impl Board {
             head: head.map(|head| head.parse().expect("a sha")),
             outside: None,
             going: false,
+            change: None,
         }
     }
 

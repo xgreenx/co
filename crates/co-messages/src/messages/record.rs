@@ -9,12 +9,11 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, PullRequestRef, RunRef, StoreJson};
+use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson};
+use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
-
-use crate::button::Act;
 
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
@@ -129,11 +128,12 @@ pub struct Sent {
     pub id: MessageId,
     /// When it was logged.
     pub at: At,
-    /// The sending member's id, or a sender no roster names: [`WATCHER`](super::WATCHER), [`PANEL`](super::PANEL).
+    /// The sending member's id, or a sender no roster names: [`WATCHER`](super::WATCHER), [`PANEL`](super::PANEL), the
+    /// number of the owner's word.
     pub sender: String,
     /// The sender's name as recipients read it.
     pub name: String,
-    /// The members it reached, by id.
+    /// The members it reached, by id; for an answer to the owner, the word it answers.
     pub to: Vec<String>,
     /// What its sender addressed: a member, a name, a role or `manager`.
     pub address: String,
@@ -367,8 +367,8 @@ pub struct Merged {
     pub commit: String,
 }
 
-/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it refuses its member's
-/// forward steps until answered, handed on or parked; an `ungated` line ends that.
+/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it keeps its member's
+/// turn from ending until answered, handed on or parked; an `ungated` line ends that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switch {
     /// The manager's session.
@@ -593,6 +593,47 @@ pub struct AwaitedDone {
     pub ending: Ending,
 }
 
+/// One step of a pressed button's act, written down before it starts: a merge with an approval has two.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pressed {
+    /// The item the button stands at.
+    pub n: u32,
+    /// When.
+    pub at: At,
+    /// The browser that sent the press, by the name it was let in under.
+    pub browser: String,
+    /// What the button does; none for an act this co does not know, which a later one wrote.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
+    /// Which of its steps this is, from 0.
+    pub step: usize,
+    /// What stood on GitHub then.
+    pub before: Before,
+}
+
+/// What became of the last step of an item's press that was written down.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PressSeen {
+    /// The item.
+    pub n: u32,
+    /// When it was read.
+    pub at: At,
+    /// What it showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
+    pub seen: Seen,
+}
+
+impl PressSeen {
+    /// `seen` as this co knows it.
+    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Seen, D::Error> {
+        let seen = Lenient::deserialize(deserializer).map(Lenient::into_option)?;
+        Ok(seen.unwrap_or_else(|| Seen::Unknown {
+            why: "A later version of co wrote down how it ended.".to_owned(),
+            until: None,
+        }))
+    }
+}
+
 /// One line of the messages log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -636,6 +677,11 @@ pub enum Record {
     /// The end of an approved run.
     #[serde(rename = "run_ended")]
     RunEnded(RunEnded),
+    /// A step of a pressed button's act, before it starts.
+    Pressed(Pressed),
+    /// What became of it.
+    #[serde(rename = "press_seen")]
+    PressSeen(PressSeen),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.

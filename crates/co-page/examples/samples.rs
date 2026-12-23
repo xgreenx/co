@@ -8,16 +8,23 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use co_core::daemon::Serves as _;
+use co_core::daemon::{Route as _, Serves as _};
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Moved, Orbit, PageScreen, PrLinked, Refusal,
-    Screens, StepTaken, Stored, TaskId, Verdict,
+    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Moved, NoteId, Orbit, PageScreen, PrLinked,
+    Refusal, Screens, StepTaken, Stored, TaskId, Verdict,
 };
+use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
+use co_ledger::notes::{
+    AnyOf, Event as Trigger, Form, LOG as NOTES, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
+    Topic, Without,
+};
 use co_messages::members::KeptStaff;
-use co_page::tasks::{OpenTasks, Standing};
+use co_page::notes::{Learned, LiveNotes, NotesRoute};
+use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
+use serde::Serialize;
 use tempfile::TempDir;
 
 /// The members, each with its role, session and name.
@@ -42,29 +49,33 @@ fn main() -> Outcome<ExitCode> {
         other => return Err(format!("the one flag is --check, not {other:?}").into()),
     };
     let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/answers");
-    let file = answers.join("page.tasks.ts");
-    let sample = typescript(&Company::sample()?.standing()?)?;
-    if !check {
-        fs::write(&file, sample)?;
-        return Ok(ExitCode::SUCCESS);
+    let company = Company::sample()?;
+    let mut stale = false;
+    for (route, sample) in [
+        (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
+        (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
+    ] {
+        let file = answers.join(format!("{route}.ts"));
+        if !check {
+            fs::write(&file, sample)?;
+        } else if fs::read_to_string(&file)? != sample {
+            stale = true;
+            eprintln!(
+                "{} is not what `{route}` answers: run `cargo run -p co-page --example samples`",
+                file.display()
+            );
+        }
     }
-    if fs::read_to_string(&file)? == sample {
-        return Ok(ExitCode::SUCCESS);
-    }
-    eprintln!(
-        "{} is not what `page.tasks` answers: run `cargo run -p co-page --example samples`",
-        file.display()
-    );
-    Ok(ExitCode::FAILURE)
+    Ok(if stale { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }
 
-/// `standing` as a constant of the type the page reads, so that the page's type check compares each value.
-fn typescript(standing: &Standing) -> Outcome<String> {
+/// `answer` as the constant `name` of the type `kind` the page reads, so that the page's type check compares each value.
+fn typescript(name: &str, kind: &str, answer: &impl Serialize) -> Outcome<String> {
     Ok(format!(
         "// `cargo run -p co-page --example samples` writes this file.\n\n\
-         import type {{ Tasks }} from '../../answers.js'\n\n\
-         export const tasks: Tasks = {}\n",
-        serde_json::to_string_pretty(standing)?
+         import type {{ {kind} }} from '../../answers.js'\n\n\
+         export const {name}: {kind} = {}\n",
+        serde_json::to_string_pretty(answer)?
     ))
 }
 
@@ -324,6 +335,7 @@ impl Company {
             source: "chat:1".parse()?,
             supersedes: None,
             reach: Some(Reach::of(level, Ends::Task)?),
+            word: None,
         };
         let approvals = Config::load(&Build::compiled())?.approvals;
         let checked = draft.checked(&approvals, &Store::folder(self.tasks()))?;
@@ -352,6 +364,114 @@ impl Company {
         Ok(fs::write(log, format!("{text}{}\n", event.to_json()?))?)
     }
 
+    /// Adds the note `form`, written at `at`; its reader lets it in when `live`, found by `found` too.
+    fn learn(&self, at: &str, form: Form, live: bool, found: Option<Topic>) -> Outcome<NoteId> {
+        let folder = self.tasks().join(NOTES.folder);
+        fs::create_dir_all(&folder)?;
+        let log = folder.join(CURRENT);
+        let mut text = if log.exists() {
+            fs::read_to_string(&log)?
+        } else {
+            String::new()
+        };
+        let approvals = Config::load(&Build::compiled())?.approvals;
+        let written = format!("{at}T09:00:00+00:00").parse()?;
+        let (standing, line) = text
+            .parse::<Notes>()?
+            .add(form.checked(&approvals)?, "dev-1", None, written)?;
+        text = format!("{text}{}\n", line.trim_end());
+        if live {
+            let moving = Moving {
+                to: Move::Live {
+                    topic: None,
+                    found,
+                    text: None,
+                },
+                because: "it holds",
+            };
+            let signature = Signature {
+                by: "rev-1",
+                at: format!("{at}T15:00:00+00:00").parse()?,
+            };
+            let notes = text.parse::<Notes>()?;
+            let (_, line) = notes.move_to(standing.note.id, moving, signature, &approvals)?;
+            text = format!("{text}{}\n", line.trim_end());
+        }
+        fs::write(log, text)?;
+        Ok(standing.note.id)
+    }
+
+    /// Its notes: one shown three times, one never, two that a question finds, and one that waits for its reader.
+    fn notes(&self) -> Outcome {
+        let locked = Form {
+            needed: on(
+                On::Answer,
+                &[&["label printer is locked", "label printer was locked"]],
+                &["till open"],
+            )?,
+            program: Some(Program {
+                command: "till open".into(),
+                does: "Unlocks the printer first.".into(),
+            }),
+            roles: vec!["developer".into()],
+            repositories: vec!["acme/site".into()],
+            ..note("Unlock the label printer with its own key: https://github.com/acme/site/pull/12 has the steps.")?
+        };
+        let found = Topic {
+            topic: "Label printer".into(),
+            question: "What opens the label printer?".into(),
+        };
+        let id = self.learn("2026-05-01", locked, true, Some(found))?;
+        let mut shown = String::new();
+        for (member, at) in [("dev-1", "02"), ("dev-2", "03"), ("dev-1", "04")] {
+            let showing = Showing {
+                at: format!("2026-05-{at}T10:00:00+00:00").parse()?,
+                note: id,
+                member: member.into(),
+                conversation: "c-1".into(),
+                call: None,
+            };
+            shown = format!("{shown}{}\n", serde_json::to_string(&showing)?);
+        }
+        fs::write(self.shown(), shown)?;
+        let price = Form {
+            needed: on(On::Message, &[&["new price"]], &[])?,
+            ..note("A `new price` holds from the next morning on.")?
+        };
+        self.learn("2026-05-02", price, true, None)?;
+        self.learn(
+            "2026-05-01",
+            note("Seeds keep for two years in a dry room.")?,
+            true,
+            None,
+        )?;
+        let app = Form {
+            repositories: vec!["acme/app".into()],
+            ..note("The app rounds a weight up to ten grams.")?
+        };
+        self.learn("2026-05-03", app, true, None)?;
+        self.learn("2026-05-04", note("Bulbs are sold by the piece.")?, false, None)?;
+        Ok(())
+    }
+
+    /// The log of its notes' showings.
+    fn shown(&self) -> PathBuf {
+        self.home.path().join("notes-shown.jsonl")
+    }
+
+    /// What `page.notes` answers of it.
+    fn learned(&self) -> Outcome<Learned> {
+        self.notes()?;
+        let store = Arc::new(Store::folder(self.tasks()));
+        let route = LiveNotes {
+            staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
+            screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
+            store,
+            shown: self.shown(),
+        };
+        Ok(route.serve(())?)
+    }
+
     /// What `page.tasks` answers of it.
     fn standing(&self) -> Outcome<Standing> {
         let store = Arc::new(Store::folder(self.tasks()));
@@ -362,4 +482,34 @@ impl Company {
         };
         Ok(route.serve(())?)
     }
+}
+
+/// A note for everybody that the question about seeds finds.
+fn note(text: &str) -> Outcome<Form> {
+    Ok(Form {
+        text: text.parse()?,
+        needed: Needed::Topic(Topic {
+            topic: "Seeds".into(),
+            question: "How are seeds kept and sold?".into(),
+        }),
+        program: None,
+        without: Without::Unshown { why: "a sample".into() },
+        source: Source::Ruling { id: "D-001".into() },
+        touches: Vec::new(),
+        roles: Vec::new(),
+        repositories: Vec::new(),
+        learned_in: None,
+    })
+}
+
+/// The event `event` that holds one form of each of `words`; `command` are the answered command's own.
+fn on(event: On, words: &[&[&str]], command: &[&str]) -> Outcome<Needed> {
+    let word = |forms: &[&str]| AnyOf::try_from(forms.iter().map(|&form| form.to_owned()).collect::<Vec<_>>());
+    Ok(Needed::Event(Trigger {
+        on: event,
+        has: words.iter().map(|forms| word(forms)).collect::<Result<_, _>>()?,
+        lacks: Vec::new(),
+        command: command.iter().map(|&form| word(&[form])).collect::<Result<_, _>>()?,
+        seen: Shown::Unshown { why: "a sample".into() },
+    }))
 }

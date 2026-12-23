@@ -3,21 +3,26 @@
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
+import { notes } from './notes.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
+import { question } from './question.js'
+import { ring } from './ring/ring.js'
 import { roles } from './roles.js'
-import { follow, press, read } from './source.js'
+import { askList, follow, lately, press, pressList, read } from './source.js'
+import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Marks, Parts, Press } from './answers.js' */
+/** @import { Marks, Parts } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
   ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
+  ['traffic', 'msg.traffic', ['mail']],
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
@@ -28,6 +33,7 @@ const LOOK_MS = 10_000
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 let shape = map(byId('shape'), open)
+const second = question()
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
@@ -38,15 +44,21 @@ const look = () =>
 /** How many reads began, and the last of them that is too old to be drawn. */
 let began = 0
 let old = 0
-/** Sends a press. A read that began before its answer may not know of it. @param {Press} sent */
-const send = (sent) =>
-  press(sent).finally(() => {
+/** The answer to a press. A read that began before it may not know of the press. @template T @param {Promise<T>} press */
+const answered = (press) =>
+  press.finally(() => {
     old = began
   })
-const acts = buttons(send, look, draw)
-const list = waitsPage(byId('waits'), acts)
+/** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
+const sending = new Set()
+const acts = buttons((sent) => answered(press(sent)), look, draw, second, sending)
+const several = el('div', 'several')
+const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
+const list = waitsPage(byId('waits'), acts, several)
 const ranks = priorities(byId('priorities'), open)
+const circle = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
+const known = notes(byId('notes'))
 const setups = roles(byId('roles'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
@@ -54,7 +66,9 @@ const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
+  ['ring', 'to-ring'],
   ['versions', 'to-versions'],
+  ['notes', 'to-notes'],
   ['roles', 'to-roles'],
 ])
 /** @type {string} */
@@ -86,9 +100,13 @@ function draw() {
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
   acts.update(waits?.items ?? [])
+  lists.update(waits)
   list.update(parts, named())
+  second.check()
   ranks.update(parts)
+  circle.update(parts)
   pins.update(parts)
+  known.update(parts)
   drawRole()
   drawView()
   drawCard()
@@ -156,7 +174,11 @@ function drawView() {
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
-    byId(link).ariaCurrent = place === view ? 'page' : null
+    const tab = byId(link)
+    const opens = place === view && !tab.ariaCurrent
+    tab.ariaCurrent = place === view ? 'page' : null
+    // On a phone the tabs are one row wider than the screen.
+    if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
@@ -212,7 +234,7 @@ addEventListener('popstate', () => {
  */
 async function take(part, route, signal) {
   const mine = ++began
-  const answer = await read(route, signal).catch(() => null)
+  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
   signal.throwIfAborted()
   if (part === 'waits') {
     if (mine <= old) return take(part, route, signal)
@@ -228,6 +250,7 @@ async function take(part, route, signal) {
  */
 function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
+  if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
 }
 

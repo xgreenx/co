@@ -52,6 +52,7 @@ fn state(status: MergeStatus) -> MergeState {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     }
 }
@@ -71,6 +72,7 @@ impl Merges {
     /// PR 9 open at [`HEAD`], with no verdict.
     fn new() -> Merges {
         let mut github = FakeGitHub::new();
+        github.add(URL, HEAD, &[]);
         github.head_states.insert(URL.into(), open());
         github.merge_state.insert(URL.into(), state(MergeStatus::Clean));
         Merges {
@@ -114,7 +116,7 @@ impl Merges {
         self.desk.at(now);
         let passed = self.desk.duties.turn(&mut Approved {
             staff: Arc::new(KeptStaff::of(Arc::clone(&self.desk.store))),
-            merge: Config::load(&Build::compiled()).unwrap().approvals.merge,
+            config: Config::load(&Build::compiled()).unwrap(),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
         });
@@ -172,6 +174,7 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
             ..verdict_of("team-lead", Decision::Approve)
         },
     );
+    merges.github().add(OWNERS, HEAD, &[]);
     merges.github().head_states.insert(OWNERS.into(), open());
     let line = format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
@@ -246,6 +249,27 @@ fn a_pr_github_closed_is_not_told() {
     let mut merges = Merges::approved();
     merges.head().state = PrState::Closed;
     assert_eq!(merges.told(DUE), vec![]);
+}
+
+/// The notice counts as the merge does. Break: allow it to no task there, and it waits for the lead's verdict.
+#[test]
+fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
+    let url = "https://github.com/acme-labs/plugins/pull/3";
+    let mut merges = Merges::new();
+    let linked = PrLinked {
+        url: url.into(),
+        author: String::new(),
+    };
+    merges.write("developer", linked);
+    let approve = Verdict {
+        subject: url.into(),
+        required: groups(&["developer", "team-lead"]),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    merges.write("developer", approve);
+    merges.github().add(url, HEAD, &["docs/flow.md"]);
+    merges.github().head_states.insert(url.into(), open());
+    assert_eq!(merges.waits(), "its merge line");
 }
 
 /// Break: tell drafts; keep no time a draft was seen, and its line goes out the hour it is marked ready.
