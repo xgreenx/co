@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
-import type { Happened, Members, OpenAsk } from '../answers.js'
+import type { Happened, Member, OpenAsk } from '../answers.js'
 import { acts, standings } from '../life.js'
+import { sample } from './answers.js'
 
 const SHOP = 'https://github.com/acme/shop/pull/9'
 const at = (minute: number) => `2026-05-04T10:0${minute}:00Z`
@@ -11,20 +12,19 @@ const ask = (minute: number, from: string, to: string, more: Partial<OpenAsk> = 
 
 /** Break: let an open ask outrank work, take the first ask for the last, or let a parked one hold its member. */
 test('a member is at work, waits for the last it asked, or rests', () => {
-  const said = { task: 'T-0004', text: 'The scans are sorted by year.' }
-  const members: Members = [
-    { name: 'dev-1', role: 'developer', working: true, since: at(0), said },
-    { name: 'dev-2', role: 'developer', working: false, since: at(0), said },
-    { name: 'dev-3', role: 'developer', working: false, since: at(0), said },
-    { name: 'rev-1', role: 'reviewer', working: false, since: at(0) },
-  ]
+  const { tasks } = sample()['page.tasks']
+  const [task] = tasks
+  const row = { ...task.rows[0], owners: ['dev-1', 'dev-2', 'dev-3'] }
+  const all = { tasks: [{ ...task, id: 'T-0004', rows: [row] }], unread: 0 }
+  const member = (name: string, state: Member['state'], role = 'developer'): Member => ({ name, role, state, since: at(0) })
+  const members = [member('dev-1', 'working'), member('dev-2', 'idle'), member('dev-3', 'idle'), member('rev-1', 'down', 'reviewer')]
   const asks = [
     ask(1, 'dev-1', 'rev-1'),
     ask(3, 'dev-2', 'rev-1', { task: 'T-0001' }),
     ask(2, 'dev-2', 'dev-1'),
     ask(1, 'dev-3', 'rev-1', { state: 'parked' }),
   ]
-  expect(standings(members, { asks, messages: [], more: false })).toEqual([
+  expect(standings({ members }, all, { asks, messages: [], more: false })).toEqual([
     { name: 'dev-1', role: 'developer', state: 'work', task: 'T-0004', to: null },
     { name: 'dev-2', role: 'developer', state: 'wait', task: 'T-0001', to: 'rev-1' },
     { name: 'dev-3', role: 'developer', state: 'rest', task: 'T-0004', to: null },

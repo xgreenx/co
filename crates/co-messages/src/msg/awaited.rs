@@ -13,6 +13,7 @@ use crate::awaited::{
     Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute,
     NotListed, OwnersBlocker,
 };
+use crate::button::Act;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding};
 use crate::send::Sending;
@@ -51,6 +52,13 @@ impl Sending {
         let directory = self.staff.reach()?.directory;
         let mut held = details.held_members();
         held.try_for_each(|name| directory.resolve(name.as_str()).map(drop))
+    }
+
+    /// Refused when a text of `button` holds a credential.
+    fn pressable(&self, button: &Act) -> Result<(), Refusal> {
+        let text =
+            serde_json::to_string(button).map_err(|e| Refusal::new(format!("the button does not write: {e}")))?;
+        self.check(&text)
     }
 
     /// Reads `link` once more after an item on it logged, and takes the item off when `link` ended meanwhile: its
@@ -107,7 +115,8 @@ fn items(mailroom: &Mailroom) -> Vec<Item> {
 
 impl Answer<AddRoute> for Sending {
     /// Puts the item on the list for a manager. A text of more than one line, an empty one or one with a credential is
-    /// refused, and so are details that are not whole and a link that ended already or does not read.
+    /// refused, and so are details that are not whole and a link that ended already or does not read. An item with a
+    /// button and no link ends with what the button is about; one with another link is refused.
     fn answer(&self, asking: &Asking, add: Add) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = add.what.trim();
@@ -115,7 +124,12 @@ impl Answer<AddRoute> for Sending {
         self.recordable(&add.details)?;
         let held: Vec<u32> = add.details.held_items().collect();
         let details = add.details.over(None, &add.recommend)?;
-        let (pr, run) = self.waited(add.link.clone())?;
+        let link = add.link.or_else(|| Link::of(add.button.as_ref()?));
+        if let Some(button) = &add.button {
+            self.pressable(button)?;
+            Link::fits(link.as_ref(), button)?;
+        }
+        let (pr, run) = self.waited(link.clone())?;
         let staged = |mailroom: &Mailroom| {
             mailroom.listed(held)?;
             let item = Awaited {
@@ -127,6 +141,7 @@ impl Answer<AddRoute> for Sending {
                 link: pr.clone(),
                 run: run.clone(),
                 details: Some(details.clone()),
+                button: add.button.clone(),
             };
             let added = Item::from(&item);
             Ok::<_, Refusal>((vec![Record::from(item)], added))
@@ -135,7 +150,7 @@ impl Answer<AddRoute> for Sending {
             .room
             .append(staged, |_, added| added)
             .map_err(|e| e.or(|e| Refusal::new(format!("the item did not log: {e}"))))?;
-        if let Some(link) = &add.link {
+        if let Some(link) = &link {
             self.ended_meanwhile(link);
         }
         Ok(added)
@@ -144,7 +159,8 @@ impl Answer<AddRoute> for Sending {
 
 impl Answer<EditRoute> for Sending {
     /// Writes the item anew for a manager, what the edit leaves out as it stood; refused for a number that names none
-    /// on the list, for an item that would wait on itself, and while its details are not whole.
+    /// on the list, for an item that would wait on itself, for a button about something else than the item, and while
+    /// its details are not whole.
     fn answer(&self, asking: &Asking, edit: Edit) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = edit.what.as_deref().map(str::trim);
@@ -152,6 +168,9 @@ impl Answer<EditRoute> for Sending {
             self.sentence(what)?;
         }
         self.recordable(&edit.details)?;
+        if let Some(button) = &edit.button {
+            self.pressable(button)?;
+        }
         if edit.details.held_items().any(|held| held == edit.n) {
             return Err(Refusal::new(format!("item {} can't wait on itself", edit.n)));
         }
@@ -162,6 +181,9 @@ impl Answer<EditRoute> for Sending {
                 .cloned()
                 .ok_or(NotListed(edit.n))?;
             mailroom.listed(edit.details.held_items())?;
+            if let Some(button) = &edit.button {
+                Link::fits(Item::from(&item).link.as_ref(), button)?;
+            }
             let recommend = edit.recommend.as_ref().unwrap_or(&item.recommend).clone();
             let edited = AwaitedEdited {
                 n: edit.n,
@@ -169,6 +191,7 @@ impl Answer<EditRoute> for Sending {
                 at: self.clock.now().into(),
                 what: what.unwrap_or(&item.what).to_owned(),
                 details: edit.details.clone().over(item.details.as_ref(), &recommend)?,
+                button: edit.button.as_ref().or(item.button.as_ref()).cloned(),
                 recommend,
             };
             edited.write_on(&mut item);

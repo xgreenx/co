@@ -1,22 +1,28 @@
 // @ts-nocheck
 // What the members and the tasks do, read from the answers: how each member stands now, and what happened once.
 
-/** @import { Act, Day, Happened, Members, Moves, Moved, Standing } from './answers.js' */
+import { firstTasks } from './orbits.js'
+
+/** @import { Act, Day, Happened, Members, Moves, Moved, Standing, Tasks } from './answers.js' */
 
 /** The owner, as a blocker names whom it goes to. */
 const OWNER = 'owner'
 
 /**
- * How each member stands: at work, waiting for the one it asked, or at rest.
+ * How each member stands: at work, waiting for the one it asked, or at rest; and at which task, by its last ask or its
+ * first open row.
  * @param {Members} members
+ * @param {Tasks} tasks
  * @param {Moves} moves
  * @returns {Standing[]}
  */
-export function standings(members, moves) {
-  return members.map(({ name, role, working, said }) => {
-    const ask = working ? undefined : last(moves.asks.filter((ask) => ask.from === name && ask.state === 'waiting'))
-    const state = working ? 'work' : ask ? 'wait' : 'rest'
-    return { name, role, state, task: ask?.task ?? said?.task ?? null, to: ask?.to ?? null }
+export function standings({ members }, { tasks }, { asks }) {
+  const first = firstTasks(tasks)
+  return members.map(({ name, role, state }) => {
+    const working = state === 'working'
+    const ask = working ? undefined : last(asks.filter((ask) => ask.from === name && ask.state === 'waiting'))
+    const now = working ? 'work' : ask ? 'wait' : 'rest'
+    return { name, role, state: now, task: ask?.task ?? first.get(name)?.id ?? null, to: ask?.to ?? null }
   })
 }
 
