@@ -28,6 +28,7 @@ mod lenient;
 mod line;
 mod okapi;
 mod orbit;
+mod passage;
 mod pattern;
 mod plan;
 mod pr_state;
@@ -71,6 +72,7 @@ pub use lenient::{Lenient, Object};
 pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
+pub use passage::Passage;
 pub use plan::{Plan, Row};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
