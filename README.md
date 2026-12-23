@@ -14,6 +14,7 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 | Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait`, `co word` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
+| Browsers | who may open the owner's page: a browser is let in once, on a code the owner types | `co browser` |
 | Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |
 
 `co --help` lists every command, and `co <command> --help` explains one.
@@ -94,13 +95,13 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
 | `projects.toml` | the repositories of each project |
-| `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of |
+| `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `checks.toml`, `checks` | your own programs that the daemon runs on a timer, and who hears what they print |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `shell.toml` | the members whose Bash commands are put right where zsh would misread them; without the file, none |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
-| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; without the file, the page gets no answer |
+| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; without `page.toml`, the page gets no answer |
 | `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers is unknown, and the owner is asked twice |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |

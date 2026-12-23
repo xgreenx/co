@@ -45,6 +45,23 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
         }
     }
 
+    /// Another PR's verdicts are shown at their own commits as they stand.
+    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
+        if self.judges(url) {
+            self.carry.on_base(url, verdict)
+        } else {
+            Ok(true)
+        }
+    }
+
+    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+        if self.judges(url) {
+            self.carry.reads_on(url, before, after)
+        } else {
+            Ok(true)
+        }
+    }
+
     fn hold(&mut self, held: bool) {
         self.carry.hold(held);
     }
