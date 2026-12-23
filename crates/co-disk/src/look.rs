@@ -253,11 +253,14 @@ impl Disk<'_> {
             .collect::<io::Result<Vec<_>>>()?;
         // A run's own folder, which one that died may have left.
         paths.retain(|path| path.file_name().is_none_or(|name| name != ASIDE));
-        Ok(Examined::Goes(Goods {
-            paths,
-            others: Vec::new(),
-            held,
-        }))
+        Ok(match paths.is_empty() {
+            true => Examined::Nothing,
+            false => Examined::Goes(Goods {
+                paths,
+                others: Vec::new(),
+                held,
+            }),
+        })
     }
 
     /// Why nothing in `folder` may go, whatever it holds.
