@@ -41,6 +41,27 @@ impl Association {
     }
 }
 
+/// The texts of a PR, by who wrote them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrText {
+    /// By the repository's owner, members and collaborators, and by our App.
+    pub ours: String,
+    /// By anybody else, and by an author GitHub doesn't name.
+    pub outside: String,
+}
+
+impl PrText {
+    /// Adds `text`, on lines of its own.
+    pub fn add(&mut self, ours: bool, text: &str) {
+        let side = match ours {
+            true => &mut self.ours,
+            false => &mut self.outside,
+        };
+        side.push_str(text);
+        side.push('\n');
+    }
+}
+
 /// A pull request as the gate reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {

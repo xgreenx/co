@@ -13,7 +13,7 @@ use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
     Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merger, Note,
-    PinState, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
+    PinState, PrText, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -693,14 +693,13 @@ impl GitHub for FakeGitHub {
         Ok(conversations.get(&pr.to_string()).cloned().unwrap_or_default())
     }
 
-    fn pr_text(&self, pr: &PullRequestRef) -> Result<String> {
+    fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText> {
         self.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
-        let said = self.conversation(pr)?;
-        Ok(said
-            .iter()
-            .map(|note| note.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n"))
+        let mut texts = PrText::default();
+        for note in self.conversation(pr)? {
+            texts.add(note.member || (note.bot && note.author.is_app()), &note.text);
+        }
+        Ok(texts)
     }
 
     fn merge_methods(&self, repo: &RepoName) -> Result<MergeMethods> {
