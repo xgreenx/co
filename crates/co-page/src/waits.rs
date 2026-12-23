@@ -195,7 +195,7 @@ impl Serves for OwnerWaits {
             let awaited: Vec<Awaited> = mailroom.awaited_items().cloned().collect();
             let off = mailroom.items().filter(|item| !item.waits(now));
             let off: Vec<(At, u32)> = off.filter_map(|item| Some((item.until?, item.n))).collect();
-            let pressed: Vec<KeptList> = mailroom.lists().cloned().collect();
+            let pressed: Vec<_> = mailroom.lists().cloned().collect();
             (awaited, off, pressed)
         });
         off.sort();
