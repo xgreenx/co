@@ -558,10 +558,11 @@ fn a_comment_from_outside_a_public_repository_is_handed_on_by_its_number_and_its
             by,
         })
     };
+    let app = APP_LOGIN.trim_start_matches("app/");
     let cases = [
         (comment(false, "bo", "User", "MEMBER"), None),
-        (comment(false, APP_LOGIN, "Bot", "NONE"), None),
-        (comment(false, APP_LOGIN, "User", "NONE"), from(By::Other)),
+        (comment(false, &format!("{app}[bot]"), "Bot", "NONE"), None),
+        (comment(false, app, "User", "NONE"), from(By::Other)),
         (comment(false, "tool[bot]", "Bot", "CONTRIBUTOR"), from(By::Bot)),
         (comment(false, "cy", "User", "CONTRIBUTOR"), from(By::Contributor(41))),
         (comment(false, "cy", "User", "NONE"), from(By::Other)),

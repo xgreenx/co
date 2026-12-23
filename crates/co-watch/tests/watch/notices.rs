@@ -2259,7 +2259,7 @@ fn each_new_comment_is_told_in_its_turn() {
 #[test]
 fn comments_from_outside_give_one_link_an_hour_and_no_read() {
     let github = FakeGitHub {
-        conversations: conversation(vec![comment("bo", 100)]),
+        conversations: conversation(vec![comment("bo", 30)]),
         ..merged()
     };
     let watched = Watched::of(github);
@@ -2270,7 +2270,7 @@ fn comments_from_outside_give_one_link_an_hour_and_no_read() {
     assert_eq!(watched.next(), watched.linked(1));
     assert_eq!(watched.ask(&outside(By::Bot, 21)), Reply::Answer(()));
     watched.event(Kind::IssueComment, Some(9));
-    assert_eq!(watched.next(), watched.commented("bo", 100));
+    assert_eq!(watched.next(), watched.commented("bo", 30));
     let github = &watched.ground.github;
     assert_eq!(github.conversation_reads.load(Ordering::Relaxed), 1);
     assert_eq!(github.writer_reads.load(Ordering::Relaxed), 0);
