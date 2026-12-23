@@ -555,6 +555,7 @@ impl GitHub for Gh {
         let (id, repo) = (run.id.to_string(), run.repo.to_string());
         let into = folder.path().to_string_lossy();
         self.api
+            .of(&run.repo)
             .run(&["run", "download", &id, "--repo", &repo, "--name", name, "--dir", &into])?;
         let files: io::Result<Vec<DirEntry>> = fs::read_dir(folder.path()).map_err(kept)?.collect();
         let files = files.map_err(kept)?;
