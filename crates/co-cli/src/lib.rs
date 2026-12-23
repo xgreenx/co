@@ -100,12 +100,12 @@ const QUEUE_DEADLINE: Duration = Duration::from_secs(10);
 /// forward steps, since its store refuses every write ([`Company::store`]). A verdict is the one command whose
 /// arguments choose its level, approve a forward step and changes a stop, over one body.
 pub trait Command: Sized {
-    /// How the command meets its caller's queue: [`Context::run`] refuses a `Forward` while the caller has an open
-    /// item, and a `Read` gets a store open to read only.
+    /// How the command meets its caller's queue: [`Context::run`] refuses a `Forward` while an open item of the
+    /// caller's holds it, and a `Read` gets a store open to read only.
     fn queue(&self) -> QueueCheck;
 
-    /// Whether this forward step does not wait on `item`, an open item of its caller's: one it settles, for example.
-    fn passes(&self, _item: &Item, _company: &Company<'_>) -> bool {
+    /// Whether this forward step does not wait on `item`, an open item of its caller's.
+    fn passes(&self, _item: &Item) -> bool {
         false
     }
 
@@ -136,8 +136,10 @@ pub use gate::Checked;
 /// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run`] makes a
 /// [`Checked`], and only a check that is no read opens the company's store to write.
 mod gate {
-    use super::{Command, Company, Context, Copied, ExitCode, Landing, Open, QueueCheck, Refusal, Shared};
+    use super::{Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
+    use crate::cmd::msg::Show;
     use co_core::System;
+    use co_messages::envelope::MessageId;
     use co_messages::queue::Item;
     use co_store::store::Store;
     use std::cell::OnceCell;
@@ -213,7 +215,7 @@ mod gate {
             if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
                 let look = || -> Result<Vec<Item>, Refusal> {
                     let mut open = self.company.queue()?;
-                    open.retain(|item| item.holds_a_step() && !command.passes(item, &self.company));
+                    open.retain(|item| item.holds_a_step() && !command.passes(item));
                     Ok(open)
                 };
                 let mut open = look()?;
@@ -221,10 +223,32 @@ mod gate {
                     open = landing.wait(look)?;
                 }
                 if !open.is_empty() {
-                    return Err(Refusal::new(Open(&open).to_string()));
+                    return Err(Refusal::new(self.held(open).to_string()));
                 }
             }
             command.run(self, Checked::at(level))
+        }
+
+        /// What `open` refuses a step with: each unread message is printed and marked read, unless a filter may drop
+        /// the print; one that does not print stays unread, and the refusal names it.
+        fn held(&mut self, open: Vec<Item>) -> Held {
+            let filtered = self.company.filtered();
+            let (shown, open) = open.into_iter().partition(|item| match item {
+                Item::Unread { id, .. } if !filtered => self.show(*id).map_or_else(
+                    |error| {
+                        tracing::warn!(%id, %error, "an unread message does not show");
+                        false
+                    },
+                    |()| true,
+                ),
+                Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
+            });
+            Held { shown, open }
+        }
+
+        /// Prints the caller's message `id`, then marks it read.
+        fn show(&mut self, id: MessageId) -> Result<(), Refusal> {
+            Show { id }.print(self.company.daemon()?, self.company.home()?, &mut *self.out)
         }
     }
 
@@ -294,7 +318,40 @@ mod gate {
     }
 }
 
-/// A caller's open items, as the refusal of its forward step names them.
+/// What refuses a caller's forward step.
+struct Held {
+    /// The messages the refusal printed, read by now.
+    shown: Vec<Item>,
+    /// The items still open.
+    open: Vec<Item>,
+}
+
+impl fmt::Display for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.shown.is_empty() {
+            write!(
+                f,
+                "you had {} unread message(s), printed with this refusal and now read: act on them, then run this again",
+                self.shown.len()
+            )?;
+            // The print may have gone to a file of the reader's own, so each is named here too.
+            for item in &self.shown {
+                if let Item::Unread { id, from, at, .. } = item {
+                    write!(f, "\n- {id} from {from} at {at}: co msg show {id} prints it again")?;
+                }
+            }
+        }
+        if !self.shown.is_empty() && !self.open.is_empty() {
+            writeln!(f)?;
+        }
+        if !self.open.is_empty() {
+            write!(f, "{}", Open(&self.open))?;
+        }
+        Ok(())
+    }
+}
+
+/// A caller's open items, as a refusal and the block of its turn's end name them.
 struct Open<'a>(&'a [Item]);
 
 impl fmt::Display for Open<'_> {
@@ -724,9 +781,9 @@ impl Command for Area {
         }
     }
 
-    fn passes(&self, item: &Item, company: &Company<'_>) -> bool {
+    fn passes(&self, item: &Item) -> bool {
         match self {
-            Area::Company(args) => args.passes(item, company),
+            Area::Company(args) => args.passes(item),
             _ => false,
         }
     }
