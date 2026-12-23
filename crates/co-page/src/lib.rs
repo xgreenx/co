@@ -17,5 +17,7 @@ pub mod follow;
 pub mod members;
 pub mod notes;
 mod reader;
+pub mod roles;
+pub mod switches;
 pub mod tasks;
 pub mod waits;

@@ -192,6 +192,7 @@ impl Reader {
             source,
             supersedes,
             asked,
+            word,
             at: _,
             said: _,
             reach: _,
@@ -210,7 +211,11 @@ impl Reader {
         let ids = [id.to_string(), source.to_string()].into_iter();
         let made: Vec<String> = ids.chain(supersedes.map(|id| id.to_string())).chain(level).collect();
         let texts = [words, settles].into_iter().map(String::as_str);
-        let texts = texts.chain(task.as_deref()).chain(asked.as_deref()).chain(ended_by);
+        let texts = texts
+            .chain(task.as_deref())
+            .chain(asked.as_deref())
+            .chain(word.as_ref().map(|word| word.sentence.as_str()))
+            .chain(ended_by);
         self.screen.names(texts.chain(made.iter().map(String::as_str)), repos)
     }
 }

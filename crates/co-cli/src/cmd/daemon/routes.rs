@@ -5,7 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
@@ -35,6 +35,8 @@ use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
+use co_page::roles::RoleSetups;
+use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_review::company::CompanyError;
@@ -48,11 +50,12 @@ use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::Prs;
 use co_watch::unnamed::StoreScreens;
+use co_watch::versions::Versions;
 
-use super::Daemon;
 use super::hearing::StoreHearing;
 use super::managers::Managers;
 use super::now::Now;
+use super::{BUILD, Daemon};
 
 /// The folder of the owner's words in the daemon's state folder.
 const WORDS: &str = "words";
@@ -246,7 +249,8 @@ impl<'d> Routes<'d> {
         ]
     }
 
-    /// The handlers of GitHub's events, which tell `arrived` of each, of the PRs they change, and of a wake's end.
+    /// The handlers of GitHub's events, which tell `arrived` of each, of the PRs they change, of a wake's end, and of
+    /// the pinned versions.
     fn events(&self, arrived: SyncSender<()>) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
@@ -259,6 +263,12 @@ impl<'d> Routes<'d> {
             self.screens.clone(),
             self.clock.clone(),
             self.room.clone(),
+        ));
+        let versions = Arc::new(Versions::of(
+            Build::at(self.daemon.main.join(BUILD)),
+            self.github.clone(),
+            self.screens.clone(),
+            self.clock.clone(),
         ));
         let wakes = WakeNotices {
             room: self.room.clone(),
@@ -274,12 +284,20 @@ impl<'d> Routes<'d> {
             prs: prs.clone(),
             arrived,
         };
-        Ok(vec![Arc::new(arrivals), prs, Arc::new(wakes)])
+        Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
     }
 
     /// The handlers of the company's views: the board, the queue, the staff list and the owner's page.
     fn views(&self) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
+        let setups = RoleSetups {
+            main: self.daemon.main.clone(),
+            routing: self.daemon.config.routing.clone(),
+            build: self.daemon.build.clone(),
+            skills: home.claude_skills(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let build = self.daemon.build.clone();
         let boards = Boards {
             store: store.clone(),
@@ -306,6 +324,18 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let learned = LiveNotes {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            shown: self.daemon.home.notes_shown(),
+        };
+        let decisions = EveryDecision {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -320,19 +350,12 @@ impl<'d> Routes<'d> {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
             screens: self.screens.clone(),
         };
-        let decisions = EveryDecision {
-            store: store.clone(),
+        let switched = Switched {
             staff: self.staff.clone(),
-            screens: self.screens.clone(),
-            build: self.daemon.build.clone(),
-        };
-        let learned = LiveNotes {
-            store: store.clone(),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-            shown: self.daemon.home.notes_shown(),
+            quiet: self.daemon.quiet_file(),
         };
         vec![
+            Arc::new(setups),
             Arc::new(boards),
             Arc::new(queues),
             Arc::new(standings),
@@ -342,6 +365,7 @@ impl<'d> Routes<'d> {
             Arc::new(follows),
             Arc::new(crews),
             Arc::new(open),
+            Arc::new(switched),
             Arc::new(waits),
         ]
     }

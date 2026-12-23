@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Build, Config, DecisionId, Line};
-use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
+use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
 use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
 use co_store::store::{CURRENT, Store};
 
@@ -21,6 +21,7 @@ fn cart() -> Draft {
         source: "chat:1".parse().expect("a source"),
         supersedes: None,
         reach: None,
+        word: None,
     }
 }
 
@@ -201,6 +202,13 @@ fn a_decision_that_names_a_held_thing_is_missing_with_what_it_replaced() {
         },
         Draft {
             task: Some("T-0008".into()),
+            ..cart()
+        },
+        Draft {
+            word: Some(Spoken {
+                id: "W-1".parse().expect("a word"),
+                sentence: "Red, as T-0008 is.".into(),
+            }),
             ..cart()
         },
         numbered(shop(), "chat:1"),
