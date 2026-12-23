@@ -3713,7 +3713,7 @@ fn manager_hears_after(
         at: Some(AT.parse().expect("a moment")),
         ..settlement(PrState::Merged)
     };
-    let github = FakeGitHub {
+    let mut github = FakeGitHub {
         settled: [(url.to_owned(), merge), (URL.to_owned(), settlement(PrState::Merged))].into(),
         files: [
             (url.to_owned(), vec![path.to_owned()]),
@@ -3722,11 +3722,13 @@ fn manager_hears_after(
         .into(),
         ..merged()
     };
+    github.add(url, HEAD, &[path]);
     let staffed = |folder: &TaskFolder, task: &Task| {
         folder.log_staff(&[managing("local_boss")]);
         folder.link(&task.id, url);
         let approve = Verdict {
             subject: url.to_owned(),
+            sha: Some(HEAD.into()),
             checks: checks.iter().map(|check| (*check).to_owned()).collect(),
             ..verdict_of("security-auditor", Decision::Approve)
         };
