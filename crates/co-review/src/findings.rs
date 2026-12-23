@@ -11,7 +11,8 @@
 //!  "read": "whole",
 //!  "findings": [{"where": "src/lib.rs:120", "text": "…", "trigger": "realistic", "fix": "small", "rule": "AB-01"}],
 //!  "components": [{"name": "co verdict's callers", "held": true, "why": "…"}],
-//!  "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": false, "again": 1}]}
+//!  "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": false, "again": 1},
+//!            {"finding": 3, "fixed": false, "decided": "M-0007"}]}
 //! ```
 
 use std::collections::BTreeMap;
@@ -238,14 +239,17 @@ pub struct Component {
 }
 
 /// The judgement of finding `finding` of the reviewer's own last `changes` on the PR, as the thread numbers it; an
-/// unfixed one names the finding of this review that carries it on, `again`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+/// unfixed one names the finding of this review that carries it on, `again`, or the message in which the team lead
+/// leaves it open, `decided`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prior {
     finding: usize,
     fixed: bool,
     #[serde(default)]
     again: Option<usize>,
+    #[serde(default)]
+    decided: Option<Line>,
 }
 
 /// A review as typed fields.
@@ -300,6 +304,14 @@ impl Findings {
     /// Each finding as the verdict's event keeps it, in the order the thread numbers them.
     pub fn tags(&self) -> Vec<Tags> {
         self.findings.iter().map(Finding::tags).collect()
+    }
+
+    /// The messages `prior` names as the team lead's word on a finding it leaves open.
+    pub fn decided(&self) -> impl Iterator<Item = &str> {
+        self.prior
+            .iter()
+            .filter_map(|p| p.decided.as_ref())
+            .map(|id| id.0.as_str())
     }
 
     /// Why these findings cannot be recorded on a diff changing `files`, after the reviewer's own last verdict held
@@ -370,13 +382,19 @@ impl Findings {
                     p.finding
                 )));
             }
-            if p.fixed {
+            if p.decided.is_some() && (p.fixed || p.again.is_some()) {
+                return Some(Refusal::new(format!(
+                    "prior finding {} is decided: it is not fixed, and names no finding again",
+                    p.finding
+                )));
+            }
+            if p.fixed || p.decided.is_some() {
                 continue;
             }
             let Some(again) = p.again.filter(|again| (1..=self.findings.len()).contains(again)) else {
                 return Some(Refusal::new(format!(
                     "prior finding {} is not fixed: name the finding of this review that carries it on, again: 1 to \
-                     {}",
+                     {}, or the message in which the team lead leaves it open, decided",
                     p.finding,
                     self.findings.len()
                 )));
@@ -428,10 +446,11 @@ impl Findings {
         });
         parts.push(format!("Components:\n{}", components.collect::<Vec<_>>().join("\n")));
         if !self.prior.is_empty() {
-            let judged = self.prior.iter().map(|p| match (p.fixed, p.again) {
-                (true, _) => format!("- {}: fixed", p.finding),
-                (false, Some(again)) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
-                (false, None) => format!("- {}: not fixed", p.finding),
+            let judged = self.prior.iter().map(|p| match (p.fixed, p.again, &p.decided) {
+                (true, ..) => format!("- {}: fixed", p.finding),
+                (false, Some(again), _) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
+                (false, None, Some(id)) => format!("- {}: not fixed, the team lead leaves it open in {id}", p.finding),
+                (false, None, None) => format!("- {}: not fixed", p.finding),
             });
             parts.push(format!("Prior findings:\n{}", judged.collect::<Vec<_>>().join("\n")));
         }

@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_core::{
-    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrState, PullRequestRef, Scope, Tags,
-    Trigger, Verdict,
+    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrLinked, PrState, PullRequestRef,
+    Scope, Tags, Trigger, Verdict,
 };
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::store::{command, repository};
@@ -26,7 +26,7 @@ use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::live::{AtHead, Live, Read};
-use co_review::verdict::Judgment;
+use co_review::verdict::{Judgment, Word};
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
 use co_store::task::{Carries, NoCarry, Task, Tasks};
@@ -152,6 +152,7 @@ impl Bench {
             text: None,
             live: None,
             typed: None,
+            words: &[],
             clone: None,
         }
     }
@@ -545,6 +546,7 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         finding: 2,
         fixed: false,
         again: Some(1),
+        decided: None,
     };
     let carried = bench.typed(&Doc::of("changes", &[moved]).after(&[FIXED, open]))?;
     bench.verdict(
@@ -567,6 +569,86 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             ..bench.ask()
         },
     )?;
+    Ok(())
+}
+
+/// A finding the team lead leaves open is approved over as decided, never as fixed, and the thread names the lead's
+/// message. Breaks: take a word from any member; take the PR's author for its lead; let the security auditor's finding
+/// be left open.
+#[test]
+fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> Outcome {
+    let bench = Bench::shipped()?;
+    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
+    let left = bench.typed(&Doc::of("approve", &[]).after(&[Judged {
+        fixed: false,
+        decided: Some("M-0007"),
+        ..FIXED
+    }]))?;
+    let word = |key: &str| -> Outcome<[Word; 1]> {
+        Ok([Word {
+            id: "M-0007".to_owned(),
+            from: format!("local_{key}").parse()?,
+        }])
+    };
+    let lead = word("team-lead")?;
+    let approve = |key, words: &[Word]| {
+        bench.verdict(
+            key,
+            Judgment {
+                typed: Some(&left),
+                words,
+                ..bench.ask()
+            },
+        )
+    };
+    for key in ["peer", "security-auditor"] {
+        bench.verdict(
+            key,
+            Judgment {
+                typed: Some(&changes),
+                ..bench.ask()
+            },
+        )?;
+    }
+    assert_eq!(
+        approve("peer", &[]).refused(),
+        "M-0007 was not read: name a message you sent or received"
+    );
+    assert_eq!(
+        approve("peer", &word("architect")?).refused(),
+        format!(
+            "M-0007 is no word of the team lead of {}: only the lead leaves a finding open",
+            bench.task
+        )
+    );
+    assert_eq!(
+        approve("security-auditor", &lead).refused(),
+        "M-0007 leaves a finding of the security-auditor open: it is fixed, or carried on"
+    );
+    approve("peer", &lead)?;
+    assert!(
+        bench
+            .thread()
+            .contains("Prior findings:\n- 1: not fixed, the team lead leaves it open in M-0007")
+    );
+    bench.verdict(
+        "peer",
+        Judgment {
+            typed: Some(&changes),
+            ..bench.ask()
+        },
+    )?;
+    let linked = PrLinked {
+        url: URL.to_owned(),
+        author: String::new(),
+    };
+    bench
+        .folder
+        .append(&bench.task, &member("team-lead"), linked.into(), None)?;
+    assert_eq!(
+        approve("peer", &lead).refused(),
+        format!("M-0007 is from the author of {URL}, who decides no finding on it")
+    );
     Ok(())
 }
 

@@ -4,7 +4,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use co_core::{DEVELOPER, Decision, Plan, PushRef, Refusal, Scope, Sha, Subject, SubjectError, System, Tags, Verdict};
+use co_core::{
+    CompanySession, DEVELOPER, Decision, Plan, PushRef, Refusal, SECURITY_AUDITOR, Scope, Sha, Subject, SubjectError,
+    System, TEAM_LEAD, Tags, Verdict,
+};
 use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
@@ -41,8 +44,39 @@ pub struct Judgment<'a> {
     pub live: Option<&'a Live>,
     /// A review as typed fields.
     pub typed: Option<&'a Findings>,
+    /// The messages the typed review names as the team lead's word on a finding, with the member that sent each.
+    pub words: &'a [Word],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
     pub clone: Option<&'a Path>,
+}
+
+/// A message a typed review names, as the messages log holds it.
+#[derive(Clone, Debug)]
+pub struct Word {
+    /// Its id, as the review writes it.
+    pub id: String,
+    /// The member that sent it.
+    pub from: CompanySession,
+}
+
+impl Word {
+    /// Why the word is no decision of `task`'s team lead on a finding of the PR at `url`, or none. A lead that wrote
+    /// the change decides none of its findings.
+    fn refusal(&self, task: &Task, url: &str) -> Option<Refusal> {
+        let from = task.member_id(self.from.as_str());
+        if task.members.get(from).map(String::as_str) != Some(TEAM_LEAD) {
+            return Some(Refusal::new(format!(
+                "{} is no word of the team lead of {}: only the lead leaves a finding open",
+                self.id, task.id
+            )));
+        }
+        (task.self_reviewer(url) == Some(from)).then(|| {
+            Refusal::new(format!(
+                "{} is from the author of {url}, who decides no finding on it",
+                self.id
+            ))
+        })
+    }
 }
 
 /// The task, position and name a record on one of a task's PRs or pushes is written as.
@@ -362,6 +396,20 @@ impl Company<'_> {
             let head = on_pr.at_head(sha, typed.decision())?;
             if let Some(why) = typed.refusal(&head.files, task.prior(&key, &member, &role)) {
                 return Err(why.into());
+            }
+            for id in typed.decided() {
+                if role == SECURITY_AUDITOR {
+                    return Err(Refusal::new(format!(
+                        "{id} leaves a finding of the {role} open: it is fixed, or carried on"
+                    ))
+                    .into());
+                }
+                let Some(word) = asked.words.iter().find(|word| word.id == id) else {
+                    return Err(Refusal::new(format!("{id} was not read: name a message you sent or received")).into());
+                };
+                if let Some(why) = word.refusal(&task, &key) {
+                    return Err(why.into());
+                }
             }
             if typed.read() == Scope::Since {
                 let Some(clone) = asked.clone else {
