@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PrState, PullRequestRef, Sha, company};
+use co_core::{AskedMethod, At, Changed, PrState, PullRequestRef, Sha, company};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
@@ -268,6 +268,26 @@ impl FileDiff {
     /// Its path, and its old path where it was renamed.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.filename.as_str()).chain(self.previous_filename.as_deref())
+    }
+
+    /// Each line it adds or removes, without its sign; none where its patch does not hold all it changes.
+    fn lines(&self) -> Option<Vec<&str>> {
+        let patch = self.patch.as_deref()?;
+        let lines: Vec<&str> = patch
+            .split('\n')
+            .filter_map(|line| line.strip_prefix(['+', '-']))
+            .collect();
+        (lines.len() as u64 == self.changes).then_some(lines)
+    }
+}
+
+impl<'f> From<&'f FileDiff> for Changed<'f> {
+    fn from(file: &'f FileDiff) -> Changed<'f> {
+        Changed {
+            path: &file.filename,
+            previous: file.previous_filename.as_deref(),
+            lines: file.lines(),
+        }
     }
 }
 

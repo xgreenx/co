@@ -13,8 +13,8 @@ use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
     GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merged,
-    Merger, Note, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Settlement,
-    WorkflowRun,
+    Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
+    Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -639,6 +639,13 @@ impl GitHub for FakeGitHub {
             .files
             .get(&url)
             .ok_or_else(|| Self::none(format!("no files of {url}")))?;
+        if files.len() >= PR_FILES {
+            return Err(GitHubError::Capped {
+                what: url,
+                listed: files.len(),
+                cap: PR_FILES,
+            });
+        }
         Ok(files
             .iter()
             .map(|path| {
