@@ -61,6 +61,27 @@ for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
   })
 }
 
+test('no program is new to the browser at the first way to a planet', async ({ company, page }) => {
+  await page.addInitScript(() => {
+    const used = new Set<WebGLProgram>()
+    const use = WebGL2RenderingContext.prototype.useProgram
+    WebGL2RenderingContext.prototype.useProgram = function (program) {
+      if (program) used.add(program)
+      use.call(this, program)
+    }
+    Object.assign(window, { programs: () => used.size })
+  })
+  const programs = () => page.evaluate(() => (window as unknown as { programs(): number }).programs())
+  await company.open()
+  await enter(page)
+  await expect.poll(programs).toBeGreaterThan(1)
+  const before = await programs()
+  const words = await middle(page, '.space-title[data-task="T-0001"]')
+  await page.mouse.click(words.x, (await title(page, 'T-0001').boundingBox())!.y - 12)
+  await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
+  expect(await programs()).toBe(before)
+})
+
 test('after a pause the wheel goes on to the same planet', async ({ company, page }) => {
   await company.open()
   await enter(page)
