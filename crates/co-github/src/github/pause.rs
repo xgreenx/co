@@ -14,6 +14,7 @@ const PAUSE: Duration = Duration::from_secs(60);
 
 /// What GitHub counts a call against, of one login.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[allow(dead_code)]
 pub(crate) enum Quota {
     /// GraphQL, which most of `gh`'s own commands ask too.
     GraphQl,

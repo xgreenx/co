@@ -12,6 +12,7 @@ pub trait ReadTokens: Send + Sync {
 
 /// Who may read a query's whole answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub(crate) enum Reader {
     /// The App, where it is installed.
     App,
