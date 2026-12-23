@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use co_cli::cmd::hook::write::WriteHook;
 use co_cli::{Company, Context};
 use co_core::{Build, Env, SystemClock};
+use co_store::roster::{Change, FOLDER};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -37,7 +38,22 @@ impl Desk {
         }
         fs::write(desk.main.path().join(".claude/settings.json"), settings)?;
         desk.switch("closed = true\n")?;
+        let hired = Change::Hired {
+            at: "2026-12-22T08:00:00+00:00".parse()?,
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let folder = desk.tasks().join(FOLDER);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("events.jsonl"), format!("{}\n", hired.line()?))?;
         Ok(desk)
+    }
+
+    /// The folder of the company's store.
+    fn tasks(&self) -> PathBuf {
+        self.main.path().join(".tasks")
     }
 
     fn switch(&self, shell: &str) -> Outcome {
@@ -50,10 +66,15 @@ impl Desk {
     }
 
     fn answer_in(&self, cwd: &Path, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
-        let env = Env(BTreeMap::from([(
-            OsString::from("HOME"),
-            self.home.path().as_os_str().to_owned(),
-        )]));
+        let tasks = self.tasks();
+        let env = Env(BTreeMap::from(
+            [
+                ("HOME", self.home.path().as_os_str()),
+                ("CO_STORE", tasks.as_os_str()),
+                ("CLAUDE_CODE_HOST_SESSION_ID", "local_developer".as_ref()),
+            ]
+            .map(|(name, value)| (OsString::from(name), value.to_owned())),
+        ));
         let mut out = Vec::new();
         let mut ctx = Context {
             company: Company::new(&env, Build::at(self.main.path().join("build")), SystemClock),
@@ -89,6 +110,14 @@ struct Decision {
     permission_decision: Option<String>,
     permission_decision_reason: Option<String>,
     additional_context: Option<String>,
+    updated_input: Option<Given>,
+}
+
+/// The call as it runs.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+struct Given {
+    #[expect(dead_code, reason = "only that a call runs changed is asked")]
+    command: String,
 }
 
 /// Break: take one way of naming a path out of `Look`.
@@ -121,6 +150,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "echo 'an open quote; cat ~/.vault/a",
         "grep key ~/.vault/a",
         "rm ~/.vault/a",
+        "VAULT=~/.vault program",
+        "CI=1 VAULT=$HOME/.vault/a program",
+        "export VAULT=~/.vault",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
@@ -141,6 +173,7 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "cat ~/.vaults/a",
         "cat ~/notes/.vault.md",
         "echo 'an open quote; ls ~/notes",
+        "NOTES=~/notes program",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
@@ -174,6 +207,22 @@ fn a_path_closed_to_a_change_is_read_freely() -> Outcome {
     Ok(())
 }
 
+/// Break: let the change of a line stand before its refusal.
+#[test]
+fn a_line_put_right_and_refused_stays_refused() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    desk.switch("closed = true\non = true\nmembers = [\"dry-developer\"]\n")?;
+    let right = desk.answer("git show $REV:crates/a.rs")?.ok_or("not put right")?;
+    assert_eq!(right.permission_decision, None);
+    assert!(right.updated_input.is_some());
+    let answer = desk
+        .answer("git show $REV:crates/a.rs; cat ~/.vault/a")?
+        .ok_or("runs")?;
+    assert_eq!(answer.permission_decision.as_deref(), Some("deny"));
+    assert_eq!(answer.updated_input, None);
+    Ok(())
+}
+
 /// Break: leave the path or the rule out of the answer.
 #[test]
 fn the_member_reads_the_path_and_its_rule() -> Outcome {
@@ -186,6 +235,7 @@ fn the_member_reads_the_path_and_its_rule() -> Outcome {
                 .to_owned(),
         ),
         additional_context: None,
+        updated_input: None,
     };
     assert_eq!(desk.answer("cat ~/.vault/a")?, Some(expected));
     Ok(())
@@ -204,7 +254,7 @@ fn nothing_is_refused_while_the_switch_is_off() -> Outcome {
 
 /// Break: pass over settings that do not read.
 #[test]
-fn settings_that_do_not_read_are_told_and_refuse_nothing() -> Outcome {
+fn settings_that_do_not_read_are_told() -> Outcome {
     let desk = Desk::open("{")?;
     let answer = desk.answer("cat ~/.vault/a")?.ok_or("nothing said")?;
     assert_eq!(answer.permission_decision, None);

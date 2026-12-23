@@ -37,6 +37,8 @@ static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 /// One command of a line.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ran {
+    /// The variables set for it alone, as in `CI=1 cargo test`, each with its value.
+    pub set: Vec<String>,
     /// The program's name, without its folder.
     pub program: String,
     /// Its arguments.
@@ -106,18 +108,22 @@ impl Ran {
     fn of(words: &[String], then: Then) -> Option<Ran> {
         let into = Ran::redirected(words);
         let mut run_by_another = false;
+        let mut set = Vec::new();
         let mut words = words.iter().skip_while(|word| {
+            let sets = SET.is_match(word);
+            if sets {
+                set.push((*word).clone());
+            }
             run_by_another |= RUNNERS.contains(&word.as_str());
             let option = word.starts_with('-') || word.bytes().all(|b| b.is_ascii_digit());
-            BEFORE.contains(&word.as_str())
-                || RUNNERS.contains(&word.as_str())
-                || SET.is_match(word)
-                || run_by_another && option
+            BEFORE.contains(&word.as_str()) || RUNNERS.contains(&word.as_str()) || sets || run_by_another && option
         });
         let program = words.next()?;
+        let args = words.cloned().collect();
         Some(Ran {
+            set,
             program: program.rsplit('/').next().unwrap_or(program).to_owned(),
-            args: words.cloned().collect(),
+            args,
             into,
             then,
         })

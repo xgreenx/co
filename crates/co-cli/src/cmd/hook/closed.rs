@@ -1,8 +1,6 @@
 //! The paths `.claude/settings.json` closes to every session, and the first of them a Bash line names.
 //!
-//! A line is read as far as it says for certain what it names: a variable it sets itself, `$HOME`, a folder it changes
-//! to, a command inside `$(…)`, backticks or `bash -c`, and a path in quotes in the code it hands an interpreter. A path
-//! that a program works out, one behind a link and one spelled with a wildcard in a folder's name are not seen.
+//! It judges a line as it is written. A path that no program may reach is closed in the system.
 
 use std::fmt;
 use std::fs;
@@ -170,6 +168,9 @@ impl Look<'_> {
         let named = named.filter(|_| CHANGERS.contains(&ran.program.as_str()));
         let mut changed = ran.written().into_iter().chain(ran.edited()).chain(named);
         if let Some(named) = changed.find_map(|word| self.word(word, true)) {
+            return Some(named);
+        }
+        if let Some(named) = ran.set.iter().find_map(|set| self.word(set, false)) {
             return Some(named);
         }
         let mut searches = SEARCHERS.contains(&ran.program.as_str());
