@@ -6,6 +6,7 @@ use std::time::Duration;
 use co_core::daemon::{self, Daemon, Route, Unanswered};
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
+use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use percent_encoding::percent_decode_str;
 use serde::de::DeserializeOwned;
@@ -49,6 +50,8 @@ pub(crate) enum Question {
     Day,
     /// Who wrote to whom.
     Traffic,
+    /// How the company's own switches stand.
+    Switches,
 }
 
 impl Question {
@@ -58,6 +61,7 @@ impl Question {
             TasksRoute::NAME => Some(Question::Tasks),
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
+            SwitchesRoute::NAME => Some(Question::Switches),
             _ => None,
         }
     }
@@ -69,6 +73,7 @@ impl Question {
             Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon)),
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
+            Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
         }
     }
 }

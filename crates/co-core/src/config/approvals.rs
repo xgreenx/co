@@ -8,10 +8,8 @@ use std::str::FromStr;
 use regex::{Captures, Regex};
 use serde::Deserialize;
 
-use crate::home::Home;
-
 use super::merge::{MergeRow, MergeTable};
-use super::{ConfigError, Group};
+use super::{ConfigError, Group, expanded};
 
 /// A gate of approvals.toml.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -230,16 +228,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
         let secrets = raw.threads.patterns("threads")?;
         let note_secrets = raw.notes.patterns("notes")?;
         let writer = match raw.store.writer {
-            Some(path) => Some(match path.strip_prefix("~/") {
-                Some(rest) => Home::of_user()
-                    .map_err(|source| ConfigError::Read {
-                        name: "the user database".to_owned(),
-                        source,
-                    })?
-                    .path()
-                    .join(rest),
-                None => PathBuf::from(path),
-            }),
+            Some(path) => Some(expanded(path)?),
             None => None,
         };
         Ok(Approvals {

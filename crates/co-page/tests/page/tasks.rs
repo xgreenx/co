@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Body, Line, Moved, Orbit};
+use co_core::{Body, Line, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
 use co_page::tasks::{Filled, OpenTask, OpenTasks};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
@@ -127,6 +127,32 @@ fn the_open_tasks_come_by_orbit() {
     let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
     assert_eq!(ids, ["T-0003", "T-0001"]);
     assert!(tasks.iter().all(|task| task.filled.is_none() && task.goal.is_none()));
+}
+
+/// Break: count the pause from its second word, or answer a task nobody set as one whose merges need the owner.
+#[test]
+fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner() {
+    let page = Page::open();
+    let paused = |word: &str| -> Body {
+        let word = word.parse().expect("a word");
+        Paused { word }.into()
+    };
+    let set = |on| -> Body { MergesWithoutOwner { on, decision: None }.into() };
+    let stands = || {
+        let task = page.standing().remove(0);
+        (task.paused, task.merges_without_owner)
+    };
+    assert_eq!(stands(), (None, true));
+
+    page.log("T-0001", 1, "local_manager", paused("W-0001"));
+    page.log("T-0001", 2, "local_manager", paused("W-0002"));
+    page.log("T-0001", 3, "local_manager", set(false));
+    assert_eq!(stands(), (Some(at(1)), false));
+
+    let word = "W-0003".parse().expect("a word");
+    page.log("T-0001", 4, "local_manager", Resumed { word }.into());
+    page.log("T-0001", 5, "local_manager", set(true));
+    assert_eq!(stands(), (None, true));
 }
 
 /// A listed task, a listed row and a row that names either leave no trace, not in the counts either. Break: count a row

@@ -11,6 +11,7 @@ use std::time::Duration;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
+use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_web::Server;
 use regex::Regex;
@@ -248,7 +249,12 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         messages: Vec::new(),
         more: true,
     };
+    let switches = Switches {
+        stopped: day.next,
+        quiet: Some(Quiet { since: None }),
+    };
     let company = Company::default()
+        .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
         .replies::<DayRoute>(&Reply::Answer(day.clone()))
         .replies::<TrafficRoute>(&Reply::Answer(moves.clone()));
@@ -281,6 +287,10 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let answer = page.get("/answers/msg.traffic?since=2026-05-04T09:30:00%2B00:00");
     assert_eq!(serde_json::from_str::<Moves>(&answer.body).expect("the answer"), moves);
     assert_eq!(company.asked::<TrafficRoute>(), [Start::Since(since)]);
+
+    let answer = page.get("/answers/page.switches");
+    let read: Switches = serde_json::from_str(&answer.body).expect("the answer");
+    assert_eq!(read, switches);
 }
 
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.

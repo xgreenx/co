@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::fs;
+use std::path::PathBuf;
 use std::str::FromStr;
 
-use co_core::{Build, Config, ConfigError, Held, LONGEST_TEXT, Line, PageScreen, Repo, Stored, TaskId};
+use co_core::{Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Repo, Stored, TaskId};
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -272,6 +273,26 @@ fn only_a_line_reads_back_as_one() {
     for text in ["", " a", "a\nb", "a\u{202e}b", &"a".repeat(LONGEST_TEXT + 1)] {
         let wire = serde_json::to_string(text).expect("it writes");
         assert!(serde_json::from_str::<Line>(&wire).is_err(), "{text:?}");
+    }
+}
+
+/// Break: join `~/` to the settings' folder, and the page looks at a file no build reads.
+#[test]
+fn the_quiet_file_is_the_one_the_settings_name() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    assert_eq!(build.quiet_file().expect("no settings"), None);
+    let home = Home::of_user().expect("a home");
+    for (named, file) in [
+        ("", None),
+        (
+            "quiet = \"/var/builds/quiet\"",
+            Some(PathBuf::from("/var/builds/quiet")),
+        ),
+        ("quiet = \"~/builds/quiet\"", Some(home.path().join("builds/quiet"))),
+    ] {
+        fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{named}")).expect("the file");
+        assert_eq!(build.quiet_file().expect("the settings read"), file, "{named}");
     }
 }
 

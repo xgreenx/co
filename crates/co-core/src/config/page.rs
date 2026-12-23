@@ -1,4 +1,5 @@
-//! `page.toml`: what the owner's page never shows, and the one judge of a text on its way there.
+//! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, and the file that keeps
+//! the builds quiet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -35,6 +36,7 @@ const AFTER: &str = r"(?:(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?#?[0-9]+)*";
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageFile {
     pub(crate) unnamed: Vec<Unnamed>,
+    pub(crate) quiet: Option<String>,
 }
 
 /// One thing the page never shows, as `page.toml` spells it.
