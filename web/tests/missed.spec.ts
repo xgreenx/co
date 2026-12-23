@@ -44,7 +44,8 @@ test('a task says what became of it, and one that waits on the owner comes first
   ])
 })
 
-/** Break: ask from the moment with a `Z`, or show the id of a task whose title is known. */
+/** Break: ask from the moment with a `Z`, show the id of a task whose title is known, or leave
+ * the row of views where it stands. */
 test('the owner reads what changed since the last visit', async ({ company, page }, info) => {
   await company.open()
   await page.getByRole('link', { name: 'Missed' }).click()
@@ -53,6 +54,7 @@ test('the owner reads what changed since the last visit', async ({ company, page
   const asked = page.waitForRequest((request) => request.url().includes('/page.day?'))
   const left = await back(page, HOUR_MS)
   expect(new URL((await asked).url()).searchParams.get('since')).toBe(left.replace(/\.\d+Z$/, '+00:00'))
+  await expect(page.getByRole('link', { name: 'Missed' })).toBeInViewport({ ratio: 1 })
   await expect(view.getByRole('heading')).toHaveText('4 tasks changed, 1 pull request merged, 1 new task')
   await expect(view.locator('li').first()).toContainText('waits on you')
   await expect(view.locator('li').nth(2)).toContainText('T-0009')

@@ -168,7 +168,11 @@ function drawView() {
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
-    byId(link).ariaCurrent = place === view ? 'page' : null
+    const to = byId(link)
+    const chosen = place === view && to.ariaCurrent !== 'page'
+    to.ariaCurrent = place === view ? 'page' : null
+    // On a phone the row of views is wider than the screen.
+    if (chosen) to.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
