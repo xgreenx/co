@@ -393,26 +393,50 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
     }
 }
 
+/// What failed in a job.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Failure {
+    /// A test, by name: the same code can fail it once and pass it next.
+    Test(String),
+    /// A lint, a crate that does not compile, or a job whose log names nothing.
+    Check(String),
+}
+
+impl fmt::Display for Failure {
+    /// Its name.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Failure::Test(name) | Failure::Check(name)) = self;
+        f.write_str(name)
+    }
+}
+
 /// A job log: the output of each of its steps between GitHub's own lines.
 pub struct JobLog<'a>(pub &'a str);
 
 impl JobLog<'_> {
     /// What failed, by name: the tests and lints, or, where it names none, the crates that do not compile. A page's test
     /// is named by its browser and file. None longer than [`NAME`].
-    pub fn failures(&self) -> BTreeSet<String> {
+    pub fn failures(&self) -> BTreeSet<Failure> {
         let (mut failures, mut unbuilt) = (BTreeSet::new(), BTreeSet::new());
         for raw in self.0.every_line() {
             let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
             if let Some(found) = FAILURE.captures(&line) {
-                failures.extend(found.iter().skip(1).flatten().map(|name| name.as_str().to_owned()));
+                let test = found
+                    .get(1)
+                    .or(found.get(2))
+                    .map(|name| Failure::Test(name.as_str().to_owned()));
+                let lint = found.get(3).map(|name| Failure::Check(name.as_str().to_owned()));
+                failures.extend(test.or(lint));
             } else if let Some(found) = PAGE_FAILURE.captures(&line) {
-                failures.insert(format!("{} in {}", &found[2], &found[1]));
+                failures.insert(Failure::Test(format!("{} in {}", &found[2], &found[1])));
             } else if let Some(found) = UNBUILT.captures(&line) {
-                unbuilt.insert(format!("{} does not compile", &found[1]));
+                unbuilt.insert(Failure::Check(format!("{} does not compile", &found[1])));
             }
         }
         for names in [&mut failures, &mut unbuilt] {
-            names.retain(|name| name.len() <= NAME);
+            names.retain(|failure| match failure {
+                Failure::Test(name) | Failure::Check(name) => name.len() <= NAME,
+            });
         }
         if failures.is_empty() { unbuilt } else { failures }
     }
