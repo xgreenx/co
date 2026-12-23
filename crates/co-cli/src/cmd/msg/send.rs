@@ -141,7 +141,7 @@ impl Send {
             None => None,
         };
         let places = merge.as_ref().zip(landing.as_ref()).map(|(merge, landing)| {
-            let head = landing.checks.head().unwrap_or(&merge.sha);
+            let head = landing.checks.head().map_or(merge.sha.as_str(), |_| &merge.sha);
             Places::asked(merge, head, &text)
         });
         let mut told = None;
@@ -442,7 +442,7 @@ struct Lacking(Vec<(Option<PullRequestRef>, Vacant)>);
 
 impl fmt::Display for Lacking {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_empty() {
+        if self.0.is_empty() && f.alternate() {
             writeln!(
                 f,
                 "cannot tell which reviews are missing: the text links no request this head holds"
