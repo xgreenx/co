@@ -18,8 +18,8 @@ pub struct Taker<'a> {
 
 /// A task's answer to a take of one of its plan rows.
 pub trait Takes {
-    /// Why a take refuses `row` to every member taking it as `role`, whoever it is: a files cell naming none of a
-    /// multi-repo task's repos, or a code owner's row across more than one.
+    /// Why a take refuses `row` to every member taking it as `role`, whoever it is: a code owner's row across more
+    /// than one repo.
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal>;
 
     /// Why a take refuses `taker` every row of the task: no standing Claude Code member, a closed task, another role
@@ -37,15 +37,6 @@ pub trait Takes {
 impl Takes for Task {
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal> {
         let reach = row.repos_in(&self.repos);
-        if reach.is_empty() {
-            return Some(Refusal::new(format!(
-                "row {} of {} names none of its repos ({}) in its files cell: ask the team lead to name the repo there \
-                 first.",
-                row.id(),
-                self.id,
-                self.repos.join(", ")
-            )));
-        }
         if role == CODE_OWNER && reach.len() != 1 {
             return Some(Refusal::new(format!(
                 "a code owner owns one repo; row {} of {} works in {}.",
@@ -121,9 +112,6 @@ impl Takes for Task {
                 row.id(),
                 self.id
             )));
-        }
-        if reach.is_empty() {
-            return self.row_refusal(row, role);
         }
         let mut works = held.map(|_| self.repos_of(session)).unwrap_or_default();
         for repo in &reach {

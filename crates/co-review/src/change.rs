@@ -106,12 +106,6 @@ impl From<ChangeError> for Refusal {
     }
 }
 
-impl From<SinceError> for Refusal {
-    fn from(error: SinceError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
-
 /// The fetch that brings a since-read's commits into the clone: the reviewer's last head, the PR's head and the
 /// base tip.
 #[derive(Clone, Debug, PartialEq, Eq)]
