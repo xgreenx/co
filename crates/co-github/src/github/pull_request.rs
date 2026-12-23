@@ -394,6 +394,8 @@ pub struct Note {
     pub author: Login,
     /// When.
     pub at: At,
+    /// When its text was last edited, where GitHub tells an edit.
+    pub edited: Option<At>,
     /// Its page.
     pub url: String,
     /// Whether a bot wrote it.
@@ -411,6 +413,11 @@ pub struct Note {
 }
 
 impl Note {
+    /// Since when it says what it says: its last edit, or when it was written.
+    pub fn since(&self) -> At {
+        self.edited.map_or(self.at, |edited| edited.max(self.at))
+    }
+
     /// The App's, an agent's signed under the owner's login, or the owner's from before the App, when agents posted
     /// under it.
     pub fn ours(&self) -> bool {
