@@ -91,12 +91,14 @@ export function map(place, open) {
     )
   }
 
-  /** Puts a planet behind another; one that is there already keeps its flight and the focus. */
+  /** Puts a planet behind another; one that is there already keeps the focus, and its flight where the browser can. */
   function put(/** @type {HTMLElement} */ button, /** @type {HTMLElement} */ last) {
     const next = last.nextSibling
     if (next === button) return
-    if (button.isConnected && 'moveBefore' in world) world.moveBefore(button, next)
-    else world.insertBefore(button, next)
+    if (button.isConnected && 'moveBefore' in world) return world.moveBefore(button, next)
+    const focused = button === document.activeElement
+    world.insertBefore(button, next)
+    if (focused) button.focus({ preventScroll: true })
   }
 
   /** What the corner with its buttons covers of the sky. */
