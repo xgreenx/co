@@ -36,8 +36,11 @@ static TOOK: LazyLock<Regex> = pattern!(r"^([\w-]+) \(took; was (free \([\w-]+\)
 /// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
 /// written short or wrong in its place, such as `due 12-24`.
 static DUE: LazyLock<Regex> = pattern!(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b");
-/// What a cell on the rows beside a row says of rows it does not wait for: `before C1`, `every row but Core`.
-static NOT_FIRST: LazyLock<Regex> = pattern!(r"(?i)\b(?:before|but)\b[^;]*");
+/// What a cell on the rows beside a row says of rows it does not wait for: `before C1`, `every row but Core`, `not with
+/// M`.
+static NOT_FIRST: LazyLock<Regex> = pattern!(r"(?i)\b(?:before|but|not)\b[^;]*");
+/// The state of an open row somebody can work on or has in a pull request: `open`, alone or with the request's link.
+static AT_WORK: LazyLock<Regex> = pattern!(r"(?i)^(?:open(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
 
 fn name_char(c: char) -> bool {
@@ -136,6 +139,11 @@ impl Row {
     /// that run side by side name each other.
     fn waits_for(&self, other: &Row) -> bool {
         self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
+    }
+
+    /// Its state where that says the row waits: `parked (…)`, `held`, or `open (…)` with what it waits for.
+    pub fn on_hold(&self) -> Option<&str> {
+        self.state.as_deref().filter(|state| !AT_WORK.is_match(state))
     }
 
     /// The ids of the rows it waits for among `rows`, the open ones of its plan.

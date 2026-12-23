@@ -37,7 +37,13 @@ impl Desk {
     }
 
     fn linked(&self, url: &str) -> Outcome {
-        self.write_as(
+        self.linked_to(&self.task, url)
+    }
+
+    /// `url` linked to `task` by dev-row.
+    fn linked_to(&self, task: &str, url: &str) -> Outcome {
+        self.write_to(
+            task,
             "dev-row",
             PrLinked {
                 url: url.into(),
@@ -134,5 +140,104 @@ fn a_pull_request_of_a_member_with_no_row_there_is_not_heard() -> Outcome {
     desk.plan(&[("A", "dev-two", "any", "open")])?;
     desk.linked(ONE)?;
     assert_eq!(desk.heard(&[])?, None);
+    Ok(())
+}
+
+/// Break: sum the pull requests over all tasks, and two of one task hide a row of another.
+#[test]
+fn a_pull_request_takes_a_row_off_in_its_own_task_alone() -> Outcome {
+    let desk = desk()?;
+    let other = desk.open_task("Another")?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    let plan = desk.file("plan.md");
+    fs::write(desk.store().root().join(&other).join("plan.md"), plan)?;
+    desk.linked(ONE)?;
+    desk.linked(TWO)?;
+    assert_eq!(desk.heard(&[])?, None, "the other task's row has none");
+    desk.linked_to(&other, pr!(23))?;
+    assert!(desk.heard(&[])?.is_some());
+    Ok(())
+}
+
+/// Break: read the wait from the cell on the rows beside it alone, and a parked row is one to start; read every note
+/// after `open` as a wait, and a row in review is held.
+#[test]
+fn a_row_whose_state_says_it_waits_is_none_to_start() -> Outcome {
+    let desk = desk()?;
+    let review = format!("open ({ONE}: in review)");
+    desk.plan(&[
+        ("A", "dev-row", "any", &review),
+        ("B", "dev-row", "any", "parked (P-1)"),
+        ("C", "dev-row", "any", "open (a yes)"),
+        ("F", "free (developer)", "any", "held"),
+    ])?;
+    assert_eq!(desk.heard(&[])?, None, "A has no pull request yet");
+    desk.linked(ONE)?;
+    let last = desk.heard(&[])?.ok_or("nobody heard")?.to_string();
+    assert_eq!(
+        last,
+        "dev-row owns 3 open rows and has 1 open pull request; `B` is parked (P-1); `C` is open (a yes). Free rows \
+         that fit: none."
+    );
+    Ok(())
+}
+
+/// Break: take every end for a new state, and a member whose rest was in review before is told of at each end.
+#[test]
+fn an_end_that_leaves_the_rest_as_it_was_is_not_heard() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "done"), ("B", "dev-row", "any", "open")])?;
+    desk.linked(ONE)?;
+    desk.linked(TWO)?;
+    assert_eq!(desk.heard(&["A"])?, None);
+    Ok(())
+}
+
+/// Break: read the record without its member, and a second member with a row of the same id is never heard of.
+#[test]
+fn the_record_of_one_member_silences_no_other() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "done")])?;
+    assert!(desk.heard(&["A"])?.is_some());
+    let two = desk
+        .co("dev-two")
+        .last_row(&desk.task, "local_dev-two", &["A".to_owned()])?;
+    assert!(two.is_some());
+    Ok(())
+}
+
+/// Break: compare the rows for equality, and the end of one of two rows heard of is heard again.
+#[test]
+fn the_end_of_one_of_the_rows_heard_of_is_not_heard_again() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "open"), ("B", "dev-row", "any", "open")])?;
+    desk.linked(ONE)?;
+    desk.linked(TWO)?;
+    assert!(desk.heard(&[])?.is_some());
+    for url in [ONE, TWO] {
+        desk.write_as(
+            "manager",
+            PrSettled {
+                url: url.into(),
+                state: PrState::Merged,
+            },
+        )?;
+    }
+    desk.plan(&[("A", "dev-row", "any", "done"), ("B", "dev-row", "any", "done")])?;
+    assert_eq!(desk.heard(&["B"])?, None);
+    Ok(())
+}
+
+/// Break: offer a free row that waits for an open one.
+#[test]
+fn a_free_row_that_waits_is_not_named() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("F", "free (developer)", "after A", "open"),
+    ])?;
+    desk.linked(ONE)?;
+    let last = desk.heard(&[])?.ok_or("nobody heard")?;
+    assert!(last.free.is_empty(), "{last}");
     Ok(())
 }

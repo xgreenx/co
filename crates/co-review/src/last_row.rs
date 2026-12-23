@@ -11,6 +11,35 @@ use co_store::task::{Task, TaskFile, Tasks};
 use crate::company::{Company, CompanyError};
 use crate::plan::Freed;
 
+/// Why nobody can start a row now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wait {
+    /// Its state says so, as written.
+    State(String),
+    /// It waits for these open rows of its plan.
+    Rows(Vec<String>),
+}
+
+impl Wait {
+    /// Why `row` waits among `rows`, the open ones of its plan; none for a row to start.
+    fn of(row: &Row, rows: &[Row]) -> Option<Wait> {
+        if let Some(state) = row.on_hold() {
+            return Some(Wait::State(Row::cut(state)));
+        }
+        let first = row.first_of(rows);
+        (!first.is_empty()).then(|| Wait::Rows(first.into_iter().map(str::to_owned).collect()))
+    }
+}
+
+impl fmt::Display for Wait {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Wait::State(state) => write!(f, "is {state}"),
+            Wait::Rows(first) => write!(f, "waits for `{}`", first.join("`, `")),
+        }
+    }
+}
+
 /// A member whose open rows are all in open pull requests or wait for other rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastRow {
@@ -20,8 +49,8 @@ pub struct LastRow {
     pub rows: usize,
     /// How many pull requests it has open for them.
     pub prs: usize,
-    /// Its rows that wait, each with the open rows it waits for.
-    pub waiting: Vec<(String, Vec<String>)>,
+    /// Its rows that wait, each with why.
+    pub waiting: Vec<(String, Wait)>,
     /// The free rows it can take now.
     pub free: Vec<String>,
 }
@@ -46,10 +75,7 @@ impl fmt::Display for LastRow {
         } else if self.waiting.is_empty() {
             f.write_str("no other row waits for them.")?;
         } else {
-            let waiting = self
-                .waiting
-                .iter()
-                .map(|(row, first)| format!("`{row}` waits for `{}`", first.join("`, `")));
+            let waiting = self.waiting.iter().map(|(row, wait)| format!("`{row}` {wait}"));
             write!(f, "{}.", waiting.collect::<Vec<_>>().join("; "))?;
         }
         let free = match self.free.is_empty() {
@@ -104,8 +130,8 @@ impl Company<'_> {
     /// a write closed its rows `ended` there: that it has no row left to start. None while it has one, when it owns no
     /// open row there and `ended` none, and when they heard it for these rows before; the task records that they did.
     ///
-    /// A row counts when the member alone owns it and it waits for no open row; each open pull request it linked, on a
-    /// task where it owns such a row, takes one off.
+    /// A row counts when the member alone owns it and nothing holds it ([`Wait`]); each open pull request it linked takes
+    /// one off among the rows of its own task.
     pub fn last_row(
         &mut self,
         task_id: &str,
@@ -135,33 +161,30 @@ impl Company<'_> {
                 waiting: Vec::new(),
                 free: Vec::new(),
             };
+            let (mut to_start, mut had_one) = (0, ended.is_empty());
             for (task, rows) in &board.tasks {
-                let mut owns = false;
-                for row in rows.iter().filter(own) {
-                    owns = true;
-                    last.rows += 1;
-                    held.insert(format!("{} {}", task.id, row.id()));
-                    let first = row.first_of(rows);
-                    if !first.is_empty() {
-                        let first = first.into_iter().map(str::to_owned).collect();
-                        last.waiting.push((row.id().to_owned(), first));
-                    }
-                }
-                if owns {
-                    let open = task
-                        .prs
-                        .iter()
-                        .filter(|(url, by)| *by == session && !task.settled.contains_key(*url));
-                    last.prs += open.count();
-                }
+                let mine: Vec<&Row> = rows.iter().filter(own).collect();
+                let waits: Vec<(String, Wait)> = mine
+                    .iter()
+                    .filter_map(|row| Some((row.id().to_owned(), Wait::of(row, rows)?)))
+                    .collect();
+                let linked = task
+                    .prs
+                    .iter()
+                    .filter(|(url, by)| *by == session && !task.settled.contains_key(*url));
+                let (free_to_start, prs) = (mine.len() - waits.len(), linked.count());
+                to_start += free_to_start.saturating_sub(prs);
+                had_one |= task.id == task_id && free_to_start + ended.len() > prs;
+                held.extend(mine.iter().map(|row| format!("{} {}", task.id, row.id())));
+                last.rows += mine.len();
+                last.prs += if mine.is_empty() { 0 } else { prs };
+                last.waiting.extend(waits);
                 let free = rows.iter().filter(|row| {
-                    row.free_for().is_some() && row.first_of(rows).is_empty() && Freed::to(member, row, task, &limits)
+                    row.free_for().is_some() && Wait::of(row, rows).is_none() && Freed::to(member, row, task, &limits)
                 });
                 last.free.extend(free.map(|row| format!("{} {}", task.id, row.id())));
             }
-            let to_start = last.rows - last.waiting.len();
-            let had_one = ended.is_empty() || to_start + ended.len() > last.prs;
-            if to_start > last.prs || !had_one || board.said(member, &held) {
+            if to_start > 0 || !had_one || board.said(member, &held) {
                 return Ok(None);
             }
             let heard = LastRows {

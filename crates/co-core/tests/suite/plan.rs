@@ -157,6 +157,7 @@ fn a_row_waits_for_the_rows_it_names_beside_it_and_that_do_not_name_it() {
         ("First", "before Bell"),
         ("Alone", "every row but Mark"),
         ("Free", "any (Mark waits for 501)"),
+        ("Apart", "not with Mark"),
         ("Marker", "Mar"),
     ];
     let table = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n".to_owned();
