@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{NoteId, Plan, Row};
-use co_ledger::notes::{Ending, LOG, Move, Note, Notes, Program, State, Without};
+use co_ledger::Signature;
+use co_ledger::notes::{Ending, LOG, Move, Moving, Note, Notes, Program, State, Without};
 use co_store::store::Write;
 use regex::Regex;
 
@@ -214,9 +215,16 @@ impl Company<'_> {
                 .note(id)
                 .is_ok_and(|standing| !matches!(standing.state, State::Ended(_)))
             {
-                let why = Move::Ended { why: Ending::Built };
                 let because = format!("its row of {task_id} is done");
-                let (_, line) = notes.move_to(id, why, &because, by, write.now().into(), &self.config.approvals)?;
+                let moving = Moving {
+                    to: Move::Ended { why: Ending::Built },
+                    because: &because,
+                };
+                let signature = Signature {
+                    by,
+                    at: write.now().into(),
+                };
+                let (_, line) = notes.move_to(id, moving, signature, &self.config.approvals)?;
                 write.add_lines(LOG.folder, &[line], &format!("{id} built"))?;
             }
         }

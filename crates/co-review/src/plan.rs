@@ -15,7 +15,7 @@ use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
-use crate::take::Takes;
+use crate::take::{Taker, Takes};
 
 /// The rows a `plan.md` write added or changed that name one member of its task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +87,12 @@ impl Freed {
             id: member.session.clone(),
             claude: None,
         };
-        task.take_refusal(member, &session, row, limits).is_none()
+        let taker = Taker {
+            member,
+            session: &session,
+            limits,
+        };
+        task.take_refusal(&taker, row).is_none()
     }
 
     /// Whether `line` cites the decision `id`: its id with no digit after it, as `P-\d{4,}` finds an id in a row.
@@ -429,14 +434,13 @@ impl Planned {
     }
 
     /// The rows the write turned `free (<role>)` ([`Plan::freed_since`]), those citing a decision of `asked` first,
-    /// each with the members of `roster` but those of `skip` that `co take` gives it, or why it gives it to nobody.
-    /// `asked` is read only when the write freed a row; `limits` keep a member from the rows it never takes.
+    /// each with the members of `roster` that `co take` gives it, or why it gives it to nobody. `asked` is read only
+    /// when the write freed a row; `limits` keep a member from the rows it never takes.
     pub fn freed(
         &self,
         task: &Task,
         roster: &Roster,
         asked: impl FnOnce() -> BTreeSet<DecisionId>,
-        skip: &[&str],
         limits: &StaffLimits,
     ) -> Vec<Freed> {
         let rows = Plan::from(self.after.as_str()).freed_since(&Plan::from(self.before.as_str()));
@@ -453,7 +457,6 @@ impl Planned {
                     None => Ok(roster
                         .members()
                         .iter()
-                        .filter(|member| !skip.contains(&member.session.as_str()))
                         .filter(|member| Freed::to(member, &row, task, limits))
                         .cloned()
                         .collect()),

@@ -11,9 +11,11 @@ mod log;
 pub mod needs;
 pub mod notes;
 pub mod reminders;
+mod signature;
 mod terms;
 mod text;
 
 pub use day::{Day, DayError};
 pub use log::{Log, LogError};
 pub use reminders::{Reminder, Reminders};
+pub use signature::Signature;

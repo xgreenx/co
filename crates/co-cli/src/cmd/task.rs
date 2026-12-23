@@ -11,7 +11,7 @@ use co_core::{At, Home, Refusal, TaskId, daemon};
 use co_github::Carry;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
-use co_review::company::{Company as Review, Pin};
+use co_review::company::{Company as Review, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
@@ -92,8 +92,12 @@ impl NewArgs {
             session: company.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
         };
-        co.new_task(&self.title, &self.repos, &pin, head.git(), &main)
-            .map_err(Refusal::from)
+        let new = NewTask {
+            title: &self.title,
+            repos: &self.repos,
+            pin: &pin,
+        };
+        co.new_task(&new, head.git(), &main).map_err(Refusal::from)
     }
 }
 

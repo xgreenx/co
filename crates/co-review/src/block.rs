@@ -6,18 +6,28 @@ use co_store::task::{Task, Tasks};
 
 use crate::company::{Company, CompanyError};
 
+/// What blocks a task, as the member it blocks asks it.
+#[derive(Clone, Copy, Debug)]
+pub struct Block<'a> {
+    /// What blocks.
+    pub what: &'a str,
+    /// The ways on it names.
+    pub options: &'a [String],
+    /// The one it recommends.
+    pub recommend: &'a str,
+    /// The topic whose owner answers it; none asks whom the member's role escalates to.
+    pub topic: Option<&'a str>,
+}
+
 impl Company<'_> {
-    /// Records a blocker of `task_id` from this session's role: `what` blocks, with the `options` it names and the one
-    /// it `recommend`s. It goes to whom the role escalates to, or to `topic`'s owner, and is numbered after the task's
-    /// blockers.
-    pub fn block(
-        &mut self,
-        task_id: &str,
-        what: &str,
-        options: &[String],
-        recommend: &str,
-        topic: Option<&str>,
-    ) -> Result<Task, CompanyError> {
+    /// Records `block` as a blocker of `task_id` from this session's role, numbered after the task's blockers.
+    pub fn block(&mut self, task_id: &str, block: &Block<'_>) -> Result<Task, CompanyError> {
+        let Block {
+            what,
+            options,
+            recommend,
+            topic,
+        } = *block;
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;

@@ -36,6 +36,7 @@ use thiserror::Error;
 
 use crate::blank;
 use crate::log::{Log, LogError, Version};
+use crate::signature::Signature;
 use crate::text::Words;
 
 /// The decisions log.
@@ -364,15 +365,14 @@ impl Ledger {
         Ok((decision, line))
     }
 
-    /// The line that records `sorting` for decision `id`, as `by` says at `now`. Refused when the ledger records no
+    /// The line that records `sorting` for decision `id`, signed `signature`. Refused when the ledger records no
     /// decision `id`, when it reads so already, or when the sorting holds a credential or an empty `settles`.
     /// [`Reach::check`] comes before.
     pub fn sort(
         &self,
         id: DecisionId,
         sorting: Sorting,
-        by: &str,
-        now: At,
+        signature: Signature<'_>,
         approvals: &Approvals,
     ) -> Result<String, Refusal> {
         let decision = self.known(id)?;
@@ -401,15 +401,21 @@ impl Ledger {
                 id,
                 reach,
                 settles,
-                by: by.to_owned(),
-                at: now,
+                by: signature.by.to_owned(),
+                at: signature.at,
             },
         }))
     }
 
-    /// The line that ends decision `id` at `now`, because of `why`, as `by` says. Refused when the ledger records no
+    /// The line that ends decision `id` because of `why`, signed `signature`. Refused when the ledger records no
     /// decision `id`, when it is replaced or ended already, or when `why` is empty or holds a credential.
-    pub fn end(&self, id: DecisionId, why: &str, by: &str, now: At, approvals: &Approvals) -> Result<String, Refusal> {
+    pub fn end(
+        &self,
+        id: DecisionId,
+        why: &str,
+        signature: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<String, Refusal> {
         self.known(id)?;
         if let Some(new) = self.replacing(id).first() {
             return Err(Refusal::new(format!("{id} is over: {} replaced it", new.id)));
@@ -427,8 +433,8 @@ impl Ledger {
             row: Row::Ended {
                 id,
                 why,
-                by: by.to_owned(),
-                at: now,
+                by: signature.by.to_owned(),
+                at: signature.at,
             },
         }))
     }
