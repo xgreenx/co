@@ -12,10 +12,10 @@ use co_messages::word::LONGEST;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
-use crate::answer::{Answer, NoAnswer};
+use crate::answer::Answer;
 use crate::door::{Door, PAGE};
 use crate::files::File;
-use crate::question::{Question, Shared};
+use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
 
 /// The most connections served at once; past them the next waits in the kernel's queue until one ends.
