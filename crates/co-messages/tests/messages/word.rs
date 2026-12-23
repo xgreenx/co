@@ -1,0 +1,443 @@
+//! The owner's words: the sentence each form makes, what is refused before anything is written, and the log that alone
+//! proves one.
+
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use co_core::{At, Build, Clock, Config, MemberName, Orbit, Refusal, TaskId, WordId};
+use co_messages::awaited::Item;
+use co_messages::word::{Company, FormId, NotSaid, Said, Word, Words};
+use jiff::{SignedDuration, Timestamp};
+use tempfile::TempDir;
+
+const SAFARI: &str = "this Mac, Safari";
+const NOW: &str = "2026-12-23T18:00:00+00:00";
+
+/// A company of one member, one kind of worker, one open task and one item on its owner's list.
+struct Studio {
+    item: Mutex<Option<Item>>,
+}
+
+impl Company for Studio {
+    fn item(&self, n: u32) -> Option<Item> {
+        self.item.lock().expect("the item").clone().filter(|item| item.n == n)
+    }
+
+    fn member(&self, name: &MemberName) -> Result<bool, Refusal> {
+        Ok(name.to_string() == "ada")
+    }
+
+    fn role(&self, name: &MemberName) -> Result<bool, Refusal> {
+        Ok(name.to_string() == "team-lead")
+    }
+
+    fn open(&self, task: &TaskId) -> Result<bool, Refusal> {
+        Ok(task.to_string() == "T-0001")
+    }
+}
+
+/// A clock the test moves.
+struct Hands(Mutex<Timestamp>);
+
+impl Clock for Hands {
+    fn now(&self) -> Timestamp {
+        *self.0.lock().expect("the clock")
+    }
+}
+
+/// The words of the studio in a folder of their own.
+struct Desk {
+    folder: TempDir,
+    studio: Arc<Studio>,
+    clock: Arc<Hands>,
+    words: Words,
+}
+
+impl Desk {
+    fn open() -> Desk {
+        let folder = tempfile::tempdir().expect("a folder");
+        let studio = Arc::new(Studio {
+            item: Mutex::new(Some(question("Which colour?"))),
+        });
+        let clock = Arc::new(Hands(Mutex::new(at(NOW).into())));
+        let words = Desk::words(folder.path(), &studio, &clock);
+        Desk {
+            folder,
+            studio,
+            clock,
+            words,
+        }
+    }
+
+    fn words(folder: &Path, studio: &Arc<Studio>, clock: &Arc<Hands>) -> Words {
+        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        Words::open(folder, studio.clone(), approvals, clock.clone())
+    }
+
+    /// The words as the next daemon reads them.
+    fn again(&self) -> Words {
+        Desk::words(self.folder.path(), &self.studio, &self.clock)
+    }
+
+    /// Says `word` with the form `form`.
+    fn say(&self, form: u8, word: Word) -> Result<Said, NotSaid> {
+        self.words.say(SAFARI, self::form(form), word)
+    }
+
+    /// The sentence `word` makes, with the form `form`.
+    fn sentence(&self, form: u8, word: Word) -> String {
+        self.say(form, word).expect("the word is written").sentence
+    }
+
+    /// The log's text.
+    fn log(&self) -> String {
+        fs::read_to_string(self.folder.path().join("words.jsonl")).expect("the log")
+    }
+}
+
+fn at(text: &str) -> At {
+    text.parse().expect("a moment")
+}
+
+fn form(n: u8) -> FormId {
+    format!("{n:032x}").parse().expect("a form's number")
+}
+
+fn task(id: &str) -> TaskId {
+    id.parse().expect("a task")
+}
+
+fn name(name: &str) -> MemberName {
+    name.parse().expect("a name")
+}
+
+fn id(text: &str) -> WordId {
+    text.parse().expect("a word's number")
+}
+
+/// Item 5 of the owner's list.
+fn question(what: &str) -> Item {
+    Item {
+        n: 5,
+        what: what.to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        since: at("2026-12-23T10:00:00+00:00"),
+        details: None,
+    }
+}
+
+/// The answer to item 5 as it asked `what`.
+fn answer(what: &str, text: &str) -> Word {
+    Word::Answer {
+        item: 5,
+        mark: question(what).mark().expect("a mark"),
+        text: text.to_owned(),
+    }
+}
+
+fn line(text: &str) -> Word {
+    Word::Line {
+        to: name("ada"),
+        text: text.to_owned(),
+    }
+}
+
+fn next() -> Word {
+    Word::Orbit {
+        task: task("T-0001"),
+        to: Orbit::Next,
+    }
+}
+
+/// Break: any sentence.
+#[test]
+fn each_form_makes_its_sentence() {
+    let desk = Desk::open();
+    assert_eq!(
+        desk.sentence(1, answer("Which colour?", " Blue. ")),
+        "Item 5, “Which colour?”: Blue."
+    );
+    assert_eq!(desk.sentence(2, line("Look here.\r\nNow.")), "Look here.\nNow.");
+    let text = "Draw a map.".to_owned();
+    assert_eq!(desk.sentence(3, Word::Task { text }), "Draw a map.");
+    let role = name("team-lead");
+    let more = |more| Word::Staff {
+        role: role.clone(),
+        more,
+    };
+    assert_eq!(desk.sentence(4, more(true)), "One more team lead.");
+    assert_eq!(desk.sentence(5, more(false)), "One team lead fewer.");
+    let assign = Word::Assign {
+        member: name("ada"),
+        task: task("T-0001"),
+    };
+    assert_eq!(desk.sentence(6, assign), "ada goes to T-0001.");
+    let free = |on| Word::Free {
+        task: task("T-0001"),
+        on,
+    };
+    assert_eq!(
+        desk.sentence(7, free(true)),
+        "In T-0001 only critical requests need me."
+    );
+    assert_eq!(desk.sentence(8, free(false)), "I see every request of T-0001 first.");
+    assert_eq!(desk.sentence(9, next()), "T-0001 goes to Next.");
+    *desk.clock.0.lock().expect("the clock") += SignedDuration::from_mins(2);
+    assert_eq!(desk.sentence(10, Word::Stop), "Stop all work.");
+    let later = Word::Later {
+        item: 5,
+        until: at("2026-12-24T09:00:00+01:00"),
+    };
+    assert_eq!(
+        desk.sentence(11, later),
+        "Item 5 comes back on 24 December 2026 at 09:00."
+    );
+    let pause = |on| Word::Pause {
+        task: task("T-0001"),
+        on,
+    };
+    assert_eq!(desk.sentence(12, pause(true)), "Nobody starts anything new in T-0001.");
+    assert_eq!(desk.sentence(13, pause(false)), "T-0001 goes on.");
+    let quiet = |on| Word::Quiet { on };
+    assert_eq!(
+        desk.sentence(14, quiet(true)),
+        "This Mac builds one thing at a time, slowly."
+    );
+    assert_eq!(desk.sentence(15, quiet(false)), "This Mac builds at full speed.");
+    let undo = Word::Undo { word: id("W-0009") };
+    assert_eq!(desk.sentence(16, undo), "Take back W-0009: T-0001 goes to Next.");
+}
+
+/// Break: quote a pressed sentence as the owner's text.
+#[test]
+fn only_what_the_owner_typed_is_quoted_as_typed() {
+    let desk = Desk::open();
+    let answered = desk.say(1, answer("Which colour?", "Blue.")).expect("written");
+    assert_eq!(answered.typed(), Some("Blue."));
+    assert_eq!(
+        desk.say(2, line("Look here.")).expect("written").typed(),
+        Some("Look here.")
+    );
+    assert_eq!(desk.say(3, Word::Stop).expect("written").typed(), None);
+    assert_eq!(desk.say(4, next()).expect("written").typed(), None);
+}
+
+/// Break: write each form that comes, and a press sent again after a lost answer makes a second word.
+#[test]
+fn the_same_form_sent_twice_is_written_once() {
+    let desk = Desk::open();
+    let first = desk.say(1, answer("Which colour?", "Blue.")).expect("written");
+    *desk.studio.item.lock().expect("the item") = None;
+    assert_eq!(
+        desk.say(1, answer("Which colour?", "Blue.")).expect("the same word"),
+        first
+    );
+    assert_eq!(
+        desk.again()
+            .say(SAFARI, form(1), answer("Which colour?", "Blue."))
+            .expect("the same word"),
+        first
+    );
+    assert_eq!(desk.log().lines().count(), 1);
+    let other = desk.say(1, line("Something else."));
+    assert!(matches!(other, Err(NotSaid::Sent(sent)) if sent == first.id));
+    let elsewhere = desk
+        .words
+        .say("a phone, Safari", form(1), answer("Which colour?", "Blue."));
+    assert!(matches!(elsewhere, Err(NotSaid::Sent(sent)) if sent == first.id));
+}
+
+/// Break: compare no mark, and "Yes." answers a question the owner never read.
+#[test]
+fn an_answer_to_an_item_that_changed_is_refused() {
+    let desk = Desk::open();
+    *desk.studio.item.lock().expect("the item") = Some(question("Which colour for the door?"));
+    assert!(matches!(
+        desk.say(1, answer("Which colour?", "Blue.")),
+        Err(NotSaid::Changed(5))
+    ));
+    *desk.studio.item.lock().expect("the item") = None;
+    assert!(matches!(
+        desk.say(1, answer("Which colour?", "Blue.")),
+        Err(NotSaid::Gone(_))
+    ));
+    assert_eq!(desk.log(), "");
+}
+
+/// Break: look for a credential in the text as it stands alone, and one with an unseen mark in it is written down.
+#[test]
+fn a_text_with_a_credential_is_refused_and_stands_nowhere() {
+    let desk = Desk::open();
+    let key = format!("made-up-key-{}", "a1".repeat(20));
+    let split = key.replacen("a1", "a\u{200b}1", 1);
+    for text in [&key, &split] {
+        let refused = desk
+            .say(1, line(&format!("Use {text} there.")))
+            .expect_err("a credential");
+        assert!(matches!(refused, NotSaid::Secret));
+        assert!(!refused.to_string().contains("a1a1"), "{refused}");
+    }
+    assert_eq!(desk.log(), "");
+}
+
+/// Break: any of the checks on what a word names or on its text.
+#[test]
+fn a_word_that_cannot_hold_is_refused_before_it_is_written() {
+    let desk = Desk::open();
+    let far = |until: &str| Word::Later {
+        item: 5,
+        until: at(until),
+    };
+    let stranger = Word::Line {
+        to: name("bob"),
+        text: "Look.".to_owned(),
+    };
+    let closed = Word::Pause {
+        task: task("T-0002"),
+        on: true,
+    };
+    let kind = Word::Staff {
+        role: name("wizard"),
+        more: true,
+    };
+    let nobody = Word::Assign {
+        member: name("bob"),
+        task: task("T-0001"),
+    };
+    let nowhere = Word::Assign {
+        member: name("ada"),
+        task: task("T-0002"),
+    };
+    assert!(matches!(desk.say(1, stranger), Err(NotSaid::NoMember(_))));
+    assert!(matches!(desk.say(1, nobody), Err(NotSaid::NoMember(_))));
+    assert!(matches!(desk.say(1, nowhere), Err(NotSaid::NotOpen(_))));
+    assert!(matches!(desk.say(1, closed), Err(NotSaid::NotOpen(_))));
+    assert!(matches!(desk.say(1, kind), Err(NotSaid::NoRole(_))));
+    assert!(matches!(desk.say(1, far(NOW)), Err(NotSaid::Past(_))));
+    assert!(matches!(
+        desk.say(1, far("2027-01-22T18:00:01+00:00")),
+        Err(NotSaid::Far(_))
+    ));
+    assert!(matches!(desk.say(1, line(" \n ")), Err(NotSaid::Empty)));
+    assert!(matches!(desk.say(1, line("a\u{1b}[2J")), Err(NotSaid::Control)));
+    assert!(matches!(
+        desk.say(1, line(&"a".repeat(4_001))),
+        Err(NotSaid::Long(4_001))
+    ));
+    assert_eq!(desk.log(), "");
+    desk.say(1, line(&"é".repeat(4_000))).expect("as long as it may be");
+}
+
+/// Break: let any word be taken back, and a message to a member is, though it was read.
+#[test]
+fn only_a_change_of_a_record_is_taken_back() {
+    let desk = Desk::open();
+    desk.say(1, line("Look here.")).expect("written");
+    desk.say(2, Word::Stop).expect("written");
+    desk.say(3, next()).expect("written");
+    desk.say(4, Word::Undo { word: id("W-0003") }).expect("written");
+    for fixed in ["W-0001", "W-0002", "W-0004"] {
+        let undo = Word::Undo { word: id(fixed) };
+        assert!(matches!(desk.say(5, undo), Err(NotSaid::Fixed(_))), "{fixed}");
+    }
+    let undo = Word::Undo { word: id("W-0009") };
+    assert!(matches!(desk.say(5, undo), Err(NotSaid::NoWord(_))));
+}
+
+/// Break: count no words, or count a stop's among them.
+#[test]
+fn a_browser_says_ten_words_a_minute_and_always_stop() {
+    let desk = Desk::open();
+    for form in 1..=10 {
+        desk.say(form, line("Look here.")).expect("written");
+    }
+    assert!(matches!(desk.say(11, line("Look here.")), Err(NotSaid::Often)));
+    desk.words
+        .say("a phone, Safari", form(12), line("Look here."))
+        .expect("another browser");
+    desk.say(13, Word::Stop).expect("a stop is always written");
+    *desk.clock.0.lock().expect("the clock") += SignedDuration::from_mins(1);
+    desk.say(11, line("Look here.")).expect("a minute later");
+}
+
+/// Break: number the words anew at each start, and one number names two words.
+#[test]
+fn a_word_keeps_its_number_over_a_restart() {
+    let desk = Desk::open();
+    let first = desk.say(1, line("Look here.")).expect("written");
+    let words = desk.again();
+    assert_eq!(first.id, id("W-0001"));
+    assert_eq!(words.get(first.id).expect("the first word"), first);
+    let second = words.say(SAFARI, form(2), next()).expect("written");
+    assert_eq!(second.id, id("W-0002"));
+    assert!(matches!(words.get(id("W-0003")), Err(NotSaid::NoWord(_))));
+}
+
+/// Break: read the cut line as one, or leave it there, and the next word stands on it.
+#[test]
+fn a_line_cut_short_as_the_daemon_stopped_is_dropped() {
+    let desk = Desk::open();
+    let first = desk.say(1, line("Look here.")).expect("written");
+    let whole = desk.log();
+    desk.say(2, line("Look there.")).expect("written");
+    let cut = desk.log();
+    fs::write(desk.folder.path().join("words.jsonl"), &cut[..cut.len() - 9]).expect("the cut");
+    let words = desk.again();
+    assert_eq!(desk.log(), whole);
+    assert_eq!(words.get(first.id).expect("the first word"), first);
+    assert_eq!(
+        words.say(SAFARI, form(2), line("Look there.")).expect("sent again").id,
+        id("W-0002")
+    );
+}
+
+/// Break: number a line by its place, and a word taken out by hand gives its number to the next.
+#[test]
+fn a_log_with_a_line_taken_out_shows_and_takes_no_word() {
+    let desk = Desk::open();
+    for form in 1..=3 {
+        desk.say(form, line("Look here.")).expect("written");
+    }
+    let log = desk.log();
+    let kept: Vec<&str> = log
+        .lines()
+        .enumerate()
+        .filter(|(n, _)| *n != 1)
+        .map(|(_, l)| l)
+        .collect();
+    fs::write(desk.folder.path().join("words.jsonl"), kept.join("\n") + "\n").expect("the log");
+    let words = desk.again();
+    assert!(matches!(words.get(id("W-0001")), Err(NotSaid::Closed(_))));
+    assert!(matches!(
+        words.say(SAFARI, form(4), Word::Stop),
+        Err(NotSaid::Closed(_))
+    ));
+}
+
+/// Break: append without a look at the file, and a line written by hand becomes the word before the next.
+#[test]
+fn a_line_written_beside_the_daemon_is_no_word() {
+    let desk = Desk::open();
+    desk.say(1, line("Look here.")).expect("written");
+    let forged = desk.log().replace("W-0001", "W-0002");
+    fs::write(desk.folder.path().join("words.jsonl"), desk.log() + &forged).expect("the log");
+    assert!(matches!(desk.words.get(id("W-0002")), Err(NotSaid::NoWord(_))));
+    assert!(matches!(desk.say(2, next()), Err(NotSaid::Log(_))));
+}
+
+/// Break: read the form strictly, and one a later co wrote closes the whole log to this one.
+#[test]
+fn a_form_of_a_later_co_keeps_its_number_and_its_sentence() {
+    let desk = Desk::open();
+    desk.say(1, Word::Stop).expect("written");
+    let later = desk
+        .log()
+        .replace(r#"{"says":"stop"}"#, r#"{"says":"sing","song":"a tune"}"#);
+    assert_ne!(later, desk.log());
+    fs::write(desk.folder.path().join("words.jsonl"), later).expect("the log");
+    let said = desk.again().get(id("W-0001")).expect("the word");
+    assert_eq!(said.sentence, "Stop all work.");
+    assert_eq!((said.word.clone(), said.typed()), (None, None));
+}

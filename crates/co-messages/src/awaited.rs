@@ -11,6 +11,7 @@ use co_core::details::{Details, Draft, Say};
 use co_core::{At, PullRequestRef, Refusal, RunRef, TaskId};
 use serde::{Deserialize, Serialize};
 
+use crate::button::Mark;
 use crate::messages::record::Awaited;
 
 /// The version of the list's JSON line.
@@ -104,6 +105,13 @@ impl fmt::Display for Link {
             Link::PullRequest(pr) => pr.fmt(f),
             Link::Run(run) => run.fmt(f),
         }
+    }
+}
+
+impl Item {
+    /// Its mark: another one as soon as any part of it is written anew.
+    pub fn mark(&self) -> Result<Mark, serde_json::Error> {
+        Mark::of(self)
     }
 }
 

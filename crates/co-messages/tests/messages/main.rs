@@ -30,3 +30,4 @@ mod traffic;
 mod wait;
 mod whoami;
 mod wire;
+mod word;

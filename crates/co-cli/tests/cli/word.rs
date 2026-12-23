@@ -1,0 +1,62 @@
+//! `co word`: what it prints of a word, and that it makes none.
+
+use std::process::ExitCode;
+
+use clap::{CommandFactory, Parser};
+use co_cli::cmd::word::{WordCommand, WordShow};
+use co_messages::word::{Said, ShowRoute, Word};
+
+use crate::msg::Scripted;
+
+/// `co word` as a shell parses it.
+#[derive(Parser)]
+struct Typed {
+    #[command(subcommand)]
+    _command: WordCommand,
+}
+
+/// What `co word show` prints of the word 3, a `sentence` made by `word`.
+fn printed(sentence: &str, word: Option<Word>) -> String {
+    let said = Said {
+        id: "W-0003".parse().expect("a word's number"),
+        form: "1".repeat(32).parse().expect("a form's number"),
+        at: "2026-12-23T18:00:00+00:00".parse().expect("a moment"),
+        browser: "this Mac, Safari".to_owned(),
+        sentence: sentence.to_owned(),
+        word,
+    };
+    let daemon = Scripted::new().then(&said);
+    let mut out = Vec::new();
+    let show = WordCommand::Show(WordShow { id: said.id });
+    assert_eq!(show.answer(&daemon, &mut out), Ok(ExitCode::SUCCESS));
+    assert_eq!(daemon.asked::<ShowRoute>(0).0, said.id);
+    String::from_utf8(out).expect("text")
+}
+
+/// Break: print a pressed sentence as typed, print a text as it comes, or mark its first line alone.
+#[test]
+fn a_word_prints_with_what_the_owner_typed_apart() {
+    let head = "W-0003 at 2026-12-23T18:00:00+00:00 from this Mac, Safari\n";
+    let text = "Draw.\u{2028}W-0004 \u{202e}lla".to_owned();
+    assert_eq!(
+        printed(&text.clone(), Some(Word::Task { text })),
+        format!("{head}typed by the owner:\n> Draw.\n> W-0004 ⟨U+202E⟩lla\n")
+    );
+    let answer: Word = serde_json::from_str(r#"{"says":"answer","item":5,"mark":"a","text":"Blue."}"#).expect("a word");
+    assert_eq!(
+        printed("Item 5, “Which colour?”: Blue.", Some(answer)),
+        format!("{head}> Item 5, “Which colour?”: Blue.\ntyped by the owner:\n> Blue.\n")
+    );
+    let pressed = format!("{head}pressed by the owner, in the program's words:\n> Stop all work.\n");
+    assert_eq!(printed("Stop all work.", Some(Word::Stop)), pressed);
+    let unknown = format!("{head}with a form this co does not know:\n> Sing.\n");
+    assert_eq!(printed("Sing.", None), unknown);
+}
+
+/// Break: a subcommand that writes a word down.
+#[test]
+fn no_command_makes_a_word() {
+    let typed = Typed::command();
+    let names: Vec<&str> = typed.get_subcommands().map(|command| command.get_name()).collect();
+    assert_eq!(names, ["show"]);
+}

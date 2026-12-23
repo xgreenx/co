@@ -1,0 +1,264 @@
+//! The owner's word from the page: each form makes one sentence, and the sentence is the word. The daemon writes it down
+//! once, under a number, with the browser it came from; that number, looked up in the daemon's own log, is its proof.
+
+use std::fmt;
+use std::str::FromStr;
+
+use co_core::daemon::Route;
+use co_core::{At, Lenient, MemberName, Orbit, TaskId, WordId};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::button::Mark;
+
+mod log;
+mod said;
+
+pub use log::LogError;
+pub use said::{Company, NotSaid, Words};
+
+/// What the owner says with a form of the page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "says", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Word {
+    /// Answers an item of the owner's list.
+    Answer {
+        /// The item's number.
+        item: u32,
+        /// The mark of the item as the owner read it.
+        mark: Mark,
+        /// The answer.
+        text: String,
+    },
+    /// Asks for a new task.
+    Task {
+        /// What it is about.
+        text: String,
+    },
+    /// Writes to a member.
+    Line {
+        /// The member.
+        to: MemberName,
+        /// The line.
+        text: String,
+    },
+    /// Asks for one worker of a kind more or less.
+    Staff {
+        /// The kind, as `developer`.
+        role: MemberName,
+        /// Whether one more is asked for, not one less.
+        more: bool,
+    },
+    /// Puts a member on a task.
+    Assign {
+        /// The member.
+        member: MemberName,
+        /// The task.
+        task: TaskId,
+    },
+    /// Says which requests of a task the owner reads first.
+    Free {
+        /// The task.
+        task: TaskId,
+        /// Whether the critical ones alone need the owner.
+        on: bool,
+    },
+    /// Says how soon a task is wanted.
+    Orbit {
+        /// The task.
+        task: TaskId,
+        /// Its new orbit.
+        to: Orbit,
+    },
+    /// Stops all work.
+    Stop,
+    /// Puts an item of the owner's list off.
+    Later {
+        /// The item's number.
+        item: u32,
+        /// When it comes back, at the offset of the owner's clock.
+        until: At,
+    },
+    /// Pauses a task, or lets it go on.
+    Pause {
+        /// The task.
+        task: TaskId,
+        /// Whether it pauses.
+        on: bool,
+    },
+    /// Makes this Mac build slowly, or at full speed again.
+    Quiet {
+        /// Whether it builds slowly.
+        on: bool,
+    },
+    /// Takes one of the owner's own words back.
+    Undo {
+        /// The word.
+        word: WordId,
+    },
+}
+
+impl Word {
+    /// The word a stored field holds; none for a form this `co` does not know, which a later one wrote: its line keeps
+    /// its number and its sentence. It is for `deserialize_with`.
+    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Word>, D::Error> {
+        Lenient::deserialize(deserializer).map(Lenient::into_option)
+    }
+
+    /// What the owner typed; none where the form alone makes the sentence. Only this is ever quoted as the owner's own
+    /// text.
+    pub fn typed(&self) -> Option<&str> {
+        match self {
+            Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } => Some(text),
+            Word::Staff { .. }
+            | Word::Assign { .. }
+            | Word::Free { .. }
+            | Word::Orbit { .. }
+            | Word::Stop
+            | Word::Later { .. }
+            | Word::Pause { .. }
+            | Word::Quiet { .. }
+            | Word::Undo { .. } => None,
+        }
+    }
+
+    /// Whether the owner can take it back: it changed a record alone, which held something else before.
+    pub fn undoable(&self) -> bool {
+        match self {
+            Word::Free { .. } | Word::Orbit { .. } | Word::Later { .. } | Word::Pause { .. } | Word::Quiet { .. } => {
+                true
+            }
+            Word::Answer { .. }
+            | Word::Task { .. }
+            | Word::Line { .. }
+            | Word::Staff { .. }
+            | Word::Assign { .. }
+            | Word::Stop
+            | Word::Undo { .. } => false,
+        }
+    }
+
+    /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
+    /// the word that [`Word::Undo`] names.
+    fn sentence(&self, about: &str) -> String {
+        match self {
+            Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {text}"),
+            Word::Task { text } | Word::Line { text, .. } => text.clone(),
+            Word::Staff { role, more: true } => format!("One more {}.", Kind(role)),
+            Word::Staff { role, more: false } => format!("One {} fewer.", Kind(role)),
+            Word::Assign { member, task } => format!("{member} goes to {task}."),
+            Word::Free { task, on: true } => format!("In {task} only critical requests need me."),
+            Word::Free { task, on: false } => format!("I see every request of {task} first."),
+            Word::Orbit { task, to } => format!("{task} goes to {}.", Place(*to)),
+            Word::Stop => "Stop all work.".to_owned(),
+            Word::Later { item, until } => {
+                format!(
+                    "Item {item} comes back on {}.",
+                    until.civil().strftime("%-d %B %Y at %H:%M")
+                )
+            }
+            Word::Pause { task, on: true } => format!("Nobody starts anything new in {task}."),
+            Word::Pause { task, on: false } => format!("{task} goes on."),
+            Word::Quiet { on: true } => "This Mac builds one thing at a time, slowly.".to_owned(),
+            Word::Quiet { on: false } => "This Mac builds at full speed.".to_owned(),
+            Word::Undo { word } => format!("Take back {word}: {about}"),
+        }
+    }
+}
+
+/// A kind of worker in a sentence: `team lead`.
+struct Kind<'a>(&'a MemberName);
+
+impl fmt::Display for Kind<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0.to_string().replace('-', " "))
+    }
+}
+
+/// An orbit by its name on the page.
+struct Place(Orbit);
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            Orbit::Now => "Now",
+            Orbit::Next => "Next",
+            Orbit::Later => "Later",
+        })
+    }
+}
+
+/// The number a page draws for each form it shows: the same form sent twice carries the same one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FormId(String);
+
+/// A text that is no form's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("not a form's number: 32 digits of 0 to 9 and a to f")]
+pub struct NotAFormId;
+
+impl FormId {
+    /// How many hex digits it has: 128 random bits, so no page draws another's.
+    const DIGITS: usize = 32;
+}
+
+impl FromStr for FormId {
+    type Err = NotAFormId;
+
+    fn from_str(text: &str) -> Result<FormId, NotAFormId> {
+        let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+        match text.len() == FormId::DIGITS && text.bytes().all(hex) {
+            true => Ok(FormId(text.to_owned())),
+            false => Err(NotAFormId),
+        }
+    }
+}
+
+impl TryFrom<String> for FormId {
+    type Error = NotAFormId;
+
+    fn try_from(text: String) -> Result<FormId, NotAFormId> {
+        text.parse()
+    }
+}
+
+impl From<FormId> for String {
+    fn from(form: FormId) -> String {
+        form.0
+    }
+}
+
+/// A word as the log keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    /// Its number.
+    pub id: WordId,
+    /// The form it came with.
+    pub form: FormId,
+    /// When the daemon wrote it down.
+    pub at: At,
+    /// The browser it came from, by the name the owner let it in under.
+    pub browser: String,
+    /// The sentence the owner sent.
+    pub sentence: String,
+    /// The form's fields; none for a form that a later `co` wrote.
+    #[serde(default, deserialize_with = "Word::known")]
+    pub word: Option<Word>,
+}
+
+impl Said {
+    /// What the owner typed; none for a sentence the program wrote.
+    pub fn typed(&self) -> Option<&str> {
+        self.word.as_ref().and_then(Word::typed)
+    }
+}
+
+/// `word.show`: the owner's word of a number, for any member. No route writes one.
+pub struct ShowRoute;
+
+impl Route for ShowRoute {
+    const NAME: &'static str = "word.show";
+    type Ask = WordId;
+    type Answer = Said;
+    const WRITES: bool = false;
+}

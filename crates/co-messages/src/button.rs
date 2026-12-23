@@ -271,10 +271,17 @@ pub struct Shown {
     pub again: Option<String>,
 }
 
-/// The digest of a [`Shown`].
+/// The digest of what the owner read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Mark(String);
+
+impl Mark {
+    /// The mark of `read`: another one as soon as any part differs.
+    pub fn of<T: Serialize>(read: &T) -> Result<Mark, serde_json::Error> {
+        Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(read)?))))
+    }
+}
 
 impl fmt::Display for Mark {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -298,7 +305,7 @@ impl Shown {
 
     /// Its mark: another one as soon as any part differs.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
-        Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(self)?))))
+        Mark::of(self)
     }
 }
 
