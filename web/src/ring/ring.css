@@ -21,7 +21,8 @@
 .seat .ball { flex: none; position: relative; width: calc(var(--r) * 2); height: calc(var(--r) * 2); margin: 0 calc(var(--touch) / 2 - var(--r)); border: 1.5px solid var(--rim); border-radius: 50%; background: linear-gradient(color-mix(in srgb, var(--work) 14%, var(--hollow)), color-mix(in srgb, var(--work) 70%, var(--hollow))); }
 /* The glow is a gradient behind the ball, not a blur. */
 .seat .ball::before { content: ""; position: absolute; inset: -90%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--work) var(--glow), transparent) 30%, transparent); pointer-events: none; }
-.seat.still .ball::before { content: none; }
+.seat.calm .ball { opacity: 0.75; }
+.seat.calm .ball::before { content: none; }
 .seat.still { color: var(--quiet); font-weight: 500; }
 .seat.still .ball { background: var(--hollow); }
 .seat.held .ball::after { content: ""; position: absolute; top: -0.2rem; right: -0.2rem; width: 0.7rem; aspect-ratio: 1; border-radius: 50%; background: var(--you); }

@@ -10,9 +10,9 @@ test('the ring shows who waits for whom, and a member tells what it waits for', 
   await expect(ring.locator('.legend')).toContainText('1 member waits for your answer')
   await expect(ring.locator('.legend')).toContainText('1 question waits')
   await expect(ring.locator('.legend')).toContainText('1 review waits')
-  await expect(ring.locator('.legend')).toContainText('3 messages')
+  await expect(ring.locator('.legend')).toContainText('4 messages')
   await expect(ring.locator('.legend')).toContainText('1 older or parked question is not drawn')
-  for (const [kind, count] of [['you', 1], ['asks', 1], ['review', 1], ['wrote', 2]] as const) {
+  for (const [kind, count] of [['you', 1], ['asks', 1], ['review', 1], ['wrote', 1]] as const) {
     await expect(page.locator(line(kind))).toHaveCount(count)
   }
 
@@ -41,7 +41,7 @@ test('a new message is read alone, and the member pressed stays', async ({ compa
   // One light runs along the line between the two, and leaves.
   await expect(page.locator('#ring .sent')).toHaveCount(1)
   await expect(page.locator('#ring .sent')).toHaveCount(0)
-  await expect(page.locator('#ring .legend')).toContainText('4 messages')
+  await expect(page.locator('#ring .legend')).toContainText('5 messages')
   await expect(page.locator(line('asks'))).toHaveCount(0)
   await expect(member).toHaveAttribute('aria-pressed', 'true')
   await expect(member).toBeFocused()
@@ -79,4 +79,16 @@ test('no name stays once what may be shown has changed', async ({ company, page 
   company.move('unnamed')
   await expect(page.getByText('The members have no answer now.')).toBeVisible()
   await expect(page.getByText('rev-1')).toHaveCount(0)
+})
+
+test('an answer that changes nothing of a member leaves the focus in what it tells', async ({ company, page }) => {
+  await company.open('/#ring')
+  await page.getByRole('button', { name: 'dev-1' }).click()
+  const task = page.locator('#ring .told').getByRole('button', { name: 'Garden shop' })
+  await task.focus()
+  await expect(page.locator('#read')).toContainText('Read at')
+  company.answers['msg.traffic']!.messages.push({ id: 'M-000016', at: '2026-05-04T10:21:00Z', from: 'rev-1', to: ['dev-2'], kind: 'ask', re: null, task: null })
+  company.move('mail')
+  await expect(page.locator('#ring .legend')).toContainText('5 messages')
+  await expect(task).toBeFocused()
 })

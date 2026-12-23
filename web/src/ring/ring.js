@@ -123,7 +123,9 @@ export function ring(place, open) {
       seat.classList.toggle('its', near.has(one))
       seat.ariaPressed = `${pressed === one}`
     }
-    told.replaceChildren(...(name && shown ? tell(name, shown) : []))
+    // What still holds stays in place, and the keyboard's place in it.
+    const next = el('div', '', ...(name && shown ? tell(name, shown) : []))
+    if (next.innerHTML !== told.innerHTML) told.replaceChildren(...next.childNodes)
   }
 
   /** @param {Links} links */
@@ -141,14 +143,15 @@ export function ring(place, open) {
     const balls = new Map()
     for (const [i, name] of seated.entries()) {
       const { x, y, right } = places[i]
-      const all = load(tied.get(name))
-      const r = Math.min(largest, 7 + 1.8 * Math.sqrt(all))
+      const waits = links.asks.filter(({ from, to }) => from === name || to === name).length + (links.onOwner.includes(name) ? 1 : 0)
+      const r = waits ? Math.min(largest, 8 + 2.2 * Math.sqrt(waits)) : 6
       balls.set(name, { x, y, r })
       const seat = buttons.get(name) ?? button(name)
       buttons.set(name, seat)
       const member = links.members.find((one) => one.name === name)
       seat.classList.toggle('left', !right)
-      seat.classList.toggle('still', !member?.working && !all)
+      seat.classList.toggle('still', !member?.working && !waits && !load(tied.get(name)))
+      seat.classList.toggle('calm', !waits)
       seat.classList.toggle('held', links.onOwner.includes(name))
       seat.style.setProperty('--r', `${r}px`)
       seat.style.top = `${y}px`
@@ -175,19 +178,24 @@ export function ring(place, open) {
     const join = (from, to, look) => {
       const [start, end] = [balls.get(from), to === null ? top : balls.get(to)]
       if (!start || !end || start === end) return
-      lines.push({ group: line(start, end, middle, look), ends: to === null ? [from] : [from, to], pair: look.kind === 'wrote' })
+      lines.push({ group: line(start, end, middle, look), ends: to === null ? [from] : [from, to], pair: to !== null })
     }
-    for (const { one, other, times } of links.pairs) join(one, other, { kind: 'wrote', width: Math.min(3, 0.8 + times * 0.25) })
-    /** One line for all asks of a kind from one member to another. @type {Map<string, { from: string, to: string, review: boolean, times: number }>} */
-    const asked = new Map()
+    // One line for two members: what waits between them, else that they wrote.
+    /** @type {Map<string, { from: string, to: string, times: number, back: boolean, question: boolean }>} */
+    const waiting = new Map()
     for (const { from, to, review } of links.asks) {
-      const id = JSON.stringify([from, to, review])
-      const one = asked.get(id) ?? { from, to, review, times: 0 }
+      const id = JSON.stringify([from, to].sort())
+      const one = waiting.get(id) ?? { from, to, times: 0, back: false, question: false }
       one.times++
-      asked.set(id, one)
+      one.back ||= from !== one.from
+      one.question ||= !review
+      waiting.set(id, one)
     }
-    for (const { from, to, review, times } of asked.values()) {
-      join(from, to, { kind: review ? 'review' : 'asks', width: Math.min(3.2, 1.2 + times * 0.4), aside: review ? 20 : 9, arrow: true })
+    for (const { one, other, times } of links.pairs) {
+      if (!waiting.has(JSON.stringify([one, other]))) join(one, other, { kind: 'wrote', width: Math.min(3, 0.8 + times * 0.25) })
+    }
+    for (const { from, to, times, back, question } of waiting.values()) {
+      join(from, to, { kind: question ? 'asks' : 'review', width: Math.min(3.2, 1.2 + times * 0.4), arrow: true, back })
     }
     for (const name of links.onOwner) join(name, null, { kind: 'you', width: 1.8, arrow: true })
     picture.replaceChildren(...lines.map(({ group }) => group))
