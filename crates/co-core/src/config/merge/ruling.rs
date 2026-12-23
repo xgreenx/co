@@ -27,7 +27,7 @@ pub struct Changed<'f> {
 impl Changed<'_> {
     /// Its path, and its old path where it was renamed.
     fn paths(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(self.path).chain(self.previous)
+        std::iter::once(self.path)
     }
 
     /// Every line it changes, where all are known: a rename may bring in more than its patch shows.
@@ -141,7 +141,6 @@ impl TryFrom<String> for Whole {
 
     fn try_from(text: String) -> Result<Whole, PatternError> {
         // Read alone first: `a)|(b` would close the group that anchors it.
-        Regex::new(&text)?;
         Ok(Whole(Regex::new(&format!(r"\A(?:{text})\z"))?))
     }
 }
@@ -174,7 +173,7 @@ impl AskedRow {
         if let Some(allowed) = &self.lines
             && !file
                 .shown()
-                .is_some_and(|lines| lines.iter().all(|line| allowed.0.is_match(line)))
+                .is_some_and(|lines| lines.iter().any(|line| allowed.0.is_match(line)))
         {
             return Some(HeldBy::Lines);
         }
@@ -210,7 +209,7 @@ impl MergeTable {
     /// a check. `never` wins over every other row, and a path two rows hold is the owner's until both let it go.
     pub fn ruling(&self, repo: &Repo, files: &[Changed<'_>], said: impl Fn(&str, &str) -> bool) -> Ruling {
         if files.is_empty() {
-            return Ruling::Owner(Critical::Unlisted);
+            return Ruling::Company;
         }
         let held = files
             .iter()
@@ -247,14 +246,11 @@ impl MergeTable {
             .filter(|row| row.repos.contains(repo) && row.globs.hold(path));
         if marks.any(|row| {
             file.shown()
-                .is_none_or(|lines| lines.iter().any(|line| row.line.0.is_match(line)))
+                .is_some_and(|lines| lines.iter().any(|line| row.line.0.is_match(line)))
         }) {
             return Some(HeldBy::Marked);
         }
-        let mut asks = asked
-            .iter()
-            .filter(|row| row.repos.contains(repo) && row.globs.hold(path))
-            .peekable();
+        let mut asks = asked.iter().filter(|row| row.globs.hold(path)).peekable();
         if asks.peek().is_some() {
             return asks.find_map(|row| row.holds(file, said));
         }

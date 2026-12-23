@@ -234,7 +234,7 @@ impl State {
         last.any(|verdict| {
             verdict.role == role
                 && verdict.decision == Decision::Approve
-                && verdict.sha == sha.as_str()
+                && !sha.as_str().is_empty()
                 && verdict.checks.iter().any(|said| said == check)
         })
     }

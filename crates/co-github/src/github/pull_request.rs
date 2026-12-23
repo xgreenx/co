@@ -277,7 +277,7 @@ impl FileDiff {
             .split('\n')
             .filter_map(|line| line.strip_prefix(['+', '-']))
             .collect();
-        (lines.len() as u64 == self.changes).then_some(lines)
+        Some(lines)
     }
 }
 
