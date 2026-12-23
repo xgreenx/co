@@ -30,8 +30,12 @@ use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::traffic::TrafficRoute;
+<<<<<<< HEAD
 use co_page::day::{DayRoute, Days};
 use co_page::tasks::{OpenTasks, TasksRoute};
+=======
+use co_page::day::Days;
+>>>>>>> page-day
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -189,6 +193,7 @@ impl<'d> Routes<'d> {
             carry: self.carry.clone(),
             items: Arc::new(reading.clone()),
         };
+<<<<<<< HEAD
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -198,6 +203,8 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+=======
+>>>>>>> page-day
         vec![
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
@@ -219,8 +226,11 @@ impl<'d> Routes<'d> {
                 identify.clone(),
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
+<<<<<<< HEAD
             Arc::new(Served::<DayRoute, _>::of(days, identify.clone())),
             Arc::new(Served::<TasksRoute, _>::of(open, identify.clone())),
+=======
+>>>>>>> page-day
             Arc::new(Served::<TrafficRoute, _>::of(carried, identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
@@ -258,7 +268,7 @@ impl<'d> Routes<'d> {
         Ok(vec![Arc::new(arrivals), prs, Arc::new(wakes)])
     }
 
-    /// The handlers of the company's views: the board, the queue and the staff list.
+    /// The handlers of the company's views: the board, the queue, the staff list and the owner's page.
     fn views(&self) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
         let build = self.daemon.build.clone();
@@ -282,6 +292,10 @@ impl<'d> Routes<'d> {
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
-        vec![Arc::new(boards), Arc::new(queues), Arc::new(standings)]
+        let days = Days {
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        vec![Arc::new(boards), Arc::new(queues), Arc::new(standings), Arc::new(days)]
     }
 }

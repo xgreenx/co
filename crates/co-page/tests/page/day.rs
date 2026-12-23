@@ -4,13 +4,13 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::sync::Arc;
 
+use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
     Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Line, Moved, Orbit, PageScreen,
     PrLinked, PrSettled, PrState, Refusal, ReposAdded, Resolved, Screens, StepTaken, Stored, Tags, Taken, Trigger,
     Verdict,
 };
-use co_messages::answer::{Answer as _, Asking};
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
 use co_store::store::{CURRENT, Store};
@@ -102,18 +102,8 @@ impl Page {
         writeln!(log.expect("the log"), "{line}").expect("a line in the log");
     }
 
-    /// The answer to `ask` from the manager.
     fn ask(&self, ask: Ask) -> Day {
-        self.asked_by("local_manager", ask).expect("an answer")
-    }
-
-    fn asked_by(&self, session: &str, ask: Ask) -> Result<Day, String> {
-        let asking = Asking {
-            name: "somebody".parse().expect("a name"),
-            member: session.parse().expect("a session"),
-            session: session.parse().expect("a session"),
-        };
-        self.days.answer(&asking, ask).map_err(|refusal| refusal.to_string())
+        self.days.serve(ask).expect("an answer")
     }
 }
 
@@ -404,20 +394,13 @@ fn one_task_answers_with_its_own_events_and_a_listed_one_with_none() {
 #[test]
 fn no_list_no_answer() {
     let page = Page::unlisted();
-    assert!(page.asked_by("local_manager", Ask::default()).is_err());
+    assert!(page.days.serve(Ask::default()).is_err());
 
     fs::write(page.home.path().join("build/page.toml"), r#"unnamed = ["T-8"]"#).expect("a list");
-    assert!(page.asked_by("local_manager", Ask::default()).is_err());
+    assert!(page.days.serve(Ask::default()).is_err());
 
     fs::write(page.home.path().join("build/page.toml"), LIST).expect("a list");
-    assert!(page.asked_by("local_manager", Ask::default()).is_ok());
-}
-
-/// Break: drop the check of who asks.
-#[test]
-fn a_member_who_is_no_manager_is_refused() {
-    let refused = Page::open().asked_by("local_dev", Ask::default());
-    assert_eq!(refused, Err("the page's records are a manager's to read".to_owned()));
+    assert!(page.days.serve(Ask::default()).is_ok());
 }
 
 /// More events than one answer holds come in several, each once: an answer ends where a moment does. Break: cut at

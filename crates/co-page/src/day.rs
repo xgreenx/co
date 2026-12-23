@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::Route;
+use co_core::daemon::{Route, Serves};
 use co_core::{
     Assigned, At, Blocker, Body, Created, Decision, Event, Line, MemberName, Moved, Orbit, PrLinked, PrSettled,
     PrState, PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
 };
+<<<<<<< HEAD
 use co_messages::answer::{Answer, Asking};
 use co_messages::members::KeptStaff;
 use co_store::task::Task;
@@ -15,6 +16,14 @@ use serde::{Deserialize, Serialize};
 use crate::reader::{Reader, repos};
 
 /// `page.day`: the tasks' events, oldest first, for a manager.
+=======
+use co_messages::members::{KeptStaff, Members};
+use co_store::roster::Directory;
+use co_store::task::Task;
+use serde::{Deserialize, Serialize};
+
+/// `page.day`: the tasks' events, oldest first.
+>>>>>>> page-day
 pub struct DayRoute;
 
 impl DayRoute {
@@ -126,10 +135,22 @@ pub struct Days {
     pub screens: Arc<dyn Screens>,
 }
 
-impl Answer<DayRoute> for Days {
+impl Serves for Days {
+    type Route = DayRoute;
+    type Error = Refusal;
+
     /// The events of the ask. A task the list holds answers as one that does not exist.
+<<<<<<< HEAD
     fn answer(&self, asking: &Asking, ask: Ask) -> Result<Day, Refusal> {
         let reader = Reader::of(asking, &self.staff, &*self.screens)?;
+=======
+    fn serve(&self, ask: Ask) -> Result<Day, Refusal> {
+        let Members { directory, .. } = self.staff.members()?;
+        let reader = Reader {
+            screen: self.screens.screen()?,
+            directory,
+        };
+>>>>>>> page-day
         self.staff.read(|index, _| {
             let asked = |id: &str| ask.task.as_ref().is_none_or(|task| task.as_str() == id);
             let tasks: Vec<Logged> = index
