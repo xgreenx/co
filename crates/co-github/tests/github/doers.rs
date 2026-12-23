@@ -164,17 +164,9 @@ fn the_owners_account_merges_at_the_head_that_was_named() {
         by: Some(OWNER_LOGIN.into()),
     };
     assert_eq!(doers.start(&merge(), &owner, &before), done);
-    let call = [
-        "api",
-        "-X",
-        "PUT",
-        "repos/acme/site/pulls/12/merge",
-        "-f",
-        &format!("sha={HEAD}"),
-        "-f",
-        "merge_method=squash",
-    ];
+    let call = ["api", "-X", "PUT", "repos/acme/site/pulls/12/merge", "--input", "-"];
     assert_eq!(script.calls()[2], call);
+    assert_eq!(script.body(3), format!(r#"{{"sha":"{HEAD}","merge_method":"squash"}}"#));
 }
 
 /// Break: run `gh` without the App's token, and a member's approval is the owner's.
