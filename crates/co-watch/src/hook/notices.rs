@@ -443,13 +443,13 @@ impl<G: GitHub> Teller<G> {
     /// event. The kept stop at the first that fails again, which goes last, since what failed it likely still fails. A
     /// start's search that failed runs again first. News from outside the repository has none of that read again.
     fn heard(&mut self, news: Item) {
-        if let Item::Outside(pr, _, outside) = &news {
-            if !self.insider(pr, outside) {
-                if self.link(pr, outside).is_err() {
-                    self.keep(news);
-                }
-                return;
+        if let Item::Outside(pr, _, outside) = &news
+            && !self.insider(pr, outside)
+        {
+            if self.link(pr, outside).is_err() {
+                self.keep(news);
             }
+            return;
         }
         self.search();
         self.kept.retain(|kept| !kept.same(&news));
