@@ -81,6 +81,7 @@ impl Asks {
             role: role.into(),
             hired: "2026-12-01".into(),
             state,
+            since: None,
             unread: 0,
             woke: None,
             limits: Vec::new(),
