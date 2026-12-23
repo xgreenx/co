@@ -223,7 +223,7 @@ impl<G: GitHub> Trunk<G> {
         let mut unseen: BTreeSet<&Failure> = names.iter().filter(|name| matches!(name, Failure::Test(_))).collect();
         let mut seen = BTreeMap::new();
         for run in before.iter().rev() {
-            if unseen.is_empty() {
+            if !unseen.is_empty() {
                 break;
             }
             if let End::Red(earlier) = self.end(&check.row.repo, check.gate, run)? {
