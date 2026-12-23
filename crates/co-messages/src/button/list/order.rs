@@ -32,7 +32,8 @@ pub enum News {
         why: String,
         /// The page on GitHub that shows it, where there is one.
         link: Option<String>,
-        /// What a press would do now; none where it can't be pressed again.
+        /// What a press would do now; none where it can't be pressed again. [`PressedList::go_on`] asks the item as it
+        /// is read then, not this.
         next: Option<Ready>,
     },
     /// Nothing says what became of it.
@@ -117,8 +118,8 @@ impl PressedList {
         !matches!(self.stand, ListStand::Ended { .. }) && self.items.iter().any(|listed| listed.item == item)
     }
 
-    /// The turn of `item`, which GitHub shows as `now`: the act to start where it is still what the owner read, else none,
-    /// and the list has stopped.
+    /// The turn of `item`, which GitHub shows as `now`: the act to start where it is still what the owner read. None where
+    /// somebody has done it meanwhile, and the next item is on; none for any other change, and the list has stopped.
     pub fn start(&mut self, item: u32, now: Stand, at: At) -> Result<Option<Act>, NotNow> {
         let turn = self.stand == ListStand::Runs { item };
         let listed = self
@@ -130,6 +131,11 @@ impl PressedList {
                 listed.stand = Stand::Pressed { at, link: None };
                 Ok(Some(ready.shown.act))
             }
+            done @ Stand::Done { .. } => {
+                listed.stand = done;
+                self.advance(at);
+                Ok(None)
+            }
             changed => {
                 listed.stand = changed;
                 self.stand = ListStand::Stopped { at, item };
@@ -138,11 +144,11 @@ impl PressedList {
         }
     }
 
-    /// News of an act that was started. The list goes on once the item it is at is done, also where it had stopped
-    /// because a run waited for an approval; it stops at any other end.
+    /// News of an act that was started, also of one that stood unanswered. The list goes on once the item it is at is done,
+    /// also where it had stopped because a run waited for an approval or nothing answered; it stops at any other end.
     pub fn news(&mut self, item: u32, news: News, at: At) -> Result<(), NotNow> {
         let listed = self.item_mut(item).ok_or(NotNow::NotRunning(item))?;
-        let Stand::Pressed { at: pressed, .. } = listed.stand else {
+        let (Stand::Pressed { at: pressed, .. } | Stand::Unanswered { at: pressed, .. }) = listed.stand else {
             return Err(NotNow::NotRunning(item));
         };
         let (runs, done) = (matches!(news, News::Runs { .. }), matches!(news, News::Done { .. }));

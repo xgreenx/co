@@ -189,6 +189,33 @@ fn a_list_goes_on_once_the_approval_it_waited_for_is_given() {
     assert_eq!(turn(&list), Some(9));
 }
 
+/// Break: take no news of an unanswered item, and the list stands still at an act that was done after all.
+#[test]
+fn an_unanswered_item_takes_the_answer_that_comes_late() {
+    let unanswered = || News::Unanswered { link: LINK.to_owned() };
+    let mut list = first(unanswered());
+    list.news(4, done(), at(3)).expect("it was done");
+    assert_eq!(turn(&list), Some(9));
+    let mut list = first(unanswered());
+    list.news(4, failed(), at(3)).expect("it was not done");
+    assert_eq!(turn(&list), None);
+    let again = list.go_on(&press(4, "test", false), ready("test"), at(4));
+    assert_eq!(again, Ok(start("test")));
+}
+
+/// Break: stop at whatever is not ready, and the list waits for the owner at an item that somebody has done.
+#[test]
+fn an_item_done_before_its_turn_lets_the_list_go_on() {
+    let mut list = pressed();
+    let now = Stand::Done {
+        at: at(1),
+        link: LINK.to_owned(),
+    };
+    assert_eq!(list.start(4, now.clone(), at(2)), Ok(None));
+    assert_eq!(stand(&list, 4), &now);
+    assert_eq!(turn(&list), Some(9));
+}
+
 /// Break: let the news of a skipped item move the list, and two items run at once.
 #[test]
 fn a_skipped_item_no_longer_moves_the_list() {
