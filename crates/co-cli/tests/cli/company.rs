@@ -1645,6 +1645,7 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             to: "local_developer".to_owned(),
             text: format!("{}: recorded: developer {decision} on {URL} at {HEAD}", desk.case.task),
             notice: true,
+            ask: false,
         };
         assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
         assert_eq!(settled(&printed), [SETTLED], "{decision}");

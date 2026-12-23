@@ -6,7 +6,7 @@ use std::fmt;
 use co_core::{HookRoom, PyLines};
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::{Kind, Received};
+use crate::envelope::{Kind, Message, Received};
 use crate::messages::record::{MessageId, Sent};
 
 /// The messages one text carries.
@@ -26,7 +26,7 @@ impl fmt::Display for Header<'_> {
         let Received { at, message, labels } = self.0;
         let envelope = &message.envelope;
         let kind = match envelope.kind {
-            Kind::Ask => "",
+            Kind::Ask | Kind::Answer => "",
             Kind::Notice | Kind::Prompt => " (notice: no answer needed)",
             Kind::Offer => " (offer: take it or leave it, no answer needed)",
         };
@@ -50,6 +50,23 @@ impl fmt::Display for Quoted<'_> {
             write!(f, "\n> {line}")?;
         }
         Ok(())
+    }
+}
+
+/// What stands under a message, in no one's quoted words: for an answer that asks nothing back, that it needs none.
+pub struct Footer(pub Kind);
+
+impl Footer {
+    /// The line under an answer.
+    pub const ANSWER: &str = "Nothing to say back? Then say nothing.";
+}
+
+impl fmt::Display for Footer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Kind::Answer => write!(f, "\n{}", Footer::ANSWER),
+            Kind::Ask | Kind::Notice | Kind::Prompt | Kind::Offer => Ok(()),
+        }
     }
 }
 
@@ -133,12 +150,19 @@ impl Shown {
 
     /// The message `received` whole, after a blank line.
     fn entry(received: &Received) -> String {
-        format!("\n\n{}{}", Header(received), Quoted(&received.message.text))
+        let Message { envelope, text } = &received.message;
+        format!("\n\n{}{}{}", Header(received), Quoted(text), Footer(envelope.kind))
     }
 
     /// The message `received` named, after a blank line.
     fn name(received: &Received) -> String {
-        format!("\n\n{}{}", Header(received), TooLong(received.message.envelope.id))
+        let envelope = &received.message.envelope;
+        format!(
+            "\n\n{}{}{}",
+            Header(received),
+            TooLong(envelope.id),
+            Footer(envelope.kind)
+        )
     }
 }
 

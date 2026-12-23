@@ -1,8 +1,9 @@
 //! How a received message reads on the wire: its meeting and its recipients' names.
 
-use co_core::{CompanySession, MemberName};
+use co_core::{CompanySession, HookRoom, MemberName};
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, Received, Sender};
 use co_messages::messages::record::MeetingId;
+use co_messages::msg::shown::{Footer, Shown};
 
 #[test]
 fn a_received_message_carries_its_meeting_and_its_recipients_names() {
@@ -31,6 +32,39 @@ fn a_received_message_carries_its_meeting_and_its_recipients_names() {
     assert!(line.contains(r#""meeting":"G-0012""#), "{line}");
     let read: Received = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(read, received);
+}
+
+/// Break: put the line above the text, and a session that got the text is not seen to hold it.
+#[test]
+fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
+    let session: CompanySession = "local_lead".parse().unwrap_or_else(|e| panic!("{e}"));
+    let received = |kind| Received {
+        at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        message: Message {
+            envelope: Envelope {
+                id: id("M-0001"),
+                sender: Sender::Member(session.clone()),
+                name: MemberName("lead-2".into()),
+                to: vec![session.clone()],
+                address: "dev-2".into(),
+                kind,
+                no_deadline: false,
+                re: Some(id("M-0002")),
+                answer: true,
+                meeting: None,
+            },
+            text: "main".into(),
+        },
+        labels: vec!["dev-2".into()],
+    };
+    let shown = |kind| {
+        let (shown, left) = Shown::fitting(vec![received(kind)], HookRoom::hook(), HookRoom::hook());
+        assert_eq!(left, 0);
+        shown.to_string()
+    };
+    let closing = shown(Kind::Answer);
+    assert!(closing.ends_with(&format!("\n> main\n{}", Footer::ANSWER)), "{closing}");
+    assert!(shown(Kind::Ask).ends_with("\n> main"));
 }
 
 fn id(text: &str) -> MessageId {

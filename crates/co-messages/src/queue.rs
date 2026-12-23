@@ -74,7 +74,7 @@ pub trait Owing: Send + Sync {
 }
 
 /// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the
-/// caller's, and sends an answer to one as a plain message.
+/// caller's; an answer to one goes out and resolves nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolve {
@@ -89,6 +89,9 @@ pub enum Resolve {
         /// An acknowledgement: it closes the ask and rides with the asker's next wake instead of prompting it.
         #[serde(default)]
         notice: bool,
+        /// The answer asks one back, so it waits in the asker's queue; any other closes as it is read.
+        #[serde(default)]
+        ask: bool,
     },
     /// Hand the ask on to another member of the staff, as a new ask in that member's queue.
     Hand {
@@ -116,7 +119,7 @@ pub enum Resolve {
 pub enum Resolved {
     /// The answer or the handed ask was sent.
     Sent(SentTo),
-    /// The answer was sent as a plain message: what it names is no open ask of the caller's.
+    /// The answer was sent as a message of its own: what it names is no message of its recipient's to the caller.
     Plain(SentTo),
     /// The ask is parked until the event.
     Parked(Until),

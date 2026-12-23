@@ -1051,6 +1051,7 @@ impl Post<'_, '_> {
                 to: review.sender,
                 text: text.trim_end().to_owned(),
                 notice: true,
+                ask: false,
             };
             ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
             out.print(format_args!(

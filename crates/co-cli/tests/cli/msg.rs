@@ -14,6 +14,7 @@ use co_messages::envelope::{
     Arrived, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing, ReadRoute,
     Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
 };
+use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_sys::Process;
 use serde::Serialize;
 use serde::de::IgnoredAny;
@@ -253,6 +254,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         notice: true,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -290,6 +292,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -351,6 +354,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(pr.clone()),
         sha: Some(head.clone()),
     };
@@ -401,6 +405,7 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(pr),
         sha: Some(head),
     };
@@ -453,6 +458,7 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(format!("https://github.com/{REPO}/pull/7").parse().expect("a PR")),
         sha: Some("1234567890123456789012345678901234567890".to_owned()),
     };
@@ -491,6 +497,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -515,6 +522,7 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -910,6 +918,7 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
@@ -932,12 +941,53 @@ fn a_send_with_no_deadline_asks_with_it() {
         notice: false,
         no_deadline: true,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
     };
     member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
     assert_eq!((outgoing.kind, outgoing.no_deadline), (Kind::Ask, true));
+}
+
+/// Break: print the sent line alone, and an answer that gives new work goes out as one that closes.
+#[test]
+fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() {
+    let sent = || SentTo {
+        id: id("M-74012"),
+        to: vec![recipient("lead-1", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+    };
+    let answer = |resolved: Resolved, ask: bool| {
+        let member = Member::with(Scripted::new().then(&resolved));
+        let send = Send {
+            to: "lead-1".to_owned(),
+            body_file: body("answer", "main"),
+            notice: false,
+            no_deadline: false,
+            re: Some(id("M-74001")),
+            ask,
+            merge: None,
+            sha: None,
+        };
+        let ran = member.run(Msg::Send(send)).expect("the answer goes out");
+        let (asked, _) = member.daemon.asked::<ResolveRoute>(0);
+        assert!(
+            matches!(asked, Resolve::Re { ask: asks, .. } if asks == ask),
+            "{asked:?}"
+        );
+        ran.out.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        answer(Resolved::Sent(sent()), false),
+        ["no answer comes back to it; one that asks something or gives new work goes with --ask"]
+    );
+    assert_eq!(answer(Resolved::Sent(sent()), true), Vec::<String>::new());
+    assert_eq!(
+        answer(Resolved::Plain(sent()), false),
+        ["M-74001 is no message of lead-1's to you, so it went as a new message"]
+    );
 }
 
 #[test]
