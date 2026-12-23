@@ -3,6 +3,8 @@
 //! the roles it names, where the input touches a repository it names. Each note shown is written down, one JSON line
 //! each: the note, the conversation, the call and the time.
 
+use std::path::Path;
+
 use co_core::{At, Clock as _, GitDir, Home, HookRoom, NoteId, Repo, SystemClock};
 use co_ledger::notes::{LOG, Needed, Note, Notes, Standing};
 use co_memory::ToolUseId;
