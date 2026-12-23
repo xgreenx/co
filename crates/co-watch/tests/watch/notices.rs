@@ -2371,6 +2371,31 @@ fn a_link_from_outside_whose_notice_failed_is_told_at_the_next_event() {
     assert_eq!(watched.next(), watched.merged());
 }
 
+/// Break: keep one lookup that failed for each PR, whoever wrote, and the first of two contributors is told to nobody.
+#[test]
+fn two_contributors_whose_lookups_failed_are_both_told() {
+    let github = FakeGitHub {
+        by_insiders: [(PostId::Comment(1), true), (PostId::Comment(3), false)].into(),
+        conversations: conversation(vec![comment("bo", 1)]),
+        ..merged()
+    };
+    let watched = Watched::of(github);
+    watched.fail_next(Batch::Writer);
+    assert_eq!(watched.ask(&outside(By::Contributor(41), 1)), Reply::Answer(()));
+    // Its link shows that the lookup before it has failed.
+    assert_eq!(watched.ask(&outside(By::Other, 2)), Reply::Answer(()));
+    assert_eq!(watched.next(), watched.linked(2));
+
+    *watched.ground.clock.0.lock().expect("an unpoisoned clock") += SignedDuration::from_hours(1);
+    watched.fail_next(Batch::Writer);
+    assert_eq!(watched.ask(&outside(By::Contributor(42), 3)), Reply::Answer(()));
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.commented("bo", 1));
+    assert_eq!(watched.next(), watched.linked(3));
+    assert_eq!(watched.next(), watched.merged());
+}
+
 /// Break: keep a post that is gone, and each event after it asks again.
 #[test]
 fn a_contributor_s_deleted_comment_is_linked_and_not_asked_about_again() {
