@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{At, Build, Clock, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use co_messages::awaited::Item;
-use co_messages::word::{Company, FormId, NotSaid, Said, Word, Words};
+use co_messages::word::{Came, Company, FormId, NotSaid, Said, Word, Words};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
@@ -114,7 +114,15 @@ pub(crate) trait Press {
 impl Press for Words {
     fn press(&self, browser: &str, form: u8, word: Word) -> Result<Said, NotSaid> {
         let asked = self.ask(word.clone())?;
-        self.say(browser, Way::Inside, self::form(form), &asked.mark, word)
+        self.say(inside(browser), self::form(form), &asked.mark, word)
+    }
+}
+
+/// From `browser`, inside the company's network.
+pub(crate) fn inside(browser: &str) -> Came<'_> {
+    Came {
+        browser,
+        way: Way::Inside,
     }
 }
 
@@ -265,20 +273,17 @@ fn the_same_form_sent_twice_is_written_once() {
     let desk = Desk::open();
     let blue = || answer("Which colour?", "Blue.");
     let read = desk.words.ask(blue()).expect("a sentence").mark;
-    let first = desk
-        .words
-        .say(SAFARI, Way::Inside, form(1), &read, blue())
-        .expect("written");
+    let first = desk.words.say(inside(SAFARI), form(1), &read, blue()).expect("written");
     *desk.studio.item.lock().expect("the item") = None;
     for words in [&desk.words, &desk.again()] {
         let again = words
-            .say(SAFARI, Way::Inside, form(1), &read, blue())
+            .say(inside(SAFARI), form(1), &read, blue())
             .expect("the same word");
         assert_eq!(again, first);
     }
     assert_eq!(desk.log().lines().count(), 1);
     for (browser, word) in [(SAFARI, line("Something else.")), ("a phone, Safari", blue())] {
-        let other = desk.words.say(browser, Way::Inside, form(1), &read, word);
+        let other = desk.words.say(inside(browser), form(1), &read, word);
         assert!(matches!(other, Err(NotSaid::Sent(sent)) if sent == first.id));
     }
 }
@@ -289,15 +294,13 @@ fn a_word_goes_only_as_the_owner_read_it() {
     let desk = Desk::open();
     let read = desk.words.ask(line(" Look here. ")).expect("a sentence");
     assert_eq!(read.sentence, "To ada: Look here.");
-    let other = desk
-        .words
-        .say(SAFARI, Way::Inside, form(1), &read.mark, line("Look there."));
+    let other = desk.words.say(inside(SAFARI), form(1), &read.mark, line("Look there."));
     assert!(matches!(other, Err(NotSaid::Reworded)));
-    let stop = desk.words.say(SAFARI, Way::Inside, form(1), &read.mark, Word::Stop);
+    let stop = desk.words.say(inside(SAFARI), form(1), &read.mark, Word::Stop);
     assert!(matches!(stop, Err(NotSaid::Reworded)));
     assert_eq!(desk.log(), "");
     desk.words
-        .say(SAFARI, Way::Inside, form(1), &read.mark, line("Look here."))
+        .say(inside(SAFARI), form(1), &read.mark, line("Look here."))
         .expect("as read");
 }
 

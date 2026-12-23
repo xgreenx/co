@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Clock, MANAGER, MemberName, Refusal, StaffLimits, Way};
+use co_core::{At, Clock, MANAGER, MemberName, Refusal, StaffLimits};
 
-use super::{Form, Said, Word, Worded, Words};
+use super::{Came, Form, Said, Word, Worded, Words};
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
@@ -41,12 +41,12 @@ impl WordMail {
             .map_or_else(Worded::Refused, Worded::Ask)
     }
 
-    /// Writes down the word that the owner sent from `browser`, which came in by `way`, and sends it to who reads it. One that is written and
-    /// did not go is said all the same: the next call sends it.
-    pub fn say(&self, browser: &str, way: Way, Form { form, word, mark }: &Form) -> Worded {
+    /// Writes down the word that the owner sent, as it `came` in, and sends it to who reads it. One that is
+    /// written and did not go is said all the same: the next call sends it.
+    pub fn say(&self, came: Came<'_>, Form { form, word, mark }: &Form) -> Worded {
         let said = WordMail::carried(word).and_then(|()| {
             self.words
-                .say(browser, way, form.clone(), mark, word.clone())
+                .say(came, form.clone(), mark, word.clone())
                 .map_err(|e| e.to_string())
         });
         let said = match said {

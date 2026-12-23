@@ -7,7 +7,7 @@ use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Resolve, Resolved};
-use co_messages::word::{Company, Word, WordMail, Words};
+use co_messages::word::{Came, Company, Word, WordMail, Words};
 use tempfile::TempDir;
 
 use crate::resolve::{BOSS, Desk, ME};
@@ -224,7 +224,11 @@ fn a_word_from_the_internet_says_so_to_its_reader() {
     let word = line("me", "yes, open the shop");
     let mark = words.ask(word.clone()).expect("a sentence").mark;
     let form = "2".repeat(32).parse().expect("a form's number");
-    let said = words.say(SAFARI, Way::Internet, form, &mark, word).expect("written");
+    let came = Came {
+        browser: SAFARI,
+        way: Way::Internet,
+    };
+    let said = words.say(came, form, &mark, word).expect("written");
     post.mail.deliver().expect("it goes");
     let sent = post.messages(said.id);
     assert_eq!(sent.len(), 2, "{sent:?}");

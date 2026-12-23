@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, MemberName, Refusal, StaffLimits, SystemClock, TaskId};
+use co_core::{Build, Config, MemberName, Refusal, StaffLimits, SystemClock, TaskId, Way};
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
-use co_messages::word::{Company, Word, WordMail, Words};
+use co_messages::word::{Came, Company, Word, WordMail, Words};
 use co_page::words::{Heard, HeardWord, OwnerWords, WordReader, WordsRoute};
 
 use crate::day::{Page, assigned, at};
@@ -33,6 +33,14 @@ impl Company for Everybody {
 
     fn open(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
+    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -73,8 +81,11 @@ impl Said {
         };
         let mark = self.mail.words.ask(word.clone()).expect("a sentence").mark;
         let form = format!("{n:032x}").parse().expect("a form's number");
-        let browser = format!("browser {n}");
-        self.mail.words.say(&browser, form, &mark, word).expect("a word");
+        let came = Came {
+            browser: &format!("browser {n}"),
+            way: Way::Inside,
+        };
+        self.mail.words.say(came, form, &mark, word).expect("a word");
     }
 
     /// Answers `item`, a message of the word `word`, as the developer.

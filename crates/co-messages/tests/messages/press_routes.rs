@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use co_core::Way;
 use co_core::daemon::Serves as _;
 use co_messages::answer::Answer as _;
 use co_messages::button::list::ListStand;
@@ -13,6 +12,7 @@ use co_messages::word::{Asked, Form, Word, Worded};
 
 use crate::door::{BOSS, Desk, asking, label};
 use crate::press_list::{Page, done, pages, runs};
+use crate::word::inside;
 use crate::word_mail::{Post, line, pause};
 
 /// The owner's list, and the door before it.
@@ -176,7 +176,7 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     let asked = words.ask(word.clone()).expect("a sentence");
     let number = "1".repeat(32).parse().expect("a form's number");
     let said = words
-        .say("Safari", Way::Inside, number, &asked.mark, word)
+        .say(inside("Safari"), number, &asked.mark, word)
         .expect("it is written");
     assert_eq!(office.post.messages(said.id), []);
     for _ in 0..2 {

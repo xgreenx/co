@@ -25,6 +25,15 @@ const WINDOW: SignedDuration = SignedDuration::from_mins(1);
 /// How long an item of the list may be put off.
 const FURTHEST: SignedDuration = SignedDuration::from_hours(30 * 24);
 
+/// Where a word came in.
+#[derive(Clone, Copy, Debug)]
+pub struct Came<'b> {
+    /// The browser it was sent from.
+    pub browser: &'b str,
+    /// The way.
+    pub way: Way,
+}
+
 /// What a word may name: the owner's list, the members and the tasks as they stand now.
 pub trait Company: Send + Sync {
     /// The item with this number on the owner's list; none once it is off.
@@ -179,20 +188,20 @@ impl Words {
         self.company.lead(task)
     }
 
-    /// Writes down what the owner sent from `browser`, which came in by `way`, with `form`, and answers it with its number; `mark` is that of the
+    /// Writes down what the owner sent, as it `came` in, with `form`, and answers it with its number; `mark` is that of the
     /// sentence the owner read. The same form sent again answers the word it made, whatever has changed since. Nothing is
     /// written for a word that is refused.
-    pub fn say(&self, browser: &str, way: Way, form: FormId, mark: &Mark, word: Word) -> Result<Said, NotSaid> {
+    pub fn say(&self, came: Came<'_>, form: FormId, mark: &Mark, word: Word) -> Result<Said, NotSaid> {
         let word = word.tidy()?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
-            return match said.word.as_ref() == Some(&word) && said.browser == browser {
+            return match said.word.as_ref() == Some(&word) && said.browser == came.browser {
                 true => Ok(said.clone()),
                 false => Err(NotSaid::Sent(said.id)),
             };
         }
         let now = self.clock.now();
-        if word != Word::Stop && log.lately(browser, now) >= MOST {
+        if word != Word::Stop && log.lately(came.browser, now) >= MOST {
             return Err(NotSaid::Often);
         }
         let asked = self.asked(&word, &log, now)?;
@@ -203,8 +212,8 @@ impl Words {
             id: log.next(),
             form,
             at: now.into(),
-            browser: browser.to_owned(),
-            way,
+            browser: came.browser.to_owned(),
+            way: came.way,
             sentence: asked.sentence,
             word: Some(word),
         };
