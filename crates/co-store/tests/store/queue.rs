@@ -78,6 +78,8 @@ impl Carries for MainMerge {
     }
 
     fn hold(&mut self, _held: bool) {}
+
+    fn expect(&mut self, _: &[&str]) {}
 }
 
 /// A task in a plain folder, written by the company's sessions at the times the test sets.

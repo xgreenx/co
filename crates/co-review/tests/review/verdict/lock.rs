@@ -68,6 +68,10 @@ impl Carries for Watched<'_> {
     fn hold(&mut self, held: bool) {
         self.carry.hold(held);
     }
+
+    fn expect(&mut self, urls: &[&str]) {
+        self.carry.expect(urls);
+    }
 }
 
 /// The GitHub reads the carry took under the store lock for `key`'s `decision` at `sha`, after the peer's `earlier`
