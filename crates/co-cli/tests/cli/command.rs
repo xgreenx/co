@@ -704,6 +704,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "shims",
                 "cut",
                 "daemon",
+                "page",
                 "update",
                 "commands",
                 "settings",

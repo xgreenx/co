@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::Site;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
@@ -19,7 +20,7 @@ use co_page::follow::{Follow, FollowRoute, Followed, Marks};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
-use co_web::{AtDoor, PAGES, Proxy, Server, Site};
+use co_web::{AtDoor, PAGES, Server};
 use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -193,12 +194,10 @@ impl Page {
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
         let site = Site {
-            host: "page.test".to_owned(),
-            owner: "Owner@page.test".to_owned(),
-            proxy: Proxy {
-                login: "Proxy-Login".to_owned(),
-                outside: "Proxy-Outside".to_owned(),
-            },
+            host: "page.test".parse().expect("a host"),
+            owner: "Owner@page.test".parse().expect("a login"),
+            login: "Proxy-Login".parse().expect("a header"),
+            outside: "Proxy-Outside".parse().expect("a header"),
         };
         thread::spawn(move || Server::new(site, company).serve(&listener));
         Page {

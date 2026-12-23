@@ -22,9 +22,11 @@ pub mod cmd {
     pub mod knowledge;
     pub mod ledger;
     pub mod limits;
+    pub mod listening;
     pub mod memory;
     pub mod msg;
     pub mod note;
+    pub mod page;
     pub mod prs;
     pub mod roles;
     pub mod run;
@@ -60,12 +62,12 @@ use cmd::msg::Desk;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, browser::BrowserCommand, company::CompanyArgs, daemon::DaemonArgs,
     hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs,
-    prs::PrsArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs,
-    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
-    word::WordCommand,
+    page::PageArgs, prs::PrsArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs,
+    staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs,
+    watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
-use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
+use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
@@ -619,13 +621,26 @@ impl<'a> Company<'a> {
         if let Some(socket) = self.daemon.get() {
             return Ok(socket);
         }
+        let (id, kind) = self.served()?;
+        let socket = Socket::of(&id, kind)?;
+        Ok(self.daemon.get_or_init(|| socket))
+    }
+
+    /// The store the servers serve, and which one it is.
+    fn served(&self) -> Result<(StoreId, StoreKind<'_>), Refusal> {
         let id = StoreId::of(self.reader()?.root())?;
         let kind = match self.copy()? {
             Some(_) => StoreKind::Copy(self.home()?),
             None => StoreKind::Company,
         };
-        let socket = Socket::of(&id, kind)?;
-        Ok(self.daemon.get_or_init(|| socket))
+        Ok((id, kind))
+    }
+
+    /// The socket of the owner's page, under the same home as the daemon's.
+    pub(crate) fn page_socket(&self) -> Result<PathBuf, Refusal> {
+        let (id, kind) = self.served()?;
+        let home = kind.home().map_err(NoSocket::NoHome)?;
+        Ok(home.page_socket(&id))
     }
 
     /// The caller's open items, as the daemon names them.
@@ -727,6 +742,8 @@ pub enum Area {
     Company(CompanyArgs),
     /// The server that answers co's requests on the company store's socket.
     Daemon(DaemonArgs),
+    /// The server of the owner's page, which its proxy hands each request to on a Unix socket.
+    Page(PageArgs),
     /// Builds the co that main names into bin/co-current; it takes no arguments.
     Update(UpdateArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
@@ -778,6 +795,7 @@ impl Command for Area {
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
+            Area::Page(args) => args.queue(),
             Area::Update(args) => args.queue(),
             Area::Commands(args) => args.queue(),
             Area::Settings(args) => args.queue(),
@@ -814,6 +832,7 @@ impl Command for Area {
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),
+            Area::Page(args) => checked.hand(ctx, args),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),

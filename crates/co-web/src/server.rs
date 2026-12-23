@@ -6,6 +6,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::Site;
 use co_core::daemon::Daemon;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
@@ -15,7 +16,7 @@ use crate::door::{Door, PAGE};
 use crate::files::File;
 use crate::follow::Follower;
 use crate::question::Question;
-use crate::site::Site;
+use crate::site::Admits as _;
 
 /// The most connections served at once; past them the next waits in the kernel's queue until one ends.
 pub const CONNECTIONS: usize = 16;

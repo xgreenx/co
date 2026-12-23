@@ -7,7 +7,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use co_core::{Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, Repo, Stored, TaskId};
+use co_core::{
+    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, Repo, Site, Stored, TaskId,
+};
 use co_fixtures::logs::Warnings;
 
 /// The pull request a task of the sample's list links.
@@ -399,6 +401,45 @@ fn the_quiet_file_is_the_one_the_settings_name() {
     ] {
         fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{named}")).expect("the file");
         assert_eq!(build.quiet_file().expect("the settings read"), file, "{named}");
+    }
+}
+
+/// Break: read a login, a host or a header's name as it comes, and a page opens to whoever sends none.
+#[test]
+fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    let read = |site: &str| {
+        fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{site}")).expect("the file");
+        build.site()
+    };
+    let site = |host: &str, owner: &str, login: &str, outside: &str| {
+        read(&format!(
+            "[site]\nhost = {host:?}\nowner = {owner:?}\nlogin = {login:?}\noutside = {outside:?}\n"
+        ))
+    };
+    let (host, owner, login, outside) = ("mac.example:8443", "ada@example", "Proxy-Login", "Proxy-Outside");
+    assert_eq!(read("").expect("the settings read"), None);
+    assert_eq!(
+        site(host, owner, login, outside).expect("the settings read"),
+        Some(Site {
+            host: id(host),
+            owner: id(owner),
+            login: id(login),
+            outside: id(outside),
+        })
+    );
+    for refused in [
+        site("", owner, login, outside),
+        site("https://mac.example", owner, login, outside),
+        site(host, "", login, outside),
+        site(host, "ada example", login, outside),
+        site(host, owner, "", outside),
+        site(host, owner, login, ""),
+        site(host, owner, login, "Proxy-Outside:"),
+        read("[site]\nhost = \"mac.example\"\n"),
+    ] {
+        assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
     }
 }
 
