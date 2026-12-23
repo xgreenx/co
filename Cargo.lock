@@ -632,6 +632,7 @@ dependencies = [
  "co-fixtures",
  "co-github",
  "co-ledger",
+ "co-messages",
  "co-store",
  "indexmap",
  "jiff",

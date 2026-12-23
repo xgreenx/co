@@ -33,7 +33,7 @@ const AT_ONCE: AskAgain = AskAgain {
 };
 
 /// GitHub with PR 9 open at [`HEAD`], its one check passed and nothing said.
-fn github() -> FakeGitHub {
+pub(crate) fn github() -> FakeGitHub {
     let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
     ci.passed = vec!["tests".to_owned()];
     let merge = MergeState {
@@ -60,7 +60,7 @@ fn github() -> FakeGitHub {
 }
 
 /// [`github`] with one thing about PR 9 changed.
-fn with(change: impl FnOnce(&mut Ci, &mut MergeState, &mut Activity)) -> Outcome<FakeGitHub> {
+pub(crate) fn with(change: impl FnOnce(&mut Ci, &mut MergeState, &mut Activity)) -> Outcome<FakeGitHub> {
     let mut github = github();
     change(
         github.ci.get_mut(URL).ok_or("PR 9's checks")?,

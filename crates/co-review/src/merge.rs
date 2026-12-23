@@ -201,8 +201,18 @@ impl State {
         })
     }
 
+    /// Why `pr` is no longer open at `head`; none while it is.
+    pub(crate) fn left(&self, pr: &PullRequestRef, head: &Sha) -> Option<String> {
+        let Standing { ci, merge, .. } = &self.standing;
+        match merge.state {
+            PrState::Open if ci.head == head.as_str() => None,
+            PrState::Open => Some(format!("{pr} is at {}, not {head}: read what changed first.", ci.head)),
+            PrState::Merged | PrState::Closed => Some(format!("{pr} is {}.", merge.state)),
+        }
+    }
+
     /// What whoever merges reads first.
-    fn unread(&self) -> impl Iterator<Item = String> {
+    pub(crate) fn unread(&self) -> impl Iterator<Item = String> {
         let points: String = self
             .open_points()
             .into_iter()
@@ -337,11 +347,7 @@ impl Company<'_> {
     ) -> Result<Vec<Stop>, CompanyError> {
         let MergeRequest { pr, sha, read, .. } = request;
         let Standing { ci, merge, .. } = &state.standing;
-        if merge.state != PrState::Open {
-            return Ok(vec![Stop::for_good(format!("{pr} is {}.", merge.state))]);
-        }
-        if ci.head != sha.as_str() {
-            let why = format!("{pr} is at {}, not {sha}: read what changed first.", ci.head);
+        if let Some(why) = state.left(pr, sha) {
             return Ok(vec![Stop::for_good(why)]);
         }
         let mut stops = Vec::new();
