@@ -10,12 +10,12 @@ use co_core::company::{APP_LOGIN, OWNER_LOGIN};
 use co_core::{Account, At, Clock, Doer, Repo, RunError};
 use jiff::Timestamp;
 
-use crate::Gh;
 use crate::act::program::Programs;
 use crate::act::pull_request::OnPull;
 use crate::act::{Act, ActError, Acting, Before, Ended, Seen, Stood};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
+use crate::{AskAgain, Gh};
 
 /// How long after its start an act may still show on GitHub, where its doer was slow or failed.
 const LATE: Duration = Duration::from_secs(600);
@@ -36,6 +36,8 @@ pub struct Doers<'a, S, C> {
     pub programs: Programs<'a>,
     /// The folder of the locks: whoever starts an act holds the one of its page, in whatever process.
     pub locks: PathBuf,
+    /// How GitHub is asked again whether a pull request merges.
+    pub again: AskAgain,
     /// The time.
     pub clock: C,
 }
@@ -133,7 +135,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             approvals: Vec::new(),
             base: None,
         };
-        on.before(self.github, empty)
+        on.before(self.github, self.again, empty)
     }
 
     fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {

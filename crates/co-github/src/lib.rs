@@ -22,6 +22,7 @@ pub use github::actions::{
     ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, RunEvent, RunStand, RunStatus,
     Unconcluded, WorkflowRun,
 };
+pub use github::again::AskAgain;
 pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gate::{Gate, NO_MACHINE, Tested};

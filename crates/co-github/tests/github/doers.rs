@@ -3,12 +3,13 @@
 use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
 use co_core::{Approvals, At, Build, Clock, Config, Doer, Repo};
 use co_fixtures::Program;
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Act, ActError, Acting, AppSignIn, Before, Doers, Gh, MergeMethod, Programs, Seen};
+use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, Gh, MergeMethod, Programs, Seen};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -80,6 +81,10 @@ impl Company {
                 approvals: &self.approvals,
             },
             locks: self.home.path().join("locks"),
+            again: AskAgain {
+                times: 1,
+                apart: Duration::ZERO,
+            },
             clock: Stopped(self.now.parse().expect("a time")),
         }
     }
@@ -125,12 +130,19 @@ fn pull(head: &str, base: &str, by: Option<&str>) -> Answer {
     };
     let by = by.map_or("null".into(), |by| format!(r#"{{"login":"{by}","type":"User"}}"#));
     Answer::ok(format!(
-        r#"{{"state":"{state}","merged":{merged},"merged_by":{by},"head":{{"sha":"{head}"}},"base":{{"ref":"{base}"}}}}"#
+        r#"{{"state":"{state}","merged":{merged},"merged_by":{by},"head":{{"sha":"{head}"}},"base":{{"ref":"{base}"}},
+            "mergeable_state":"clean"}}"#
     ))
 }
 
 fn open() -> Answer {
     pull(HEAD, "main", None)
+}
+
+/// [`open`], where GitHub calls its merge `state`.
+fn mergeable(state: &str) -> Answer {
+    let Answer { stdout, .. } = open();
+    Answer::ok(stdout.replace(r#""clean""#, &format!("{state:?}")))
 }
 
 /// The pull request's reviews: one approval, GitHub's number `id`, at `head` by `by`.
@@ -189,6 +201,37 @@ fn the_app_approves_on_its_own_sign_in() {
     assert!(matches!(seen, Seen::Unknown { until: Some(_), .. }), "{seen:?}");
     let token = fs::read_to_string(folder.path().join("token")).expect("the write ran");
     assert_eq!(token, "made-up");
+}
+
+/// GitHub's call merges over a rule that doesn't bind the account; its button doesn't. Break: leave the rules to the
+/// call.
+#[test]
+fn a_merge_that_a_rule_holds_back_doesnt_start() {
+    for state in ["blocked", "behind", "dirty", "draft", "unknown", "a new word"] {
+        let script = ScriptedGh::new(&[mergeable(state)]);
+        let company = Company::new(script.gh());
+        let refused = company.doers().before(&merge(), &doer("owner"));
+        assert!(matches!(refused, Err(ActError::Stands(_))), "{state}: {refused:?}");
+        let seen = company.doers().start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
+        assert!(matches!(seen, Seen::NotDone { .. }), "{state}: {seen:?}");
+        assert_eq!(writes(&script), 0);
+    }
+    let script = ScriptedGh::new(&[mergeable("blocked"), Answer::ok("[]")]);
+    let company = Company::new(script.gh());
+    let approval = company.doers().before(&approve(), &doer("owner"));
+    assert!(
+        approval.is_ok(),
+        "an approval may be what the rule asks for: {approval:?}"
+    );
+}
+
+/// Right after an approval GitHub works the merge out anew. Break: ask once.
+#[test]
+fn a_merge_github_works_out_is_asked_for_again() {
+    let script = ScriptedGh::new(&[mergeable("unknown"), mergeable("unstable")]);
+    let company = Company::new(script.gh());
+    let found = company.doers().before(&merge(), &doer("owner"));
+    assert!(found.is_ok(), "{found:?}");
 }
 
 /// Break: find out at the start alone, once the press is stored.

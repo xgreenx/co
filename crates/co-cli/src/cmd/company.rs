@@ -33,7 +33,7 @@ use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{AskAgain, Attempt, MergeRequest};
+use co_review::merge::{Attempt, MergeRequest};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;

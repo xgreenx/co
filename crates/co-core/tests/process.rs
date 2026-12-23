@@ -170,14 +170,20 @@ fn a_guest_given_up_on_ends_with_all_it_started() {
     again.lock().expect("nobody holds it");
 }
 
-/// Break: read all a guest prints.
+/// A guest that prints more than is kept still runs to its end. Break: keep all it prints, or close its output at the
+/// limit, and its next line ends it.
 #[test]
-fn of_a_guests_output_a_part_is_read() {
-    let argv = ["sh", "-c", "yes"].map(String::from);
+fn of_a_guests_output_the_first_part_is_kept() {
+    let argv = [
+        "sh",
+        "-c",
+        "i=0; while [ $i -lt 20000 ]; do echo a line; i=$((i+1)); done; echo end >&2",
+    ];
     let done = System::default()
-        .run(&Command::new(argv, Duration::from_secs(60)).guest(4))
-        .expect("it ends once nobody reads");
-    assert_eq!(done.stdout, b"y\ny\n");
+        .run(&Command::new(argv.map(String::from), Duration::from_secs(60)).guest(7))
+        .expect("it ends");
+    assert_eq!((done.code, done.stdout.as_slice()), (Some(0), &b"a line\n"[..]));
+    assert_eq!(done.stderr, b"end\n");
 }
 
 /// A command that ends within its deadline gives its output and exit code.
