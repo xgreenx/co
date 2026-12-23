@@ -3367,6 +3367,7 @@ fn item(n: u32, by: &str, pr: &str) -> Record {
         link: Some(pr.parse().expect("a PR")),
         run: None,
         details: None,
+        button: None,
     })
 }
 
@@ -3443,6 +3444,7 @@ fn release_item() -> Record {
             waited: true,
         }),
         details: None,
+        button: None,
     })
 }
 

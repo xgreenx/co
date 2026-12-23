@@ -2,8 +2,8 @@
 
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
+import { map } from './map/map.js'
 import { priorities } from './priorities.js'
-import { bubbles } from './shapes/bubbles.js'
 import { follow, read } from './source.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
@@ -13,7 +13,7 @@ import { waits as waitsPage } from './waits.js'
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
-  ['waits', 'page.waits', ['waits']],
+  ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
 ])
@@ -23,7 +23,7 @@ const AGAIN_MS = 5_000
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
-const shape = bubbles(byId('shape'), open)
+let shape = map(byId('shape'), open)
 const list = waitsPage(byId('waits'))
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
@@ -46,6 +46,8 @@ let marks
 function draw() {
   const { waits } = parts
   const all = waiting(waits).length + (waits?.hidden ?? 0)
+  const unread = parts.tasks?.unread ?? 0
+  byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} not read whole` : ''
   byId('count').replaceChildren(
     ...(waits
       ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']
@@ -66,6 +68,43 @@ function draw() {
   drawCard()
 }
 
+/** The button between the flat map and the space. */
+const depth = byId('depth')
+/** Where the choice between them is kept. */
+const CHOICE = 'shape'
+/** Whether this browser draws in 3D. */
+let deep = !!document.createElement('canvas').getContext('webgl2')
+
+/** @param {'map' | 'space'} name */
+async function choose(name) {
+  const next = name === 'space' ? await import('./space/space.js').catch(() => null) : null
+  shape.close()
+  try {
+    if (name === 'space' && !next) throw new Error('the space did not load')
+    shape = next ? next.space(byId('shape'), open, flat) : map(byId('shape'), open)
+  } catch {
+    return flat()
+  }
+  depth.textContent = next ? 'Flat map' : 'In 3D'
+  shape.update(parts)
+}
+
+/** Where 3D fails, the flat map stands in for good. */
+function flat() {
+  deep = false
+  shape.close()
+  shape = map(byId('shape'), open)
+  shape.update(parts)
+  drawView()
+}
+
+depth.textContent = 'In 3D'
+depth.addEventListener('click', () => {
+  const name = depth.textContent === 'In 3D' ? 'space' : 'map'
+  localStorage.setItem(CHOICE, name)
+  void choose(name)
+})
+
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
 
@@ -77,12 +116,13 @@ function drawView() {
     byId(place).hidden = place !== view
     byId(link).ariaCurrent = place === view ? 'page' : null
   }
+  depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
 }
 
 function drawCard() {
   const id = location.hash.match(/^#task\/(.+)$/)?.[1]
-  const task = parts.tasks?.find((one) => one.id === id)
+  const task = parts.tasks?.tasks.find((one) => one.id === id)
   if (!task) {
     card.close()
     // No text of a task that may no longer be shown stays in the page.
@@ -187,4 +227,5 @@ function visible() {
 }
 document.addEventListener('visibilitychange', visible)
 draw()
+if (deep && localStorage.getItem(CHOICE) === 'space') void choose('space')
 visible()

@@ -5,7 +5,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
@@ -30,6 +30,7 @@ use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::Days;
+use co_page::follow::Follows;
 use co_page::tasks::OpenTasks;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
@@ -233,6 +234,7 @@ impl<'d> Routes<'d> {
             self.github.clone(),
             self.screens.clone(),
             self.clock.clone(),
+            self.room.clone(),
         ));
         let wakes = WakeNotices {
             room: self.room.clone(),
@@ -284,11 +286,13 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let follows = Follows::of(self.room.clone(), self.clock.now().into());
         vec![
             Arc::new(boards),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(days),
+            Arc::new(follows),
             Arc::new(open),
         ]
     }
