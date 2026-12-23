@@ -366,6 +366,7 @@ fn mail(id: &str, name: &str, address: &str, text: &str) -> Result<Received, Box
             text: text.to_owned(),
         },
         labels: vec![address.to_owned()],
+        moved_from: None,
     })
 }
 

@@ -250,6 +250,7 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
             text: text.to_owned(),
         },
         labels: vec!["dev-2".to_owned()],
+        moved_from: None,
     }
 }
 
