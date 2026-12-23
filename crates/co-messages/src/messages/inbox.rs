@@ -65,7 +65,7 @@ impl Inbox {
     pub(crate) fn add_ask(&mut self, sent: &Sent) {
         self.asks.push(Ask {
             sent: sent.clone(),
-            read: self.ahead.read.get(&sent.id).copied(),
+            read: None,
             parked: None,
         });
     }
