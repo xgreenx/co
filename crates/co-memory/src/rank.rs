@@ -24,7 +24,7 @@ pub struct Ranked(pub Vec<Scored>);
 /// The facts' search a candidate selector loads once per search process.
 pub trait Searcher {
     /// Each text's best `depth` facts by dense nearness and BM25 together, in the texts' order, run as one batch. Each
-    /// half ranks 3 × `depth` passages (100 at least), entities among them, before the fusion: searchserve.py's
+    /// half ranks 3 × `depth` passages (100 at least) before the fusion: searchserve.py's
     /// `hybrid.a` with deep.py's "wide".
     fn search(&self, texts: &[String], depth: usize) -> Result<Vec<Ranked>, SearchError>;
 }
@@ -32,12 +32,6 @@ pub trait Searcher {
 /// A search that failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SearchError {
-    /// The embedding model failed.
-    #[error("embedding model: {0}")]
-    Model(String),
-    /// Reading the index failed.
-    #[error("search index: {0}")]
-    Io(#[from] io::Error),
     /// A file of the search did not read or write.
     #[error("{}: {source}", path.display())]
     File {
@@ -55,16 +49,6 @@ pub enum SearchError {
         number: usize,
         /// Why.
         source: serde_json::Error,
-    },
-    /// A situations line names no fact of the export, or has no situations or events.
-    #[error("{} line {number}: {fact} is no fact of the graph, or has no situations or events", path.display())]
-    Applies {
-        /// The situations file.
-        path: PathBuf,
-        /// The line's number, from 1.
-        number: usize,
-        /// The fact it names.
-        fact: FactId,
     },
     /// The kept vectors' file is no whole number of records.
     #[error("{}: not whole records of a 32-byte digest and {width} f32", path.display())]

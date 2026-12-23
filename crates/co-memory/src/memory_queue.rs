@@ -1,45 +1,21 @@
-//! The memory queue: knowledge the store lacks, waiting to become its facts, and the worker that turns it into facts.
-//! Each step appends one line to a JSONL file: a memory queued; the facts a Claude model wrote from it, each with the
-//! triggers a second model wrote; and the ids the store gave them. A fact's key is its memory's key and its number
-//! among the memory's facts, so a store that added it before returns it again. Writing and storing are runs of their
-//! own, so the models' work waits for no store; one run holds the queue at a time, under a lock on the file. A run that
-//! dies between two steps leaves the next step to the next run, so a written memory is never asked again.
+//! The curator's queue: a JSONL file that gains a line per candidate a member's tool sends and per decision the curator
+//! takes.
 
-use std::fmt;
-use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::Refusal;
-use co_core::company::OWNER;
-use indexmap::IndexMap;
 use jiff::Timestamp;
 use regex::{Captures, Regex};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::chat::{ChatError, ClaudeAnswer, ClaudeAsk, ClaudeRun, Model};
-use crate::fact::{Cite, FactId, FactKind};
-use crate::fact_store::{FactStore, FactStoreError, NewFact};
 use crate::intake::{Origin, SourceRef};
 
-/// The queue's file in its folder.
-const FILE: &str = "memories.jsonl";
-/// What the facts model is asked: the memory graph's extraction job, then the memory's numbered lines.
-const FACTS_JOB: &str = include_str!("memory_queue/facts.txt");
-/// The facts model's answer.
-const FACTS_SCHEMA: &str = include_str!("memory_queue/facts.json");
-/// What the triggers model is asked, then one fact's passage.
-const TRIGGERS_JOB: &str = include_str!("memory_queue/triggers.txt");
-/// The triggers model's answer.
-const TRIGGERS_SCHEMA: &str = include_str!("memory_queue/triggers.json");
-/// The most triggers a fact keeps.
-const TRIGGERS: usize = 10;
-
-/// What a memory's text never carries to a model or the curator, in the order they apply: keys, tokens and passwords,
+/// What a memory's text never carries to the curator, in the order they apply: keys, tokens and passwords,
 /// and session ids.
 static MASKS: LazyLock<[Mask; 5]> = LazyLock::new(|| {
     [
@@ -130,10 +106,10 @@ impl Keep {
     }
 }
 
-/// Knowledge the store lacks: a file's text, by the file's path.
+/// A candidate's text, by its source.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memory {
-    /// The file's path.
+    /// Where it comes from: a file's path, or its sender and second.
     pub source: String,
     /// The lines of the file before its text.
     pub skipped: usize,
@@ -145,12 +121,6 @@ pub struct Memory {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct MemoryKey(String);
-
-impl fmt::Display for MemoryKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 impl Memory {
     /// The memory a file at `source` holds: its text after a leading `---` frontmatter block, which names the
@@ -171,170 +141,13 @@ impl Memory {
     pub fn key(&self) -> MemoryKey {
         MemoryKey(format!("{}#{}", self.source, hex::encode(Sha256::digest(&self.text))))
     }
-
-    /// Its text with each line prefixed `<n>|`, from 1, as the facts model reads it.
-    fn numbered(&self) -> String {
-        self.text
-            .lines()
-            .enumerate()
-            .map(|(i, line)| format!("{}|{line}\n", self.skipped + i + 1))
-            .collect()
-    }
-
-    /// The file's line `n`, from 1, as a cite with the line's text; none outside its text.
-    fn cite(&self, n: usize) -> Option<Cite> {
-        let line = self.text.lines().nth(n.checked_sub(self.skipped + 1)?)?;
-        Some(Cite {
-            source: format!("{}:{n}", self.source),
-            line: Some(line.to_owned()),
-        })
-    }
-}
-
-/// A fact as the facts model writes it.
-#[derive(Debug, Deserialize)]
-struct Draft {
-    kind: FactKind,
-    text: String,
-    because: String,
-    decision: String,
-    about: Vec<String>,
-    lines: Vec<usize>,
-}
-
-/// The facts model's answer.
-#[derive(Debug, Deserialize)]
-struct Drafts {
-    facts: Vec<Draft>,
-}
-
-/// The triggers model's answer.
-#[derive(Debug, Deserialize)]
-struct Triggers {
-    triggers: Vec<String>,
-}
-
-impl Draft {
-    /// The fact as the store's searches read it: its text, its reason and what it is about.
-    fn passage(&self) -> String {
-        let mut passage = self.text.clone();
-        if !self.because.is_empty() {
-            passage.push_str(&format!(" Because: {}", self.because));
-        }
-        if !self.about.is_empty() {
-            passage.push_str(&format!(" About: {}.", self.about.join(", ")));
-        }
-        passage
-    }
-
-    /// The fact citing the lines of `memory` it names, `number` among the memory's facts, with `triggers`; none
-    /// when it names none of its lines.
-    fn fact(self, memory: &Memory, number: usize, triggers: Vec<String>) -> Option<NewFact> {
-        let cites: Vec<Cite> = self.lines.iter().filter_map(|&n| memory.cite(n)).collect();
-        if cites.is_empty() {
-            return None;
-        }
-        let some = |text: String| Some(text).filter(|text| !text.is_empty());
-        Some(NewFact {
-            key: format!("{}/{number}", memory.key()),
-            kind: self.kind,
-            text: self.text,
-            because: some(self.because),
-            decision: some(self.decision),
-            cites,
-            about: self.about,
-            situations: Vec::new(),
-            triggers,
-        })
-    }
-
-    /// Whether it cites a line of `memory`.
-    fn cites(&self, memory: &Memory) -> bool {
-        self.lines.iter().any(|&n| memory.cite(n).is_some())
-    }
-}
-
-/// A memory's facts and what writing them cost.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Written {
-    /// Its facts, in the facts model's order, each with its triggers.
-    pub facts: Vec<NewFact>,
-    /// Dollars at list prices, both models together.
-    pub usd: f64,
-}
-
-/// A Claude model's structured output, read as `T`.
-trait Structured {
-    /// The output as `T`; `what` names it in the error.
-    fn read<T: DeserializeOwned>(&self, what: &'static str) -> Result<T, ChatError>;
-}
-
-impl Structured for ClaudeAnswer {
-    fn read<T: DeserializeOwned>(&self, what: &'static str) -> Result<T, ChatError> {
-        let output = self
-            .output
-            .as_deref()
-            .ok_or_else(|| ChatError::Model(format!("no structured output for {what}")))?;
-        serde_json::from_str(output).map_err(|source| ChatError::Answer { what, source })
-    }
-}
-
-/// The models a memory's facts come from: one writes the facts, the other each fact's triggers.
-pub struct Writer<'a> {
-    /// How a Claude model runs.
-    pub claude: &'a dyn ClaudeRun,
-    /// The model writing the facts.
-    pub facts: Model,
-    /// The model writing each fact's triggers.
-    pub triggers: Model,
-}
-
-impl Writer<'_> {
-    /// The facts `memory` holds, each with its triggers; a fact citing none of its lines is left out.
-    pub fn write(&self, memory: &Memory) -> Result<Written, ChatError> {
-        let text = format!(
-            "{}=== {}\n{}",
-            FACTS_JOB.replace("{owner}", OWNER),
-            memory.source,
-            memory.numbered()
-        );
-        let answer = self.claude.run(&ClaudeAsk {
-            model: &self.facts,
-            text: &text,
-            schema: FACTS_SCHEMA,
-        })?;
-        let mut written = Written {
-            facts: Vec::new(),
-            usd: answer.usd,
-        };
-        let drafts = answer.read::<Drafts>("the facts")?.facts;
-        for draft in drafts.into_iter().filter(|draft| draft.cites(memory)) {
-            let answer = self.claude.run(&ClaudeAsk {
-                model: &self.triggers,
-                text: &format!("{TRIGGERS_JOB}{}", draft.passage()),
-                schema: TRIGGERS_SCHEMA,
-            })?;
-            written.usd += answer.usd;
-            let triggers = answer
-                .read::<Triggers>("the triggers")?
-                .triggers
-                .into_iter()
-                .map(|trigger| trigger.trim().to_owned())
-                .filter(|trigger| !trigger.is_empty())
-                .take(TRIGGERS)
-                .collect();
-            let number = written.facts.len();
-            written.facts.extend(draft.fact(memory, number, triggers));
-        }
-        Ok(written)
-    }
 }
 
 /// One line of the queue's file, told apart by its `step`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "lowercase")]
 enum Entry {
-    /// A memory waiting for its facts, or for the curator's decision when it came with its context.
+    /// A candidate waiting for the curator's decision.
     Queued {
         /// The memory.
         memory: Memory,
@@ -344,21 +157,6 @@ enum Entry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context: Option<Origin>,
     },
-    /// A memory's facts, written and not yet stored.
-    Written {
-        /// The memory.
-        key: MemoryKey,
-        /// Its facts.
-        #[serde(flatten)]
-        written: Written,
-    },
-    /// A memory whose facts the store holds.
-    Stored {
-        /// The memory.
-        key: MemoryKey,
-        /// The ids the store gave its facts.
-        facts: Vec<FactId>,
-    },
     /// A candidate the curator decided, which the curator writes.
     Curated {
         /// The candidate.
@@ -366,44 +164,6 @@ enum Entry {
         /// The commit of the curated store that holds the decision.
         commit: String,
     },
-}
-
-/// How far the worker took a memory.
-enum Step {
-    Queued(Memory),
-    Written(Written),
-    Stored,
-    Curated,
-}
-
-/// What one run of the worker did.
-#[derive(Debug, Default)]
-pub struct Ran {
-    /// The memories whose facts it wrote.
-    pub written: usize,
-    /// The memories whose facts it stored.
-    pub stored: usize,
-    /// The facts it wrote or stored.
-    pub facts: usize,
-    /// Dollars the models cost this run.
-    pub usd: f64,
-    /// The memories a model gave no facts for, each with why; the next run asks again.
-    pub failed: Vec<(MemoryKey, ChatError)>,
-}
-
-impl fmt::Display for Ran {
-    /// `wrote 12 facts of 3 memories, stored 0 memories, for $0.41`, then each failed memory on a line of its own.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "wrote {} facts of {} memories, stored {} memories, for ${:.2}",
-            self.facts, self.written, self.stored, self.usd
-        )?;
-        for (key, error) in &self.failed {
-            write!(f, "\n  {key}: {error}")?;
-        }
-        Ok(())
-    }
 }
 
 /// The queue did not read or write.
@@ -427,20 +187,6 @@ pub enum MemoryQueueError {
         /// Why.
         source: serde_json::Error,
     },
-    /// Another worker holds the queue.
-    #[error("{}: another worker runs the queue", path.display())]
-    Busy {
-        /// The file.
-        path: PathBuf,
-    },
-    /// The store refused a fact.
-    #[error("{key}: {source}")]
-    Store {
-        /// The memory.
-        key: MemoryKey,
-        /// Why.
-        source: FactStoreError,
-    },
 }
 
 impl From<MemoryQueueError> for Refusal {
@@ -449,35 +195,15 @@ impl From<MemoryQueueError> for Refusal {
     }
 }
 
-/// The memory queue: one JSONL file, a line per step, in a folder only its owner reads.
+/// The curator's queue: one JSONL file, a line per step, in a folder only its owner reads.
 pub struct MemoryQueue {
     file: PathBuf,
 }
 
 impl MemoryQueue {
-    /// The queue kept in `folder`.
-    pub fn of(folder: &Path) -> MemoryQueue {
-        MemoryQueue {
-            file: folder.join(FILE),
-        }
-    }
-
     /// The queue kept in the file `file`: the curator's, which `build/memory.toml` names.
     pub fn at(file: PathBuf) -> MemoryQueue {
         MemoryQueue { file }
-    }
-
-    /// Queues `memory` unless the queue holds its key; whether it was queued.
-    pub fn queue(&self, memory: Memory, at: Timestamp) -> Result<bool, MemoryQueueError> {
-        if self.steps()?.contains_key(&memory.key()) {
-            return Ok(false);
-        }
-        self.append(&Entry::Queued {
-            memory,
-            at,
-            context: None,
-        })?;
-        Ok(true)
     }
 
     /// Queues `memory` for the curator with its `context`, unless it is the text last queued of its source; whether it
@@ -507,68 +233,6 @@ impl MemoryQueue {
         Ok(true)
     }
 
-    /// Writes the facts of each memory queued and not yet written, in the order queued, until the models have cost
-    /// `budget` dollars; a memory queued meanwhile, or left by the budget, waits for the next run.
-    pub fn write(&self, writer: &Writer<'_>, budget: f64) -> Result<Ran, MemoryQueueError> {
-        let held = self.lock()?;
-        let mut ran = Ran::default();
-        for (key, step) in self.steps()? {
-            let Step::Queued(memory) = step else {
-                continue;
-            };
-            if ran.usd >= budget {
-                break;
-            }
-            match writer.write(&memory) {
-                Ok(written) => {
-                    ran.usd += written.usd;
-                    ran.written += 1;
-                    ran.facts += written.facts.len();
-                    self.append(&Entry::Written { key, written })?;
-                }
-                Err(error) => ran.failed.push((key, error)),
-            }
-        }
-        drop(held);
-        Ok(ran)
-    }
-
-    /// Adds the facts of each memory written and not yet stored to `store`, in the order queued.
-    pub fn store(&self, store: &mut impl FactStore) -> Result<Ran, MemoryQueueError> {
-        let held = self.lock()?;
-        let mut ran = Ran::default();
-        for (key, step) in self.steps()? {
-            let Step::Written(written) = step else {
-                continue;
-            };
-            let mut facts = Vec::with_capacity(written.facts.len());
-            for fact in written.facts {
-                let fact = store.add(fact).map_err(|source| MemoryQueueError::Store {
-                    key: key.clone(),
-                    source,
-                })?;
-                facts.push(fact.id);
-            }
-            ran.stored += 1;
-            ran.facts += facts.len();
-            self.append(&Entry::Stored { key, facts })?;
-        }
-        drop(held);
-        Ok(ran)
-    }
-
-    /// The queue's file, locked for this worker alone while the returned file stays open.
-    fn lock(&self) -> Result<File, MemoryQueueError> {
-        let file = self.open()?;
-        match file.try_lock() {
-            Ok(()) => Ok(file),
-            Err(TryLockError::WouldBlock) => Err(MemoryQueueError::Busy {
-                path: self.file.clone(),
-            }),
-            Err(TryLockError::Error(source)) => Err(self.io(source)),
-        }
-    }
-
     /// The file opened to append, its folder (mode 700) and itself (mode 600) made when missing.
     fn open(&self) -> Result<File, MemoryQueueError> {
         let folder = self.file.parent().unwrap_or(Path::new("."));
@@ -588,39 +252,11 @@ impl MemoryQueue {
             .map_err(|source| self.io(source))
     }
 
-    /// Appends `entry` as one line.
-    fn append(&self, entry: &Entry) -> Result<(), MemoryQueueError> {
-        self.put(&mut self.open()?, entry)
-    }
-
     /// Writes `entry` as one line to `file`, opened to append.
     fn put(&self, file: &mut File, entry: &Entry) -> Result<(), MemoryQueueError> {
         let mut line = serde_json::to_vec(entry).map_err(|source| self.io(io::Error::other(source)))?;
         line.push(b'\n');
         file.write_all(&line).map_err(|source| self.io(source))
-    }
-
-    /// Each memory by its key, in the order first queued, with the last step it reached; none while the file is
-    /// missing.
-    fn steps(&self) -> Result<IndexMap<MemoryKey, Step>, MemoryQueueError> {
-        let mut steps = IndexMap::new();
-        for entry in self.entries()? {
-            match entry {
-                Entry::Queued { memory, .. } => {
-                    steps.entry(memory.key()).or_insert(Step::Queued(memory));
-                }
-                Entry::Written { key, written } => {
-                    steps.insert(key, Step::Written(written));
-                }
-                Entry::Stored { key, .. } => {
-                    steps.insert(key, Step::Stored);
-                }
-                Entry::Curated { key, .. } => {
-                    steps.insert(key, Step::Curated);
-                }
-            }
-        }
-        Ok(steps)
     }
 
     /// The file's entries in the order written; none while it is missing.

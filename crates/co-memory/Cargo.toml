@@ -41,7 +41,6 @@ candle-nn = { workspace = true, features = ["metal"] }
 candle-transformers = { workspace = true, features = ["metal"] }
 
 [dev-dependencies]
-co-fixtures = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true
 
 [lints]

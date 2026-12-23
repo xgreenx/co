@@ -243,8 +243,8 @@ fn the_curator_s_decisions_in_the_file_leave_sends_working() {
     let queue = Queue::open();
     queue.send("one\n");
     let curated = format!(
-        r#"{{"step":"curated","key":"{}","commit":"8cc1f2e","verdict":"keep","usd":0.4}}"#,
-        key("one\n")
+        r#"{{"step":"curated","key":{},"commit":"8cc1f2e","verdict":"keep","usd":0.4}}"#,
+        serde_json::to_string(&key("one\n")).expect("a key")
     );
     let mut text = fs::read_to_string(&queue.file).expect("the queue");
     text.push_str(&format!("{curated}\n"));
