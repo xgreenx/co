@@ -1360,11 +1360,7 @@ impl Written<'_> {
 
     /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
     /// approvals are in; then prints whom the writer wakes.
-    fn round(
-        &self,
-        carry: &mut dyn Carries<Error = CarryError>,
-        post: &mut Post<'_, '_>,
-    ) -> Result<(), Refusal> {
+    fn round(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<(), Refusal> {
         let told = match self.send_back(carry)? {
             Some((to, text)) => match post.tell(&to, text, Kind::Prompt) {
                 Ok(()) => vec![to],
@@ -1476,7 +1472,11 @@ impl Written<'_> {
     /// When the write completed the PR's required approvals, tells its team lead, but the writer, as the watcher
     /// does; who was told. The write has landed, so a message that fails is only said: `co needs` lists the PR once
     /// nothing happened on it for a while.
-    fn tell_leads(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<Vec<String>, Refusal> {
+    fn tell_leads(
+        &self,
+        carry: &mut dyn Carries<Error = CarryError>,
+        post: &mut Post<'_, '_>,
+    ) -> Result<Vec<String>, Refusal> {
         let (task, url) = (self.task, self.url);
         let entries = task.thread(url);
         let Some(last) = entries.last() else {
