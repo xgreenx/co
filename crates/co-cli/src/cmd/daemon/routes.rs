@@ -32,7 +32,7 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_messages::word::{self, WordMail, Words};
+use co_messages::word::{self, PauseNotices, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
@@ -138,13 +138,21 @@ impl<'d> Routes<'d> {
         Arc::clone(&self.begun)
     }
 
-    /// What sends the owner's words to who reads them.
+    /// What carries out the owner's words and sends them to who reads them.
     pub fn word_mail(&self) -> WordMail {
         WordMail {
             words: Arc::clone(&self.words),
             room: Arc::clone(&self.room),
             staff: self.staff.clone(),
             limits: Arc::clone(&self.limits),
+            pause: PauseNotices {
+                room: Arc::clone(&self.room),
+                staff: self.staff.clone(),
+                store: self.daemon.store.clone(),
+                clock: self.clock.clone(),
+                turn: Mutex::default(),
+            },
+            routing: self.daemon.config.routing.clone(),
             clock: self.clock.clone(),
         }
     }

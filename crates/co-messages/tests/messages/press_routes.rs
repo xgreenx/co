@@ -182,19 +182,94 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     }
 }
 
-/// Break: write it down, and the page says "paused" of a task that goes on.
+/// Break: write it down, and the page says that all work stops while it goes on.
 #[test]
-fn what_the_program_would_have_to_do_is_refused_until_it_can() {
+fn what_the_program_cannot_do_yet_is_refused() {
     let office = Office::new();
     let (_, press, _) = office.desk.inside("Safari");
-    for word in [pause(), Word::Stop] {
-        let became = office.takes(&press, Sent::Ask { word: word.clone() });
-        assert!(matches!(became, Some(Became::Word(Worded::Refused(_)))), "{became:?}");
-        let asked = office.post.mail.words.ask(word.clone()).expect("a sentence");
-        let became = office.takes(&press, form(&asked, 1, word));
-        assert!(matches!(became, Some(Became::Word(Worded::Refused(_)))), "{became:?}");
-    }
+    let word = Word::Stop;
+    let became = office.takes(&press, Sent::Ask { word: word.clone() });
+    assert!(matches!(became, Some(Became::Word(Worded::Refused(_)))), "{became:?}");
+    let asked = office.post.mail.words.ask(word.clone()).expect("a sentence");
+    let became = office.takes(&press, form(&asked, 1, word));
+    assert!(matches!(became, Some(Became::Word(Worded::Refused(_)))), "{became:?}");
     assert_eq!(office.post.mail.words.all().expect("the words"), []);
+}
+
+/// Breaks: answer the word without its change, and the page says "paused" of a task that goes on; or tell nobody.
+#[test]
+fn a_pause_stands_in_the_task_before_the_page_says_so() {
+    let office = Office::new();
+    let (_, press, _) = office.desk.inside("Safari");
+    let asked = office.post.mail.words.ask(pause()).expect("a sentence");
+    let said = office.takes(&press, form(&asked, 1, pause()));
+    let Some(Became::Word(Worded::Said { id, undoable: true, .. })) = said else {
+        panic!("not said: {said:?}")
+    };
+    assert!(office.post.task().paused.is_some());
+    let notices = office.post.messages(id);
+    assert_eq!(notices.iter().map(|sent| sent.notice).collect::<Vec<_>>(), [true]);
+}
+
+/// Break: only send the word that the last daemon left, and its sentence goes out while nothing has changed.
+#[test]
+fn a_word_the_last_daemon_did_not_carry_out_is_done_with_the_next_look() {
+    let office = Office::new();
+    let said = office.post.mail.words.press("Safari", 1, pause()).expect("a word");
+    assert!(office.post.task().paused.is_none());
+    for _ in 0..2 {
+        office.presses().tend();
+        assert!(office.post.task().paused.is_some());
+        assert_eq!(office.post.messages(said.id).len(), 1);
+    }
+}
+
+/// Breaks: answer "said" to a word that changed nothing; or leave the reason out of what the managers read.
+#[test]
+fn a_word_that_changes_nothing_is_refused_and_the_managers_hear_why() {
+    let office = Office::new();
+    let words = &office.post.mail.words;
+    let first = words.press("Safari", 1, pause()).expect("a word");
+    office.presses().tend();
+    let go_on = Word::Pause {
+        task: "T-0001".parse().expect("a task"),
+        on: false,
+    };
+    words.press("Safari", 2, go_on).expect("a word");
+    office.presses().tend();
+
+    let (_, press, _) = office.desk.inside("Safari");
+    let undo = Word::Undo { word: first.id };
+    let asked = words.ask(undo.clone()).expect("a sentence");
+    let became = office.takes(&press, form(&asked, 3, undo));
+    let Some(Became::Word(Worded::Refused(why))) = became else {
+        panic!("not refused: {became:?}")
+    };
+    let kept = words.all().expect("the words");
+    let last = kept.last().expect("a word");
+    let heard = office.post.messages(last.id);
+    assert_eq!(heard.len(), 1);
+    assert!(
+        heard[0].text.ends_with(&format!("That changed nothing: {why}.")),
+        "{}",
+        heard[0].text
+    );
+}
+
+/// Break: stop at the first word that fails, and every later one waits behind it for ever.
+#[test]
+fn a_word_that_cannot_be_done_yet_holds_up_no_other() {
+    let office = Office::new();
+    let words = &office.post.mail.words;
+    let unread = Word::Pause {
+        task: "T-0404".parse().expect("a task"),
+        on: true,
+    };
+    let waits = words.press("Safari", 1, unread).expect("a word");
+    let after = words.press("Safari", 2, line("me", "hello")).expect("a word");
+    assert!(office.post.mail.deliver().is_err());
+    assert_eq!(office.post.messages(waits.id), []);
+    assert_eq!(office.post.messages(after.id).len(), 2);
 }
 
 /// Break: lose the reason, or say it as an error of the server's: the owner reads neither.
