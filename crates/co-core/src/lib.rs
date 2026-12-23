@@ -86,5 +86,5 @@ pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{EveryLine, Fold, OneLine, STOPWORDS};
+pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use verdict::VerdictText;

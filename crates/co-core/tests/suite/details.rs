@@ -1,5 +1,6 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
+use co_core::LONGEST_TEXT;
 use co_core::details::{Choice, Details, Draft, DraftError, Hint, Hold, Say};
 
 /// The answer `text`.
@@ -82,6 +83,19 @@ fn what_stands_still_is_a_member_a_task_s_row_or_an_item() {
     for wrong in ["", "T-0001", "T-0001/", "Menu/Card", "T-0001/The menu", "-ada"] {
         assert!(wrong.parse::<Hold>().is_err(), "{wrong:?}");
     }
+}
+
+/// Break: measure bytes, and a text of other letters is refused at half its length.
+#[test]
+fn a_text_the_owner_cannot_read_at_once_is_refused() {
+    let of = |length| {
+        let mut given = draft(&["yes: it goes live", "no: it waits"]);
+        given.because = Some("é".repeat(length));
+        given.over(None, &say("yes"))
+    };
+    assert!(of(LONGEST_TEXT).is_ok());
+    let refused = of(LONGEST_TEXT + 1);
+    assert!(matches!(refused, Err(DraftError::Long(_))), "{refused:?}");
 }
 
 /// Break: count a link of an earlier step for none, or one pull request linked twice for two.

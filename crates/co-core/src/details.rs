@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Fold as _, MemberName, OneLine as _, PullRequestRef, Refusal, TaskId};
+use crate::{Fold as _, MemberName, OneLine as _, PullRequestRef, Refusal, TaskId, TooLong};
 
 /// What the owner reads of an item that waits for them, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +310,9 @@ pub enum DraftError {
     /// A text of more than one line.
     #[error("each text of an item is one line: say it in a sentence or two, and give `--act` once a click")]
     Lines,
+    /// A text longer than the owner reads at once.
+    #[error(transparent)]
+    Long(#[from] TooLong),
     /// Fewer than two answers, or one given twice.
     #[error("the owner chooses between two answers or more, each given once: `--choice \"yes: …\" --choice \"no: …\"`")]
     Choices,
@@ -381,11 +384,12 @@ impl Draft {
     }
 
     /// The details it gives, and `held`'s where it gives none; refused unless they are whole, with every one still
-    /// missing, unless each text is one line, and unless `recommended` is one of the choices.
+    /// missing, unless each text is one line and not too long, and unless `recommended` is one of the choices.
     pub fn over(self, held: Option<&Details>, recommended: &Say) -> Result<Details, DraftError> {
         if self.texts().any(|text| !text.trim().is_one_line()) {
             return Err(DraftError::Lines);
         }
+        self.texts().try_for_each(TooLong::check)?;
         let mut missing = Missing::default();
         let task = self
             .task
