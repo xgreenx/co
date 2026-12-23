@@ -7,6 +7,7 @@ use co_messages::answer::Answer as _;
 use co_messages::button::list::ListStand;
 use co_messages::button::{Sent, Stand};
 use co_messages::door::Pass;
+use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::{Asked, Form, Word, Worded};
 
@@ -34,6 +35,7 @@ impl Office {
         Presses {
             door: self.desk.door.clone(),
             pressing: self.page.pressing.clone(),
+            buttons: Arc::new(KeptButtons::of(self.page.pressing.clone())),
             words: Arc::clone(&self.post.mail),
         }
     }
