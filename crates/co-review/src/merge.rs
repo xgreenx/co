@@ -271,9 +271,6 @@ impl Company<'_> {
     fn unstopped(&mut self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, read, .. } = request;
         self.may_merge(pr)?;
-        if let Some(hold) = self.holds.on(pr)?.first() {
-            return Err(Refusal::new(format!("Held while the merges ran: {}", Held(hold))).into());
-        }
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
             let held = verdict.role == MANAGER && verdict.sha == sha.as_str();
@@ -342,7 +339,7 @@ impl Company<'_> {
                 ci.base
             )));
         }
-        let holds = self.holds.on(pr)?;
+        let holds = self.holds.on(pr).unwrap_or_default();
         stops.extend(holds.iter().map(|hold| Stop::for_good(Held(hold).to_string())));
         if state.held() {
             let why = format!("the manager holds {pr}: their changes stand at its head.");

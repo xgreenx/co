@@ -268,7 +268,8 @@ impl Mailroom {
                 }
             }
             match &record {
-                Record::Unknown => index.unknown.count(own.kind(line, number)?),
+                Record::Unknown => return Err(own.no_genesis()),
+                Record::PrHeld(_) => {}
                 Record::Imported(imported) => match own.imported(imported, number)? {
                     Record::Unknown => index.unknown.count(own.kind(imported.line.as_bytes(), number)?),
                     inner => index.add(&inner, at),
