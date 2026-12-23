@@ -80,7 +80,7 @@ test('nothing read before stays once what is hidden has changed', async ({ compa
   company.move('unnamed')
   await expect(page.getByRole('dialog')).toBeHidden()
   await expect(page.getByText('Garden shop')).toHaveCount(0)
-  await expect(page.getByText('The tasks have no answer now.')).toBeVisible()
+  await expect(page.locator('#shape').getByText('The tasks have no answer now.')).toBeVisible()
 })
 
 test('a part without an answer says so and leaves the others', async ({ company, page }) => {
