@@ -2,9 +2,9 @@
 sample = true
 
 [company]
-# The repository that holds this file, `build/rust` and the company's records.
+# The repository that holds this file and the company's records.
 repository = "ada/company"
-# The repository that holds co's own code.
+# The repository that holds co's own code, which `co update` builds.
 program = "ada/co"
 
 [owner]
