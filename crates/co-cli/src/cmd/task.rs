@@ -169,12 +169,9 @@ impl ShowArgs {
         let id = self.id.as_str();
         let task = store.load(id).map_err(|e| refused(&e))?;
         let closed = company.build().closed_tasks().map_err(|e| refused(&e))?;
-        if closed.named(id).is_some() {
-            let staff = Directory::load(store).map_err(|e| refused(&e))?;
-            let member = task.member_of(company.session()?);
-            if member.is_none_or(|member| staff.left(member).is_some()) {
-                return Err(refused(&format!("{id} stays with its members")));
-            }
+        let staff = Directory::load(store).map_err(|e| refused(&e))?;
+        if !staff.shows(&task, company.session()?, &closed) {
+            return Err(refused(&format!("{id} stays with its members")));
         }
         let github = company.pr_states()?;
         Page::of(store, &task, github.as_ref().map(|github| github as &dyn GitHub)).map_err(|e| refused(&e))
