@@ -16,6 +16,12 @@ pub(crate) struct Named {
 /// What stands between two row ids that name every row of the plan from one to the other.
 const TO: &str = "to";
 
+/// The tasks `cell` names.
+pub(crate) fn tasks(cell: &str) -> impl Iterator<Item = TaskId> {
+    let words = cell.split(|c: char| !(c.is_alphanumeric() || c == '-'));
+    words.filter_map(|word| word.parse().ok())
+}
+
 /// The rows `cell` names, `plan` giving the rows of each task's plan. A word after a task counts where that plan has a
 /// row of this id; a word that stands alone between two marks and starts like an id counts where it has none too.
 pub(crate) fn named<'p>(cell: &str, plan: impl Fn(&TaskId) -> &'p [Row]) -> Vec<Named> {

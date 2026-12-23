@@ -171,26 +171,40 @@ fn a_wish_that_names_a_listed_thing_is_missing() {
     assert_eq!((seen.wish.as_str(), ids), ("Seen", vec!["Ink", "Quill"]));
 }
 
-/// Break: read a bare number in a row as a pull request of the task that keeps the list.
+/// Break: read a bare number by the repositories of the task that keeps the list alone, or as nobody's where a log does
+/// not read.
 #[test]
-fn a_row_s_bare_number_is_a_pull_request_of_its_own_task() {
+fn a_bare_number_is_a_pull_request_of_the_task_beside_it() {
     let page = company();
-    let listed = LIST.replace("[", "[\"https://github.com/acme/menu/pull/5\", ");
-    fs::write(page.home.path().join("build/page.toml"), listed).expect("a list");
-    let menu = Created {
-        title: "Menu".into(),
-        repos: vec!["acme/menu".into()],
+    let of = |repo: &str| Created {
+        title: "Other".into(),
+        repos: vec![repo.into()],
     };
-    page.log("T-0005", 0, "local_manager", menu.into());
-    let plan = plan(&[
-        "Ink of #70 | dev-1 | open",
-        "Pen of #5 | dev-1 | open",
-        "Quill | dev-1 | open",
-    ]);
-    page.write("T-0005", "plan.md", &plan);
-    let Wishes { wishes, .. } = page.wishes(&[], &["1 | Seen | today | T-0005 Ink to Quill | planned"]);
-    let ids: Vec<&str> = rows(&wishes[0]).0.into_iter().map(|(row, _)| row).collect();
-    assert_eq!(ids, ["Ink", "Quill"]);
+    page.log("T-0002", 0, "local_manager", of("acme/site").into());
+    page.log("T-0003", 0, "local_manager", of("acme/menu").into());
+    page.line("T-0005", "no event");
+    page.write(
+        "T-0001",
+        "plan.md",
+        &plan(&["Cart | dev-1 | open, see #71", "Till | dev-1 | open"]),
+    );
+    page.write("T-0003", "plan.md", &plan(&["Ink | dev-1 | open, see #71"]));
+    page.write("T-0005", "plan.md", &plan(&["Pen | dev-1 | open, see #71"]));
+    let lines = [
+        "1 | By the row | today | T-0001 Cart | planned",
+        "2 | By the list | today | T-0001 Till, #71 | planned",
+        "3 | Of another | today | T-0003 Ink | planned",
+        "4 | Of an unread one | today | T-0005 Pen | planned",
+    ];
+    page.write("T-0002", "wishes.md", &list(&[], &lines));
+    let named = format!("{LIST}\nwishes = \"T-0002/wishes.md\"\n");
+    fs::write(page.home.path().join("build/page.toml"), named).expect("the settings");
+
+    let Wishes { wishes, .. } = page.listed().serve(()).expect("an answer");
+
+    let shown = wishes.iter().map(|wish| (wish.wish.as_str(), rows(wish).0.len()));
+    let shown: Vec<_> = shown.collect();
+    assert_eq!(shown, [("By the row", 0), ("Of another", 1), ("Of an unread one", 0)]);
 }
 
 /// Break: answer an empty list where the file is gone.

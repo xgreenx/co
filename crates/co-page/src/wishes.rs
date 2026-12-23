@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::link::PrLink;
 use crate::reader::{Reader, repos};
-use named::{Named, named};
+use named::{Named, named, tasks};
 
 /// `page.wishes`: the list `page.toml` names, in its order.
 pub struct WishesRoute;
@@ -149,14 +149,17 @@ impl Serves for WishList {
         let text = self.store.read(&path).map_err(|e| refused(e.to_string()))?;
         let text = text.ok_or_else(|| refused("no such file among the tasks".to_owned()))?;
         let list = Plan::from(String::from_utf8_lossy(&text).as_ref());
-        let places: BTreeMap<String, Vec<Repo>> = self
+        let places = self
             .staff
-            .read(|index, _| index.tasks().map(|task| (task.id.clone(), repos(task))).collect())?;
-        // A bare `#7` in the list is a pull request of the task that keeps it.
+            .read(|index, _| Places(index.tasks().map(|task| (task.id.clone(), repos(task))).collect()))?;
+        let plans = self.plans(&list);
         let keeper = path.split('/').next().unwrap_or_default();
-        let repos = places.get(keeper).map_or(&[][..], Vec::as_slice);
-        let plans = self.plans(&list, &places);
-        let wishes = list.lines().filter_map(|line| reader.wish(&line, &plans, repos));
+        let wishes = list.lines().filter_map(|line| {
+            // A bare `#7` in a line is a pull request of the task that keeps the list or of one the line names.
+            let named = tasks(line.cell(ROW).unwrap_or_default());
+            let repos = named.flat_map(|task| places.of(task.as_str())).chain(places.of(keeper));
+            reader.wish(&line, &plans, &places, &repos.collect::<Vec<_>>())
+        });
         Ok(Wishes {
             wishes: wishes.collect(),
             unread: plans.values().filter(|plan| plan.is_none()).count(),
@@ -169,25 +172,30 @@ type Plans = BTreeMap<TaskId, Option<Planned>>;
 
 /// The rows of a task's plan.
 struct Planned {
-    /// The task's repositories, whose pull request a bare `#7` in a row is.
-    repos: Vec<Repo>,
     /// They.
     rows: Vec<Row>,
     /// The open ones among them.
     open: Vec<Row>,
 }
 
+/// The repositories of each task whose log reads.
+struct Places(BTreeMap<String, Vec<Repo>>);
+
+impl Places {
+    /// Those a bare `#7` in a text of `task` may mean: any where its log does not say which.
+    fn of(&self, task: &str) -> Vec<Repo> {
+        let known = self.0.get(task).cloned();
+        known.unwrap_or_else(|| self.0.values().flatten().cloned().collect())
+    }
+}
+
 impl WishList {
-    fn plans(&self, list: &Plan, places: &BTreeMap<String, Vec<Repo>>) -> Plans {
+    fn plans(&self, list: &Plan) -> Plans {
         let lines = list.lines();
         let cells = lines.filter_map(|line| line.cell(ROW).map(str::to_owned));
         let cells: Vec<String> = cells.collect();
-        let words = cells
-            .iter()
-            .flat_map(|cell| cell.split(|c: char| !(c.is_alphanumeric() || c == '-')));
-        let tasks = words.filter_map(|word| word.parse::<TaskId>().ok());
         let mut plans = Plans::new();
-        for task in tasks {
+        for task in cells.iter().flat_map(|cell| tasks(cell)) {
             plans.entry(task).or_insert_with_key(|task| {
                 let text = self.store.text(task.as_str(), TaskFile::Plan);
                 text.inspect_err(|error| tracing::warn!(%task, %error, "co-page: a wish's plan is not read"))
@@ -195,7 +203,6 @@ impl WishList {
                     .map(|text| {
                         let plan = Plan::from(text.as_str());
                         Planned {
-                            repos: places.get(task.as_str()).cloned().unwrap_or_default(),
                             rows: plan.rows(),
                             open: plan.open_rows(),
                         }
@@ -208,7 +215,7 @@ impl WishList {
 
 impl Reader {
     /// The wish `line` of the list holds; none for a line that holds none, or names what the page never shows.
-    fn wish(&self, line: &TableLine<'_>, plans: &Plans, repos: &[Repo]) -> Option<Wish> {
+    fn wish(&self, line: &TableLine<'_>, plans: &Plans, places: &Places, repos: &[Repo]) -> Option<Wish> {
         let (kind, wish) = match (line.cell(ACTION), line.cell(WISH)) {
             (Some(action), _) => (Kind::Action, action),
             (None, Some(wish)) => (Kind::Wish, wish),
@@ -240,7 +247,10 @@ impl Reader {
                 .filter(|_| found)
             {
                 None => lost.extend(row.map(|row| LostRow { task, row })),
-                Some(written) if self.screen.names([task.as_str(), &written.line], &plan.repos) => {}
+                Some(written)
+                    if self
+                        .screen
+                        .names([task.as_str(), &written.line], &places.of(task.as_str())) => {}
                 Some(written) => {
                     let state = self.row_state(written, &plan.open);
                     rows.extend(row.map(|row| WishRow { task, row, state }));
