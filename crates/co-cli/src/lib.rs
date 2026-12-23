@@ -427,8 +427,7 @@ impl<'a> Company<'a> {
                 let user = Company::user_home()?;
                 Session::of_process(&user)
             }
-        }
-        .map_err(|e| Refusal::new(e.to_string()))?;
+        }?;
         Ok(self.session.get_or_init(|| session))
     }
 
@@ -445,7 +444,7 @@ impl<'a> Company<'a> {
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
     pub fn caller(&self, store: &Store) -> Result<String, Refusal> {
         let session = self.session()?;
-        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
+        let directory = Directory::load(store)?;
         Ok(directory
             .member(session)
             .map_or(session.id.as_str(), |member| directory.label(member))
@@ -512,7 +511,7 @@ impl<'a> Company<'a> {
         if let Some(config) = self.config.get() {
             return Ok(config);
         }
-        let config = Config::load(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
+        let config = Config::load(&self.build)?;
         Ok(self.config.get_or_init(|| config))
     }
 

@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
+use co_core::Refusal;
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
@@ -79,6 +80,12 @@ pub struct SourceTime(Timestamp);
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is no time: 2026-12-21, 2026-12-21T11:16Z, 2026-12-21T11:16:35Z or RFC 3339")]
 pub struct SourceTimeError(String);
+
+impl From<SourceTimeError> for Refusal {
+    fn from(error: SourceTimeError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
 
 impl From<Timestamp> for SourceTime {
     /// The moment, cut to its second.
@@ -200,6 +207,12 @@ pub struct MemoryFolders {
 pub struct MemoryFolderError {
     folder: PathBuf,
     source: io::Error,
+}
+
+impl From<MemoryFolderError> for Refusal {
+    fn from(error: MemoryFolderError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 impl MemoryFolders {

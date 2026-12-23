@@ -161,6 +161,12 @@ pub enum CheckError {
     Store(#[from] StoreError),
 }
 
+impl From<CheckError> for Refusal {
+    fn from(error: CheckError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 impl Decision {
     /// The ledger line `co recall` prints.
     pub fn line(&self) -> String {

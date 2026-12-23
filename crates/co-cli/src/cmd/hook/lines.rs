@@ -9,7 +9,7 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Home, HookRoom, MANAGER};
+use co_core::{Build, Home, HookRoom, MANAGER, Refusal};
 use co_watch::power::PowerTold;
 use serde::Deserialize;
 use thiserror::Error;
@@ -58,6 +58,12 @@ pub enum LinesError {
         /// What failed.
         error: io::Error,
     },
+}
+
+impl From<LinesError> for Refusal {
+    fn from(error: LinesError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 impl LinesError {

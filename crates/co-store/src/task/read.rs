@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{Event, EventError, json_lines};
+use co_core::{Event, EventError, Refusal, json_lines};
 use thiserror::Error;
 
 use super::{Task, TaskError, TaskFile};
@@ -49,6 +49,12 @@ pub enum LoadError {
     /// The store could not be read.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+impl From<LoadError> for Refusal {
+    fn from(error: LoadError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// Every readable task, by id, and why each unreadable one does not load.

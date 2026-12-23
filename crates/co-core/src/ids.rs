@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::refusal::Refusal;
+
 static TASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^T-[0-9]{4,}$").expect("a valid pattern"));
 static SESSION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:local_[a-z0-9][a-z0-9-]*|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$").expect("a valid pattern")
@@ -20,6 +22,12 @@ static SESSION: LazyLock<Regex> = LazyLock::new(|| {
 pub struct IdError {
     what: &'static str,
     text: String,
+}
+
+impl From<IdError> for Refusal {
+    fn from(error: IdError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// A task's id: `T-` and four or more digits, as the store spells its folders. The Mac's disk ignores

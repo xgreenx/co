@@ -32,12 +32,9 @@ struct Opening<'p> {
 impl Evidence {
     /// What the reader is shown beside note `id` of `store`.
     pub(crate) fn of(company: &Company<'_>, store: &Store, id: NoteId) -> Result<Evidence, Refusal> {
-        let notes = Notes::of(store).map_err(|e| Refusal::new(e.to_string()))?;
+        let notes = Notes::of(store)?;
         let transcripts = Transcripts::of(company, store)?;
-        let closed = company
-            .build()
-            .closed_tasks()
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let closed = company.build().closed_tasks()?;
         let opening = Opening {
             transcripts: &transcripts,
             daemon: company.daemon()?,

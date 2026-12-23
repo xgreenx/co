@@ -406,8 +406,8 @@ struct CompanyDaemon {
 
 impl Tell for CompanyDaemon {
     fn tell(&self, failed: &Failed) -> Result<Told, Refusal> {
-        let id = StoreId::of(&self.tasks).map_err(|e| Refusal::new(e.to_string()))?;
-        let socket = Socket::of(&id, StoreKind::Company).map_err(|e| Refusal::new(e.to_string()))?;
+        let id = StoreId::of(&self.tasks)?;
+        let socket = Socket::of(&id, StoreKind::Company)?;
         Ok(ask::<FailedRoute>(&socket, failed, ANSWER)?)
     }
 }

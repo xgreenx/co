@@ -337,7 +337,7 @@ impl Proposal<'_> {
         let answers = Answers::from(self.body);
         if answers.only_the_note() {
             answers.text().map_err(|wrong| Refusal::from(Back::from(wrong)))?;
-            let notes = Notes::of(desk.store).map_err(|e| Refusal::new(e.to_string()))?;
+            let notes = Notes::of(desk.store)?;
             let moment = Moment::at(desk.store, Timestamp::from(desk.now).to_zoned(TimeZone::UTC).date());
             desk.log(Outcome::Asked);
             return Ok(Questions {

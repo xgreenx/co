@@ -12,7 +12,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, PrSettled, Resolved, Route, Row, TEAM_LEAD, Verdict,
+    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, PrSettled, Refusal, Resolved, Route, Row, TEAM_LEAD,
+    Verdict,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -165,6 +166,12 @@ pub enum TaskError {
         /// Why.
         source: StepError,
     },
+}
+
+impl From<TaskError> for Refusal {
+    fn from(error: TaskError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs

@@ -15,6 +15,7 @@ use crate::company::OWNER_WORD;
 use crate::git_dir::GitDir;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
+use crate::refusal::Refusal;
 use crate::role::MANAGER;
 use crate::subject::Repo;
 
@@ -85,6 +86,12 @@ pub enum ConfigError {
     /// A file whose content breaks a rule of the company's.
     #[error("{0}")]
     Invalid(String),
+}
+
+impl From<ConfigError> for Refusal {
+    fn from(error: ConfigError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// The `build/` folder of a company checkout, with the launcher's files as it read them at its start where it

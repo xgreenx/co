@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, PyLines};
+use co_core::{Build, ConfigError, PyLines, Refusal};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -37,6 +37,12 @@ pub enum CatalogError {
     /// `roles.toml` and `docs/org.md` disagree, or a value breaks a rule.
     #[error("{0}")]
     Invalid(String),
+}
+
+impl From<CatalogError> for Refusal {
+    fn from(error: CatalogError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// A section of a personality file a session reads at start.
