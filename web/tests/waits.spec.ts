@@ -1,0 +1,102 @@
+import { expect, test } from './open.js'
+
+test('all that waits stands on one page, and the first is open in full', async ({ company, page }, info) => {
+  await company.open()
+  await page.getByRole('link', { name: 'Waits on you' }).click()
+  const list = page.getByRole('region', { name: 'Waits on you' })
+  await expect(list.locator('summary')).toHaveText([
+    'Offer delivery on Sundays?Garden shop',
+    'Merge the calendarGarden shop',
+    'Order new paper',
+    'Which town comes second?Bus times',
+  ])
+  const open = list.locator('details[open]')
+  await expect(open).toHaveCount(1)
+  for (const text of [
+    'One in five orders asks for a Sunday.',
+    'It costs one more driver and brings more than that.',
+    'The calendar opens Sundays from June.',
+    'Sunday stays grey in the calendar.',
+    'Close Sundays again; orders already placed are still driven.',
+    'Calendar of Garden shop, dev-1.',
+    'An answer helps: before June',
+  ])
+    await expect(open).toContainText(text)
+  await expect(list).toContainText('1 more waits whose words are not shown here.')
+  await page.screenshot({ path: info.outputPath('waits.png'), fullPage: true })
+  await page.goBack()
+  await expect(page.getByRole('region', { name: 'Tasks' })).toBeVisible()
+  await expect(list).toBeHidden()
+})
+
+test('one opens at a time, and its steps link to GitHub alone', async ({ company, page }) => {
+  company.answers['page.waits']!.items[1].details!.act.push('Not https://github.com.evil.example/acme')
+  await company.open('/#waits')
+  await page.getByText('Merge the calendar').click()
+  const open = page.locator('#waits details[open]')
+  await expect(open).toHaveCount(1)
+  await expect(open.getByRole('link')).toHaveText(['acme/site/pull/12', 'Merge acme/site/pull/12'])
+  for (const link of await open.getByRole('link').all())
+    await expect(link).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
+})
+
+test('a link opens the page that its words name', async ({ company, page }) => {
+  company.answers['page.waits']!.items[0].details!.act = [
+    'https://github.com/acme/site/pull/12/../../../other/site/pull/12',
+    'https://github.com/acme/site/pull/12/%2e%2e/13',
+    'https://github.com/acme/site\\\\pull',
+  ]
+  await company.open('/#waits/1')
+  const open = page.locator('#waits details[open]')
+  await expect(open).toContainText('/../../../other/site/pull/12')
+  await expect(open.getByRole('link')).toHaveCount(0)
+})
+
+test('marks around an address are not part of it', async ({ company, page }) => {
+  const address = 'https://github.com/acme/site/pull/12'
+  company.answers['page.waits']!.items[0].details!.act = [
+    `Read \`${address}\`.`,
+    `Open "${address}", then **${address}**`,
+    `See [this](${address}): is it \u201c${address}\u201d?`,
+  ]
+  await company.open('/#waits/1')
+  const links = page.locator('#waits details[open]').getByRole('link')
+  await expect(links).toHaveText(Array(5).fill('acme/site/pull/12'))
+  for (const link of await links.all()) await expect(link).toHaveAttribute('href', address)
+})
+
+test('an address with a question opens it', async ({ company, page }) => {
+  await company.open('/#waits/T-0002-B1')
+  await expect(page.locator('#waits details[open]')).toContainText('We advise: the one by the sea')
+})
+
+test('an answered question leaves, and the open one and its focus stay', async ({ company, page }) => {
+  await company.open('/#waits/2')
+  const link = page.locator('#waits').getByRole('link', { name: 'Merge acme/site/pull/12' })
+  await link.focus()
+  await expect(page.locator('#read')).toContainText('Read at')
+  company.answers['page.waits']!.items.shift()
+  company.move('waits')
+  await expect(page.locator('#waits details')).toHaveCount(3)
+  await expect(link).toBeFocused()
+})
+
+test('a link that leads elsewhere now is drawn anew', async ({ company, page }) => {
+  const [, item] = company.answers['page.waits']!.items
+  item.link = undefined
+  item.details!.act = ['Approve https://github.com/acme/site/actions/runs/5']
+  await company.open('/#waits/2')
+  const link = page.locator('#waits details[open]').getByRole('link')
+  await expect(link).toHaveText('acme/site/actions/runs/5')
+  await expect(page.locator('#read')).toContainText('Read at')
+  item.details!.act = ['Approve https://github.com/acme/site/actions/runs/6']
+  company.move('waits')
+  await expect(link).toHaveAttribute('href', 'https://github.com/acme/site/actions/runs/6')
+})
+
+test('on a phone the first question lies over the tasks and leads to its details', async ({ company, page, isMobile }) => {
+  test.skip(!isMobile, 'a laptop shows the count instead')
+  await company.open()
+  await page.locator('#first').click()
+  await expect(page.locator('#waits details[open]')).toContainText('One in five orders asks for a Sunday.')
+})

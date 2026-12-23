@@ -11,10 +11,18 @@
   </head>
   <body>
     <header>
+      <nav class="switch" aria-label="Views">
+        <a href="#" id="to-tasks">Tasks</a>
+        <a href="#waits" id="to-waits">Waits on you</a>
+      </nav>
       <p class="count" id="count" role="status"></p>
       <p class="quiet" id="read" role="status"></p>
     </header>
-    <main id="shape" aria-label="Tasks"></main>
+    <main>
+      <section id="shape" aria-label="Tasks"></section>
+      <section id="waits" aria-label="Waits on you" hidden></section>
+    </main>
+    <a class="first ask" id="first" hidden></a>
     <dialog class="card" id="card" aria-labelledby="card-title"></dialog>
   </body>
 </html>

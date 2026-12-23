@@ -279,7 +279,7 @@ impl Hidden {
         })
     }
 
-    /// A task by its id, by the word and its number, or as its folders and branches spell it, `t8`, `t8fix`.
+    /// A task by its id, by the word and its number, or as its folders and branches spell it, `t8`, `t8-fix`.
     fn task(task: &TaskId) -> String {
         let number = task.as_str().trim_start_matches(['T', '-', '0']);
         format!(

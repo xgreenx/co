@@ -572,6 +572,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
+ "co-github",
  "co-messages",
  "co-session",
  "co-store",
@@ -786,6 +787,16 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "co-web"
+version = "0.1.0"
+dependencies = [
+ "co-watch",
+ "regex",
+ "tempfile",
  "tracing",
 ]
 
