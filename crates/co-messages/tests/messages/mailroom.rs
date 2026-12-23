@@ -82,6 +82,16 @@ fn started() -> (TempDir, PathBuf) {
     (folder, path)
 }
 
+/// `body`, a record's line, as the daemon's file holds it after the line whose chain is `before`.
+fn chained(body: &str, before: &[u8]) -> String {
+    let chain = Sha256::new()
+        .chain_update(before)
+        .chain_update(body.as_bytes())
+        .finalize();
+    let open = body.strip_suffix('}').expect("an object");
+    format!("{open}, \"chain\": \"{}\"}}", hex::encode(chain))
+}
+
 /// The log at `path`, opened.
 fn opened(path: &Path) -> Room {
     Room::of(Mailroom::open(path).expect("an open"))
@@ -377,15 +387,7 @@ fn a_message_that_names_a_member_twice_reaches_its_inbox_once() {
 #[test]
 fn a_file_whose_first_line_chains_from_the_start_but_is_no_genesis_line_or_that_is_empty_is_refused() {
     let body = sent(1, LEAD, DEV).line().expect("a line");
-    let chain = Sha256::new()
-        .chain_update([0; 32])
-        .chain_update(body.as_bytes())
-        .finalize();
-    let forged = format!(
-        "{}, \"chain\": \"{}\"}}",
-        body.strip_suffix('}').expect("an object"),
-        hex::encode(chain)
-    );
+    let forged = chained(&body, &[0; 32]);
     for lines in [vec![forged], Vec::new()] {
         let (_folder, path) = started();
         write_lines(&path, &lines);
@@ -672,4 +674,23 @@ fn a_history_line_that_is_no_record_refuses_the_start_at_its_number_counting_bla
     let path = folder.path().join("messages");
     let error = Mailroom::start(&path, &ragged("{\"v\": 1, \"kind\": \"se"), at()).expect_err("no record");
     assert!(matches!(error, MailroomError::Line { line: 5, .. }), "{error}");
+}
+
+/// A line of a kind that only a later co writes, such as a new stop. Break: refuse a kind this co does not know, and no
+/// daemon starts once the company goes back to the co before.
+#[test]
+fn a_line_of_a_later_cos_kind_is_read_past_and_the_log_goes_on() {
+    let (_folder, path) = started();
+    let mut found = lines(&path);
+    let (_, last) = found[found.len() - 1].rsplit_once(r#", "chain": ""#).expect("a chain");
+    let before = hex::decode(last.trim_end_matches(r#""}"#)).expect("a hash");
+    let later = format!(r#"{{"v": 1, "kind": "of_a_later_co", "by": "{DEV}", "at": "{AT}"}}"#);
+    found.push(chained(&later, &before));
+    write_lines(&path, &found);
+
+    let room = opened(&path);
+    assert_eq!(room.unread(DEV), [id(4)]);
+    room.add(vec![sent(5, LEAD, DEV)]).expect("an append");
+    drop(room);
+    assert_eq!(opened(&path).unread(DEV), [id(4), id(5)]);
 }
