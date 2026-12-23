@@ -11,6 +11,7 @@ mod prose;
 mod public;
 mod text;
 mod timeout;
+mod verbs;
 
 use std::io;
 use std::time::Duration;
@@ -23,12 +24,13 @@ use crate::ghapp::AppError;
 use co_core::shlex::LexError;
 
 pub use env::{NESTED, ShimEnv};
-pub use gh::{CredentialCall, Expanded, GH_COMMANDS, GhAlias, GhCall};
+pub use gh::{CredentialCall, Expanded, GhAlias, GhCall};
 pub use limit::{Limit, LimitError};
 pub use prose::Prose;
 pub use public::Public;
 pub use text::{Advice, Place, Source, Written};
 pub use timeout::{StopSignal, Timeout, TimeoutError};
+pub use verbs::GH_COMMANDS;
 
 /// How long each gh the shim runs has.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -46,8 +48,8 @@ pub enum ShimError {
     /// A gh alias does not split into words.
     #[error("an alias does not split into words: {0}")]
     Words(#[from] LexError),
-    /// A gh alias names `$0`, Python's last argument, and the command gives none.
-    #[error("the gh alias word {0} names an argument the command does not give")]
+    /// A gh alias names an argument the command does not give, and gh does not run it.
+    #[error("the gh alias `{0}` names an argument the command does not give")]
     NoArgument(String),
     /// The real gh did not start in place of this process.
     #[error(transparent)]
