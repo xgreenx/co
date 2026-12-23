@@ -8,9 +8,9 @@ use indexmap::IndexSet;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::github::actions::Annotation;
+use crate::github::actions::{Annotation, Conclusion};
 use crate::github::login::{FirstLine, Login};
-use crate::github::pull_request::{Activity, Asked, Ci, Head, LinkState, Note, PrState, Settlement, member};
+use crate::github::pull_request::{Activity, Asked, Association, Ci, Head, LinkState, Note, PrState, Settlement};
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
 
@@ -75,7 +75,7 @@ pub(crate) struct Named {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ActivityRaw {
     author: Option<Named>,
-    author_association: String,
+    author_association: Association,
     commits: Nodes<CommitNode>,
     comments: Nodes<CommentRaw>,
     reviews: Nodes<ReviewRaw>,
@@ -106,7 +106,7 @@ struct GitActor {
 #[serde(rename_all = "camelCase")]
 struct CommentRaw {
     author: Option<Author>,
-    author_association: String,
+    author_association: Association,
     created_at: Stamp,
     url: String,
     body: String,
@@ -116,7 +116,7 @@ struct CommentRaw {
 #[serde(rename_all = "camelCase")]
 struct ReviewRaw {
     author: Option<Author>,
-    author_association: String,
+    author_association: Association,
     submitted_at: Option<Stamp>,
     url: String,
     body: String,
@@ -132,7 +132,7 @@ impl Fragment for ActivityRaw {
 /// A comment or a review as a note reads it.
 pub(crate) struct Post {
     pub(crate) author: Option<Author>,
-    pub(crate) association: String,
+    pub(crate) association: Association,
     pub(crate) at: Stamp,
     pub(crate) url: String,
     pub(crate) says: bool,
@@ -151,7 +151,7 @@ impl From<Post> for Note {
             url: post.url,
             says: post.says,
             agent,
-            member: member(&post.association),
+            member: post.association.inside(),
             commit: false,
             text: post.body,
         }
@@ -179,7 +179,7 @@ impl From<ActivityRaw> for Activity {
     /// repo's people's as its opener is.
     fn from(raw: ActivityRaw) -> Self {
         let opener = raw.author.map_or_else(Login::ghost, |a| a.login);
-        let member = opener.opened_by_us() || member(&raw.author_association);
+        let member = opener.opened_by_us() || raw.author_association.inside();
         let mut own = Vec::new();
         let mut foreign = Vec::new();
         for c in raw.commits.nodes.into_iter().map(|n| n.commit) {
@@ -259,13 +259,14 @@ struct Rollup {
 enum Context {
     CheckRun {
         name: String,
-        conclusion: Option<String>,
+        #[serde(default, deserialize_with = "Conclusion::uppercase")]
+        conclusion: Option<Conclusion>,
         completed_at: Option<Stamp>,
         annotations: Option<Nodes<Said>>,
     },
     StatusContext {
         context: String,
-        state: String,
+        state: RollupState,
         created_at: Option<Stamp>,
     },
 }
@@ -277,16 +278,6 @@ struct Said {
 }
 
 impl Context {
-    const FAILED_RUN: [&str; 5] = [
-        "FAILURE",
-        "TIMED_OUT",
-        "CANCELLED",
-        "ACTION_REQUIRED",
-        "STARTUP_FAILURE",
-    ];
-    const FAILED_STATUS: [&str; 2] = ["FAILURE", "ERROR"];
-    const PASSED_RUN: [&str; 3] = ["SUCCESS", "SKIPPED", "NEUTRAL"];
-
     fn name(&self) -> &str {
         match self {
             Self::CheckRun { name, .. } => name,
@@ -305,15 +296,15 @@ impl Context {
 
     fn failed(&self) -> bool {
         match self {
-            Self::CheckRun { conclusion, .. } => conclusion.as_deref().is_some_and(|c| Self::FAILED_RUN.contains(&c)),
-            Self::StatusContext { state, .. } => Self::FAILED_STATUS.contains(&state.as_str()),
+            Self::CheckRun { conclusion, .. } => conclusion.as_ref().is_some_and(Conclusion::failed),
+            Self::StatusContext { state, .. } => matches!(state, RollupState::Failure | RollupState::Error),
         }
     }
 
     fn passed(&self) -> bool {
         match self {
-            Self::CheckRun { conclusion, .. } => conclusion.as_deref().is_some_and(|c| Self::PASSED_RUN.contains(&c)),
-            Self::StatusContext { state, .. } => state == "SUCCESS",
+            Self::CheckRun { conclusion, .. } => conclusion.as_ref().is_some_and(Conclusion::passed),
+            Self::StatusContext { state, .. } => *state == RollupState::Success,
         }
     }
 
@@ -408,7 +399,7 @@ pub(crate) struct HeadRaw {
     state: PrState,
     is_draft: bool,
     author: Option<Named>,
-    author_association: String,
+    author_association: Association,
     base_ref_name: String,
     timeline_items: Nodes<BaseMove>,
     review_requests: Nodes<ReviewRequest>,
@@ -472,7 +463,7 @@ impl From<HeadRaw> for Head {
             state: raw.state,
             draft: raw.is_draft,
             author: raw.author.map_or_else(Login::ghost, |author| author.login),
-            member: member(&raw.author_association),
+            member: raw.author_association.inside(),
             base: raw.base_ref_name,
             deleted_base: raw
                 .timeline_items

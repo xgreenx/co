@@ -31,7 +31,7 @@ use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
-use co_github::{ActionsRun, Conclusion, JobAttempt, Merged};
+use co_github::{ActionsRun, Conclusion, JobAttempt, Merged, RunEvent, RunStatus};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
@@ -469,9 +469,9 @@ fn checked(rev: &str) -> ActionsRun {
         head_repo: PROGRAM_REPOSITORY.to_owned(),
         head_branch: "main".to_owned(),
         head_sha: sha(rev),
-        status: "completed".to_owned(),
+        status: RunStatus::Completed,
         conclusion: Some(Conclusion::Success),
-        event: "push".to_owned(),
+        event: RunEvent::Other,
         id: 7,
         attempt: 1,
     }
@@ -588,7 +588,7 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
         (
             &rev,
             vec![ActionsRun {
-                status: "in_progress".to_owned(),
+                status: RunStatus::Open("in_progress".to_owned()),
                 conclusion: None,
                 ..passed.clone()
             }],
@@ -621,7 +621,7 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
         (
             &rev,
             vec![ActionsRun {
-                event: "pull_request".to_owned(),
+                event: RunEvent::PullRequest,
                 ..passed.clone()
             }],
             "newest: none",
@@ -676,7 +676,7 @@ impl Squashed {
         let rev = checkout.git(&["rev-parse", "HEAD"]);
         let head = checkout.git(&["commit-tree", "-m", "head", "HEAD^{tree}", "-p", &before]);
         let own = ActionsRun {
-            status: "queued".to_owned(),
+            status: RunStatus::Open("queued".to_owned()),
             conclusion: None,
             ..checked(&rev)
         };
@@ -690,7 +690,7 @@ impl Squashed {
         scene.request(&head, "main");
         scene.runs(&head).push(ActionsRun {
             head_branch: "side".to_owned(),
-            event: "pull_request".to_owned(),
+            event: RunEvent::PullRequest,
             id: REQUESTED,
             ..checked(&head)
         });
@@ -768,7 +768,7 @@ fn a_run_on_main_passed_when_its_gate_did() {
     scene.github.merged_as.clear();
     let rev = scene.rev.clone();
     let run = &mut scene.runs(&rev)[0];
-    (run.status, run.conclusion) = ("completed".to_owned(), Some(Conclusion::Cancelled));
+    (run.status, run.conclusion) = (RunStatus::Completed, Some(Conclusion::Cancelled));
     let jobs = [
         (1, "Tests on macOS", false, "cancelled"),
         (1, "Tests on macOS, second try", true, "success"),
@@ -809,7 +809,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
             s.tries(ON_MAIN, &[(1, MAC, true, "failure")]);
             let rev = s.rev.clone();
             let waits = ActionsRun {
-                event: "workflow_dispatch".to_owned(),
+                event: RunEvent::Other,
                 id: ON_MAIN + 1,
                 ..s.runs(&rev)[0].clone()
             };
@@ -858,7 +858,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
             s.runs(&s.head.clone())[0].head_repo = "a/fork".to_owned();
         }),
         ("a run of a push", unproven, |s| {
-            s.runs(&s.head.clone())[0].event = "push".to_owned();
+            s.runs(&s.head.clone())[0].event = RunEvent::Other;
         }),
         ("another workflow's run", unproven, |s| {
             s.runs(&s.head.clone())[0].path = ".github/workflows/other.yml".to_owned();

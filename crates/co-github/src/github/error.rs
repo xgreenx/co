@@ -100,9 +100,6 @@ pub enum GitHubError {
         /// Up to five of the files, comma separated.
         files: String,
     },
-    /// A thing a test double does not hold.
-    #[error("no {0}")]
-    NotFound(String),
 }
 
 impl GitHubError {

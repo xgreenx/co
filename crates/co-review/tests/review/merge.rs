@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 
 use co_core::company::OWNER;
 use co_core::{AskedMethod, At, Decision, PrHeld, PullRequestRef, Sha, Verdict};
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
 use co_github::{
-    Activity, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PrState, ReviewState,
-    RollupState,
+    Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PrState,
+    ReviewState, RollupState,
 };
 use co_review::merge::MergeRequest;
 
@@ -25,7 +25,7 @@ const FAR_AHEAD: &str = "2100-01-01T00:00:00+00:00";
 
 /// GitHub with PR 9 open at [`HEAD`], its one check passed and nothing said.
 fn github() -> FakeGitHub {
-    let mut ci = Ci::at(HEAD, Some(RollupState::Success), "feature", "main");
+    let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
     ci.passed = vec!["tests".to_owned()];
     let merge = MergeState {
         status: MergeStatus::Clean,
@@ -82,7 +82,7 @@ fn review(id: u64, state: ReviewState) -> GitHubReview {
         body: String::new(),
         state,
         author: "bo".to_owned(),
-        association: "MEMBER".to_owned(),
+        association: Association::Member,
         bot: false,
         id,
     }

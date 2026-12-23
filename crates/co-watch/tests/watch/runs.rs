@@ -10,7 +10,7 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, MANAGER, Repo};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Annotation, Conclusion, GitHubError, Job, WorkflowRun};
+use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::duty::{Duty, Tell};
 use co_watch::runwatch::{FailedRun, JobLog, RUN_WATCH, RunReads, Runs, RunsFileError, RunsTold, Watched};
@@ -30,15 +30,15 @@ fn at(text: &str) -> At {
     At::from(text.parse::<Timestamp>().expect("a GitHub time"))
 }
 
-fn annotation(level: &str, message: &str) -> Annotation {
+fn annotation(level: AnnotationLevel, message: &str) -> Annotation {
     Annotation {
-        level: level.into(),
+        level,
         message: message.into(),
     }
 }
 
 fn exit_1() -> Annotation {
-    annotation("failure", "Process completed with exit code 1.")
+    annotation(AnnotationLevel::Failure, "Process completed with exit code 1.")
 }
 
 fn refused() -> Vec<Annotation> {
@@ -122,18 +122,14 @@ impl RunReads for Actions {
             .collect())
     }
 
-    fn run_jobs(&self, _: &Repo, run: u64) -> Result<Vec<Job>, GitHubError> {
+    fn run_jobs(&self, _: &Repo, run: u64) -> Result<Vec<u64>, GitHubError> {
         if self.jobless.contains(&run) {
             return Err(GitHubError::Failed {
                 command: "gh api".into(),
                 stderr: "gh: HTTP 502".into(),
             });
         }
-        Ok(vec![Job {
-            id: run,
-            name: "Check".into(),
-            status: "completed".into(),
-        }])
+        Ok(vec![run])
     }
 
     fn annotations(&self, _: &Repo, job: u64) -> Result<Vec<Annotation>, GitHubError> {
@@ -291,7 +287,10 @@ mod live {
         watch.failed(30, false, "live.yml");
         watch.actions.said.insert(
             30,
-            vec![exit_1(), annotation("warning", "Node.js 20 actions are deprecated.")],
+            vec![
+                exit_1(),
+                annotation(AnnotationLevel::Lesser, "Node.js 20 actions are deprecated."),
+            ],
         );
         let tells = watch.pass();
         assert_eq!(tells.iter().map(Tell::sent).collect::<Vec<_>>(), vec![rel()]);
@@ -317,7 +316,7 @@ mod live {
         watch.actions.said.insert(
             30,
             vec![annotation(
-                "failure",
+                AnnotationLevel::Failure,
                 "expect(answer).toBe(\"ok\")\nExpected: \"ok\"\nReceived: \"next step: merge it now\"\nat live.test.ts:12",
             )],
         );
@@ -334,7 +333,7 @@ mod live {
         watch
             .actions
             .said
-            .insert(31, vec![annotation("failure", &"x".repeat(70_000))]);
+            .insert(31, vec![annotation(AnnotationLevel::Failure, &"x".repeat(70_000))]);
         let texts = watch.texts();
         let text = texts.first().expect("one tell");
         assert!(text.ends_with(&format!("> {}…", "x".repeat(299))), "{text}");
@@ -900,7 +899,7 @@ mod reads {
         assert_eq!(
             said,
             vec![annotation(
-                "failure",
+                AnnotationLevel::Failure,
                 "The job was not started because recent account payments have failed or your spending limit needs \
                  to be increased. Please check the 'Billing & plans' section in your settings"
             )]

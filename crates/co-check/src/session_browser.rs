@@ -192,10 +192,10 @@ impl Seen<'_> {
         let mut found = BTreeSet::new();
         for job in self.github.run_jobs(self.source, run.id)? {
             // GitHub keeps no log of a skipped job, which has no steps.
-            if self.github.job_steps(self.source, job.id)?.is_empty() {
+            if self.github.job_steps(self.source, job)?.is_empty() {
                 continue;
             }
-            found.extend(Chrome::all(&self.github.job_log(self.source, job.id)?));
+            found.extend(Chrome::all(&self.github.job_log(self.source, job)?));
         }
         match Vec::from_iter(found)[..] {
             [] => Ok(None),

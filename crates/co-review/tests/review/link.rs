@@ -7,9 +7,10 @@ use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
     Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PullRequestRef, ReposAdded, Scope, Verdict,
 };
+use co_fixtures::github::opened;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, step, verdict_of};
-use co_github::{Login, PullRequest};
+use co_github::Login;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
@@ -38,7 +39,7 @@ impl Pr {
 
     /// `url` at `HEAD` from `branch`, which the App opened on `main` changing `files`, linked from that branch.
     fn on(url: &str, branch: &str, files: &[&str]) -> Outcome<Link> {
-        let mut pr = PullRequest::open(url.parse()?, HEAD);
+        let mut pr = opened(url.parse()?, HEAD);
         pr.head_branch = branch.to_owned();
         Ok(Link {
             pr,

@@ -79,7 +79,6 @@ fn read_under_lock(earlier: Verdict, key: &str, decision: Decision, sha: &str) -
     bench.github.older.insert(URL.into(), vec![OLD.into()]);
     bench.github.parents_fail = true;
     bench.github.compare_any = Some(Compare {
-        status: "ahead".into(),
         files: Vec::new(),
         merge_base: String::new(),
     });

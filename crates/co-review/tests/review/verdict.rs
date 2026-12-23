@@ -15,7 +15,7 @@ use co_core::{
     Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PullRequestRef, Scope, Tags, Trigger,
     Verdict,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::store::{command, repository};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
 use co_fixtures::{Prepared, Suite};
@@ -982,7 +982,7 @@ fn an_approve_names_the_live_head() -> Outcome {
 #[test]
 fn without_github_no_approve_is_recorded() -> Outcome {
     let mut bench = Bench::seated(&[])?;
-    let pr_only = PullRequest::open(pr(), HEAD);
+    let pr_only = opened(pr(), HEAD);
     bench.github.files.clear();
     assert_eq!(bench.live(HEAD), None, "changed_files does not answer");
     bench.github.prs.clear();
@@ -1284,7 +1284,7 @@ impl Clone {
 
     /// The PR at its last head, as GitHub answers for it.
     fn pr(&self) -> PullRequest {
-        let mut pr = PullRequest::open(pr(), self.heads.last().cloned().unwrap_or_default());
+        let mut pr = opened(pr(), self.heads.last().cloned().unwrap_or_default());
         pr.base_sha = self.base.clone();
         pr
     }
