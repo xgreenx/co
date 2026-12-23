@@ -10,7 +10,7 @@ use clap::Subcommand;
 use co_command::ghapp::{App, AppConfig, GhApp, Operation};
 use co_command::git::GitSettings;
 use co_command::shim::{Advice, Public, Shim};
-use co_core::{Build, Env, Refusal};
+use co_core::{Build, Env, Home, Refusal};
 use co_messages::queue::QueueCheck;
 
 use crate::cmd::env_file::EnvFile;
@@ -190,9 +190,15 @@ impl RealGh<'_> {
             Ok(public) => public,
             Err(e) => return format!("the repository of co's own code, in build/company.toml: {e}"),
         };
+        // gh finds its settings and its login under HOME, which a command can set for itself.
+        let mut env = self.env.clone();
+        match Home::of_user() {
+            Ok(home) => env.0.insert("HOME".into(), home.path().into()),
+            Err(e) => return format!("this user's home folder: {e}"),
+        };
         let shim = Shim {
             real,
-            env: self.env,
+            env: &env,
             cwd,
             public: public.as_ref(),
         };
