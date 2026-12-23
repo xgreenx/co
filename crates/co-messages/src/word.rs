@@ -10,9 +10,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::button::Mark;
 
+mod change;
 mod log;
 mod said;
 
+pub use change::{Changes, NotChanged};
 pub use log::LogError;
 pub use said::{Company, NotSaid, Words};
 
