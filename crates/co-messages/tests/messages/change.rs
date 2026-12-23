@@ -183,6 +183,49 @@ fn a_word_changes_its_task_once() {
     assert_eq!(placed(&task), Some(Orbit::Next));
 }
 
+/// The form of a word that wrote no line can come again. Break: drop `not_overtaken`, or compare the words alone.
+#[test]
+fn a_word_that_comes_again_after_a_newer_change_is_refused() {
+    let desk = Desk::open();
+    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let idle = say(1, desk.pause(false));
+    desk.apply(&idle).expect("nothing to end");
+    desk.press(2, desk.pause(true)).expect("the pause");
+    let refused = desk.apply(&idle).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        "{refused}"
+    );
+    assert!(desk.stands().pause_refusal().is_some());
+
+    let mut unheard = say(3, desk.orbit(Orbit::Now));
+    unheard.at = "2026-12-17T09:00:00+00:00"
+        .parse()
+        .expect("a moment before the lead's move");
+    desk.moved(Orbit::Next);
+    let refused = desk.apply(&unheard).expect_err("a refusal");
+    assert!(
+        refused.to_string().starts_with("dry-team-lead changed it after W-0003"),
+        "{refused}"
+    );
+    assert_eq!(placed(&desk.stands()), Some(Orbit::Next));
+}
+
+/// An earlier word can be carried out after a later one was said. Break: compare the moments of two words' lines.
+#[test]
+fn a_word_is_not_held_back_by_an_earlier_one() {
+    let desk = Desk::open();
+    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let first = say(1, desk.orbit(Orbit::Later));
+    let mut second = say(2, desk.orbit(Orbit::Now));
+    second.at = "2026-12-17T09:00:00+00:00"
+        .parse()
+        .expect("a moment before the first one's line");
+    desk.apply(&first).expect("the first move");
+    let task = desk.apply(&second).expect("the second move");
+    assert_eq!(placed(&task), Some(Orbit::Now));
+}
+
 /// Break: write a line for it, and its undo ends the pause of the first word.
 #[test]
 fn a_word_that_says_what_stands_writes_nothing_and_takes_nothing_back() {
