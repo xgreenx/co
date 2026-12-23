@@ -27,6 +27,7 @@ pub(crate) const STUCK: Block<'static> = Block {
     options: &[],
     recommend: "wait",
     topic: None,
+    details: None,
 };
 
 /// A test's result: any error fails it with its message.

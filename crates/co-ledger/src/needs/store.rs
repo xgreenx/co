@@ -72,7 +72,7 @@ pub struct Question {
     pub task_title: String,
     /// The question's heading, or the blocker's id and what it needs.
     pub what: String,
-    /// The situation it states; none for a blocker.
+    /// The situation it states; empty for a blocker raised before the owner's details.
     pub situation: String,
     /// The choice it offers, or the blocker's options and recommendation.
     pub choice: String,
@@ -121,6 +121,7 @@ impl Question {
             if task.resolutions.contains_key(id) || blocker.body.to != OWNER_WORD {
                 continue;
             }
+            let details = blocker.body.details.as_ref();
             let mut choice = blocker.body.options.join(" / ");
             if !blocker.body.recommend.is_empty() {
                 choice.push_str(&format!("; recommended: {}", blocker.body.recommend));
@@ -130,7 +131,7 @@ impl Question {
                 task: task.id.clone(),
                 task_title: task.title.clone(),
                 what: format!("{}: {}", blocker.body.id, blocker.body.what),
-                situation: String::new(),
+                situation: details.map_or_else(String::new, |details| details.why.clone()),
                 choice: choice.trim_matches([';', ' ']).to_owned(),
                 example: String::new(),
                 since: blocker.at,

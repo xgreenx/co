@@ -433,6 +433,7 @@ fn a_merged_task_waits_at_learning_for_an_open_blocker() -> Outcome {
         to: "manager".to_owned(),
         options: Vec::new(),
         recommend: String::new(),
+        details: None,
     };
     desk.write_as("developer", blocker)?;
     let task = desk

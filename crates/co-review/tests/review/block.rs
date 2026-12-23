@@ -1,7 +1,9 @@
 //! `co block` and `co resolve`: whom a blocker goes to, who answers it, and the
 //! text both carry.
 
+use co_core::TaskId;
 use co_core::company::OWNER_WORD;
+use co_core::details::Draft;
 use co_review::block::Block;
 use co_store::task::Tasks;
 
@@ -21,7 +23,6 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
     for (key, topic, id, to) in [
         ("developer", None, "B1", "team-lead"),
         ("developer", Some("design"), "B2", "architect"),
-        ("manager", None, "B3", OWNER_WORD),
     ] {
         let options = ["lock the store".to_owned(), "wait".to_owned()];
         let block = Block {
@@ -45,7 +46,59 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
     };
     let refusal = desk.co("developer").block(&desk.task, &nowhere).refused();
     assert!(refusal.contains("no escalation topic \"nope\""), "{refusal}");
-    assert_eq!(desk.store().load(&desk.task)?.blockers.len(), 3);
+    assert_eq!(desk.store().load(&desk.task)?.blockers.len(), 2);
+    Ok(())
+}
+
+/// The owner reads a blocker whole, each answer with what follows it, and a role reads it as before. Break: record a
+/// blocker to the owner whose details are missing, or keep the options given in place of the choices.
+#[test]
+fn a_blocker_to_the_owner_carries_all_it_takes_to_decide() -> Outcome {
+    let desk = Desk::open()?;
+    let refusal = desk.co("manager").block(&desk.task, &STUCK).refused();
+    let missing = "--step, --why, --act, --because, --choice, --takes, --undo";
+    assert!(refusal.contains(missing) && !refusal.contains("--task"), "{refusal}");
+
+    let whole = Draft {
+        step: Some("Drawn.".to_owned()),
+        why: Some("The printer waits.".to_owned()),
+        act: Some(vec!["Open it.".to_owned()]),
+        because: Some("It is cheaper.".to_owned()),
+        choices: Some(vec!["go: it prints".parse()?, "wait: it stands".parse()?]),
+        takes: Some("one press".to_owned()),
+        undo: Some("Until it prints.".to_owned()),
+        ..Draft::default()
+    };
+    let block = |details| Block {
+        details: Some(details),
+        ..STUCK
+    };
+    let nobody = Draft {
+        holds: Some(vec!["nobody".parse()?]),
+        ..whole.clone()
+    };
+    let refusal = desk.co("manager").block(&desk.task, &block(&nobody)).refused();
+    assert!(refusal.contains("nobody"), "{refusal}");
+    let secret = Draft {
+        why: Some(token()),
+        ..whole.clone()
+    };
+    let refusal = desk.co("manager").block(&desk.task, &block(&secret)).refused();
+    assert!(refusal.contains("holds a credential"), "{refusal}");
+    let refusal = desk.co("developer").block(&desk.task, &block(&whole)).refused();
+    assert!(refusal.contains("goes to team-lead"), "{refusal}");
+    assert!(desk.store().load(&desk.task)?.blockers.is_empty());
+
+    desk.co("manager").block(&desk.task, &block(&whole))?;
+    let task = desk.store().load(&desk.task)?;
+    let blocker = &task.blockers.get("B1").ok_or("no B1")?.body;
+    assert_eq!(
+        (blocker.to.as_str(), blocker.options.join(" ")),
+        (OWNER_WORD, "go wait".to_owned())
+    );
+    let details = blocker.details.as_ref().ok_or("no details")?;
+    assert_eq!(details.task.as_ref().map(TaskId::as_str), Some(desk.task.as_str()));
+    assert_eq!(details.why, "The printer waits.");
     Ok(())
 }
 
@@ -103,6 +156,7 @@ fn a_credential_in_a_blocker_or_its_answer_is_refused() -> Outcome {
             options,
             recommend,
             topic: None,
+            details: None,
         };
         let refusal = desk.co("developer").block(&desk.task, &block).refused();
         assert!(refusal.contains("holds a credential"), "{refusal}");
