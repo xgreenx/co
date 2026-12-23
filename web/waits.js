@@ -4,9 +4,13 @@ import { called, el } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
+/** @import { buttons } from './press.js' */
 
-/** @param {HTMLElement} place */
-export function waits(place) {
+/**
+ * @param {HTMLElement} place
+ * @param {ReturnType<typeof buttons>} acts
+ */
+export function waits(place, acts) {
   /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement }>} */
   const drawn = new Map()
   const note = el('p', 'none quiet')
@@ -56,9 +60,13 @@ export function waits(place) {
         what.textContent = wait.what
         const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
         task.textContent = its ? called(its) : ''
-        const fresh = el('div', '', ...whole(wait, parts))
+        const fresh = el('div', '', ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)))
         // The same words stay as they are, and with them the focus on a link.
-        if (!fresh.isEqualNode(body)) body.replaceChildren(...fresh.childNodes)
+        if (!fresh.isEqualNode(body)) {
+          const focused = body.contains(document.activeElement)
+          body.replaceChildren(...fresh.childNodes)
+          if (focused) (body.querySelector('button') ?? item.querySelector('summary'))?.focus({ preventScroll: true })
+        }
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
         if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
       })

@@ -3,8 +3,9 @@
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
+import { buttons } from './press.js'
 import { priorities } from './priorities.js'
-import { follow, read } from './source.js'
+import { follow, press, read } from './source.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -19,12 +20,15 @@ const PARTS = /** @type {const} */ ([
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
+/** How long the list may take after a press without an answer. */
+const LOOK_MS = 10_000
 
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 const shape = map(byId('shape'), open)
-const list = waitsPage(byId('waits'))
+const acts = buttons(press, () => take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {}), draw)
+const list = waitsPage(byId('waits'), acts)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
 
@@ -61,6 +65,7 @@ function draw() {
   link.href = first ? `#waits/${first.key}` : ''
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
+  acts.update(waits?.items ?? [])
   list.update(parts, named())
   ranks.update(parts)
   pins.update(parts)
