@@ -8,7 +8,7 @@ use co_core::{Build, Config, MemberName, Refusal, StaffLimits, SystemClock, Task
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, MessageId, Parked, Record, Sent, Until};
+use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
 use co_messages::messages::room::Room;
 use co_messages::word::{Company, Word, WordMail, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
@@ -440,7 +440,7 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
 }
 
-/// Break: put a word in the general talk that names its task, answers an item of one, or takes such a word back, or leave
+/// Break: put a word in the general talk that names its task, answers an item of one that is on the list or off it, or takes such a word back, or leave
 /// the decision on it at a saying with the same words.
 #[test]
 fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
@@ -480,6 +480,16 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         talk.entries.iter().filter_map(word).collect()
     };
     assert_eq!(ids(&said.of("T-0001")), [4, 2, 1]);
+    let done = AwaitedDone {
+        n: 1,
+        at: at(30),
+        ending: Ending::Removed("local_manager".into()),
+    };
+    said.mail
+        .room
+        .add(vec![Record::AwaitedDone(done)])
+        .expect("the item's end");
+    assert_eq!(ids(&said.of("T-0001")), [4, 2, 1], "off the list");
     let general = said.general();
     assert_eq!(ids(&general), [3]);
     assert_eq!(heard(&general.entries[0]), ("Yes, red.", vec!["P-0001".to_owned()]));

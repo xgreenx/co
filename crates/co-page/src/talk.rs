@@ -223,14 +223,10 @@ impl TaskTalk {
     fn of_task<'w>(&self, task: Option<&TaskId>, all: &'w [Said]) -> Vec<&'w Said> {
         let mut tasks: BTreeMap<WordId, TaskId> = BTreeMap::new();
         self.room.read(|mailroom| {
-            let of_item = |item: u32| {
-                let item = mailroom.awaited_items().find(|waits| waits.n == item)?;
-                item.details.as_ref()?.task.clone()
-            };
             for said in all {
                 let Some(word) = &said.word else { continue };
                 let of = match word {
-                    Word::Answer { item, .. } | Word::Later { item, .. } => of_item(*item),
+                    Word::Answer { item, .. } | Word::Later { item, .. } => mailroom.task_of_item(*item).cloned(),
                     Word::Undo { word } => tasks.get(word).cloned(),
                     named => named.task().cloned(),
                 };
