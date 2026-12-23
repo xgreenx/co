@@ -24,30 +24,9 @@ test('a press sends the mark of what stands there in full, and says what became 
   await button(page).dblclick()
   await expect(open(page)).toContainText('It runs.')
   await expect(button(page)).toHaveCount(0)
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: false }])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
   stand(company, { is: 'done', at: AT, link: 'https://github.com/acme/site/pull/12' })
   await expect(open(page).getByRole('heading', { name: /^Done, / })).toBeVisible()
-})
-
-test('what customers get stands beside the button, and one press is enough', async ({ company, page }, info) => {
-  ready(company).shown.again = 'This puts a new version before every customer.'
-  company.press = () => pressed
-  await company.open('/#waits/2')
-  await expect(open(page)).toContainText('This puts a new version before every customer.')
-  await page.screenshot({ path: info.outputPath('beside.png') })
-  await button(page).dblclick()
-  await expect(open(page)).toContainText('It runs.')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: true }])
-})
-
-test('a daemon that tells no such words is sent none', async ({ company, page }) => {
-  delete ready(company).shown.again
-  company.press = () => pressed
-  await company.open('/#waits/2')
-  await button(page).click()
-  await expect(open(page)).toContainText('It runs.')
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
 })
 
 /** Another commit under the same merge. */
@@ -68,7 +47,7 @@ test('what changed while it was open is marked, and a press carries what stands 
   await expect(button(page)).toHaveText('Merge')
   await button(page).click()
   await expect(open(page)).toContainText('It runs.')
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902' }])
 })
 
 test('a press on its way is the only one, though its item changes meanwhile', async ({ company, page }) => {
@@ -84,7 +63,7 @@ test('a press on its way is the only one, though its item changes meanwhile', as
   answer.resolve(pressed)
   await expect(open(page)).toContainText('It runs.')
   await expect(button(page)).toHaveCount(0)
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: false }])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
 })
 
 test('a key held down presses once', async ({ company, page }) => {
@@ -203,6 +182,7 @@ test('each stand says itself, and a failed one can be pressed again', async ({ c
   const again = { shown: ready(company).shown, mark: ready(company).mark }
   await company.open('/#waits/2')
   const stands: [Stand, string][] = [
+    [{ is: 'unread' }, 'Its button comes once GitHub says how it stands'],
     [{ is: 'stopped', why: ['A check is red.'] }, 'A check is red.'],
     [{ is: 'listed', list: 4 }, 'It waits for its turn.'],
     [{ is: 'unanswered', at: AT, link: RUN }, 'nothing says what became of it'],

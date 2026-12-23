@@ -1,6 +1,6 @@
 // The page of all that waits on the owner: each opens where it stands.
 
-import { called, el, once } from './dom.js'
+import { called, el, moment, once } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
@@ -17,6 +17,9 @@ export function waits(view, acts, above) {
   const drawn = new Map()
   const note = el('p', 'none quiet')
   place.append(note)
+  const off = el('summary', '')
+  const back = el('ul', '')
+  const later = el('details', 'later', off, back)
   view.append(above, place)
 
   /** @param {string} key */
@@ -77,6 +80,14 @@ export function waits(view, acts, above) {
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
         if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
       })
+      const { later: put = [], later_hidden: more = 0 } = parts.waits ?? {}
+      if (!put.length && !more) return later.remove()
+      off.textContent = [`${put.length + more} put off`, ...(put[0] ? [`the next comes back at ${moment(put[0].until)}`] : [])].join(', ')
+      back.replaceChildren(
+        ...put.map(({ what, until }) => el('li', '', el('strong', '', what), el('span', 'quiet', `Comes back at ${moment(until)}`))),
+        ...(more ? [el('li', 'quiet', `${more} more ${more === 1 ? 'is' : 'are'} put off whose words are not shown here.`)] : []),
+      )
+      if (!later.isConnected) view.append(later)
     },
     /** @param {string} key */
     show(key) {

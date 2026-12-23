@@ -1,6 +1,6 @@
 //! `page.words`: whom each of the owner's words reached, who read it, and what they answered.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves as _;
 use co_core::{Build, Config, MemberName, Refusal, StaffLimits, SystemClock, TaskId};
@@ -8,8 +8,9 @@ use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
-use co_messages::word::{Company, Word, WordMail, Words};
+use co_messages::word::{Company, PauseNotices, Word, WordMail, Words};
 use co_page::words::{Heard, HeardWord, OwnerWords, WordReader, WordsRoute};
+use co_store::store::Store;
 
 use crate::day::{Page, assigned, at};
 
@@ -46,7 +47,7 @@ impl Said {
     fn open() -> Said {
         let page = Page::open();
         page.log("T-0001", 1, "local_manager", assigned("developer", DEV, "dev-1"));
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let Config { approvals, routing, .. } = Config::load(&Build::compiled()).expect("the settings");
         let folder = page.home.path().join("words");
         let words = Words::open(&folder, Arc::new(Everybody), approvals, Arc::new(SystemClock));
         let history = History {
@@ -55,11 +56,20 @@ impl Said {
         };
         let folder = page.home.path().join("messages");
         let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
+        let room = Arc::new(room);
         let mail = WordMail {
             words: Arc::new(words),
-            room: Arc::new(room),
+            room: Arc::clone(&room),
             staff: page.days.staff.clone(),
             limits: Arc::new(StaffLimits::default()),
+            pause: PauseNotices {
+                room,
+                staff: page.days.staff.clone(),
+                store: Arc::new(Store::folder(page.home.path().join("tasks"))),
+                clock: Arc::new(SystemClock),
+                turn: Mutex::default(),
+            },
+            routing,
             clock: Arc::new(SystemClock),
         };
         Said { page, mail }
