@@ -125,32 +125,38 @@ impl Serves for EveryDecision {
 }
 
 /// Where the pull requests lie that a decision's texts name by a bare number.
-struct Places<'t> {
+pub(crate) struct Places {
     /// The repositories of each task whose log reads.
-    tasks: HashMap<&'t str, Vec<Repo>>,
+    tasks: HashMap<String, Vec<Repo>>,
     /// Those and the repositories of every pull request a task links.
     known: BTreeSet<Repo>,
     projects: Projects,
 }
 
-impl<'t> Places<'t> {
-    fn of(index: &'t Index, projects: Projects) -> Places<'t> {
-        let tasks: HashMap<&str, Vec<Repo>> = index.tasks().map(|task| (task.id.as_str(), repos(task))).collect();
+impl Places {
+    /// Those of the tasks of `index`, and of the projects `projects`.
+    pub(crate) fn of(index: &Index, projects: Projects) -> Places {
+        let tasks: HashMap<String, Vec<Repo>> = index.tasks().map(|task| (task.id.clone(), repos(task))).collect();
         let linked = index.tasks().flat_map(Task::subjects);
         let linked = linked.filter_map(|subject| Some(subject.parse::<PullRequestRef>().ok()?.repo));
         let known = tasks.values().flatten().cloned().chain(linked).collect();
         Places { tasks, known, projects }
     }
 
+    /// The repositories of `task`; none where its log does not read.
+    pub(crate) fn of_task(&self, task: &str) -> Option<&[Repo]> {
+        self.tasks.get(task).map(Vec::as_slice)
+    }
+
     /// The repositories of the tasks `decision` was recorded in, holds for and is quoted from, and those of the
     /// repository or project it holds for: a bare `#7` in its texts is a pull request of one of them. None where one of
     /// the tasks does not read.
-    fn of_decision(&self, decision: &Decision) -> Option<Vec<Repo>> {
+    pub(crate) fn of_decision(&self, decision: &Decision) -> Option<Vec<Repo>> {
         let tasks = decision.task.as_deref().into_iter().chain(decision.reaches_only());
         let tasks = tasks.chain(decision.source.task());
         let mut places: Vec<Repo> = Vec::new();
         for task in tasks {
-            places.extend_from_slice(self.tasks.get(task)?);
+            places.extend_from_slice(self.of_task(task)?);
         }
         match decision.reach.as_ref().map(Reach::level) {
             Some(Level::Repository(repo)) => places.push(repo.clone()),
