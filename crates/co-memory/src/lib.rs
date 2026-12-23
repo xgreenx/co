@@ -38,6 +38,6 @@ pub use intake::{Origin, OriginKind, OriginKindError, SourceRef, SourceRefError,
 pub use memory_queue::{Memory, MemoryKey, MemoryQueue, MemoryQueueError, Ran, Writer, Written};
 pub use passage::{Entity, Export, FactParts};
 pub use rank::{Ranked, Scored, SearchError, Searcher};
-pub use scope::{FactLevel, FactLevelError, FactRole, FactScope, HeldRoles};
+pub use scope::{FactLevel, FactLevelError, FactRole, FactScope};
 pub use search::{Backend, Search, SearchFiles};
 pub use tool_use::ToolUseId;
