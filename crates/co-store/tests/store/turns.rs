@@ -10,6 +10,9 @@ use co_core::{
     Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, PrState,
     RouteName, Routed, Scope, StepTaken, Tags, Trigger, Unassigned, Verdict,
 };
+use co_fixtures::Suite;
+use co_fixtures::github::{Batch, FakeGitHub};
+use co_github::{Carry, Known};
 use co_store::roster::{Directory, Roster, Seating, Session};
 use co_store::task::{NoCarry, SinceSize, Task, Turn, Who};
 
@@ -1162,4 +1165,25 @@ fn the_linking_members_changes_on_an_outside_pr_is_a_round() {
     case.review("developer", HEAD, Decision::Changes);
     let by: Vec<Vec<String>> = case.task().rounds(URL).into_iter().map(|round| round.by).collect();
     assert_eq!(by, [["developer"]]);
+}
+
+/// Whether an earlier verdict counts at the head is not known while GitHub does not answer. Break: read a `kept` that
+/// fails as no, in `Turns::kept`, and the auditor's `changes` is gone from the ballots with no word.
+#[test]
+fn ballots_fail_while_github_does_not_tell_whether_an_earlier_verdict_counts() {
+    let mut case = Case::new();
+    let earlier = Verdict {
+        base_sha: Some(FIRST.to_owned()),
+        ..case.typed_verdict("security-auditor", OLD, Decision::Changes, None)
+    };
+    case.by("security-auditor", earlier);
+    case.review("developer", HEAD, Decision::Approve);
+    let github = FakeGitHub {
+        failing: [Batch::Bases].into(),
+        ..FakeGitHub::new()
+    };
+    let suite = Suite::open().expect("a folder");
+    let mut carry = Carry::new(&github, Known::new(suite.root()), Carry::monotonic());
+    let ballots = case.task().turns(&mut carry).ballots(URL, Some(HEAD), None).map(|_| ());
+    ballots.expect_err("GitHub told no base");
 }
