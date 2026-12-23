@@ -40,7 +40,7 @@ const WIDTH: usize = 400;
 /// The day of words of the owner's: their name, and the date within a few words of it.
 static OWNER_DATE: LazyLock<Regex> = pattern!(&format!(
     r#"{}\b[^"\n]{{0,80}}?\b(20\d\d-\d\d-\d\d)"#,
-    regex::escape(OWNER)
+    regex::escape(&OWNER)
 ));
 
 /// What stands before each further line of a record.
