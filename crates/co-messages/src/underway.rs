@@ -65,7 +65,7 @@ impl Step {
     /// How long it took; none for one that did not pass.
     fn took(&self) -> Option<Duration> {
         let passed = self.stands == StepStands::Ended(Conclusion::Success);
-        Some(between(self.started?, self.ended?)).filter(|_| passed)
+        passed.then_some(between(self.started?, self.ended?))
     }
 }
 

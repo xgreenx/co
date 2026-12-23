@@ -843,7 +843,7 @@ impl GitHub for FakeGitHub {
         Ok(runs.get(&asked).cloned().unwrap_or_default())
     }
 
-    fn run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
+    fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let kept = self.followed_runs.lock().unwrap_or_else(PoisonError::into_inner);
         let found = kept.get(&run.to_string()).filter(|kept| kept.workflow == workflow);
         found.cloned().ok_or_else(|| Self::none(format!("no {run}")))

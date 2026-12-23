@@ -546,7 +546,7 @@ impl GitHub for Gh {
         Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
     }
 
-    fn run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
+    fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
         Ok(self.api.of(&run.repo).rest::<rest::Run>(&route)?.of(workflow))
     }

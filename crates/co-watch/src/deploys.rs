@@ -254,7 +254,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
         let mut running = self.underway.of_workflow(&key);
         running.retain(|one| follow.contains(&one.run.id));
         for id in follow.clone() {
-            match self.github.run(&row.run(id), &row.workflow) {
+            match self.github.workflow_run(&row.run(id), &row.workflow) {
                 Ok(run) => {
                     follow.remove(&id);
                     running.retain(|one| one.run.id != id);

@@ -31,7 +31,7 @@ fn a_run_reads_alone_by_its_link() {
     );
     let script = ScriptedGh::new(&[Answer::ok(answer)]);
     let link = "https://github.com/o/r/actions/runs/5".parse().expect("a run");
-    let run = script.gh().run(&link, "ci.yml").expect("the run");
+    let run = script.gh().workflow_run(&link, "ci.yml").expect("the run");
     let seen = (run.id, run.attempt, run.workflow.as_str(), run.conclusion);
     assert_eq!(seen, (5, 2, "ci.yml", Some(Conclusion::Success)));
     assert_eq!(run.changed.to_string(), "2026-12-18T10:07:00+00:00");
