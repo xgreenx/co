@@ -110,6 +110,14 @@ impl TaskPin {
         PersonalityError::Pin(format!("{path} is missing at {}", self.short()))
     }
 
+    /// The pin holds no role prompts.
+    fn no_agents(&self) -> PersonalityError {
+        PersonalityError::Pin(format!(
+            "{AGENTS} is missing at {}: `co roles gen` writes it, and it belongs in a commit on main",
+            self.short()
+        ))
+    }
+
     /// The personality commit `build/roles.toml` pins at this commit.
     pub fn personality(&self) -> Result<String, PersonalityError> {
         self.personality_in(&self.show("build/roles.toml")?)
@@ -124,9 +132,7 @@ impl TaskPin {
 
     /// The blob id of each role prompt in the pin's `.claude/agents` tree, by file name.
     fn prompt_ids(&self, tree: Option<Object>) -> Result<BTreeMap<String, String>, PersonalityError> {
-        let entries = tree
-            .and_then(|tree| tree.entries())
-            .ok_or_else(|| self.missing(AGENTS))?;
+        let entries = tree.and_then(|tree| tree.entries()).ok_or_else(|| self.no_agents())?;
         Ok(entries
             .into_iter()
             .filter(|entry| entry.name.ends_with(".md"))
@@ -169,7 +175,7 @@ impl TaskPin {
         TaskPin::committed(&self.root, slice::from_ref(self))?
             .into_iter()
             .next()
-            .unwrap_or_else(|| Err(self.missing(AGENTS)))
+            .unwrap_or_else(|| Err(self.no_agents()))
     }
 
     /// Each role prompt committed at the pin, by file name, read in two git processes.

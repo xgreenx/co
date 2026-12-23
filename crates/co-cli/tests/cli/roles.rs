@@ -348,6 +348,24 @@ fn a_second_sync_at_the_same_pin_starts_no_git_process_and_writes_nothing() -> O
     Ok(())
 }
 
+/// A pin without role prompts serves none: the sync names what main lacks and says of no folder that it holds them.
+/// Break: name every kept pin's folder.
+#[test]
+fn a_pin_without_role_prompts_is_named_and_never_as_served() -> Outcome {
+    let world = World::open()?;
+    world.root.run(&["rm", "-rq", "--cached", ".claude/agents"]);
+    world.root.run(&["commit", "-qm", "no prompts"]);
+    world.root.run(&["fetch", "-q", "origin"]);
+    let bare = world.root.run(&["rev-parse", "HEAD"]);
+    let synced = world.sync_as(&bare, &world.task)?;
+    assert_eq!(synced.code, Some(1), "{synced}");
+    let lacks = format!(".claude/agents is missing at {}: `co roles gen` writes it", &bare[..7]);
+    assert!(synced.stdout.contains(&lacks), "{synced}");
+    assert!(!synced.stdout.contains("holds the prompts"), "{synced}");
+    assert!(!world.prompts(&bare).exists(), "{synced}");
+    Ok(())
+}
+
 /// `co roles check` and `co roles gen` work on the checkout they are called in, though the main one's `bin/co` starts
 /// them; outside the company's repository they take the main one. Break: read `CO_CHECKOUT` alone.
 #[test]

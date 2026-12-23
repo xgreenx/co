@@ -433,12 +433,14 @@ impl Run<'_, '_> {
         let served = self.roles(&states).serve(pass).map_err(Run::refuse)?;
         let mut lines: Vec<String> = served.changed.iter().chain(&served.problems).cloned().collect();
         let kept = Checkout(self.root.clone()).kept().map_err(Run::refuse)?;
-        lines.extend(kept.keys().map(|commit| {
+        lines.extend(kept.keys().filter_map(|commit| {
             let pin = TaskPin::new(self.root, commit);
-            format!(
-                "{EXPORT}/{commit}.agents/ holds the prompts of task pin {}",
-                pin.short()
-            )
+            pin.written().then(|| {
+                format!(
+                    "{EXPORT}/{commit}.agents/ holds the prompts of task pin {}",
+                    pin.short()
+                )
+            })
         }));
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         out.print(text)?;
