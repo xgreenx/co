@@ -8,6 +8,7 @@ import type {
   Notes,
   PageLook,
   Roles,
+  Rows,
   Talk,
   Tasks,
   Versions,
@@ -19,6 +20,7 @@ import { day } from './answers/page.day.js'
 import { members } from './answers/page.members.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
+import { rows } from './answers/page.rows.js'
 import { talk } from './answers/page.talk.js'
 import { tasks } from './answers/page.tasks.js'
 import { versions } from './answers/versions.read.js'
@@ -34,6 +36,7 @@ export interface Answers {
   'versions.read': Versions
   'msg.traffic': Moves
   'page.roles': Roles
+  'page.rows': Rows
   'page.talk': Talk
   'page.wishes': Wishes
   'page.look': PageLook
@@ -48,6 +51,7 @@ export const sample = (): Answers =>
     'page.notes': notes,
     'versions.read': versions,
     'page.roles': roles,
+    'page.rows': rows,
     'page.talk': talk,
     'page.look': { creatures: { developer: 'dart', reviewer: 'eye' } },
     'msg.traffic': traffic,

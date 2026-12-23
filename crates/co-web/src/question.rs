@@ -12,6 +12,7 @@ use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::follow::{FollowRoute, Marks};
 use co_page::members::MembersRoute;
+use co_page::rows::RowsRoute;
 use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
@@ -65,6 +66,8 @@ impl From<&Unanswered> for NoAnswer {
 pub(crate) enum Question {
     /// The open tasks.
     Tasks,
+    /// Every row of one task's plan.
+    Rows,
     /// What waits on the owner.
     Waits,
     /// Who the members are.
@@ -88,6 +91,7 @@ impl Question {
     pub(crate) fn named(name: &str) -> Option<Question> {
         match name {
             TasksRoute::NAME => Some(Question::Tasks),
+            RowsRoute::NAME => Some(Question::Rows),
             WaitsRoute::NAME => Some(Question::Waits),
             MembersRoute::NAME => Some(Question::Members),
             DayRoute::NAME => Some(Question::Day),
@@ -122,6 +126,7 @@ impl Question {
     fn read(self, fields: Fields, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
         match self {
             Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon)),
+            Question::Rows => fields.ask().and_then(|ask| answer::<RowsRoute>(&ask, daemon)),
             Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon)),
             Question::Members => fields.none().and_then(|ask| answer::<MembersRoute>(&ask, daemon)),
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),

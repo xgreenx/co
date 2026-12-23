@@ -2,7 +2,7 @@
 // left, what was decided and what was said. Its layout follows its own width, so it stands in any place.
 
 import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
-import { said } from './source.js'
+import { plan, said } from './source.js'
 import { talk } from './talk.js'
 import { waiting, whole } from './waiting.js'
 
@@ -68,6 +68,58 @@ function fold() {
   }
 }
 
+/** The pieces that are done, read once the fold is open. */
+function finished() {
+  const all = fold()
+  /** Whose they are, and how many. @type {{ task: string, done: number } | undefined} */
+  let of
+  /** The names that stand here, by what they were read for. */
+  let stands = ''
+  /** @type {AbortController | undefined} */
+  let reads
+  async function draw() {
+    if (!of || !all.place.open) return
+    const { task, done } = of
+    const key = `${task} ${done}`
+    if (stands === key) return
+    reads?.abort()
+    const { signal } = (reads = new AbortController())
+    /** @param {HTMLElement} lines */
+    const put = (lines) => signal.aborted || all.fill(`${done} done`, [lines])
+    try {
+      const { rows } = await plan(task, signal)
+      const names = rows.filter((row) => row.state === 'done').map((row) => el('li', '', row.label ?? row.id ?? 'A piece not shown here'))
+      put(el('ul', 'pieces', ...names))
+      if (!signal.aborted) stands = key
+    } catch {
+      put(el('p', 'quiet', 'The plan has no answer now.'))
+    }
+  }
+  all.place.addEventListener('toggle', () => void draw())
+  return {
+    place: all.place,
+    /** @param {string} task @param {number} done */
+    show(task, done) {
+      if (of?.task !== task) {
+        this.clear()
+        all.place.open = false
+      }
+      const moved = of?.done !== done
+      of = { task, done }
+      if (all.place.open) return void draw()
+      if (!moved) return
+      stands = ''
+      all.fill(`${done} done`, done ? [el('p', 'quiet', 'Reading the plan…')] : [])
+    },
+    clear() {
+      reads?.abort()
+      of = undefined
+      stands = ''
+      all.fill('', [])
+    },
+  }
+}
+
 /** One thing that waits on the owner. @param {ReturnType<typeof buttons>} acts @param {HTMLElement} title gets the focus of a button that is gone */
 function ask(acts, title) {
   const what = el('h4', 'what')
@@ -114,6 +166,8 @@ export function card(place, acts, close) {
   const needs = el('section', 'needs', el('h3', '', 'Needs you'))
   const people = part('On it', 'people')
   const rows = part('Open pieces', 'rows')
+  const done = finished()
+  rows.place.append(done.place)
   const holds = part('What holds it up', 'holds')
   const prs = part('Pull requests', 'prs')
   const decided = part('Your decisions', 'decided')
@@ -182,6 +236,8 @@ export function card(place, acts, close) {
     people.fill(on.length ? [el('ul', 'pieces', ...who.map(({ name, member }) => person(name, member)))] : [])
     const lines = task.rows.map((row) => el('li', '', el('span', '', row.label ?? row.id ?? 'A piece not shown here'), el('span', 'quiet', state(row))))
     rows.fill(lines.length ? [el('ul', 'pieces', ...lines)] : [])
+    done.show(task.id, task.filled?.done ?? 0)
+    rows.place.hidden &&= !task.filled?.done
     // Those on the owner stand above, in full.
     const others = task.blockers
       .filter((blocker) => !own.some((wait) => wait.key === `${task.id}-${blocker.id}`))
@@ -201,6 +257,7 @@ export function card(place, acts, close) {
     again: words.again,
     /** No text of a task that may no longer be shown stays in the page. */
     clear() {
+      done.clear()
       words.clear()
       place.replaceChildren()
     },

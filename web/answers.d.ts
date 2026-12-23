@@ -60,6 +60,25 @@ export interface Row {
   on_hold: string | null
 }
 
+/** `page.rows`: the rows of a task's plan, in its order. */
+export interface Rows {
+  rows: PlanRow[]
+}
+
+export interface PlanRow {
+  /** The first word of its label, with `~2` behind it for the second row of that word. */
+  id: string | null
+  label: string | null
+  owners: string[]
+  state: 'waiting' | 'held' | 'done' | 'dropped'
+  /** The ids of the rows of this plan that come first. */
+  after: string[]
+  /** The rows of other tasks that come first. */
+  elsewhere: { task: string; row: string; state: PlanRow['state'] }[]
+  /** What it comes after in the plan's own words. */
+  words: string[]
+}
+
 /** An open pull request of a task. */
 export interface TaskPr {
   owner: string

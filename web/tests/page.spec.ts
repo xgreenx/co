@@ -191,6 +191,22 @@ test('a new blocker to the owner is counted, though his list stands', async ({ c
   await expect(page.locator('#count b')).toHaveText('6')
 })
 
+test('the finished pieces are read once their line is opened, and again when one more is done', async ({ company, page }) => {
+  await company.open('/#task/T-0001')
+  const done = page.locator('#card .rows details')
+  await expect(done.locator('summary')).toHaveText('18 done')
+  expect(company.reads()).not.toContain('page.rows')
+  await done.locator('summary').click()
+  await expect(done.locator('li')).toHaveText(Array.from({ length: 18 }, (_, i) => `Part${i + 1}`))
+  expect(company.queries['page.rows']).toBe('?task=T-0001')
+
+  company.answers['page.tasks']!.tasks.find((task) => task.id === 'T-0001')!.filled!.done = 19
+  company.answers['page.rows']!.rows[18].state = 'done'
+  company.move('store')
+  await expect(done.locator('summary')).toHaveText('19 done')
+  await expect(done.locator('li').last()).toHaveText('Calendar: days without delivery')
+})
+
 test('a task shows its open pieces, and its id where the title may not be shown', async ({ company, page }) => {
   const [, , , maps] = company.answers['page.tasks']!.tasks
   maps.title = null

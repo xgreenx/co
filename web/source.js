@@ -7,7 +7,7 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { Marks, Moves, Press, PressedList, Sent, Stand, Talk } from './answers.js' */
+/** @import { Marks, Moves, Press, PressedList, Rows, Sent, Stand, Talk } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
@@ -24,6 +24,9 @@ export async function read(route, signal) {
 
 /** A moment as the daemon reads it: to the second and with its offset, never with a Z. @param {string | number} at */
 export const moment = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, '+00:00')
+
+/** The plan of a task, its done rows too. @param {string} task @param {AbortSignal} signal @returns {Promise<Rows>} */
+export const plan = (task, signal) => read(`page.rows?${new URLSearchParams({ task })}`, signal)
 
 /** How far back the messages between members are read. */
 const LATELY_MS = 30 * 60_000
