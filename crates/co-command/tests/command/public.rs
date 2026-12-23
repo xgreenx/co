@@ -20,6 +20,10 @@ impl Mint for App {
     fn token(&self, repo: &str) -> Result<String, AppError> {
         Ok(format!("app-token-for-{repo}"))
     }
+
+    fn reading(&self, account: &str) -> Result<String, AppError> {
+        Ok(format!("reads-{account}"))
+    }
 }
 
 /// A folder of the repository `repo`, with a fake gh that prints its standard input, and a search that keeps what it

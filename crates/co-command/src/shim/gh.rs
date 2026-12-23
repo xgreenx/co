@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use co_core::Env;
+use co_core::{Env, pattern};
 use regex::Regex;
 
 use super::{Shim, ShimEnv, ShimError};
@@ -85,6 +85,23 @@ const GH_READS: [(&str, Option<&[&str]>); 22] = [
     ("completion", None),
 ];
 
+/// gh commands the App reads whole where it is installed, by command and subcommand. It is not asked for a pull
+/// request, an issue or a comment, since it takes a member with a private membership for an outsider, nor for checks,
+/// whose commit statuses it may not read, nor for a release, whose drafts it does not see.
+const APP_READS: [(&str, &[&str]); 3] = [
+    ("run", &["view", "list", "watch", "download"]),
+    ("workflow", &["view", "list"]),
+    ("pr", &["diff"]),
+];
+
+/// The REST routes of one repository the App reads whole, as [`APP_READS`] says for the commands.
+static APP_ROUTE: LazyLock<Regex> = pattern!(
+    r"(?x)^/?repos/[\w.-]+/[\w.-]+/(?:
+        commits(?:/[^/?]+)? | compare/[^?]+ | contents(?:/[^?]*)? | git/[^?]+ | tags | pulls/\d+/(?:files|commits)
+        | actions/(?:runs|jobs|workflows|artifacts)(?:/[^?]*)?
+    )(?:\?.*)?$"
+);
+
 /// A link to a repository on GitHub, whole.
 static REPO_LINK: LazyLock<Regex> =
     LazyLock::new(|| Pattern::new(r"https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#].*)?").plain(true));
@@ -154,6 +171,22 @@ impl<'a> GhCall<'a> {
             Some((_, None)) => true,
             Some((_, Some(reads))) => words.get(1).is_some_and(|verb| reads.contains(verb)),
         }
+    }
+
+    /// Whether the call reads what the App sees whole, where it is installed.
+    pub(super) fn app_reads(self) -> bool {
+        let GhArgs { rest: args, .. } = GhArgs::of(self.0);
+        let mut words = args.iter().map(String::as_str).filter(|a| !a.starts_with('-'));
+        let Some(command) = words.next() else {
+            return false;
+        };
+        if command == "api" {
+            let route = ApiArgs(GhCall(&args).after_api()).route();
+            return route.is_some_and(|route| APP_ROUTE.is_match(&route));
+        }
+        let verb = words.next().unwrap_or_default();
+        let read = |(name, verbs): &(&str, &[&str])| *name == command && verbs.contains(&verb);
+        APP_READS.iter().any(read)
     }
 
     /// The `gh auth` form the call is when it prints, writes or drops the owner's credential: every form but `gh auth

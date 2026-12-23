@@ -44,13 +44,17 @@ impl Remotes<'_> {
 }
 
 impl Shim<'_> {
+    /// The one repository git's remotes name in this folder.
+    pub(super) fn remotes_repo(&self) -> Option<Repo> {
+        let config = ["git", "config", "--get-regexp", Remotes::KEYS].map(str::to_owned);
+        let done = self.run(config, Some(self.cwd)).ok()?;
+        Remotes(&String::from_utf8_lossy(&done.stdout)).repo()
+    }
+
     /// The repository gh takes a call's from in this folder. Where git's remotes name one alone, nobody is asked; else
     /// gh is, on the owner's login.
     pub(crate) fn folder_repo(&self) -> Result<String, ShimError> {
-        let config = ["git", "config", "--get-regexp", Remotes::KEYS].map(str::to_owned);
-        if let Ok(done) = self.run(config, Some(self.cwd))
-            && let Some(repo) = Remotes(&String::from_utf8_lossy(&done.stdout)).repo()
-        {
+        if let Some(repo) = self.remotes_repo() {
             return Ok(repo.to_string());
         }
         let owner = self.env.clone().for_gh(None);

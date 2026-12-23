@@ -693,6 +693,23 @@ pub trait Mint {
     /// An installation token for `owner/name` alone, with at least ten minutes left.
     fn token(&self, repo: &str) -> Result<String, AppError>;
 
+    /// A token that reads every repository of `account` and writes nothing, kept under the account's name, which names
+    /// no repository: neither git nor a write is ever answered with it.
+    fn reading(&self, account: &str) -> Result<String, AppError>;
+
+    /// The reading token of `account`; none in a company without the App's key, on an account it is not installed on,
+    /// and, with a warning, where GitHub or the key refuses. The read then runs on the login `gh` holds.
+    fn reads(&self, account: &str) -> Option<String> {
+        match self.reading(account) {
+            Ok(token) => Some(token),
+            Err(AppError::NotInstalled { .. } | AppError::NoKey(_)) => None,
+            Err(error) => {
+                tracing::warn!(account, %error, "gh-app: no reading token, so gh's own login reads");
+                None
+            }
+        }
+    }
+
     /// git's credential helper `get`: the bot's token for the one repository git asks about.
     ///
     /// It needs `credential.useHttpPath`, so git names the repository; any other host or protocol gets nothing, and
@@ -753,24 +770,6 @@ impl<H: Http, C: Clock> App<H, C> {
                 installed: self.config.installations.keys().cloned().collect(),
             }),
         }
-    }
-
-    /// A token that reads every repository of `account` and writes nothing, kept under the account's name, which names
-    /// no repository: neither git nor a write is ever answered with it.
-    pub fn reading(&self, account: &str) -> Result<String, AppError> {
-        let installation = self.installed_on(account)?;
-        let key = self.key()?;
-        if let Some(kept) = self.cache.get(account) {
-            return Ok(kept);
-        }
-        let ask = TokenAsk {
-            repositories: None,
-            permissions: Permissions::reading(),
-        };
-        let granted = self.granted(&ask, installation, key)?.with(Permissions::reading())?;
-        self.cache
-            .put(account, &granted.token, granted.kept_for(self.clock.now())?);
-        Ok(granted.token)
     }
 
     /// The App's key, once it is this user's own plain file at mode 600.
@@ -884,6 +883,22 @@ impl<H: Http, C: Clock> Mint for App<H, C> {
             .put(repo, &granted.token, granted.kept_for(self.clock.now())?);
         Ok(granted.token)
     }
+
+    fn reading(&self, account: &str) -> Result<String, AppError> {
+        let installation = self.installed_on(account)?;
+        let key = self.key()?;
+        if let Some(kept) = self.cache.get(account) {
+            return Ok(kept);
+        }
+        let ask = TokenAsk {
+            repositories: None,
+            permissions: Permissions::reading(),
+        };
+        let granted = self.granted(&ask, installation, key)?.with(Permissions::reading())?;
+        self.cache
+            .put(account, &granted.token, granted.kept_for(self.clock.now())?);
+        Ok(granted.token)
+    }
 }
 
 /// The App this build's `app.toml` names, read at each mint as the Python shim's `_mint` reads it: a config that
@@ -891,6 +906,10 @@ impl<H: Http, C: Clock> Mint for App<H, C> {
 impl Mint for Build {
     fn token(&self, repo: &str) -> Result<String, AppError> {
         App::new(AppConfig::load(self)?).token(repo)
+    }
+
+    fn reading(&self, account: &str) -> Result<String, AppError> {
+        App::new(AppConfig::load(self)?).reading(account)
     }
 }
 

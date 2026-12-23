@@ -21,6 +21,10 @@ impl Mint for App {
     fn token(&self, repo: &str) -> Result<String, AppError> {
         Ok(format!("app-token-for-{repo}"))
     }
+
+    fn reading(&self, account: &str) -> Result<String, AppError> {
+        Ok(format!("reads-{account}"))
+    }
 }
 
 /// A folder with a fake gh, whose folder's repository is `o/here`. It has the alias `pc: pr comment`, `bo` works on

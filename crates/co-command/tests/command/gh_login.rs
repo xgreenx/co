@@ -1,5 +1,6 @@
-//! The login the gh shim runs a call on: the owner's for a read, a merge or a shell alias, and the App's
-//! token for the repository of every other call, with a fake gh and the App as a double.
+//! The login the gh shim runs a call on: the App's token for the repository of a write, its reading token for a read it
+//! sees whole, and the owner's login for every other read, a merge or a shell alias, with a fake gh and the App as a
+//! double.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -28,6 +29,10 @@ impl Mint for App {
         self.asked.borrow_mut().push(repo.to_owned());
         Ok(format!("app-token-for-{repo}"))
     }
+
+    fn reading(&self, account: &str) -> Result<String, AppError> {
+        Ok(format!("reads-{account}"))
+    }
 }
 
 /// The App with no installation on any account.
@@ -39,6 +44,10 @@ impl Mint for NoInstallation {
             owner: repo.split('/').next().unwrap_or(repo).to_owned(),
             installed: Vec::new(),
         })
+    }
+
+    fn reading(&self, account: &str) -> Result<String, AppError> {
+        self.token(account)
     }
 }
 
@@ -134,6 +143,72 @@ fn reads_merges_and_shell_aliases_run_on_the_owners_login() {
         [] as [String; 0],
         "no App token was minted"
     );
+}
+
+/// Break: leave a command or a route out of what the App reads.
+#[test]
+fn a_read_the_app_sees_whole_runs_with_its_reading_token() {
+    let folder = GhFolder::new(None);
+    let app = App::default();
+    let calls: [&[&str]; 12] = [
+        &["run", "list", "-R", "Ada/Company"],
+        &["run", "view", "7", "--log", "-R", "ada/company"],
+        &["workflow", "list", "-R", "ada/company"],
+        &["pr", "diff", URL],
+        &["api", "repos/ada/company/commits/main"],
+        &["api", "/repos/ada/company/commits?per_page=5", "--jq", ".[].sha"],
+        &["api", "repos/ada/company/compare/main...b"],
+        &["api", "repos/ada/company/contents/README.md?ref=main"],
+        &["api", "repos/ada/company/git/ref/heads/main"],
+        &["api", "--paginate", "repos/ada/company/pulls/9/files"],
+        &["api", "repos/ada/company/actions/runs/7/jobs"],
+        &["api", "repos/ada/company/actions/jobs/7/logs"],
+    ];
+    for args in calls {
+        let env = folder.env(args, &[("GH_TOKEN", "mine")], &app).expect("an environment");
+        assert_eq!(token(&env), Some(OsStr::new("reads-ada")), "{args:?}");
+        let env = folder.env(args, &[], &NoInstallation).expect("an environment");
+        assert_eq!(token(&env), None, "{args:?} where the App is not installed");
+    }
+    assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0], "no token that writes");
+}
+
+/// The App would answer each of these with less than the owner's login, and say nothing of it. Break: let the App read
+/// any route of a repository.
+#[test]
+fn a_read_the_app_sees_a_part_of_runs_on_the_owners_login() {
+    let folder = GhFolder::new(None);
+    let calls: [&[&str]; 13] = [
+        &["pr", "view", URL, "--json", "statusCheckRollup"],
+        &["pr", "checks", URL],
+        &["pr", "list", "-R", "ada/company"],
+        &["issue", "view", "9", "-R", "ada/company"],
+        &["release", "list", "-R", "ada/company"],
+        &["secret", "list", "-R", "ada/company"],
+        &["search", "prs", "--owner", "ada"],
+        &["api", "repos/ada/company"],
+        &["api", "repos/ada/company/pulls/9"],
+        &["api", "repos/ada/company/issues/9/comments"],
+        &["api", "repos/ada/company/commits/main/status"],
+        &["api", "repos/ada/company/commits/main/check-runs"],
+        &["api", "repos/ada/company/actions/secrets"],
+    ];
+    for args in calls {
+        let env = folder.env(args, &[], &App::default()).expect("an environment");
+        assert_eq!(token(&env), None, "{args:?}");
+    }
+}
+
+/// A read that names no repository is of the folder's, which git's remotes name. Break: ask gh for it, a call on the
+/// very login the App spares.
+#[test]
+fn a_read_in_a_folder_takes_the_account_its_remotes_name() {
+    let folder = GhFolder::new(None);
+    let read = |app: &App| folder.env(&["run", "list"], &[], app).expect("an environment");
+    assert_eq!(token(&read(&App::default())), None, "no remote");
+    folder.git(&["init", "-q"]);
+    folder.git(&["config", "remote.origin.url", "https://github.com/Ada/company.git"]);
+    assert_eq!(token(&read(&App::default())), Some(OsStr::new("reads-ada")));
 }
 
 #[test]
