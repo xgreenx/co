@@ -7,13 +7,14 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD, WORK};
-use co_core::{At, Build, Env, Home, PANEL, WATCHER};
+use co_core::{At, Build, Env, Home, PANEL, Refusal, WATCHER};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_session::place::Place;
 use co_session::prompt::Prompted;
 use co_store::roster::{
-    CLAUDE, Change, FOLDER, Hire, Hold, Mark, Member, RevokesMark, Roster, RosterError, Session, SessionError, Stops,
+    CLAUDE, Change, FOLDER, Hire, Hold, Mark, Member, Proof, RevokesMark, Roster, RosterError, Session, SessionError,
+    Stops,
 };
 use co_store::store::StoreError;
 use jiff::Timestamp;
@@ -588,6 +589,20 @@ fn typed(uuid: &str, when: &str, words: &str) -> Prompted {
     }
 }
 
+/// `words` as the manager gives them, held against the prompts `typed`.
+fn spoken<'p>(words: &'p str, typed: &'p [Prompted]) -> Proof<'p> {
+    Proof::Prompt { words, typed }
+}
+
+/// The word `id` from the owner's page, in which "go on" was typed at `when`.
+fn word(id: &str, when: &str) -> Proof<'static> {
+    Proof::Word {
+        id: id.parse().expect("a word's number"),
+        at: at(when),
+        typed: " go\non ",
+    }
+}
+
 /// The moment a change is made at, to the microsecond.
 fn moment(text: &str) -> Timestamp {
     text.parse().expect("a moment")
@@ -603,7 +618,10 @@ fn a_hold_on_words_typed_in_the_session_stands() {
         typed("u-3", "2026-12-17T10:39:30+00:00", "something else"),
     ];
     let hold = Roster::default()
-        .hold("  stop all\nwork ", &said, moment("2026-12-17T10:40:01.482113Z"))
+        .hold(
+            &spoken("  stop all\nwork ", &said),
+            moment("2026-12-17T10:40:01.482113Z"),
+        )
         .expect("a hold");
     assert_eq!(
         Change::from(hold.clone()).line().expect("a line"),
@@ -625,7 +643,7 @@ fn a_hold_on_words_not_typed_is_refused() {
         passed,
     ];
     let now = moment("2026-12-17T10:40:00Z");
-    let refused = Roster::default().hold("stop all work", &said, now);
+    let refused = Roster::default().hold(&spoken("stop all work", &said), now);
     assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(untyped("")));
 }
 
@@ -633,7 +651,7 @@ fn a_hold_on_words_not_typed_is_refused() {
 fn a_second_hold_is_refused_with_the_line_of_the_one_that_stands() {
     let roster = [held("2026-12-17T10:40:01.482113+00:00", "u-1")].roster();
     let said = [typed("u-2", "2026-12-17T10:41:00+00:00", "stop")];
-    let refused = roster.hold("stop", &said, moment("2026-12-17T10:42:00Z"));
+    let refused = roster.hold(&spoken("stop", &said), moment("2026-12-17T10:42:00Z"));
     assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(standing()));
 }
 
@@ -645,7 +663,7 @@ fn a_lift_on_words_typed_after_the_hold_clears_it() {
     let before = [typed("u-0", "2026-12-17T10:40:01+00:00", "go on")];
     let refused = [hold.clone()]
         .roster()
-        .lift("go on", &before, moment("2026-12-17T11:00:00Z"));
+        .lift(&spoken("go on", &before), moment("2026-12-17T11:00:00Z"));
     assert_eq!(
         refused.map_err(|r| r.reason().to_owned()),
         Err(untyped(" after 2026-12-17 10:40:01 UTC that lifted no hold"))
@@ -653,7 +671,7 @@ fn a_lift_on_words_typed_after_the_hold_clears_it() {
     let said = [typed("u-2", "2026-12-17T10:59:00+00:00", "go on")];
     let lift = [hold.clone()]
         .roster()
-        .lift("go on", &said, moment("2026-12-17T11:00:00.000001Z"))
+        .lift(&spoken("go on", &said), moment("2026-12-17T11:00:00.000001Z"))
         .expect("a lift");
     assert_eq!(
         lift.line().expect("a line"),
@@ -662,11 +680,11 @@ fn a_lift_on_words_typed_after_the_hold_clears_it() {
     let stopped = BTreeMap::from([("local_a1".to_owned(), moment("2026-12-17T10:50:00Z"))]);
     let stop_lift = [hold.clone()]
         .roster()
-        .lift_stops("go on", &said, &stopped, moment("2026-12-17T11:00:00Z"))
+        .lift_stops(&spoken("go on", &said), &stopped, moment("2026-12-17T11:00:00Z"))
         .expect("a stop lift");
     let roster = [hold.clone(), stop_lift].roster();
     assert!(roster.hold.is_some());
-    let again = roster.lift("go on", &said, moment("2026-12-17T11:01:00Z"));
+    let again = roster.lift(&spoken("go on", &said), moment("2026-12-17T11:01:00Z"));
     assert_eq!(
         again.map_err(|r| r.reason().to_owned()),
         Err(untyped(" after 2026-12-17 10:40:01 UTC that lifted no hold"))
@@ -675,10 +693,44 @@ fn a_lift_on_words_typed_after_the_hold_clears_it() {
     assert_eq!(cleared.hold, None);
 }
 
+/// A word from the owner's page lifts once, a hold or a member's stop, and only what began before it was said.
+/// Breaks: compare no time, or look at no earlier lift.
+#[test]
+fn a_word_lifts_once_and_only_what_began_before_it() {
+    let hold = held("2026-12-17T10:40:01.482113+00:00", "u-1");
+    let now = moment("2026-12-17T11:00:00Z");
+    let refused = |answer: Result<Change, Refusal>| answer.expect_err("refused").reason().to_owned();
+    let early = word("W-0004", "2026-12-17T10:40:01+00:00");
+    assert_eq!(
+        refused([hold.clone()].roster().lift(&early, now)),
+        "W-0004 was said at 2026-12-17T10:40:01+00:00, and the hold began at 2026-12-17 10:40:01 UTC: a word lifts \
+         only what began before it"
+    );
+    let said = word("W-0005", "2026-12-17T10:59:00+00:00");
+    let lift = [hold.clone()].roster().lift(&said, now).expect("a lift");
+    assert_eq!(
+        lift.line().expect("a line"),
+        r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:00:00+00:00", "entry": "W-0005", "words": "go on"}"#
+    );
+    let again = Change::from(Hold {
+        at: at("2026-12-17T10:50:00+00:00"),
+        entry: "u-2".to_owned(),
+        words: "stop".to_owned(),
+    });
+    let roster = [hold, lift, again].roster();
+    let once = "W-0005 has lifted a hold or a stop already: a word lifts once";
+    assert_eq!(refused(roster.lift(&said, now)), once);
+    let stops = |began: &str| BTreeMap::from([("local_a1".to_owned(), moment(began))]);
+    let stopped = stops("2026-12-17T10:50:00Z");
+    assert_eq!(refused(roster.lift_stops(&said, &stopped, now)), once);
+    let later = roster.lift_stops(&said, &stops("2026-12-17T10:59:30Z"), now);
+    assert!(refused(later).contains("the hold or stop began at 2026-12-17 10:59:30 UTC"));
+}
+
 #[test]
 fn a_lift_with_no_hold_is_refused() {
     let said = [typed("u-2", "2026-12-17T10:59:00+00:00", "go on")];
-    let refused = Roster::default().lift("go on", &said, moment("2026-12-17T11:00:00Z"));
+    let refused = Roster::default().lift(&spoken("go on", &said), moment("2026-12-17T11:00:00Z"));
     assert_eq!(
         refused.map_err(|r| r.reason().to_owned()),
         Err("no hold stands".to_owned())
@@ -694,14 +746,14 @@ fn a_stop_lift_names_its_members_and_when_the_owner_said_it() {
         ("local_a1".to_owned(), moment("2026-12-17T11:00:00Z")),
     ]);
     let early = [typed("u-1", "2026-12-17T11:01:00+00:00", "dev-9 go on")];
-    let refused = Roster::default().lift_stops("dev-9 go on", &early, &stops, moment("2026-12-17T11:06:00Z"));
+    let refused = Roster::default().lift_stops(&spoken("dev-9 go on", &early), &stops, moment("2026-12-17T11:06:00Z"));
     assert_eq!(
         refused.map_err(|r| r.reason().to_owned()),
         Err(untyped(" after 2026-12-17 11:02:00 UTC that lifted no hold or stop"))
     );
     let said = [typed("u-3", "2026-12-17T11:05:00.250000+00:00", "dev-9 go on")];
     let lift = Roster::default()
-        .lift_stops("dev-9 go on", &said, &stops, moment("2026-12-17T11:06:00.75Z"))
+        .lift_stops(&spoken("dev-9 go on", &said), &stops, moment("2026-12-17T11:06:00.75Z"))
         .expect("a lift");
     assert_eq!(
         lift.line().expect("a line"),
