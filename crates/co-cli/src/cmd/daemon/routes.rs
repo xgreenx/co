@@ -218,7 +218,7 @@ impl<'d> Routes<'d> {
         let prs = Arc::new(Prs::of(
             staff.clone(),
             self.github.clone(),
-            self.daemon.screens(staff.clone()),
+            self.screens.clone(),
             self.clock.clone(),
         ));
         let wakes = WakeNotices {
