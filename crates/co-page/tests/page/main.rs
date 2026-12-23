@@ -2,6 +2,7 @@
 
 mod day;
 mod decisions;
+mod disk;
 mod follow;
 mod look;
 mod members;

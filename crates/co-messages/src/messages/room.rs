@@ -42,6 +42,8 @@ pub enum Part {
     Unnamed,
     /// Whether this machine builds quietly.
     Quiet,
+    /// The last look at the machine's disk.
+    Disk,
 }
 
 /// How often each part changed since the daemon started.
@@ -52,6 +54,7 @@ struct Moves {
     prs: AtomicU64,
     unnamed: AtomicU64,
     quiet: AtomicU64,
+    disk: AtomicU64,
 }
 
 impl Moves {
@@ -62,6 +65,7 @@ impl Moves {
             Part::Prs => &self.prs,
             Part::Unnamed => &self.unnamed,
             Part::Quiet => &self.quiet,
+            Part::Disk => &self.disk,
         }
     }
 }

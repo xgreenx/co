@@ -15,6 +15,8 @@ test = false
 
 [dependencies]
 co-core.workspace = true
+# co-disk: what could go from the machine's disk.
+co-disk.workspace = true
 # co-ledger: the owner's decisions and the members' notes.
 co-ledger.workspace = true
 # co-messages: the members and tasks a daemon keeps in memory.
@@ -24,12 +26,12 @@ co-roles.workspace = true
 co-store.workspace = true
 jiff.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

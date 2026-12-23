@@ -35,6 +35,7 @@ use co_messages::server::{Limits, Server};
 use co_messages::word::{self, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
+use co_page::disk::{DiskLooker, DiskLooks};
 use co_page::follow::Follows;
 use co_page::look::Looks;
 use co_page::members::Crews;
@@ -431,6 +432,13 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             quiet: self.daemon.quiet_file(),
         };
+        let disk = DiskLooks::of(DiskLooker {
+            build: self.daemon.build.clone(),
+            home: self.daemon.home.path().to_owned(),
+            runner: Arc::new(System::default()),
+            clock: self.clock.clone(),
+            room: self.room.clone(),
+        });
         vec![
             Arc::new(setups),
             Arc::new(boards),
@@ -446,6 +454,7 @@ impl<'d> Routes<'d> {
             Arc::new(crews),
             Arc::new(open),
             Arc::new(switched),
+            Arc::new(disk),
             Arc::new(waits),
             Arc::new(words),
         ]

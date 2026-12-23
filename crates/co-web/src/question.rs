@@ -10,6 +10,7 @@ use co_messages::envelope::Seq;
 use co_messages::msg::press::routes::ReadListRoute;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
+use co_page::disk::{AskDisk, DiskRoute};
 use co_page::follow::{FollowRoute, Marks};
 use co_page::members::MembersRoute;
 use co_page::switches::SwitchesRoute;
@@ -75,6 +76,8 @@ pub(crate) enum Question {
     Traffic,
     /// How the company's own switches stand.
     Switches,
+    /// What could go from the machine's disk.
+    Disk,
     /// What the owner said, and what came back.
     Words,
     /// Which parts of the page changed.
@@ -93,6 +96,7 @@ impl Question {
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
+            DiskRoute::NAME => Some(Question::Disk),
             WordsRoute::NAME => Some(Question::Words),
             FollowRoute::NAME => Some(Question::Follow),
             ReadListRoute::NAME => Some(Question::ReadList),
@@ -108,7 +112,8 @@ impl Question {
         };
         match self {
             // What is read before a press is read anew: a copy could carry the mark that a press was just refused for.
-            Question::Follow | Question::ReadList => read(),
+            // A copy of the disk's would begin no new look, and hold an old free space.
+            Question::Follow | Question::ReadList | Question::Disk => read(),
             _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
         }
     }
@@ -127,6 +132,7 @@ impl Question {
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
+            Question::Disk => answer::<DiskRoute>(&fields.disk()?, daemon),
             Question::Words => fields.none().and_then(|ask| answer::<WordsRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
             Question::ReadList => within::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
@@ -199,8 +205,15 @@ impl Fields {
             prs: self.take("prs")?,
             unnamed: self.take("unnamed")?,
             quiet: self.take("quiet")?,
+            disk: self.take("disk")?,
         };
         self.none().map(|()| Some(marks))
+    }
+
+    /// What a page asks of the disk: the last look, unless it asks for another.
+    fn disk(mut self) -> Result<AskDisk, NoAnswer> {
+        let again = !self.0.is_empty() && self.take("again")?;
+        self.none().map(|()| AskDisk { again })
     }
 
     /// The numbers of the items a page asks about, parted by commas.

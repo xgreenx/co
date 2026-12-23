@@ -13,6 +13,7 @@
 
 pub mod day;
 pub mod decisions;
+pub mod disk;
 pub mod follow;
 pub mod link;
 pub mod look;

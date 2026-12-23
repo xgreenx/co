@@ -68,6 +68,8 @@ pub struct Marks {
     pub unnamed: u64,
     /// Whether this machine builds quietly.
     pub quiet: u64,
+    /// The last look at the machine's disk.
+    pub disk: u64,
 }
 
 /// The `page.follow` route's handler.
@@ -97,6 +99,7 @@ impl Follows {
             prs: self.room.moves(Part::Prs),
             unnamed: self.room.moves(Part::Unnamed),
             quiet: self.room.moves(Part::Quiet),
+            disk: self.room.moves(Part::Disk),
         }
     }
 }

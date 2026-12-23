@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::home::Home;
-use crate::process::{Command, CommandRunner, Env, RunError};
+use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
 use crate::role::MANAGER;
@@ -360,6 +360,20 @@ impl Build {
     /// What may go from the machine's disk, as `disk.toml` lists it.
     pub fn disk(&self) -> Result<DiskRules, ConfigError> {
         self.toml(DISK)
+    }
+
+    /// What may go from the machine's disk, as origin's main last held `disk.toml`: a line of the working tree alone
+    /// lets nothing go.
+    pub fn disk_on_main(&self, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
+        let argv = ["git", "show", &format!("refs/remotes/origin/main:./{DISK}")].map(String::from);
+        let command = Command::new(argv, GIT_DEADLINE)
+            .cwd(&self.root)
+            .env(Env::current().real().for_repo());
+        let shown = runner
+            .run(&command)
+            .and_then(Done::checked)
+            .map_err(|error| Refusal::new(format!("{DISK} on origin's main is not read: {error}")))?;
+        Ok(Build::parse(DISK, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
