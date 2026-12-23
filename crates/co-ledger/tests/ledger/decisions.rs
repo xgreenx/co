@@ -263,7 +263,7 @@ impl Records {
             for (task, files) in &self.tasks {
                 for (name, text) in files {
                     if let Some(thread) = name.strip_prefix("threads/") {
-                        units.push(Unit::of_thread(task, thread, text));
+                        units.extend(Unit::of_thread(task, thread, text));
                     }
                 }
             }
@@ -289,9 +289,8 @@ impl Records {
         let projects = Build::compiled().projects()?;
         let asker = Asker::of(Moment::at(self, date(2026, 12, 22)), [&mine], &projects);
         let units = self.units(everything);
-        let title = |task: &str| self.title(task);
-        let hits = Recall::new(terms.iter().copied())?.search(&self.ledger()?, &units, title, &asker);
-        Ok(hits.text(limit))
+        let hits = Recall::new(terms.iter().copied())?.search(&self.ledger()?, &units, &asker, limit);
+        Ok(hits.to_string())
     }
 }
 
@@ -354,9 +353,10 @@ fn the_worked_row_prints_its_words_first() -> Outcome {
     Ok(())
 }
 
-/// Red when answers lose their place before the owner's latest line.
+/// Each line of a question is a record of its own, read with the question above it. Break: read a line without its
+/// headings, and the answer, which names no courier, holds one word.
 #[test]
-fn a_question_prints_the_owners_answer_before_later_lines() -> Outcome {
+fn an_answer_is_found_by_the_words_of_its_question() -> Outcome {
     let mut records = Records::new();
     records.task(
         "T-0132",
@@ -374,12 +374,12 @@ fn a_question_prints_the_owners_answer_before_later_lines() -> Outcome {
         )],
     );
 
-    let printed = records.recalled(&["courier pay", "new neighbour", "door-bell"])?;
+    let printed = records.recalled(&["should the courier pay for the porter's new list"])?;
 
     assert_eq!(
         first(&printed),
         format!(
-            "T-0132 Q4 Should the courier pay a new neighbour's door-bell? (questions.md) [3 of 3 terms, 5 of 5 words]\n    \
+            "T-0132 Q4 Should the courier pay a new neighbour's door-bell? (questions.md) [5 of 5 words]\n    \
          :13 - **Answer ({OWNER}, 2026-11-26 ~10:05 UTC):** \"Yes, let's ask the porter to look at my new list\"."
         )
     );
@@ -389,12 +389,12 @@ fn a_question_prints_the_owners_answer_before_later_lines() -> Outcome {
 /// test_case_3_a_settles_line_in_the_re_asks_words_outranks_the_wrong_section
 ///
 /// Red when a ledger row is matched on the owner's words alone, not its settles line: "New papper on Monday
-/// nihgt" shares no term with the re-ask, and T-0070's other section does.
+/// nihgt" shares no term with the re-ask, and T-0003's other section does.
 #[test]
 fn a_settles_line_in_the_re_asks_words_outranks_the_wrong_section() -> Outcome {
     let mut records = Records::new();
     records.task(
-        "T-0070",
+        "T-0003",
         "Move the desk upstairs",
         &[(
             "questions.md",
@@ -410,17 +410,17 @@ fn a_settles_line_in_the_re_asks_words_outranks_the_wrong_section() -> Outcome {
     records.add(
         row(
             "2026-11-07",
-            ".tasks/T-0070/questions.md:11",
+            ".tasks/T-0003/questions.md:11",
             &format!("the old rolls leave printer 2.4.0 the evening before the next shop opening; {OWNER} has the van"),
             "New papper on Monday nihgt, the old rolls go to the school",
         )
-        .task("T-0070"),
+        .task("T-0003"),
     )?;
 
     let printed = records.recalled(&["printer 2.4.0", "before the next shop opening"])?;
 
     assert!(
-        printed.starts_with("P-0001 2026-11-07 T-0070 \"New papper on Monday nihgt"),
+        printed.starts_with("P-0001 2026-11-07 T-0003 \"New papper on Monday nihgt"),
         "{printed}"
     );
     Ok(())
@@ -428,7 +428,7 @@ fn a_settles_line_in_the_re_asks_words_outranks_the_wrong_section() -> Outcome {
 
 /// test_case_4_a_decision_from_a_chat_before_tasks_prints_first
 ///
-/// Red when the ledger's tier stops breaking a tie: the newer intake matches as many terms.
+/// Red when the ledger is left out: the intake alone prints.
 #[test]
 fn a_decision_from_a_chat_before_tasks_prints_first() -> Outcome {
     let mut records = Records::new();
@@ -447,7 +447,7 @@ fn a_decision_from_a_chat_before_tasks_prints_first() -> Outcome {
         "use colour where we can't use plain",
     ))?;
 
-    let printed = records.recalled(&["who pays", "cartridge", "free sample"])?;
+    let printed = records.recalled(&["who pays for the colour cartridge"])?;
 
     assert!(
         printed.starts_with("P-0001 2026-10-14 09:12 - \"use colour where we can't use plain\""),
@@ -631,9 +631,9 @@ fn a_source_in_the_store_must_quote_the_words() -> Outcome {
 fn owns_its_quotes() -> Result<(Records, Decision), Box<dyn Error>> {
     let mut records = Records::new();
     let intake = format!(
-        "# intake\n\nDOC-PRNT-14 change, previous codes.\n{}- **Source:** {OWNER}, 2026-11-26 ~23:40 UTC: \
+        "# intake\n{}- **Source:** previous DOC-PRNT-14: {OWNER}, 2026-11-26 ~23:40 UTC: \
          \"both may open for 2h please\".\n- {OWNER}, 2026-11-27: \"log each drop\".\n",
-        "\n".repeat(8)
+        "\n".repeat(10)
     );
     records.task("T-0014", "Door code list", &[("intake.md", &intake)]);
     records.task(
@@ -658,21 +658,18 @@ fn owns_its_quotes() -> Result<(Records, Decision), Box<dyn Error>> {
 
 /// test_a_copy_that_matches_more_terms_prints_as_the_ledger_row
 ///
-/// Red when the row keeps only its own rank: T-0158 matches 2 terms, the row's own text 1; and when the copy keeps
-/// its line: `:12` prints again.
+/// Red when the row keeps only its own rank: T-0158 matches 2 terms, the row's own text 1; and when the copy prints
+/// too, as `:12`.
 #[test]
 fn a_copy_that_matches_more_terms_prints_as_the_ledger_row() -> Outcome {
     let (records, added) = owns_its_quotes()?;
     let printed = records.recalled(&["2 hours", "DOC-PRNT-14", "previous"])?;
-    // Both intakes match 2 terms; the newer one ranks first, and the row takes the rank of its copy.
     assert_eq!(
-        printed.lines().take(5).collect::<Vec<_>>(),
+        printed.lines().collect::<Vec<_>>(),
         [
-            format!("{} [2 of 3 terms, 2 of 4 words]", added.line()).as_str(),
-            "T-0158 Manual (intake.md) [2 of 3 terms, 2 of 4 words]",
+            "T-0158 Manual (intake.md) [2 of 3 terms, 4 of 6 words]",
             &format!("    :1 - DOC-PRNT-14, previous: {OWNER}, 2026-11-30: \"manual should match\"."),
-            "T-0014 Door code list (intake.md) [2 of 3 terms, 2 of 4 words]",
-            &format!("    :13 - {OWNER}, 2026-11-27: \"log each drop\"."),
+            format!("{} [2 of 3 terms, 4 of 6 words]", added.line()).as_str(),
         ]
     );
     assert_eq!(printed.matches("both may open for 2h please").count(), 1, "{printed}");
@@ -697,9 +694,9 @@ fn a_superseded_rows_words_lead_to_the_row_that_replaced_it() -> Outcome {
     )?;
     let printed = records.recalled(&["2 hours", "DOC-PRNT-14", "previous"])?;
     assert_eq!(
-        printed.lines().take(2).collect::<Vec<_>>(),
+        printed.lines().skip(2).collect::<Vec<_>>(),
         [
-            format!("{} [2 of 3 terms, 2 of 4 words]", new.line()),
+            format!("{} [2 of 3 terms, 4 of 6 words]", new.line()),
             format!("    supersedes {}", added.line())
         ]
     );
@@ -1140,7 +1137,7 @@ fn recall_reads_docs_decisions_and_meetings_and_says_none() -> Outcome {
     let printed = records.recalled(&["nit"])?;
     assert!(
         printed.starts_with(&format!(
-            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :4 - **Amended** ({OWNER}, 2026-11-04)"
+            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :3 - **D-122 The tea break** ({OWNER}, 2026-11-01)"
         )),
         "{printed}"
     );
@@ -1358,25 +1355,94 @@ fn a_whole_question_finds_the_decision_among_long_files() -> Outcome {
     Ok(())
 }
 
+/// Of five records four carry the owner's words and the fifth is the best row without them; where one kind runs out the
+/// other fills its place. Break: order both kinds as one, and the short rows without a quote take every place.
+#[test]
+fn the_fifth_record_is_one_without_the_owners_words() -> Outcome {
+    let mut records = Records::new();
+    let said: String = (1..=6)
+        .map(|day| format!("- {OWNER}, 2026-12-0{day}, on the lift and its long cable: \"grease it on day {day}\".\n"))
+        .collect();
+    let plan = "| Lift | open |\n| Lift doors | open |\n";
+    records.task("T-0003", "Lift", &[("intake.md", &said), ("plan.md", plan)]);
+    let files = |limit: usize| -> Result<Vec<String>, Box<dyn Error>> {
+        let printed = records.best(limit, &["lift"], false)?;
+        let heads = printed.lines().filter(|line| line.starts_with("T-0003"));
+        Ok(heads
+            .map(|head| if head.contains("plan.md") { "plan" } else { "said" }.to_owned())
+            .collect())
+    };
+    assert_eq!(files(5)?, ["said", "said", "said", "said", "plan"]);
+    assert_eq!(
+        files(8)?,
+        ["said", "said", "said", "said", "plan", "said", "said", "plan"]
+    );
+    Ok(())
+}
+
+/// A row is found by its words whatever their endings. Break: compare the words as written.
+#[test]
+fn a_word_is_found_in_any_of_its_forms() -> Outcome {
+    let mut records = Records::new();
+    records.task(
+        "T-0004",
+        "Rota",
+        &[("plan.md", "- The clerk's deliveries stopped on Friday.\n")],
+    );
+    for asked in ["stopping", "stops", "delivery", "clerks"] {
+        let printed = records.recalled(&[asked])?;
+        assert!(printed.starts_with("T-0004 Rota (plan.md)"), "{asked}: {printed}");
+    }
+    Ok(())
+}
+
+/// A long record prints its first 750 characters in lines of 400 at most, and says how to read the rest; a code block
+/// stays in its item, its comment being no heading. Break: print the row as one line, or count the comment as a heading.
+#[test]
+fn a_long_record_is_cut_and_wrapped() -> Outcome {
+    let mut records = Records::new();
+    let item = format!(
+        "- Ladder: {}\n  ```sh\n  # up\n\n  climb\n  ```\n",
+        "one more rung ".repeat(80)
+    );
+    records.task(
+        "T-0005",
+        "Shed",
+        &[
+            ("plan.md", &item),
+            ("intake.md", "- Ladder.\n  ```sh\n# up\n\n  climb\n  ```\n"),
+        ],
+    );
+    let printed = records.recalled(&["ladder"])?;
+    let lines: Vec<&str> = printed.lines().collect();
+    assert_eq!(
+        lines[..2],
+        [
+            "T-0005 Shed (intake.md) [exact phrase]",
+            "    :1 - Ladder. ```sh # up climb ```"
+        ]
+    );
+    assert_eq!(lines[2], "T-0005 Shed (plan.md) [exact phrase]");
+    assert!(lines.iter().all(|line| line.chars().count() <= 400), "{printed}");
+    let text: usize = lines[3..lines.len() - 1]
+        .iter()
+        .map(|line| line.trim().chars().count())
+        .sum();
+    assert!((700..=752).contains(&text), "{text}: {printed}");
+    assert!(lines[lines.len() - 2].ends_with('…'), "{printed}");
+    assert!(
+        lines[lines.len() - 1].starts_with("…: cut there; the whole is `co recall <id>`"),
+        "{printed}"
+    );
+    Ok(())
+}
+
 /// A blank term counts for nothing, and a search with none is refused.
 #[test]
 fn recall_needs_a_term() {
     assert_eq!(
         Recall::new([" ", ""]).map(|_| ()).map_err(|r| r.to_string()),
         Err("recall needs a term".to_owned())
-    );
-}
-
-/// Red when terms too long to compile panic: a pasted text of 200,000 words is refused instead.
-#[test]
-fn recall_refuses_terms_too_long_to_compile() {
-    let pasted: String = (0..200_000).map(|n| format!("w{n} ")).collect();
-    let refused = Recall::new([pasted.as_str()]).map(|_| ()).map_err(|r| r.to_string());
-    assert!(
-        refused
-            .as_ref()
-            .is_err_and(|refusal| refusal.starts_with("recall's terms do not compile")),
-        "{refused:?}"
     );
 }
 

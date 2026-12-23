@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
+use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::post::Kept;
-use crate::cmd::hook::rules::ToolCall;
 
 /// How the answer of a refused call opens; its command follows.
 const OPENING: &str = "Permission to use ";

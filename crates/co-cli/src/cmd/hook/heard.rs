@@ -24,7 +24,7 @@ use regex::Regex;
 use thiserror::Error;
 
 use crate::Company;
-use crate::cmd::hook::rules::ToolCall;
+use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::shell::{Ran, Script};
 use crate::cmd::hook::triggers::{EXITED, Telling, Tellings, Told};
 

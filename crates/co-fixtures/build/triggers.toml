@@ -75,7 +75,9 @@ say = { live = true, line = "A pull request of the site is reviewed by the manag
 
 [[rule]]
 name = "rust"
+roles = ["developer"]
 when = ["rust"]
+say = { live = true, line = "The Rust rules:", file = "~/.claude/skills/rust-code-quality/SKILL.md" }
 deliver = [{ fact = "Read the Rust rules before you write Rust." }]
 
 [[rule]]

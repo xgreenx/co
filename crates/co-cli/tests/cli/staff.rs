@@ -192,7 +192,7 @@ impl Hall {
 }
 
 /// A manager off the staff reads the recall rule, its queue, the blocks it answers, what waits on the owner, and
-/// the owner's decisions in force on the open tasks, and is no standing member, so the Rust rules never reach it.
+/// the owner's decisions in force on the open tasks, and is no standing member.
 /// Break: list the blocks of every role; the architect's shows.
 #[test]
 fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
@@ -413,7 +413,7 @@ fn a_member_reads_its_card_while_a_task_log_does_not_read() -> Outcome {
     Ok(())
 }
 
-/// A manager on the staff reads a card and is told apart from the standing members, whose Rust rules it is not due.
+/// A manager on the staff reads a card and is told apart from the standing members.
 /// Break: take a manager on the staff for a standing member.
 #[test]
 fn a_manager_on_the_staff_manages_and_is_no_standing_member() -> Outcome {

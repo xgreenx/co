@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use co_cli::cmd::hook::rules::{ToolCall, ToolInput};
+use co_cli::cmd::hook::call::{ToolCall, ToolInput};
 use co_cli::cmd::hook::write::{LINE, WriteHook};
 use co_cli::{Company, Context};
 use co_core::{Build, Env, SystemClock};

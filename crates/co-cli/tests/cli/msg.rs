@@ -1182,21 +1182,20 @@ fn a_send_with_no_deadline_asks_with_it() {
     assert_eq!((outgoing.kind, outgoing.no_deadline), (Kind::Ask, true));
 }
 
-/// Break: print the sent line alone, and an answer that gives new work goes out as one that closes.
 #[test]
-fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() {
+fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
     let sent = || SentTo {
         id: id("M-0002"),
         to: vec![recipient("lead-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
     };
-    let answer = |resolved: Resolved, ask: bool| {
+    let answer = |resolved: Resolved, text: &str, ask: bool, notice: bool| {
         let member = Member::with(Scripted::new().then(&resolved));
         let send = Send {
             to: "lead-1".to_owned(),
-            body_file: body("answer", "main"),
-            notice: false,
+            body_file: body("answer", text),
+            notice,
             no_deadline: false,
             re: Some(id("M-0001")),
             ask,
@@ -1212,13 +1211,34 @@ fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() 
         );
         ran.out.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
     };
+    let unheld = "this answer asks; its reader is not held to it without --ask";
+    for text in [
+        "Yes. **Who takes it?**",
+        "Is it `main`?",
+        "Did you read https://example.com/pull/1?",
+        "They change in the other request, so please let that one merge first.",
+        "Done.\n- Tell me the head.",
+        "**Done.** Send me the count.",
+        "After you merge main in (https://example.com/pull/1), tell me the head.",
+        "It holds; and if it breaks, let me know.",
+    ] {
+        assert_eq!(answer(Resolved::Sent(sent()), text, false, false), [unheld], "{text}");
+        assert!(answer(Resolved::Sent(sent()), text, true, false).is_empty(), "{text}");
+        assert!(answer(Resolved::Sent(sent()), text, false, true).is_empty(), "{text}");
+    }
+    for text in [
+        "Merged, and every check passed.",
+        "The tests tell me that it holds.",
+        "The page is https://example.com/find?q=1 now.",
+        "`a ? b : c` stays.",
+        "```\nplease wait\n```\nis what it prints.",
+        "> Can you take it?\nTaken.",
+        "The button says \"please wait\" and \u{201c}ready?\u{201d} now.",
+    ] {
+        assert!(answer(Resolved::Sent(sent()), text, false, false).is_empty(), "{text}");
+    }
     assert_eq!(
-        answer(Resolved::Sent(sent()), false),
-        ["no answer comes back to it, and it starts no harness member's turn; new work or a question goes with --ask"]
-    );
-    assert_eq!(answer(Resolved::Sent(sent()), true), Vec::<String>::new());
-    assert_eq!(
-        answer(Resolved::Plain(sent()), false),
+        answer(Resolved::Plain(sent()), "Who takes it?", false, false),
         ["M-0001 is no message of lead-1's to you, so it went as a new message"]
     );
 }

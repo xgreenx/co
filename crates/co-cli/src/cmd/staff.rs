@@ -36,7 +36,6 @@ use std::sync::Arc;
 use crate::cmd::daemon::hearing::StoreHearing;
 use crate::cmd::env_file::EnvFile;
 use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::rules::Rules;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::staff::manager::ManagerCard;
 use crate::main_head::MainHead;
@@ -168,8 +167,7 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Card(card)) => {
                 let company = &ctx.company;
                 let home = company.records_home()?;
-                // Under `$HOME`, where `co hook post` reads the mark; the records home can be the user database's.
-                let rules = Rules::of(company.home()?);
+                // Under `$HOME`, where `co hook post` reads the marks; the records home can be the user database's.
                 let lines = Lines::of(company.home()?);
                 let main = company.main_checkout()?;
                 let desk = Desk {
@@ -196,15 +194,9 @@ impl CliCommand for StaffArgs {
                 }
                 if card.hook
                     && let Some(conversation) = StartInput::read().and_then(|input| input.session_id)
+                    && let Err(error) = lines.renew(&conversation, read.role.as_deref())
                 {
-                    if let Err(error) = lines.renew(&conversation, read.role.as_deref()) {
-                        tracing::warn!(%error, "co staff card: the conversation keeps the marks of its lines");
-                    }
-                    if read.standing
-                        && let Err(error) = rules.due(&conversation)
-                    {
-                        tracing::warn!(%error, "co staff card: the conversation is not marked due the Rust rules");
-                    }
+                    tracing::warn!(%error, "co staff card: the conversation keeps the marks of its lines");
                 }
                 Ok(ExitCode::SUCCESS)
             }
@@ -643,8 +635,8 @@ impl StartInput {
     }
 }
 
-/// What a session's card holds: its text, and whether the session is a standing member's, whose conversation the
-/// card's hook marks due the Rust rules.
+/// What a session's card holds: its text, and whether the session is a standing member's, whose shell the
+/// card's hook sets up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardText {
     /// What the session reads.

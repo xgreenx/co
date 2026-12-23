@@ -1,5 +1,6 @@
 //! `msg`: the company's messages, and the ringer that wakes their readers.
 
+mod asking;
 mod asks;
 mod filtered;
 mod inbox;

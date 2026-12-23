@@ -4,8 +4,8 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
+use co_cli::cmd::hook::call::ToolCall;
 use co_cli::cmd::hook::heard::{Firings, Heard, Step, Transcripts};
-use co_cli::cmd::hook::rules::ToolCall;
 use co_cli::cmd::hook::workplace::{Shown as By, Workplace};
 use co_core::{Home, PullRequestRef};
 use co_ledger::notes::{AnyOf, Event, On, Shown};

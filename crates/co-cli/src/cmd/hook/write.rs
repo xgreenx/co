@@ -16,8 +16,8 @@ use co_memory::MemoryToml;
 use serde::{Deserialize, Serialize};
 
 use crate::Context;
+use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::post::Event;
-use crate::cmd::hook::rules::ToolCall;
 use crate::cmd::hook::shell::Ran;
 
 /// The Claude projects' folder under a home.

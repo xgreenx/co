@@ -3,9 +3,9 @@
 //! The ledger is one log outside every task, `decisions/events.jsonl` on the tasks branch; `co decision add` appends a
 //! decision to it, and `co decision fix` a corrected time that every read applies over the decision's own row. A later
 //! row also says for whom a decision holds, or ends it; whether it holds is asked of a [`Moment`], never stored. `co
-//! recall` prints the decision or `docs/decisions.md` entry a bare id names first, whole, then searches the ledger with
-//! `docs/decisions.md`, the task files, meetings and the company's own texts, and with `--all` the messages
-//! and threads, by each term as a phrase and by its words, and prints the owner's lines from each hit.
+//! recall` prints the decision or `docs/decisions.md` entry a bare id names first, whole, then the best of the ledger,
+//! `docs/decisions.md` and the rows of the task files and meetings, with `--all` of the messages and threads too, by
+//! each term as a phrase and by its words: four with the owner's words, then one without.
 
 mod asker;
 mod near;
@@ -18,7 +18,7 @@ mod source;
 pub use asker::Asker;
 pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
 pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
-pub use recall::{Hit, Hits, Recall, Tier, Unit};
+pub use recall::{Hits, Numbered, Recall, Tier, Unit};
 pub use said::{Said, SaidError};
 pub use source::{Source, SourceError};
 

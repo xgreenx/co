@@ -15,10 +15,10 @@ use co_watch::power::PowerTold;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::post::{Conversation, GAP};
 use crate::cmd::hook::refused::Refusals;
-use crate::cmd::hook::rules::{Skill, ToolCall};
 use crate::cmd::hook::triggers::{Said, Table};
 
 /// The file that holds the role of the conversation's member: no rule's name, which holds no dot.
@@ -165,14 +165,6 @@ impl Lines {
     pub fn heard(&self, build: &Build, conversation: &Conversation, text: &str, mut room: HookRoom) -> Option<String> {
         let table = self.table(build, conversation)?;
         self.take(conversation, table.said_of(text), &mut room)
-    }
-
-    /// Whether a rule of `build` says `file` to `conversation`.
-    pub fn says(&self, build: &Build, conversation: &Conversation, file: &Path) -> bool {
-        self.table(build, conversation).is_some_and(|table| {
-            let mut files = table.said_files().filter_map(|said| said.file);
-            files.any(|said| self.home.join(said) == file)
-        })
     }
 
     /// The rules of `build` for the role of `conversation`'s member; none, logged, when the table does not read.
@@ -353,5 +345,19 @@ impl Lines {
     /// The folder of `conversation`.
     fn folder(&self, conversation: &Conversation) -> PathBuf {
         self.told.join(conversation.as_str())
+    }
+}
+
+/// A skill file's text.
+struct Skill(String);
+
+impl Skill {
+    /// The text past its frontmatter, the `---` block that names and describes the skill for a listing.
+    fn body(&self) -> &str {
+        self.0
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .map_or(self.0.as_str(), |(_, body)| body)
+            .trim_start()
     }
 }
