@@ -1,6 +1,7 @@
 //! The lines a conversation reads when it needs them: each rule of `build/triggers.toml` that says a line and
 //! is live adds it to the tool result or company message that fires it, once per conversation, again after a
-//! compaction; one result brings one line, the first in the table that was not said yet. A turn whose last
+//! compaction; one result brings one line, the first in the table that was not said yet. A rule that names a file says
+//! that file's text after its line, whole. A turn whose last
 //! words, in a conversation the owner reads, name a pull request without its link is told at the next prompt or tool
 //! result, each time.
 
@@ -15,10 +16,10 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::cmd::hook::mac::Mac;
-use crate::cmd::hook::post::Conversation;
+use crate::cmd::hook::post::{Conversation, GAP};
 use crate::cmd::hook::refused::Refusals;
-use crate::cmd::hook::rules::ToolCall;
-use crate::cmd::hook::triggers::Table;
+use crate::cmd::hook::rules::{Skill, ToolCall};
+use crate::cmd::hook::triggers::{Said, Table};
 
 /// The file that holds the role of the conversation's member: no rule's name, which holds no dot.
 const ROLE: &str = "member.role";
@@ -42,6 +43,10 @@ const BATTERY: &str = "battery.told";
 pub struct Lines {
     /// The folder of conversations.
     told: PathBuf,
+    /// The home folder, which holds the files the rules say.
+    home: PathBuf,
+    /// What is left of the hook's output for them.
+    room: HookRoom,
 }
 
 /// Why a mark did not read or write.
@@ -79,7 +84,14 @@ impl Lines {
     pub fn of(home: &Home) -> Lines {
         Lines {
             told: home.lines_told(),
+            home: home.path().to_owned(),
+            room: HookRoom::hook(),
         }
+    }
+
+    /// Within `room`, what is left of the hook's output.
+    pub fn within(self, room: HookRoom) -> Lines {
+        Lines { room, ..self }
     }
 
     /// Starts the conversation `claude` over, as when it opens or was compacted: every line can come again. `role` is
@@ -103,7 +115,8 @@ impl Lines {
     }
 
     /// What to add for `calls`: the line the last reply owes `conversation`, the one `mac`'s power does, then
-    /// the one of each call. A table that does not read adds nothing, logged.
+    /// the one of each call, which waits for a later call when it does not fit the room left. A table that does
+    /// not read adds nothing, logged.
     pub fn added(&self, build: &Build, conversation: &Conversation, calls: &[&ToolCall], mac: &Mac<'_>) -> Vec<String> {
         let mut added: Vec<String> = self.owed(conversation).into_iter().collect();
         if calls.is_empty() {
@@ -116,8 +129,13 @@ impl Lines {
                     Err(error) => tracing::warn!(%error, "co hook: the battery's mark did not write"),
                 }
             }
+            let mut room = self.room;
+            for line in &added {
+                room.take(&format!("{line}{GAP}"));
+            }
             for call in calls {
-                if let Some(line) = self.take(&table, conversation, call, mac.disk) {
+                self.read(&table, conversation, call);
+                if let Some(line) = self.take(conversation, table.said_on(call, mac.disk), &mut room) {
                     added.push(line);
                     continue;
                 }
@@ -144,13 +162,17 @@ impl Lines {
     }
 
     /// The line a company message in `text` fires, which reaches `conversation` with it, when it fits `room`.
-    pub fn heard(&self, build: &Build, conversation: &Conversation, text: &str, room: HookRoom) -> Option<String> {
+    pub fn heard(&self, build: &Build, conversation: &Conversation, text: &str, mut room: HookRoom) -> Option<String> {
         let table = self.table(build, conversation)?;
-        let fits = |(_, line): &(&str, &str)| {
-            let mut room = room;
-            room.take(line)
-        };
-        self.first(conversation, table.said_of(text).filter(fits))
+        self.take(conversation, table.said_of(text), &mut room)
+    }
+
+    /// Whether a rule of `build` says `file` to `conversation`.
+    pub fn says(&self, build: &Build, conversation: &Conversation, file: &Path) -> bool {
+        self.table(build, conversation).is_some_and(|table| {
+            let mut files = table.said_files().filter_map(|said| said.file);
+            files.any(|said| self.home.join(said) == file)
+        })
     }
 
     /// The rules of `build` for the role of `conversation`'s member; none, logged, when the table does not read.
@@ -162,10 +184,17 @@ impl Lines {
             .map(|table| table.for_role(role.as_deref()))
     }
 
-    /// The line of `table`'s first live rule that `call` fires and `conversation` was not told yet, now told. Free
-    /// disk space is that of `disk`.
-    pub fn take(&self, table: &Table, conversation: &Conversation, call: &ToolCall, disk: &Path) -> Option<String> {
-        self.first(conversation, table.said_on(call, disk))
+    /// Counts each rule of `table` whose file `call` read itself as told, so `conversation` holds one copy.
+    pub fn read(&self, table: &Table, conversation: &Conversation, call: &ToolCall) {
+        let read = |said: &Said<'_>| said.file.is_some_and(|file| call.reads_skill(file));
+        if call.error.is_some() {
+            return;
+        }
+        for said in table.said_files().filter(read) {
+            if let Err(error) = self.mark(conversation, said.rule) {
+                tracing::warn!(%error, "co hook: a line's mark did not write");
+            }
+        }
     }
 
     /// What `power` owes `conversation`: on the battery, the line of the step it is at, once each outage; with power,
@@ -190,17 +219,49 @@ impl Lines {
         Ok(Some(format!("{line} {outage}")))
     }
 
-    /// The first line of `said`, rules by name with their lines, that `conversation` was not told yet, now told. A mark
-    /// that does not write adds nothing, logged with its path.
-    fn first<'t>(&self, conversation: &Conversation, said: impl Iterator<Item = (&'t str, &'t str)>) -> Option<String> {
-        for (rule, line) in said {
-            match self.mark(conversation, rule) {
-                Ok(true) => return Some(line.to_owned()),
+    /// The first of `said` that `conversation` was not told yet and that fits `room`, now told. A mark that does not
+    /// write adds nothing, logged with its path.
+    pub fn take<'t>(
+        &self,
+        conversation: &Conversation,
+        said: impl Iterator<Item = Said<'t>>,
+        room: &mut HookRoom,
+    ) -> Option<String> {
+        for said in said {
+            if self.folder(conversation).join(said.rule).exists() {
+                continue;
+            }
+            let text = self.text(&said);
+            if !room.take(&format!("{text}{GAP}")) {
+                continue;
+            }
+            match self.mark(conversation, said.rule) {
+                Ok(true) => return Some(text),
                 Ok(false) => {}
                 Err(error) => tracing::warn!(%error, "co hook: a line's mark did not write"),
             }
         }
         None
+    }
+
+    /// The line of `said` with its file's text. A file that does not read, or that no hook's output holds, is named
+    /// instead.
+    fn text(&self, said: &Said<'_>) -> String {
+        let line = said.line;
+        let Some(file) = said.file.map(|file| self.home.join(file)) else {
+            return line.to_owned();
+        };
+        let whole = match fs::read_to_string(&file) {
+            Ok(text) => format!("{line}\n\n{}", Skill(text).body()),
+            Err(error) => {
+                tracing::warn!(file = %file.display(), %error, "co hook: a rule's file did not read");
+                return format!("{line} The file {} did not read.", file.display());
+            }
+        };
+        match HookRoom::hook().take(&format!("{whole}{GAP}")) {
+            true => whole,
+            false => format!("{line} Read it whole: {}", file.display()),
+        }
     }
 
     /// Counts a failure of the command `call` ran, up to two in a row. The first one

@@ -1,4 +1,7 @@
 # The sample company's trigger rules: when each fires, and the line it says or the fact it delivers.
+#
+# A rule can add a text file to its line: `say = { live = true, line = "The rules:", file = "~/rules/rust.md" }`. A
+# conversation gets the file whole, once, at a call or a company message that fires the rule.
 
 # The commands whose failure is no news.
 tried = ["co", "cargo", "grep", "ls", "git diff", "git merge"]
