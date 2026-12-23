@@ -229,23 +229,13 @@ impl Heard {
                 vec![Plain::of(&words.join(" "))]
             }
         };
-        let by_tool = call.written().map(|path| path.to_string_lossy().into_owned());
-        let written = by_tool
-            .into_iter()
-            .chain(
-                ran.iter()
-                    .flat_map(|Inner { ran, .. }| ran.written().into_iter().chain(ran.edited()))
-                    .filter(|path| !path.starts_with("/dev/"))
-                    .map(str::to_owned),
-            )
-            .chain(given.command.iter().flat_map(|line| scripted(line, &ran)));
         // A refused call showed nothing, so its refusal counts whatever it would have read.
         let refused = call.error.as_deref().is_some_and(|error| !error.starts_with(EXITED));
         let only_reads = given.command.is_some() && ran.iter().all(|inner| inner.ran.reads());
         Heard {
             calls,
             speaking: speaking.into_iter().map(Plain::from).collect(),
-            written: written.map(|path| Plain::of(&path)).collect(),
+            written: call.files_written(&ran).iter().map(|path| Plain::of(path)).collect(),
             answer: call
                 .answered()
                 .filter(|_| refused || !only_reads)
@@ -444,6 +434,19 @@ fn scripted(line: &str, ran: &[Inner]) -> Vec<String> {
 }
 
 impl ToolCall {
+    /// The path of each file it wrote, as the call spells it: by its tool, or by the commands `ran` of its Bash line and
+    /// the Python script that line holds.
+    pub(crate) fn files_written(&self, ran: &[Inner]) -> Vec<String> {
+        let by_tool = self.written().map(|path| path.to_string_lossy().into_owned());
+        let by_shell = ran
+            .iter()
+            .flat_map(|Inner { ran, .. }| ran.written().into_iter().chain(ran.edited()))
+            .filter(|path| !path.starts_with("/dev/"))
+            .map(str::to_owned);
+        let by_script = self.tool_input.command.iter().flat_map(|line| scripted(line, ran));
+        by_tool.into_iter().chain(by_shell).chain(by_script).collect()
+    }
+
     /// What it printed or failed with; none for a tool that ran no command and did not fail, which a hook sees no text of.
     fn answered(&self) -> Option<String> {
         if let Some(error) = &self.error {
