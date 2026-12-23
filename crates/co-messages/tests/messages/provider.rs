@@ -40,7 +40,7 @@ impl CommandRunner for Answers {
 
 /// What the `id_token` of an answer says.
 #[derive(Clone, Serialize)]
-struct Says {
+pub(crate) struct Says {
     iss: &'static str,
     aud: Aud,
     exp: i64,
@@ -82,7 +82,7 @@ fn trip(errand: Errand) -> Trip {
     }
 }
 
-fn back(errand: Errand) -> Returns {
+pub(crate) fn back(errand: Errand) -> Returns {
     Returns {
         trip: trip(errand),
         state: pass("a"),
@@ -90,7 +90,7 @@ fn back(errand: Errand) -> Returns {
     }
 }
 
-fn says() -> Says {
+pub(crate) fn says() -> Says {
     let now: jiff::Timestamp = NOW.parse().expect("a moment");
     Says {
         iss: "https://id.example",
@@ -103,9 +103,10 @@ fn says() -> Says {
 }
 
 /// The page's side, with the page's secret at the provider in a folder of its own.
-struct Page {
-    providers: Providers,
-    _folder: TempDir,
+pub(crate) struct Page {
+    pub(crate) providers: Providers,
+    /// The folder of its secret.
+    pub(crate) secrets: TempDir,
 }
 
 impl Page {
@@ -128,11 +129,11 @@ impl Page {
                 }),
                 clock: Arc::new(Hands(Mutex::new(NOW.parse().expect("a moment")))),
             },
-            _folder: folder,
+            secrets: folder,
         }
     }
 
-    fn told(says: &Says) -> Page {
+    pub(crate) fn told(says: &Says) -> Page {
         let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(says).expect("the claims"));
         let token = Token {
             id_token: format!("e30.{claims}.c2ln"),
