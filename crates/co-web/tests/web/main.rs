@@ -944,14 +944,18 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
     });
 }
 
-/// Break: keep the copies when the marks move, and a page that a change woke draws what stood before it.
+/// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
+/// or copy what is read before a press, and one that was refused as changed is offered the same mark again.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
     let standing = Standing {
         tasks: Vec::new(),
         unread: 0,
     };
-    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
+    let company = Company::default()
+        .replies::<TasksRoute>(&Reply::Answer(standing))
+        .replies::<ReadListRoute>(&refused);
     let (daemon, asks, reply) = Waits::new(company.clone());
     let page = Page::of(daemon);
     let reads = || {
@@ -972,6 +976,9 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         let woken = scope.spawn(|| page.get(&follows(1)));
         asks.recv().expect("the next ask");
         assert_eq!(reads(), 1);
+        page.get("/answers/press.ask?items=4");
+        page.get("/answers/press.ask?items=4");
+        assert_eq!(company.asked::<ReadListRoute>().len(), 2);
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
         woken.join().expect("a page");
         assert_eq!(reads(), 1, "read again after the change");
