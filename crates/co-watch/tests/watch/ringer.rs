@@ -1973,7 +1973,9 @@ fn a_hold_right_before_a_wakes_pid_is_saved_ends_it() {
     *bench.launch.pid.lock().unwrap() = Some(4242);
     *bench.launch.before.lock().unwrap() = Some(Box::new(before));
     // A claude no one asks to end ends by itself, which gives the turn below its event.
-    *bench.launch.meanwhile.lock().unwrap() = Some(Box::new(move || drop(ends.recv_timeout(HEARD_WITHIN))));
+    *bench.launch.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        ends.recv_timeout(HEARD_WITHIN).ok();
+    }));
     ringing.turn();
     held.recv_timeout(HEARD_WITHIN).unwrap();
     ringing.turn();
