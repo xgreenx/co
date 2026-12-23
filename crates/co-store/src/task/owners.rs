@@ -260,7 +260,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             Who::Merge if outside => held.push(format!("{url} waits on its outside author's merge")),
             Who::Merge => {
                 let state = moves.merges.state(url);
-                match Self::merge_stop(url, state.as_ref()) {
+                match Self::merge_stop(state.as_ref()) {
                     Some(Stop::Rests(rest)) => held.push(format!("{url} {rest}")),
                     Some(Stop::Authors(fix)) => found.push(Found::new(&developer, format!("{url}: {fix}"), url)),
                     None => match moves.merges.owner(url, state.as_ref()) {
@@ -324,12 +324,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
 
     /// What keeps GitHub's merge button from working on an approved PR, when its author or nobody can act on it; none
     /// for the merge owner's move, or for [`Merges::owner`] to judge an approval GitHub still needs. A draft is its
-    /// author's, whoever merges it. A PR whose base is another open
-    /// PR's head waits on that PR: merged now, it would land in that PR's branch. GitHub reports BEHIND only where a
-    /// branch rule requires an up-to-date branch, the one case a PR merges main. `rebaseable` is false only
-    /// for a PR GitHub cannot rebase in a repo that merges by rebase alone, and counts once GitHub has computed the
-    /// state: while it reads UNKNOWN, `canBeRebased` is false too.
-    fn merge_stop(url: &str, state: Option<&MergeState>) -> Option<Stop> {
+    /// author's, whoever merges it. A PR whose base is another open PR's head waits on that PR: merged now, it would
+    /// land in that PR's branch. GitHub reports BEHIND only where a branch rule requires an up-to-date branch, the one
+    /// case a PR merges main. `rebaseable` is false only for a PR GitHub cannot rebase in a repo that merges by rebase
+    /// alone, and counts once GitHub has computed the state: while it reads UNKNOWN, `canBeRebased` is false too.
+    fn merge_stop(state: Option<&MergeState>) -> Option<Stop> {
         let state = state?;
         let settled = match state.state {
             PrState::Merged => Some("merged"),
