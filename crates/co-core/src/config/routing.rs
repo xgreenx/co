@@ -108,6 +108,12 @@ impl Routing {
         Ok(Route { name, answers, agree })
     }
 
+    /// Whether a review group of any PR holds `role`.
+    pub fn reviews(&self, role: &str) -> bool {
+        let groups = self.always.iter().chain(self.importance.values().flatten());
+        groups.flatten().any(|reviewer| reviewer == role)
+    }
+
     /// The review groups a PR of `repo` changing `files` needs.
     pub fn review_groups(&self, repo: &str, files: &[String]) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
