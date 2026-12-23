@@ -59,7 +59,7 @@ test('every kind has a full body and a light one, within what a picture may cost
 // Break: take the narrow side, `Math.min(1, flat)`.
 test('a flat limb is as thick as its broad side', () => {
   const body = new Body(1, 0)
-  body.tube({ at: [[0, 0, 0, 0.1], [1, 0, 0, 0.1]], flat: 4 })
+  body.tube({ at: [[0, 0, 0, 0.1], [1, 0, 0, 0.1]], flat: 4, sides: 12 })
   const { position, limb } = body.list
   const broad = Math.max(...position.filter((_, i) => i % 3 > 0).map(Math.abs))
   expect(broad).toBeCloseTo(0.4, 2)
