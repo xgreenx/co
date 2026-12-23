@@ -17,6 +17,7 @@ use co_review::plan::{HandFile, Rewrite};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
 use co_store::task::{LoadError, NoCarry, Tasks};
+use serde::Serialize;
 
 /// The repo a two-repo task adds to the company's: the owner merges there and moves its bases.
 pub(crate) const SECOND_REPO: &str = "acme/infra";
@@ -205,14 +206,42 @@ impl Desk {
     }
 }
 
+/// A row of `[[gate.merge.asked]]`.
+#[derive(Serialize)]
+struct Asked {
+    repos: Vec<&'static str>,
+    globs: Vec<&'static str>,
+    role: &'static str,
+    check: &'static str,
+}
+
+/// `[gate.merge]`, as approvals.toml writes it.
+#[derive(Serialize)]
+struct Table {
+    opener: BTreeMap<&'static str, &'static str>,
+    merger: BTreeMap<&'static str, &'static str>,
+    method: BTreeMap<&'static str, &'static str>,
+    retargeter: BTreeMap<&'static str, &'static str>,
+    routine: BTreeMap<&'static str, Vec<&'static str>>,
+    asked: Vec<Asked>,
+}
+
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
+/// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`.
 fn merges() -> Outcome<MergeTable> {
-    let table = BTreeMap::from([
-        ("opener", BTreeMap::from([("*", "app")])),
-        ("merger", BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)])),
-        ("method", BTreeMap::from([("*", "rebase"), (REPO, "squash")])),
-        ("retargeter", BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)])),
-    ]);
+    let table = Table {
+        opener: BTreeMap::from([("*", "app")]),
+        merger: BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)]),
+        method: BTreeMap::from([("*", "rebase"), (REPO, "squash")]),
+        retargeter: BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)]),
+        routine: BTreeMap::from([(SECOND_REPO, vec!["docs/**"])]),
+        asked: vec![Asked {
+            repos: vec![SECOND_REPO],
+            globs: vec!["live/**"],
+            role: "team-lead",
+            check: "on-testnet",
+        }],
+    };
     Ok(serde_json::from_str(&serde_json::to_string(&table)?)?)
 }
 
