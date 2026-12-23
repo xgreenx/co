@@ -152,10 +152,7 @@ impl OpenTasks {
         let held = held.and_then(|held| held.get(&head.id)).map_or(&[][..], Vec::as_slice);
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
-            goal: intake
-                .as_deref()
-                .and_then(goal)
-                .and_then(|goal| reader.line(goal, &head.repos)),
+            goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
             step: head.step,
             orbit: head.place.map(|place| place.orbit),
             placed: head.place.map(|place| place.since),
@@ -197,6 +194,17 @@ impl Head {
 }
 
 impl Reader {
+    /// The first sentence of the goal `intake`, the `intake.md` of the task of `head`, gives; none where it gives none,
+    /// or where any sentence of it names what the page never shows.
+    fn goal(&self, head: &Head, intake: &str) -> Option<Line> {
+        let goal = intake.lines().find_map(|line| line.strip_prefix("- **Goal**:"))?.trim();
+        if goal.is_empty() || self.screen.names([head.id.as_str(), goal], &head.repos) {
+            return None;
+        }
+        let end = goal.find(". ").map_or(goal.len(), |at| at + 1);
+        self.line(&goal[..end], &head.repos)
+    }
+
     /// The open rows of `plan`, the plan of the task of `head`, and how many of its rows are done. A row that names what
     /// the page never shows is in neither.
     fn rows(&self, head: &Head, plan: &Plan) -> (Vec<OpenRow>, Option<Filled>) {
@@ -240,11 +248,4 @@ impl Reader {
             on_hold: row.on_hold().and_then(|state| self.line(state, repos)),
         }
     }
-}
-
-/// The first sentence of the goal an `intake.md` gives; none where it gives none.
-fn goal(intake: &str) -> Option<&str> {
-    let goal = intake.lines().find_map(|line| line.strip_prefix("- **Goal**:"))?.trim();
-    let end = goal.find(". ").map_or(goal.len(), |at| at + 1);
-    Some(&goal[..end]).filter(|goal| !goal.is_empty())
 }

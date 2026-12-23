@@ -156,3 +156,18 @@ fn what_the_list_holds_is_missing_and_uncounted() {
     );
     assert_eq!(tasks[0].goal, None);
 }
+
+/// A goal is judged whole before its first sentence is taken, together with its task: one that names a listed task or
+/// row only later is none. Break: judge the first sentence, or judge it without the task.
+#[test]
+fn a_goal_that_names_a_listed_thing_later_is_missing() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    let goal = |text: &str| format!("- **Goal**: The shop gets a second till. {text}\n");
+    page.write("T-0001", "intake.md", &goal("First use: T-0008."));
+    page.write("T-0004", "intake.md", &goal("Then its row Prices."));
+
+    let tasks = page.standing();
+
+    assert_eq!(texts(tasks.iter().map(|task| &task.goal)), ["-", "-"]);
+}
