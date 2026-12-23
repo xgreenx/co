@@ -28,8 +28,8 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 
 use crate::Context;
+use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::heard::commands;
-use crate::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::shell::{Ran, Then};
 
 /// The trigger table's name in the build folder.
@@ -836,9 +836,7 @@ impl Call {
 
     /// Whether its output went to a file.
     fn went_to_a_file(&self) -> bool {
-        let response = self.tool.tool_response.as_ref();
-        response.is_some_and(|response| response.persisted_output_path.is_some())
-            || self.output().starts_with(PERSISTED)
+        self.tool.went_to_a_file() || self.output().starts_with(PERSISTED)
     }
 
     /// All it printed: a failed call's error, else its output and its standard error.

@@ -1,60 +1,14 @@
-//! The Rust rules a standing member's conversation reads once. `co staff card --hook` marks the conversation
-//! due when it starts and after each compaction; its first tool call on a `.rs` file takes the mark, and `co hook post`
-//! adds the rust-code-quality skill to that call's result. The owner's and the manager's sessions are never marked.
+//! A tool call as Claude Code's hook input holds it: the tool, what it was given and what it answered, and what the
+//! call read, wrote and printed.
 
 use std::ffi::OsStr;
-use std::fmt;
-use std::fs::{self, DirBuilder};
-use std::io;
-use std::os::unix::fs::DirBuilderExt;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::Path;
 
-use co_core::Home;
-use co_core::company::OWNER;
 use co_messages::envelope::MessageId;
-use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::cmd::hook::post::Conversation;
-
-/// What heads the rules in the tool result.
-pub struct Heading;
-
-impl fmt::Display for Heading {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{OWNER}'s Rust rules, which every change and review of Rust in this conversation follows: \
-             `~/.claude/skills/rust-code-quality/SKILL.md`, loaded here at the first tool call on a `.rs` file, so it \
-             needs no read of its own:"
-        )
-    }
-}
-
-/// The marks of the conversations due the rules, and the skill that holds them.
-pub struct Rules {
-    /// The folder of marks, one empty file per conversation.
-    due: PathBuf,
-    /// The skill.
-    skill: PathBuf,
-}
-
-/// Why a conversation was not marked, or its mark or the skill did not read.
-#[derive(Debug, Error)]
-pub enum RulesError {
-    /// The session names a conversation no file may be named by.
-    #[error("the session's conversation {0:?} names no file")]
-    Named(String),
-    /// A file did not read or write.
-    #[error("{path}: {error}")]
-    Io {
-        /// The file.
-        path: PathBuf,
-        /// What failed.
-        error: io::Error,
-    },
-}
+use crate::cmd::hook::shell::{Ran, Then};
 
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
 /// that name the files it touched.
@@ -212,9 +166,9 @@ impl ToolCall {
         named || globbed || ran || given.kind.as_deref() == Some("rust") || self.diffs_rust()
     }
 
-    /// Whether the call reads the skill `file`: a Read of it, a command naming it, or the Skill tool loading its
-    /// folder. Paths compare by their last two parts, the folder and the file, as `~`, `$HOME` and an absolute path
-    /// all name it.
+    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose output stays in the
+    /// result, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
+    /// as `~`, `$HOME` and an absolute path all name it.
     pub fn reads_skill(&self, file: &Path) -> bool {
         let tail = |path: &Path| {
             let parts = path.components().rev().take(2);
@@ -222,10 +176,26 @@ impl ToolCall {
         };
         let wanted = tail(file);
         let named = |path: &str| tail(Path::new(path)) == wanted;
-        let folder = file.parent().and_then(Path::file_name).and_then(OsStr::to_str);
         let given = &self.tool_input;
-        let loaded = self.tool_name == "Skill" && given.skill.as_deref().is_some_and(|skill| Some(skill) == folder);
-        given.file_path.as_deref().is_some_and(named) || given.words().any(named) || loaded
+        match self.tool_name.as_str() {
+            "Read" => given.file_path.as_deref().is_some_and(named),
+            "Skill" => {
+                let folder = file.parent().and_then(Path::file_name).and_then(OsStr::to_str);
+                given.skill.as_deref().is_some_and(|skill| Some(skill) == folder)
+            }
+            _ if self.went_to_a_file() => false,
+            _ => given.command.as_deref().map(Ran::all).is_some_and(|ran| {
+                let shown = |ran: &Ran| ran.program == "cat" && ran.into.is_empty() && ran.then != Then::Pipe;
+                ran.iter()
+                    .any(|ran| shown(ran) && ran.args.iter().any(|arg| named(arg)))
+            }),
+        }
+    }
+
+    /// Whether the output was too long for the conversation, which holds its start alone.
+    pub fn went_to_a_file(&self) -> bool {
+        let response = self.tool_response.as_ref();
+        response.is_some_and(|response| response.persisted_output_path.is_some())
     }
 
     /// Whether the call printed a diff that touches a `.rs` file.
@@ -242,115 +212,5 @@ impl ToolCall {
                 header && line.trim_end().ends_with(".rs")
             })
         })
-    }
-}
-
-impl Rules {
-    /// The marks and skill under `home`.
-    pub fn of(home: &Home) -> Rules {
-        Rules {
-            due: home.rules_due(),
-            skill: home.rust_rules(),
-        }
-    }
-
-    /// Marks the conversation `claude` due: an empty `0600` file in a `0700` folder, created never through a link. A
-    /// home without the skill has no rules, so it marks none.
-    pub fn due(&self, claude: &str) -> Result<(), RulesError> {
-        let conversation: Conversation = claude.parse().map_err(|_| RulesError::Named(claude.to_owned()))?;
-        if matches!(self.skill.try_exists(), Ok(false)) {
-            return Ok(());
-        }
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.due)
-            .map_err(|error| RulesError::Io {
-                path: self.due.clone(),
-                error,
-            })?;
-        let mark = self.mark(&conversation);
-        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        rustix::fs::open(&mark, flags, Mode::from_raw_mode(0o600))
-            .map(drop)
-            .map_err(|errno| RulesError::Io {
-                path: mark,
-                error: errno.into(),
-            })
-    }
-
-    /// Whether `conversation` is due the rules. A mark that does not read is none, logged with its path.
-    pub fn is_due(&self, conversation: &Conversation) -> bool {
-        let mark = self.mark(conversation);
-        match fs::symlink_metadata(&mark) {
-            Ok(_) => true,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => {
-                let error = RulesError::Io { path: mark, error };
-                tracing::warn!(%error, "co hook post: the Rust rules' mark did not read");
-                false
-            }
-        }
-    }
-
-    /// The rules to add to the result of `call`, taken once: none unless `conversation` is due and the call touched
-    /// Rust. A call that reads the skill itself takes the mark and adds nothing, so the conversation holds one copy. A
-    /// skill that does not read adds nothing and leaves the mark for a later call, logged with its path; of two calls
-    /// at once, the one that takes the mark adds the rules.
-    pub fn take(&self, conversation: &Conversation, call: &ToolCall) -> Option<String> {
-        if call.reads_skill(&self.skill) {
-            self.took(conversation);
-            return None;
-        }
-        if !call.touches_rust() {
-            return None;
-        }
-        let skill = match fs::read_to_string(&self.skill) {
-            Ok(text) => Skill(text),
-            Err(error) => {
-                let error = RulesError::Io {
-                    path: self.skill.clone(),
-                    error,
-                };
-                tracing::warn!(%error, "co hook post: the Rust rules did not read");
-                return None;
-            }
-        };
-        self.took(conversation)
-            .then(|| format!("{Heading}\n\n{}", skill.body()))
-    }
-
-    /// Whether this call took `conversation`'s mark: false when another took it first, or, logged, when it did not
-    /// go.
-    fn took(&self, conversation: &Conversation) -> bool {
-        let mark = self.mark(conversation);
-        match fs::remove_file(&mark) {
-            Ok(()) => true,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => {
-                let error = RulesError::Io { path: mark, error };
-                tracing::warn!(%error, "co hook post: the Rust rules' mark did not go");
-                false
-            }
-        }
-    }
-
-    /// The mark of `conversation`.
-    fn mark(&self, conversation: &Conversation) -> PathBuf {
-        self.due.join(conversation.as_str())
-    }
-}
-
-/// A skill file's text.
-pub(crate) struct Skill(pub(crate) String);
-
-impl Skill {
-    /// The text past its frontmatter, the `---` block that names and describes the skill for a listing.
-    pub(crate) fn body(&self) -> &str {
-        self.0
-            .strip_prefix("---\n")
-            .and_then(|rest| rest.split_once("\n---\n"))
-            .map_or(self.0.as_str(), |(_, body)| body)
-            .trim_start()
     }
 }

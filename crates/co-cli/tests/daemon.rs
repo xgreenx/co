@@ -22,7 +22,7 @@ use std::time::Duration;
 use co_cli::Company;
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::env_file::EnvFile;
-use co_cli::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
+use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
@@ -1260,7 +1260,7 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
 #[test]
 fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next_result() {
     let lab = Lab::open();
-    let rules = Home::at(lab.home.path()).rust_rules();
+    let rules = lab.home.path().join(".claude/skills/rust-code-quality/SKILL.md");
     fs::create_dir_all(rules.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&rules, "- No `unwrap`.\n".repeat(400)).unwrap_or_else(|e| panic!("{e}"));
@@ -1385,18 +1385,15 @@ struct PostToolUse<'a> {
     call: ToolCall,
 }
 
-/// `co staff card --hook` marks the conversation its SessionStart input names due the Rust rules, for a standing
-/// member, never a manager or a session off the staff;
-/// `co hook post` adds them to that conversation's first tool call on a `.rs` file, past the skill's frontmatter, and
-/// once; the card after a compaction marks it again, and a new conversation's rules come beside the down daemon's
-/// failure.
-/// Break: mark at every card; the off-staff session's Rust call adds the rules.
-/// Break: mark the conversation the process walk finds; the member's Rust call adds nothing.
-/// Break: add the rules only beside an answer of the daemon; with the daemon down the member's Rust call adds nothing.
+/// The table's `rust` rule says a file to developers alone: `co staff card --hook` keeps the role of the conversation
+/// its SessionStart input names, and `co hook post` adds the file to that conversation's first call on Rust, once, again
+/// after a compaction, and beside the failure of a daemon that is down.
+/// Break: keep the role of the conversation the process walk finds; the member's Rust call adds nothing.
+/// Break: add the line only beside an answer of the daemon; with the daemon down the member's Rust call adds nothing.
 #[test]
-fn a_standing_member_s_conversation_reads_the_rust_rules_at_its_first_rust_call() {
+fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     let lab = Lab::open();
-    let skill = Home::at(lab.home.path()).rust_rules();
+    let skill = lab.home.path().join(".claude/skills/rust-code-quality/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&skill, "---\nname: rust-code-quality\n---\n- No `unwrap`.\n").unwrap_or_else(|e| panic!("{e}"));

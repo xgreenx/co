@@ -11,11 +11,11 @@ use co_core::{Home, HookRoom, Refusal};
 use serde::Deserialize;
 
 use crate::Context;
+use crate::cmd::hook::call::{ToolCall, ToolInput};
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
 use crate::cmd::hook::post::{Event, GAP, Output, PostInput};
-use crate::cmd::hook::rules::{ToolCall, ToolInput};
 
 /// The variable that sets how many characters of a command's output Claude Code keeps.
 pub const LIMIT: &str = "BASH_MAX_OUTPUT_LENGTH";
