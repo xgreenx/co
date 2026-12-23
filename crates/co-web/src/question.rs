@@ -93,11 +93,19 @@ impl Question {
     pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
         let fields = Fields::read(query)?;
         match self {
-            Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon, DEADLINE)),
-            Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon, DEADLINE)),
+            Question::Tasks => fields
+                .none()
+                .and_then(|ask| answer::<TasksRoute>(&ask, daemon, DEADLINE)),
+            Question::Waits => fields
+                .none()
+                .and_then(|ask| answer::<WaitsRoute>(&ask, daemon, DEADLINE)),
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon, DEADLINE)),
-            Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon, DEADLINE)),
-            Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon, DEADLINE)),
+            Question::Traffic => fields
+                .ask()
+                .and_then(|ask| answer::<TrafficRoute>(&ask, daemon, DEADLINE)),
+            Question::Switches => fields
+                .none()
+                .and_then(|ask| answer::<SwitchesRoute>(&ask, daemon, DEADLINE)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
             Question::ReadList => answer::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }

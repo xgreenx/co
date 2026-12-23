@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::button::{Sent, Stand};
+use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
 use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
@@ -620,7 +620,10 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let own = format!("{}Press-Pass: {pass}\r\n", cookie());
     let mark = "e".repeat(64);
     let end = r#"{"send":"end","list":3}"#;
-    for body in [&format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#), end] {
+    for body in [
+        &format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#),
+        end,
+    ] {
         let answer = page.post("/press", &own, body);
         assert_eq!(answer.status, "HTTP/1.1 200 OK", "{body}");
         let became: Stand = serde_json::from_str(&answer.body).expect("where the button stands");
@@ -639,7 +642,11 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
         (twice.as_str(), end, "400 Bad Request"),
         (own.as_str(), "", "400 Bad Request"),
         (own.as_str(), r#"{"send":"merge","item":4}"#, "400 Bad Request"),
-        (own.as_str(), r#"{"send":"end","list":3,"browser":"mine"}"#, "400 Bad Request"),
+        (
+            own.as_str(),
+            r#"{"send":"end","list":3,"browser":"mine"}"#,
+            "400 Bad Request",
+        ),
     ] {
         let answer = page.post("/press", headers, body);
         assert_eq!(answer.status, format!("HTTP/1.1 {status}"), "{headers} {body}");
@@ -671,7 +678,14 @@ fn the_items_of_a_list_are_asked_about_in_the_order_they_were_chosen() {
     let page = Page::of(company.clone());
     page.get("/answers/press.ask?items=4%2C2,7");
     assert_eq!(company.asked::<ReadListRoute>(), [[4, 2, 7]]);
-    for query in ["", "?items=", "?items=4,x", "?items=4,,2", "?items=-1", "?items=4&mark=a"] {
+    for query in [
+        "",
+        "?items=",
+        "?items=4,x",
+        "?items=4,,2",
+        "?items=-1",
+        "?items=4&mark=a",
+    ] {
         let answer = page.get(&format!("/answers/press.ask{query}"));
         assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{query}");
     }
