@@ -4,6 +4,7 @@ pub mod hearing;
 pub mod managers;
 pub mod now;
 pub mod present;
+pub mod pressing;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
@@ -75,6 +76,7 @@ use super::listening::Listening;
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
 use present::Present;
+use pressing::Tended;
 use routes::Routes;
 use spent::TallySpending;
 use staffed::StoreStaffed;
@@ -190,6 +192,8 @@ pub struct Started {
     tally: Arc<Tally>,
     /// GitHub's events whose delivery failed, asked for once the log is open; the company's daemon's alone.
     missed: Option<Missed>,
+    /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
+    tended: Option<Tended>,
     /// What sends the owner's words that no message carries yet, once the log is open.
     word_mail: WordMail,
 }
@@ -212,6 +216,7 @@ impl Started {
             reads,
             tally,
             missed,
+            tended,
             word_mail,
         } = self;
         let (ended, end) = mpsc::channel();
@@ -225,6 +230,11 @@ impl Started {
                     let opening = Instant::now();
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
+                    if let Some(tended) = tended {
+                        tended
+                            .follow()
+                            .map_err(|e| Refusal::new(format!("co daemon: the presses' thread: {e}")))?;
+                    }
                     if let Err(error) = word_mail.deliver() {
                         tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
                     }
@@ -385,7 +395,7 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
-        let server = routes.server(Arc::clone(&tally), arriving, missing)?;
+        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
         let shared = Shared {
             kept,
             screens,
@@ -418,6 +428,7 @@ impl Daemon {
             reads: self.reads(),
             tally,
             missed: self.missed(Signals { arrived, missed }),
+            tended,
             word_mail: routes.word_mail(),
         })
     }
