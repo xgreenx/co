@@ -21,6 +21,9 @@ pub type ReminderId = RowId<'R'>;
 /// A note's id.
 pub type NoteId = RowId<'N'>;
 
+/// The id of the owner's word from the page.
+pub type WordId = RowId<'W'>;
+
 /// A text that is no id of its log.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{text:?} is no {kind}-… id: {kind}-0001 or later")]
@@ -40,6 +43,11 @@ impl<const KIND: char> RowId<KIND> {
     /// The id after this one.
     pub fn next(self) -> Self {
         Self::after(self.0)
+    }
+
+    /// Which row of its log it is, counted from 1.
+    pub fn number(self) -> u32 {
+        self.0
     }
 }
 

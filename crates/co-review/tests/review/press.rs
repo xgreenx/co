@@ -152,7 +152,7 @@ fn a_missing_approval_stops_only_a_merge_that_gives_none() -> Outcome {
 #[test]
 fn an_owner_approves_no_pull_request_of_their_own() -> Outcome {
     let desk = Desk::open()?;
-    let own = with(|ci, _, _| ci.opener = Login::from(OWNER_LOGIN))?;
+    let own = with(|ci, _, _| ci.opener = Login::from(&*OWNER_LOGIN))?;
     for act in [merge(MergeMethod::Squash, true)?, approval()?] {
         let why = desk.stopped(&own, &act)?;
         assert!(why.contains("nobody approve their own"), "{why}");
@@ -208,5 +208,31 @@ fn a_merge_by_a_method_its_repository_does_not_take_is_stopped() -> Outcome {
     let why = desk.stopped(&no_rebase, &merge(MergeMethod::Rebase, false)?)?;
     assert!(why.contains("can't rebase"), "{why}");
     desk.ready(&no_rebase, &merge(MergeMethod::Merge, false)?)?;
+    Ok(())
+}
+
+/// A merge with an approval is read again after the approval. Break: tell a check that failed meanwhile as a stop here
+/// and as a note there, and the merge goes out past it; or count the approval that was given as news.
+#[test]
+fn what_came_after_the_owner_read_a_merge_is_told_apart() -> Outcome {
+    let desk = Desk::open()?;
+    let asks = with(|ci, merge, _| {
+        ci.state = Some(RollupState::Pending);
+        merge.status = MergeStatus::Blocked;
+        merge.decision = Some(ReviewDecision::ReviewRequired);
+    })?;
+    let read = desk.ready(&asks, &merge(MergeMethod::Squash, true)?)?;
+    let after = merge(MergeMethod::Squash, false)?;
+
+    let approved = with(|ci, _, _| ci.state = Some(RollupState::Pending))?;
+    assert_eq!(desk.ready(&approved, &after)?.unread(&read), Vec::<String>::new());
+
+    let failed = with(|ci, _, _| ci.state = Some(RollupState::Failure))?;
+    let news = desk.ready(&failed, &after)?.unread(&read);
+    assert!(matches!(news.as_slice(), [note] if note.contains("failed")), "{news:?}");
+
+    let elsewhere = with(|ci, _, _| ci.base = "release".to_owned())?;
+    let why = desk.stopped(&elsewhere, &after)?;
+    assert!(why.contains("goes into release now"), "{why}");
     Ok(())
 }

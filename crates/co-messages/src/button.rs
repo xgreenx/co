@@ -11,6 +11,7 @@ pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::awaited::Item;
 use crate::button::list::ListPress;
 
 pub mod fixed;
@@ -156,6 +157,8 @@ pub struct Shown {
     pub notes: Vec<String>,
     /// The second question, where one press isn't enough.
     pub again: Option<String>,
+    /// The mark of the item the button stands at, whose words the owner read with it; none outside the list.
+    pub item: Option<Mark>,
 }
 
 /// The digest of all the owner read.
@@ -165,7 +168,7 @@ pub struct Mark(String);
 
 impl Mark {
     /// The mark of `read`: another one as soon as any part of it differs.
-    fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
+    pub fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
         Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(read)?))))
     }
 }
@@ -187,7 +190,30 @@ impl Shown {
             facts,
             notes,
             again,
+            item: None,
         }
+    }
+
+    /// What an owner who read `read` has not read of this: a fact, a note or a second question that was not there. The
+    /// parts of the act itself are left out, since a step of an act is told apart from the whole.
+    pub fn unread(&self, read: &Shown) -> Vec<String> {
+        let own = self.act.facts();
+        let facts = self
+            .facts
+            .iter()
+            .filter(|part| !own.contains(part) && !read.facts.contains(part));
+        let facts = facts.map(|part| format!("{}: {}", part.name, part.text));
+        let notes = self.notes.iter().filter(|note| !read.notes.contains(note)).cloned();
+        let again = self.again.iter().filter(|_| self.again != read.again).cloned();
+        facts.chain(notes).chain(again).collect()
+    }
+
+    /// The same as it stands at `item`: its mark covers the item's own words too.
+    pub fn at(self, item: &Item) -> Result<Shown, serde_json::Error> {
+        Ok(Shown {
+            item: Some(Mark::of(item)?),
+            ..self
+        })
     }
 
     /// Its mark: another one as soon as any part differs.

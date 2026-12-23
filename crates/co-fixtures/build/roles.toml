@@ -14,6 +14,7 @@ read = [["a dish no recipe covers", "roles/THINKING.md"]]
 [role.manager]
 card = "project-manager"
 model = "opus"
+records = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Takes a task in, routes it and merges."
 read = [["the full playbook", "roles/project-manager.md"]]
@@ -22,6 +23,8 @@ layer = "**Your layer.** You route and merge."
 [role.team-lead]
 card = "feature-lead"
 model = "opus"
+effort = "high"
+records = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Owns one feature from the plan to its last merge."
 read = [["the full playbook", "roles/feature-lead.md"]]
@@ -30,6 +33,8 @@ layer = "**Your layer.** You plan, split, review and merge."
 [role.architect]
 card = "architect"
 model = "opus"
+effort = "high"
+records = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Designs the core part and the public interfaces."
 read = [["the full playbook", "roles/architect.md"]]
@@ -37,6 +42,7 @@ read = [["the full playbook", "roles/architect.md"]]
 [role.developer]
 card = "developer"
 model = "opus"
+records = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Writes code and opens pull requests."
 read = [["the full playbook", "roles/developer.md"]]
@@ -45,6 +51,8 @@ read = [["the full playbook", "roles/developer.md"]]
 title = "Reviewer"
 card = "reviewer"
 model = "opus"
+effort = "high"
+records = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Reviews a change in a fresh context."
 read = [["the full playbook", "roles/reviewer.md"]]
@@ -59,6 +67,8 @@ read = [["the full playbook", "roles/code-owner.md"]]
 [role.security-auditor]
 card = "security-auditor"
 model = "opus"
+effort = "high"
+records = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Attacks a change before it ships."
 read = [["the full playbook", "roles/security-auditor.md"]]
@@ -73,6 +83,7 @@ read = [["the full playbook", "roles/performance-engineer.md"]]
 [role.release-operator]
 card = "release-operator"
 model = "opus"
+records = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Cuts a release and rolls it out."
 read = [["the full playbook", "roles/release-operator.md"]]
@@ -80,6 +91,8 @@ read = [["the full playbook", "roles/release-operator.md"]]
 [role.on-call]
 card = "infra-oncall"
 model = "opus"
+user_servers = true
+records = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Turns a firing alert into its cause."
 read = [["the full playbook", "roles/infra-oncall.md"]]
@@ -100,5 +113,6 @@ description = "Answers the manager's questions."
 brief = "build/briefs/process-contractor.md"
 every = "tuesday 06:45"
 model = "opus"
+user_servers = true
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Watches how the company works and proposes changes."

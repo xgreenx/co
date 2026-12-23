@@ -17,8 +17,8 @@ const UNKNOWN: &str = "unknown";
 pub(crate) struct OnPull<'a> {
     pr: &'a PullRequestRef,
     head: &'a Sha,
-    /// How it merges; none for an approval.
-    merges: Option<MergeMethod>,
+    /// How it merges, and the branch it goes into as the owner read it; none for an approval.
+    merges: Option<(MergeMethod, &'a str)>,
 }
 
 impl Pulled {
@@ -46,12 +46,13 @@ impl<'a> OnPull<'a> {
             Act::Merge {
                 pr,
                 head,
+                base,
                 how,
                 approves: false,
             } => Some(OnPull {
                 pr,
                 head,
-                merges: Some(*how),
+                merges: Some((*how, base)),
             }),
             Act::Approve { pr, head } => Some(OnPull { pr, head, merges: None }),
             _ => None,
@@ -86,6 +87,12 @@ impl<'a> OnPull<'a> {
         }
     }
 
+    /// The branch that the pull request has to go into: the one a merge names, and for an approval the one it went into
+    /// at the look `before` the start.
+    fn goes_into(self, before: &'a Before) -> Option<&'a str> {
+        self.merges.map(|(_, base)| base).or(before.base.as_deref())
+    }
+
     /// Why the act can't be done on `pull` now.
     fn stops(self, pull: &Pulled, before: &Before) -> Option<String> {
         let into = &pull.base.name;
@@ -93,7 +100,7 @@ impl<'a> OnPull<'a> {
             _ if pull.merged => Some("it is merged already".into()),
             _ if pull.state != "open" => Some("it is closed".into()),
             _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
-            _ => match before.base.as_ref().filter(|base| *base != into) {
+            _ => match self.goes_into(before).filter(|base| *base != into) {
                 Some(base) => Some(format!("it goes into {into} now, not into {base}")),
                 None => self.merges.and_then(|_| pull.held()),
             },
@@ -129,7 +136,7 @@ impl<'a> OnPull<'a> {
                 .as_ref()
                 .map(|by| by.login.to_string())
                 .unwrap_or_default();
-            let base = before.base.as_deref().is_none_or(|base| base == pull.base.name);
+            let base = self.goes_into(before).is_none_or(|base| base == pull.base.name);
             return Ok(if pull.head.sha == *self.head && base && ours(&by) {
                 Stood::Done {
                     link: self.pr.to_string(),
@@ -152,7 +159,7 @@ impl<'a> OnPull<'a> {
     pub(crate) fn send(self, github: &Gh, sign: Sign<'_>) -> Result<(), GitHubError> {
         let (route, sha) = (format!("repos/{}/pulls/{}", self.pr.repo, self.pr.number), self.head);
         match self.merges {
-            Some(how) => {
+            Some((how, _)) => {
                 let merge_method = match how {
                     MergeMethod::Rebase => "rebase",
                     MergeMethod::Merge => "merge",

@@ -28,6 +28,7 @@ mod lenient;
 mod line;
 mod okapi;
 mod orbit;
+mod passage;
 mod pattern;
 mod plan;
 mod pr_state;
@@ -49,10 +50,10 @@ pub use at::{At, AtError};
 pub use clock::{Clock, SystemClock};
 pub use config::{
     Account, Acts, ActsError, Approvals, AskedMethod, Build, Buttons, ByRepoError, Changed, ClosedTasks, Config,
-    ConfigError, Critical, Doer, Doing, FieldList, Gate, GateName, Group, Groups, Guide, HeldBy, IssueWatch, Kind,
-    Limit, Meaning, MergeTable, MergedBy, Never, NoDoer, NoProgramFile, PageList, PageScreen, PassedOver, PathRule,
-    ProgramFile, ProjectName, ProjectNameError, Projects, Question, Route, Routing, Ruling, Screens, StaffLimits,
-    Stored, UnknownWord, Unnamed, UnnamedError, WakeServers, Work,
+    ConfigError, Critical, Doer, Doing, Effort, FieldList, Gate, GateName, Group, Groups, Guide, HeldBy, IssueWatch,
+    Kind, Limit, Meaning, MergeTable, MergedBy, Never, NoDoer, NoProgramFile, PageList, PageScreen, PassedOver,
+    PathRule, ProgramFile, ProjectName, ProjectNameError, Projects, Question, RoleSettings, Route, Routing, Ruling,
+    Screens, StaffLimits, Stored, UnknownWord, Unnamed, UnnamedError, VersionsReport, WakeServers, Work,
 };
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
@@ -68,9 +69,10 @@ pub use ids::{CompanySession, IdError, MemberName, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
-pub use line::{Held, Line};
+pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
+pub use passage::Passage;
 pub use plan::{Plan, Row};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
@@ -87,7 +89,7 @@ pub use role::{
     ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
-pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError};
+pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError, WordId};
 pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
