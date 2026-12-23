@@ -232,6 +232,7 @@ impl GitHub for Gh {
                 stacked_on,
                 into_default,
                 methods: MergeMethods::from(&raw.base_repository),
+                by_itself: raw.auto_merge_request.is_some(),
             };
             found.insert(pr, state);
         }

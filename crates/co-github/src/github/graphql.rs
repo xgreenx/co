@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use co_core::{At, PrState, PullRequestRef, Sha};
 use indexmap::IndexSet;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::github::actions::{Annotation, Conclusion};
 use crate::github::login::{FirstLine, Login};
@@ -514,6 +514,8 @@ pub(crate) struct MergeStateRaw {
     pub(crate) can_be_rebased: bool,
     pub(crate) state: PrState,
     pub(crate) base_ref_name: String,
+    /// None while nobody set it to merge by itself.
+    pub(crate) auto_merge_request: Option<IgnoredAny>,
     pub(crate) base_repository: BaseRepository,
 }
 
