@@ -186,8 +186,6 @@ pub struct Started {
     tally: Arc<Tally>,
     /// GitHub's events whose delivery failed, asked for once the log is open; the company's daemon's alone.
     missed: Option<Missed>,
-    /// What sends the owner's words that no message carries yet, once the log is open.
-    word_mail: WordMail,
     /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
     tended: Option<Tended>,
     /// What sends the owner's words that no message carries yet, once the log is open.
@@ -212,7 +210,6 @@ impl Started {
             reads,
             tally,
             missed,
-            word_mail,
             tended,
             word_mail,
         } = self;
@@ -227,9 +224,6 @@ impl Started {
                     let opening = Instant::now();
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
-                    if let Err(error) = word_mail.deliver() {
-                        tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
-                    }
                     if let Some(tended) = tended {
                         tended
                             .follow()
@@ -406,7 +400,6 @@ impl Daemon {
             reads: self.reads(),
             tally,
             missed: self.missed(Signals { arrived, missed }),
-            word_mail: routes.word_mail(),
             tended,
             word_mail: routes.word_mail(),
         })
