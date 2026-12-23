@@ -45,7 +45,6 @@ use std::path::PathBuf;
 use std::slice;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use tracing::field::display;
 
 /// The most news waiting for the worker; past it an event is refused, and GitHub lists the delivery as failed.
 const WAITING: usize = 1024;

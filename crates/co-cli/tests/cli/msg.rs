@@ -542,6 +542,7 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         ask: false,
         merge: Some(format!("https://github.com/{REPO}/pull/7").parse().expect("a PR")),
         sha: Some("1234567890123456789012345678901234567890".to_owned()),
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("the send refuses");
     assert!(

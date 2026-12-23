@@ -15,7 +15,6 @@ use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
-use tracing::field::display;
 
 /// The port on 127.0.0.1 the tunnel forwards `/github` to.
 pub const PORT: u16 = 18795;
