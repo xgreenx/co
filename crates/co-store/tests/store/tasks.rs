@@ -527,6 +527,10 @@ impl Carries for Asked {
         Ok(false)
     }
 
+    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&str]) {}

@@ -4,6 +4,7 @@ description = "One queue for the builds and tests of a machine: each run is a pr
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
