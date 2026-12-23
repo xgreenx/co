@@ -303,7 +303,6 @@ struct Board {
     v: u32,
     merge: Vec<Row>,
     blocking: Vec<Row>,
-    mainnet: Vec<Row>,
     reminders: Vec<Reminded>,
 }
 
@@ -646,7 +645,6 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     );
     assert_eq!(board.blocking[0].labels, [BLOCKING_LABEL, "P0"]);
     assert_eq!(board.blocking[0].url, BLOCKING_P0);
-    assert_eq!(board.mainnet[0].url, BLOCKING_P0);
     assert_eq!(board.reminders[0].text, "Decide who opens the shop on Monday");
 
     let text = desk.needs(false)?;
