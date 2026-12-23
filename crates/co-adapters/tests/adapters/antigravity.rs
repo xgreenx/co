@@ -326,7 +326,7 @@ fn an_agy_with_no_sign_in_halts_the_member_on_the_owners_step() {
             Got::Ended(Ended::Failed("authentication failed or timed out".to_owned())),
             Got::Halt(format!(
                 "antigravity's sign-in is missing: the member needs `antigravity login` with HOME set to its \
-                 launcher's state folder, {OWNER}'s step in SETUP.md 5j"
+                 launcher's state folder, which {OWNER} runs in a terminal"
             )),
         ]
     );

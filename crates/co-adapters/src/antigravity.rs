@@ -360,7 +360,7 @@ impl Adapter for Antigravity {
                     vendor: Vendor::Antigravity,
                     why: format!(
                         "is missing: the member needs `antigravity login` with HOME set to its launcher's state \
-                         folder, {OWNER}'s step in SETUP.md 5j"
+                         folder, which {OWNER} runs in a terminal"
                     ),
                 })
             }),

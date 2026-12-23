@@ -348,7 +348,10 @@ fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_
     };
     let missing = with_key(key.dir.path().join("missing.pem")).token(REPO).refusal();
     assert!(
-        missing.starts_with("no App key at ") && missing.contains(&format!(": {OWNER} places it there")),
+        missing.starts_with("no App key at ")
+            && missing.contains(&format!(
+                ": {OWNER} downloads a private key on the App's page and puts it there"
+            )),
         "{missing}"
     );
     let link = key.dir.path().join("link.pem");

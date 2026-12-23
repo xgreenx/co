@@ -379,8 +379,8 @@ fn the_only_staffed_release_operator_cannot_link_its_own_release_pr() -> Outcome
     let release = Pr::on(&url, "release", &files)?;
     let refusal = desk.co("rel").link(&desk.task, &release).refused();
     let asked = format!(
-        "{url} needs release-operator review, and rel is the only release-operator: a developer opens the PR and \
-         links it; you review it."
+        "{url} needs release-operator review, and rel is the only release-operator, who does not review its own: hire \
+         a second one, or let another member open the PR and link it, and review it yourself."
     );
     assert_eq!(refusal, asked);
     desk.co("developer").link(&desk.task, &release)?;

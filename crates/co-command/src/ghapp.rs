@@ -72,7 +72,7 @@ pub enum AppError {
         source: nix::Error,
     },
     /// No file at the key's path.
-    #[error("no App key at {}: {OWNER} places it there (SETUP.md, step 1)", .0.display())]
+    #[error("no App key at {}: {OWNER} downloads a private key on the App's page and puts it there", .0.display())]
     NoKey(PathBuf),
     /// The key's path cannot be read.
     #[error("{}: {source}", key.display())]
@@ -116,7 +116,7 @@ pub enum AppError {
         installed: Vec<String>,
     },
     /// git's credential request names no repository.
-    #[error("git named no repository: set credential.useHttpPath (SETUP.md)")]
+    #[error("git named no repository: set credential.useHttpPath, `git config --global credential.useHttpPath true`")]
     NoPath,
     /// curl did not run to its end.
     #[error("{method} {url}: {source}")]
