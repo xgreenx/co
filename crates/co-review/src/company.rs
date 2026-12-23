@@ -518,7 +518,6 @@ impl Company<'_> {
     /// personality sha, since only main's commits passed review. A title that holds a credential is refused.
     pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
         let NewTask { title, repos, pin } = *new;
-        self.clean(title)?;
         let names = named_repos(repos)?;
         let Pin(commit) = pin;
         let pin = commit.as_str();

@@ -124,7 +124,6 @@ impl Company<'_> {
         store.write(|write| {
             let mut task = write.load(task_id)?;
             self.member(&task, roles)?;
-            self.clean(note)?;
             if !task.open() {
                 return Err(Refusal::new(format!("{task_id} is at done; the next step is none, not {step}.")).into());
             }

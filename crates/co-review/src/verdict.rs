@@ -438,7 +438,6 @@ impl Company<'_> {
             tags = typed.tags();
             read = Some(typed.read());
             let rendered = typed.text(since.as_ref().map(|base| base.sha.as_str()));
-            self.clean(&rendered)?;
             text = Some(rendered);
         }
         let (mut required, mut base_sha) = (Vec::new(), None);
