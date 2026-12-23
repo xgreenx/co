@@ -639,7 +639,7 @@ pub struct Base {
 }
 
 /// A PR's title, its opener's words.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Title {
     /// The words.
     pub text: String,

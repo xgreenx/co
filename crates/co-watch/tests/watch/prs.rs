@@ -1,16 +1,16 @@
 //! `prs.read`: which PRs GitHub is asked about, in how many reads and when, and what is answered when it does not.
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
+use co_core::{At, Build, Clock, Config, Line, PageScreen, PrSettled, PrState, PullRequestRef, Refusal, Screens};
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
 use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
-use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, TITLES, VERSION};
+use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, TITLES, Titled, VERSION};
 use jiff::Timestamp;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,6 +18,8 @@ use std::time::Duration;
 const OPEN: &str = "https://github.com/acme-labs/engine/pull/33";
 const MERGED: &str = "https://github.com/ada/company/pull/4";
 const CLOSED: &str = "https://github.com/ada/company/pull/53";
+/// The PR the sample's `page.toml` hides.
+const HIDDEN: &str = "https://github.com/acme/shop/pull/70";
 /// The head of [`URL`], and of every other PR.
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER: &str = "89abcdef0123456789abcdef0123456789abcdef";
@@ -38,11 +40,37 @@ impl Clock for Hands {
     }
 }
 
+/// The page's judge over the sample's list, or none while the list does not read.
+struct Judge(Mutex<Option<Arc<PageScreen>>>);
+
+impl Judge {
+    fn sample() -> Judge {
+        let build = Build::compiled();
+        let approvals = Config::load(&build).expect("the sample loads").approvals;
+        let list = build.unnamed().expect("the list reads");
+        let screen = list.screen(&BTreeMap::new(), approvals).expect("a judge");
+        Judge(Mutex::new(Some(Arc::new(screen))))
+    }
+
+    /// The list does not read from here on.
+    fn loses_the_list(&self) {
+        *self.0.lock().expect("an unpoisoned judge") = None;
+    }
+}
+
+impl Screens for Judge {
+    fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
+        let screen = self.0.lock().expect("an unpoisoned judge").clone();
+        screen.ok_or_else(|| Refusal::new("no list"))
+    }
+}
+
 /// The route over a task whose developer linked [`URL`], with the GitHub it reads and its clock.
 struct Board {
     folder: TaskFolder,
     task: String,
     github: Arc<FakeGitHub>,
+    judge: Arc<Judge>,
     clock: Arc<Hands>,
     prs: Prs<FakeGitHub>,
 }
@@ -57,10 +85,14 @@ impl Board {
             (OPEN, PrState::Open, OTHER),
             (MERGED, PrState::Merged, OTHER),
             (CLOSED, PrState::Closed, OTHER),
+            (HIDDEN, PrState::Merged, OTHER),
         ] {
             let settlement = Settlement {
                 state,
-                title: title(url),
+                title: Title {
+                    text: words(url),
+                    outside: url == CLOSED,
+                },
                 at: None,
                 by: String::new(),
                 branch: "t010-board-prs".into(),
@@ -82,11 +114,13 @@ impl Board {
         let github = Arc::new(github);
         let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
         let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+        let judge = Arc::new(Judge::sample());
         Board {
-            prs: Prs::of(staff, Arc::clone(&github), clock.clone()),
+            prs: Prs::of(staff, Arc::clone(&github), judge.clone(), clock.clone()),
             folder,
             task,
             github,
+            judge,
             clock,
         }
     }
@@ -152,15 +186,34 @@ fn checks(head: &str, state: Option<RollupState>) -> Ci {
     ci_at(head, state, "t010-board-prs", "main")
 }
 
-/// The title of the PR at `url`; a stranger opened [`CLOSED`].
-fn title(url: &str) -> Title {
-    Title {
-        text: format!("The change of {url}"),
+/// GitHub's title of the PR at `url`: a listed task's id stands in [`OPEN`]'s, and marks a reader takes for the page's
+/// own in [`CLOSED`]'s, which a stranger opened.
+fn words(url: &str) -> String {
+    match url {
+        OPEN => "Follow T-0008".into(),
+        CLOSED => "<b>Pay\u{202e}</b>\nnow".into(),
+        _ => format!("The change of {url}"),
+    }
+}
+
+/// [`words`] of the PR at `url` as the page may show them.
+fn title(url: &str) -> Titled {
+    let text = match url {
+        OPEN => None,
+        CLOSED => Some("<b>Pay</b> now".into()),
+        _ => Some(words(url)),
+    };
+    let line = |text: String| -> Line {
+        let sent = serde_json::to_string(&text).expect("a text prints");
+        serde_json::from_str(&sent).expect("a line")
+    };
+    Titled {
+        text: text.map(line),
         outside: url == CLOSED,
     }
 }
 
-fn standing(state: PrState, title: Option<Title>, ci: Checks, failing: &[&str]) -> Standing {
+fn standing(state: PrState, title: Option<Titled>, ci: Checks, failing: &[&str]) -> Standing {
     Standing {
         state,
         title,
@@ -265,6 +318,31 @@ fn a_settled_pr_stands_without_the_title_github_did_not_tell() {
     let untitled = standing(PrState::Merged, None, Checks::None, &[]);
     assert_eq!(document.prs[&pr(URL)], untitled);
     assert!(document.failed.is_some());
+}
+
+/// A PR the page never shows is left out of an ask with titles and not read. Break: judge the title alone.
+#[test]
+fn a_pr_the_page_hides_is_left_out_with_its_title() {
+    let board = Board::open();
+    let drawn = board.draw(&[URL, HIDDEN]).prs;
+    assert_eq!(drawn.keys().cloned().collect::<Vec<_>>(), [pr(URL)]);
+    assert_eq!(board.asked(Batch::Settlements), set(&[URL]));
+}
+
+/// Where the page's list does not read, an ask with titles is answered as one without. Break: refuse the ask, or give
+/// the titles unjudged.
+#[test]
+fn no_title_comes_without_the_page_s_list() {
+    let board = Board::open();
+    board.records_the_merge();
+    board.judge.loses_the_list();
+    let document = board.draw(&[URL, MERGED]);
+    let untitled = standing(PrState::Merged, None, Checks::None, &[]);
+    assert_eq!(
+        document.prs,
+        [(pr(URL), untitled.clone()), (pr(MERGED), untitled)].into()
+    );
+    assert_eq!(board.asked(Batch::Settlements), set(&[MERGED]));
 }
 
 /// An ask that wants no titles gets none, of any number of PRs; one that wants them of more than [`TITLES`] is

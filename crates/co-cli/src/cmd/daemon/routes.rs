@@ -205,7 +205,12 @@ impl<'d> Routes<'d> {
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), self.github.clone(), self.clock.clone())?;
-        let prs = Arc::new(Prs::of(staff.clone(), self.github.clone(), self.clock.clone()));
+        let prs = Arc::new(Prs::of(
+            staff.clone(),
+            self.github.clone(),
+            self.daemon.screens(staff.clone()),
+            self.clock.clone(),
+        ));
         let wakes = WakeNotices {
             room: self.room.clone(),
             staff,
