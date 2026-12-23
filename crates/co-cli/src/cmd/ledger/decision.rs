@@ -22,6 +22,7 @@ use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_messages::word::ShowRoute;
 use co_review::company::Company;
+use co_review::holds::Untold;
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
 
@@ -362,6 +363,7 @@ impl Office<'_> {
             store: self.store,
             session: self.session.clone(),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
         };
         let mut tasks = BTreeSet::new();
         for decision in decisions {
