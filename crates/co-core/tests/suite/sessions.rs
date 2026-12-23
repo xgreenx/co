@@ -101,6 +101,24 @@ fn a_member_s_state_stands_since_its_sessions_records_say() {
     assert_eq!(attendance("local_lead-1"), untimed(Presence::Down));
 }
 
+/// A record whose status changed at a moment co can't read still says its status, with no moment.
+/// Break: drop `deserialize_with` on `status_updated_at`; the record does not parse.
+#[test]
+fn a_moment_of_another_shape_hides_no_session() {
+    for changed in [r#""soon""#, "1000.5", "null", "{}"] {
+        let record = format!(r#"{{"hostSessionId": "local_dev-1", "status": "busy", "statusUpdatedAt": {changed}}}"#);
+        let sessions = Sessions(vec![serde_json::from_str(&record).expect(changed)]);
+        assert_eq!(
+            sessions.attendance("local_dev-1", |_| true, false),
+            Attendance {
+                state: Presence::Working,
+                since: None
+            },
+            "{changed}"
+        );
+    }
+}
+
 /// The conversation a wake continues is the resumed one, else the newest record's, else the one the member joined
 /// with; a record of the resumed conversation is the member's whoever started it.
 #[test]

@@ -177,7 +177,9 @@ pub struct SessionRecord {
     pub updated_at: Option<i64>,
     /// `busy` while its claude runs a turn.
     pub status: Option<String>,
-    /// When `status` last changed, in milliseconds since 1970.
+    /// When `status` last changed, in milliseconds since 1970. None where claude writes it in a shape co does not
+    /// read, so a change of it hides no session.
+    #[serde(default, deserialize_with = "Lenient::option")]
     pub status_updated_at: Option<i64>,
     /// The names a person gave its session and changed later; a `/clear` alone adds none. None where claude writes them
     /// in a shape co does not read, so a change of theirs hides no session.
