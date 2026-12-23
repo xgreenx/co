@@ -4,6 +4,18 @@ import { expect, test } from './open.js'
 const line = (kind: string) => `#ring .line.${kind}`
 
 test('the ring shows who waits for whom, and a member tells what it waits for', async ({ company, page }, info) => {
+  await page.addInitScript(() => {
+    const seen: string[] = ((window as any).seen = [])
+    const note = (what: string) => {
+      const seat = [...document.querySelectorAll('#ring .seat')].find((one) => one.textContent === 'dev-1')
+      const at = seat?.getBoundingClientRect()
+      const now = [what, at?.x, at?.y, at?.width, document.documentElement.clientWidth, document.documentElement.scrollHeight, document.querySelector('header')?.clientHeight, document.querySelector('#read')?.textContent].join(' ')
+      if (what !== 'frame' || !seen.at(-1)?.endsWith(now)) seen.push(`${Math.round(performance.now())} ${now}`)
+    }
+    const look = () => { note('frame'); requestAnimationFrame(look) }
+    requestAnimationFrame(look)
+    for (const kind of ['pointerover', 'pointerdown', 'pointerup', 'click']) addEventListener(kind, (event) => note(`${kind}:${(event.target as Element).className || (event.target as Element).tagName}:${(event as PointerEvent).clientX},${(event as PointerEvent).clientY}`), true)
+  })
   const question = page.waitForRequest(/msg\.traffic/)
   await company.open('/#ring')
   // The daemon reads this form of a moment alone.
@@ -21,6 +33,9 @@ test('the ring shows who waits for whom, and a member tells what it waits for', 
 
   const member = ring.getByRole('button', { name: 'dev-1' })
   await member.click()
+  await page.waitForTimeout(300)
+  const lost = (await member.getAttribute('aria-pressed')) !== 'true'
+  console.log(`SEEN ${lost ? 'LOST' : 'kept'} ${JSON.stringify(await page.evaluate(() => (window as any).seen.slice(-14)))}`)
   await expect(member).toHaveAttribute('aria-pressed', 'true')
   await expect(ring.locator('.told')).toContainText('waits for you')
   await expect(ring.locator('.told')).toContainText('waits for a review by rev-1')
