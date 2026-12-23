@@ -514,6 +514,11 @@ pub(crate) trait Asked {
     fn posts(&self) -> bool;
 }
 
+/// Whether `program`, by its name alone, runs programs in a language of their own.
+pub(crate) fn is_interpreter(program: &str) -> bool {
+    program.starts_with("python") || INTERPRETERS.contains(&program)
+}
+
 impl Asked for Ran {
     fn name(&self) -> &str {
         match self.program.as_str() {
@@ -527,7 +532,7 @@ impl Asked for Ran {
     }
 
     fn interprets(&self) -> bool {
-        self.program.starts_with("python") || INTERPRETERS.contains(&self.program.as_str())
+        is_interpreter(&self.program)
     }
 
     fn takes_a_program(&self) -> bool {
