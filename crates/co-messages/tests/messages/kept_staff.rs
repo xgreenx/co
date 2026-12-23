@@ -241,8 +241,8 @@ fn asking(member: &str) -> Asking {
 fn a_closed_tasks_blocker_tells_its_words_to_the_tasks_members_alone() {
     let logs = Logs::open();
     logs.task("T-0008", "local_dev");
-    logs.task("T-0009", "local_other");
-    for task in ["T-0008", "T-0009"] {
+    logs.task("T-0001", "local_other");
+    for task in ["T-0008", "T-0001"] {
         logs.block(task, "B1", OWNER_WORD);
     }
     let kept = KeptBlockers {
@@ -258,9 +258,9 @@ fn a_closed_tasks_blocker_tells_its_words_to_the_tasks_members_alone() {
         told.collect::<Vec<_>>()
     };
     let words = || Some(("Which menu?".to_owned(), "the first".to_owned()));
-    let open = ("T-0009 B1".to_owned(), words());
-    assert_eq!(read("local_dev"), [("T-0008 B1".to_owned(), words()), open.clone()]);
-    assert_eq!(read("local_other"), [("T-0008 B1".to_owned(), None), open]);
+    let open = ("T-0001 B1".to_owned(), words());
+    assert_eq!(read("local_dev"), [open.clone(), ("T-0008 B1".to_owned(), words())]);
+    assert_eq!(read("local_other"), [open, ("T-0008 B1".to_owned(), None)]);
 }
 
 /// Break: list each blocker of a task, or those of a closed one, and the owner is asked what waits on nobody.
