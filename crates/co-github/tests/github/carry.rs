@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use co_core::{Decision, Home, Verdict};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Repo, TRUNK};
+use co_fixtures::pr;
 use co_fixtures::tasks::URL;
 use co_github::carry::{FRESH, KEPT_COMPARES};
 use co_github::{Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, Known, Lines, Merged};
@@ -419,6 +420,29 @@ mod on_base {
         assert!(reads_on(Some(&tip), Some(&tip)));
         assert!(!reads_on(Some(&tip), Some(&case.fork)));
         assert!(!reads_on(None, Some(&tip)));
+    }
+
+    /// GitHub is asked once whether a tip holds a commit, and a later tip is asked anew. Break: keep no answer of no, or
+    /// keep it by the branch.
+    #[test]
+    fn a_base_without_the_commit_is_asked_once_at_each_tip() {
+        const LATER: &str = pr!(99);
+        let mut case = Case::new("a_base_without_the_commit_is_asked_once_at_each_tip");
+        let tip = case.fork.clone();
+        let read_on = case.main_moves("main moved");
+        case.on("feature");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        case.based(&head, &tip);
+        case.github.add(LATER, &head, &[GATE_PY]);
+        case.github.prs.get_mut(LATER).expect("the PR").base_sha = case.main_moves("main moved again");
+        let given = verdict(&head, Some(&read_on));
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic());
+        for _ in 0..2 {
+            assert!(!carry.on_base(URL, &given).expect("GitHub answers"));
+        }
+        let asked = Asked::Contains(REPO.to_owned(), read_on, tip);
+        assert_eq!(case.github.count(&asked), 1);
+        assert!(carry.on_base(LATER, &given).expect("GitHub answers"));
     }
 }
 

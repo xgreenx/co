@@ -211,6 +211,8 @@ struct Read {
     below: LruCache<(PullRequestRef, String, String), Vec<Below>>,
     /// Each commit found in a branch or below a head, by repository and that branch or head: it stays there.
     held: LruCache<(Repo, String, Sha), ()>,
+    /// Each commit a branch or a head lacked, by repository and its last commit then: a commit's history never changes.
+    lacked: LruCache<(Repo, String, Sha), ()>,
 }
 
 /// A merged PR another one stood on.
@@ -233,6 +235,7 @@ impl Default for Read {
             compares: LruCache::new(KEPT_COMPARES),
             below: LruCache::new(KEPT_COMPARES),
             held: LruCache::new(KEPT_COMPARES),
+            lacked: LruCache::new(KEPT_COMPARES),
         }
     }
 }
@@ -437,9 +440,15 @@ impl<'a> Carry<'a> {
         if sha.as_str() == tip || self.read.held.get(&key).is_some() {
             return Ok(true);
         }
+        let lacked = (repo.clone(), tip.to_owned(), sha.clone());
+        if self.read.lacked.get(&lacked).is_some() {
+            return Ok(false);
+        }
         let held = self.github.contains(repo, sha, tip)?;
         if held {
             self.read.held.put(key, ());
+        } else {
+            self.read.lacked.put(lacked, ());
         }
         Ok(held)
     }
@@ -525,7 +534,8 @@ impl<'a> Carry<'a> {
     /// patch against the base's tip is now the one it had on top of the other's head, as [`Carry::same`] compares two.
     /// While the other is open nothing is kept, since its lines would reach the base through this PR unread; nor where
     /// the base or `head` lacks what it merged as, since the patch then holds its lines too.
-    /// The verdict was given on the base branch or on the other PR. Where two merged ones fit, nothing says which it stood on, so nothing is kept either.
+    /// The verdict was given on the base branch or on the other PR. Where two merged ones fit, nothing says which it
+    /// stood on, so nothing is kept either.
     fn landed(&mut self, pr: &PullRequestRef, base: &Base, head: &str, verdict: &Verdict) -> Result<bool> {
         let (Some(given), Some(read_on)) = (verdict.sha.as_deref(), read_on(verdict)) else {
             return Ok(false);
