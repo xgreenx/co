@@ -194,7 +194,7 @@ fn a_proposal_queues_with_its_context() {
                 "--turn",
                 PR,
                 "--source",
-                "P-0094",
+                "P-0004",
                 "--source",
                 "F148",
                 "--body-file",
@@ -219,7 +219,7 @@ fn a_proposal_queues_with_its_context() {
             turn: Some(PR.into()),
             who: Some(DEVELOPER.into()),
             said: SourceTime::from(line.at),
-            sources: vec![source("P-0094"), source("F148")],
+            sources: vec![source("P-0004"), source("F148")],
             revises: None,
         }
     );

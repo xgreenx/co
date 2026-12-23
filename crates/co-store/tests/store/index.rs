@@ -297,10 +297,10 @@ fn the_tasks_citing_an_id_are_found_by_any_line() -> Outcome {
         "T-0001",
         &[(
             "local_manager",
-            noted("triage", "per P-0044 and M-74154; not XP-0001, T-0311x or D-"),
+            noted("triage", "per P-0002 and M-74154; not XP-0001, T-0311x or D-"),
         )],
     )?;
-    let escaped = "findings:\nP-0663 says\tP-0664 and\u{1}P-0665; not a\\nP-0666";
+    let escaped = "findings:\nP-0004 says\tP-0005 and\u{1}P-0006; not a\\nP-0007";
     logs.write(
         "T-0004",
         &[
@@ -310,16 +310,16 @@ fn the_tasks_citing_an_id_are_found_by_any_line() -> Outcome {
     )?;
     logs.add(
         "T-0003",
-        "{\"v\": 1, \"kind\": \"a-kind-to-come\", \"at\": \"x\", \"session\": \"s\", \"why\": \"P-0044\", \"refs\": [1, null, \"D-0031\"]}\n",
+        "{\"v\": 1, \"kind\": \"a-kind-to-come\", \"at\": \"x\", \"session\": \"s\", \"why\": \"P-0002\", \"refs\": [1, null, \"D-0031\"]}\n",
     )?;
     let index = Index::of(&logs.store)?;
-    assert_eq!(ids(index.citing("P-0044")), ["T-0001", "T-0003"]);
+    assert_eq!(ids(index.citing("P-0002")), ["T-0001", "T-0003"]);
     assert_eq!(ids(index.citing("M-74154")), ["T-0001"]);
     assert_eq!(ids(index.citing("D-0031")), ["T-0003"]);
-    for id in ["P-0663", "P-0664", "P-0665"] {
+    for id in ["P-0004", "P-0005", "P-0006"] {
         assert_eq!(ids(index.citing(id)), ["T-0004"], "{id}");
     }
-    for none in ["P-0001", "T-0071", "D-", "P-064", "P-0666"] {
+    for none in ["P-0001", "T-0071", "D-", "P-064", "P-0007"] {
         assert_eq!(ids(index.citing(none)), Vec::<&str>::new(), "{none}");
     }
     Ok(())
@@ -571,7 +571,7 @@ fn the_index_kept_from_offsets_equals_a_whole_fold_after_any_appends() -> Outcom
                     7 => window(),
                     8 => noted(
                         "execution",
-                        ["P-0044", "a T-0001 note", "M-1x", "D-126."][picks.next(4)],
+                        ["P-0002", "a T-0001 note", "M-1x", "D-126."][picks.next(4)],
                     ),
                     _ => Joined {
                         claude_session: format!("claude-{}", picks.next(3)),
@@ -632,11 +632,11 @@ fn each_lookup_is_answered_from_the_index() -> Outcome {
     logs.write(
         "T-0001",
         &[
-            ("local_manager", noted("triage", "per P-0044")),
+            ("local_manager", noted("triage", "per P-0002")),
             ("local_manager", assigned("developer", "local_rev-1")),
         ],
     )?;
-    logs.write("T-0003", &[("local_manager", noted("done", "per P-0044"))])?;
+    logs.write("T-0003", &[("local_manager", noted("done", "per P-0002"))])?;
     let lookups = logs.lookups()?;
     assert_eq!(
         lookups.ask(&Lookup::TaskOf(URL.parse()?))?,
@@ -654,7 +654,7 @@ fn each_lookup_is_answered_from_the_index() -> Outcome {
     assert_eq!(lookups.ask(&Lookup::Holders("manager".into()))?, names(&["manager"]));
     assert_eq!(lookups.ask(&Lookup::Holders("architect".into()))?, names(&[]));
     assert_eq!(
-        lookups.ask(&Lookup::Citing("P-0044".into()))?,
+        lookups.ask(&Lookup::Citing("P-0002".into()))?,
         Found::Tasks(task_ids(&["T-0001", "T-0003"])?)
     );
     assert_eq!(

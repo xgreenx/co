@@ -195,7 +195,7 @@ fn merges() -> Draft {
         kind: "rule",
         text: "The lead merges company PRs on the author's merge line.",
         because: "",
-        decision: "P-0047",
+        decision: "P-0002",
         about: vec!["lead-1", "company"],
         lines: vec![6, 7],
     }
@@ -215,7 +215,7 @@ fn a_written_memory_stores_each_fact_with_its_cited_lines() {
     let fact = &store.facts[0];
     assert_eq!(
         (fact.kind, fact.decision.as_deref(), fact.because.as_deref()),
-        (FactKind::Rule, Some("P-0047"), None)
+        (FactKind::Rule, Some("P-0002"), None)
     );
     let cites: Vec<_> = fact
         .cites

@@ -12,7 +12,7 @@ use tempfile::TempDir;
 const GRAPH: &str = r#"{"type": "entity", "id": 1, "kind": "person", "name": "lead-1", "aliases": ["Lead One"], "note": "the team lead"}
 {"type": "entity", "id": 2, "kind": "repo", "name": "company", "aliases": [], "note": "the company's repository"}
 {"type": "fact", "id": 7, "kind": "rule", "text": "Ask lead-2 before cargo.", "because": "", "fixed_by": "", "at": "2026-12-01", "status": "current", "decision": "", "supersedes": [], "replaces": [], "about": [], "applies_to": [], "cites": []}
-{"type": "fact", "id": 9, "kind": "decision", "text": "The lead merges company PRs.", "because": "Authors send the merge line.", "fixed_by": "", "at": "2026-12-02", "status": "current", "decision": "P-0047", "supersedes": [], "replaces": [], "about": [1, 2], "applies_to": [], "cites": []}
+{"type": "fact", "id": 9, "kind": "decision", "text": "The lead merges company PRs.", "because": "Authors send the merge line.", "fixed_by": "", "at": "2026-12-02", "status": "current", "decision": "P-0002", "supersedes": [], "replaces": [], "about": [1, 2], "applies_to": [], "cites": []}
 "#;
 /// The situations of fact 9.
 const APPLIES: &str = r#"{"id": 9, "situations": ["talks to: lead-1; runs: gh pr merge; machine: any; stage: just finished"], "events": ["gh pr merge"]}
@@ -61,7 +61,7 @@ fn fact(key: &str) -> NewFact {
         kind: FactKind::Rule,
         text: "Merge lines carry the head sha.".to_owned(),
         because: None,
-        decision: Some("P-0086".to_owned()),
+        decision: Some("P-0004".to_owned()),
         cites: vec![Cite {
             source: "memory.md:3".to_owned(),
             line: Some("send the sha".to_owned()),
@@ -111,7 +111,7 @@ fn an_added_fact_takes_the_next_id_and_joins_every_list() {
 
     assert_eq!(
         (added.id, added.kind, added.decision.as_deref()),
-        (FactId(10), FactKind::Rule, Some("P-0086"))
+        (FactId(10), FactKind::Rule, Some("P-0004"))
     );
     assert_eq!(added.at.as_deref().map(str::len), Some(10));
     let reopened = open(folder.path());

@@ -504,7 +504,7 @@ fn the_notes_on_a_source_are_found_by_its_place_until_they_end() -> Outcome {
         quote: "another line".into(),
     };
     let on_flow = log.live(form())?;
-    let decided = Source::Decision { id: "P-1046".parse()? };
+    let decided = Source::Decision { id: "P-0005".parse()? };
     let on_decision = log.add(Form {
         source: decided.clone(),
         ..form()

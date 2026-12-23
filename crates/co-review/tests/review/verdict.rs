@@ -1177,7 +1177,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
         done.refused(),
         "--checks covers:P-12, covers:x: covers: names one decision id, as covers:P-0001."
     );
-    let checks = ["covers:P-0027".to_owned()];
+    let checks = ["covers:P-0008".to_owned()];
     bench.verdict(
         "peer",
         Judgment {
