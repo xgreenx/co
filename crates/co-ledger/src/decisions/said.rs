@@ -1,5 +1,6 @@
 //! When the owner said a decision.
 
+use co_core::At;
 use jiff::civil::Time;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -115,6 +116,21 @@ impl FromStr for Said {
             }
         };
         Ok(Said { day, time })
+    }
+}
+
+impl From<At> for Said {
+    /// The minute of `at`.
+    fn from(at: At) -> Said {
+        let time = Timestamp::from(at).to_zoned(TimeZone::UTC).datetime();
+        Said {
+            day: Day::from(time.date()),
+            time: Some(Clock {
+                time: Time::constant(time.hour(), time.minute(), 0, 0),
+                seconds: false,
+                zulu: true,
+            }),
+        }
     }
 }
 
