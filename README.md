@@ -72,6 +72,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | File | What it decides |
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders |
+| `company.words` | the names `co check` refuses in the code of `co`, a regular expression a line |
 | `roles.toml`, `templates`, `briefs` | the roles, and the texts their prompts are made from |
 | `routing.toml` | the triage questions, and which reviews a change needs |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
