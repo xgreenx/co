@@ -20,6 +20,7 @@ use crate::role::MANAGER;
 use crate::subject::Repo;
 
 mod approvals;
+mod guides;
 mod limits;
 mod merge;
 mod notes;
@@ -28,6 +29,8 @@ mod routing;
 
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
+pub use guides::Guide;
+use guides::RecallFile;
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
 pub use notes::ClosedTasks;
@@ -57,6 +60,8 @@ const NOTES: &str = "notes.toml";
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
 const LIMITS: &str = "limits.toml";
+/// The company's own texts that `co recall` searches.
+const RECALL: &str = "recall.toml";
 /// The issues somebody is told of.
 const ISSUES: &str = "issues.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
@@ -267,6 +272,15 @@ impl Build {
             place: format!("{NOTES}: closed"),
             source,
         })
+    }
+
+    /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
+    pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
+        let listed: RecallFile = match self.toml(RECALL) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => RecallFile::default(),
+            read => read?,
+        };
+        Ok(listed.read(&self.checkout()))
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.

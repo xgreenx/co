@@ -91,6 +91,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
+| `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `harness.toml` | the members that run another vendor's program |
 
 1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:

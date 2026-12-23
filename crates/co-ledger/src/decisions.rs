@@ -4,8 +4,8 @@
 //! decision to it, and `co decision fix` a corrected time that every read applies over the decision's own row. A later
 //! row also says for whom a decision holds, or ends it; whether it holds is asked of a [`Moment`], never stored. `co
 //! recall` prints the decision or `docs/decisions.md` entry a bare id names first, whole, then searches the ledger with
-//! `docs/decisions.md`, then the task files, then meetings, and with `--all` the messages and threads, by each term as
-//! a phrase and by its words, and prints the owner's lines from each hit.
+//! `docs/decisions.md`, the task files, meetings and the company's own texts, and with `--all` the messages
+//! and threads, by each term as a phrase and by its words, and prints the owner's lines from each hit.
 
 mod asker;
 mod near;

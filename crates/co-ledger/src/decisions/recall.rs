@@ -2,7 +2,7 @@
 //! and their words, best first.
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, Okapi, Refusal, STOPWORDS, pattern};
+use co_core::{DecisionId, Guide, Okapi, Refusal, STOPWORDS, pattern};
 use co_store::task::{TaskFile, Tasks};
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::Deserialize;
@@ -28,6 +28,9 @@ pub(crate) static OWNER_QUOTE: LazyLock<Regex> = pattern!(&format!(
 /// A date in a line, which dates the line.
 static DATE: LazyLock<Regex> = pattern!(r"\b(20\d\d-\d\d-\d\d)\b");
 
+/// A Markdown heading of any level, and its text.
+static HEADING: LazyLock<Regex> = pattern!(r"^#{1,6}\s+(.*\S)");
+
 /// A hit prints this many of its lines.
 const LINES: usize = 3;
 
@@ -35,7 +38,8 @@ const LINES: usize = 3;
 const DECISIONS_MD: &str = "docs/decisions.md";
 
 /// Where a record comes from, which ranks hits that match as many terms: the ledger and `docs/decisions.md` first,
-/// then the task files, then meetings, then messages and threads, which only relay the owner.
+/// then the task files, then meetings, then the company's own texts, then messages and threads, which only relay the
+/// owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tier {
     /// The ledger's rows and `docs/decisions.md`'s entries.
@@ -44,12 +48,15 @@ pub enum Tier {
     TaskFiles,
     /// A task's meetings, whose decision lines print.
     Meetings,
+    /// The company's own texts, whose matching lines print, the owner's or not.
+    Guides,
     /// Messages and review threads.
     Relays,
 }
 
 /// A searched record: a task file, one `## ` section of a questions.md or meetings.md, a `docs/decisions.md` entry, a
-/// message or a thread; its numbered lines and the task title it is matched with.
+/// section of one of the company's own texts, a message or a thread; its numbered lines and the task title it is matched
+/// with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
     /// Where it comes from.
@@ -237,6 +244,32 @@ impl Unit {
                 }
             })
             .collect()
+    }
+
+    /// The sections of one of the company's own texts, each from a heading of any level to the next, and the lines above
+    /// the first; none for `docs/decisions.md`, whose entries are records of their own.
+    pub fn of_guide(guide: &Guide) -> Vec<Unit> {
+        let mut units: Vec<Unit> = Vec::new();
+        if guide.file == DECISIONS_MD {
+            return units;
+        }
+        let mut code = false;
+        for (n, line) in numbered(&guide.text) {
+            code ^= line.trim_start().starts_with("```");
+            let heading = HEADING.captures(&line).filter(|_| !code).and_then(|found| found.get(1));
+            match units.last_mut() {
+                Some(section) if heading.is_none() => section.lines.push((n, line)),
+                _ => units.push(Unit {
+                    tier: Tier::Guides,
+                    task: String::new(),
+                    title: String::new(),
+                    file: guide.file.clone(),
+                    heading: heading.map_or_else(String::new, |heading| heading.as_str().to_owned()),
+                    lines: vec![(n, line)],
+                }),
+            }
+        }
+        units
     }
 
     /// Each message the messages log's text holds as sent.
@@ -688,10 +721,11 @@ impl Recall {
     }
 
     /// The records the bare ids name, each whole, then every record that holds a term or a word of one and carries the
-    /// owner's words, best first: the decisions that are over last, then terms as
+    /// owner's words or is the company's own text, best first: the decisions that are over last, then terms as
     /// phrases, then words by how few records
     /// hold them and how long the record is, then the tier, then the decision nearest to `asker`'s work, then newest.
-    /// `units` come in the order ties keep: `docs/decisions.md`, the task files, meetings, then messages and threads. A
+    /// `units` come in the order ties keep: `docs/decisions.md`, the task files, meetings, the company's own texts, then
+    /// messages and threads. A
     /// quote the ledger records prints as its current decision, at the best rank of any record that holds it, `title`
     /// naming each decision's task; any other quote prints once, under the best-ranked
     /// record that holds it, and a named
@@ -777,6 +811,7 @@ impl Recall {
         match unit.tier {
             _ if !answer.matches() => None,
             Tier::Meetings => Recall::meeting(unit, answer),
+            Tier::Guides => Some(self.guide(unit, answer)),
             _ => self.said(unit, answer),
         }
     }
@@ -821,6 +856,29 @@ impl Recall {
             quotes: line_quotes.iter().flatten().cloned().collect(),
             line_quotes,
         })
+    }
+
+    /// A matched section of the company's own texts prints the lines that hold the most of the search, in their order.
+    fn guide(&self, unit: &Unit, answer: Answer) -> Hit {
+        let scored = unit.lines.iter().map(|line| (self.score(&line.1), line));
+        let mut shown: Vec<(Matched, &Numbered)> = scored.filter(|(held, _)| *held != Matched::default()).collect();
+        shown.sort_by_key(|(held, _)| Reverse(*held));
+        shown.truncate(LINES);
+        shown.sort_by_key(|(_, (n, _))| *n);
+        Hit {
+            state: State::Unknown,
+            tier: Tier::Guides,
+            near: Nearness::Company,
+            answer,
+            newest: String::new(),
+            head: unit.head(),
+            lines: shown
+                .iter()
+                .map(|(_, (n, line))| format!(":{n} {}", line.trim()))
+                .collect(),
+            quotes: BTreeSet::new(),
+            line_quotes: Vec::new(),
+        }
     }
 
     /// A matched meeting prints its decision lines.

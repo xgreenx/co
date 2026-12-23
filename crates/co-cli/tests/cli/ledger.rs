@@ -494,6 +494,20 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
     Ok(())
 }
 
+/// `co recall` answers from the company's own texts, the sample's `docs/keys.md`: the section from its heading to the
+/// next, a comment in its code being none, with the file and the lines that match. Break: leave the texts out of the
+/// records, or take the comment for a heading.
+#[test]
+fn recall_reads_the_companys_own_texts() -> Outcome {
+    assert_eq!(
+        Desk::open().recall(&["who tells the locksmith of a lost key"], false)?,
+        "A lost key (docs/keys.md) [3 of 4 words]\n    :5 ## A lost key\n    :8 2. The locksmith changes the cylinder:\n    \
+         :12 locksmith change --door 4\n\
+         The shop's keys (docs/keys.md) [1 of 4 words]\n    :3 Every door has one key and one holder.\n"
+    );
+    Ok(())
+}
+
 /// The command prints the decision a bare id names first, from the store's ledger, before a record that cites it.
 #[test]
 fn recall_prints_a_bare_ids_decision_first() -> Outcome {

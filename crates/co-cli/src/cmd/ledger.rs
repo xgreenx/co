@@ -285,8 +285,8 @@ impl Office<'_> {
     }
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
-    /// meetings, then with `mail` the messages, the store's own and then each of `mail` it does not hold, and each
-    /// task's review threads; and each task's title.
+    /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
+    /// not hold, and each task's review threads; and each task's title.
     fn units(&self, mail: Option<&[Received]>) -> Result<(Vec<Unit>, BTreeMap<String, String>), LedgerError> {
         let tasks: Vec<String> = self
             .store
@@ -316,6 +316,7 @@ impl Office<'_> {
                 units.extend(Unit::of_file(task, &titles[task], file, &self.store.text(task, file)?));
             }
         }
+        units.extend(self.build.guides()?.iter().flat_map(Unit::of_guide));
         if let Some(mail) = mail {
             let logged = Unit::of_messages(&self.store.read_log(MESSAGES)?)?;
             let held: HashSet<String> = logged.iter().map(|unit| unit.file.clone()).collect();
@@ -357,9 +358,9 @@ impl Office<'_> {
 }
 
 impl RecallArgs {
-    /// The member's live note nearest to these terms. Then the records that carry the owner's words on them, best first,
-    /// `limit` of them; with `all`, the caller's mail too, every message to or from it that `daemon` holds. Then the
-    /// other notes near them.
+    /// The member's live note nearest to these terms. Then the records that carry the owner's words on them and the
+    /// sections of the company's own texts, best first, `limit` of them; with `all`, the caller's mail too, every message
+    /// to or from it that `daemon` holds. Then the other notes near them.
     pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, LedgerError> {
         let known = Known::of(office.store, office.session, office.home)?;
         if self.topics {
