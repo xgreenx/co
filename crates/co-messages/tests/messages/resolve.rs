@@ -384,7 +384,7 @@ fn a_run_approved_and_ended_between_two_reads_tells_both() {
     let desk = Desk::on_run(waiting(&[], &[]));
     let (listed, told) = desk.moved(ended(going(&["ada"], &[]), "success"));
     assert_eq!(listed, Vec::<u32>::new());
-    let wakes: Vec<Wake> = told.iter().map(|(_, wake)| wake.clone()).collect();
+    let wakes: Vec<Wake> = told.iter().map(|(_, wake)| *wake).collect();
     assert_eq!(wakes, [Wake::Ride, Wake::Now], "{told:?}");
 }
 
