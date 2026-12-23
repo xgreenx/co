@@ -3,6 +3,7 @@
 import type { Marks, Routes } from '../answers.js'
 import { traffic } from './answers/msg.traffic.js'
 import { day } from './answers/page.day.js'
+import { deploys } from './answers/page.deploys.js'
 import { members } from './answers/page.members.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
@@ -26,6 +27,7 @@ export const sample = (): Answers =>
     'page.look': { creatures: { developer: 'dart', reviewer: 'eye' } },
     'msg.traffic': traffic,
     'page.wishes': wishes,
+    'page.deploys': deploys,
   })
 
 export const marks: Marks = {
