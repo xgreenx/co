@@ -85,7 +85,8 @@ fi
 "#;
 
 /// A stand-in for launchctl: it logs each call; every job is loaded when LOADED is set, the job STALE names prints a
-/// stale code requirement and its plist path, and the kickstart of the job KICK_FAILS names fails.
+/// stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so does every
+/// bootstrap when BOOTSTRAP_FAILS is set.
 const LAUNCHCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$LAUNCHES"
 case "$1" in
@@ -93,6 +94,7 @@ print) [ -n "$LOADED" ] || exit 1
   case "$2" in */"$STALE")
     printf '%s\n' "gui/0/$STALE = {" "	path = /agents/$STALE.plist" "	properties = keepalive | runatload | inferred program | needs LWCR update | managed LWCR | has LWCR" "}" ;;
   esac ;;
+bootstrap) [ -z "$BOOTSTRAP_FAILS" ] ;;
 kickstart) [ -z "$KICK_FAILS" ] || case "$3" in */"$KICK_FAILS") exit 1 ;; esac ;;
 esac
 "#;
@@ -1479,6 +1481,28 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
         [Job::Webhook, Job::HookListen, Job::Daemon].map(Kickstart::kickstart),
         "the other jobs are kickstarted"
     );
+    assert_eq!(checkout.markers(), BTreeSet::new());
+}
+
+/// A new binary in between keeps the job's marker. Break: write the plist after the bootout, or the markers anew.
+#[test]
+fn a_job_an_update_left_unloaded_is_loaded_by_the_next() {
+    let checkout = Checkout::open();
+    let job = Job::Ring.to_string();
+    checkout.update(&[("LOADED", "1"), ("STALE", &job), ("BOOTSTRAP_FAILS", "1")]);
+    assert_eq!(checkout.markers(), [".co-restart-ring".to_owned()].into());
+    checkout.settle("two");
+
+    checkout.update(&[]);
+
+    let uid = rustix::process::getuid().as_raw();
+    let bootstrap = format!("bootstrap gui/{uid} /agents/{job}.plist");
+    let loads: Vec<String> = checkout
+        .launches()
+        .into_iter()
+        .filter(|line| line.starts_with("bootstrap"))
+        .collect();
+    assert_eq!(loads, [bootstrap.clone(), bootstrap]);
     assert_eq!(checkout.markers(), BTreeSet::new());
 }
 

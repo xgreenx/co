@@ -7,7 +7,7 @@
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,7 @@ use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use thiserror::Error;
 
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use pin::{FOLDER, PIN, Pin, PinError};
@@ -261,7 +262,7 @@ impl Job {
 
     /// Its restart marker in `bin`: written before the symlink moves or [`SETTLED`] names the changed settings, and
     /// removed once the job restarted or launchd has it unloaded, so a restart that a kill or a failed kickstart cut is
-    /// tried by the next update.
+    /// tried by the next update. It names the job's plist while an update loads the job again.
     fn marker(self) -> &'static str {
         match self {
             Job::Webhook => ".co-restart-webhook",
@@ -312,6 +313,17 @@ impl Printed {
             plist: field("path"),
         }
     }
+}
+
+/// Why a job did not restart.
+#[derive(Debug, Error)]
+enum KickError {
+    /// launchctl did not run, or refused.
+    #[error(transparent)]
+    Launchctl(#[from] RunError),
+    /// The job's marker was not read or written.
+    #[error("its marker: {0}")]
+    Marker(#[from] io::Error),
 }
 
 /// The step of an update that stopped it.
@@ -872,18 +884,21 @@ impl Update<'_> {
         fs::rename(&link, &current).map_err(unwritten(&current))
     }
 
-    /// Writes every job's restart marker.
+    /// Writes every job's restart marker; one that stands keeps the plist it names.
     fn mark(bin: &Path, tree: &Tree) -> Result<(), Stop> {
         for job in Job::ALL {
             let marker = bin.join(job.marker());
-            File::create(&marker)
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&marker)
                 .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", marker.display())))?;
         }
         Ok(())
     }
 
-    /// Restarts each job whose marker stands and launchd has loaded, and removes the marker of each job restarted
-    /// or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
+    /// Restarts each job whose marker stands and launchd has loaded, loads the one an update left unloaded, and
+    /// removes the marker of each job restarted or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
     fn restart(&self, bin: &Path, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) {
         for job in Job::ALL {
             let marker = bin.join(job.marker());
@@ -891,7 +906,7 @@ impl Update<'_> {
                 continue;
             }
             let target = job.target();
-            match self.kick(job) {
+            match self.kick(job, &marker) {
                 Ok(restarted) => {
                     if let Err(e) = fs::remove_file(&marker) {
                         writeln!(
@@ -923,8 +938,9 @@ impl Update<'_> {
 
     /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
     /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
-    /// launchd would refuse it with EX_CONFIG on every respawn.
-    fn kick(&self, job: Job) -> Result<bool, RunError> {
+    /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
+    /// unloaded, so the next update loads a job that this one left unloaded.
+    fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
         let launchctl = |args: &[&str]| {
             let argv = ["launchctl"].iter().chain(args).map(|arg| (*arg).to_owned());
             System::default().run(&Command::new(argv, START).env(self.env.clone()))
@@ -932,13 +948,19 @@ impl Update<'_> {
         let target = job.target();
         let printed = launchctl(&["print", &target])?;
         if !printed.succeeded() {
-            return Ok(false);
+            let plist = fs::read_to_string(marker)?;
+            if plist.is_empty() {
+                return Ok(false);
+            }
+            launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+            return Ok(true);
         }
         match Printed::of(&String::from_utf8_lossy(&printed.stdout)) {
             Printed {
                 stale: true,
                 plist: Some(plist),
             } => {
+                fs::write(marker, &plist)?;
                 launchctl(&["bootout", &target])?.checked()?;
                 launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
             }
