@@ -499,7 +499,7 @@ fn a_stop_s_check_runs_no_forward_step() {
     }
 }
 
-/// Break: check the queue again in `hand`, and the forward step asks a daemon that answers once.
+/// Break: check the queue again in `hand`, and the daemon is asked twice.
 #[test]
 fn a_check_handed_at_its_own_level_runs_the_part_once_checked() {
     let case = Case::new("local_developer");
@@ -507,7 +507,8 @@ fn a_check_handed_at_its_own_level_runs_the_part_once_checked() {
     let (code, out) = case
         .run(Hands(QueueCheck::Forward, Step(QueueCheck::Forward)))
         .expect("one check");
-    assert_eq!(daemon.recv_timeout(ASKED).expect("asked once").route, "queue.open");
+    assert_eq!(daemon.recv_timeout(ASKED).expect("an ask").route, "queue.open");
+    assert!(daemon.try_recv().is_err(), "one ask");
     assert_eq!(code, ExitCode::from(3));
     assert_eq!(out, "ran\n");
 }
