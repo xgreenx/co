@@ -10,7 +10,7 @@ use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, Ro
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Shown};
 
-use crate::fixture::{Desk, Outcome, approve};
+use crate::fixture::{Desk, Outcome, Told, approve};
 use crate::merge::{MainMerge, OLD, github, review, with};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
@@ -218,6 +218,22 @@ fn what_stops_a_merge_is_read_before_an_approval() -> Outcome {
     assert!(why.contains("conflicts"), "{why}");
     let shown = desk.ready(&conflict, &approval()?)?;
     assert!(shown.notes.iter().any(|note| note.contains("conflicts")), "{shown:?}");
+    Ok(())
+}
+
+/// Break: pass over holds that nobody tells, and the owner approves what may be held without a word of it.
+#[test]
+fn an_approval_says_who_holds_the_request_or_that_nobody_can_tell() -> Outcome {
+    let desk = Desk::open()?;
+    let says = |text: &str| -> Outcome<bool> {
+        let shown = desk.ready(&github(), &approval()?)?;
+        Ok(shown.notes.iter().any(|note| note.contains(text)))
+    };
+    assert!(!says("holds")?);
+    desk.holds.0.replace(Some(vec![Told::hold()?]));
+    assert!(says("dev-1 holds")?);
+    desk.holds.0.replace(None);
+    assert!(says("Nobody can tell who holds")?);
     Ok(())
 }
 
