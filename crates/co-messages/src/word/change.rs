@@ -109,7 +109,10 @@ impl Thing {
                     word: taken,
                     by: match by {
                         Some(word) => format!("{OWNER} ({word})"),
-                        None => task.names.get(&event.session).unwrap_or(&event.session).clone(),
+                        None => {
+                            let name = task.names.get(&event.session).filter(|name| !name.is_empty());
+                            name.unwrap_or(&event.session).clone()
+                        }
                     },
                 });
             }
