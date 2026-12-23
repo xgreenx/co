@@ -17,9 +17,11 @@ use crate::answer::{Answer, Asking};
 use crate::members::Staff;
 
 mod pass;
+mod passkey;
 
 use pass::Salt;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
+pub use passkey::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
 
 /// How many browsers wait for their code at once; one more pushes the oldest out.
 const WAITING: usize = 5;

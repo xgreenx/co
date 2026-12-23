@@ -20,7 +20,7 @@ mod tell;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Company, NotSaid, Words};
+pub use said::{Company, LONGEST, NotSaid, Words};
 pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
@@ -78,6 +78,8 @@ pub enum Word {
     },
     /// Stops all work.
     Stop,
+    /// Lets all work go on after a stop.
+    GoOn,
     /// Puts an item of the owner's list off.
     Later {
         /// The item's number.
@@ -121,6 +123,7 @@ impl Word {
             | Word::Free { .. }
             | Word::Orbit { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Later { .. }
             | Word::Pause { .. }
             | Word::Quiet { .. }
@@ -140,13 +143,14 @@ impl Word {
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Undo { .. } => false,
         }
     }
 
     /// Whether the program does what it says, so that nobody has to answer it.
     pub fn by_program(&self) -> bool {
-        self.undoable() || matches!(self, Word::Stop | Word::Undo { .. })
+        self.undoable() || matches!(self, Word::Stop | Word::GoOn | Word::Undo { .. })
     }
 
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
@@ -163,6 +167,7 @@ impl Word {
             Word::Free { task, on: false } => format!("I see every request of {task} first."),
             Word::Orbit { task, to } => format!("{task} goes to {}.", Place(*to)),
             Word::Stop => "Stop all work.".to_owned(),
+            Word::GoOn => "Go on with all work.".to_owned(),
             Word::Later { item, until } => {
                 format!(
                     "Item {item} comes back on {}.",
@@ -334,6 +339,37 @@ impl Asked {
         let mark = Mark::of(&(word, &sentence))?;
         Ok(Asked { sentence, mark })
     }
+}
+
+/// A word as the page sends it, once the owner read its sentence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Form {
+    /// The number the page drew for the form.
+    pub form: FormId,
+    /// The word.
+    pub word: Word,
+    /// The mark of the sentence that was read.
+    pub mark: Mark,
+}
+
+/// What a word from the page became.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Worded {
+    /// Its sentence, for the owner to read.
+    Ask(Asked),
+    /// It is written down.
+    Said {
+        /// Its number.
+        id: WordId,
+        /// Its sentence.
+        sentence: String,
+        /// Whether the owner can take it back.
+        undoable: bool,
+    },
+    /// It is written nowhere, for this reason. The reason repeats nothing the owner typed.
+    Refused(String),
 }
 
 /// `word.ask`: the sentence a form makes, as the owner reads it before it is said. It writes nothing, and refuses what
