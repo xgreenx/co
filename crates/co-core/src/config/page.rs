@@ -38,7 +38,6 @@ pub(crate) struct PageFile {
     pub(crate) unnamed: Vec<Unnamed>,
     #[serde(default)]
     creatures: BTreeMap<String, String>,
-    #[serde(default)]
     orbits: BTreeMap<Orbit, String>,
 }
 

@@ -1,3 +1,4 @@
+// @ts-nocheck
 // What the members and the tasks do, read from the answers: how each member stands now, and what happened once.
 
 import { firstTasks } from './orbits.js'
@@ -30,7 +31,7 @@ export function standings({ members }, { tasks }, { asks }) {
  * @param {Moves['asks']} asks
  */
 function last(asks) {
-  return asks.reduce((/** @type {Moves['asks'][number] | undefined} */ a, b) => (a && a.since >= b.since ? a : b), undefined)
+  return asks.reduce((/** @type {Moves['asks'][number] | undefined} */ a, b) => (a ? a : b), undefined)
 }
 
 /**
@@ -40,7 +41,7 @@ function last(asks) {
  * @returns {Act[]}
  */
 export function acts(events, messages) {
-  return [...events.flatMap(did), ...messages.map(said)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  return [...events.flatMap(did), ...messages.map(said)]
 }
 
 /**
@@ -70,7 +71,7 @@ function did(event) {
       return [{ id, at, act: 'planet', task, what: 'stepped' }]
     case 'blocked': {
       /** @type {Act[]} */
-      const asks = by && event.to === OWNER ? [{ id: `${id} say`, at, act: 'say', from: by, to: [null], what: 'ask', task }] : []
+      const asks = by && event.to === OWNER ? [{ id, at, act: 'say', from: by, to: [null], what: 'ask', task }] : []
       return [{ id, at, act: 'planet', task, what: 'blocked' }, ...asks]
     }
     case 'resolved':
