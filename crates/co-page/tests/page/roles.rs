@@ -82,9 +82,12 @@ impl Company {
 
     fn setups(&self) -> Setups {
         let home = self.0.home.path();
+        let mut routing = Config::load(&Build::compiled()).expect("the settings").routing;
+        let either = vec!["developer".to_owned(), "reviewer-b".to_owned()];
+        routing.importance["security"].push(either);
         let route = RoleSetups {
             main: home.to_owned(),
-            routing: Config::load(&Build::compiled()).expect("the settings").routing,
+            routing,
             high_effort: &["reviewer"],
             skills: home.join("skills"),
             staff: Arc::clone(&self.0.days.staff),
@@ -116,7 +119,7 @@ fn texts(lines: &[Line]) -> Vec<&str> {
     lines.iter().map(Line::as_str).collect()
 }
 
-/// Break: give every role the medium effort, or leave out the reads all roles share.
+/// Break: give every role the medium effort, leave out the reads all roles share, or show another importance's paths.
 #[test]
 fn a_role_says_how_it_is_set_up() {
     let company = Company::open();
@@ -139,8 +142,23 @@ fn a_role_says_how_it_is_set_up() {
     };
     assert_eq!(opens(developer), ["roles/THINKING.md §1"]);
     assert_eq!(opens(reviewer), ["roles/THINKING.md §1", "roles/HABITS.md"]);
-    let asked: Vec<&str> = reviewer.reviews.iter().map(|review| review.asked.as_str()).collect();
-    assert_eq!(asked.first(), Some(&ALWAYS), "{asked:?}");
+    assert_eq!(reviewer.reviews, []);
+    let reviews = developer.reviews.iter();
+    let reviews: Vec<_> = reviews
+        .map(|review| (review.asked.as_str(), texts(&review.any_of), review.paths.len()))
+        .collect();
+    assert_eq!(
+        reviews,
+        [
+            (ALWAYS, vec!["developer"], 0),
+            ("security", vec!["developer", "reviewer-b"], 4)
+        ]
+    );
+    let first = &developer.reviews[1].paths[0];
+    assert_eq!(
+        (first.repo.as_str(), texts(&first.globs)),
+        ("*", vec![".github/workflows/**"])
+    );
 }
 
 /// Break: take the `#` inside the block of code for a heading.
