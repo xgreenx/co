@@ -302,8 +302,26 @@ fn a_conversation_that_read_the_file_itself_gets_no_second_copy() {
     let cargo = shell("cargo check", "");
     assert!(desk.take("a", &refused).is_empty());
     assert_eq!(desk.take("a", &cargo).len(), 1);
-    assert!(desk.take("b", &cat).is_empty());
-    assert!(desk.take("b", &cargo).is_empty());
+    let read = ToolCall {
+        tool_name: "Read".to_owned(),
+        tool_input: ToolInput {
+            file_path: Some("/home/a/skills/rust/SKILL.md".to_owned()),
+            ..ToolInput::default()
+        },
+        ..ToolCall::default()
+    };
+    let skill = ToolCall {
+        tool_name: "Skill".to_owned(),
+        tool_input: ToolInput {
+            skill: Some("rust".to_owned()),
+            ..ToolInput::default()
+        },
+        ..ToolCall::default()
+    };
+    for (conversation, itself) in [("b", &cat), ("c", &read), ("d", &skill)] {
+        assert!(desk.take(conversation, itself).is_empty(), "{itself:?}");
+        assert!(desk.take(conversation, &cargo).is_empty(), "after {itself:?}");
+    }
 }
 
 /// Break: take any command that names the file; after `wc` the conversation never gets the text.
@@ -312,6 +330,7 @@ fn a_command_that_names_the_file_without_showing_it_is_no_read() {
     let desk = with_file("- No `unwrap`.\n");
     let cargo = shell("cargo check", "");
     for (at, command) in [
+        "cat ~/skills/other/SKILL.md",
         "wc -c ~/skills/rust/SKILL.md",
         "ls -l ~/skills/rust/SKILL.md",
         "cat ~/skills/rust/SKILL.md | head -3",
