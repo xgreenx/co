@@ -25,12 +25,16 @@ use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
-use co_messages::queue::{Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop};
+use co_messages::queue::{
+    HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
+    UnholdRoute,
+};
 use co_review::block::Block;
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
+use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest};
@@ -740,6 +744,20 @@ pub enum PrArgs {
         #[arg(long)]
         off: bool,
     },
+    /// Keep a PR from merging, at this head and every later one, until you or the manager let it go: for a finding that
+    /// comes after its approvals. A second hold of yours takes the first one's place.
+    Hold {
+        /// https://github.com/<owner>/<repo>/pull/<n>
+        url: PullRequestRef,
+        /// Why it must not merge, for whoever is refused the merge.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Let a PR go that you hold; the manager ends every hold on it.
+    Unhold {
+        /// https://github.com/<owner>/<repo>/pull/<n>
+        url: PullRequestRef,
+    },
 }
 
 /// `co pr diff`: the PR and the clone it reads.
@@ -878,11 +896,12 @@ impl MergeArgs {
 }
 
 impl Command for PrArgs {
-    /// `diff` and `state` read; merging, linking, holding and tagging a PR step forward.
+    /// `diff` and `state` read; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
     fn queue(&self) -> QueueCheck {
         match self {
             PrArgs::Diff(_) | PrArgs::State { .. } => QueueCheck::Read,
-            PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } => QueueCheck::Forward,
+            PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } | PrArgs::Unhold { .. } => QueueCheck::Forward,
+            PrArgs::Hold { .. } => QueueCheck::Stop(Stop::Hold),
         }
     }
 
@@ -992,6 +1011,19 @@ impl PrArgs {
                     );
                 }
             }
+            PrArgs::Hold { url, reason } => {
+                let hold = HoldPr { pr: url, reason };
+                ask::<HoldRoute>(post.place.daemon()?, &hold, ANSWER)?;
+                let pr = &hold.pr;
+                post.out.print(format_args!(
+                    "held {pr}, at every head, until you or the manager run co pr unhold {pr}\n"
+                ))?;
+            }
+            PrArgs::Unhold { url } => {
+                for hold in ask::<UnholdRoute>(post.place.daemon()?, &url, ANSWER)? {
+                    post.out.print(format_args!("let go: {hold}\n"))?;
+                }
+            }
             PrArgs::Tag { url, importance, off } => {
                 let task = match off {
                     true => co.untag(&url, &importance)?,
@@ -1042,6 +1074,16 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
+/// The holds as the daemon tells them.
+struct DaemonHolds<'c, 'a>(&'c crate::Company<'a>);
+
+impl Holds for DaemonHolds<'_, '_> {
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
+        let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
+    }
+}
+
 impl crate::Company<'_> {
     /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
@@ -1053,6 +1095,7 @@ impl crate::Company<'_> {
             store,
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(DaemonHolds(self)),
         })
     }
 

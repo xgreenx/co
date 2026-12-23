@@ -18,7 +18,7 @@ use co_github::{
 use co_review::merge::{Attempt, MergeRequest, StopKind};
 use co_store::task::{Carries, CarryError, Step, Turn};
 
-use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, approve};
+use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
 
 /// A head PR 9 was at before [`HEAD`].
 pub(crate) const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -886,6 +886,60 @@ fn a_pr_github_never_works_out_stops_no_other() -> Outcome {
         return Err(format!("{refusals:?}").into());
     };
     assert!(why.contains("run it again"), "{why}");
+    Ok(())
+}
+
+/// Break: leave the holds out of `stops`, and it merges once read; take no answer for no hold, and it merges while
+/// nobody tells whether it is held.
+#[test]
+fn a_held_pr_merges_once_it_is_let_go_and_never_while_nobody_tells() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let looked = Some(LATER.parse()?);
+    let merge = |read| {
+        let github = github();
+        let merge = Merge {
+            desk: &desk,
+            github: &github,
+            read,
+        };
+        merge.by("team-lead")
+    };
+    desk.holds.0.replace(Some(vec![Told::hold()?]));
+    let refused = merge(looked)?.expect_err("a held PR");
+    let ends = format!("(dev-1 or the manager ends it: co pr unhold {URL})");
+    assert_eq!(refused, format!("{} {ends}", Told::hold()?));
+
+    desk.holds.0.replace(None);
+    let refused = merge(looked)?.expect_err("holds nobody tells");
+    assert!(refused.contains("nobody tells"), "{refused}");
+
+    desk.holds.0.replace(Some(Vec::new()));
+    assert!(merge(None)?.is_ok());
+    Ok(())
+}
+
+/// Break: ask for the holds only as the PRs are read, and one set while the first of several merges is missed.
+#[test]
+fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let github = github();
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        read: Some(LATER.parse()?),
+    };
+    let requests = [request.clone(), request];
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(&github, &requests, AT_ONCE);
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    desk.holds.0.replace(Some(vec![Told::hold()?]));
+    let second = attempts.next().ok_or("the second")?.merged;
+    let refused = second.err().ok_or("a merge of a held PR")?.to_string();
+    assert!(
+        refused.starts_with("Held while the merges ran: dev-1 holds"),
+        "{refused}"
+    );
     Ok(())
 }
 
