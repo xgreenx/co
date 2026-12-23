@@ -9,9 +9,9 @@ export interface Task {
   /** What it is for: its first sentence. */
   goal?: string
   /** Its priority; none until somebody has placed it. */
-  orbit?: Orbit
+  orbit: Orbit | null
   /** Since when it is on that orbit. */
-  placed?: string
+  placed: string | null
   step: Step
   /** How many rows of its plan are done; none without a plan. */
   filled?: { done: number; all: number }

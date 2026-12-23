@@ -21,7 +21,7 @@ export function after(tasks, moves) {
     return task ? [{ ...task, orbit }] : []
   })
   const all = [...stay, ...moved]
-  return [...ORBITS.map(([orbit]) => orbit), undefined].flatMap((orbit) => all.filter((task) => task.orbit === orbit))
+  return [...ORBITS.map(([orbit]) => orbit), null].flatMap((orbit) => all.filter((task) => task.orbit === orbit))
 }
 
 /**
