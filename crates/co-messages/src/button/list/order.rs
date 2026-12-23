@@ -148,7 +148,7 @@ impl PressedList {
         let (runs, done) = (matches!(news, News::Runs { .. }), matches!(news, News::Done { .. }));
         listed.stand = news.stand(pressed, at);
         let running = self.stand == ListStand::Runs { item };
-        if !running && !self.stopped(item) {
+        if !running {
             return Ok(()); // skipped, or the list has ended
         }
         if done {
@@ -165,9 +165,6 @@ impl PressedList {
     pub fn go_on(&mut self, press: &Press, now: Stand, at: At) -> Result<Act, NotNow> {
         let item = press.item;
         let listed = self.stopped_at(item)?;
-        if matches!(listed.stand, Stand::Pressed { .. } | Stand::Unanswered { .. }) {
-            return Err(NotNow::Started(item));
-        }
         let ready = match now {
             Stand::Ready(ready) if ready.mark == press.mark => ready,
             _ => return Err(NotNow::Changed(item)),
