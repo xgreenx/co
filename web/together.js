@@ -3,14 +3,14 @@
 import { el, moment, once } from './dom.js'
 import { agreed, next, parts, said, same } from './stands.js'
 
-/** @import { Item, PressedList, Ready, Sent, Stand, Waits } from './answers.js' */
+/** @import { Item, PressedList, Ready, Refused, Sent, Stand, Waits } from './answers.js' */
 
 /** The most that one list takes. */
 const MOST = 32
 
 /**
  * @param {HTMLElement} place
- * @param {(sent: Exclude<Sent, { send: 'press' }>) => Promise<PressedList>} send
+ * @param {(sent: Exclude<Sent, { send: 'press' }>) => Promise<PressedList | Refused>} send
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} redraw draws the items and this again
  * @param {Set<number>} sending the items with a press on its way
@@ -47,7 +47,9 @@ export function together(place, send, look, redraw, sending, standOf) {
     for (const n of held) sending.add(n)
     const before = lists
     redraw()
-    const answer = await send(sent).catch(() => null)
+    const told = await send(sent).catch(() => null)
+    const refused = told && 'refused' in told ? told.refused : ''
+    const answer = told && 'list' in told ? told : null
     if (answer) {
       const of = (/** @type {PressedList[]} */ all) => all.find(({ list }) => list === answer.list)
       const at = of(lists)
@@ -62,7 +64,7 @@ export function together(place, send, look, redraw, sending, standOf) {
     busy = false
     if (answer && sent.send === 'press_list') chosen.clear()
     drop()
-    note = answer ? '' : 'The press had no answer. What started stands here.'
+    note = refused ? `Nothing was pressed: ${refused}.` : answer ? '' : 'The press had no answer. What started stands here.'
     redraw()
   }
 

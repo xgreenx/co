@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AtDoor, PressedList, Sent, Stand } from '../answers.js'
+import type { AtDoor, PressedList, Refused, Sent, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
@@ -20,7 +20,7 @@ export class Company {
   /** What the page sent. */
   sent: Sent[] = []
   /** Answers a press; none where nobody does. */
-  press: (sent: Sent) => Stand | PressedList | undefined | Promise<Stand | PressedList | undefined> = () => undefined
+  press: (sent: Sent) => Stand | PressedList | Refused | undefined | Promise<Stand | PressedList | Refused | undefined> = () => undefined
   /** Whether this browser is let in: the server shows any other the door, and answers it nothing. */
   inside = true
   /** The pass a press has to bring; what the browser holds is set as it is let in. */

@@ -235,6 +235,21 @@ test('without an answer the items say what started, and only what did not is off
   expect(company.sent).toHaveLength(2)
 })
 
+test('a refused list says why, and what changed is chosen no longer', async ({ company, page }) => {
+  three(company)
+  company.press = () => {
+    company.answers['page.waits']!.items[1].stand = { is: 'ready', ...start('mainnet', 'dd') }
+    return { refused: 'item 2 has changed since it was read' }
+  }
+  await company.open('/#waits')
+  await several(page).getByLabel('All of them').check()
+  await several(page).getByRole('button', { name: 'Run all 3' }).click()
+  await expect(several(page)).toContainText('Nothing was pressed: item 2 has changed since it was read.')
+  await expect(several(page).getByLabel('Merge the calendar')).not.toBeChecked()
+  await expect(several(page).getByRole('button', { name: 'Run all 2' })).toBeEnabled()
+  expect(company.sent).toHaveLength(1)
+})
+
 test('what is chosen stays when one answer fails', async ({ company, page }) => {
   three(company)
   await company.open('/#waits')

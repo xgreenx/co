@@ -160,6 +160,11 @@ export type Sent =
   /** Start no more of a list. */
   | { send: 'end'; list: number }
 
+/** A press that began nothing, and why. */
+export interface Refused {
+  refused: string
+}
+
 /** Several that were pressed at once: one runs after the other, and the first that is not done stops them. */
 export interface PressedList {
   list: number
