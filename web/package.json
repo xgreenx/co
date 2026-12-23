@@ -3,7 +3,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc",
-    "three": "node three/pack.js",
+    "three": "node three/pack.ts",
     "test": "playwright test"
   },
   "devDependencies": {

@@ -8,7 +8,7 @@ const { version } = JSON.parse(await readFile(new URL('package.json', home), 'ut
 const licence = await readFile(new URL('LICENSE', home), 'utf8')
 
 await build({
-  entryPoints: [new URL('entry.js', import.meta.url).pathname],
+  entryPoints: [new URL('entry.ts', import.meta.url).pathname],
   outfile: new URL('three.js', import.meta.url).pathname,
   bundle: true,
   minify: true,
