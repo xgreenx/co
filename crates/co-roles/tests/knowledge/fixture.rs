@@ -231,7 +231,7 @@ impl World {
     }
 
     pub(crate) fn load(&self) -> Outcome<Knowledge> {
-        Ok(Knowledge::load(&self.root())?)
+        Ok(Knowledge::load(&self.root(), &Build::compiled().role_settings()?)?)
     }
 
     pub(crate) fn checkouts(&self, at: Option<&str>) -> Checkouts {
