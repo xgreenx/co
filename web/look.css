@@ -1,0 +1,161 @@
+/* The look of the page: colours, type, card, buttons, red sign; then the bubbles.
+   Dark or light follows the system; data-theme="dark" or "light" on the root forces one. */
+:root {
+  color-scheme: light dark;
+
+  /* What a colour means. Each means one thing on every view. */
+  --work: light-dark(#007a92, #2ee6ff);    /* somebody works on it */
+  --review: light-dark(#6d3fd1, #b78bff);  /* somebody reviews it */
+  --done: light-dark(#0b7a4b, #46f0a0);    /* finished */
+  --you: light-dark(#c81e3a, #ff4f63);     /* waits on the reader, and nothing else */
+  --on-you: light-dark(#fff, #16060a);     /* text on --you */
+
+  /* Ground and text */
+  --ground: light-dark(#eef3f7, #06080c);
+  --ground-lit: light-dark(#fff, #0c1420);
+  --panel: light-dark(#fff, #0b1119);
+  --panel-you: light-dark(#fff3f4, #170d14);
+  --ink: light-dark(#0d1620, #eef3f8);
+  --quiet: light-dark(#4d5c6b, #93a1b1);
+  --line: light-dark(#0d162024, #ffffff1f);
+  --rim: light-dark(#0d162045, #cfe9f670);
+  --soft: light-dark(#0d162012, #ffffff17);
+  --press: light-dark(#0d1620, #eef3f8);    /* the button we advise */
+  --on-press: light-dark(#fff, #0a0f15);
+
+  /* Glass: the shine on a bubble, and how strong the liquid and the glow are */
+  --shine: light-dark(#ffffffd9, #ffffff80);
+  --crest: light-dark(#ffffff, #e9fdff);
+  --hollow: light-dark(#ffffff, #070c13);
+  --liquid: 50%;
+  --glow: 32%;
+  --shade: light-dark(#0d162026, #000c);
+
+  /* Type */
+  --font: -apple-system, "SF Pro Display", Inter, system-ui, sans-serif;
+  --t-count: 3.625rem;
+  --t-title: 1.5625rem;
+  --t-ask: 1.1875rem;
+  --t-body: 0.9375rem;
+  --t-small: 0.875rem;
+
+  /* Shape and motion */
+  --r-card: 1.5rem;
+  --r-ask: 1.0625rem;
+  --touch: 2.75rem;
+  --quick: 0.18s;
+  --slow: 0.7s;
+}
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+/* A percentage can't go through light-dark(), so the two strengths are set per theme. */
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --liquid: 34%; --glow: 14%; } }
+:root[data-theme="light"] { --liquid: 34%; --glow: 14%; }
+
+*, ::before, ::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--ink);
+  font: var(--t-body) / 1.4 var(--font);
+  background: radial-gradient(90% 75% at 52% 38%, var(--ground-lit), var(--ground) 72%) fixed;
+}
+:focus-visible { outline: 3px solid var(--work); outline-offset: 3px; }
+.quiet { color: var(--quiet); }
+
+/* Tone: put one on a bubble, card, light or name */
+.work { --tone: var(--work); }
+.review { --tone: var(--review); }
+.idle { --tone: var(--done); }
+
+/* How many things wait on the reader */
+.count { display: flex; align-items: center; gap: 0.7rem; color: var(--you); font-size: 1.125rem; font-weight: 600; line-height: 1.1; }
+.count b { font-size: var(--t-count); font-weight: 700; letter-spacing: -0.05em; line-height: 0.9; }
+
+/* Switch of views */
+.switch { display: inline-flex; gap: 0.25rem; padding: 0.25rem; border-radius: 2rem; background: var(--soft); }
+.switch button { min-height: 2.25rem; padding: 0 1.05rem; border: 0; border-radius: 2rem; background: none; color: var(--quiet); font: inherit; font-weight: 600; cursor: pointer; }
+.switch [aria-selected="true"] { background: var(--soft); color: var(--ink); }
+
+/* Buttons: .advise is the answer we advise, .later one that can't be pressed yet */
+.button { min-height: var(--touch); padding: 0 1.3rem; border: 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; transition: transform var(--quick); }
+.button.advise { background: var(--press); color: var(--on-press); }
+.button:hover { box-shadow: 0 0 0 1.5px var(--rim); }
+.button:active { transform: scale(0.97); }
+.button.later, .button:disabled { border: 1.3px dashed var(--quiet); background: none; color: var(--quiet); cursor: default; box-shadow: none; transform: none; }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+
+/* Card beside a bubble */
+.card { width: min(31.25rem, 100%); padding: 1.5rem 1.6rem; border: 1.5px solid var(--rim); border-radius: var(--r-card); background: var(--panel); box-shadow: 0 1.8rem 5.6rem var(--shade), 0 0 3rem -0.9rem var(--tone, transparent); }
+.card h2 { margin: 0; font-size: var(--t-title); letter-spacing: -0.02em; line-height: 1.15; }
+.card h3 { margin: 1rem 0 0; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
+.card p { margin: 0.3rem 0 0; }
+.card ul { margin: 0; padding: 0; list-style: none; }
+.card li { display: grid; grid-template-columns: 4rem minmax(0, 1fr) auto; gap: 0.6rem; padding-top: 0.4rem; }
+.card li > :first-child { color: var(--quiet); }
+.card li > b:first-child { color: var(--tone); }
+.card li b { font-weight: 600; }
+
+/* How far a task is */
+.bar { height: 0.44rem; margin: 0.9rem 0 0.4rem; border-radius: 1rem; background: var(--soft); }
+.bar { overflow: hidden; }
+.bar i { display: block; height: 100%; transform: translateX(calc((var(--p, 0) - 1) * 100%)); border-radius: inherit; background: var(--done); transition: transform var(--slow); }
+
+/* A question to the reader */
+.ask { margin-top: 1rem; padding: 0.95rem 1.05rem 1rem; border: 1.5px solid var(--you); border-radius: var(--r-ask); background: var(--panel-you); box-shadow: 0 0 1.6rem -0.5rem var(--you); }
+.ask small { color: var(--you); font-size: var(--t-small); font-weight: 600; }
+.ask h4 { margin: 0.2rem 0 0; font-size: var(--t-ask); letter-spacing: -0.01em; line-height: 1.25; }
+.ask .buttons { margin-top: 0.8rem; }
+.ask .merge { justify-content: space-between; padding-top: 0.75rem; border-top: 1px solid var(--line); }
+
+/* Red sign: the number of things that wait on the reader */
+.sign { display: inline-grid; place-content: center; min-width: 2.125rem; height: 2.125rem; border-radius: 2rem; background: var(--you); color: var(--on-you); font-size: 1.1875rem; font-weight: 800; box-shadow: 0 0 1.25rem color-mix(in srgb, var(--you) 75%, transparent); }
+
+/* A person: a light and a name; .now while a step is under way */
+.light { display: inline-block; width: 0.5rem; aspect-ratio: 1; border-radius: 50%; background: var(--tone); }
+.light.now { width: 0.65rem; box-shadow: 0 0 0.6rem 0.15rem var(--tone); }
+
+@media (max-width: 37.5rem) {
+  .card { padding: 1.1rem 1.15rem; }
+  .ask .advise { flex: 1 0 100%; min-height: 3.5rem; font-size: 1.0625rem; }
+  .ask .advise ~ .button { flex: 1 0 40%; min-height: 3.125rem; }
+}
+/* ---- The shape of the tasks: bubbles ---------------------------------------
+   <button class="bubble work"><i class="glass"><i class="water"></i></i> … </button>
+   Set by script: --size, its width; --x and --y, its middle; --full, 0 to 1, the
+   height of the water. For a true picture --full covers the task's share of the area. */
+.shape-bubbles { position: relative; }
+.shape-bubbles .bubble { --size: 14rem; position: relative; display: grid; place-content: center; width: var(--size); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: var(--hollow); color: var(--ink); font: inherit; text-align: center; cursor: pointer; box-shadow: 0 0.6rem 3.2rem color-mix(in srgb, var(--tone, transparent) var(--glow), transparent); transition: transform var(--quick); }
+.shape-bubbles.placed .bubble { position: absolute; left: calc(var(--x) - var(--size) / 2); top: calc(var(--y) - var(--size) / 2); }
+.bubble > :not(.glass, .sign) { position: relative; }
+.bubble b { font-size: calc(var(--size) * 0.29); font-weight: 700; letter-spacing: -0.04em; line-height: 1; }
+.bubble b small { margin-left: 0.08em; font-size: 0.4em; letter-spacing: 0; }
+.bubble strong { font-size: calc(var(--size) * 0.085 + 0.1rem); font-weight: 600; }
+.bubble span:not(.sign) { font-size: 0.8125rem; }
+
+/* The glass holds the water, a foot in the colour of what is done, the rim and the shine */
+.glass { isolation: isolate; position: absolute; inset: 0; overflow: hidden; border-radius: 50%; }
+.glass::before { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: 50%; background: radial-gradient(75% 34% at 50% 104%, color-mix(in srgb, var(--foot, var(--done)) var(--liquid), transparent), transparent); }
+.glass::after { content: ""; position: absolute; inset: 0; z-index: 1; border: 1.6px solid var(--rim); border-radius: 50%; box-shadow: inset 0 0 1.6rem -0.5rem var(--rim), inset 0.5rem 0.65rem 0.9rem -0.75rem var(--shine); }
+.water, .water::before, .water::after { position: absolute; inset: 0; }
+.water { transform: translateY(calc((1 - var(--full, 0)) * 100%)); transition: transform var(--slow); }
+.water::before, .water::after { content: ""; inset: -3% 0 0; }
+/* the crest, then the water a hair lower */
+.water::before { background: var(--crest); clip-path: polygon(0% 4.06%, 5% 4.15%, 10% 3.79%, 15% 3.08%, 20% 2.19%, 25% 1.34%, 30% 0.71%, 35% 0.45%, 40% 0.60%, 45% 1.11%, 50% 1.85%, 55% 2.64%, 60% 3.29%, 65% 3.66%, 70% 3.69%, 75% 3.37%, 80% 2.81%, 85% 2.13%, 90% 1.50%, 95% 1.06%, 100% 0.90%, 100% 40%, 0 40%); }
+.water::after { background: linear-gradient(color-mix(in srgb, var(--tone) var(--liquid), var(--hollow)), color-mix(in srgb, var(--tone) calc(var(--liquid) * 0.45), var(--hollow)) 55%, color-mix(in srgb, var(--foot, var(--done)) var(--liquid), var(--hollow))); clip-path: polygon(0% 5.16%, 5% 5.25%, 10% 4.89%, 15% 4.18%, 20% 3.29%, 25% 2.44%, 30% 1.81%, 35% 1.55%, 40% 1.70%, 45% 2.21%, 50% 2.95%, 55% 3.74%, 60% 4.39%, 65% 4.76%, 70% 4.79%, 75% 4.47%, 80% 3.91%, 85% 3.23%, 90% 2.60%, 95% 2.16%, 100% 2.00%, 100% 100%, 0 100%); }
+/* full: no surface left to see */
+.bubble.idle .water::before { opacity: 0; }
+
+/* The ring under the pointer or the focus: only its opacity changes */
+.bubble::after { content: ""; position: absolute; inset: -4px; border: 2px solid var(--tone, var(--rim)); border-radius: 50%; box-shadow: 0 0 2rem color-mix(in srgb, var(--tone, transparent) 60%, transparent); opacity: 0; transition: opacity var(--quick); pointer-events: none; }
+.bubble:hover, .bubble[aria-expanded="true"] { transform: scale(1.025); }
+.bubble:hover::after, .bubble[aria-expanded="true"]::after { opacity: 1; }
+
+.bubble.pending .glass::after { border: 2.2px dashed var(--ink); }
+.bubble.pending, .bubble.stale { box-shadow: none; }
+.bubble.pending { --foot: transparent; }
+.bubble.stale { --tone: var(--quiet); --foot: var(--quiet); }
+.bubble > .sign { position: absolute; top: 12.1%; left: 82.6%; transform: translate(-50%, -50%); }
+
+/* No motion for whoever asks for none */
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } .bubble:hover, .bubble[aria-expanded="true"], .button:active { transform: none; } }
+@media (forced-colors: active) { .sign, .button, .bubble { border: 1px solid; } }
