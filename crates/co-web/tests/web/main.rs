@@ -23,6 +23,7 @@ use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::words::{Heard, WordsRoute};
 use co_web::{AtDoor, PAGES, Server};
+use flate2::read::GzDecoder;
 use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -248,12 +249,17 @@ impl Page {
         }
     }
 
-    /// What the server wrote until it closed the connection.
+    /// What the server wrote until it closed the connection, as text.
     fn exchange(&self, request: &str) -> String {
+        String::from_utf8(self.bytes(request)).expect("the answer is text")
+    }
+
+    /// What the server wrote until it closed the connection.
+    fn bytes(&self, request: &str) -> Vec<u8> {
         let mut stream = UnixStream::connect(&self.socket).expect("a connection");
         stream.write_all(request.as_bytes()).expect("the request is sent");
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).expect("the answer is text");
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).expect("the whole answer");
         answer
     }
 
@@ -895,6 +901,51 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         woken.join().expect("a page");
         assert_eq!(reads(), 1, "read again after the change");
     });
+}
+
+/// Break: pack without asking what the browser takes, or let every question pack.
+#[test]
+fn the_tasks_are_packed_for_a_browser_that_takes_it_and_nothing_else_is() {
+    let standing = Standing {
+        tasks: Vec::new(),
+        unread: 3,
+    };
+    let page = Page::of(
+        Company::default()
+            .replies::<TasksRoute>(&Reply::Answer(standing))
+            .replies::<MembersRoute>(&Reply::Answer(Crew { members: Vec::new() })),
+    );
+    let takes = |path: &str, encodings: &str| {
+        let answer = page.bytes(&format!(
+            "GET {path} HTTP/1.1\r\n{OWNER}{}Accept-Encoding: {encodings}\r\n\r\n",
+            cookie()
+        ));
+        let end = answer
+            .windows(4)
+            .position(|end| end == b"\r\n\r\n")
+            .expect("a whole head")
+            + 4;
+        let (head, body) = answer.split_at(end);
+        let head = String::from_utf8(head.to_vec()).expect("a head is text");
+        assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())), "{head}");
+        (head.contains("Content-Encoding: gzip\r\n"), body.to_vec())
+    };
+    let plain = page.get("/answers/page.tasks").body;
+    let (packed, body) = takes("/answers/page.tasks", "gzip, deflate, br, zstd");
+    assert!(packed);
+    let mut read = String::new();
+    GzDecoder::new(&body[..]).read_to_string(&mut read).expect("gzip");
+    assert_eq!(read, plain);
+
+    for encodings in ["br", "gzip;q=0"] {
+        assert_eq!(
+            takes("/answers/page.tasks", encodings),
+            (false, plain.clone().into_bytes()),
+            "{encodings}"
+        );
+    }
+    let members = page.get("/answers/page.members").body;
+    assert_eq!(takes("/answers/page.members", "gzip"), (false, members.into_bytes()));
 }
 
 /// Break: free a page's place only after its ask came back, and each panic takes one place for good.

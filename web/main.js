@@ -20,6 +20,9 @@ const PARTS = /** @type {const} */ ([
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
 ])
+/** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
+const PACE_MS = 10_000
+const BEHIND_MS = 60_000
 /** So far back a shape that shows the members asks for what happened: nothing older is played. */
 const DAY_MS = 60_000
 /** The wait after a lost connection, which nothing announces the end of. */
@@ -253,9 +256,10 @@ card.addEventListener('cancel', (event) => {
 })
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
+  const before = view
   drawView()
   drawRole()
-  readOpened()
+  readOpened(view !== before)
   drawCard()
   const key = named()
   if (key) list.show(key)
@@ -275,7 +279,9 @@ async function take(part, route, signal) {
     if (mine <= old) return take(part, route, signal)
     old = mine
   }
-  parts = { ...parts, [part]: answer }
+  // An equal answer leaves the long text, and what is marked in it, as it is.
+  const same = part === 'roles' && JSON.stringify(answer) === JSON.stringify(parts.roles)
+  if (!same) parts = { ...parts, [part]: answer }
   draw()
   if (part === 'traffic') play()
 }
@@ -305,31 +311,72 @@ async function takeDay(signal, moved = true) {
 }
 
 /**
- * Reads what is asked for only when its view is open. The roles are long and change seldom, so one answer stays until
- * the page is opened anew.
+ * Reads what is asked for only when its view is open. The roles are long, so they are read when their view opens and
+ * when the staff has changed since.
+ * @param {boolean} [opens]
  */
-function readOpened() {
+function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
-  if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+  if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
   if (view === 'missed' && !parts.missed) void readMissed()
 }
 
-/** The last ask beside the others. @type {AbortController | undefined} */
+/** The newest marks, whose parts may still be on their way. @type {Marks | undefined} */
+let told
+/** The staff's mark when the roles were last asked. @type {Marks['staff'] | undefined} */
+let staffAsked
+/** The ask under way beside the others. @type {{ part: keyof Parts, stop: AbortController, signal: AbortSignal } | undefined} */
 let asked
 
 /**
  * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
- * view asks along with the others, and the daemon keeps its answer.
+ * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
  * @param {string} route
  */
 function readBeside(part, route) {
-  asked?.abort()
-  if (!running) return
-  asked = new AbortController()
-  take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+  if (!running || (asked?.part === part && !asked.signal.aborted)) return
+  asked?.stop.abort()
+  const stop = new AbortController()
+  const mine = { part, stop, signal: AbortSignal.any([stop.signal, running.signal]) }
+  const then = told
+  asked = mine
+  if (part === 'roles') staffAsked = told?.staff
+  take(part, route, mine.signal)
+    .catch(() => {})
+    .finally(() => {
+      if (asked !== mine) return
+      asked = undefined
+      // What a mark told of while the answer was on its way may not be in it.
+      if (told !== then) readOpened()
+    })
+}
+
+/** When the tasks were last read for a change, and whether they changed since. */
+let paced = -Infinity
+let late = false
+/** Ends the wait of late tasks early. @type {AbortController | undefined} */
+let rest
+
+const left = () => Math.max(0, paced + (document.hasFocus() ? PACE_MS : BEHIND_MS) - performance.now())
+addEventListener('focus', () => rest?.abort())
+
+/** The next marks; those held once more when late tasks may be read. @param {AbortSignal} signal */
+async function moves(signal) {
+  if (!late || !marks) return follow(marks, signal)
+  const over = new AbortController()
+  rest = over
+  const timer = setTimeout(() => over.abort(), left())
+  try {
+    return await follow(marks, AbortSignal.any([signal, over.signal]))
+  } catch (error) {
+    if (signal.aborted || !over.signal.aborted) throw error
+    return marks
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** The reading of what the owner missed that is on its way. @type {AbortController | undefined} */
@@ -357,11 +404,12 @@ async function readMissed() {
 async function live(signal) {
   while (!signal.aborted) {
     try {
-      const next = await follow(marks, signal)
+      const next = await moves(signal)
       const held = marks
+      told = next
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
-        asked?.abort()
+        asked?.stop.abort()
         missing?.abort()
         missing = undefined
         asking?.abort()
@@ -375,9 +423,13 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
+      const changed = !!parts.tasks && (late || moved.some(([part]) => part === 'tasks'))
+      late = changed && left() > 0
+      if (changed && !late) paced = performance.now()
+      const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
       readOpened()
       await Promise.all([
-        ...moved.map(([part, route]) => take(part, route, signal)),
+        ...now.map(([part, route]) => take(part, route, signal)),
         takeDay(signal, marks?.store !== next.store),
       ])
       marks = next
