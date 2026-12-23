@@ -193,7 +193,8 @@ mod gate {
     impl Context<'_> {
         /// Runs `command` as its caller's queue allows: a forward step only while the daemon names no open item of
         /// the caller's but those the step settles, and refused when the daemon cannot say; the first write of a new
-        /// store, a stop, a resolution or a read at once. While only messages its transcript holds are open, the step waits for the model's line there.
+        /// store, a stop, a resolution or a read at once. While only messages its transcript holds are open, the step
+        /// waits for the model's line there.
         pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
             let level = command.queue();
             // A store that holds nothing holds no item either, and its first write may come before its daemon.

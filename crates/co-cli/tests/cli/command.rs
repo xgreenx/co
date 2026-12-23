@@ -104,7 +104,8 @@ struct Case {
 impl Case {
     fn new(session: &str) -> Case {
         let folder = TaskFolder::open();
-        fs::create_dir_all(folder.root()).expect("the store's folder");
+        // A store in use: the first write of an empty one asks no daemon.
+        fs::create_dir_all(folder.root().join("T-0001")).expect("the store's folder");
         let home = tempfile::Builder::new()
             .prefix("co")
             .tempdir_in("/tmp")
