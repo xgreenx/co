@@ -18,12 +18,15 @@ co-core.workspace = true
 co-ledger.workspace = true
 # co-messages: the members and tasks a daemon keeps in memory.
 co-messages.workspace = true
+# co-roles: the roles, their prompts and what changed them.
+co-roles.workspace = true
 co-store.workspace = true
 jiff.workspace = true
 serde.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
 serde_json.workspace = true
 tempfile.workspace = true

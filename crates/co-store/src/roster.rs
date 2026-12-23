@@ -23,14 +23,17 @@ use thiserror::Error;
 
 use crate::store::{Store, StoreError};
 use crate::task::{Staffing, Task};
+use proof::Proven;
 
 mod directory;
 mod hire;
+mod proof;
 mod seating;
 mod session;
 
 pub use directory::{Directory, DirectoryError};
 pub use hire::Hire;
+pub use proof::Proof;
 pub use seating::{Seating, Sitter};
 pub use session::{Session, SessionError};
 
@@ -481,42 +484,38 @@ impl Roster {
         self.members.iter().find(|m| m.session == session)
     }
 
-    /// The owner's hold of all work at `now`, on `words`: the whole of a prompt among `typed`, what a person typed into
-    /// the manager's own session. A hold that stands refuses a second with its own line.
-    pub fn hold(&self, words: &str, typed: &[Prompted], now: Timestamp) -> Result<Hold, Refusal> {
+    /// The owner's hold of all work at `now`, on `proof`. A hold that stands refuses a second with its own line.
+    pub fn hold(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Hold, Refusal> {
         if let Some(stands) = &self.hold {
             return Err(Refusal::new(stands.to_string()));
         }
-        let said = Roster::said(words, typed.iter(), "")?;
+        let Proven { entry, words, .. } = proof.any()?;
         Ok(Hold {
             at: At::exact(now),
-            entry: said.uuid.clone(),
-            words: said.words.clone(),
+            entry,
+            words,
         })
     }
 
-    /// The hold's end at `now`, on `words`: the whole of a prompt typed after the hold began; each prompt lifts once.
-    pub fn lift(&self, words: &str, typed: &[Prompted], now: Timestamp) -> Result<Change, Refusal> {
+    /// The hold's end at `now`, on `proof`, said after the hold began; each prompt or word lifts once.
+    pub fn lift(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Change, Refusal> {
         let Some(hold) = &self.hold else {
             return Err(Refusal::new("no hold stands"));
         };
-        let since = Timestamp::from(hold.at);
-        let which = format!(" after {} UTC that lifted no hold", since.strftime("%Y-%m-%d %H:%M:%S"));
-        let said = Roster::said(words, self.unlifted(typed, since), &which)?;
+        let Proven { entry, words, .. } = proof.after(Timestamp::from(hold.at), "hold", &self.lifts)?;
         Ok(Change::Lifted {
             at: At::exact(now),
-            entry: said.uuid.clone(),
-            words: said.words.clone(),
+            entry,
+            words,
             stops: None,
         })
     }
 
-    /// The end at `now` of the stops of members, each by its session with when it began, on `words`: the whole of a
-    /// prompt typed after the newest; each prompt lifts once.
+    /// The end at `now` of the stops of members, each by its session with when it began, on `proof`, said after the
+    /// newest; each prompt or word lifts once.
     pub fn lift_stops(
         &self,
-        words: &str,
-        typed: &[Prompted],
+        proof: &Proof<'_>,
         stops: &BTreeMap<String, Timestamp>,
         now: Timestamp,
     ) -> Result<Change, Refusal> {
@@ -525,43 +524,16 @@ impl Roster {
             .max()
             .copied()
             .ok_or_else(|| Refusal::new("no stop to lift"))?;
-        let which = format!(
-            " after {} UTC that lifted no hold or stop",
-            since.strftime("%Y-%m-%d %H:%M:%S")
-        );
-        let said = Roster::said(words, self.unlifted(typed, since), &which)?;
+        let Proven { entry, words, at } = proof.after(since, "hold or stop", &self.lifts)?;
         Ok(Change::Lifted {
             at: At::exact(now),
-            entry: said.uuid.clone(),
-            words: said.words.clone(),
+            entry,
+            words,
             stops: Some(Stops {
-                said: At::exact(Timestamp::try_from(said.at).map_err(|e| Refusal::new(e.to_string()))?),
+                said: at,
                 members: stops.keys().cloned().collect(),
             }),
         })
-    }
-
-    /// The newest prompt of `typed`, oldest first, whose words are `words` whole; `which` narrows the refusal's "your
-    /// session".
-    fn said<'t>(
-        words: &str,
-        typed: impl DoubleEndedIterator<Item = &'t Prompted>,
-        which: &str,
-    ) -> Result<&'t Prompted, Refusal> {
-        typed.rev().find(|prompt| prompt.says(words)).ok_or_else(|| {
-            Refusal::new(format!(
-                "no prompt a person typed into your session{which} holds exactly these words: give the whole of \
-                 {OWNER}'s message, without what the app put around it"
-            ))
-        })
-    }
-
-    /// The prompts of `typed` after `since` that lifted nothing yet.
-    fn unlifted<'t>(&self, typed: &'t [Prompted], since: Timestamp) -> impl DoubleEndedIterator<Item = &'t Prompted> {
-        let since = SystemTime::from(since);
-        typed
-            .iter()
-            .filter(move |prompt| prompt.at > since && !self.lifts.contains(&prompt.uuid))
     }
 
     /// When the owner's latest hold began, lifted or not.

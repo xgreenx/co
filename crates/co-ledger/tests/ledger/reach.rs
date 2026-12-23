@@ -88,6 +88,7 @@ impl Office {
             source: "chat:1".parse()?,
             supersedes: old.map(|old| old.id),
             reach,
+            word: None,
         };
         let checked = draft.checked(&self.approvals, self.folder.store())?;
         let (decision, line) = self.ledger()?.add(checked, AT.parse()?)?;

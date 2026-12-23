@@ -1,0 +1,54 @@
+/* Who works with whom: the ring, its lines and what it tells. */
+#ring { display: grid; grid-template-columns: 17rem minmax(0, 1fr); gap: 1rem 2rem; align-items: start; max-width: 84rem; margin: 0 auto; }
+#ring .circle { grid-area: 1 / 2; position: relative; }
+#ring aside { grid-area: 1 / 1; position: sticky; top: 1rem; overflow-wrap: anywhere; }
+#ring .none { grid-column: 1 / -1; }
+#ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+#ring .you { --tone: var(--you); }
+#ring .asks { --tone: var(--work); }
+#ring .review { --tone: var(--review); }
+#ring .wrote { --tone: var(--quiet); }
+.line path { fill: none; stroke: var(--tone); stroke-linecap: round; }
+.line .tip { fill: var(--tone); stroke: none; }
+.line.wrote { opacity: 0.4; }
+.line.wrote .sent { stroke: var(--work); stroke-dasharray: 0.12 2; }
+.one .line:not(.its) { opacity: 0.08; }
+.one .line.its { opacity: 1; }
+
+.seat { position: absolute; display: flex; align-items: center; min-height: var(--touch); margin-left: calc(var(--touch) / -2); padding: 0; border: 0; background: none; color: var(--ink); font: 600 var(--t-small) / 1 var(--font); white-space: nowrap; cursor: pointer; transform: translateY(-50%); }
+.seat.left { flex-direction: row-reverse; margin: 0 calc(var(--touch) / -2) 0 0; }
+.seat span { overflow: hidden; max-width: var(--room); padding: 0.2rem 0; text-overflow: ellipsis; }
+.seat .ball { flex: none; position: relative; width: calc(var(--r) * 2); height: calc(var(--r) * 2); margin: 0 calc(var(--touch) / 2 - var(--r)); border: 1.5px solid var(--rim); border-radius: 50%; background: linear-gradient(color-mix(in srgb, var(--work) 14%, var(--hollow)), color-mix(in srgb, var(--work) 70%, var(--hollow))); }
+/* The glow is a gradient behind the ball, not a blur. */
+.seat .ball::before { content: ""; position: absolute; inset: -90%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--work) var(--glow), transparent) 30%, transparent); pointer-events: none; }
+.seat.calm .ball { opacity: 0.75; }
+.seat.calm .ball::before { content: none; }
+.seat.still { color: var(--quiet); font-weight: 500; }
+.seat.still .ball { background: var(--hollow); }
+.seat.held .ball::after { content: ""; position: absolute; top: -0.2rem; right: -0.2rem; width: 0.7rem; aspect-ratio: 1; border-radius: 50%; background: var(--you); }
+.one .seat:not(.its) { opacity: 0.4; }
+.seat[aria-pressed="true"] span { text-decoration: underline; text-underline-offset: 0.3em; }
+
+.owner { position: absolute; display: grid; place-content: center; width: 5.5rem; aspect-ratio: 1; border-radius: 50%; background: var(--you); color: var(--on-you); font-size: var(--t-small); font-weight: 600; text-align: center; transform: translate(-50%, -50%); }
+.owner b { font-size: 2.25rem; line-height: 1; }
+.owner.free { border: 1.5px solid var(--rim); background: var(--hollow); color: var(--quiet); }
+
+.legend, .told ul { margin: 0; padding: 0; list-style: none; }
+.legend { display: grid; gap: 0.9rem; }
+.legend li:not(.quiet) { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 0.75rem; color: var(--quiet); }
+.legend i { height: 3px; margin-top: 0.6rem; border-radius: 2px; background: var(--tone); }
+.legend b { display: block; color: var(--ink); }
+.told:not(:empty) { margin-top: 1.4rem; padding: 1.1rem; border-radius: var(--r-card); background: var(--panel); }
+.told h3 { margin: 0 0 0.4rem; }
+.told p { margin: 0; }
+.told li { padding: 0.35rem 0; border-top: 1px solid var(--line); }
+.told .about { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
+
+@media (max-width: 60rem) {
+  #ring { grid-template-columns: minmax(0, 1fr); }
+  #ring .circle, #ring aside { grid-area: auto; }
+  #ring aside { position: static; }
+  .told:not(:empty) { position: fixed; inset: auto 0.75rem max(0.75rem, env(safe-area-inset-bottom)); max-height: 40dvh; overflow: auto; box-shadow: 0 0 0 1px var(--line); }
+}
+@media (forced-colors: active) { .seat .ball, .owner { border: 1px solid; } }
