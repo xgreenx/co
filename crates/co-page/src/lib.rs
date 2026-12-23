@@ -12,6 +12,7 @@
 )]
 
 pub mod day;
+pub mod follow;
 mod reader;
 pub mod tasks;
 pub mod waits;

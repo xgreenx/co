@@ -14,6 +14,7 @@ mod duerows;
 mod duties;
 mod hook;
 mod kernel;
+mod moves;
 mod notesources;
 mod notices;
 mod pace;
