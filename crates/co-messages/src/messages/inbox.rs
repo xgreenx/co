@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::At;
+use co_core::{At, PullRequestRef};
 
 use super::record::{MessageId, Sent, Until};
 use crate::envelope::Prompting;
@@ -30,6 +30,8 @@ pub(crate) struct Ask {
     pub(crate) read: Option<At>,
     /// The event a park waits for, until it comes.
     parked: Option<Until>,
+    /// Whether the member ever parked it.
+    kept: bool,
 }
 
 impl Ask {
@@ -67,6 +69,7 @@ impl Inbox {
             sent: sent.clone(),
             read: self.ahead.read.get(&sent.id).copied(),
             parked: None,
+            kept: false,
         });
     }
 
@@ -83,6 +86,11 @@ impl Inbox {
             self.places.remove(&(id, place));
             self.unread.remove(&place);
         }
+    }
+
+    /// Whether the member has a message `id` it has not read.
+    pub fn waits(&self, id: MessageId) -> bool {
+        self.unread_place(id).is_some()
     }
 
     /// The place in the log of the first unread message with id `id`.
@@ -102,7 +110,20 @@ impl Inbox {
     pub(crate) fn park(&mut self, id: MessageId, until: &Until) {
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
             ask.parked = Some(until.clone());
+            ask.kept = true;
         }
+    }
+
+    /// Whether the member ever parked its open ask `id`: it said when it comes back to it.
+    pub fn kept(&self, id: MessageId) -> bool {
+        self.asks.iter().any(|a| a.sent.id == id && a.kept)
+    }
+
+    /// Whether an ask of the member's not resolved yet, parked or not, links `pr`.
+    pub(crate) fn asked_about(&self, pr: &PullRequestRef) -> bool {
+        self.asks
+            .iter()
+            .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))
     }
 
     /// Parks each ask parked until `event` until `instead`.

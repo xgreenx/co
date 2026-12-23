@@ -390,6 +390,17 @@ impl Mailroom {
         self.index.traffic.wrote(&word.to_string())
     }
 
+    /// The lines of the messages a word went out as, and of the answers to it.
+    pub fn word_lines(&self, word: WordId) -> (Vec<Line>, Vec<Line>) {
+        let word = word.to_string();
+        let lines = |ids: &mut dyn Iterator<Item = MessageId>| ids.filter_map(|id| self.line(id)).collect();
+        let traffic = &self.index.traffic;
+        (
+            lines(&mut traffic.sent(&word)),
+            lines(&mut traffic.reached(&word).into_iter()),
+        )
+    }
+
     /// A member's part of the log.
     pub fn inbox(&self, member: &str) -> &Inbox {
         self.index.inboxes.get(member).unwrap_or(&self.empty)
@@ -1054,10 +1065,11 @@ impl Index {
                 let place = self.places;
                 self.sent.insert(sent.id, at);
                 self.traffic.add(sent);
-                let own = self.inbox(&sent.sender);
                 if let Some(reply) = sent.reply {
-                    own.resolved(reply);
+                    let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
+                    self.inbox(holder).resolved(reply);
                 }
+                let own = self.inbox(&sent.sender);
                 if sent.reaches(&sent.sender) {
                     own.got(sent, place);
                 }

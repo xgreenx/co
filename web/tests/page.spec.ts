@@ -98,6 +98,31 @@ test('the page is small', async ({ company, page }) => {
   expect(company.bytes).toBeLessThan(150_000)
 })
 
+test('a view loads its script when it is opened', async ({ company, page }) => {
+  await company.open()
+  await page.getByRole('button', { name: garden }).waitFor()
+  const before = company.bytes
+  await expect(page.locator('#ring > *')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Interactions' }).click()
+  await page.locator('#ring aside').waitFor()
+  expect(company.bytes).toBeGreaterThan(before)
+})
+
+for (const [name, file] of [['ring', 'ring/ring.js'], ['notes', 'notes.js']])
+  test(`a view whose ${file} does not load says so, and the page can be loaded again`, async ({ company, page }) => {
+    await company.open()
+    await expect(page.locator('#read')).toContainText('Read at')
+    await page.route(`**/${file}`, (route) => route.abort())
+    await page.evaluate((name) => { location.hash = name }, name)
+    const view = page.locator(`#${name}`)
+    await expect(view).toContainText('This view did not load.')
+    await expect(page.locator('#read')).toContainText('Read at')
+    await page.unroute(`**/${file}`)
+    await view.getByRole('button', { name: 'Load the page again' }).click()
+    await expect(view.locator('h2, aside').first()).toBeVisible()
+    await expect(view).not.toContainText('did not load')
+  })
+
 test('a move on a pull request reaches the card', async ({ company, page }) => {
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog')
