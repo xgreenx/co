@@ -6,6 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::iter;
+use std::mem;
 use std::sync::LazyLock;
 
 use co_core::pattern;
@@ -195,10 +196,25 @@ impl Ran {
 /// A line's heredoc.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Heredoc {
-    /// The text line that opens it, which names the program that reads it.
-    pub opened_by: String,
+    /// The text line that opens it.
+    line: String,
+    /// Where on that line its operator stands.
+    at: usize,
     /// Its text.
     pub body: String,
+}
+
+impl Heredoc {
+    /// The commands that read it: the one it is opened on, and those its pipe leads to.
+    pub fn readers(&self) -> Vec<Ran> {
+        let opener = Ran::all(&self.line[..self.at]).len().saturating_sub(1);
+        let mut piped = true;
+        Ran::all(&self.line)
+            .into_iter()
+            .skip(opener)
+            .take_while(|ran| mem::replace(&mut piped, ran.then == Then::Pipe))
+            .collect()
+    }
 }
 
 /// A command line taken apart.
@@ -229,7 +245,8 @@ impl From<&str> for Script {
             }
             open.extend(HEREDOC.captures_iter(text).map(|found| {
                 let heredoc = Heredoc {
-                    opened_by: text.to_owned(),
+                    line: text.to_owned(),
+                    at: found.get_match().start(),
                     body: String::new(),
                 };
                 (found[1].to_owned(), heredoc)

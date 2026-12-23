@@ -470,7 +470,7 @@ impl ToolCall {
         let by_heredoc = Script::from(line)
             .heredocs
             .into_iter()
-            .filter(|heredoc| Ran::all(&heredoc.opened_by).iter().any(Ran::takes_a_program))
+            .filter(|heredoc| heredoc.readers().iter().any(Ran::takes_a_program))
             .map(|heredoc| heredoc.body);
         let by_argument = commands(line).into_iter().filter_map(|Inner { ran, .. }| ran.inline());
         by_tool.chain(by_heredoc).chain(by_argument).collect()

@@ -316,6 +316,21 @@ fn a_program_pattern_finds_the_text_of_a_program() {
         ),
         ("cat > /w/python/notes.md <<'EOF'\nimport torch\nEOF", false),
         ("grep -rn 'import torch' /w/run.py", false),
+        ("grep -e 'import torch' /w/run.py", false),
+        ("sh <<'E'\npython3 -c 'import torch'\nE", true),
+        ("zsh -c \"python3 -c 'import torch'\"", true),
+        (
+            "cat <<'A' > /w/a.md && python3 - <<'B'\nplain\nA\nimport torch\nB",
+            true,
+        ),
+        (
+            "cat <<'A' > /w/a.md && python3 - <<'B'\nimport torch\nA\nplain\nB",
+            false,
+        ),
+        ("cat <<'E' | tee /w/log | python3 -\nimport torch\nE", true),
+        ("python3 x.py; cat > /w/notes.md <<'E'\nimport torch\nE", false),
+        ("python3 x.py | tail; git commit -F - <<'E'\nimport torch\nE", false),
+        ("cat > /w/notes.md <<'E'; python3 x.py\nimport torch\nE", false),
     ] {
         let said = table.said_on(&shell(command, ""), Path::new("/")).count();
         assert_eq!(said == 1, fires, "{command}");
