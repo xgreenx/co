@@ -1,0 +1,4 @@
+# `co hook write` puts a Bash command right that zsh would misread, for the members named here by their names. One word,
+# `on = false`, ends it for all of them from the next command on.
+on = false
+members = []

@@ -1,4 +1,5 @@
-//! `hook write`: Claude Code's PreToolUse hook. While `build/memory.toml` has `only_way = true`, a
+//! `hook write`: Claude Code's PreToolUse hook. It puts a Bash or Monitor line right that zsh would misread, for the members
+//! `build/shell.toml` names, and judges the line that runs. While `build/memory.toml` has `only_way = true`, a
 //! call that writes into the memory folder of a Claude project, `~/.claude/projects/<project>/memory`, is refused with
 //! the command that takes a note. Reading there stays free. It holds the sessions whose settings run it: the ones started in the
 //! company's checkout and its worktrees.
@@ -6,24 +7,31 @@
 //! It sees Write, Edit and MultiEdit, and in a Bash line `>`, `>>`, `tee`, `cp` and `mv`, past a `cd` and the variables
 //! the line sets. A script that opens a file itself is not seen.
 
+use std::collections::BTreeMap;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
 use co_core::Refusal;
-use co_memory::MemoryToml;
+use co_memory::{MemoryToml, ToolUseId};
 use serde::{Deserialize, Serialize};
+use serde_json::value::{RawValue, to_raw_value};
 
 use crate::Context;
 use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::post::Event;
+use crate::cmd::hook::repaired::{self, Repaired};
 use crate::cmd::hook::shell::Ran;
 
 /// The Claude projects' folder under a home.
 const PROJECTS: &str = ".claude/projects";
 /// What a refused call reads.
 pub const LINE: &str = "Notes go through `co memory propose`; this folder takes no new notes.";
+
+/// The tools whose command zsh runs. A hook that Claude Code runs for `Bash` alone gets a Monitor call as a Bash call and
+/// can't change it.
+const SHELL: [&str; 2] = ["Bash", "Monitor"];
 
 /// `co hook write`.
 #[derive(Debug, Args)]
@@ -38,24 +46,81 @@ struct PreInput {
     /// The folder the session is in.
     #[serde(default)]
     cwd: PathBuf,
+    /// The Claude conversation.
+    #[serde(default)]
+    session_id: Option<String>,
+    /// The call's id.
+    #[serde(default)]
+    tool_use_id: Option<ToolUseId>,
 }
 
-/// The refusal Claude Code reads on standard output.
+/// What a tool is given, each field as Claude Code wrote it.
+#[derive(Debug, Deserialize)]
+struct Given {
+    tool_input: BTreeMap<String, Box<RawValue>>,
+}
+
+/// What Claude Code reads on standard output.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Refused {
+struct Answer {
     hook_specific_output: Decision,
 }
 
+/// A refusal, or the call as it runs. The second gives no permission: Claude Code's own rules judge the changed call.
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Decision {
-    hook_event_name: Event,
-    permission_decision: &'static str,
-    permission_decision_reason: &'static str,
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum Decision {
+    Refused {
+        hook_event_name: Event,
+        permission_decision: &'static str,
+        permission_decision_reason: &'static str,
+    },
+    Changed {
+        hook_event_name: Event,
+        /// The whole input, as it takes the place of the old one.
+        updated_input: BTreeMap<String, Box<RawValue>>,
+        additional_context: String,
+    },
 }
 
 impl PreInput {
+    /// Puts the Bash line right that zsh would misread, `text` being the input as it came: the call as it runs, or none
+    /// when nothing changes.
+    fn put_right(&mut self, ctx: &Context<'_>, text: &str) -> Result<Option<Decision>, Refusal> {
+        if !SHELL.contains(&self.call.tool_name.as_str()) {
+            return Ok(None);
+        }
+        let Some(line) = self.call.tool_input.command.as_deref() else {
+            return Ok(None);
+        };
+        let call = repaired::Call {
+            line,
+            conversation: self.session_id.as_deref(),
+            id: self.tool_use_id.as_ref(),
+        };
+        let unread = |e: serde_json::Error| Refusal::new(format!("the call's input: {e}"));
+        let mut given: Given = serde_json::from_str(text).map_err(unread)?;
+        let Some((repaired, told)) = Repaired::of(&ctx.company, &call)? else {
+            return Ok(None);
+        };
+        given
+            .tool_input
+            .insert("command".to_owned(), to_raw_value(&repaired.ran).map_err(unread)?);
+        self.call.tool_input.command = Some(repaired.ran);
+        Ok(Some(Decision::Changed {
+            hook_event_name: Event::PreToolUse,
+            updated_input: given.tool_input,
+            additional_context: told,
+        }))
+    }
+
+    /// Whether the call may not run.
+    fn is_refused(&self, ctx: &Context<'_>) -> Result<bool, Refusal> {
+        let config = MemoryToml::of(ctx.company.build())?;
+        Ok(config.only_way() && self.writes_memory(ctx.company.home()?.path()))
+    }
+
     /// Whether the call writes into the memory folder of a Claude project under `home`.
     fn writes_memory(&self, home: &Path) -> bool {
         if let Some(file) = self.call.written() {
@@ -125,38 +190,40 @@ impl WriteHook {
         self.answer(ctx, &text)
     }
 
-    /// Prints the refusal of the call in the hook's input `text`, or nothing. An input or a setting that does not read
-    /// refuses nothing, with one line on standard error.
+    /// Prints the answer to the hook's input `text`: the refusal of the call, the call put right, or nothing. An input
+    /// or a setting that does not read changes and refuses nothing, with one line on standard error.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
-        match WriteHook::refuses(ctx, text) {
-            Ok(true) => {
-                let refused = Refused {
-                    hook_specific_output: Decision {
-                        hook_event_name: Event::PreToolUse,
-                        permission_decision: "deny",
-                        permission_decision_reason: LINE,
-                    },
-                };
-                let line = serde_json::to_string(&refused).map_err(|e| Refusal::new(format!("the output: {e}")))?;
-                writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the output did not print: {e}")))?;
+        // Standard error may be closed; the call goes on either way.
+        let goes_on = |why: &Refusal| writeln!(io::stderr(), "co hook write: {why}; the call goes on").ok();
+        let mut input = match serde_json::from_str::<PreInput>(text) {
+            Ok(input) => input,
+            Err(e) => {
+                goes_on(&Refusal::new(format!("standard input is no input of this hook: {e}")));
+                return Ok(ExitCode::SUCCESS);
             }
-            Ok(false) => {}
-            Err(why) => {
-                // Standard error may be closed; the call goes on either way.
-                writeln!(io::stderr(), "co hook write: {why}; the call goes on").ok();
-            }
+        };
+        let changed = input.put_right(ctx, text).unwrap_or_else(|why| {
+            goes_on(&why);
+            None
+        });
+        let refused = input.is_refused(ctx).unwrap_or_else(|why| {
+            goes_on(&why);
+            false
+        });
+        let decision = if refused {
+            Some(Decision::Refused {
+                hook_event_name: Event::PreToolUse,
+                permission_decision: "deny",
+                permission_decision_reason: LINE,
+            })
+        } else {
+            changed
+        };
+        if let Some(hook_specific_output) = decision {
+            let line = serde_json::to_string(&Answer { hook_specific_output })
+                .map_err(|e| Refusal::new(format!("the output: {e}")))?;
+            writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the output did not print: {e}")))?;
         }
         Ok(ExitCode::SUCCESS)
-    }
-
-    /// Whether the call in the hook's input `text` is refused.
-    fn refuses(ctx: &Context<'_>, text: &str) -> Result<bool, Refusal> {
-        let config = MemoryToml::of(ctx.company.build())?;
-        if !config.only_way() {
-            return Ok(false);
-        }
-        let input: PreInput = serde_json::from_str(text)
-            .map_err(|e| Refusal::new(format!("standard input is no input of this hook: {e}")))?;
-        Ok(input.writes_memory(ctx.company.home()?.path()))
     }
 }

@@ -66,7 +66,7 @@ use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, Sys
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_store::publish::{LOG, Spawn};
-use co_store::roster::{Directory, Session};
+use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, Store};
 use jiff::Timestamp;
 use landing::Landing;
@@ -464,6 +464,19 @@ impl<'a> Company<'a> {
             .member(session)
             .map_or(session.id.as_str(), |member| directory.label(member))
             .to_owned())
+    }
+
+    /// The member on `store`'s staff whose session runs the command; none, logged, where the session or the staff does
+    /// not read.
+    pub fn staff_member(&self, store: &Store) -> Option<Member> {
+        let session = self
+            .session()
+            .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"))
+            .ok()?;
+        let roster = Roster::of(store)
+            .inspect_err(|error| tracing::warn!(%error, "co: the roster did not read"))
+            .ok()?;
+        roster.by_session(&session.id).cloned()
     }
 
     /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation:

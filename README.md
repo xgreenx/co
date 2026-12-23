@@ -92,6 +92,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `checks.toml`, `checks` | your own programs that the daemon runs on a timer, and who hears what they print |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
+| `shell.toml` | the members whose Bash commands are put right where zsh would misread them; without the file, none |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |

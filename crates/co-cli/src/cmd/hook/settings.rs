@@ -23,7 +23,7 @@ const LINES: [Line; 9] = [
     Line::on(Event::SessionStart, "recall --topics", 15),
     Line::on(Event::SessionStart, "roles hook", 120).only("startup"),
     Line::on(Event::UserPromptSubmit, "hook prompt", 10),
-    Line::on(Event::PreToolUse, "hook write", 10).only("Bash|Write|Edit|MultiEdit"),
+    Line::on(Event::PreToolUse, "hook write", 10).only("Bash|Monitor|Write|Edit|MultiEdit"),
     Line::on(Event::PostToolUse, "hook post", 10),
     Line::on(Event::PostToolUseFailure, "hook failed", 10).only("Bash"),
     Line::on(Event::Stop, "hook stop", 15),
