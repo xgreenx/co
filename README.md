@@ -100,7 +100,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `shell.toml` | the members whose Bash commands are put right where zsh would misread them; without the file, none |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
-| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; without the file, the page gets no answer |
+| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; without the file, the page gets no answer |
 | `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers is unknown, and the owner is asked twice |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |

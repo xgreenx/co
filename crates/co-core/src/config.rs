@@ -45,7 +45,7 @@ pub use merge::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
-pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError};
+pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
@@ -290,6 +290,11 @@ impl Build {
     /// goes out unjudged.
     pub fn unnamed(&self) -> Result<PageList, ConfigError> {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
+    }
+
+    /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
+    pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.versions)
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
