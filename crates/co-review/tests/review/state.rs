@@ -67,6 +67,7 @@ fn note(at: &str, text: &str) -> Outcome<Note> {
     Ok(Note {
         author: Login::from("bo"),
         at: at.parse::<At>()?,
+        edited: None,
         url: format!("{URL}#issuecomment-1"),
         bot: false,
         says: true,

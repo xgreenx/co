@@ -45,3 +45,4 @@ The first version with a number of its own. "Before" means a program built from 
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
 - `buttons.toml`: what each button of that page does, in a sentence.
 - No file, but a command: `co browser let-in` lets the owner's browser onto that page, by the code it shows.
+- No file, but a command: `co msg taken <id>` says that you have a message and nothing more. It ends the ask and sends nothing; the sender finds it in `co next` for an hour.
