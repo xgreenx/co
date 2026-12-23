@@ -49,6 +49,8 @@ static RANGE: LazyLock<Regex> = pattern!(
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageFile {
     unnamed: Vec<Unnamed>,
+    /// The file among the tasks that lists the owner's wishes.
+    pub(crate) wishes: Option<String>,
     /// What somebody's name stands beside: a word, `x`, or a site, `x.example`.
     #[serde(default)]
     platforms: Vec<String>,
