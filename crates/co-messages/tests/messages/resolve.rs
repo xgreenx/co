@@ -13,12 +13,16 @@ use co_core::details::{Details, Draft};
 use co_core::{At, Clock, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Link, ListRoute};
+use co_messages::awaited::{
+    Add, AddRoute, BlockerRef, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Link, ListRoute,
+    OwnersBlocker,
+};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Sent, Until, Wake};
 use co_messages::messages::room::Room;
+use co_messages::msg::awaited::{Blockers, Following};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::wait::{Heard, Hearing};
@@ -207,6 +211,26 @@ trait OwnersList {
     fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed;
 }
 
+/// The blockers to the owner a test raised.
+struct Raised(Vec<OwnersBlocker>);
+
+impl Blockers for Raised {
+    fn to_owner(&self) -> Result<Vec<OwnersBlocker>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+impl Desk {
+    /// What `who` is answered by the poll `follow` while `raised` are open.
+    fn poll(&self, who: &'static str, follow: &Follow, raised: Vec<OwnersBlocker>) -> Followed {
+        let following = Following {
+            sending: self.sending.clone(),
+            blockers: Arc::new(Raised(raised)),
+        };
+        Desk::ask::<FollowRoute, _>(following, who, follow).expect("a poll")
+    }
+}
+
 impl OwnersList for Desk {
     fn add(&self, who: &'static str, what: &str, link: Option<&str>) -> Result<u32, String> {
         let add = Add {
@@ -227,7 +251,12 @@ impl OwnersList for Desk {
     }
 
     fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed {
-        Desk::ask::<FollowRoute, _>(self.sending.clone(), who, &Follow { known, poll }).expect("a poll")
+        let follow = Follow {
+            known,
+            blockers: None,
+            poll,
+        };
+        self.poll(who, &follow, Vec::new())
     }
 }
 
@@ -611,7 +640,7 @@ fn an_item_added_before_its_run_waits_ends_with_the_approval() {
 #[test]
 fn a_follower_gets_the_list_at_once_and_again_only_when_it_changed() {
     let desk = Desk::new();
-    let Followed::List { changes, items } = desk.follow(BOSS, None, Duration::ZERO) else {
+    let Followed::List { changes, items, .. } = desk.follow(BOSS, None, Duration::ZERO) else {
         panic!("the first poll answers the list, empty or not");
     };
     assert_eq!(items, []);
@@ -624,11 +653,51 @@ fn a_follower_gets_the_list_at_once_and_again_only_when_it_changed() {
         (added, poll.join().expect("the poll"))
     });
     assert_eq!(parked, Ok(1));
-    let Followed::List { changes: later, items } = found else {
+    let Followed::List {
+        changes: later, items, ..
+    } = found
+    else {
         panic!("the add answers the poll: {found:?}");
     };
     assert_ne!(later, changes);
     assert_eq!(items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
+}
+
+/// Break: compare the items alone, and a blocker to the owner shows only at the next item; or count a caller that holds
+/// no blockers as one that holds another set, and its polls never wait.
+#[test]
+fn a_blocker_raised_or_resolved_is_a_change_for_a_caller_that_reads_blockers() {
+    let desk = Desk::new();
+    let blocker = OwnersBlocker {
+        blocker: BlockerRef {
+            task: "T-0001".parse().expect("a task"),
+            id: "B1".to_owned(),
+        },
+        what: "Which menu?".to_owned(),
+        recommend: "the first".to_owned(),
+        since: desk.at(),
+        details: None,
+    };
+    let raised = || vec![blocker.clone()];
+    let Followed::List { changes, .. } = desk.follow(BOSS, None, Duration::ZERO) else {
+        panic!("the first poll answers the list");
+    };
+    let holding = |blockers| Follow {
+        known: Some(changes),
+        blockers,
+        poll: Duration::ZERO,
+    };
+    let found = desk.poll(BOSS, &holding(Some(Vec::new())), raised());
+    let list = |blockers| Followed::List {
+        changes,
+        items: Vec::new(),
+        blockers,
+    };
+    assert_eq!(found, list(raised()));
+    let held = holding(Some(vec![blocker.blocker.clone()]));
+    assert_eq!(desk.poll(BOSS, &held, raised()), Followed::Unchanged);
+    assert_eq!(desk.poll(BOSS, &held, Vec::new()), list(Vec::new()));
+    assert_eq!(desk.poll(BOSS, &holding(None), raised()), Followed::Unchanged);
 }
 
 /// Break: answer the list to whoever asks, and the mark stands in every session.

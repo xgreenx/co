@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
+use co_core::company::OWNER_WORD;
 use co_core::daemon::Caller;
 use co_core::{Callers, CompanySession, Pid, Refusal, TaskId};
 use co_store::index::Index;
@@ -19,6 +20,8 @@ use co_store::task::{Task, Tasks};
 use co_sys::Process;
 
 use crate::answer::{Asking, Identify};
+use crate::awaited::{BlockerRef, OwnersBlocker};
+use crate::msg::awaited::Blockers;
 use crate::queue::Owing;
 
 /// Who a message can reach at one instant: the members the tasks and the roster name.
@@ -159,6 +162,34 @@ impl KeptStaff {
         kept.refresh(&self.store)?;
         let roster = kept.roster(&self.store)?;
         Ok(read(&kept.index, &roster))
+    }
+}
+
+impl Blockers for KeptStaff {
+    fn to_owner(&self) -> Result<Vec<OwnersBlocker>, Refusal> {
+        self.read(|index, _| {
+            let open = index.tasks().filter(|task| task.open());
+            open.flat_map(|task| {
+                let raised = task.blockers.iter();
+                raised
+                    .filter(move |(id, raised)| {
+                        raised.body.to == OWNER_WORD && !task.resolutions.contains_key(id.as_str())
+                    })
+                    .map(move |(id, raised)| {
+                        Ok(OwnersBlocker {
+                            blocker: BlockerRef {
+                                task: task.id.parse().map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
+                                id: id.clone(),
+                            },
+                            what: raised.body.what.clone(),
+                            recommend: raised.body.recommend.clone(),
+                            since: raised.at,
+                            details: raised.body.details.clone(),
+                        })
+                    })
+            })
+            .collect::<Result<Vec<_>, Refusal>>()
+        })?
     }
 }
 
