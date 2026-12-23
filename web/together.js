@@ -116,7 +116,7 @@ export function together(place, send, look, redraw, sending, standOf) {
       ...open.map((item) => {
         const { shown } = /** @type {Ready} */ (next(standOf(item.n)))
         const one = box(`choose-${item.n}`, `${item.what} (${shown.words})`, chosen.has(item.n), (on) => choose(item, on))
-        return chosen.has(item.n) ? el('div', 'chosen', one, ...parts(shown)) : one
+        return chosen.has(item.n) ? el('div', 'chosen', one, ...(shown.failed ? [el('p', 'changed', `Its last press failed, ${moment(shown.failed)}.`)] : []), ...parts(shown)) : one
       }),
       ...(many > 1 ? [el('p', 'quiet', 'They run one after the other, in this order; the first that fails stops the rest.')] : []),
       ...(many > MOST ? [el('p', 'quiet', `At most ${MOST} run in one list.`)] : []),

@@ -146,6 +146,8 @@ export interface Shown {
   notes: string[]
   /** What the press means beyond its facts, from a daemon that tells it. */
   again?: string | null
+  /** When its last press failed. */
+  failed?: string | null
 }
 
 /** What the page sends; each names the item it is about. */

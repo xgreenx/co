@@ -235,6 +235,17 @@ test('without an answer the items say what started, and only what did not is off
   expect(company.sent).toHaveLength(2)
 })
 
+test('what failed before says so where several are chosen', async ({ company, page }) => {
+  three(company)
+  const again = start('testnet', 'dd')
+  again.shown.failed = AT
+  company.answers['page.waits']!.items[0].stand = { is: 'ready', ...again }
+  await company.open('/#waits')
+  await several(page).getByLabel('All of them').check()
+  await expect(several(page).locator('.chosen').filter({ hasText: 'Its last press failed, ' })).toHaveCount(1)
+  await expect(several(page).locator('.chosen').first()).toContainText('Its last press failed, ')
+})
+
 test('a refused list says why, and what changed is chosen no longer', async ({ company, page }) => {
   three(company)
   company.press = () => {
