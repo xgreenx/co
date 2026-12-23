@@ -61,9 +61,7 @@ export function bubbles(place, open) {
     /** @param {Parts} parts */
     update({ tasks, waits }) {
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
-      const order = [...(tasks ?? [])].sort(
-        (a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id.localeCompare(b.id),
-      )
+      const order = tasks ?? []
       const ids = new Set(order.map((task) => task.id))
       for (const [id, { button }] of drawn) {
         if (!ids.has(id)) {
