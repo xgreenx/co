@@ -14,6 +14,8 @@ use crate::messages::record::{PressSeen, Pressed};
 pub struct PressedAct {
     /// When its first step was written down.
     pub since: At,
+    /// The manager who added its item, by its address: they are told of its end though the item is off the list by then.
+    pub by: Option<String>,
     /// The step written down last.
     pub step: Pressed,
     /// What became of that step, as read last; none until it was read.
@@ -122,14 +124,16 @@ impl Presses {
         self.0.values().filter(|press| press.is_open())
     }
 
-    /// Folds in a step: the first of a press replaces the press before.
-    pub(crate) fn started(&mut self, step: &Pressed) {
-        let since = self
-            .of(step.n)
-            .filter(|_| step.step > 0)
-            .map_or(step.at, |press| press.since);
+    /// Folds in a step of an item that `by` added: the first of a press replaces the press before.
+    pub(crate) fn started(&mut self, step: &Pressed, by: Option<&str>) {
+        let earlier = self.0.remove(&step.n).filter(|_| step.step > 0);
+        let (since, by) = match earlier {
+            Some(press) => (press.since, press.by),
+            None => (step.at, by.map(str::to_owned)),
+        };
         let press = PressedAct {
             since,
+            by,
             step: step.clone(),
             seen: None,
         };

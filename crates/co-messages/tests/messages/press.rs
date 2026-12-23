@@ -10,7 +10,7 @@ use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Press, Ready, Shown, Stand};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedEdited, Ending, PressSeen, Record};
+use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, PressSeen, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
@@ -413,6 +413,31 @@ fn what_the_owner_has_not_read_stops_the_merge_after_an_approval() {
     *page.world.again.lock().expect("the question") = Some("Customers use it. Merge?".to_owned());
     begun.finish();
     page.stops_at_the_merge("Customers use it. Merge?");
+}
+
+/// Break: compare the item before the first step alone, and the merge goes out past a manager's "not yet"; or look for
+/// whom to tell on the list alone, and nobody hears why it did not start.
+#[test]
+fn an_item_changed_or_taken_off_after_the_approval_stops_the_merge() {
+    let page = Page::with(merge(true), vec![done()]);
+    let begun = page.pressing.press(&page.read(), BROWSER).expect("a press");
+    page.is_edited();
+    begun.finish();
+    page.stops_at_the_merge("item 1 has changed");
+    assert!(page.told()[1].contains("item 1 has changed"), "{:?}", page.told());
+
+    let page = Page::with(merge(true), vec![done()]);
+    let begun = page.pressing.press(&page.read(), BROWSER).expect("a press");
+    let done = AwaitedDone {
+        n: 1,
+        at: Noon.now().into(),
+        ending: Ending::Removed(BOSS.to_owned()),
+    };
+    page.pressing.room.add(vec![Record::AwaitedDone(done)]).expect("a log");
+    begun.finish();
+    assert_eq!(page.started(), [(approval(), true)]);
+    assert!(page.told()[1].contains("The approval is given"), "{:?}", page.told());
+    assert_eq!(page.pressing.room.read(|mailroom| mailroom.open_presses().count()), 0);
 }
 
 /// GitHub tells of the approval while the merge is still to come. Break: take the item off then, and nobody hears that

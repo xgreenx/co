@@ -1147,7 +1147,8 @@ impl Index {
             }
             Record::Pressed(step) => {
                 self.list_changes += 1;
-                self.presses.started(step);
+                let by = self.items.get(&step.n).map(|item| item.by.as_str());
+                self.presses.started(step, by);
             }
             Record::PressSeen(read) => {
                 self.list_changes += 1;
