@@ -44,19 +44,19 @@ impl Home {
 
     /// The folder of the members' clones and the company's scratch.
     pub fn work(&self) -> PathBuf {
-        self.0.join(WORK)
+        self.0.join(&*WORK)
     }
 
     /// The co a member runs; it is not on a member's PATH.
     pub fn co(&self) -> PathBuf {
-        self.0.join(CHECKOUT).join("bin").join("co")
+        self.0.join(&*CHECKOUT).join("bin").join("co")
     }
 
     /// The program co starts as Claude Code, [`CLAUDE_PROGRAM`]: a path stands under this home, a name on the PATH.
     pub fn claude(&self) -> PathBuf {
         match CLAUDE_PROGRAM.contains('/') {
-            true => self.0.join(CLAUDE_PROGRAM),
-            false => PathBuf::from(CLAUDE_PROGRAM),
+            true => self.0.join(&*CLAUDE_PROGRAM),
+            false => PathBuf::from(&*CLAUDE_PROGRAM),
         }
     }
 

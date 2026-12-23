@@ -1,7 +1,11 @@
-# When a PR merged or closed, who merged it, its branch and whether that is a fork's, its head and the commit it merged
-# as. The watcher asks it for the linked PRs that settled since its last pass, one aliased `repository` per PR.
+# A PR's title and who opened it, when it merged or closed, who merged it, its branch and whether that is a fork's, its
+# head and the commit it merged as. The watcher asks it for the linked PRs that settled since its last pass, and
+# `prs.read` for the PRs a board draws, one aliased `repository` per PR.
 fragment Settled on PullRequest {
   state
+  title
+  author { login __typename }
+  authorAssociation
   mergedAt
   mergedBy { login }
   closedAt
