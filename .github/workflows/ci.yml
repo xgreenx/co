@@ -44,6 +44,8 @@ jobs:
             run: |
               cargo fmt --check
               cargo clippy --locked --all-targets -- -D warnings
+              # Fails where the page's sample answers are not what the daemon answers.
+              cargo run --locked -p co-page --example samples -- --check
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
           - name: Tests on Linux
