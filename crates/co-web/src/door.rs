@@ -1,15 +1,17 @@
-//! The door as a browser meets it: it asks for a code, waits until it is let in, and then looks with a pass of its own.
+//! The door as a browser meets it: it asks for a code, waits until it is let in, and then looks with one pass and presses
+//! with another.
 
 use std::net::IpAddr;
 
 use co_core::At;
 use co_core::daemon::{self, Daemon};
 use co_messages::door::{BrowserLabel, EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
+use co_messages::msg::press::routes::{FromBrowser, PressRoute};
 use co_watch::request::{RequestError, RequestHead};
 use serde::{Deserialize, Serialize};
 
 use crate::answer::Answer;
-use crate::question::{DEADLINE, NoAnswer};
+use crate::question::{DEADLINE, GITHUB_DEADLINE, NoAnswer};
 
 /// The page of a browser that is not let in.
 pub(crate) const PAGE: &str = "/door.html";
@@ -17,11 +19,15 @@ pub(crate) const PAGE: &str = "/door.html";
 /// The cookie a browser looks with. Its prefix keeps every other host from setting it.
 const COOKIE: &str = "__Host-look";
 
+/// The header that carries the pass of a press. A browser adds it to no request by itself, and lets no other site's page
+/// send it here.
+const PRESS_PASS: &str = "press-pass";
+
 /// How long a browser keeps the cookie: the longest that browsers allow. The daemon says how long it counts.
 const COOKIE_LASTS_S: u32 = 400 * 24 * 60 * 60;
 
-/// The browsers on Chrome's engine that get a code, as they name themselves in `Sec-CH-UA`. Every other one is Chrome,
-/// or one that a program drives.
+/// The browsers on Chrome's engine that get a code, as they name themselves in `Sec-CH-UA`, which no page can write.
+/// Every other one is Chrome, or one that a program drives.
 const ON_CHROMES_ENGINE: [&str; 3] = ["\"Microsoft Edge\"", "\"Brave\"", "\"Opera\""];
 
 /// What a browser calls itself, by a word of its `User-Agent`. The first that stands in it counts, since most name others
@@ -82,7 +88,8 @@ impl Browser for RequestHead {
     fn browser(&self) -> Result<Option<BrowserLabel>, RequestError> {
         let agent = self.one("user-agent")?.unwrap_or_default();
         let brands = self.one("sec-ch-ua")?.unwrap_or_default();
-        if agent.contains("Chrome/") && !ON_CHROMES_ENGINE.iter().any(|brand| brands.contains(brand)) {
+        let chromes = agent.contains("Chrome/") || !brands.is_empty();
+        if chromes && !ON_CHROMES_ENGINE.iter().any(|brand| brands.contains(brand)) {
             return Ok(None);
         }
         let of =
@@ -162,5 +169,25 @@ impl Door<'_> {
                 Answer::at_door(&AtDoor::In { name, press }, Some(cookie))
             }
         }
+    }
+
+    /// Hands on what the owner pressed, and answers where that stands then. The daemon says whether the pass is good.
+    pub(crate) fn press(&self, body: &[u8]) -> Result<Answer, RequestError> {
+        let pass = self.head.one(PRESS_PASS)?.unwrap_or_default();
+        let Ok(pass) = Pass::try_from(pass.to_owned()) else {
+            return Ok(Answer::Forbidden);
+        };
+        let Ok(sent) = serde_json::from_slice(body) else {
+            return Ok(Answer::Without(NoAnswer::Unfit));
+        };
+        let became = daemon::ask::<PressRoute>(self.daemon, &FromBrowser { pass, sent }, GITHUB_DEADLINE);
+        Ok(match became {
+            Ok(Some(became)) => Answer::pressed(&became),
+            Ok(None) => Answer::Forbidden,
+            Err(unanswered) => {
+                tracing::debug!(%unanswered, "co web: a press has no answer");
+                Answer::Without(NoAnswer::from(&unanswered))
+            }
+        })
     }
 }

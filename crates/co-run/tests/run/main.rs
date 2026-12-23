@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use co_core::{At, Clock as _, Lane, Refusal, SystemClock};
 use co_fixtures::Program as _;
 use co_run::{End, Entry, Files, Out, Runs, State, Stop, Turn, What};
+use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
 use nix::unistd::{Pid, mkfifo};
@@ -590,6 +591,35 @@ fn a_run_whose_file_does_not_read_keeps_its_turn() {
         machine.journal(),
         ["first starts", "first ends", "second starts", "second ends"]
     );
+}
+
+#[test]
+fn a_run_s_files_go_a_week_after_its_end_and_its_number_stays_taken() {
+    let machine = Machine::new();
+    let first = machine.add(machine.what(&["true"]));
+    assert_eq!(machine.ended(first), State::Ended(End::Passed));
+    let ended = machine.runs.one(first).expect("the run").entry.ended.expect("an end");
+    let later = |hours| At::from(Timestamp::from(ended) + SignedDuration::from_hours(hours));
+    let waiting = machine
+        .runs
+        .add(machine.what(&["true"]), later(7 * 24 - 1))
+        .expect("a place");
+    assert!(machine.runs.log(first).exists());
+    let next = machine
+        .runs
+        .add(machine.what(&["true"]), later(30 * 24))
+        .expect("a place");
+    let mut files: Vec<String> = fs::read_dir(machine.path("runs"))
+        .expect("the folder")
+        .map(|file| file.expect("a file").file_name().into_string().expect("a name"))
+        .collect();
+    files.sort();
+    // The one that waits keeps its files, however long.
+    assert_eq!(
+        files,
+        ["2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order"]
+    );
+    assert_eq!((waiting.id(), next.id()), (2, 3));
 }
 
 #[test]
