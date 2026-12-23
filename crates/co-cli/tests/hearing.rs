@@ -4,20 +4,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write as _;
+use std::io::{self, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_cli::cmd::daemon::hearing::StoreHearing;
 use co_cli::cmd::daemon::staffed::StoreStaffed;
 use co_cli::cmd::msg::ANSWER;
 use co_core::company::OWNER;
 use co_core::{CompanySession, Home, Pid, SessionRecord, SystemClock};
+use co_fixtures::Unannounced;
 use co_fixtures::tasks::TaskFolder;
+use co_fixtures::transcript::StopMark;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Sent;
 use co_messages::messages::{HELD, LIFTED, PANEL, WATCHER};
@@ -32,7 +34,6 @@ use jiff::{SignedDuration, Timestamp};
 use nix::sys::stat::{Mode, utimes};
 use nix::sys::time::TimeVal;
 use nix::unistd::mkfifo;
-use serde_json::json;
 use tempfile::TempDir;
 
 const MANAGER: &str = "local_mgr";
@@ -72,9 +73,22 @@ impl Company {
 
     /// A message from `sender` to the developer, as the log holds it.
     fn sent(sender: &str, text: &str) -> Sent {
-        let line = json!({"v": 1, "kind": "sent", "id": "M-0001", "at": "2026-12-17T10:50:00+00:00", "sender": sender,
-                          "name": "", "to": [DEV], "address": "dev-1", "text": text});
-        serde_json::from_value(line).unwrap_or_else(|e| panic!("{e}"))
+        Sent {
+            id: "M-0001".parse().unwrap_or_else(|e| panic!("{e}")),
+            at: "2026-12-17T10:50:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+            sender: sender.to_owned(),
+            name: String::new(),
+            to: vec![DEV.to_owned()],
+            address: "dev-1".to_owned(),
+            text: text.to_owned(),
+            meeting: None,
+            notice: false,
+            no_deadline: false,
+            answer: false,
+            reply: None,
+            offer: false,
+            wake: None,
+        }
     }
 
     fn path(&self, under: &str) -> PathBuf {
@@ -113,8 +127,19 @@ impl Company {
     }
 
     /// Claude Code's record of a claude, `~/.claude/sessions/<pid>.json`.
-    fn record(&self, pid: u32, record: &serde_json::Value) {
-        Company::write(&self.path(&format!(".claude/sessions/{pid}.json")), &record.to_string());
+    fn record(&self, pid: u32, record: &SessionRecord) {
+        let record = serde_json::to_string(record).unwrap_or_else(|e| panic!("{e}"));
+        Company::write(&self.path(&format!(".claude/sessions/{pid}.json")), &record);
+    }
+
+    /// The record of the conversation `claude` a claude runs for `member`.
+    fn running(claude: &str, member: &str) -> SessionRecord {
+        SessionRecord {
+            session_id: Some(claude.to_owned()),
+            host_session_id: Some(member.to_owned()),
+            updated_at: Some(1),
+            ..SessionRecord::default()
+        }
     }
 
     /// The developer's conversation, ended `ago` by a person's stop.
@@ -124,7 +149,7 @@ impl Company {
 
     /// The developer's current conversation, holding `text`, and its record; the transcript's path.
     fn conversation(&self, text: &str) -> PathBuf {
-        self.record(1, &json!({"sessionId": CLAUDE, "hostSessionId": DEV, "updatedAt": 1}));
+        self.record(1, &Company::running(CLAUDE, DEV));
         let transcript = self.path(&format!(".claude/projects/-dev/{CLAUDE}.jsonl"));
         Company::write(&transcript, text);
         transcript
@@ -133,26 +158,12 @@ impl Company {
     /// A person's stop `ago`: the marker Claude Code writes when a turn is cut, without its newline.
     fn marker(ago: Duration) -> String {
         let at = Timestamp::now() - SignedDuration::try_from(ago).unwrap_or_else(|e| panic!("{e}"));
-        json!({
-            "type": "user",
-            "uuid": "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9",
-            "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-            "isSidechain": false,
-            "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]},
-        })
-        .to_string()
+        StopMark::at(at).to_string()
     }
 
     /// The manager's current conversation, one ordinary turn in a project folder of its own, and its record.
     fn manager_turn(&self) {
-        let record = SessionRecord {
-            session_id: Some(MANAGER_CLAUDE.to_owned()),
-            host_session_id: Some(MANAGER.to_owned()),
-            updated_at: Some(1),
-            ..SessionRecord::default()
-        };
-        let record = serde_json::to_string(&record).unwrap_or_else(|e| panic!("{e}"));
-        Company::write(&self.path(".claude/sessions/2.json"), &record);
+        self.record(2, &Company::running(MANAGER_CLAUDE, MANAGER));
         Company::write(
             &self.path(&format!(".claude/projects/-mgr/{MANAGER_CLAUDE}.jsonl")),
             &format!("{TURN}\n"),
@@ -166,7 +177,7 @@ impl Company {
         command
             .args([ASLEEP, "--exact", "--ignored"])
             .env_remove("CLAUDECODE")
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null());
         for (name, value) in env {
             command.env(name, value);
@@ -175,20 +186,18 @@ impl Company {
         let pid = child.id();
         let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
         // Until it runs past exec, the process shows this one's arguments and environment.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let started = loop {
-            match Pid(raw).read() {
-                Some(proc) if proc.env.is_some() && proc.argv.iter().any(|arg| arg == ASLEEP) => {
-                    break proc.start().started;
-                }
-                _ if Instant::now() > deadline => panic!("the claude {pid} shows no environment"),
-                _ => thread::sleep(Duration::from_millis(20)),
-            }
+        let claude = Unannounced("the claude's environment").gives(|| {
+            Pid(raw)
+                .read()
+                .filter(|proc| proc.env.is_some() && proc.argv.iter().any(|arg| arg == ASLEEP))
+        });
+        let record = SessionRecord {
+            pid: Some(raw),
+            proc_start: Some(claude.start().started),
+            updated_at: None,
+            ..Company::running(CLAUDE, DEV)
         };
-        self.record(
-            pid,
-            &json!({"pid": pid, "procStart": started, "sessionId": CLAUDE, "hostSessionId": DEV}),
-        );
+        self.record(pid, &record);
         Running(child)
     }
 }
@@ -475,11 +484,11 @@ fn present_names_the_live_members_and_the_running_wakes() {
     assert_eq!(waking, Some([MANAGER.to_owned()].into()));
 }
 
-/// The claude [`Company::claude`] starts: it sleeps until the test ends it.
+/// The claude [`Company::claude`] starts: it runs until the test ends it or is gone.
 #[test]
 #[ignore = "Company::claude runs it, with the environment its test names"]
 fn a_claude_asleep() {
-    thread::sleep(Duration::from_secs(30));
+    io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
 }
 
 /// The safeguard stops duty reads each member's current transcript under its name, the manager's too, and leaves out

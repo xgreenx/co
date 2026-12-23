@@ -18,7 +18,7 @@ use co_fixtures::{Program, account, name};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::queue::Item;
 use co_store::task::{Task, Tasks};
-use serde_json::json;
+use serde::Serialize;
 use tempfile::TempDir;
 
 /// A PR no task links yet.
@@ -29,6 +29,29 @@ const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/p
 const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/32");
 /// The branch the checkout and PR 31 share.
 const BRANCH: &str = "t-link";
+
+/// What `gh pr view` prints of a PR.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Viewed<'a> {
+    url: &'a str,
+    head_ref_oid: &'a str,
+    base_ref_name: &'a str,
+    base_ref_oid: &'a str,
+    author: Author<'a>,
+    changed_files: u64,
+    state: &'a str,
+    head_ref_name: &'a str,
+    is_cross_repository: bool,
+    is_draft: bool,
+    maintainer_can_modify: bool,
+}
+
+/// A PR's author in it.
+#[derive(Serialize)]
+struct Author<'a> {
+    login: &'a str,
+}
 
 /// What one `co` run ended in.
 struct Ran {
@@ -170,26 +193,23 @@ impl Case {
     /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
     fn gh(&self, head: &str, base: &str) {
         let viewed = |url: &str| {
-            json!({
-                "url": url,
-                "headRefOid": head,
-                "baseRefName": "main",
-                "baseRefOid": base,
-                "author": {"login": APP_LOGIN},
-                "changedFiles": 1,
-                "state": "OPEN",
-                "headRefName": BRANCH,
-                "isCrossRepository": false,
-                "isDraft": false,
-                "maintainerCanModify": false,
-            })
+            let viewed = Viewed {
+                url,
+                head_ref_oid: head,
+                base_ref_name: "main",
+                base_ref_oid: base,
+                author: Author { login: APP_LOGIN },
+                changed_files: 1,
+                state: "OPEN",
+                head_ref_name: BRANCH,
+                is_cross_repository: false,
+                is_draft: false,
+                maintainer_can_modify: false,
+            };
+            serde_json::to_string(&viewed).expect("a PR")
         };
-        let compared = json!({
-            "status": "ahead",
-            "files": [{"filename": "docs/flow.md", "status": "modified", "patch": "@@ -1 +1 @@", "changes": 2}],
-            "merge_base_commit": {"sha": "base"},
-        });
-        let repository = json!({"default_branch": "main"});
+        let compared = r#"{"status":"ahead","files":[{"filename":"docs/flow.md","status":"modified","patch":"@@ -1 +1 @@","changes":2}],"merge_base_commit":{"sha":"base"}}"#;
+        let repository = r#"{"default_branch":"main"}"#;
         let script = [
             "#!/bin/sh".to_owned(),
             format!("echo \"$*\" >> '{}'", self.calls().display()),

@@ -1,5 +1,5 @@
-//! Test drivers the co crates' suites share: a temporary task store, a fake GitHub, a program at a path and the
-//! warnings a test logs.
+//! Test drivers the co crates' suites share: a temporary task store, a fake GitHub, a program at a path, a transcript's
+//! lines and the warnings a test logs.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -18,6 +18,10 @@ pub mod store;
 mod suite;
 #[cfg(feature = "test-helpers")]
 pub mod tasks;
+#[cfg(feature = "test-helpers")]
+pub mod transcript;
+#[cfg(feature = "test-helpers")]
+mod unannounced;
 
 #[cfg(feature = "test-helpers")]
 pub use prepared::Prepared;
@@ -25,3 +29,5 @@ pub use prepared::Prepared;
 pub use program::Program;
 #[cfg(feature = "test-helpers")]
 pub use suite::Suite;
+#[cfg(feature = "test-helpers")]
+pub use unannounced::Unannounced;
