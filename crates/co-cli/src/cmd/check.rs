@@ -36,6 +36,8 @@ const LANE: &str = "build/lane/lane4.sh";
 const LANE_HELD: (&str, &str) = ("LANE4_LOCKED", "2");
 /// The variable the lane names the checkout by whose copy its commands run in.
 const LANE_CHECKOUT: &str = "LANE4_WORKTREE";
+/// The folder of a crate's tests, from its own: no other crate builds what lies there.
+const TESTS: &str = "tests";
 /// The branch whose merge base a changed file is told from.
 const MAIN: &str = "origin/main";
 /// The folder of each step's whole output, in the work tree's git folder.
@@ -49,7 +51,8 @@ const PROGRAMS: usize = 4;
 const TEST_THREADS: &str = "6";
 
 /// `co check [<crate>…]`: runs `cargo fmt --check`, `cargo clippy -D warnings` and every test over the named crates,
-/// else over each crate with a file changed since origin/main and the crates that depend on it.
+/// else over each crate with a file changed since origin/main and the crates that depend on it. A crate whose tests alone
+/// changed brings only those whose tests read a file of them.
 ///
 /// It prints what failed, then one line, and exits with the first failure's code. It waits for the lane by itself. It
 /// builds and runs the checkout's code: check an outside author's commit only in the credential-free container.
@@ -162,7 +165,8 @@ struct Member {
 enum Scope {
     /// The caller named them.
     Named(BTreeSet<String>),
-    /// Those with a changed file and those that depend on them; `outside` changed files lie outside the workspace.
+    /// Those with a changed file and those that depend on them or read their tests; `outside` changed files lie
+    /// outside the workspace.
     Changed { crates: BTreeSet<String>, outside: Outside },
     /// The whole workspace, and why.
     Whole(Whole),
@@ -264,28 +268,63 @@ impl Checkout {
         let changed =
             git(&self.root, env, &tracked).map_err(unread)? + &git(&self.root, env, &untracked).map_err(unread)?;
         let mut touched = BTreeSet::new();
+        let mut tested = BTreeSet::new();
         let mut outside = Outside(0);
         for file in changed.split('\0').filter(|file| !file.is_empty()).map(Path::new) {
             let Ok(held) = file.strip_prefix(self.workspace) else {
                 outside.0 += 1;
                 continue;
             };
-            match self.members.iter().find(|member| held.starts_with(&member.folder)) {
+            match self.member(file) {
                 Some(member) => {
-                    touched.insert(member.name.clone());
+                    let tests = held.starts_with(member.folder.join(TESTS));
+                    let crates = if tests { &mut tested } else { &mut touched };
+                    crates.insert(member.name.clone());
                 }
                 None => return Ok(Scope::Whole(Whole::Shared(file.to_path_buf()))),
             }
         }
-        if touched.is_empty() {
+        if touched.is_empty() && tested.is_empty() {
             return Err(Refusal::new(format!(
                 "co check: no crate changed since {MAIN}, nothing ran{outside}; name crates, or --all"
             )));
         }
-        Ok(Scope::Changed {
-            crates: self.with_dependents(touched),
-            outside,
-        })
+        let mut crates = self.with_dependents(touched);
+        if !tested.is_empty() {
+            let unread = |e: RunError| Refusal::new(format!("co check: the crates that read the changed tests: {e}"));
+            crates.extend(self.with_readers(tested, env).map_err(unread)?);
+        }
+        Ok(Scope::Changed { crates, outside })
+    }
+
+    /// `crates`, whose tests changed, and each crate whose code names a file of those tests.
+    fn with_readers(&self, mut crates: BTreeSet<String>, env: &Env) -> Result<BTreeSet<String>, RunError> {
+        let folders = self
+            .members
+            .iter()
+            .filter(|member| crates.contains(&member.name))
+            .filter_map(|member| member.folder.file_name())
+            .flat_map(|folder| ["-e".to_owned(), format!("/{}/{TESTS}/", folder.to_string_lossy())]);
+        let search = ["grep", "-lz", "--untracked", "-F"].map(str::to_owned);
+        let args: Vec<String> = search
+            .into_iter()
+            .chain(folders)
+            .chain(["--", "*.rs"].map(str::to_owned))
+            .collect();
+        let readers = match git(&self.root, env, &args.iter().map(String::as_str).collect::<Vec<_>>()) {
+            // No file names one.
+            Err(RunError::Failed { code: Some(1), .. }) => return Ok(crates),
+            read => read?,
+        };
+        let readers = readers.split('\0').filter_map(|file| self.member(Path::new(file)));
+        crates.extend(readers.map(|member| member.name.clone()));
+        Ok(crates)
+    }
+
+    /// The crate that holds the file at `path`, from the root.
+    fn member(&self, path: &Path) -> Option<&Member> {
+        let held = path.strip_prefix(self.workspace).ok()?;
+        self.members.iter().find(|member| held.starts_with(&member.folder))
     }
 
     /// `crates` and each crate that depends on one of them, at any depth.
