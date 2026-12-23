@@ -169,6 +169,26 @@ impl Act {
         }
     }
 
+    /// The pull request it is about; none for a run's, a workflow's or a release's.
+    pub fn pr(&self) -> Option<&PullRequestRef> {
+        match self {
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } => Some(pr),
+            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::ApproveRun { .. } | Act::PublishRelease { .. } => None,
+        }
+    }
+
+    /// The commit it is done at.
+    pub fn head(&self) -> &Sha {
+        match self {
+            Act::Merge { head, .. }
+            | Act::Approve { head, .. }
+            | Act::StartWorkflow { head, .. }
+            | Act::Rerun { head, .. }
+            | Act::ApproveRun { head, .. }
+            | Act::PublishRelease { head, .. } => head,
+        }
+    }
+
     /// The page on GitHub to look at where nothing gave a link to what became of it: the pull request, the run, the
     /// workflow's runs, the repository's releases.
     pub fn page(&self) -> String {
