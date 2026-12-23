@@ -12,6 +12,7 @@ export const day: Day = {
     { at: '2026-05-04T07:30:00+00:00', task: 'T-0003', by, kind: 'blocked', to: 'owner' },
     { at: '2026-05-04T07:40:00+00:00', task: 'T-0009', by, kind: 'taken', row: 'Map' },
   ],
+  titles: { 'T-0001': 'Garden shop', 'T-0002': 'Bus times', 'T-0009': 'Town map' },
   next: null,
   unread: 0,
 }

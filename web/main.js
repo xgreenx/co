@@ -10,7 +10,7 @@ import { question } from './question.js'
 import { ring } from './ring/ring.js'
 import { roles } from './roles.js'
 import { askList, follow, lately, press, pressList, read } from './source.js'
-import { arrive, leave } from './src/life/visit.js'
+import { arrive, leave } from './visit.js'
 import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
@@ -276,7 +276,7 @@ function readBeside(part, route) {
   take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
-/** The view of what the owner missed, from its first opening on. @type {ReturnType<typeof import('./src/life/missed.js').missed> | undefined} */
+/** The view of what the owner missed, from its first opening on. @type {ReturnType<typeof import('./missed.js').missed> | undefined} */
 let news
 /** The reading for it that is on its way. @type {AbortController | undefined} */
 let missing
@@ -287,9 +287,9 @@ async function readMissed() {
   const mine = (missing = new AbortController())
   const signal = AbortSignal.any([mine.signal, running.signal])
   try {
-    const { happened, missed } = await import('./src/life/missed.js')
+    const { happened, missed } = await import('./missed.js')
     signal.throwIfAborted()
-    news ??= missed(byId('missed'), open)
+    news ??= missed(byId('missed'), open, () => void readMissed())
     news.update(parts, since)
     if (!since) return
     const answer = await happened(since, signal).catch(() => null)

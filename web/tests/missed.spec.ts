@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { Happened } from '../answers.js'
-import { changes } from '../src/life/missed.js'
+import { changes } from '../missed.js'
 import { expect, test } from './open.js'
 
 const at = (minute: number) => `2026-05-04T10:0${minute}:00+00:00`
@@ -21,44 +21,49 @@ async function back(page: Page, ago: number) {
   return left
 }
 
-/** Break: let an answered blocker wait on, count a pull request once for each event, or put the latest task before the
- * one that waits. */
+/** Break: take what waits from the blockers in the events, count a pull request once for each event, or put the latest
+ * task before the one that waits. */
 test('a task says what became of it, and one that waits on the owner comes first', () => {
   const event = { by: 'dev-1' }
   const events: Happened[] = [
-    { ...event, at: at(1), task: 'T-0001', kind: 'blocked', to: 'owner' },
+    { ...event, at: at(0), task: 'T-0001', kind: 'blocked', to: 'owner' },
+    { ...event, at: at(0), task: 'T-0001', kind: 'blocked', to: 'owner' },
+    { ...event, at: at(1), task: 'T-0001', kind: 'resolved' },
     { ...event, at: at(2), task: 'T-0002', kind: 'blocked', to: 'owner' },
-    { ...event, at: at(3), task: 'T-0002', kind: 'resolved' },
     { ...event, at: at(4), task: 'T-0002', kind: 'linked', pr: pr(1) },
     { ...event, at: at(5), task: 'T-0002', kind: 'linked', pr: pr(2) },
     { ...event, at: at(6), task: 'T-0002', kind: 'settled', pr: pr(1), state: 'merged' },
     { ...event, at: at(7), task: 'T-0003', kind: 'created' },
     { ...event, at: at(8), task: 'T-0003', kind: 'moved', to: 'now' },
+    { ...event, at: at(8), task: 'T-0005', kind: 'stepped', step: 'done' },
     { ...event, at: at(9), task: 'T-0004', kind: 'taken', row: null },
   ]
-  expect(changes(events).map(({ task, words }) => [task, ...words])).toEqual([
+  expect(changes(events, new Set(['T-0001', 'T-0009'])).map(({ task, words }) => [task, ...words])).toEqual([
     ['T-0001', 'waits on you'],
     ['T-0002', '1 pull request merged', '1 opened'],
     ['T-0004', 'worked on'],
     ['T-0003', 'new', 'now on Now'],
+    ['T-0005', 'done'],
   ])
 })
 
-/** Break: ask from the moment with a `Z`, show the id of a task whose title is known, or leave
- * the row of views where it stands. */
+/** Break: ask from the moment with a `Z`, take the titles from the open tasks alone, leave the row of
+ * views where it stands, or say nothing of a task whose log is not read. */
 test('the owner reads what changed since the last visit', async ({ company, page }, info) => {
   await company.open()
   await page.getByRole('link', { name: 'Missed' }).click()
   const view = page.getByRole('region', { name: 'What did I miss?' })
   await expect(view).toContainText('This is your first visit')
+  company.answers['page.day']!.unread = 2
   const asked = page.waitForRequest((request) => request.url().includes('/page.day?'))
   const left = await back(page, HOUR_MS)
   expect(new URL((await asked).url()).searchParams.get('since')).toBe(left.replace(/\.\d+Z$/, '+00:00'))
   await expect(page.getByRole('link', { name: 'Missed' })).toBeInViewport({ ratio: 0.9 })
   await expect(view.getByRole('heading')).toHaveText('4 tasks changed, 1 pull request merged, 1 new task')
   await expect(view.locator('li').first()).toContainText('waits on you')
-  await expect(view.locator('li').nth(2)).toContainText('T-0009')
-  await expect(view.locator('li').last()).toContainText('Bus times')
+  await expect(view.locator('li', { hasText: 'Town map' })).toContainText('worked on')
+  await expect(view).toContainText('2 tasks not read whole')
+  await expect(view.locator('li').last()).toContainText('Recipe book')
   const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
   expect(wider).toBe(false)
   await page.screenshot({ path: info.outputPath('missed.png'), fullPage: true })
@@ -71,10 +76,10 @@ test('a short look away does not end a visit', async ({ company, page }) => {
   await company.open('/#missed')
   await back(page, HOUR_MS)
   const since = page.locator('#missed > p').first()
-  await expect(since).toContainText('Since you were here')
-  const words = await since.textContent()
+  await expect(since).toContainText('your last visit')
+  const from = (await since.textContent())!.split(', your')[0]
   await back(page, 60_000)
-  await expect(since).toHaveText(words!)
+  await expect(since).toContainText(from)
 })
 
 /** Break: read the first answer alone, or ask on without an end. */
@@ -85,4 +90,20 @@ test('a long absence is read on, to an end', async ({ company, page }) => {
   await back(page, HOUR_MS)
   await expect(page.locator('#missed')).toContainText('is left out')
   expect(company.reads().filter((route) => route === 'page.day')).toHaveLength(5)
+})
+
+/** Break: read once a visit alone, or draw the list anew with each answer. */
+test('the list is read again up to now, and an answer that changes none of it leaves it as it stands', async ({ company, page }) => {
+  await company.open('/#missed')
+  await back(page, HOUR_MS)
+  const view = page.locator('#missed')
+  await expect(view.getByRole('heading')).toContainText('4 tasks changed')
+  const first = await view.locator('li').first().elementHandle()
+  company.move('mail')
+  await expect.poll(() => company.reads()).toContain('msg.traffic')
+  await expect.poll(() => first!.evaluate((row) => row.isConnected)).toBe(true)
+  const later: Happened = { at: '2026-05-04T08:00:00+00:00', task: 'T-0007', by: null, kind: 'created' }
+  company.answers['page.day']!.events.push(later)
+  await view.getByRole('button', { name: 'Read again' }).click()
+  await expect(view.getByRole('heading')).toContainText('5 tasks changed')
 })
