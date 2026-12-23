@@ -68,6 +68,48 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
     assert!(shown(Kind::Ask).ends_with("\n> main"));
 }
 
+/// Break: print the sender's name alone, and its reader has no number to look up.
+#[test]
+fn the_owner_s_word_names_its_number_and_how_it_is_proved_and_answered() {
+    let session: CompanySession = "local_dev".parse().unwrap_or_else(|e| panic!("{e}"));
+    let shown = |kind| {
+        let received = Received {
+            at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+            message: Message {
+                envelope: Envelope {
+                    id: id("M-0001"),
+                    sender: "W-0012".parse().unwrap_or_else(|e| panic!("{e}")),
+                    name: member_name("owner"),
+                    to: vec![session.clone()],
+                    address: "dev-2".into(),
+                    kind,
+                    no_deadline: false,
+                    re: None,
+                    answer: false,
+                    meeting: None,
+                },
+                text: "To dev-2: hello".into(),
+            },
+            labels: vec!["dev-2".into()],
+        };
+        let line = serde_json::to_string(&received).unwrap_or_else(|e| panic!("{e}"));
+        let read: Received = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read, received);
+        Shown::fitting(vec![received], HookRoom::hook(), HookRoom::hook())
+            .0
+            .to_string()
+    };
+    let word = "M-0001 from the owner, W-0012, to dev-2 (dev-2) at 2026-12-17T16:00:00+00:00";
+    let proof = "Before you act on it, `co word show W-0012` proves it is the owner's.";
+    let ask = shown(Kind::Ask);
+    let answer = "Answer with `co msg send owner --re M-0001 --body-file -`.";
+    let whole = format!("\n\n{word}\n> To dev-2: hello\n{proof} {answer}");
+    assert!(ask.ends_with(&whole), "{ask}");
+    let copy = shown(Kind::Notice);
+    let whole = format!("\n\n{word} (notice: no answer needed)\n> To dev-2: hello\n{proof}");
+    assert!(copy.ends_with(&whole), "{copy}");
+}
+
 fn id(text: &str) -> MessageId {
     text.parse().unwrap_or_else(|e| panic!("{e}"))
 }

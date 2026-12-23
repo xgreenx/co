@@ -41,10 +41,9 @@ struct Sent {
 impl Sent {
     /// What `call` sends.
     fn of(call: GhCall<'_>) -> Sent {
-        let command = call.0.iter().find(|a| !a.starts_with('-')).map(String::as_str);
-        let fields = matches!(command, Some("api" | "workflow"));
+        let fields = matches!(call.command(), Some("api" | "workflow"));
         let mut sent = Sent::default();
-        let mut rest = call.0.iter();
+        let mut rest = call.args().iter();
         while let Some(arg) = rest.next() {
             if !arg.starts_with('-') || arg == "-" {
                 sent.words.push(arg.clone());

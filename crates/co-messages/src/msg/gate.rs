@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use co_core::company::OWNER_WORD;
 use co_core::{At, Refusal};
 
 use crate::answer::{Answer, Asking};
@@ -33,7 +34,10 @@ impl Answer<GateRoute> for Sending {
                         since: at,
                         asks: asks
                             .iter()
-                            .map(|ask| (ask.id, directory.label(&ask.sender).to_owned()))
+                            .map(|ask| match ask.word() {
+                                Some(_) => (ask.id, OWNER_WORD.to_owned()),
+                                None => (ask.id, directory.label(&ask.sender).to_owned()),
+                            })
                             .collect(),
                     };
                     told.push(Listed {
