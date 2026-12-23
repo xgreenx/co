@@ -122,6 +122,7 @@ impl StoreScreens {
 impl Screens for StoreScreens {
     /// A judge made anew because the store changed what a listed entry holds counts in the room. One for another list
     /// does not: whatever follows the file counts that.
+    /// Asked from inside `Room::read` or `Room::wait` it would wait on itself for good: ask it before or after.
     fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let list = self.build.unnamed().map_err(StoreScreens::unread)?;
