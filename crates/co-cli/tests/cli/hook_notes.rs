@@ -62,6 +62,7 @@ impl Desk {
         let approvals = self.approvals()?;
         let live = Move::Live {
             topic: None,
+            found: None,
             text: None,
         };
         let (_, line) = notes.move_to(id.parse()?, live, "it holds", "dry-reader", now, &approvals)?;
