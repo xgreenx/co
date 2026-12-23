@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{At, PrState, RunError};
+use co_core::{At, Changed, PrState, RunError};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PullRequest, SearchKind};
 
@@ -419,4 +419,22 @@ fn only_a_thing_github_does_not_hold_is_an_answer_among_the_refusals() {
     ] {
         assert_eq!(failed(stderr).answered(), answered, "{stderr}");
     }
+}
+
+/// Break: hand on the lines of a patch that holds fewer than GitHub counts.
+#[test]
+fn a_files_lines_are_told_only_where_its_patch_holds_them_all() {
+    let mut file = FileDiff {
+        filename: "docs/a.md".into(),
+        status: "modified".into(),
+        previous_filename: None,
+        blob: None,
+        patch: Some("@@ -1,2 +1,2 @@ a title\n same\n-one\r\n+--two\n\\ No newline at end of file".into()),
+        changes: 2,
+    };
+    assert_eq!(Changed::from(&file).lines, Some(vec!["one\r", "--two"]));
+    file.changes = 3;
+    assert_eq!(Changed::from(&file).lines, None);
+    file.patch = None;
+    assert_eq!(Changed::from(&file).lines, None);
 }
