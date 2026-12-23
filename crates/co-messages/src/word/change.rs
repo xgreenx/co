@@ -2,8 +2,7 @@
 //! them taken back. The line it writes carries the word's number.
 
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::event::{Body, MergesWithoutOwner, Moved, Paused, Resumed, Unplaced};
-use co_core::{Refusal, Routing, TaskId, WordId};
+use co_core::{Body, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId};
 use co_github::NoCarry;
 use co_store::roster::Session;
 use co_store::store::{Store, StoreError, Writer};
