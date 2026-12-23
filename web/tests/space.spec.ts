@@ -61,6 +61,20 @@ for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
   })
 }
 
+test('after a pause the wheel goes on to the same planet', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const words = await middle(page, '.space-title[data-task="T-0003"]')
+  await page.mouse.move(words.x, words.y)
+  for (let i = 0; i < 60; i++) {
+    // By then the planet is on its way to the middle, and nothing is at the pointer.
+    if (i === 6) await page.waitForTimeout(600)
+    await page.mouse.wheel(0, -60)
+  }
+  await expect(page.locator('.space-title[data-task]:not(.space-unseen)')).toHaveCount(1)
+  await expect(seen(page, 'T-0003')).toBeVisible()
+})
+
 test('an arrow leads to what lies outside, and one key back', async ({ company, page }) => {
   await company.open()
   await enter(page)
