@@ -61,12 +61,13 @@ impl Pressing {
     pub fn press_list(&self, press: &ListPress, browser: &Browser) -> Result<u32, NotPressed> {
         press.check()?;
         let at = self.now();
+        let names = self.staff.reach();
         let staged = |mailroom: &Mailroom| {
             let (mut items, mut acts) = (Vec::new(), Vec::new());
             let mut by = BTreeSet::new();
             for Pick { item: n, mark } in &press.items {
                 let item = Self::item(mailroom, *n)?;
-                self.takes_a_press(mailroom, &item)?;
+                Self::takes_a_press(mailroom, &names, &item)?;
                 if mailroom.lists().any(|kept| kept.list.holds(*n)) {
                     return Err(NotPressed::InList(*n));
                 }

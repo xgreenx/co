@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Clock, MANAGER, Refusal, Routing, StaffLimits};
+use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
 
-use super::{Applied, Changes, Form, NotChanged, PauseNotices, Said, Word, Worded, Words};
+use super::{Applied, Came, Changes, Form, NotChanged, PauseNotices, Said, Word, Worded, Words};
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
@@ -46,10 +46,10 @@ impl WordMail {
             .map_or_else(|e| Worded::Refused(e.to_string()), Worded::Ask)
     }
 
-    /// Writes down the word that the owner sent from `browser`, changes what it says, and sends it to who reads it. One
-    /// that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it.
-    pub fn say(&self, browser: &str, Form { form, word, mark }: &Form) -> Worded {
-        let said = match self.words.say(browser, form.clone(), mark, word.clone()) {
+    /// Writes down the word that the owner sent, as it `came` in, changes what it says, and sends it to who reads it.
+    /// One that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it.
+    pub fn say(&self, came: Came<'_>, Form { form, word, mark }: &Form) -> Worded {
+        let said = match self.words.say(came, form.clone(), mark, word.clone()) {
             Ok(said) => said,
             Err(why) => return Worded::Refused(why.to_string()),
         };
@@ -107,15 +107,19 @@ impl WordMail {
         }
     }
 
-    /// A line goes to its member, and a copy to the managers; one to a member that is off or left since goes to the
-    /// managers alone, as every other word does.
+    /// A line goes to its member and a sentence about a task to the task's team lead, each with a copy to the managers.
+    /// One whose reader is off or left since goes to the managers alone, as every other word does.
     fn send(&self, said: &Said, text: &str) -> Result<(), Refusal> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let mut managers = reach.directory.resolve(MANAGER)?;
-        let member = said.reader().and_then(|name| {
-            let to = reach.directory.resolve(name.as_str()).ok()?;
-            Some((name.as_str(), reach.but_off(to, &self.limits).ok()?))
+        let reader = match &said.word {
+            Some(Word::About { task, .. }) => self.words.lead(task)?,
+            _ => said.reader().map(MemberName::to_string),
+        };
+        let member = reader.as_deref().and_then(|name| {
+            let to = reach.directory.resolve(name).ok()?;
+            Some((reach.directory.label(name), reach.but_off(to, &self.limits).ok()?))
         });
         let letters = match member {
             Some((address, to)) => {
@@ -168,7 +172,7 @@ impl Letter<'_> {
             ..WatcherNotice {
                 address: self.address.to_owned(),
                 to: self.to,
-                text: text.to_owned(),
+                text: said.way.tell(text),
                 at,
                 wake: Wake::Now,
             }
