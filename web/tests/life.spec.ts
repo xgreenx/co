@@ -20,8 +20,9 @@ test('a member is at work, waits for the last it asked, or rests', () => {
   const members = [member('dev-1', 'working'), member('dev-2', 'idle'), member('dev-3', 'idle'), member('rev-1', 'down', 'reviewer')]
   const asks = [
     ask(1, 'dev-1', 'rev-1'),
-    ask(3, 'dev-2', 'rev-1', { task: 'T-0001' }),
     ask(2, 'dev-2', 'dev-1'),
+    ask(3, 'dev-2', 'rev-1', { task: 'T-0001' }),
+    ask(1, 'dev-2', 'dev-1'),
     ask(1, 'dev-3', 'rev-1', { state: 'parked' }),
   ]
   expect(standings({ members }, all, { asks, messages: [], more: false })).toEqual([
