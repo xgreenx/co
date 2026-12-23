@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use super::approvals::{Gate, GateName, GateRow};
 use crate::company::OWNER_WORD;
+use crate::globs::Globs;
 use crate::subject::{Repo, RepoError};
 
 /// The account that acts on a repo's PRs.
@@ -119,6 +120,48 @@ impl<T> TryFrom<BTreeMap<String, T>> for ByRepo<T> {
     }
 }
 
+/// A test run a repository asks of a pull request that changes some of its paths (`[[gate.merge.tested]]`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(try_from = "TestedRow")]
+struct TestedRule {
+    repo: Repo,
+    globs: Globs,
+    run: String,
+}
+
+#[derive(Deserialize)]
+struct TestedRow {
+    repo: Repo,
+    globs: Vec<String>,
+    run: String,
+}
+
+/// A row of `[[gate.merge.tested]]` that asks nothing a merge line can answer.
+#[derive(Debug, Error)]
+enum TestedError {
+    /// Every text would name it.
+    #[error("a tested row of {0} names no run")]
+    NoRun(Repo),
+    /// A glob does not read.
+    #[error("a tested row's glob: {0}")]
+    Glob(#[from] globset::Error),
+}
+
+impl TryFrom<TestedRow> for TestedRule {
+    type Error = TestedError;
+
+    fn try_from(TestedRow { repo, globs, run }: TestedRow) -> Result<TestedRule, TestedError> {
+        if run.trim().is_empty() {
+            return Err(TestedError::NoRun(repo));
+        }
+        Ok(TestedRule {
+            repo,
+            globs: Globs::new(globs)?,
+            run,
+        })
+    }
+}
+
 /// How each repository merges (`[gate.merge]`).
 #[derive(Clone, Debug, Deserialize)]
 pub struct MergeTable {
@@ -126,6 +169,8 @@ pub struct MergeTable {
     merger: ByRepo<MergedBy>,
     method: ByRepo<AskedMethod>,
     retargeter: ByRepo<Account>,
+    #[serde(default)]
+    tested: Vec<TestedRule>,
 }
 
 impl MergeTable {
@@ -147,6 +192,21 @@ impl MergeTable {
     /// Whose account moves the repo's PR bases: the App's, so the PR's author runs `gh pr edit --base`, or the owner's.
     pub fn retargeter_of(&self, repo: &Repo) -> Account {
         self.retargeter.of(repo)
+    }
+
+    /// Whether some paths of the repo ask a test run of a pull request that changes them.
+    pub fn asks_runs(&self, repo: &Repo) -> bool {
+        self.tested.iter().any(|rule| rule.repo == *repo)
+    }
+
+    /// The test runs a change of `paths` in the repo asks for that `text` does not name, in the table's order.
+    pub fn unnamed_runs(&self, repo: &Repo, paths: &[&str], text: &str) -> Vec<String> {
+        self.tested
+            .iter()
+            .filter(|rule| rule.repo == *repo && !text.contains(&rule.run))
+            .filter(|rule| paths.iter().any(|path| rule.globs.holds(path)))
+            .map(|rule| rule.run.clone())
+            .collect()
     }
 }
 

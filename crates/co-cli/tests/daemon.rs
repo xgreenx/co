@@ -11,7 +11,7 @@ use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Lines, Write};
+use std::io::{self, BufRead, BufReader, Lines, Write};
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::{LazyLock, mpsc};
@@ -134,7 +134,7 @@ struct Record {
 
 /// The refusal of the commit a daemon over `tasks` would start its log from.
 fn refusal(tasks: PathBuf) -> String {
-    let daemon = Daemon::of(Some(tasks)).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::of(&Build::compiled(), Some(tasks)).unwrap_or_else(|e| panic!("{e}"));
     match daemon.commit() {
         Ok(commit) => panic!("the log would start from {commit}"),
         Err(refusal) => refusal.reason().to_owned(),
@@ -148,7 +148,8 @@ fn refusal(tasks: PathBuf) -> String {
 fn a_copy_s_daemon_binds_where_its_commands_with_the_same_home_ask() {
     let store = GitStore::open();
     let home = Path::new("/tmp/elsewhere");
-    let daemon = Daemon::at(Home::at(home), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon =
+        Daemon::at(&Build::compiled(), Home::at(home), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
     let env = Env([
         ("COMPANY_TASKS", store.root().as_os_str()),
         ("HOME", home.as_os_str()),
@@ -165,6 +166,45 @@ fn a_copy_s_daemon_binds_where_its_commands_with_the_same_home_ask() {
     assert_eq!(desk.daemon().unwrap_or_else(|e| panic!("{e}")).path(), socket);
 }
 
+/// A main checkout made for a test.
+trait MainCheckout {
+    /// Makes the checkout with the tables a daemon's configuration is read from, and no other.
+    fn company(&self) -> io::Result<Build>;
+}
+
+impl MainCheckout for Path {
+    fn company(&self) -> io::Result<Build> {
+        let build = self.join("build");
+        for made in [self.join(".git"), self.join(".tasks"), build.clone()] {
+            fs::create_dir_all(made)?;
+        }
+        fs::write(self.join(".git").join("HEAD"), "ref: refs/heads/main\n")?;
+        for table in ["approvals.toml", "roles.toml", "routing.toml"] {
+            fs::copy(Build::compiled().path().join(table), build.join(table))?;
+        }
+        Ok(Build::at(build))
+    }
+}
+
+/// Break: read a table from the folder this binary was compiled with.
+#[test]
+fn a_daemon_reads_every_table_from_the_build_folder_it_was_given() -> Result<(), Box<dyn Error>> {
+    let folder = TempDir::new()?;
+    let build = folder.path().join("main").company()?;
+    let lab = Lab::open();
+    let daemon = Daemon::over(&build, Home::at(lab.home.path()), Some(lab.store.root().to_owned()))?;
+    let refused = daemon
+        .start()
+        .err()
+        .ok_or("a daemon without its company's limits started")?;
+    let reason = refused.reason();
+    assert!(
+        reason.starts_with("co daemon: limits.toml is unreadable: No such file"),
+        "{reason}"
+    );
+    Ok(())
+}
+
 /// The company's daemon keeps its socket, its log and its transcript reads under the user database's home, whatever
 /// `HOME` it starts with, so a second one meets the first one's writer lock. Break: `Daemon::over` keeps the home it is
 /// given for the company's store.
@@ -173,15 +213,7 @@ fn the_company_s_daemon_keeps_its_folders_under_the_user_s_home_whatever_home_it
 -> Result<(), Box<dyn Error>> {
     let folder = TempDir::new()?;
     let main = folder.path().join("main");
-    let build = main.join("build");
-    for made in [main.join(".git"), main.join(".tasks"), build.clone()] {
-        fs::create_dir_all(made)?;
-    }
-    fs::write(main.join(".git").join("HEAD"), "ref: refs/heads/main\n")?;
-    for table in ["approvals.toml", "roles.toml", "routing.toml"] {
-        fs::copy(Build::compiled().path().join(table), build.join(table))?;
-    }
-    let daemon = Daemon::over(&Build::at(&build), Home::at("/tmp/elsewhere"), None)?;
+    let daemon = Daemon::over(&main.company()?, Home::at("/tmp/elsewhere"), None)?;
     let (user, id) = (Home::of_user()?, StoreId::of(&main.join(".tasks"))?);
     assert_eq!(daemon.socket(), user.daemon_socket(&id));
     for kept in [daemon.folder(), daemon.reads()] {
@@ -211,7 +243,7 @@ fn a_tasks_folder_with_no_git_is_refused_before_its_log_starts() {
 #[test]
 fn a_tasks_work_tree_s_top_starts_its_log_from_its_commit() {
     let store = GitStore::open();
-    let daemon = Daemon::of(Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
+    let daemon = Daemon::of(&Build::compiled(), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(daemon.commit().unwrap_or_else(|e| panic!("{e}")), store.base);
 }
 
@@ -341,7 +373,7 @@ impl Lab {
     /// The daemon of this lab's store, not started.
     fn daemon(&self) -> Daemon {
         let tasks = self.store.root().to_owned();
-        Daemon::at(Home::at(self.home.path()), Some(tasks)).unwrap_or_else(|e| panic!("{e}"))
+        Daemon::at(&Build::compiled(), Home::at(self.home.path()), Some(tasks)).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// The child that asks `route` as the session `local_dev`.
@@ -605,7 +637,7 @@ impl Printed for process::Output {
 fn a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log() {
     if let (Some(home), Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS)) {
         let home = Home::at(home);
-        return serve(Daemon::at(home, Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
+        return serve(Daemon::at(&Build::compiled(), home, Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
     }
     if let (Some(home), Some(socket), Ok(route)) = (env::var_os(SEND_HOME), env::var_os(SEND_SOCKET), env::var(ASK)) {
         return Asker { home, socket }.asks(&route);
@@ -642,7 +674,7 @@ fn a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log(
 fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing() {
     if let (Some(home), Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS)) {
         let home = Home::at(home);
-        return serve(Daemon::at(home, Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
+        return serve(Daemon::at(&Build::compiled(), home, Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
     }
     if let (Some(home), Some(socket), Ok(text)) =
         (env::var_os(SEND_HOME), env::var_os(SEND_SOCKET), env::var(SEND_TEXT))
@@ -745,7 +777,7 @@ fn a_daemon_whose_log_does_not_open_ends() {
 #[test]
 fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
     if let (None, Some(tasks)) = (env::var_os(SERVE_HOME), env::var_os(SERVE_TASKS)) {
-        return serve(Daemon::of(Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
+        return serve(Daemon::of(&Build::compiled(), Some(tasks.into())).unwrap_or_else(|e| panic!("{e}")));
     }
     let lab = Lab::open();
     let id = StoreId::of(lab.store.root()).unwrap_or_else(|e| panic!("{e}"));

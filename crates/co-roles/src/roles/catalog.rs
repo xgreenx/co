@@ -151,6 +151,8 @@ pub struct Role {
     pub read: Vec<Read>,
     /// A bullet of the company context only this role reads: what its layer does and hands down.
     pub layer: String,
+    /// The company's own text of the role, in place of the owner's core and card: `card` then only names his file.
+    pub text: String,
     /// A company brief in place of a personality card: the role is no copy of the owner, and `card` is the brief's name.
     pub brief: String,
 }
@@ -191,6 +193,8 @@ struct RawRole {
     read: Vec<Vec<String>>,
     #[serde(default)]
     layer: String,
+    #[serde(default)]
+    text: String,
 }
 
 impl RawRole {
@@ -233,6 +237,7 @@ impl RawRole {
             description: self.description,
             read: Read::rows(self.read)?,
             layer: self.layer,
+            text: self.text,
             brief: self.brief.unwrap_or_default(),
         })
     }

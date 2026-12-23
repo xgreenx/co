@@ -42,6 +42,12 @@ retargeter = { "*" = "app", "acme/infra" = "ada" }
 "acme/infra" = "ada"
 "acme/site" = "ada"
 
+# A merge line that changes these paths names this run, or a line under it says that it does not.
+[[gate.merge.tested]]
+repo = "ada/company"
+globs = ["build/**", "docs/roles/**"]
+run = "cargo test -p company"
+
 [gate.merge.admin_code]
 "acme-labs/Engine" = ["src/**/*.ts", "!**/*.config.*"]
 

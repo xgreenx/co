@@ -44,10 +44,14 @@ impl<'p> Pushed<'p> {
 
     /// Of `reviewers`, those no verdict of whose counts at this head, as `carry` reads what the head kept of an earlier
     /// one: a clean merge of the base asks nobody to look again.
-    pub(crate) fn behind(&self, reviewers: BTreeSet<&'p str>, carry: &mut dyn Carries) -> BTreeSet<&'p str> {
-        let ballots = self.task.turns(carry).ballots(self.url, Some(self.head), None);
+    pub(crate) fn behind<C: Carries + ?Sized>(
+        &self,
+        reviewers: BTreeSet<&'p str>,
+        carry: &mut C,
+    ) -> Result<BTreeSet<&'p str>, C::Error> {
+        let ballots = self.task.turns(carry).ballots(self.url, Some(self.head), None)?;
         let counted: BTreeSet<&str> = ballots.keys().map(|(member, _)| *member).collect();
-        &reviewers - &counted
+        Ok(&reviewers - &counted)
     }
 
     /// The notice to a reviewer: the head and, ready to run in a clone, the command that prints the change since its

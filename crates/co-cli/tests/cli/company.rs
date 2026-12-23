@@ -1484,6 +1484,22 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
     );
 }
 
+/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn. Break: return the
+/// failed read as the command's refusal, and the member reruns a verdict that landed.
+#[test]
+fn a_carry_github_does_not_tell_leaves_the_verdict() {
+    let mut desk = Desk::answering(None);
+    desk.github.parents_fail = true;
+    let out = desk.judge("peer", &["changes", "--note", "a name"]);
+    assert!(
+        out.starts_with(&format!("recorded: developer changes on {URL} at {HEAD}\n")),
+        "{out}"
+    );
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    let last = task.verdicts.last().expect("a verdict");
+    assert_eq!(last.session, "local_peer");
+}
+
 /// test_a_pr_a_person_merged_is_no_ones_turn_once_synced: a late verdict on a merged PR wakes no one, the manager
 /// included. Breaks: wake the managers when the turn names nobody, and the manager is asked to act on a merged PR;
 /// say nothing, and the writer cannot tell the PR settled.

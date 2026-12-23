@@ -56,7 +56,7 @@ impl Command for ShimsArgs {
                 }
                 Ok(ExitCode::SUCCESS)
             }
-            ShimsArgs::GhApp(call) => Ok(call.run()),
+            ShimsArgs::GhApp(call) => Ok(call.run(ctx.company.build())),
         }
     }
 }
@@ -114,15 +114,15 @@ pub enum GhAppArgs {
 }
 
 impl GhAppArgs {
-    /// Answers the call with the App this build's `app.toml` names, git's request read from standard input: exit 0,
+    /// Answers the call with the App `build`'s `app.toml` names, git's request read from standard input: exit 0,
     /// or 1 with `gh-app: <why>` on standard error, as `bin/gh-app` answers.
-    fn run(self) -> ExitCode {
+    fn run(self, build: &Build) -> ExitCode {
         let call = match self {
             GhAppArgs::Token { repo } => GhApp::Token(repo),
             GhAppArgs::GitCredential { operation } => GhApp::Credential(operation),
-            GhAppArgs::Gh { args } => return gh(&args),
+            GhAppArgs::Gh { args } => return gh(&args, build),
         };
-        let answered = AppConfig::load(&Build::compiled()).and_then(|config| {
+        let answered = AppConfig::load(build).and_then(|config| {
             let app = App::new(config);
             call.answer(&app, &app.cache, &mut io::stdin(), &mut io::stdout())
         });
@@ -140,14 +140,14 @@ impl GhAppArgs {
 /// Runs the real gh with `args` in place of this process, from this folder with this process's environment, once what
 /// is wrong with the text it writes stands on standard error; returns only when it could not, with `gh-app: <why>`
 /// there.
-fn gh(args: &[String]) -> ExitCode {
+fn gh(args: &[String], build: &Build) -> ExitCode {
     let env = Env::current();
     let why = match env::current_dir() {
         Err(e) => format!("this process's folder cannot be read: {e}"),
         Ok(cwd) => match (env.which_real("gh", &cwd), cwd.to_str()) {
             (None, _) => "no gh on PATH besides its shim".to_owned(),
             (_, None) => format!("{} is no UTF-8 path", cwd.display()),
-            (Some(real), Some(folder)) => run_gh(&real.display().to_string(), &env, folder, args),
+            (Some(real), Some(folder)) => run_gh(&real.display().to_string(), &env, folder, args, build),
         },
     };
     // Standard error may be closed; the exit code still says the call failed.
@@ -156,9 +156,8 @@ fn gh(args: &[String]) -> ExitCode {
 }
 
 /// Runs `real` with `args` in place of this process, as [`gh`] says; returns only why it could not.
-fn run_gh(real: &str, env: &Env, cwd: &str, args: &[String]) -> String {
-    let build = Build::compiled();
-    let public = match Public::of(&build) {
+fn run_gh(real: &str, env: &Env, cwd: &str, args: &[String], build: &Build) -> String {
+    let public = match Public::of(build) {
         Ok(public) => public,
         Err(e) => return format!("the repository of co's own code, in build/company.toml: {e}"),
     };
@@ -176,5 +175,5 @@ fn run_gh(real: &str, env: &Env, cwd: &str, args: &[String]) -> String {
         // Standard error may be closed; gh still runs.
         writeln!(io::stderr(), "gh-app: {line}").ok();
     }
-    shim.exec_gh(args, input, &mut io::stdin(), &build).to_string()
+    shim.exec_gh(args, input, &mut io::stdin(), build).to_string()
 }

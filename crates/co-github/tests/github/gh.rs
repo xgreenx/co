@@ -5,15 +5,11 @@ use std::time::{Duration, Instant};
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, RunError};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Compare, FileDiff, Gh, GitHub, GitHubError, MergeMethod, Merger, PrState, PullRequest, SearchKind};
+use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PrState, PullRequest, SearchKind};
 
 const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const MERGE: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const URL: &str = "https://github.com/o/r/pull/7";
-
-fn gh(script: &ScriptedGh) -> Gh {
-    Gh::new(script.path(), "git")
-}
 
 /// A compare answer as the `--jq` filter prints it: status, each file as `[filename, status, previous_filename, patch,
 /// changes]`, and the merge base.
@@ -41,7 +37,7 @@ mod reads {
             "createdAt": "2026-11-02T16:00:00Z", "updatedAt": "2026-11-03T08:30:00Z", "labels": [], "assignees": [],
             "isDraft": false}]"#;
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let hits = gh(&script).search(SearchKind::Prs, &["o"], &[]).expect("the hits");
+        let hits = script.gh().search(SearchKind::Prs, &["o"], &[]).expect("the hits");
         let at = |text: &str| text.parse::<At>().expect("an At");
         assert_eq!(
             (hits[0].created_at, hits[0].updated_at),
@@ -53,7 +49,7 @@ mod reads {
     fn a_commits_parents_come_first_parent_first() {
         let script = ScriptedGh::new(&[Answer::ok(format!("{}\n{}\n", "a".repeat(40), "b".repeat(40)))]);
         assert_eq!(
-            gh(&script).parents("o/r", HEAD).expect("the parents"),
+            script.gh().parents("o/r", HEAD).expect("the parents"),
             vec!["a".repeat(40), "b".repeat(40)]
         );
         assert!(script.calls()[0].contains(&format!("repos/o/r/git/commits/{HEAD}")));
@@ -67,7 +63,7 @@ mod reads {
         )
         .replace('\n', "\\n");
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let found = gh(&script).compare("o/r", "main", HEAD).expect("a compare");
+        let found = script.gh().compare("o/r", "main", HEAD).expect("a compare");
         let files = vec![
             FileDiff {
                 filename: "b.py".into(),
@@ -98,7 +94,7 @@ mod reads {
     fn a_compare_at_githubs_cap_is_an_error() {
         let files: Vec<(String, &str)> = (0..300).map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x")).collect();
         let script = ScriptedGh::new(&[Answer::ok(compare_answer(&files))]);
-        let found = gh(&script).compare("o/r", "main", HEAD);
+        let found = script.gh().compare("o/r", "main", HEAD);
         assert!(
             matches!(
                 found,
@@ -137,7 +133,7 @@ mod changed_files {
             "build/co/gate.py".into(),
             "@@ -0,0 +1 @@\\n+x",
         )]))]);
-        let files = gh(&script).changed_files(&open_pr("trunk")).expect("the files");
+        let files = script.gh().changed_files(&open_pr("trunk")).expect("the files");
         assert_eq!(files, vec!["build/co/gate.py".to_owned()]);
         assert!(script.calls()[0].contains(&format!("repos/o/r/compare/refs/heads/trunk...{HEAD}")));
     }
@@ -150,7 +146,7 @@ mod changed_files {
             Answer::ok(listed(450)),
             Answer::ok(format!("{HEAD}\n")),
         ]);
-        let files = gh(&script).changed_files(&open_pr("main")).expect("the files");
+        let files = script.gh().changed_files(&open_pr("main")).expect("the files");
         assert_eq!(files.len(), 451, "450 paths and the old path of a rename");
         assert!(files.contains(&"448.py".to_owned()) && files.contains(&"old.py".to_owned()));
         let calls = script.calls();
@@ -169,7 +165,7 @@ mod changed_files {
             Answer::ok(listed(450)),
             Answer::ok(format!("{now}\n")),
         ]);
-        let found = gh(&script).changed_files(&open_pr("main"));
+        let found = script.gh().changed_files(&open_pr("main"));
         assert!(
             matches!(&found, Err(GitHubError::Moved { head, now: moved, .. }) if head == HEAD && *moved == now),
             "{found:?}"
@@ -180,7 +176,7 @@ mod changed_files {
     #[test]
     fn a_pr_list_at_its_own_cap_is_an_error() {
         let script = ScriptedGh::new(&[Answer::ok(capped()), Answer::ok(listed(3000))]);
-        let found = gh(&script).changed_files(&open_pr("main"));
+        let found = script.gh().changed_files(&open_pr("main"));
         assert!(matches!(found, Err(GitHubError::Capped { cap: 3000, .. })), "{found:?}");
     }
 
@@ -190,7 +186,7 @@ mod changed_files {
         let mut pr = open_pr("main");
         (pr.state, pr.changed_count) = (PrState::Merged, 3);
         let script = ScriptedGh::new(&[Answer::ok(listed(2))]);
-        let found = gh(&script).changed_files(&pr);
+        let found = script.gh().changed_files(&pr);
         assert!(
             matches!(
                 found,
@@ -210,7 +206,7 @@ mod changed_files {
     fn an_open_prs_files_are_read_once_per_base_and_head() {
         let one = compare_answer(&[("a.py".into(), "@@ -0,0 +1 @@\\n+x")]);
         let script = ScriptedGh::new(&[Answer::ok(one)]);
-        let gh = gh(&script);
+        let gh = script.gh();
         gh.changed_files(&open_pr("main")).expect("the files");
         gh.changed_files(&open_pr("main")).expect("the files");
         assert_eq!(script.calls().len(), 1);
@@ -226,7 +222,8 @@ mod changed_files {
 fn a_hung_call_ends_at_its_deadline() {
     let script = ScriptedGh::new(&[Answer::hung(30)]);
     let started = Instant::now();
-    let found = gh(&script)
+    let found = script
+        .gh()
         .with_deadline(Duration::from_millis(300))
         .parents("o/r", HEAD);
     assert!(
@@ -246,7 +243,7 @@ fn a_hung_call_ends_at_its_deadline() {
 #[test]
 fn a_failing_call_is_an_error_with_its_stderr() {
     let script = ScriptedGh::new(&[Answer::failed("HTTP 502")]);
-    let found = gh(&script).parents("o/r", HEAD);
+    let found = script.gh().parents("o/r", HEAD);
     assert!(
         matches!(&found, Err(GitHubError::Failed { stderr, .. }) if stderr.contains("HTTP 502")),
         "{found:?}"
@@ -271,7 +268,7 @@ mod times {
         );
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
         let prs: [PullRequestRef; 1] = [URL.parse().expect("a PR link")];
-        let found = gh(&script).settlements(&prs).expect("the settlements");
+        let found = script.gh().settlements(&prs).expect("the settlements");
         assert_eq!(
             found.get(&prs[0]),
             Some(&Settlement {
@@ -296,7 +293,7 @@ mod times {
         ] {
             let script = ScriptedGh::new(&[Answer::ok("")]);
             let pr = URL.parse().expect("a PR link");
-            gh(&script).merge(&pr, HEAD, method).expect("the merge");
+            script.gh().merge(&pr, HEAD, method).expect("the merge");
             assert_eq!(
                 script.calls(),
                 [["pr", "merge", URL, flag, "--match-head-commit", HEAD]]
@@ -330,7 +327,7 @@ mod file_text {
 
     fn read(answer: &str) -> (ScriptedGh, Result<Option<String>, GitHubError>) {
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let found = gh(&script).file_text("o/r", "docs/a b.md", "HEAD");
+        let found = script.gh().file_text("o/r", "docs/a b.md", "HEAD");
         (script, found)
     }
 
@@ -372,5 +369,24 @@ mod file_text {
             ));
             assert!(matches!(found, Err(GitHubError::NoText { .. })), "{found:?}");
         }
+    }
+}
+
+/// A call GitHub refused because it holds no such thing is an answer; an outage, a spent rate limit or a call that ran
+/// out of time is none. Break: any one status moved to the other side.
+#[test]
+fn only_a_thing_github_does_not_hold_is_an_answer_among_the_refusals() {
+    let failed = |stderr: &str| GitHubError::Failed {
+        command: "gh api".into(),
+        stderr: stderr.into(),
+    };
+    for (stderr, answered) in [
+        ("gh: Not Found (HTTP 404)", true),
+        ("gh: No commit found for SHA (HTTP 422)", true),
+        ("gh: Bad Gateway (HTTP 502)", false),
+        ("gh: API rate limit exceeded (HTTP 403)", false),
+        ("error connecting to api.github.com", false),
+    ] {
+        assert_eq!(failed(stderr).answered(), answered, "{stderr}");
     }
 }

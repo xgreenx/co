@@ -114,7 +114,7 @@ fn a_binary_of_the_sample_opens_no_company_s_store() {
     let company = Company::new(&vars, Build::at(&build), SystemClock);
     let refused = company.reader().map(|_| ()).expect_err("no store of a company");
     assert!(refused.to_string().contains("the sample's settings"), "{refused}");
-    let refused = Daemon::at(Home::at(suite.root()), None)
+    let refused = Daemon::at(&Build::compiled(), Home::at(suite.root()), None)
         .map(|_| ())
         .expect_err("no daemon of a company");
     assert!(refused.to_string().contains("the sample's settings"), "{refused}");

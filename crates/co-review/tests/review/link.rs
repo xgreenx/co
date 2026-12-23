@@ -113,7 +113,7 @@ trait OnOther {
 
 impl OnOther for Task {
     fn reviewed(&self) -> Vec<&str> {
-        let reviews = self.turns(&mut NoCarry).reviews(OTHER, Some(HEAD));
+        let Ok(reviews) = self.turns(&mut NoCarry).reviews(OTHER, Some(HEAD));
         reviews.into_keys().collect()
     }
 }
@@ -131,11 +131,8 @@ fn an_author_takes_its_pr_from_the_reviewer_who_linked_it() -> Outcome {
     assert_eq!(task.self_reviewer(OTHER), Some("local_developer"));
     desk.write_as("developer", Pr::approve(OTHER, "developer", None))?;
     let task = desk.store().load(&desk.task)?;
-    let own = task
-        .turns(&mut NoCarry)
-        .own(OTHER, Some(HEAD))
-        .map(|own| own.role.clone());
-    assert_eq!(own.as_deref(), Some("developer"));
+    let Ok(own) = task.turns(&mut NoCarry).own(OTHER, Some(HEAD));
+    assert_eq!(own.map(|own| own.role.as_str()), Some("developer"));
     assert_eq!(task.reviewed(), Vec::<&str>::new());
     Ok(())
 }
