@@ -1,5 +1,6 @@
 //! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -58,9 +59,10 @@ impl<'m> MainHead<'m> {
         let head = self.newest()?;
         let argv = ["git", "show", &format!("{head}:{path}")].map(String::from);
         let show = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
+        let unread = |why: &dyn Display| Refusal::new(format!("cannot read {path} in origin/main: {why}"));
         let done = System::default().run(&show).and_then(|done| done.checked());
-        done.map(|done| done.stdout)
-            .map_err(|e| Refusal::new(format!("cannot read {path} in origin/main: {e}")))
+        let done = done.map_err(|e| unread(&e))?;
+        String::from_utf8(done.stdout).map_err(|e| unread(&e))
     }
 
     fn newest(&self) -> Result<String, Refusal> {
