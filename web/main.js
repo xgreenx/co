@@ -6,6 +6,7 @@ import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
 import { ring } from './ring/ring.js'
+import { roles } from './roles.js'
 import { follow, lately, press, read } from './source.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
@@ -49,6 +50,7 @@ const list = waitsPage(byId('waits'), acts)
 const ranks = priorities(byId('priorities'), open)
 const together = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
+const setups = roles(byId('roles'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -57,6 +59,7 @@ const VIEWS = /** @type {const} */ ([
   ['priorities', 'to-priorities'],
   ['ring', 'to-ring'],
   ['versions', 'to-versions'],
+  ['roles', 'to-roles'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -65,6 +68,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** @type {string | undefined} */
+let role
 
 function draw() {
   const { waits } = parts
@@ -89,8 +94,16 @@ function draw() {
   ranks.update(parts)
   together.update(parts)
   pins.update(parts)
+  drawRole()
   drawView()
   drawCard()
+}
+
+/** Draws the role that the address names; a card over it leaves it. */
+function drawRole() {
+  const name = location.hash.match(/^#roles\/(.+)$/)?.[1]
+  if (!location.hash.startsWith('#task/')) role = name
+  setups.update(parts, role)
 }
 
 /** The button between the flat map and the space. */
@@ -189,7 +202,8 @@ card.addEventListener('cancel', (event) => {
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
   drawView()
-  if (view === 'versions') readVersions()
+  drawRole()
+  readOpened()
   drawCard()
   const key = named()
   if (key) list.show(key)
@@ -213,18 +227,29 @@ async function take(part, route, signal) {
   draw()
 }
 
-/** The last ask for the versions. @type {AbortController | undefined} */
+/**
+ * Reads what is asked for only when its view is open. The roles are long and change seldom, so one answer stays until
+ * the page is opened anew.
+ */
+function readOpened() {
+  if (view === 'versions') readBeside('versions', 'versions.read')
+  if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+}
+
+/** The last ask beside the others. @type {AbortController | undefined} */
 let asked
 
 /**
- * Reads the versions beside the other parts, since the daemon may look at GitHub first. No mark tells of a new one, so
- * an open view asks along with the others, and the daemon keeps its answer.
+ * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
+ * view asks along with the others, and the daemon keeps its answer.
+ * @param {keyof Parts} part
+ * @param {string} route
  */
-function readVersions() {
+function readBeside(part, route) {
   asked?.abort()
   if (!running) return
   asked = new AbortController()
-  take('versions', 'versions.read', AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+  take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
 /** @param {AbortSignal} signal */
@@ -244,7 +269,7 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
-      if (view === 'versions') readVersions()
+      readOpened()
       await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
