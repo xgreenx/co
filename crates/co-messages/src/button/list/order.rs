@@ -84,6 +84,13 @@ pub enum NotNow {
     NotRunning(u32),
 }
 
+impl ListItem {
+    /// Whether its turn has not come, or its act has not started at it.
+    pub fn is_waiting(&self) -> bool {
+        matches!(self.stand, Stand::Listed { .. })
+    }
+}
+
 impl PressedList {
     /// The list `shown` with the number `list`, pressed at the moment `at`: its first item is next.
     pub fn of(list: u32, at: At, shown: &ListShown) -> Result<PressedList, serde_json::Error> {
@@ -113,9 +120,29 @@ impl PressedList {
         }
     }
 
+    /// Whether none of it is started any more.
+    pub fn is_ended(&self) -> bool {
+        matches!(self.stand, ListStand::Ended { .. })
+    }
+
+    /// Whether `item` is the one it runs or stopped at.
+    pub fn is_at(&self, item: u32) -> bool {
+        self.stand == ListStand::Runs { item } || self.stopped(item)
+    }
+
+    /// Its number, where `item` waits for its turn in it.
+    pub fn waiting(&self, item: u32) -> Option<u32> {
+        let waits = |listed: &&ListItem| listed.item == item && listed.is_waiting();
+        self.items
+            .iter()
+            .find(waits)
+            .filter(|_| !self.is_ended())
+            .map(|_| self.list)
+    }
+
     /// Whether `item` stands in it and it has not ended: such an item takes no press of its own.
     pub fn holds(&self, item: u32) -> bool {
-        !matches!(self.stand, ListStand::Ended { .. }) && self.items.iter().any(|listed| listed.item == item)
+        !self.is_ended() && self.items.iter().any(|listed| listed.item == item)
     }
 
     /// The turn of `item`, which GitHub shows as `now`: the act to start where it is still what the owner read. None where
