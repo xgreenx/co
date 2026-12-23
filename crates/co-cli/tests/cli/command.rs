@@ -592,6 +592,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "hook prompt",
                 "hook write",
                 "hook triggers --transcript a.jsonl",
+                "hook settings",
                 "gh-app token ada/company",
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
