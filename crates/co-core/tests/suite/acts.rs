@@ -1,0 +1,200 @@
+//! Who does each kind of act, as acts.toml says it, and what it can't say.
+
+use std::path::{Path, PathBuf};
+use std::{env, fs};
+
+use co_core::{Account, Acts, ActsError, Build, Doer, Kind, NoDoer, ProgramFile, Repo};
+use tempfile::TempDir;
+
+const KINDS: [Kind; 4] = [Kind::Merge, Kind::Approve, Kind::Apply, Kind::Release];
+
+fn repo(name: &str) -> Repo {
+    name.parse().expect("a repository")
+}
+
+/// The tables `text` says, for a company with an App or without one.
+fn read(text: &str, app: bool) -> Result<Acts, ActsError> {
+    let folder = TempDir::new().expect("a folder");
+    fs::write(folder.path().join("acts.toml"), text).expect("the file");
+    Acts::read(folder.path(), app)
+}
+
+/// Why the one doer `text` names is refused, for a company with an App or without one.
+fn refused(text: &str, app: bool) -> NoDoer {
+    match read(text, app) {
+        Err(ActsError::Doer { source, .. }) => source,
+        read => panic!("{text}: {read:?}"),
+    }
+}
+
+/// Each doer of `acts` in `repo`: the four kinds of a member, then of a press, then comment and push.
+fn all(acts: &Acts, repo: &Repo) -> Vec<String> {
+    let members = KINDS.map(|kind| acts.of_member(kind, repo).to_string());
+    let press = KINDS.map(|kind| acts.of_press(kind, repo).to_string());
+    let logins = [acts.comment(repo), acts.push(repo)].map(|account| Doer::Account(account).to_string());
+    [&members[..], &press[..], &logins[..]].concat()
+}
+
+/// Break: let a member merge as the App where nobody says so, or a press go as it.
+#[test]
+fn without_the_file_each_act_goes_as_it_always_did() {
+    let folder = TempDir::new().expect("a folder");
+    let site = repo("acme/site");
+    let with_app = [
+        "owner", "app", "app", "app", "owner", "owner", "owner", "owner", "app", "app",
+    ];
+    for folder in [folder.path().to_owned(), folder.path().join("none")] {
+        assert_eq!(all(&Acts::read(&folder, true).expect("no file"), &site), with_app);
+        assert_eq!(all(&Acts::read(&folder, false).expect("no file"), &site), ["owner"; 10]);
+    }
+    assert_eq!(all(&read("", true).expect("an empty file"), &site), with_app);
+    let merge_alone = read("[act]\nmerge = \"app\"\n", true).expect("one kind");
+    assert_eq!(merge_alone.of_member(Kind::Merge, &site), &Doer::Account(Account::App));
+    assert_eq!(all(&merge_alone, &site)[1..], with_app[1..]);
+}
+
+/// Break: read the `*` row before the repository's own.
+#[test]
+fn a_repository_has_its_own_doer() {
+    let sample = Build::compiled().path().join("acts");
+    let acts = Acts::read(&sample, true).expect("the sample reads");
+    let roll = Doer::Program {
+        file: "roll".to_owned().try_into().expect("a file's name"),
+        login: Some("acme-roll".into()),
+    };
+    assert_eq!(acts.of_press(Kind::Apply, &repo("acme/infra")), &roll);
+    assert_eq!(roll.to_string(), "program:roll as acme-roll");
+    assert_eq!(
+        acts.of_press(Kind::Apply, &repo("acme/site")),
+        &Doer::Account(Account::Owner)
+    );
+    assert_eq!(
+        acts.of_member(Kind::Release, &repo("ACME-labs/engine")),
+        &Doer::Account(Account::Owner)
+    );
+    assert_eq!(
+        acts.of_member(Kind::Release, &repo("acme/site")),
+        &Doer::Account(Account::App)
+    );
+}
+
+/// Break: take the defaults for a file that doesn't read, or drop a key nobody knows.
+#[test]
+fn a_file_with_something_unknown_names_nobody() {
+    for text in [
+        "[act",
+        "[acts]\nmerge = \"owner\"\n",
+        "[act]\nmerges = \"owner\"\n",
+        "[act]\nmerge = 1\n",
+        "[press]\ncomment = \"owner\"\n",
+        "[press]\npush = \"owner\"\n",
+    ] {
+        let read = read(text, true);
+        assert!(matches!(read, Err(ActsError::Unparsed { .. })), "{text}: {read:?}");
+    }
+    let folder = TempDir::new().expect("a folder");
+    fs::create_dir(folder.path().join("acts.toml")).expect("a folder in the file's place");
+    assert!(matches!(Acts::read(folder.path(), true), Err(ActsError::Unread { .. })));
+}
+
+/// Break: give a repository without a row of its own no doer at the first act instead.
+#[test]
+fn a_table_by_repository_has_a_row_for_the_others() {
+    for text in [
+        "[act]\nmerge = { \"acme/site\" = \"owner\" }\n",
+        "[act]\nmerge = { \"*\" = \"owner\", \"site\" = \"owner\" }\n",
+    ] {
+        let read = read(text, true);
+        assert!(matches!(read, Err(ActsError::Repos { .. })), "{text}: {read:?}");
+    }
+}
+
+/// A member merges as the owner already. Break: refuse it for `*` alone.
+#[test]
+fn beside_an_app_no_member_approves_as_the_owner() {
+    let every = "[act]\napprove = \"owner\"\n";
+    let one = "[act]\napprove = { \"*\" = \"app\", \"acme/site\" = \"owner\" }\n";
+    for text in [every, one] {
+        assert!(matches!(refused(text, true), NoDoer::OwnApproval), "{text}");
+    }
+    read(every, false).expect("without an App there is one account");
+}
+
+/// Break: ask the checkout's folder alone, and a file removed there moves each act to the owner's account.
+#[test]
+fn an_app_is_there_where_either_folder_has_its_settings() {
+    let [beside, build] = [(); 2].map(|()| TempDir::new().expect("a folder"));
+    let has = || Acts::has_app(beside.path(), build.path()).expect("both read");
+    assert!(!has());
+    for folder in [&beside, &build] {
+        let file = folder.path().join("app.toml");
+        fs::write(&file, "").expect("the App's settings");
+        assert!(has());
+        fs::remove_file(file).expect("it goes");
+    }
+}
+
+/// Break: take "app" for the owner's account.
+#[test]
+fn without_an_app_none_is_named() {
+    for text in [
+        "[act]\nmerge = \"app\"\n",
+        "[act]\npush = \"app\"\n",
+        "[press]\nmerge = \"app\"\n",
+    ] {
+        assert!(matches!(refused(text, false), NoDoer::NoApp), "{text}");
+    }
+}
+
+/// Break: read a member's approval as a merge is read.
+#[test]
+fn a_program_stands_for_a_members_merge_and_no_other_call() {
+    read("[act]\nmerge = \"program:roll\"\n", true).expect("a merge");
+    for kind in ["approve", "apply", "release", "comment", "push"] {
+        let text = format!("[act]\n{kind} = \"program:roll\"\n");
+        assert!(matches!(refused(&text, true), NoDoer::Word(_)), "{kind}");
+    }
+    for kind in ["merge", "approve", "apply", "release"] {
+        read(&format!("[press]\n{kind} = \"program:roll\"\n"), true).expect("a press");
+    }
+}
+
+/// Break: join whatever follows `program:` to the folder.
+#[test]
+fn a_doer_is_an_account_or_a_file_of_the_folder() {
+    let file = |doer: &str| refused(&format!("[press]\nmerge = {doer:?}\n"), true);
+    for name in [
+        "", ".", "..", "../roll", "/bin/sh", "sub/roll", "roll/", ".roll", "-roll", "ro\nll",
+    ] {
+        let doer = format!("program:{name}");
+        assert!(matches!(file(&doer), NoDoer::File(_)), "{doer:?}");
+    }
+    for word in ["", "App", "apps", "manager", "program", "roll"] {
+        assert!(matches!(file(word), NoDoer::Word(_)), "{word:?}");
+    }
+    for login in ["", "a b", "acme_roll", "a/b"] {
+        let doer = format!("program:roll as {login}");
+        assert!(matches!(file(&doer), NoDoer::Login(_)), "{doer:?}");
+    }
+    let name: ProgramFile = "roll".to_owned().try_into().expect("a file's name");
+    assert_eq!(name.within(Path::new("/acts")), PathBuf::from("/acts/roll"));
+}
+
+/// This test's program has no such folder, though the checkout's tables stand in `build/acts`. Break: read the tables
+/// from `build`.
+#[test]
+fn the_folder_is_the_one_beside_the_program() {
+    assert_eq!(
+        Acts::beside(Path::new("/bin/co-1a2b")),
+        PathBuf::from("/bin/co-1a2b.acts")
+    );
+    let build = Build::compiled();
+    let in_build = Acts::read(&build.path().join("acts"), true).expect("the sample reads");
+    let installed = Acts::installed(&build).expect("no folder");
+    assert!(!Acts::beside(&env::current_exe().expect("a path")).exists());
+    let infra = repo("acme/infra");
+    assert_ne!(
+        in_build.of_press(Kind::Apply, &infra),
+        installed.of_press(Kind::Apply, &infra)
+    );
+}
