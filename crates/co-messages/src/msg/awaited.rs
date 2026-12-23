@@ -211,8 +211,8 @@ impl Answer<ListRoute> for Sending {
 
 /// Where the daemon reads the open blockers to the owner.
 pub trait Blockers: Send + Sync {
-    /// Each one, task by task.
-    fn to_owner(&self) -> Result<Vec<OwnersBlocker>, Refusal>;
+    /// Each one, task by task, with its words where `reader` may read the task's texts.
+    fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal>;
 }
 
 /// The `wait.blockers` and `wait.follow` answers: the owner's list with the blockers beside its items.
@@ -225,8 +225,8 @@ pub struct Following {
 }
 
 impl Answer<BlockersRoute> for Following {
-    fn answer(&self, _: &Asking, (): ()) -> Result<Vec<OwnersBlocker>, Refusal> {
-        self.blockers.to_owner()
+    fn answer(&self, asking: &Asking, (): ()) -> Result<Vec<OwnersBlocker>, Refusal> {
+        self.blockers.to_owner(asking)
     }
 }
 
@@ -244,7 +244,7 @@ impl Answer<FollowRoute> for Following {
             held.is_some_and(|held| !now.iter().map(|blocker| &blocker.blocker).eq(held))
         };
         let room = &self.sending.room;
-        if !moved(&self.blockers.to_owner()?) {
+        if !moved(&self.blockers.to_owner(asking)?) {
             room.wait(Instant::now() + poll.min(FollowRoute::POLL), |mailroom| {
                 (known != Some(mailroom.list_changes())).then_some(())
             });
@@ -252,7 +252,7 @@ impl Answer<FollowRoute> for Following {
         if !self.sending.manages(asking)? {
             return Ok(Followed::NotManager);
         }
-        let blockers = self.blockers.to_owner()?;
+        let blockers = self.blockers.to_owner(asking)?;
         Ok(room.read(|mailroom| {
             let changes = mailroom.list_changes();
             match known != Some(changes) || moved(&blockers) {

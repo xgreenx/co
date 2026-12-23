@@ -603,7 +603,7 @@ impl Paths for clap::Command {
 /// Each command meets the queue as its own `queue` says. Whatever answers or hands on an ask resolves it; what reads, a
 /// hook, and a server launchd starts never wait on one; a write to the store or the ledger is a forward step. Break:
 /// answer `Forward` for `msg send`, `memory learned`, the daemon or `staff card`, or `Read` for `decision add` or
-/// `task rank`; or take a row away, and its command is named as having none.
+/// `task move`; or take a row away, and its command is named as having none.
 #[test]
 fn each_command_meets_the_queue_as_it_says() {
     let mut met = BTreeSet::new();
@@ -690,7 +690,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Forward,
             &[
-                "task rank feature T-0001",
+                "task move T-0001 now",
                 "task repos T-0001 add a/b",
                 "task new Postcards --repo a/b",
                 "assign T-0001 team-lead local_x --name x",

@@ -1,0 +1,74 @@
+// Elements and words that every view uses. Text enters the page as text, never as markup.
+
+/** @import { PrLink } from './answers.js' */
+
+/**
+ * @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag
+ * @param {string} className
+ * @param {...(Node | string)} children
+ * @returns {HTMLElementTagNameMap[K]}
+ */
+export function el(tag, className, ...children) {
+  const made = document.createElement(tag)
+  if (className) made.className = className
+  made.append(...children)
+  return made
+}
+
+const clockTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+const dayMonth = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
+
+/** @param {Date} at */
+export const clock = (at) => clockTime.format(at)
+
+/** @param {string} at */
+export const day = (at) => dayMonth.format(new Date(at))
+
+/** The start of every address outside the page that it links. */
+const GITHUB = 'https://github.com/'
+
+/**
+ * @param {string} href
+ * @param {string} words
+ */
+function away(href, words) {
+  const link = el('a', '', words)
+  link.href = href
+  link.target = '_blank'
+  link.rel = 'noreferrer'
+  return link
+}
+
+/** @param {PrLink} pr */
+export function prLink({ owner, repo, number }) {
+  const path = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pull/${number}`
+  return away(GITHUB + path, `Pull request ${number} of ${repo}`)
+}
+
+/** An address on GitHub in a text, without the marks that close a quote, a bracket or a sentence behind it. */
+const ADDRESS = /(https:\/\/github\.com\/[^\s,;()[\]<>"'`*“”‘’]*[^\s,;()[\]<>"'`*“”‘’.:!?])/
+
+/**
+ * A text with each address on GitHub in it as a link; any other address stays text. The link's words are the address,
+ * since a member wrote it: the owner sees whose repository it opens. One that the browser would read as another
+ * address, by `..` in it, stays text.
+ * @param {string} text
+ */
+export function linked(text) {
+  return text
+    .split(ADDRESS)
+    .map((part, i) => (i % 2 && new URL(part).href === part ? away(part, part.slice(GITHUB.length)) : part))
+}
+
+/**
+ * The button for what ends a question: a merge, or a run that waits for a yes. It opens it on GitHub.
+ * @param {string} address
+ */
+export function ending(address) {
+  if (!address.startsWith(GITHUB)) return []
+  const path = address.slice(GITHUB.length)
+  const button = away(address, `${path.split('/')[2] === 'pull' ? 'Merge' : 'Open'} ${path}`)
+  button.className = 'button go'
+  return [el('p', '', button, el('span', 'quiet', ' on GitHub'))]
+}

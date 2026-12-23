@@ -17,6 +17,7 @@ mod left;
 mod link;
 mod merge;
 mod new;
+mod orbit;
 mod plan;
 mod program;
 mod repos;

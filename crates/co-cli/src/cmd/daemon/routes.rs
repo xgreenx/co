@@ -13,7 +13,7 @@ use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
 };
-use co_messages::members::{KeptStaff, Walk};
+use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::Following;
 use co_messages::msg::delivered::Deliveries;
@@ -29,7 +29,6 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_messages::traffic::TrafficRoute;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -171,7 +170,10 @@ impl<'d> Routes<'d> {
         };
         let following = Following {
             sending: sending.clone(),
-            blockers: self.staff.clone(),
+            blockers: Arc::new(KeptBlockers {
+                staff: self.staff.clone(),
+                build: self.daemon.build.clone(),
+            }),
         };
         let ringing = Ringing {
             room: self.room.clone(),
@@ -206,7 +208,7 @@ impl<'d> Routes<'d> {
                 identify.clone(),
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
-            Arc::new(Served::<TrafficRoute, _>::of(carried, identify.clone())),
+            Arc::new(carried),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
