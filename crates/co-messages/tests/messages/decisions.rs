@@ -231,7 +231,7 @@ fn the_line_names_the_member_the_log_s_length_and_its_rows() -> Outcome {
     let log = fs::read_to_string(company.messages().join(CURRENT))?;
     let line = log.lines().last().ok_or("no line")?;
     let kept = format!(
-        r#"{{"kind":"decisions_shown","member":"local_developer","up_to":1,"rows":{{"{}":["A"]}},"at":"#,
+        r#"{{"v": 1, "kind": "decisions_shown", "member": "local_developer", "up_to": 1, "rows": {{"{}": ["A"]}}, "at": "#,
         company.task
     );
     assert!(line.starts_with(&kept), "{line}");
