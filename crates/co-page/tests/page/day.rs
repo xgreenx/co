@@ -7,8 +7,9 @@ use std::sync::Arc;
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Line, PageScreen, PrLinked, PrSettled,
-    PrState, Refusal, ReposAdded, Resolved, Screens, StepTaken, Stored, Tags, Taken, Trigger, Verdict,
+    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Line, Moved, Orbit, PageScreen,
+    PrLinked, PrSettled, PrState, Refusal, ReposAdded, Resolved, Screens, StepTaken, Stored, Tags, Taken, Trigger,
+    Verdict,
 };
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
@@ -227,6 +228,7 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     );
     page.log("T-0001", 7, "local_manager", resolved("red"));
     page.log("T-0001", 8, "local_dev", settled(OPEN, PrState::Merged));
+    page.log("T-0001", 9, "local_manager", Moved { to: Orbit::Now }.into());
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 2, "local_manager", step("execution", ""));
 
@@ -286,6 +288,7 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
                 state: PrState::Merged,
             },
         ),
+        happened(9, "T-0001", Some("manager"), Did::Moved { to: Orbit::Now }),
     ];
     assert_eq!(day.events, expected);
     assert_eq!((day.next, day.unread), (None, 0));

@@ -1,0 +1,63 @@
+// Opens the page without a server: the browser gets each file and each answer from here.
+
+import { readFile } from 'node:fs/promises'
+import { extname } from 'node:path'
+import { test as base, type Page } from '@playwright/test'
+import { type Answers, marks, sample } from './answers.js'
+
+const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
+
+export class Company {
+  answers: Partial<Answers> = sample()
+  marks = { ...marks }
+  /** The bytes of the page's own files that the browser asked for. */
+  bytes = 0
+  private asked: string[] = []
+  private moved = Promise.withResolvers<void>()
+
+  constructor(readonly page: Page) {}
+
+  async open(path = '/') {
+    await this.page.route('**/*', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.origin !== 'http://page.test') return route.abort()
+      if (url.pathname.startsWith('/answers/')) {
+        const name = url.pathname.slice('/answers/'.length)
+        this.asked.push(name)
+        if (name === 'page.follow') {
+          // The server answers at once when the caller holds other marks, else when one moves.
+          const held = Object.entries(this.marks).every(([mark, at]) => url.searchParams.get(mark) === `${at}`)
+          if (held) await this.moved.promise
+          return route.fulfill({ json: this.marks }).catch(() => {})
+        }
+        const answer = this.answers[name as keyof Answers]
+        return answer ? route.fulfill({ json: answer }) : route.fulfill({ status: 503 })
+      }
+      const file = url.pathname === '/' ? '/index.html' : url.pathname
+      const body = await readFile(new URL(`..${file}`, import.meta.url))
+      this.bytes += body.length
+      return route.fulfill({ body, contentType: TYPES[extname(file)] })
+    })
+    await this.page.goto(`http://page.test${path}`)
+  }
+
+  /** Moves marks as a write in the company does. */
+  move(...parts: Exclude<keyof typeof marks, 'started'>[]) {
+    for (const part of parts) this.marks[part]++
+    this.moved.resolve()
+    this.moved = Promise.withResolvers()
+  }
+
+  /** The routes asked for since the last call, without the wait itself. */
+  reads() {
+    return this.asked.splice(0).filter((name) => name !== 'page.follow')
+  }
+}
+
+export const test = base.extend<{ company: Company }>({
+  company: async ({ page }, use) => {
+    await use(new Company(page))
+  },
+})
+
+export { expect } from '@playwright/test'

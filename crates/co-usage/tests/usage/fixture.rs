@@ -549,7 +549,8 @@ pub(crate) fn listed(id: &str) -> Listed {
         members: Vec::new(),
         prs: Vec::new(),
         blockers: Vec::new(),
-        rank: None,
+        orbit: None,
+        placed: None,
         decisions: 0,
     }
 }

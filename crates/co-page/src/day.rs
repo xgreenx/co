@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{
-    Assigned, At, Blocker, Body, Created, Decision, Event, Line, MemberName, PageScreen, PrLinked, PrSettled, PrState,
-    PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
+    Assigned, At, Blocker, Body, Created, Decision, Event, Line, MemberName, Moved, Orbit, PageScreen, PrLinked,
+    PrSettled, PrState, PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
 };
 use co_messages::members::{KeptStaff, Members};
 use co_store::roster::Directory;
@@ -101,6 +101,11 @@ pub enum Did {
     Stepped {
         /// The step's name.
         step: Option<Line>,
+    },
+    /// Placed the task on an orbit.
+    Moved {
+        /// The orbit.
+        to: Orbit,
     },
     /// Raised a blocker.
     Blocked {
@@ -283,6 +288,7 @@ impl Reader {
                 },
                 vec![step.as_str(), note.as_str()],
             ),
+            Body::Moved(Moved { to }) => (Did::Moved { to: *to }, Vec::new()),
             Body::Blocker(blocker) => {
                 let Blocker {
                     id,
