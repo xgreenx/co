@@ -3,11 +3,11 @@
 use co_core::{PullRequestRef, Sha};
 use serde::Serialize;
 
-use crate::act::{Act, ActError, Before, Stood};
+use crate::act::{Act, ActError, Before, OnGitHub, Stood};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::rest::Pulled;
-use crate::{AskAgain, Gh, GitHub, Login, MergeMethod, ReviewState};
+use crate::{AskAgain, Gh, GitHub, MergeMethod, ReviewState};
 
 /// What GitHub says of a merge while it works out whether it can.
 const UNKNOWN: &str = "unknown";
@@ -59,9 +59,30 @@ impl<'a> OnPull<'a> {
         }
     }
 
-    /// Fills into `before` what stands there; an error where the act can't be done on it. A merge that GitHub still
-    /// works out, as right after an approval, is asked for `again`.
-    pub(crate) fn before(self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError> {
+    /// The branch that the pull request has to go into: the one a merge names, and for an approval the one it went into
+    /// at the look `before` the start.
+    fn goes_into(self, before: &'a Before) -> Option<&'a str> {
+        self.merges.map(|(_, base)| base).or(before.base.as_deref())
+    }
+
+    /// Why the act can't be done on `pull` now.
+    fn stops(self, pull: &Pulled, before: &Before) -> Option<String> {
+        let into = &pull.base.name;
+        match pull {
+            _ if pull.merged => Some("it is merged already".into()),
+            _ if pull.state != "open" => Some("it is closed".into()),
+            _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
+            _ => match self.goes_into(before).filter(|base| *base != into) {
+                Some(base) => Some(format!("it goes into {into} now, not into {base}")),
+                None => self.merges.and_then(|_| pull.held()),
+            },
+        }
+    }
+}
+
+impl OnGitHub for OnPull<'_> {
+    /// A merge that GitHub still works out, as right after an approval, is asked for `again`.
+    fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError> {
         let mut pull = github.pulled(self.pr)?;
         let unknown = |pull: &Pulled| pull.state == "open" && pull.mergeable_state == UNKNOWN;
         if self.merges.is_some() && unknown(&pull) {
@@ -87,34 +108,7 @@ impl<'a> OnPull<'a> {
         }
     }
 
-    /// The branch that the pull request has to go into: the one a merge names, and for an approval the one it went into
-    /// at the look `before` the start.
-    fn goes_into(self, before: &'a Before) -> Option<&'a str> {
-        self.merges.map(|(_, base)| base).or(before.base.as_deref())
-    }
-
-    /// Why the act can't be done on `pull` now.
-    fn stops(self, pull: &Pulled, before: &Before) -> Option<String> {
-        let into = &pull.base.name;
-        match pull {
-            _ if pull.merged => Some("it is merged already".into()),
-            _ if pull.state != "open" => Some("it is closed".into()),
-            _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
-            _ => match self.goes_into(before).filter(|base| *base != into) {
-                Some(base) => Some(format!("it goes into {into} now, not into {base}")),
-                None => self.merges.and_then(|_| pull.held()),
-            },
-        }
-    }
-
-    /// What GitHub shows of the act since `before`.
-    pub(crate) fn stood(self, github: &Gh, before: &Before) -> Result<Stood, GitHubError> {
-        let ours = |login: &str| {
-            before
-                .by
-                .as_deref()
-                .is_none_or(|by| Login::from(by) == Login::from(login))
-        };
+    fn stood(&self, github: &Gh, before: &Before, _: Option<&str>) -> Result<Stood, GitHubError> {
         let pull = github.pulled(self.pr)?;
         if self.merges.is_none() {
             let reviews = github.reviews(self.pr)?;
@@ -122,12 +116,12 @@ impl<'a> OnPull<'a> {
                 before.newest.is_none_or(|newest| review.id > newest)
                     && review.state == ReviewState::Approved
                     && review.commit == self.head.as_str()
-                    && ours(&review.author)
+                    && before.names(&review.author)
             });
             if let Some(review) = given {
                 return Ok(Stood::Done {
                     link: format!("{}#pullrequestreview-{}", self.pr, review.id),
-                    by: review.author,
+                    by: Some(review.author),
                 });
             }
         } else if pull.merged {
@@ -137,10 +131,10 @@ impl<'a> OnPull<'a> {
                 .map(|by| by.login.to_string())
                 .unwrap_or_default();
             let base = self.goes_into(before).is_none_or(|base| base == pull.base.name);
-            return Ok(if pull.head.sha == *self.head && base && ours(&by) {
+            return Ok(if pull.head.sha == *self.head && base && before.names(&by) {
                 Stood::Done {
                     link: self.pr.to_string(),
-                    by,
+                    by: Some(by),
                 }
             } else {
                 Stood::Never(format!(
@@ -155,8 +149,7 @@ impl<'a> OnPull<'a> {
         })
     }
 
-    /// Asks GitHub to do it, on the account of `sign`.
-    pub(crate) fn send(self, github: &Gh, sign: Sign<'_>) -> Result<(), GitHubError> {
+    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
         let (route, sha) = (format!("repos/{}/pulls/{}", self.pr.repo, self.pr.number), self.head);
         match self.merges {
             Some((how, _)) => {
@@ -175,7 +168,7 @@ impl<'a> OnPull<'a> {
                 github.write("POST", &format!("{route}/reviews"), &review, sign)
             }
         }
-        .map(drop)
+        .map(|_| None)
     }
 }
 

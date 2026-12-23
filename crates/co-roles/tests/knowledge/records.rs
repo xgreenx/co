@@ -470,6 +470,9 @@ fn the_schema_refuses_bad_records() -> Outcome {
     let mut intern = record(PAGES).key("Bad Key");
     intern.author = "intern".to_owned();
     w.put("repos/acme/station/z", &intern)?;
+    let mut silent = record(PAGES).key("api/u");
+    silent.author = "code-owner".to_owned();
+    w.put("repos/acme/station/u", &silent)?;
     let mut newer = record(PAGES).key("api/w");
     newer.v = Some(2);
     w.put("repos/acme/station/w", &newer)?;
@@ -481,7 +484,8 @@ fn the_schema_refuses_bad_records() -> Outcome {
     for expected in [
         "not a full pull request link",
         "is not a lowercase path",
-        "author \"intern\" is not a role",
+        "author \"intern\" is not a role that writes records",
+        "author \"code-owner\" is not a role that writes records",
         "format v2 needs a newer checker",
         "has no kind",
     ] {

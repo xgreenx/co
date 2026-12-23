@@ -3,7 +3,7 @@
 //! through the daemon's `update.failed`. The update cases are build/tests/test_entry.py's, against a cargo and a
 //! launchctl stood in for.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -85,7 +85,8 @@ fi
 "#;
 
 /// A stand-in for launchctl: it logs each call; every job is loaded when LOADED is set, the job STALE names prints a
-/// stale code requirement and its plist path, and the kickstart of the job KICK_FAILS names fails.
+/// stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so does every
+/// bootstrap when BOOTSTRAP_FAILS is set.
 const LAUNCHCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$LAUNCHES"
 case "$1" in
@@ -93,6 +94,7 @@ print) [ -n "$LOADED" ] || exit 1
   case "$2" in */"$STALE")
     printf '%s\n' "gui/0/$STALE = {" "	path = /agents/$STALE.plist" "	properties = keepalive | runatload | inferred program | needs LWCR update | managed LWCR | has LWCR" "}" ;;
   esac ;;
+bootstrap) [ -z "$BOOTSTRAP_FAILS" ] ;;
 kickstart) [ -z "$KICK_FAILS" ] || case "$3" in */"$KICK_FAILS") exit 1 ;; esac ;;
 esac
 "#;
@@ -262,7 +264,7 @@ impl Checkout {
         self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     }
 
-    /// The name of the binary of HEAD, as SETUP.md's check computes it.
+    /// The name of the binary of HEAD.
     fn tree(&self) -> Tree {
         let sources = self.git(&["rev-parse", "HEAD:build/rust", "HEAD:build/company.toml"]) + "\n";
         hex::encode(Sha256::digest(sources)).parse().expect("a name")
@@ -402,8 +404,19 @@ impl Checkout {
     /// The binaries in bin.
     fn binaries(&self) -> BTreeSet<String> {
         let mut binaries = self.names("co-");
-        binaries.remove("co-current");
+        binaries.retain(|name| name != "co-current" && !name.ends_with(".toml"));
         binaries
+    }
+
+    /// The settings files in bin, each with its text.
+    fn beside(&self) -> BTreeMap<String, String> {
+        let files = self.names("co-").into_iter().filter(|name| name.ends_with(".toml"));
+        files
+            .map(|name| {
+                let text = fs::read_to_string(self.bin.join(&name)).expect("the settings");
+                (name, text)
+            })
+            .collect()
     }
 
     /// The restart markers in bin.
@@ -1485,6 +1498,28 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     assert_eq!(checkout.markers(), BTreeSet::new());
 }
 
+/// A new binary in between keeps the job's marker. Break: write the plist after the bootout, or the markers anew.
+#[test]
+fn a_job_an_update_left_unloaded_is_loaded_by_the_next() {
+    let checkout = Checkout::open();
+    let job = Job::Ring.to_string();
+    checkout.update(&[("LOADED", "1"), ("STALE", &job), ("BOOTSTRAP_FAILS", "1")]);
+    assert_eq!(checkout.markers(), [".co-restart-ring".to_owned()].into());
+    checkout.settle("two");
+
+    checkout.update(&[]);
+
+    let uid = rustix::process::getuid().as_raw();
+    let bootstrap = format!("bootstrap gui/{uid} /agents/{job}.plist");
+    let loads: Vec<String> = checkout
+        .launches()
+        .into_iter()
+        .filter(|line| line.starts_with("bootstrap"))
+        .collect();
+    assert_eq!(loads, [bootstrap.clone(), bootstrap]);
+    assert_eq!(checkout.markers(), BTreeSet::new());
+}
+
 #[test]
 fn a_restart_that_did_not_take_is_retried_by_the_next_update() {
     let checkout = Checkout::open();
@@ -1580,6 +1615,36 @@ fn a_failure_the_daemon_does_not_hear_still_stops_the_update_and_says_so() {
         ran.err.contains("the managers were not told (co daemon not answering)"),
         "{}",
         ran.err
+    );
+}
+
+/// Each binary has its own settings beside it, which leave with it. An update writes those that are missing. Break:
+/// write the checkout's file, or write only beside a binary it built.
+#[test]
+fn each_binary_stands_beside_the_settings_of_its_commit() {
+    let checkout = Checkout::open();
+    let one = checkout.tree();
+    checkout.update(&[("EDIT", "1")]);
+    assert_eq!(checkout.beside(), BTreeMap::new(), "an update that stopped wrote none");
+    checkout.git(&["checkout", "--", "build/company.toml"]);
+    checkout.update(&[]);
+    assert_eq!(checkout.beside(), [(format!("co-{one}.toml"), "one".to_owned())].into());
+
+    fs::remove_file(checkout.bin.join(format!("co-{one}.toml"))).expect("the settings go");
+    checkout.update(&[]);
+    assert_eq!(checkout.beside(), [(format!("co-{one}.toml"), "one".to_owned())].into());
+
+    let two = checkout.settle("two");
+    checkout.update(&[]);
+    let three = checkout.settle("three");
+    checkout.update(&[]);
+    assert_eq!(
+        checkout.beside(),
+        [
+            (format!("co-{two}.toml"), "two".to_owned()),
+            (format!("co-{three}.toml"), "three".to_owned()),
+        ]
+        .into()
     );
 }
 

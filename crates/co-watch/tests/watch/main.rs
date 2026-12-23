@@ -32,5 +32,6 @@ mod state;
 mod storelink;
 mod trunk;
 mod unnamed;
+mod versions;
 mod watcher;
 mod weekly;

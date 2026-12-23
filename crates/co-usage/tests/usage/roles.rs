@@ -28,6 +28,7 @@ fn a_standing_member_on_a_brief_counts_under_its_role_and_a_reviewer_as_review()
             tasks: &["T-0310".to_owned()],
             member: &member,
             kind: Use::Work,
+            verdicts: &[],
             tokens: &Tokens::counted(input, 0, 0, 0),
             day: Some(date(2026, 12, 17)),
             agent: false,

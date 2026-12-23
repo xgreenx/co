@@ -159,8 +159,8 @@ impl Branch {
             attempt,
         };
         let listed = runs.iter().rev().map(run).collect();
-        let mut runs_of = self.ground.github.runs_of.lock().expect("unpoisoned runs");
-        runs_of.insert((REPO.to_owned(), "ci.yml".to_owned()), listed);
+        let mut listing = self.ground.github.workflow_runs.lock().expect("unpoisoned runs");
+        listing.insert([REPO, "ci.yml", "push", "main"].map(str::to_owned), listed);
     }
 
     /// A daemon over it.

@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "head": "0123",
+  "images": [
+    {
+      "repository": "ghcr.io/acme-labs/engine",
+      "name": "engine",
+      "state": "testnet_ahead",
+      "testnet": {
+        "newest": "1.9.31",
+        "versions": [
+          {
+            "version": "1.9.31",
+            "digest": "sha256:aa"
+          }
+        ]
+      },
+      "mainnet": {
+        "newest": "1.9.30",
+        "versions": []
+      },
+      "hold": {
+        "reason": "Mainnet follows",
+        "owner": "ada",
+        "expires": "2026-12-31",
+        "link": "https://github.com/acme-labs/deployment/pull/7"
+      },
+      "releases": [
+        {
+          "tag": "engine-v1.9.31",
+          "url": "https://github.com/acme-labs/engine/releases/tag/engine-v1.9.31",
+          "published": "2026-12-23T09:55:24Z"
+        }
+      ]
+    },
+    {
+      "repository": "postgres",
+      "name": "postgres",
+      "state": "same",
+      "testnet": {
+        "newest": null,
+        "versions": []
+      },
+      "mainnet": {
+        "newest": null,
+        "versions": []
+      },
+      "hold": null,
+      "releases": []
+    }
+  ],
+  "stale_holds": []
+}

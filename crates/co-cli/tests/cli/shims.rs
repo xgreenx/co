@@ -55,7 +55,7 @@ fn another_host_gets_nothing_and_a_missing_path_is_refused() -> Result<(), Box<d
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        said.starts_with("gh-app: ") && said.contains("set credential.useHttpPath"),
+        said.starts_with("gh-app: ") && said.contains("git config credential.https://github.com.useHttpPath true"),
         "{said}"
     );
     Ok(())

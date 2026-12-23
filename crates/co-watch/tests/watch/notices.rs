@@ -906,10 +906,12 @@ fn open_at(head: &str) -> FakeGitHub {
         head: head.into(),
         ..settlement(PrState::Open)
     };
-    FakeGitHub {
+    let mut github = FakeGitHub {
         settled: [(URL.to_owned(), open)].into(),
         ..merged()
-    }
+    };
+    github.add(URL, head, &[]);
+    github
 }
 
 /// `github`, answering the worker's start as every later read.
