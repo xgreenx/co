@@ -172,3 +172,15 @@ A test waits for the event it is about. Where it has to compare times, it compar
 ## Layout
 
 Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it does. A crate uses only crates of a lower `layer`, the number in its `Cargo.toml`, and a test checks that. Good places to begin are `co-core` for the stored formats, `co-store` for the tasks and `co-cli` for the commands.
+
+## The owner's page
+
+`web/` is a page for the owner's browser: the open tasks, who is on them, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
+
+```sh
+cd web
+npm ci
+npm run check
+npx playwright install chromium webkit
+npm test
+```
