@@ -7,6 +7,7 @@
 mod at;
 mod config;
 mod corpus;
+mod details;
 mod event;
 mod git_dir;
 mod hook_room;
@@ -14,6 +15,7 @@ mod ids;
 mod json;
 mod launchd;
 mod launcher;
+mod line;
 mod plan;
 mod pr_state;
 mod realpath;

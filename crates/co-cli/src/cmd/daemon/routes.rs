@@ -22,11 +22,13 @@ use co_messages::msg::notices::WakeNotices;
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
+use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
+use co_messages::traffic::TrafficRoute;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -147,6 +149,14 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
             limits: self.limits.clone(),
         };
+        let carried = Carried {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            works: self.staff.clone(),
+            screens: self.daemon.screens(self.staff.clone()),
+            clock: self.clock.clone(),
+            judged: Mutex::default(),
+        };
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -172,9 +182,11 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::AddRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::FollowRoute, _>::of(sending, identify.clone())),
+            Arc::new(Served::<TrafficRoute, _>::of(carried, identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),

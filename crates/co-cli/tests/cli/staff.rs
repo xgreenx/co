@@ -175,6 +175,7 @@ impl Hall {
             to: to.into(),
             options: Vec::new(),
             recommend: String::new(),
+            details: None,
         };
         self.folder
             .append(&self.task, &session("local_developer"), blocker.into(), None)?;

@@ -831,6 +831,7 @@ fn blocker(id: &str, role: &str, what: &str, to: &str) -> Body {
         to: to.into(),
         options: Vec::new(),
         recommend: String::new(),
+        details: None,
     }
     .into()
 }

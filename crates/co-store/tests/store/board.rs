@@ -217,6 +217,7 @@ impl Case {
             to: "team-lead".into(),
             options: Vec::new(),
             recommend: String::new(),
+            details: None,
         };
         self.by(who, blocker)
     }
@@ -557,6 +558,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
             to: "team-lead".into(),
             options: Vec::new(),
             recommend: String::new(),
+            details: None,
         };
         folder.append(&task, "ada", blocker, None)?;
     }

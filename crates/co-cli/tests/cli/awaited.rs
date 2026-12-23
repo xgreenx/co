@@ -2,10 +2,11 @@
 
 use crate::msg::Scripted;
 use clap::Parser;
-use co_cli::cmd::awaited::{RecommendArg, WaitAdd, WaitCommand, WaitDone, WaitList};
+use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_core::daemon::Unanswered;
+use co_core::details::{Details, Draft};
 use co_core::{Build, Refusal};
-use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Line, Link, Recommend};
+use co_messages::awaited::{Add, AddRoute, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -24,11 +25,40 @@ fn item(n: u32, link: Option<&str>) -> Item {
     Item {
         n,
         what: "Merge the menu.".to_owned(),
-        recommend: Recommend::Yes,
+        recommend: "yes".parse().expect("an answer"),
         link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
         since: SINCE.parse().expect("a moment"),
+        details: None,
     }
 }
+
+/// The options that give every detail.
+const WHOLE: [&str; 24] = [
+    "--task",
+    "T-0001",
+    "--step",
+    "Drawn.",
+    "--why",
+    "The printer waits.",
+    "--act",
+    "Open it.",
+    "--act",
+    "Press it.",
+    "--because",
+    "It is cheaper.",
+    "--choice",
+    "yes: it goes live",
+    "--choice",
+    "no: it waits",
+    "--takes",
+    "one press",
+    "--by",
+    "no hurry",
+    "--undo",
+    "Until it prints.",
+    "--holds",
+    "T-0001/Menu",
+];
 
 /// Runs a command against a daemon.
 trait Prints {
@@ -59,13 +89,16 @@ fn an_added_item_is_printed_with_what_ends_it() {
         let daemon = Scripted::new().then(&item(4, link));
         let add = WaitAdd {
             what: "Merge the menu.".to_owned(),
-            recommend: RecommendArg::Yes,
+            recommend: "yes".parse().expect("an answer"),
+            task: None,
+            details: DetailsArgs::default(),
             pr: link.map(|link| link.parse().expect("a PR")),
             run: None,
         };
         let asked = Add {
             what: add.what.clone(),
-            recommend: Recommend::Yes,
+            recommend: "yes".parse().expect("an answer"),
+            details: Draft::default(),
             link: add.pr.clone().map(Link::PullRequest),
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
@@ -78,7 +111,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
 #[test]
 fn an_item_needs_a_recommendation() {
     assert!(Typed::try_parse_from(["wait", "add", "Pick a name."]).is_err());
-    assert!(Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "maybe"]).is_err());
+    assert!(Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "yes: now"]).is_err());
     let typed = Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "no"]);
     assert!(typed.is_ok_and(|typed| matches!(typed.command, WaitCommand::Add(_))));
 }
@@ -97,6 +130,94 @@ fn an_item_waits_on_a_run_or_a_pull_request() {
     for wrong in [&["--run", PR][..], &["--run", run, "--pr", PR]] {
         assert!(Typed::try_parse_from(add.iter().chain(wrong)).is_err(), "{wrong:?}");
     }
+}
+
+/// Break: leave an option out of the draft, and the daemon names as missing what was given.
+#[test]
+fn an_item_is_shown_whole_as_its_options_gave_it() {
+    let add = ["wait", "add", "Merge the menu.", "--recommend", "yes"];
+    let typed = Typed::try_parse_from(add.iter().chain(&WHOLE)).expect("every detail");
+    let daemon = Scripted::new().then(&item(4, None));
+    let added = daemon.printed(typed.command).expect("an answer");
+    assert_eq!(added.0, ExitCode::SUCCESS);
+    let Add { details, recommend, .. } = daemon.asked::<AddRoute>(0).0;
+    let details: Details = details.over(None, &recommend).expect("whole details");
+
+    let show = |details| {
+        let item = Item {
+            details,
+            ..item(4, None)
+        };
+        let shown = Scripted::new()
+            .then(&vec![item])
+            .printed(WaitCommand::Show(WaitShow { n: 4 }));
+        shown.expect("the item").1
+    };
+    let line = format!("4. Merge the menu. Recommended: yes. Since {SINCE}.\n");
+    let whole = "Task: T-0001\nStep: Drawn.\nSituation: The printer waits.\nWhat to do, one press:\n  1. Open it.\n  \
+                 2. Press it.\nWhy it is advised: It is cheaper.\nWhat follows:\n  yes: it goes live\n  no: it \
+                 waits\nBy when: no hurry\nTo take it back: Until it prints.\nStands still until then: T-0001/Menu\n";
+    assert_eq!(show(Some(details)), format!("{line}{whole}"));
+    let none = "No details yet: a manager gives them with `co wait edit 4`.\n";
+    assert_eq!(show(None), format!("{line}{none}"));
+
+    let gone = Scripted::new().then(&Vec::<Item>::new());
+    let refused = gone.printed(WaitCommand::Show(WaitShow { n: 4 })).expect_err("no item");
+    assert!(refused.reason().contains("no item 4"), "{refused}");
+}
+
+/// Break: print the item alone, and its writer doesn't learn that the owner may ask back.
+#[test]
+fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
+    let whole = |act: &str| {
+        let options = WHOLE.map(|option| if option == "Open it." { act } else { option });
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(&options)).expect("an edit");
+        let WaitCommand::Edit(edit) = typed.command else {
+            panic!("no edit: {act}");
+        };
+        let details = edit
+            .details
+            .draft(edit.task)
+            .over(None, &"yes".parse().expect("an answer"));
+        let item = Item {
+            details: Some(details.expect("whole details")),
+            ..item(4, None)
+        };
+        let typed = Typed::try_parse_from(["wait", "edit", "4"]).expect("an edit");
+        let printed = Scripted::new().then(&item).printed(typed.command);
+        printed.expect("an answer").1
+    };
+    let hinted = whole("Approve it.");
+    assert!(
+        hinted.contains("\nhint: step 1 says to read, open or approve"),
+        "{hinted}"
+    );
+    let plain = whole("Say yes.");
+    assert!(!plain.contains("hint:"), "{plain}");
+}
+
+/// Break: send an option left out as an empty one, and an edit of one detail blanks the others.
+#[test]
+fn an_edit_carries_what_was_given_alone() {
+    let edited = |options: &[&str]| {
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(options)).expect("an edit");
+        let daemon = Scripted::new().then(&item(4, None));
+        let (_, now) = daemon.printed(typed.command).expect("an answer");
+        assert!(now.starts_with("on the owner's list now: 4. "), "{now}");
+        let edit = daemon.asked::<EditRoute>(0).0;
+        assert_eq!((edit.n, &edit.what, &edit.recommend), (4, &None, &None));
+        edit.details
+    };
+    let why = Draft {
+        why: Some("The printer left.".to_owned()),
+        ..Draft::default()
+    };
+    assert_eq!(edited(&["--why", "The printer left."]), why);
+    let free = Draft {
+        holds: Some(Vec::new()),
+        ..Draft::default()
+    };
+    assert_eq!(edited(&["--holds-nothing"]), free);
 }
 
 #[test]
