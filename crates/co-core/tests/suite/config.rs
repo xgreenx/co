@@ -70,25 +70,16 @@ fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
     assert!(asks());
 }
 
-/// Break: let one of the two keys win, and a list somebody edits decides nothing.
+/// Break: read past a key nobody knows, and `reviews.toml` lists no role without a word.
 #[test]
-fn a_list_of_roles_reads_under_its_former_key_but_not_under_both() {
+fn a_list_of_roles_under_another_key_is_refused() {
     let company = Rewritten::new();
-    let roles = config().approvals.roles;
-    let seats = build().seats().expect("reviews.toml reads");
     company.rewrite("approvals.toml", "\nroles = [", "\npositions = [");
     company.rewrite("reviews.toml", "\nroles = [", "\nseats = [");
-    assert_eq!(Config::load(&company.build()).expect("it loads").approvals.roles, roles);
-    assert_eq!(company.build().seats().expect("it reads"), seats);
-
-    company.rewrite("approvals.toml", "\npositions = [", "\nroles = []\npositions = [");
-    company.rewrite("reviews.toml", "\nseats = [", "\nroles = []\nseats = [");
-    let approvals = Config::load(&company.build()).map(|_| ()).expect_err("two lists");
-    let reviews = company.build().seats().expect_err("two lists");
-    for (error, named) in [(approvals, "positions"), (reviews, "seats")] {
-        let said = error.to_string();
-        assert!(said.contains(named) && said.contains("`roles`"), "{said}");
-    }
+    let approvals = Config::load(&company.build()).map(|_| ()).expect_err("no roles");
+    let reviews = company.build().seats().expect_err("no roles");
+    assert!(approvals.to_string().contains("missing field `roles`"), "{approvals}");
+    assert!(reviews.to_string().contains("unknown field `seats`"), "{reviews}");
 }
 
 /// `reviews.toml` lists the roles that review, developer first.
@@ -112,6 +103,25 @@ fn the_issue_watch_reads() {
     let site: Repo = "acme/site".parse().expect("a repo");
     let row = rows.iter().find(|row| row.repo == site).expect("the site's row");
     assert_eq!((row.label.as_str(), row.to.as_str()), ("bug-report", "team-lead"));
+}
+
+/// Claude reads the servers as its `--mcp-config` writes them. A company without the table hands a wake none, and a
+/// header, which a token could stand in, has no place in it. Break: name the helper `headers_helper` in the JSON too.
+#[test]
+fn the_wake_servers_read_as_claude_takes_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    assert!(build.wake_servers().expect("no wake.toml").is_empty());
+
+    let servers = Build::compiled().wake_servers().expect("wake.toml reads");
+    assert_eq!(
+        servers.to_string(),
+        r#"{"mcpServers":{"maps":{"type":"http","url":"http://127.0.0.1:7000/mcp","headersHelper":"${HOME}/acme/maps-headers.sh"}}}"#
+    );
+
+    let header = "[server.maps]\nurl = \"http://127.0.0.1:7000/mcp\"\nheaders = { Authorization = \"Bearer t\" }\n";
+    fs::write(folder.path().join("wake.toml"), header).expect("a file");
+    build.wake_servers().expect_err("a header in the file");
 }
 
 /// `recall.toml` lists a folder, whose Markdown files read by name, and a file; one that is not there takes only itself
@@ -307,7 +317,7 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     }
 }
 
-/// The owner's name in lower case reads as `owner` in the merge and the escalation tables.
+/// The merge and the escalation tables name the owner as `owner`; the owner's own name is refused there.
 #[test]
 fn tables_that_name_the_owner_read_as_owner() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -323,8 +333,7 @@ fn tables_that_name_the_owner_read_as_owner() {
                 r#"opener = { "*" = "app""#,
                 r#"opener = { "*" = "app", "acme/infra" = "owner""#,
             )
-            .replace("[escalation.topic]", "manager = \"owner\"\n\n[escalation.topic]")
-            .replace(r#"= "owner""#, &format!("= {OWNER_NAME_WORD:?}"));
+            .replace("[escalation.topic]", "manager = \"owner\"\n\n[escalation.topic]");
         fs::write(folder.path().join(file.file_name()), text).expect("it writes");
     }
 
@@ -341,6 +350,15 @@ fn tables_that_name_the_owner_read_as_owner() {
         routing.escalate("developer", Some("product")).expect("a topic"),
         OWNER_WORD
     );
+
+    for table in ["approvals.toml", "routing.toml"] {
+        let path = folder.path().join(table);
+        let text = fs::read_to_string(&path).expect("it reads");
+        let named = text.replace(r#"= "owner""#, &format!("= {OWNER_NAME_WORD:?}"));
+        fs::write(&path, named).expect("it writes");
+        assert!(Config::load(&Build::at(folder.path())).is_err(), "{table}");
+        fs::write(&path, text).expect("it writes");
+    }
 }
 
 /// A route answers every question, in the table's order; an unknown answer is refused.

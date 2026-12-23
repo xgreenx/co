@@ -26,6 +26,7 @@ mod merge;
 mod notes;
 mod projects;
 mod routing;
+mod wake;
 
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
@@ -39,6 +40,7 @@ use notes::NotesFile;
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
+pub use wake::WakeServers;
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;
@@ -65,6 +67,8 @@ const LIMITS: &str = "limits.toml";
 const RECALL: &str = "recall.toml";
 /// The roles and gates.
 const APPROVALS: &str = "approvals.toml";
+/// The tool servers of a woken member.
+const WAKE: &str = "wake.toml";
 /// The issues somebody is told of.
 const ISSUES: &str = "issues.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
@@ -122,14 +126,6 @@ pub enum ConfigError {
         place: String,
         /// Why.
         source: globset::Error,
-    },
-    /// A list of roles a file holds twice.
-    #[error("{file} holds both `roles` and `{former}`, its former key: keep `roles`")]
-    Twice {
-        /// The file.
-        file: &'static str,
-        /// The former key.
-        former: &'static str,
     },
     /// A name that would leave the folder it stands in.
     #[error("{place} {named:?} is no folder name")]
@@ -241,12 +237,7 @@ impl Build {
 
     /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        let reviews: Reviews = self.toml(REVIEWS)?;
-        let former = FormerKey {
-            file: REVIEWS,
-            key: "seats",
-        };
-        Ok(former.or(reviews.roles, reviews.seats)?.unwrap_or_default())
+        Ok(self.toml::<Reviews>(REVIEWS)?.roles)
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
@@ -294,6 +285,16 @@ impl Build {
     /// What the members never take, as `limits.toml` lists it.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
         self.toml(LIMITS)
+    }
+
+    /// The tool servers a wake hands to claude, as `wake.toml` lists them; none without the file.
+    pub fn wake_servers(&self) -> Result<WakeServers, ConfigError> {
+        match self.toml(WAKE) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                Ok(WakeServers::default())
+            }
+            read => read,
+        }
     }
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
@@ -456,33 +457,12 @@ impl Config {
     }
 }
 
-/// The key a file held its list of roles under before `roles`.
-pub(crate) struct FormerKey {
-    /// The file.
-    pub(crate) file: &'static str,
-    /// The key.
-    pub(crate) key: &'static str,
-}
-
-impl FormerKey {
-    /// The list `roles` holds, else the one under this key; refused when the file holds both.
-    pub(crate) fn or<T>(&self, roles: Option<T>, former: Option<T>) -> Result<Option<T>, ConfigError> {
-        match (roles, former) {
-            (Some(_), Some(_)) => Err(ConfigError::Twice {
-                file: self.file,
-                former: self.key,
-            }),
-            (roles, former) => Ok(roles.or(former)),
-        }
-    }
-}
-
 /// `reviews.toml`: the roles that review and the standing review task.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Reviews {
-    roles: Option<Vec<String>>,
-    /// The former key of `roles`.
-    seats: Option<Vec<String>>,
+    #[serde(default)]
+    roles: Vec<String>,
     #[serde(default)]
     task: String,
 }

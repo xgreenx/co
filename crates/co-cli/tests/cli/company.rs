@@ -22,7 +22,10 @@ use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
-use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
+use co_messages::envelope::{
+    Envelope, Kind, Message, MessageId, Outgoing, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
+    StandsRoute,
+};
 use co_messages::messages::record::Wake;
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
@@ -81,12 +84,13 @@ struct Queue {
     resolved: Vec<Resolve>,
 }
 
-/// What a route that writes is asked: a message, or a resolution of an ask.
+/// What a route is asked: a message, a resolution of an ask, or the id of a message to show.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
     Message(Outgoing),
     Resolution(Resolve),
+    Shown(MessageId),
 }
 
 impl Post {
@@ -148,6 +152,29 @@ impl Post {
     }
 }
 
+/// Message `id` from the member `sender`, as the daemon shows it to a caller.
+fn word(id: MessageId, sender: &str) -> Received {
+    Received {
+        at: "2026-12-17T16:26:38+00:00".parse().expect("a moment"),
+        message: Message {
+            envelope: Envelope {
+                id,
+                sender: Sender::Member(sender.parse().expect("a session")),
+                name: member_name("lead-1"),
+                to: vec!["local_peer".parse().expect("a session")],
+                address: "local_peer".to_owned(),
+                kind: Kind::Notice,
+                no_deadline: false,
+                re: None,
+                answer: false,
+                meeting: None,
+            },
+            text: "Finding 1 stays open.".to_owned(),
+        },
+        labels: vec!["dry-peer".to_owned()],
+    }
+}
+
 /// co-fixtures' staffed task, and a home short enough for the daemon's socket under it.
 struct Case {
     folder: TaskFolder,
@@ -182,13 +209,15 @@ impl Case {
         };
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
-        // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
+        // A notice's ask is the message, a resolution's the resolution and a shown message's its id; every other route
+        // asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
+                (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 _ => Answer::of(&taken.1.lock().expect("the queue").open),
             },
         );
@@ -1595,6 +1624,35 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
             &HEAD[..7],
             path = desk.thread().display()
         )
+    );
+}
+
+/// A typed approve over a finding the team lead leaves open asks the daemon who sent the message it names. Break: take
+/// the id without asking, and the review is refused as naming a message nobody read.
+#[test]
+fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
+    let desk = Desk::new();
+    let part = r#""components": [{"name": "callers", "held": true, "why": "none changed"}]"#;
+    let review = |file: &str, rest: &str| {
+        let typed = desk
+            .case
+            .saved(file, &format!(r#"{{"read": "whole", {part}, {rest}}}"#));
+        desk.verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
+    };
+    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
+    review("changes.json", found).expect("recorded");
+    let left = |id: &str| {
+        format!(
+            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "decided": "{id}"}}]"#
+        )
+    };
+    let refusal = review("unread.json", &left("the lead")).expect_err("no id").to_string();
+    assert!(refusal.starts_with("--findings: decided: "), "{refusal}");
+    review("approve.json", &left("M-0007")).expect("recorded");
+    let thread = fs::read_to_string(desk.thread()).expect("the thread");
+    assert!(
+        thread.contains("- 1: not fixed, the team lead leaves it open in M-0007"),
+        "{thread}"
     );
 }
 

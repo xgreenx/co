@@ -106,7 +106,15 @@ struct Launchd {
 struct Board {
     accounts: Vec<Text>,
     fixtures: Vec<Text>,
+    #[serde(default = "Board::blocking")]
     blocking: Text,
+}
+
+impl Board {
+    /// The label where the settings name none.
+    fn blocking() -> Text {
+        Text("blocking".to_owned())
+    }
 }
 
 #[derive(Deserialize)]
@@ -145,7 +153,7 @@ impl Settings {
             ("OWNER", "The owner, as co prints it.", self.owner.name.0.clone()),
             (
                 "OWNER_NAME_WORD",
-                "The owner's name in lower case, which older rows and tables hold for [`OWNER_WORD`].",
+                "The owner's name in lower case, which older rows hold for [`OWNER_WORD`].",
                 self.owner.name.0.to_lowercase(),
             ),
             (

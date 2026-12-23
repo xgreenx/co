@@ -48,6 +48,9 @@ const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 /// What ends every answer to a question.
 const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
                          your team lead.\n";
+/// How `co recall` ends the notes it shows.
+const WRONG: &str = "A note here is wrong or out of date? `co note recheck <its id> --because \"<what is wrong>\"`: nobody \
+                     is shown it until it is judged again.";
 
 /// The review groups each PR's verdicts require.
 const GROUPS: [&[&str]; 2] = [&["developer"], &["security-auditor"]];
@@ -307,7 +310,6 @@ struct Board {
     v: u32,
     merge: Vec<Row>,
     blocking: Vec<Row>,
-    mainnet: Vec<Row>,
     reminders: Vec<Reminded>,
 }
 
@@ -710,7 +712,6 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     );
     assert_eq!(board.blocking[0].labels, [BLOCKING_LABEL, "P0"]);
     assert_eq!(board.blocking[0].url, BLOCKING_P0);
-    assert_eq!(board.mainnet[0].url, BLOCKING_P0);
     assert_eq!(board.reminders[0].text, "Decide who opens the shop on Monday");
 
     let text = desk.needs(false)?;
@@ -993,7 +994,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let source = "  source: D-004, docs/decisions.md";
     let nearest = format!("the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n");
     let more = format!(
-        "\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n{NONE_FITS}"
+        "\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n\n{WRONG}\n{NONE_FITS}"
     );
     let decisions = printed.strip_prefix(&nearest).and_then(|rest| rest.strip_suffix(&more));
     assert!(decisions.is_some_and(|text| !text.is_empty()), "{printed}");
@@ -1017,6 +1018,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         resting.contains(&format!("may not answer:\nN-0001 (manager) {disk}\n")),
         "{resting}"
     );
+    assert_eq!(resting.matches(WRONG).count(), 1, "{resting}");
     let lock = desk.recall(&["where does the lock of the lane live"], false)?;
     assert!(
         lock.contains("may not answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"),
@@ -1028,6 +1030,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         ("P-0002", "No note names it.\n".to_owned()),
     ] {
         let printed = desk.recall(&[unknown], false)?;
+        assert!(!printed.contains(WRONG), "{printed}");
         assert!(printed.ends_with(&format!("\n\n{said}")), "{printed}");
     }
     Ok(())

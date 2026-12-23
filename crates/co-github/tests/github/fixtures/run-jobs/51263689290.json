@@ -1,0 +1,49 @@
+{
+    "jobs": [
+        {
+            "completed_at": "2026-12-23T06:28:49Z",
+            "conclusion": "cancelled",
+            "id": 158351556188,
+            "name": "Lints and tests on macOS",
+            "run_attempt": 1,
+            "run_id": 51263689290,
+            "runner_id": 0,
+            "started_at": "2026-12-23T06:13:48Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-23T06:43:50Z",
+            "conclusion": "cancelled",
+            "id": 158359720466,
+            "name": "Lints and tests on macOS, second try (Lints and tests on macOS, macos, macos-15, universal-apple-...",
+            "run_attempt": 1,
+            "run_id": 51263689290,
+            "runner_id": 0,
+            "started_at": "2026-12-23T06:28:50Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-23T06:47:18Z",
+            "conclusion": "success",
+            "id": 158367959283,
+            "name": "Lints and tests on macOS, third try (Lints and tests on macOS, macos, macos-15, universal-apple-d...",
+            "run_attempt": 1,
+            "run_id": 51263689290,
+            "runner_id": 1000007650,
+            "started_at": "2026-12-23T06:43:53Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-23T06:47:27Z",
+            "conclusion": "success",
+            "id": 158369866799,
+            "name": "macos",
+            "run_attempt": 1,
+            "run_id": 51263689290,
+            "runner_id": 1000007659,
+            "started_at": "2026-12-23T06:47:23Z",
+            "status": "completed"
+        }
+    ],
+    "total_count": 4
+}

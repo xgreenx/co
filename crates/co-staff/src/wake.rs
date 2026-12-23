@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Exited, HOST_SESSION, Home};
+use co_core::{Exited, HOST_SESSION, Home, WakeServers};
 use co_session::summon::Summon;
 use co_store::store::Store;
 use co_sys::NewSession;
@@ -131,6 +131,8 @@ pub struct Resume {
     pub folder: PathBuf,
     /// The home whose claude and session profile the wake starts with.
     pub home: Home,
+    /// The tool servers each wake is handed.
+    pub servers: WakeServers,
     /// The watcher's environment, of which a wake keeps [`KEPT`].
     pub env: Vec<(OsString, OsString)>,
     /// How long a wake runs before it is stopped.
@@ -150,7 +152,7 @@ impl Resume {
     ) -> Result<Option<String>, WakeError> {
         FileName::of(wake.member)
             .ok_or_else(|| WakeError::Failed(format!("{:?} is no member id a wake prints under", wake.member)))?;
-        let flags = Profile::flags(store, wake.member, &self.home)
+        let flags = Profile::flags(store, wake.member, &self.home, &self.servers)
             .map_err(|e| WakeError::Failed(format!("the session profile of {} did not read: {e}", wake.member)))?;
         let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
         let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());

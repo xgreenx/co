@@ -725,7 +725,7 @@ impl Pushed {
 #[test]
 fn a_run_on_main_passed_when_its_gate_did() {
     const TESTS: &str = "Tests on Linux";
-    let cases: [&[(u64, &str, bool, &str)]; 2] = [
+    let cases: [&[(u64, &str, bool, &str)]; 3] = [
         &[
             (1, TESTS, false, "cancelled"),
             (1, "Tests on Linux, second try", true, "success"),
@@ -735,6 +735,13 @@ fn a_run_on_main_passed_when_its_gate_did() {
             (1, TESTS, true, "failure"),
             (1, "ci", true, "failure"),
             (2, TESTS, true, "success"),
+            (2, "ci", true, "success"),
+        ],
+        &[
+            (1, TESTS, true, "failure"),
+            (1, "ci", true, "failure"),
+            (2, TESTS, false, "cancelled"),
+            (2, "Tests on Linux, second try", true, "success"),
             (2, "ci", true, "success"),
         ],
     ];
@@ -823,16 +830,14 @@ fn a_commit_that_has_not_passed_on_macos_is_built_and_said() {
                 s.run(MACOS).conclusion = None;
             },
         ),
-        ("no machine", Some("the newest run: no machine"), |s| {
-            s.tries(
-                MACOS,
-                &[
-                    (1, MAC, false, "cancelled"),
-                    (1, "macos", false, "skipped"),
-                    (1, "No macOS machine came", true, "success"),
-                ],
-            );
-        }),
+        (
+            "no machine",
+            Some("the newest run: no machine came, nothing was tested"),
+            |s| {
+                s.tries(MACOS, &[(1, MAC, false, "cancelled"), (1, "macos", false, "skipped")]);
+                s.run(MACOS).conclusion = Some(Conclusion::Failure);
+            },
+        ),
         ("none", Some("the newest run: none"), |s| {
             s.runs().retain(|run| run.id != MACOS);
         }),

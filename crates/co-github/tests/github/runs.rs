@@ -1,7 +1,7 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, RunEvent, RunStand, RunStatus};
+use co_github::{ActionsRun, Conclusion, Gate, GitHub, GitHubError, JobAttempt, RunEvent, RunStand, RunStatus, Tested};
 
 use crate::{repo, sha};
 
@@ -191,6 +191,39 @@ mod jobs {
         let argv = &script.calls()[0];
         assert!(argv.contains(&"repos/o/r/actions/runs/5/jobs?filter=all&per_page=100".to_owned()));
         assert!(argv.contains(&"--paginate".to_owned()));
+    }
+
+    /// GitHub's answers for four runs of this repository's macOS workflow, cut to a job's name, times and end.
+    /// Break: count a job cancelled on its machine as given up, or a run without jobs as one without a machine.
+    #[test]
+    fn a_runs_jobs_say_what_became_of_its_tests() {
+        let cases = [
+            (
+                "two tries were given up and the third passed",
+                include_str!("fixtures/run-jobs/51263689290.json"),
+                Tested::Passed,
+            ),
+            (
+                "three tries were given up",
+                include_str!("fixtures/run-jobs/51236801451.json"),
+                Tested::NoMachine,
+            ),
+            (
+                "the time limit cut the tests off",
+                include_str!("fixtures/run-jobs/51264710235.json"),
+                Tested::Red("Lints and tests on macOS".to_owned()),
+            ),
+            (
+                "a newer push came before it started",
+                include_str!("fixtures/run-jobs/51240823502.json"),
+                Tested::Open,
+            ),
+        ];
+        for (case, answer, tested) in cases {
+            let script = ScriptedGh::new(&[Answer::ok(answer)]);
+            let jobs = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
+            assert_eq!(Gate("macos").tested(1, &jobs), tested, "{case}");
+        }
     }
 
     #[test]

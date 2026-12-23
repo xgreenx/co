@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use co_core::company::REPOSITORY;
-use co_core::{Approvals, Command, CommandRunner, DecisionId, Env, PullRequestRef, RunError};
+use co_core::{Approvals, ClosedTasks, Command, CommandRunner, DecisionId, Env, PullRequestRef, RunError};
 use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
 use co_ledger::decisions::{Decision, Ledger};
@@ -220,6 +220,8 @@ pub struct World<'w> {
     pub github: &'w dyn GitHub,
     /// The patterns of a credential: an answer that holds one is refused.
     pub approvals: &'w Approvals,
+    /// The tasks whose decisions stay with their members.
+    pub closed: ClosedTasks,
     /// What runs git and the commands.
     pub runner: &'w dyn CommandRunner,
     /// The co whose help is read.
@@ -422,11 +424,11 @@ impl World<'_> {
             for decision in &newest {
                 let older = ledger.replaced(decision.id);
                 if decision.id == wanted {
-                    lines.push(Self::said(decision, "holds"));
+                    lines.push(self.said(decision, "holds"));
                 } else if older.iter().any(|one| one.id == wanted) {
-                    lines.push(Self::said(decision, &format!("holds, in place of {wanted}")));
+                    lines.push(self.said(decision, &format!("holds, in place of {wanted}")));
                 } else if decision.settles.contains(id.as_str()) {
-                    lines.push(Self::said(decision, &format!("names {wanted}")));
+                    lines.push(self.said(decision, &format!("names {wanted}")));
                 }
             }
         }
@@ -438,12 +440,13 @@ impl World<'_> {
             lines.extend(
                 newest
                     .iter()
+                    .filter(|decision| decision.kept_by(&self.closed).is_none())
                     .filter(|decision| {
                         let text = format!("{} {}", decision.words, decision.settles).to_lowercase();
                         words.iter().all(|word| text.contains(word.as_str()))
                     })
                     .take(DECISIONS)
-                    .map(|decision| Self::said(decision, "holds")),
+                    .map(|decision| self.said(decision, "holds")),
             );
         }
         match asked.id.is_none() && asked.words.is_none() {
@@ -452,8 +455,15 @@ impl World<'_> {
         }
     }
 
-    /// A decision whole: the owner's words, and what they settle.
-    fn said(decision: &Decision, state: &str) -> String {
+    /// A decision whole: the owner's words, and what they settle. One that stays with a task's members gives its id and
+    /// `state` alone.
+    fn said(&self, decision: &Decision, state: &str) -> String {
+        if let Some(task) = decision.kept_by(&self.closed) {
+            return format!(
+                "{} ({state}; left out: it stays with the members of {task})",
+                decision.id
+            );
+        }
         let folded = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         format!(
             "{} ({state}), said {}: \"{}\" Settles: {}",

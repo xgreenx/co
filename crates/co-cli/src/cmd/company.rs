@@ -21,7 +21,7 @@ use co_core::{
 use co_github::{Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
-use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, SentTo, StandsRoute};
+use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::{Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop};
@@ -34,7 +34,7 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{AskAgain, Attempt, MergeRequest};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
-use co_review::verdict::Judgment;
+use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
@@ -632,6 +632,22 @@ impl VerdictArgs {
             Subject::PullRequest(pr) => Some(pr),
             Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         };
+        let mut words = Vec::new();
+        for id in typed.iter().flat_map(Findings::decided) {
+            let named = id
+                .parse::<MessageId>()
+                .map_err(|e| Refusal::new(format!("--findings: decided: {e}")))?;
+            let message = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?.message;
+            let Sender::Member(from) = message.envelope.sender else {
+                return Err(Refusal::new(format!(
+                    "{id} is from no member: name the team lead's message"
+                )));
+            };
+            words.push(Word {
+                id: id.to_owned(),
+                from,
+            });
+        }
         let subject = self.subject.to_string();
         let config = place.config()?;
         let live = match (pr, &self.sha) {
@@ -654,6 +670,7 @@ impl VerdictArgs {
             text: text.as_deref(),
             live: live.as_ref(),
             typed: typed.as_ref(),
+            words: &words,
             clone: self.clone.as_deref(),
         })?;
         let recorded = task

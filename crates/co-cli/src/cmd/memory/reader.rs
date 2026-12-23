@@ -61,6 +61,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             store: self.company.reader()?,
             github,
             approvals: &self.company.config()?.approvals,
+            closed: self.company.build().closed_tasks()?,
             runner: &self.runner,
             co: home.co(),
             env: self.company.env().clone(),
