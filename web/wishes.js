@@ -4,18 +4,19 @@ import { called, el, prLink } from './dom.js'
 
 /** @import { Parts, Task, Wish } from './answers.js' */
 
-/** The states in the order a wish goes through them. */
-const STATES = ['wished', 'planned', 'in work', 'with you', 'live', 'done']
+/** The states in the heading's order: what the owner can act on, then the way of a wish. The list may say others. */
+const STATES = ['with you', 'wished', 'planned', 'in work', 'built', 'live', 'done', 'dropped']
 
-/** The state's own word: a dropped one says why behind it. @param {Wish} wish */
+/** The state's own word: the detail stands behind it. @param {Wish} wish */
 const word = ({ state }) => state.split(':')[0]
 
 /** How many wishes stand where. @param {Wish[]} wishes */
 function sum(wishes) {
   const words = wishes.map(word)
-  const others = [...new Set(words)].filter((one) => !STATES.includes(one))
-  return [...STATES, ...others]
-    .map((state) => ({ state, count: words.filter((one) => one === state).length }))
+  return [
+    ...STATES.map((state) => ({ state, count: words.filter((one) => one === state).length })),
+    { state: 'in other words', count: words.filter((one) => !STATES.includes(one)).length },
+  ]
     .filter(({ count }) => count)
     .map(({ state, count }) => `${count} ${state}`)
     .join(', ')
@@ -33,11 +34,12 @@ function differs({ state, written }) {
  */
 function line(wish, tasks) {
   const { number, what, said, state, rows, lost, prs } = wish
-  const done = rows.filter((row) => row.state === 'done').length
+  const kept = rows.filter((row) => row.state !== 'dropped')
+  const done = kept.filter((row) => row.state === 'done').length
   const task = (/** @type {string} */ id) => called(tasks.find((one) => one.id === id) ?? { id, title: null })
   const words = [
     ...(what ? [what] : []),
-    ...(rows.length ? [`${done} of ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} done.`] : []),
+    ...(kept.length ? [`${done} of ${kept.length} ${kept.length === 1 ? 'row' : 'rows'} done.`] : []),
     ...differs(wish),
     ...lost.map((one) => `No plan has its row ${one.row} of ${task(one.task)}.`),
   ]

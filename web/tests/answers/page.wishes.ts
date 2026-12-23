@@ -39,10 +39,15 @@ export const wishes: Wishes = {
     }),
     wish(2, 'Stops by the sea', 'in work', {
       written: 'in work',
-      rows: [{ task: 'T-0002', row: 'Stops', state: 'done' }],
+      rows: [
+        { task: 'T-0002', row: 'Stops', state: 'done' },
+        { task: 'T-0002', row: 'Ferry', state: 'dropped' },
+      ],
     }),
     wish(3, 'A second colour', 'with you', { lost: [{ task: 'T-0001', row: 'Colour' }] }),
     wish(4, 'A paper catalogue', 'dropped: nobody asked for one'),
+    wish(5, 'Gift cards', 'built: the till takes them from Monday on'),
+    wish(6, 'A bell at the door', 'hangs since 2 May, 21:30, and rings'),
   ],
   unread: 0,
 }

@@ -5,7 +5,7 @@ test('each wish stands under its heading with how far it is', async ({ company, 
   await page.getByRole('link', { name: 'Wishes' }).click()
   const view = page.getByRole('region', { name: 'Wishes' })
   await expect(view.getByRole('heading')).toHaveText([
-    '2 in work, 1 with you, 1 live, 1 dropped',
+    '1 with you, 2 in work, 1 built, 1 live, 1 dropped, 1 in other words',
     'What you do on the page',
     'The shop',
   ])
@@ -15,19 +15,22 @@ test('each wish stands under its heading with how far it is', async ({ company, 
     'in work2. Stops by the sea1 of 1 row done. Every row is done, and nobody has called it live yet.',
     'with you3. A second colourNo plan has its row Colour of Garden shop.',
     'dropped: nobody asked for one4. A paper catalogue',
+    'built: the till takes them from Monday on5. Gift cards',
+    'hangs since 2 May, 21:30, and rings6. A bell at the door',
   ])
   const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
   expect(wider).toBe(false)
   await page.screenshot({ path: info.outputPath('wishes.png'), fullPage: true })
 })
 
-test('the tabs stay on one row, with the open one in sight', async ({ company, page }) => {
-  await page.setViewportSize({ width: 390, height: 800 })
+for (const width of [390, 768]) test(`the tabs stay on one row inside a window ${width} wide, with the open one in sight`, async ({ company, page }) => {
+  await page.setViewportSize({ width, height: 800 })
   await company.open('/#wishes')
   const tab = page.getByRole('link', { name: 'Wishes' })
   await expect(tab).toBeInViewport({ ratio: 1 })
   const tops = await page.locator('.switch a').evaluateAll((tabs) => tabs.map((one) => one.getBoundingClientRect().top))
   expect(new Set(tops).size).toBe(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
 })
 
 test('wishes are read while their view is open, and a link keeps the focus', async ({ company, page }) => {

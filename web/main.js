@@ -213,7 +213,7 @@ function drawView() {
     const tab = byId(link)
     const opens = place === view && !tab.ariaCurrent
     tab.ariaCurrent = place === view ? 'page' : null
-    // On a phone the tabs are one row wider than the screen.
+    // In a narrow window the row of tabs is wider than the window.
     if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
   void load(view)
