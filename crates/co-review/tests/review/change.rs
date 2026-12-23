@@ -299,9 +299,146 @@ fn a_since_read_measures_its_step_and_the_whole_patch_from_where_the_head_left_t
         base_sha: &tip,
     };
     let measured = c.checkout().measure(&read)?;
-    assert_eq!(measured.size, c.checkout().tree_diff(&c.head, &later)?.len());
+    assert_eq!(measured.step.diff, c.checkout().tree_diff(&c.head, &later)?);
     assert_eq!(measured.whole, c.checkout().tree_diff(&c.base, &later)?.len());
-    assert!(measured.size < measured.whole, "{measured:?}");
+    assert!(measured.step.diff.len() < measured.whole, "{measured:?}");
+    Ok(())
+}
+
+/// A PR whose reviewer read `head`: `main` is the PR's branch and `trunk` its base, which has moved on.
+impl Clone {
+    /// Commits `text` as `name` on the base's branch, and the base's tip after it.
+    fn trunk(&self, name: &str, text: &str) -> Outcome<String> {
+        let path = self.path();
+        path.git(&["checkout", "-q", "-B", "trunk", &self.base])?;
+        path.put(name, text)?;
+        let tip = path.commit("the base moves on")?;
+        path.git(&["checkout", "-q", "main"])?;
+        Ok(tip)
+    }
+
+    /// Merges `other` into the PR, with `name` left holding `text` in the merge commit; the PR's head after it.
+    fn merge(&self, other: &str, name: &str, text: &str) -> Outcome<String> {
+        let path = self.path();
+        // It may conflict: the commit below settles it.
+        command(&path)
+            .args(["merge", "-q", "--no-ff", "--no-commit", other])
+            .output()?;
+        path.put(name, text)?;
+        path.commit("merge the base")
+    }
+
+    /// The step to `head` as a reviewer of the PR's first head reads it, the base's tip at `tip`.
+    fn step(&self, head: &str, tip: &str) -> Outcome<(Option<String>, String, String)> {
+        let read = SinceRead {
+            role: "developer",
+            since: &self.head,
+            head,
+            base_sha: tip,
+        };
+        let step = self.checkout().measure(&read)?.step;
+        Ok((step.merged, step.files, String::from_utf8(step.diff)?))
+    }
+
+    /// The whole difference between the reviewer's head and `head`, as `step` gives it.
+    fn unmerged(&self, head: &str) -> Outcome<(Option<String>, String, String)> {
+        let checkout = self.checkout();
+        let diff = checkout.tree_diff(&self.head, head)?;
+        Ok((None, checkout.files(&self.head, head)?, String::from_utf8(diff)?))
+    }
+}
+
+/// Break: start each step at the reviewer's last head.
+#[test]
+fn a_step_leaves_out_what_a_merge_of_the_base_brought() -> Outcome {
+    let c = Clone::new()?;
+    let tip = c.trunk("d.txt", "on the base\n")?;
+    c.merge(&tip, "d.txt", "on the base\n")?;
+    let head = c.later()?;
+    let (merged, files, diff) = c.step(&head, &tip)?;
+    assert_eq!((merged, files.as_str()), (Some(tip), "a.txt\n"));
+    assert!(diff.contains("+three\n") && !diff.contains("on the base"), "{diff}");
+    Ok(())
+}
+
+/// Break: diff from the merge commit in place of git's own merge.
+#[test]
+fn a_step_shows_a_line_the_merge_commit_added() -> Outcome {
+    let c = Clone::new()?;
+    let tip = c.trunk("d.txt", "on the base\n")?;
+    let head = c.merge(&tip, "d.txt", "on the base\nslipped in\n")?;
+    let (_, files, diff) = c.step(&head, &tip)?;
+    assert_eq!(files, "d.txt\n");
+    assert!(
+        diff.contains("+slipped in\n") && !diff.contains("+on the base"),
+        "{diff}"
+    );
+    Ok(())
+}
+
+/// Break: take the tree git writes with conflict markers.
+#[test]
+fn a_merge_that_conflicts_leaves_the_step_whole() -> Outcome {
+    let c = Clone::new()?;
+    let tip = c.trunk("a.txt", "one\nfrom the base\n")?;
+    let head = c.merge(&tip, "a.txt", "two\nfrom the base\n")?;
+    assert_eq!(c.step(&head, &tip)?, c.unmerged(&head)?);
+    Ok(())
+}
+
+/// A PR's own attributes could settle a conflict without a word. Break: drop `merge` from `ATTRIBUTES`.
+#[test]
+fn no_attribute_settles_a_conflict() -> Outcome {
+    let c = Clone::new()?;
+    let tip = c.trunk("a.txt", "one\nfrom the base\n")?;
+    let head = c.merge(&tip, "a.txt", "two\none\nfrom the base\n")?;
+    c.path().put(".git/info/attributes", "*.txt merge=union\n")?;
+    c.path().put(".gitattributes", "*.txt merge=union\n")?;
+    assert_eq!(c.step(&head, &tip)?, c.unmerged(&head)?);
+    Ok(())
+}
+
+/// Lines of a branch that never reached the base were read by nobody. Break: take the merge commit's second parent for
+/// the base's.
+#[test]
+fn a_merge_of_another_branch_leaves_the_step_whole() -> Outcome {
+    let c = Clone::new()?;
+    let other = c.trunk("d.txt", "on no base\n")?;
+    let head = c.merge(&other, "d.txt", "on no base\n")?;
+    let step = c.step(&head, &c.base)?;
+    assert!(step.2.contains("+on no base\n"), "{}", step.2);
+    assert_eq!(step, c.unmerged(&head)?);
+    Ok(())
+}
+
+/// The clone here lost the file both sides changed, as it was before. Break: pass git's failure on.
+#[test]
+fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    let lines = |first: &str, last: &str| format!("{first}\n{}{last}\n", "between\n".repeat(20));
+    path.git(&["checkout", "-q", "--detach", &c.base])?;
+    path.put("e.txt", &lines("one", "one"))?;
+    let fork = path.commit("the fork")?;
+    path.put("e.txt", &lines("one", "the base"))?;
+    let tip = path.commit("the base moves on")?;
+    path.git(&["checkout", "-q", "--detach", &fork])?;
+    path.put("e.txt", &lines("the PR", "one"))?;
+    let read = path.commit("the PR")?;
+    path.git(&["merge", "-q", "--no-edit", &tip])?;
+    let head = path.git(&["rev-parse", "HEAD"])?.trim().to_owned();
+    let since = SinceRead {
+        role: "developer",
+        since: &read,
+        head: &head,
+        base_sha: &tip,
+    };
+    assert_eq!(c.checkout().measure(&since)?.step.merged, Some(tip.clone()));
+    let blob = path.git(&["rev-parse", &format!("{fork}:e.txt")])?;
+    let (folder, file) = blob.trim().split_at(2);
+    fs::remove_file(path.join(".git/objects").join(folder).join(file))?;
+    let step = c.checkout().measure(&since)?.step;
+    assert_eq!((step.merged, step.diff), (None, c.checkout().tree_diff(&read, &head)?));
     Ok(())
 }
 
