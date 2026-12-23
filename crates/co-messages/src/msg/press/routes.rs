@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Begun, NotPressed, Pressing};
 use crate::answer::{Answer, Asking};
-use crate::button::list::PressedList;
+use crate::button::list::{NotNow, PressedList};
 use crate::button::{Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
 
@@ -78,14 +78,14 @@ impl Presses {
         self.pressing.run_list(list);
     }
 
-    /// Writes down what `sent` of `browser` asks for and starts it; none for a list that is gone by the answer.
-    fn take(&self, browser: &Browser, sent: &Sent) -> Result<Option<Became>, NotPressed> {
+    /// Writes down what `sent` of `browser` asks for and starts it.
+    fn take(&self, browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
         let (begun, list) = match sent {
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;
                 let stand = begun.stand();
                 self.run(Some(begun), None);
-                return Ok(Some(Became::One(stand)));
+                return Ok(Became::One(stand));
             }
             Sent::GoOn { list, press } => (Some(self.pressing.go_on(*list, press, browser)?), *list),
             Sent::PressList(press) => (None, self.pressing.press_list(press, browser)?),
@@ -98,9 +98,9 @@ impl Presses {
                 (None, *list)
             }
         };
-        let became = self.pressing.list(list).map(|kept| Became::List(kept.list));
+        let kept = self.pressing.list(list);
         self.run(begun, Some(list));
-        Ok(became)
+        Ok(Became::List(kept.ok_or(NotNow::Ended)?.list))
     }
 
     /// Starts `begun`, then runs list `list`, on a thread of its own.
@@ -130,11 +130,9 @@ impl Serves for Presses {
         let Some(browser) = self.door.press(&pass)? else {
             return Ok(None);
         };
-        Ok(self.take(&browser, &sent).unwrap_or_else(|why| {
-            Some(Became::Not {
-                refused: self.pressing.told(&why),
-            })
-        }))
+        Ok(Some(self.take(&browser, &sent).unwrap_or_else(|why| Became::Not {
+            refused: self.pressing.told(&why),
+        })))
     }
 }
 
