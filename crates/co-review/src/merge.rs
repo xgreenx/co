@@ -183,9 +183,9 @@ impl State {
         let points = (!points.is_empty()).then(|| format!("open points of the repo's people:\n{}", points.trim_end()));
         let objections = self.objections(seen);
         let objections = objections.map(|reviewers| format!("changes asked, with no verdict since: {reviewers}"));
-        // GitHub gives no time for a check that still runs, nor for a failure it does not name: any look read those.
-        let checks = self.owed_checks().filter(|_| match self.standing.ci.last_failed {
-            Some(failed) => !seen(failed),
+        // Any look read a check GitHub gives no time for.
+        let checks = self.owed_checks().filter(|_| match self.standing.ci.last_owed {
+            Some(owed) => !seen(owed),
             None => read.is_none(),
         });
         let owed = [points, objections, checks];
@@ -203,6 +203,11 @@ impl State {
             .map(String::as_str)
             .collect();
         match ci.state {
+            _ if !failed.is_empty() && !ci.running.is_empty() => Some(format!(
+                "failed checks: {}; still running: {}",
+                failed.join(", "),
+                ci.running.join(", ")
+            )),
             _ if !failed.is_empty() => Some(format!("failed checks: {}", failed.join(", "))),
             _ if ci.red() => Some("the checks failed, and GitHub names none".to_owned()),
             Some(RollupState::Pending | RollupState::Expected) => Some("checks still running".to_owned()),

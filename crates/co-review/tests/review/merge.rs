@@ -344,21 +344,27 @@ fn a_persons_point_newer_than_the_last_approval_stops_the_merge_until_read() -> 
     Ok(())
 }
 
-/// Break: pass a check that failed after the look.
+/// Breaks, each in turn: pass a check that failed after the look, or one that started after it.
 #[test]
 fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_does_not() -> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();
     let red = |refused: bool, ended: Option<&str>| {
-        let last_failed = ended.map(str::parse).transpose()?;
+        let owed = ended.map(str::parse).transpose()?;
         with(|ci, merge, _| {
             merge.status = MergeStatus::Unstable;
             ci.state = Some(RollupState::Failure);
             ci.failing = vec!["lint".to_owned()];
-            ci.last_failed = last_failed;
+            ci.last_owed = owed;
             ci.refused = ci.failing.iter().filter(|_| refused).cloned().collect();
         })
     };
-    let running = with(|ci, _, _| ci.state = Some(RollupState::Pending))?;
+    let running = |started: Option<&str>| {
+        let owed = started.map(str::parse).transpose()?;
+        with(|ci, _, _| {
+            ci.state = Some(RollupState::Pending);
+            ci.last_owed = owed;
+        })
+    };
     let why = Merge {
         desk: &desk,
         github: &red(false, None)?,
@@ -369,7 +375,7 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
     assert!(why.contains("failed checks: lint"), "{why}");
     let why = Merge {
         desk: &desk,
-        github: &running,
+        github: &running(None)?,
         read: None,
     }
     .by("manager")?
@@ -393,18 +399,20 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
         .by("manager")?
         .is_ok()
     );
-    for (ended, merges) in [(BETWEEN, true), (LATER, false)] {
-        let merged = Merge {
-            desk: &desk,
-            github: &red(false, Some(ended))?,
-            read: Some(LATER.parse()?),
+    for (at, merges) in [(BETWEEN, true), (LATER, false)] {
+        for github in [red(false, Some(at))?, running(Some(at))?] {
+            let merged = Merge {
+                desk: &desk,
+                github: &github,
+                read: Some(LATER.parse()?),
+            }
+            .by("manager")?;
+            assert_eq!(merged.is_ok(), merges, "{at}: {merged:?}");
         }
-        .by("manager")?;
-        assert_eq!(merged.is_ok(), merges, "{ended}: {merged:?}");
     }
     let read = Merge {
         desk: &desk,
-        github: &running,
+        github: &running(None)?,
         read: Some(LATER.parse()?),
     };
     assert!(read.by("manager")?.is_ok());

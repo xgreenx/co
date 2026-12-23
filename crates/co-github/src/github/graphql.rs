@@ -340,6 +340,7 @@ enum Context {
         name: String,
         #[serde(default, deserialize_with = "Conclusion::uppercase")]
         conclusion: Option<Conclusion>,
+        started_at: Option<Stamp>,
         completed_at: Option<Stamp>,
     },
     StatusContext {
@@ -394,6 +395,16 @@ impl Context {
             Self::StatusContext { created_at, .. } => created_at,
         };
         ended.map(|stamp| stamp.0)
+    }
+
+    /// Since when it is owed: a check that failed since it ended, one that runs since it started; none for one that
+    /// passed.
+    fn owed(&self) -> Option<At> {
+        match self {
+            _ if self.passed() => None,
+            Self::CheckRun { started_at, .. } if !self.failed() => started_at.map(|stamp| stamp.0),
+            _ => self.ended(),
+        }
     }
 
     fn failed(&self) -> bool {
@@ -482,7 +493,7 @@ impl Ci {
             failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
             refused: first_of_each(contexts.iter().filter(|c| refused(c)).map(Context::name)),
             failed: failed().min(),
-            last_failed: failed().max(),
+            last_owed: contexts.iter().filter(|c| !refused(c)).filter_map(Context::owed).max(),
             cancelled: first_of_each(
                 contexts
                     .iter()
