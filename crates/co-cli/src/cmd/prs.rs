@@ -15,7 +15,8 @@ use crate::{Checked, Command as CliCommand, Context};
 /// How long the call waits: past the daemon's first read of every PR, and within the board's 60 s.
 const ANSWER: Duration = Duration::from_secs(50);
 
-/// `co prs --json`: reads the PRs' links on standard input as `{"prs": [<link>, …]}` and prints the version-1 document.
+/// `co prs --json`: reads the PRs' links on standard input as `{"prs": [<link>, …]}` and prints the version-1 document;
+/// with `"titles": true` beside them, each PR's title too.
 #[derive(Debug, Args)]
 pub struct PrsArgs {
     /// Print the document as JSON, its one form.
