@@ -102,6 +102,7 @@ fn github(ci: Ci) -> FakeGitHub {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     };
     FakeGitHub {
@@ -138,6 +139,10 @@ impl Carries for MainMerged {
     }
 
     fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
+    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
@@ -443,6 +448,7 @@ fn a_merged_pr_drops() {
                 state: PrState::Merged,
                 stacked_on: None,
                 into_default: true,
+                by_itself: false,
                 methods: ALL_METHODS,
             },
         )]
