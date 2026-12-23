@@ -23,6 +23,8 @@ const SETTINGS: &str = ".claude/settings.json";
 const LEADS: [char; 7] = ['=', '@', ':', ',', '<', '>', '('];
 /// The programs that change or remove each file they name.
 const CHANGERS: [&str; 6] = ["mv", "rm", "rmdir", "touch", "truncate", "unlink"];
+/// The programs that take the text of a message as an option.
+const SPEAKERS: [&str; 3] = ["co", "gh", "git"];
 /// The programs whose first bare argument is a pattern.
 const SEARCHERS: [&str; 4] = ["egrep", "grep", "rg", "ugrep"];
 /// A path in quotes, in code.
@@ -174,10 +176,11 @@ impl Look<'_> {
             return Some(named);
         }
         let mut searches = SEARCHERS.contains(&ran.program.as_str());
+        let speaks = SPEAKERS.contains(&ran.program.as_str());
         let mut before = "";
         for word in &ran.args {
             let said = SAYS.contains(&mem::replace(&mut before, word));
-            if said && !ran.interprets() || !word.starts_with('-') && mem::take(&mut searches) {
+            if speaks && said || !word.starts_with('-') && mem::take(&mut searches) {
                 // The text of a message, or a pattern.
                 continue;
             }
