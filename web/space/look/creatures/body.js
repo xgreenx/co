@@ -190,6 +190,7 @@ export class Body {
             at[0],
             [kind, t, lag],
             [k / sides, bands * t],
+            [0, 0, 0, r * Math.max(1, flat)],
           )
         })
       })
