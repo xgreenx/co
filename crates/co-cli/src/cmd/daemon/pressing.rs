@@ -10,13 +10,11 @@ use co_command::ghapp::{App, AppConfig, Mint as _};
 use co_core::{Acts, ActsError, Approvals, Build, Config, Doer, PullRequestRef, Refusal, Repo, SystemClock, WATCHER};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers, Gh, Known, Programs, Seen};
 use co_messages::button::fixed::Look;
-use co_messages::door::Door;
 use co_messages::members::Staff as _;
 use co_messages::messages::room::Room;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_messages::queue::HeldPr;
-use co_messages::word::WordMail;
 use co_review::company::Company;
 use co_review::holds::Holds;
 use co_store::roster::Session;
@@ -127,20 +125,15 @@ impl Looks for LiveLooks {
 }
 
 impl Daemon {
-    /// What takes the presses and the words of the browsers that `door` let in, for the company's daemon alone: one over
-    /// a copy of the store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub fn presses(&self, room: &Arc<Room>, github: &Arc<Gh>, door: &Arc<Door>, words: WordMail) -> Option<Presses> {
+    /// What the page's buttons do, for the company's daemon alone: one over a copy of the store must start nothing on
+    /// GitHub. None, with an error in the log, where nobody can tell who does an act.
+    pub fn buttons(&self, room: &Arc<Room>, github: &Arc<Gh>) -> Option<Pressing> {
         if !self.company {
             return None;
         }
-        let pressing = self.pressing(room, github);
-        let pressing =
-            pressing.inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"));
-        Some(Presses {
-            door: Arc::clone(door),
-            pressing: pressing.ok()?,
-            words: Arc::new(words),
-        })
+        self.pressing(room, github)
+            .inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"))
+            .ok()
     }
 
     fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>) -> Result<Pressing, ActsError> {

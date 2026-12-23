@@ -4,15 +4,15 @@
 use std::sync::Arc;
 use std::thread;
 
-use co_core::Refusal;
 use co_core::daemon::{Route, Serves};
+use co_core::{At, Refusal};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::{Begun, NotPressed, Pressing};
 use crate::answer::{Answer, Asking};
 use crate::button::list::{PressedList, ReadyList};
-use crate::button::{Sent, Stand};
+use crate::button::{Mark, Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
 use crate::word::{WordMail, Worded};
 
@@ -34,8 +34,13 @@ pub enum Became {
     One(Stand),
     /// How far the list came.
     List(PressedList),
-    /// What the owner's word became.
+    /// What the owner's word became, or why nothing goes from the disk.
     Word(Worded),
+    /// Things go from the disk.
+    Freeing {
+        /// When that began.
+        freeing: At,
+    },
 }
 
 /// The owner presses a button or several, says how a list goes on, or says a word; none for a pass that no browser holds.
@@ -68,6 +73,13 @@ pub enum NotTaken {
     Press(#[from] NotPressed),
 }
 
+/// What deletes from the machine's disk.
+pub trait FreesDisk: Send + Sync {
+    /// Begins to delete what the owner read under `marks`, and answers when it began. While one run goes on, that one
+    /// answers.
+    fn free(&self, marks: &[Mark]) -> Result<At, Refusal>;
+}
+
 /// The presses of the browsers that the door let in.
 #[derive(Clone)]
 pub struct Presses {
@@ -77,6 +89,8 @@ pub struct Presses {
     pub pressing: Pressing,
     /// Where the owner's words go.
     pub words: Arc<WordMail>,
+    /// What deletes from the disk.
+    pub disk: Arc<dyn FreesDisk>,
 }
 
 impl Presses {
@@ -109,6 +123,12 @@ impl Presses {
         let begun = match sent {
             Sent::Ask { word } => return Ok(Some(Became::Word(self.words.ask(word)))),
             Sent::Word(form) => return Ok(Some(Became::Word(self.words.say(&browser.name.to_string(), form)))),
+            Sent::FreeDisk { marks } => {
+                return Ok(Some(match self.disk.free(marks) {
+                    Ok(freeing) => Became::Freeing { freeing },
+                    Err(why) => Became::Word(Worded::Refused(why.to_string())),
+                }));
+            }
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;
                 let stand = begun.stand();

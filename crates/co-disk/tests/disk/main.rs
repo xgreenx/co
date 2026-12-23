@@ -254,7 +254,6 @@ fn a_cache_goes_only_where_the_settings_name_it_plainly() {
     let mut home = Home::new();
     home.write("cache/crates/one", &"x".repeat(5000));
     let cache = |path: &str| Cache {
-        name: "downloads".to_owned(),
         path: path.into(),
         locks: Vec::new(),
     };

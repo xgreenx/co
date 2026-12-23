@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
 use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_disk::RunLog;
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
@@ -150,6 +151,20 @@ impl<'d> Routes<'d> {
         }
     }
 
+    /// The machine's disk: one for the page's look and for the press that deletes, so that both go by the same look.
+    fn disk(&self) -> DiskLooks {
+        DiskLooks::of(DiskLooker {
+            build: self.daemon.build.clone(),
+            home: self.daemon.home.path().to_owned(),
+            runner: Arc::new(System::default()),
+            clock: self.clock.clone(),
+            room: self.room.clone(),
+            store: Arc::clone(&self.daemon.store),
+            log: self.daemon.home.state_dir(&self.daemon.id).join(RunLog::FILE),
+            screens: self.screens.clone(),
+        })
+    }
+
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
     /// each, the listener's word of missed ones, which goes to `missing`, and `tally`'s; and the presses that its
     /// daemon goes on with.
@@ -166,11 +181,18 @@ impl<'d> Routes<'d> {
             self.hearing.clone(),
             self.clock.clone(),
         ));
-        let presses = self.daemon.presses(&self.room, &self.github, &door, self.word_mail());
+        let disk = self.disk();
+        let presses = self.daemon.buttons(&self.room, &self.github).map(|pressing| Presses {
+            door: Arc::clone(&door),
+            pressing,
+            words: Arc::new(self.word_mail()),
+            disk: Arc::new(disk.clone()),
+        });
         let mut handlers = self.events(arrived, Arc::new(news))?;
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(door, presses.clone()));
         handlers.extend(self.views());
+        handlers.push(Arc::new(disk));
         handlers.push(tally);
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         Ok((server, presses.map(|presses| Tended { presses, heard })))
@@ -432,13 +454,6 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             quiet: self.daemon.quiet_file(),
         };
-        let disk = DiskLooks::of(DiskLooker {
-            build: self.daemon.build.clone(),
-            home: self.daemon.home.path().to_owned(),
-            runner: Arc::new(System::default()),
-            clock: self.clock.clone(),
-            room: self.room.clone(),
-        });
         vec![
             Arc::new(setups),
             Arc::new(boards),
@@ -454,7 +469,6 @@ impl<'d> Routes<'d> {
             Arc::new(crews),
             Arc::new(open),
             Arc::new(switched),
-            Arc::new(disk),
             Arc::new(waits),
             Arc::new(words),
         ]

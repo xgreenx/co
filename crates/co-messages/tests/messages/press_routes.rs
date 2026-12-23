@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
+use co_core::{At, Refusal};
+use co_fixtures::tasks::AT;
 use co_messages::answer::Answer as _;
 use co_messages::button::list::ListStand;
-use co_messages::button::{Sent, Stand};
+use co_messages::button::{Mark, Sent, Stand};
 use co_messages::door::Pass;
-use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
+use co_messages::msg::press::routes::{Became, FreesDisk, FromBrowser, Presses};
 use co_messages::word::{Asked, Form, Word, Worded};
 
 use crate::door::{BOSS, Desk, asking, label};
@@ -19,6 +21,24 @@ struct Office {
     page: Page,
     desk: Desk,
     post: Post,
+}
+
+/// A disk that frees for one mark alone.
+struct Disk;
+
+impl Disk {
+    fn mark() -> Mark {
+        Mark::of(&"read").expect("a mark")
+    }
+}
+
+impl FreesDisk for Disk {
+    fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
+        match marks == [Disk::mark()] {
+            true => Ok(AT.parse().expect("a moment")),
+            false => Err(Refusal::new("an older look")),
+        }
+    }
 }
 
 impl Office {
@@ -35,6 +55,7 @@ impl Office {
             door: self.desk.door.clone(),
             pressing: self.page.pressing.clone(),
             words: Arc::clone(&self.post.mail),
+            disk: Arc::new(Disk),
         }
     }
 
@@ -208,6 +229,23 @@ fn a_refused_word_says_why_and_repeats_nothing_typed() {
     assert_eq!(became, Some(Became::Word(Worded::Refused(why))));
 }
 
+/// Breaks: begin for a pass that no browser holds; or keep the reason for a refusal from the page.
+#[test]
+fn the_disk_is_freed_for_the_owner_s_browser_alone_and_a_refusal_says_why() {
+    let office = Office::new();
+    let (look, press, _) = office.desk.inside("Safari");
+    let free = |mark: Mark| Sent::FreeDisk { marks: vec![mark] };
+    let freeing = AT.parse().expect("a moment");
+    assert_eq!(
+        office.takes(&press, free(Disk::mark())),
+        Some(Became::Freeing { freeing })
+    );
+    let why = Became::Word(Worded::Refused("an older look".to_owned()));
+    let older = Mark::of(&"before").expect("a mark");
+    assert_eq!(office.takes(&press, free(older)), Some(why));
+    assert_eq!(office.takes(&look, free(Disk::mark())), None);
+}
+
 /// Break: rename a field or a kind, and a page that stands open says nothing any more.
 #[test]
 fn a_word_and_its_answers_have_the_page_s_shape() {
@@ -216,6 +254,7 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
     let word = r#"{"says":"line","to":"me","text":"hello"}"#;
     for sent in [
         format!(r#"{{"send":"ask","word":{word}}}"#),
+        format!(r#"{{"send":"free_disk","marks":["{mark}"]}}"#),
         format!(r#"{{"send":"word","form":"{number}","word":{word},"mark":"{mark}"}}"#),
     ] {
         let read: Sent = serde_json::from_str(&sent).expect("a word");

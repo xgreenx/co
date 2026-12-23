@@ -158,7 +158,6 @@ fn a_cache_goes_once_nobody_fetches_into_it() {
     home.write("cache/crates/engine.crate", "a crate");
     home.write("cache/.lock", "");
     home.rules.caches = vec![Cache {
-        name: "crates".to_owned(),
         path: PathBuf::from("cache/crates"),
         locks: vec!["cache/.lock".into()],
     }];

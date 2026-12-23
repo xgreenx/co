@@ -1,4 +1,4 @@
-//! `disk.look`: what the page reads of the machine's disk, and what a new look reads.
+//! `disk.look`: what the page reads of the machine's disk, what a new look reads, and what a press deletes.
 
 use std::fs;
 use std::path::Path;
@@ -10,17 +10,22 @@ use std::time::{Duration, Instant};
 use co_core::daemon::Serves as _;
 use co_core::{Build, Command, CommandRunner, Done, RunError, System, SystemClock};
 use co_disk::KindName;
+use co_messages::button::Mark;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};
+use co_messages::msg::press::routes::FreesDisk as _;
 use co_page::disk::{AskDisk, DiskLooker, DiskLooks, DiskStands};
+use co_store::roster::{Change, FOLDER, Hold};
+use co_store::store::Store;
 use tempfile::TempDir;
+
+use crate::day::{LIST, Listed};
 
 /// The settings that let the cache go.
 const CACHE: &str = r#"
 repos = []
 clones = []
 [[caches]]
-name = "packages"
 path = "cache"
 "#;
 
@@ -58,6 +63,7 @@ impl CommandRunner for Machine {
 struct Page {
     home: TempDir,
     room: Arc<Room>,
+    store: Arc<Store>,
     looks: DiskLooks,
     go: Sender<()>,
 }
@@ -84,6 +90,9 @@ impl Page {
         let started = "2026-12-18T09:00:00+00:00".parse().expect("a moment");
         let mailroom = Mailroom::start(&home.path().join("messages"), &history, started).expect("a start");
         let room = Arc::new(Room::of(mailroom));
+        fs::write(company.join("build/page.toml"), LIST).expect("a list");
+        fs::create_dir_all(home.path().join("tasks")).expect("the store's folder");
+        let store = Arc::new(Store::folder(home.path().join("tasks")));
         let (go, wait) = mpsc::channel();
         let looks = DiskLooks::of(DiskLooker {
             build: Build::at(company.join("build")),
@@ -94,8 +103,17 @@ impl Page {
             }),
             clock: Arc::new(SystemClock),
             room: Arc::clone(&room),
+            store: Arc::clone(&store),
+            log: home.path().join("runs"),
+            screens: Arc::new(Listed(Build::at(company.join("build")))),
         });
-        Page { home, room, looks, go }
+        Page {
+            home,
+            room,
+            store,
+            looks,
+            go,
+        }
     }
 
     fn ask(&self, again: bool) -> DiskStands {
@@ -104,15 +122,28 @@ impl Page {
 
     /// The answer once a look that begins now is ready.
     fn looked(&self) -> DiskStands {
-        let before = self.room.moves(Part::Disk);
         self.go.send(()).expect("a machine");
         assert!(self.ask(true).looking);
+        self.settled()
+    }
+
+    /// The answer once neither a look nor a run goes on.
+    fn settled(&self) -> DiskStands {
         let deadline = Instant::now() + Duration::from_secs(30);
-        let ready = self
-            .room
-            .wait(deadline, |_| (self.room.moves(Part::Disk) > before).then_some(()));
-        ready.expect("the look's end");
-        self.ask(false)
+        let settled = |stands: &DiskStands| !stands.looking && stands.freeing.is_none();
+        let ready = self.room.wait(deadline, |_| Some(self.ask(false)).filter(settled));
+        ready.expect("the end")
+    }
+
+    fn has_package(&self) -> bool {
+        self.home.path().join("cache/package").exists()
+    }
+
+    /// Asserts that a press on `marks` is refused with `why`, and deletes nothing.
+    fn refuses(&self, marks: &[Mark], why: &str) {
+        let refused = self.looks.free(marks).expect_err("a refusal");
+        assert!(refused.to_string().contains(why), "{refused}");
+        assert!(self.has_package() && self.ask(false).freeing.is_none());
     }
 }
 
@@ -165,14 +196,8 @@ fn a_line_of_the_working_tree_alone_lets_nothing_go() {
 #[test]
 fn a_look_without_settings_says_why_it_failed() {
     let page = Page::open("caches = 1", CACHE, 0);
-    let before = page.room.moves(Part::Disk);
     page.ask(true);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let ended = page
-        .room
-        .wait(deadline, |_| (page.room.moves(Part::Disk) > before).then_some(()));
-    ended.expect("the look's end");
-    let stands = page.ask(false);
+    let stands = page.settled();
     assert_eq!(stands.looked_at, None);
     assert!(stands.failed.expect("a reason").contains("disk.toml"));
 }
@@ -184,5 +209,61 @@ fn all_stays_while_docker_does_not_answer() {
     let looked = page.looked();
     assert!(looked.docker_off);
     assert!(looked.kinds.iter().all(|kind| kind.goes.is_empty()));
-    assert!(page.home.path().join("cache/package").exists());
+    assert!(page.has_package());
+}
+
+/// Breaks: begin a second run at a second press; or show the page the old look once the run ended.
+#[test]
+fn a_press_deletes_what_was_read_once_and_a_new_look_follows() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let read = page.looked();
+    let marks = [read.kinds[1].mark.clone()];
+    let moves = page.room.moves(Part::Disk);
+    let began = page.looks.free(&marks).expect("a run");
+    assert!(page.room.moves(Part::Disk) > moves);
+    assert_eq!(page.ask(true).freeing, Some(began));
+    assert_eq!(page.looks.free(&marks).expect("the same run"), began);
+
+    // One go for the thing it deletes, one for the look.
+    page.go.send(()).expect("a machine");
+    page.go.send(()).expect("a machine");
+    let after = page.settled();
+    assert!(!page.has_package());
+    assert!(after.looked_at > read.looked_at && after.run_failed.is_none());
+    assert_eq!(after.kinds[1].things, 0);
+    let run = after.run.expect("a run");
+    assert!(run.ended.is_some());
+    assert_eq!((run.went[0].kind, run.went[0].things), (KindName::Caches, 1));
+}
+
+/// Breaks: go by a mark of other names than the last look's; have the mark cover a size; or delete while all work is
+/// stopped.
+#[test]
+fn a_press_on_other_things_or_under_a_stop_deletes_nothing() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let marks = [page.looked().kinds[1].mark.clone()];
+    fs::write(page.home.path().join("cache/another"), "x".repeat(9000)).expect("a package");
+    assert_eq!(page.looked().kinds[1].mark, marks[0]);
+    let other = Mark::of(&(KindName::Caches, ["another cache"])).expect("a mark");
+    page.refuses(&[other], "something else");
+    page.refuses(&[], "nothing is chosen");
+    let hold = Hold {
+        at: "2026-12-18T09:00:00+00:00".parse().expect("a moment"),
+        entry: "W-0001".to_owned(),
+        words: "Stop all work.".to_owned(),
+    };
+    let line = Change::from(hold).line().expect("a line");
+    let held = page.store.write(|write| write.add_lines(FOLDER, &[line], "held"));
+    held.expect("a hold");
+    page.refuses(&marks, "stopped");
+}
+
+/// Break: send a folder's name as it stands.
+#[test]
+fn a_folder_named_after_what_the_page_never_shows_has_no_name_there() {
+    let settings = CACHE.replace("\"cache\"", "\"T-0008\"");
+    let page = Page::open(&settings, &settings, 0);
+    fs::rename(page.home.path().join("cache"), page.home.path().join("T-0008")).expect("another name");
+    let looked = page.looked();
+    assert_eq!(looked.kinds[1].goes[0].name, "a name the page does not show");
 }
