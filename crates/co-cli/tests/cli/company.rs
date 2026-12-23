@@ -1583,17 +1583,12 @@ fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_read
     }
 }
 
-/// A misspelt task, link, subject, day, place or commit is refused as the command line is read, before any store is opened.
+/// A misspelt task, link or subject is refused as the command line is read, before any store is opened.
 ///
 /// Break: take one of them as text, and its misspelling reaches the store.
 #[test]
 fn a_misspelt_task_or_link_is_no_command() {
-    let decided = ["decision", "add", "--settles", "s", "--words", "w"];
-    let when = [&decided[..], &["--said", "today", "--source", "a.md:1"]].concat();
-    let place = [&decided[..], &["--said", "2026-12-18", "--source", "a.md"]].concat();
-    let brief = ["roles", "brief", "developer", "--task", "T-0001", "--name", "dev"];
-    let short = [&brief[..], &["--pin", "0a1b2c3"]].concat();
-    let cases: [(&[&str], &str); 11] = [
+    let cases: [(&[&str], &str); 7] = [
         (&["verdict", "t-0001", URL, "approve"], "not a task id"),
         (
             &["verdict", "T-0001", "http://github.com/o/r/pull/9", "approve"],
@@ -1607,10 +1602,6 @@ fn a_misspelt_task_or_link_is_no_command() {
         (&["pr", "link", "T-1", URL], "not a task id"),
         (&["pr", "diff", "9"], "not a PR link"),
         (&["pr", "link", "T-0001", URL, "--branch", "b"], "--head <HEAD>"),
-        (&when, "no date or time"),
-        (&place, "no file:line"),
-        (&short, "a full 40-character company commit"),
-        (&["roles", "sync", "--pin", &"0".repeat(40)], "--task <TASK>"),
     ];
     for (args, why) in cases {
         let refused = Line::try_parse_from(["co"].iter().chain(args))

@@ -590,7 +590,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "hook failed",
                 "hook prompt",
                 "hook write",
-                "hook triggers",
+                "hook triggers --transcript a.jsonl",
                 "gh-app token ada/company",
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
@@ -702,4 +702,37 @@ fn each_command_meets_the_queue_as_it_says() {
         .filter(|path| !met.contains(path))
         .collect();
     assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
+}
+
+/// A day, a place or a commit that does not read, and a pin with no task to keep it, are refused as the command line is
+/// read. Break: take one of them as text, and it reaches the ledger or the checkout.
+#[test]
+fn a_misspelt_day_place_or_pin_is_no_command() {
+    for (line, why) in [
+        (
+            "decision add --said today --source a.md:1 --settles s --words w",
+            "no date or time",
+        ),
+        (
+            "decision add --said 2026-12-18 --source a.md --settles s --words w",
+            "no file:line",
+        ),
+        ("remind add tomorrow ask", "invalid value 'tomorrow'"),
+        (
+            "roles brief developer --task T-0001 --name dev --pin 0a1b2c3",
+            "a full 40-character company commit",
+        ),
+        (
+            "roles show agents/developer.md --personality 0a1b2c3",
+            "invalid value '0a1b2c3'",
+        ),
+        (
+            "roles sync --pin 0123456789abcdef0123456789abcdef01234567",
+            "--task <TASK>",
+        ),
+    ] {
+        let refused = Words::try_parse_from(["co"].into_iter().chain(line.split(' ')));
+        let said = refused.err().map(|e| e.to_string());
+        assert!(said.as_ref().is_some_and(|said| said.contains(why)), "{line}: {said:?}");
+    }
 }
