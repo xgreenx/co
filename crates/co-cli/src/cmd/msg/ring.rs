@@ -15,7 +15,7 @@ use clap::Args;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, CompanySession, Config, Home, MANAGER, Pid, Refusal, SessionRecord, SessionRecords, Sessions,
-    StaffLimits, System, SystemClock,
+    StaffLimits, System, SystemClock, Wakes,
 };
 use co_messages::members::{KeptStaff, Members};
 use co_session::conversation::Reads;
@@ -40,9 +40,6 @@ const LOCK: &str = "ring.lock";
 
 /// The model a wake runs on.
 const WAKE_MODEL: &str = "claude-opus-5-6";
-
-/// Where each wake prints its result, `<member>.json`, in the watcher's folder.
-const WAKES: &str = "ring-wakes";
 
 /// `co msg ring`: rings and wakes members for the co daemon's messages until stopped; launchd keeps it running.
 #[derive(Debug, Args)]
@@ -70,7 +67,7 @@ impl Ring {
         let resume = Resume {
             co: home.co().display().to_string(),
             model: WAKE_MODEL.to_owned(),
-            folder: home.watcher().join(WAKES),
+            folder: Wakes::of(&home).0,
             home: home.clone(),
             env: std::env::vars_os().collect(),
             deadline: WAKE_DEADLINE,
