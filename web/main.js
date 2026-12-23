@@ -113,7 +113,7 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
-/** When the visit before this one ended. @type {string | undefined} */
+/** Since when the owner was away, as `arrive` tells it. @type {string | undefined} */
 let since
 /** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
 let day
