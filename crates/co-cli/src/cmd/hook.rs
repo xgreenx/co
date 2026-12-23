@@ -7,6 +7,7 @@
 //! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call
 //! them.
 
+pub mod call;
 pub mod failed;
 pub mod heard;
 pub mod lines;
@@ -14,7 +15,6 @@ pub mod mac;
 pub mod notes;
 pub mod post;
 pub mod refused;
-pub mod rules;
 pub mod settings;
 pub mod shell;
 pub mod triggers;

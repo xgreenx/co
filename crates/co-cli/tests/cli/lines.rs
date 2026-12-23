@@ -8,9 +8,9 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::hook::lines::Lines;
 use co_cli::cmd::hook::post::Conversation;
-use co_cli::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::hook::shell::{Ran, Then};
 use co_cli::cmd::hook::triggers::Table;
 use co_core::daemon::StoreId;
@@ -102,6 +102,7 @@ fn fired(call: &ToolCall) -> Vec<String> {
     let table = Table::of(&Build::compiled()).expect("the build's table");
     table
         .said_on(call, Path::new("/no/such/disk"))
+        .filter(|said| said.file.is_none())
         .map(|said| said.rule.to_owned())
         .collect()
 }
@@ -301,8 +302,58 @@ fn a_conversation_that_read_the_file_itself_gets_no_second_copy() {
     let cargo = shell("cargo check", "");
     assert!(desk.take("a", &refused).is_empty());
     assert_eq!(desk.take("a", &cargo).len(), 1);
-    assert!(desk.take("b", &cat).is_empty());
-    assert!(desk.take("b", &cargo).is_empty());
+    let read = ToolCall {
+        tool_name: "Read".to_owned(),
+        tool_input: ToolInput {
+            file_path: Some("/home/a/skills/rust/SKILL.md".to_owned()),
+            ..ToolInput::default()
+        },
+        ..ToolCall::default()
+    };
+    let skill = ToolCall {
+        tool_name: "Skill".to_owned(),
+        tool_input: ToolInput {
+            skill: Some("rust".to_owned()),
+            ..ToolInput::default()
+        },
+        ..ToolCall::default()
+    };
+    for (conversation, itself) in [("b", &cat), ("c", &read), ("d", &skill)] {
+        assert!(desk.take(conversation, itself).is_empty(), "{itself:?}");
+        assert!(desk.take(conversation, &cargo).is_empty(), "after {itself:?}");
+    }
+}
+
+/// Break: take any command that names the file; after `wc` the conversation never gets the text.
+#[test]
+fn a_command_that_names_the_file_without_showing_it_is_no_read() {
+    let desk = with_file("- No `unwrap`.\n");
+    let cargo = shell("cargo check", "");
+    for (at, command) in [
+        "cat ~/skills/other/SKILL.md",
+        "wc -c ~/skills/rust/SKILL.md",
+        "ls -l ~/skills/rust/SKILL.md",
+        "cat ~/skills/rust/SKILL.md | head -3",
+        "cat ~/skills/rust/SKILL.md > copy.md",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let conversation = format!("a-{at}");
+        assert!(desk.take(&conversation, &shell(command, "")).is_empty(), "{command}");
+        assert_eq!(desk.take(&conversation, &cargo).len(), 1, "after {command}");
+    }
+    let mut long = shell("cat ~/skills/rust/SKILL.md", "");
+    long.tool_response = Some(ToolResponse {
+        persisted_output_path: Some("/tool-results/b1.txt".to_owned()),
+        ..ToolResponse::default()
+    });
+    assert!(desk.take("b", &long).is_empty());
+    assert_eq!(
+        desk.take("b", &cargo).len(),
+        1,
+        "the conversation holds the output's start alone"
+    );
 }
 
 /// Break: take any path, or a trigger that brings no file; the table reads a file outside the home folder, or holds a
@@ -352,29 +403,6 @@ fn a_file_that_waits_lets_the_next_rule_speak() {
     let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
     let cargo = shell("cargo check", "");
     assert_eq!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()), ["next"]);
-}
-
-/// Names: the rule and the fixed code never speak both. Break: leave the fixed code speaking beside the rule.
-#[test]
-fn a_rule_that_says_the_file_is_known_for_its_role_alone() {
-    let desk = Desk::open(RULE.parse().expect("a table"));
-    let build = tempfile::tempdir().expect("a build");
-    fs::write(
-        build.path().join("triggers.toml"),
-        "[[rule]]\nname = \"rust\"\nroles = [\"developer\"]\nwhen = [\"rust\"]\n\
-         say = { live = true, line = \"The rules:\", file = \"~/skills/rust/SKILL.md\" }\n",
-    )
-    .expect("the table");
-    let build = Build::at(build.path());
-    let file = desk.home.path().join("skills/rust/SKILL.md");
-    let says = |role: &str, file: &Path| {
-        desk.lines().renew(CONVERSATION, Some(role)).expect("it starts over");
-        let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
-        desk.lines().says(&build, &conversation, file)
-    };
-    assert!(says("developer", &file));
-    assert!(!says(MANAGER, &file));
-    assert!(!says("developer", &file.with_file_name("OTHER.md")));
 }
 
 /// Break: leave `also` or `unless` unread; the text without the second word, or the one with the barred word, fires.
