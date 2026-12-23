@@ -4,7 +4,7 @@ use co_core::daemon::Serves as _;
 use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
-use co_github::{Ci, RollupState, Settlement};
+use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -60,6 +60,7 @@ impl Board {
         ] {
             let settlement = Settlement {
                 state,
+                title: title(url),
                 at: None,
                 by: String::new(),
                 branch: "t010-board-prs".into(),
@@ -134,9 +135,18 @@ fn checks(head: &str, state: Option<RollupState>) -> Ci {
     ci_at(head, state, "t010-board-prs", "main")
 }
 
-fn standing(state: PrState, ci: Checks, failing: &[&str]) -> Standing {
+/// The title of the PR at `url`; a stranger opened [`CLOSED`].
+fn title(url: &str) -> Title {
+    Title {
+        text: format!("The change of {url}"),
+        outside: url == CLOSED,
+    }
+}
+
+fn standing(state: PrState, title: Option<Title>, ci: Checks, failing: &[&str]) -> Standing {
     Standing {
         state,
+        title,
         ci,
         failing: failing.iter().map(|&name| name.to_owned()).collect(),
         since: None,
@@ -148,7 +158,7 @@ fn set(urls: &[&str]) -> Option<BTreeSet<String>> {
 }
 
 /// Every PR of a board is in one read of GitHub, the checks in a second for the open ones alone. Break: read each PR
-/// by itself, or read a merged PR's checks.
+/// by itself, read a merged PR's checks, or drop who wrote a title.
 #[test]
 fn a_board_s_prs_are_read_together() {
     let board = Board::open();
@@ -156,10 +166,22 @@ fn a_board_s_prs_are_read_together() {
     assert_eq!(board.asked(Batch::Settlements), set(&[URL, OPEN, MERGED, CLOSED]));
     assert_eq!(board.asked(Batch::Checks), set(&[URL, OPEN]));
     let prs = [
-        (pr(URL), standing(PrState::Open, Checks::Failing, &["Tests"])),
-        (pr(OPEN), standing(PrState::Open, Checks::Pending, &[])),
-        (pr(MERGED), standing(PrState::Merged, Checks::None, &[])),
-        (pr(CLOSED), standing(PrState::Closed, Checks::None, &[])),
+        (
+            pr(URL),
+            standing(PrState::Open, Some(title(URL)), Checks::Failing, &["Tests"]),
+        ),
+        (
+            pr(OPEN),
+            standing(PrState::Open, Some(title(OPEN)), Checks::Pending, &[]),
+        ),
+        (
+            pr(MERGED),
+            standing(PrState::Merged, Some(title(MERGED)), Checks::None, &[]),
+        ),
+        (
+            pr(CLOSED),
+            standing(PrState::Closed, Some(title(CLOSED)), Checks::None, &[]),
+        ),
     ];
     let expected = Document {
         v: VERSION,
@@ -177,11 +199,11 @@ fn the_document_prints_a_state_in_capitals() {
         (PrState::Merged, "MERGED"),
         (PrState::Closed, "CLOSED"),
     ] {
-        let stands = standing(state, Checks::None, &[]);
+        let stands = standing(state, None, Checks::None, &[]);
         let printed = serde_json::to_string(&stands).expect("a standing prints");
         assert_eq!(
             printed,
-            format!(r#"{{"state":"{word}","ci":"none","failing":[],"since":null}}"#)
+            format!(r#"{{"state":"{word}","title":null,"ci":"none","failing":[],"since":null}}"#)
         );
         assert_eq!(
             serde_json::from_str::<Standing>(&printed).expect("a standing reads"),
@@ -203,7 +225,10 @@ fn a_pr_its_task_records_as_merged_is_not_read() {
         .append(&board.task, &session("co-watch"), merged.into(), None);
     settled.expect("a settle");
     let document = board.draw(&[URL]);
-    assert_eq!(document.prs[&pr(URL)], standing(PrState::Merged, Checks::None, &[]));
+    assert_eq!(
+        document.prs[&pr(URL)],
+        standing(PrState::Merged, None, Checks::None, &[])
+    );
     assert_eq!(board.asked(Batch::Settlements), None);
 }
 

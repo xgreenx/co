@@ -6,7 +6,7 @@ use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Clock, PrState, PullRequestRef, Refusal};
-use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome};
+use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome, Title};
 use co_messages::members::KeptStaff;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, Serializer};
@@ -53,6 +53,8 @@ pub struct Standing {
     /// Open, merged or closed, printed in capitals: the board's document spells it as GitHub does.
     #[serde(serialize_with = "Standing::capitals")]
     pub state: PrState,
+    /// Its title; none for a PR answered from the store, which holds none.
+    pub title: Option<Title>,
     /// How its head's checks stand; none for a PR not open.
     pub ci: Checks,
     /// The name of each check that failed.
@@ -88,10 +90,11 @@ impl From<&Ci> for Checks {
 }
 
 impl Standing {
-    /// A PR in `state`, its head's checks as `ci` holds them.
-    fn of(state: PrState, ci: Option<&Ci>) -> Standing {
+    /// A PR in `state` under `title`, its head's checks as `ci` holds them.
+    fn of(state: PrState, title: Option<Title>, ci: Option<&Ci>) -> Standing {
         Standing {
             state,
+            title,
             ci: ci.map(Checks::from).unwrap_or_default(),
             failing: ci.map(|ci| ci.failing.clone()).unwrap_or_default(),
             since: None,
@@ -214,7 +217,7 @@ impl<G: GitHub> Prs<G> {
         };
         let told = settlements.into_iter().map(|(pr, settlement)| {
             let told = Told {
-                standing: Standing::of(settlement.state, checks.get(&pr)),
+                standing: Standing::of(settlement.state, Some(settlement.title), checks.get(&pr)),
                 head: settlement.head,
                 at,
             };
@@ -254,7 +257,7 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
             v: VERSION,
             prs: settled_asked
                 .into_iter()
-                .filter_map(|pr| Some((pr.clone(), Standing::of(*settled.get(pr)?, None))))
+                .filter_map(|pr| Some((pr.clone(), Standing::of(*settled.get(pr)?, None, None))))
                 .collect(),
             failed: None,
         };

@@ -638,11 +638,22 @@ pub struct Base {
     pub tip: String,
 }
 
+/// A PR's title, its opener's words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Title {
+    /// The words.
+    pub text: String,
+    /// Whether a stranger wrote them: none of the repo's own people, nor the App or the owner.
+    pub outside: bool,
+}
+
 /// How a PR settled on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settlement {
     /// Merged or closed.
     pub state: PrState,
+    /// Its title.
+    pub title: Title,
     /// When; None where GitHub gives no time.
     pub at: Option<At>,
     /// The login that merged it; empty for a close.
