@@ -9,7 +9,7 @@ use co_core::{At, Clock, PrState, PullRequestRef, Refusal};
 use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome};
 use co_messages::members::KeptStaff;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -50,7 +50,8 @@ pub struct Document {
 /// Where a PR stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Standing {
-    /// Open, merged or closed.
+    /// Open, merged or closed, printed in capitals: the board's document spells it as GitHub does.
+    #[serde(serialize_with = "Standing::capitals")]
     pub state: PrState,
     /// How its head's checks stand; none for a PR not open.
     pub ci: Checks,
@@ -95,6 +96,11 @@ impl Standing {
             failing: ci.map(|ci| ci.failing.clone()).unwrap_or_default(),
             since: None,
         }
+    }
+
+    /// `state` as the document prints it.
+    fn capitals<S: Serializer>(state: &PrState, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&state.to_string().to_uppercase())
     }
 }
 

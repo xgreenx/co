@@ -167,6 +167,27 @@ fn a_board_s_prs_are_read_together() {
     assert_eq!(document, expected);
 }
 
+/// Break: print the state in lowercase, as a task's log has it, and the board takes no PR for an open one.
+#[test]
+fn the_document_prints_a_state_in_capitals() {
+    for (state, word) in [
+        (PrState::Open, "OPEN"),
+        (PrState::Merged, "MERGED"),
+        (PrState::Closed, "CLOSED"),
+    ] {
+        let stands = standing(state, Checks::None, &[]);
+        let printed = serde_json::to_string(&stands).expect("a standing prints");
+        assert_eq!(
+            printed,
+            format!(r#"{{"state":"{word}","ci":"none","failing":[],"since":null}}"#)
+        );
+        assert_eq!(
+            serde_json::from_str::<Standing>(&printed).expect("a standing reads"),
+            stands
+        );
+    }
+}
+
 /// A PR its task records as merged is answered from the store. Break: ask GitHub for every PR.
 #[test]
 fn a_pr_its_task_records_as_merged_is_not_read() {
