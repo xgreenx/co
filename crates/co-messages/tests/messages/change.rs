@@ -1,29 +1,33 @@
 //! What the owner's words change in a task's log, each once, and what takes them back.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
+use co_core::{At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
 use co_messages::envelope::SentTo;
 use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;
-use co_messages::word::{Applied, Changes, Company, NotChanged, PauseNotices, Said, Word, Words};
-use co_store::roster::Roster;
+use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, PauseNotices, Said, Word, Words};
+use co_store::roster::{Change, FOLDER, Roster};
+use co_store::store::StoreError;
 use co_store::task::{Step, Task, Tasks as _};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::word::Press;
 
-/// A company where every task is open and nothing else is.
-struct Open;
+/// A company where every task is open, with the owner's list and nothing else.
+struct Open(Arc<Room>);
 
 impl Company for Open {
-    fn item(&self, _: u32) -> Option<Item> {
-        None
+    fn item(&self, n: u32) -> Option<Item> {
+        self.0.read(|mailroom| mailroom.items().find(|item| item.n == n))
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -59,12 +63,18 @@ impl Desk {
         };
         let start = AT.parse::<Timestamp>().expect("a moment");
         let mailroom = Mailroom::start(&log.path().join("messages"), &history, start.into()).expect("a mailroom");
+        let room = Arc::new(Room::of(mailroom));
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         Desk {
             tasks,
             task,
-            words: Words::open(log.path(), Arc::new(Open), approvals, Arc::new(Stopped)),
-            room: Arc::new(Room::of(mailroom)),
+            words: Words::open(
+                log.path(),
+                Arc::new(Open(Arc::clone(&room))),
+                approvals,
+                Arc::new(Stopped),
+            ),
+            room,
             _log: log,
         }
     }
@@ -89,10 +99,33 @@ impl Desk {
         }
     }
 
+    /// Appends `record` to the messages log.
+    fn logs(&self, record: Record) {
+        let logged = self.room.append(|_| Ok::<_, Refusal>((vec![record], ())), |_, ()| ());
+        logged.unwrap_or_else(|_| panic!("a record in the log"));
+    }
+
+    /// Says `word` about item 1 of the list with the form `form`; the item then.
+    fn listed(&self, form: u8, word: Word) -> Result<Item, NotChanged> {
+        match self.applied(&self.words.press("this Mac, Safari", form, word)?)? {
+            Applied::Item(item) => Ok(*item),
+            other => panic!("a word about an item: {other:?}"),
+        }
+    }
+
+    /// What the watcher told the manager, in the order sent.
+    fn told(&self) -> Vec<String> {
+        self.room.read(|mailroom| {
+            let unread = mailroom.inbox("local_manager").unread();
+            unread.into_iter().map(|sent| sent.text.clone()).collect()
+        })
+    }
+
     fn applied(&self, said: &Said) -> Result<Applied, NotChanged> {
         let changes = Changes {
             store: self.tasks.store(),
             routing: self.tasks.routing(),
+            room: &self.room,
             words: &self.words,
         };
         changes.apply(said)
@@ -419,4 +452,139 @@ fn a_word_on_the_builds_that_comes_after_a_newer_one_is_refused() {
         refused.to_string().contains("(W-0002) changed it after W-0001"),
         "{refused}"
     );
+}
+
+/// Break: leave the time out of the item's reading, and nothing leaves the list; count the time into its mark, and an
+/// item that comes back unchanged reads as changed; take a word back to the list as it is now, and an item put off
+/// twice comes back too early; or write a word that comes after a newer one.
+#[test]
+fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
+    let desk = Desk::open();
+    desk.logs(Record::Awaited(Awaited {
+        n: 1,
+        by: "local_manager".to_owned(),
+        at: at(0),
+        what: "Pick a colour.".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        run: None,
+        details: None,
+        button: None,
+    }));
+    let stands = || {
+        let item = desk.room.read(|mailroom| mailroom.items().next());
+        item.expect("item 1")
+    };
+    let mark = stands().mark().expect("a mark");
+    let later = |hours| Word::Later {
+        item: 1,
+        until: at(hours),
+    };
+
+    let said = desk.words.press("this Mac, Safari", 1, later(2)).expect("a word");
+    for _ in 0..2 {
+        desk.applied(&said).expect("put off");
+    }
+    let away = stands();
+    assert_eq!(away.until, Some(at(2)));
+    assert!(!away.waits(at(1).into()));
+    assert!(away.waits(at(2).into()));
+    assert_eq!(away.mark().expect("a mark"), mark);
+    assert_eq!(desk.told().len(), 1, "the same word again tells nobody");
+
+    assert_eq!(desk.listed(2, later(5)).expect("put off").until, Some(at(5)));
+    let refused = desk.listed(3, undo("W-0001")).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        "{refused}"
+    );
+    assert_eq!(desk.listed(4, undo("W-0002")).expect("taken back").until, Some(at(2)));
+
+    let late = desk.words.press("this Mac, Safari", 6, later(3)).expect("a word");
+    assert_eq!(desk.listed(7, later(4)).expect("put off").until, Some(at(4)));
+    let refused = desk.applied(&late).expect_err("a refusal");
+    assert!(refused.to_string().contains("changed it after"), "{refused}");
+
+    desk.logs(Record::AwaitedDone(AwaitedDone {
+        n: 1,
+        at: at(1),
+        ending: Ending::Closed,
+    }));
+    let refused = desk.listed(5, undo("W-0001")).expect_err("a refusal");
+    assert!(matches!(refused, NotChanged::Word(NotSaid::Gone(_))), "{refused}");
+}
+
+/// Break: lift nothing; lift on a word said before the stop; or write a line again for a word that lifted, or where no
+/// hold stands.
+#[test]
+fn a_go_on_lifts_the_stop_before_it_once() {
+    let desk = Desk::open();
+    let roster = || Roster::of(desk.tasks.store()).expect("the staff log");
+    let said = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let work = |said: &Said, held| assert_eq!(desk.applied(said).expect("a change"), Applied::Work { held });
+
+    let idle = said(1, Word::GoOn);
+    work(&idle, false);
+    assert_eq!(roster().lifts, BTreeSet::new(), "nothing to lift");
+
+    work(&said(2, Word::Stop), true);
+    let before = desk.applied(&idle).expect_err("a refusal");
+    assert!(matches!(before, NotChanged::Lift(_)), "{before}");
+    assert!(roster().hold.is_some());
+
+    let go_on = said(3, Word::GoOn);
+    work(&go_on, false);
+    assert_eq!(roster().hold, None);
+    assert_eq!(roster().lifts, BTreeSet::from(["W-0003".to_owned()]));
+
+    work(&said(4, Word::Stop), true);
+    work(&go_on, true);
+    assert!(roster().hold.is_some(), "a word lifts once");
+}
+
+/// `hours` after [`AT`].
+fn at(hours: u64) -> At {
+    AT.parse::<At>().expect("a moment") + Duration::from_secs(3600 * hours)
+}
+
+/// Break: hold again for a word whose hold was lifted, and a form the browser sends twice stops all work anew; or write
+/// nothing for a word while a hold stands, and what the owner typed before it lifts it.
+#[test]
+fn a_stop_holds_all_work_once_and_is_not_taken_back() {
+    let desk = Desk::open();
+    let store = desk.tasks.store();
+    let hold = || Roster::of(store).expect("the staff log").hold;
+    let stop = |form| desk.words.press("this Mac, Safari", form, Word::Stop).expect("a word");
+    let held = |said: &Said| match desk.applied(said).expect("a stop") {
+        Applied::Work { held } => held,
+        other => panic!("a stop: {other:?}"),
+    };
+
+    let first = stop(1);
+    assert!(held(&first));
+    let stands = hold().expect("a hold");
+    assert_eq!((stands.entry.as_str(), &stands.words), ("W-0001", &first.sentence));
+    let second = stop(2);
+    for said in [&second, &first] {
+        assert!(held(said));
+        let stands = hold().expect("a hold");
+        assert_eq!((stands.entry.as_str(), &stands.words), ("W-0002", &second.sentence));
+    }
+    let refused = desk.press(3, undo("W-0001")).expect_err("a refusal");
+    assert!(matches!(refused, NotChanged::Word(NotSaid::Fixed(_))), "{refused}");
+
+    let lifted = Change::Lifted {
+        at: at(1),
+        entry: "u-1".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    };
+    let line = lifted.line().expect("a line");
+    let written = store.log(FOLDER, "lifted", |_| Ok::<_, StoreError>(vec![line]));
+    written.expect("the staff log");
+    for said in [&first, &second] {
+        assert!(!held(said), "a lifted word again");
+    }
+    assert_eq!(hold(), None);
+    assert!(held(&stop(4)), "a new word");
 }

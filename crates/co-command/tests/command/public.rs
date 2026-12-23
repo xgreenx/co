@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 
-use co_command::ghapp::{AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Public, Shim, ShimError};
 use co_core::Env;
 use co_fixtures::Program;
@@ -20,6 +20,10 @@ struct App;
 impl Mint for App {
     fn token(&self, repo: &str) -> Result<String, AppError> {
         Ok(format!("app-token-for-{repo}"))
+    }
+
+    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
+        Ok(format!("reads-{account}"))
     }
 }
 
@@ -102,7 +106,8 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
     folder.write("tool.txt", "a hidden tool");
     folder.write("plain.txt", "plain");
     folder.write("#tool.txt", "a hidden tool");
-    let calls: [&[&str]; 32] = [
+    folder.write("-tool.txt", "a hidden tool");
+    let calls: [&[&str]; 33] = [
         &["pr", "create", "-R", PUBLIC, "--title", "hidden", "--body", "x"],
         &["pr", "create", "-Rada/co", "--title=hidden"],
         &["pr", "create", "-R", LINK, "-t", "x", "-b", "hidden"],
@@ -136,6 +141,7 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
         &["release", "upload", "v1", "t*.txt", "-R", PUBLIC],
         &["release", "upload", "v1", "./[s-u]?ol\\.txt", "-R", PUBLIC],
         &["release", "upload", "v1", "#tool.txt", "-R", PUBLIC],
+        &["release", "upload", "v1", "-R", PUBLIC, "--", "-tool.txt"],
         &["release", "create", "hidden", "-R", PUBLIC],
         &[
             "pr",

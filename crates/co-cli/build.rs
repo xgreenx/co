@@ -1,11 +1,15 @@
-//! Names the build for `co --version`: the package's version, and for a release build the commit where git knows it. A
-//! development build reads no commit, so none builds the crate again.
+//! Tells `co --version` what the program is built from: for a release build the commit where git knows it, and whether it is
+//! the latest state of `main` instead of a numbered version. A development build reads no commit, so none builds the crate
+//! again.
 
 use std::env;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Set for a build of `main` between two numbers.
+const OF_MAIN: &str = "CO_OF_MAIN";
 
 /// The checkout the crate is built from.
 struct Checkout(PathBuf);
@@ -34,7 +38,7 @@ impl Checkout {
         // Each commit and each checkout adds a line there.
         let log = self.0.join(self.told(&["--git-path", "logs/HEAD"])?);
         println!("cargo::rerun-if-changed={}", log.display());
-        self.told(&["--short=10", "HEAD"])
+        self.told(&["--short=8", "HEAD"])
     }
 }
 
@@ -45,15 +49,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ancestors()
         .nth(2)
         .ok_or("the crate stands in no workspace")?;
-    let version = env::var("CARGO_PKG_VERSION")?;
-    let version = if env::var("PROFILE")? == "release" {
-        match Checkout(root.to_owned()).commit() {
-            Some(commit) => format!("{version} ({commit})"),
-            None => version,
+    println!("cargo::rerun-if-env-changed={OF_MAIN}");
+    let of_main = env::var_os(OF_MAIN).is_some();
+    let (built_as, commit) = if env::var("PROFILE")? == "release" {
+        let commit = Checkout(root.to_owned()).commit();
+        if of_main && commit.is_none() {
+            return Err(format!("{OF_MAIN} is set, and git names no commit for these sources").into());
         }
+        (if of_main { "main" } else { "version" }, commit)
     } else {
-        format!("{version} (dev)")
+        ("development", None)
     };
-    println!("cargo::rustc-env=CO_VERSION={version}");
+    println!("cargo::rustc-env=CO_BUILT_AS={built_as}");
+    println!("cargo::rustc-env=CO_COMMIT={}", commit.unwrap_or_default());
     Ok(())
 }

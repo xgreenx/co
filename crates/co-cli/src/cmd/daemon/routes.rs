@@ -18,20 +18,23 @@ use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::Following;
 use co_messages::msg::begun::Begun;
+use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
+use co_messages::msg::press::routes::{Presses, ReadsList};
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
+use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
-use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
+use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_messages::word::{self, WordMail, Words};
+use co_messages::word::{self, PauseNotices, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
@@ -41,26 +44,28 @@ use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
 use co_page::switches::Switched;
+use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
-use co_page::words::OwnerWords;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
+use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
-use co_watch::prs::Prs;
+use co_watch::prs::{Hears, Prs};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
 use super::hearing::StoreHearing;
 use super::managers::Managers;
 use super::now::Now;
+use super::pressing::{PressNews, Tended};
 use super::{BUILD, Daemon};
 
 /// The folder of the owner's words in the daemon's state folder.
@@ -136,35 +141,55 @@ impl<'d> Routes<'d> {
         Arc::clone(&self.begun)
     }
 
-    /// What sends the owner's words to who reads them.
+    /// What carries out the owner's words and sends them to who reads them.
     pub fn word_mail(&self) -> WordMail {
         WordMail {
             words: Arc::clone(&self.words),
             room: Arc::clone(&self.room),
             staff: self.staff.clone(),
             limits: Arc::clone(&self.limits),
+            pause: PauseNotices {
+                room: Arc::clone(&self.room),
+                staff: self.staff.clone(),
+                store: self.daemon.store.clone(),
+                clock: self.clock.clone(),
+                turn: Mutex::default(),
+            },
+            routing: self.daemon.config.routing.clone(),
             clock: self.clock.clone(),
         }
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
-    /// each, the listener's word of missed ones, which goes to `missing`, and `tally`'s.
+    /// each, the listener's word of missed ones, which goes to `missing`, and `tally`'s; and the presses that its
+    /// daemon goes on with.
     pub fn server(
         &self,
         tally: Arc<Tally>,
         arrived: SyncSender<()>,
         missing: SyncSender<()>,
-    ) -> Result<Server, Refusal> {
-        let mut handlers = self.events(arrived)?;
+    ) -> Result<(Server, Option<Tended>), Refusal> {
+        let (news, heard) = PressNews::of(Arc::clone(&self.room));
+        let door = Arc::new(Door::open(
+            self.daemon.home.state_dir(&self.daemon.id).join(Door::FILE),
+            self.staff.clone(),
+            self.hearing.clone(),
+            self.clock.clone(),
+        ));
+        let presses = self.daemon.presses(&self.room, &self.github, &door, self.word_mail());
+        let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
+        let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.push(Arc::new(Misses(missing)));
-        handlers.extend(self.messages());
-        handlers.extend(self.views());
+        handlers.extend(self.messages(door, presses.clone()));
+        handlers.extend(self.views(buttons));
         handlers.push(tally);
-        Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))
+        let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        Ok((server, presses.map(|presses| Tended { presses, heard })))
     }
 
-    /// The handlers of `co msg`, the ringer and the managers' notice of a failed update.
-    fn messages(&self) -> Handlers {
+    /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of `door` with the `presses`
+    /// that come through it.
+    fn messages(&self, door: Arc<Door>, presses: Option<Presses>) -> Handlers {
         let Daemon { home, store, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
         let records = SessionRecords(home.claude_sessions());
@@ -228,12 +253,14 @@ impl<'d> Routes<'d> {
                 build: self.daemon.build.clone(),
             }),
         };
-        let door = Arc::new(Door::open(
-            state.join(Door::FILE),
-            self.staff.clone(),
-            self.hearing.clone(),
-            self.clock.clone(),
-        ));
+        let through: Handlers = match presses {
+            Some(presses) => vec![
+                Arc::new(ReadsList(presses.pressing.clone())),
+                Arc::new(Served::<PutOutRoute, _>::of(presses.clone(), identify.clone())),
+                Arc::new(presses),
+            ],
+            None => vec![Arc::new(Served::<PutOutRoute, _>::of(door.clone(), identify.clone()))],
+        };
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -244,9 +271,11 @@ impl<'d> Routes<'d> {
             merge: self.daemon.config.approvals.merge.clone(),
             github: self.github.clone(),
             carry: self.carry.clone(),
+            files: KeptFiles::default(),
             items: Arc::new(reading.clone()),
+            taken: Arc::new(reading.clone()),
         };
-        vec![
+        let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
             Arc::new(Served::<WhoamiRoute, _>::of(Whoami, identify.clone())),
@@ -257,7 +286,11 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
             Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::AddRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
@@ -272,7 +305,6 @@ impl<'d> Routes<'d> {
             Arc::new(Enters(door.clone())),
             Arc::new(DoorLooks(door.clone())),
             Arc::new(Served::<LetInRoute, _>::of(door.clone(), identify.clone())),
-            Arc::new(Served::<PutOutRoute, _>::of(door.clone(), identify.clone())),
             Arc::new(Served::<DoorListRoute, _>::of(door, identify.clone())),
             Arc::new(Served::<word::AskRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
@@ -284,12 +316,19 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify)),
-        ]
+        ];
+        handlers.extend(through);
+        handlers
     }
 
-    /// The handlers of GitHub's events, which tell `arrived` of each, of the PRs they change, of a wake's end, and of
-    /// the pinned versions.
-    fn events(&self, arrived: SyncSender<()>) -> Result<Handlers, Refusal> {
+    /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
+    /// of a wake's end, and of the pinned versions.
+    fn events(
+        &self,
+        arrived: SyncSender<()>,
+        presses: Arc<PressNews>,
+        buttons: Option<Arc<KeptButtons>>,
+    ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
         let route = self
@@ -317,16 +356,15 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
-        let arrivals = Arrivals {
-            route,
-            prs: prs.clone(),
-            arrived,
-        };
+        let mut hears: Vec<Arc<dyn Hears>> = vec![prs.clone(), presses];
+        hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
+        let arrivals = Arrivals { route, hears, arrived };
         Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
     }
 
-    /// The handlers of the company's views: the board, the queue, the staff list and the owner's page.
-    fn views(&self) -> Handlers {
+    /// The handlers of the company's views: the board, the queue, the staff list and the owner's page, which says where
+    /// its `buttons` stand.
+    fn views(&self, buttons: Option<Arc<KeptButtons>>) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
         let setups = RoleSetups {
             main: self.daemon.main.clone(),
@@ -388,14 +426,19 @@ impl<'d> Routes<'d> {
         };
         let waits = OwnerWaits {
             room: self.room.clone(),
+            buttons,
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            clock: self.clock.clone(),
         };
-        let words = OwnerWords {
+        let talk = TaskTalk {
+            store: store.clone(),
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            clock: self.clock.clone(),
         };
         let wishes = WishList {
             build: self.daemon.build.clone(),
@@ -428,7 +471,7 @@ impl<'d> Routes<'d> {
             Arc::new(open),
             Arc::new(switched),
             Arc::new(waits),
-            Arc::new(words),
+            Arc::new(talk),
         ]
     }
 }

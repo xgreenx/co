@@ -45,12 +45,6 @@ async function knock() {
     sessionStorage.setItem(KNOCK, JSON.stringify(at))
     return wait(at)
   }
-  if (at?.is === 'driven') {
-    return place.replaceChildren(
-      el('h1', '', 'This browser gets no code'),
-      el('p', 'quiet', 'The members of the company work in Chrome. Open this page in Safari, Firefox, Brave, Edge or Opera.'),
-    )
-  }
   offer('No answer now', 'Nothing was asked for yet.', 'Ask again')
 }
 
@@ -66,7 +60,8 @@ async function wait({ code, pass, until }) {
     if (at?.is === 'in') {
       localStorage.setItem(PRESS, at.press)
       sessionStorage.removeItem(KNOCK)
-      return location.reload()
+      // Where the page stood at `/`, its place in the address stays.
+      return location.pathname === '/' ? location.reload() : location.replace('/')
     }
     if (at?.is === 'gone') {
       sessionStorage.removeItem(KNOCK)

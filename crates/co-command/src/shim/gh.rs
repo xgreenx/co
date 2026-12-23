@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use co_core::Env;
+use co_core::{Env, pattern};
 use regex::Regex;
 
 use super::verbs::{GH_COMMANDS, verbs};
@@ -38,6 +38,23 @@ const GH_READS: [(&str, Option<&[&str]>); 22] = [
     ("help", None),
     ("completion", None),
 ];
+
+/// gh commands the App reads whole where it is installed, by command and subcommand. It is not asked for a pull
+/// request, an issue or a comment, since it takes a member with a private membership for an outsider, nor for checks,
+/// whose commit statuses it may not read, nor for a release, whose drafts it does not see.
+const APP_READS: [(&str, &[&str]); 3] = [
+    ("run", &["view", "list", "watch", "download"]),
+    ("workflow", &["view", "list"]),
+    ("pr", &["diff"]),
+];
+
+/// The REST routes of one repository the App reads whole, as [`APP_READS`] says for the commands.
+static APP_ROUTE: LazyLock<Regex> = pattern!(
+    r"(?x)^/?repos/[\w.-]+/[\w.-]+/(?:
+        commits(?:/[^/?]+)? | compare/[^?]+ | contents(?:/[^?]*)? | git/[^?]+ | tags | pulls/\d+/(?:files|commits)
+        | actions/(?:runs|jobs|workflows|artifacts)(?:/[^?]*)?
+    )(?:\?.*)?$"
+);
 
 /// A link to a repository on GitHub, whole.
 static REPO_LINK: LazyLock<Regex> =
@@ -220,6 +237,17 @@ impl<'a> GhCall<'a> {
         }
     }
 
+    /// Whether the call reads what the App sees whole, where it is installed.
+    pub(super) fn app_reads(self) -> bool {
+        if self.command() == Some("api") {
+            let route = ApiArgs(self.after_command()).route();
+            return route.is_some_and(|route| APP_ROUTE.is_match(&route));
+        }
+        APP_READS
+            .iter()
+            .any(|(command, verbs)| self.command() == Some(*command) && self.verb().is_some_and(|v| verbs.contains(&v)))
+    }
+
     /// The `gh auth` form the call is when it prints, writes or drops the owner's credential: every form but `gh auth
     /// status` without a token flag.
     pub fn credential_form(self) -> Option<CredentialCall> {
@@ -289,6 +317,11 @@ impl<'a> GhCall<'a> {
         })
     }
 
+    /// Whether the call goes on asking until a run ends, with the token it starts with: `gh run watch`.
+    pub(super) fn watches(self) -> bool {
+        self.command() == Some("run") && self.verb() == Some("watch")
+    }
+
     /// Whether the call merges a pull request: `gh pr merge`.
     pub fn merges(self) -> bool {
         self.command() == Some("pr") && self.verb() == Some("merge")
@@ -299,6 +332,17 @@ impl<'a> GhCall<'a> {
         self.args
             .iter()
             .filter_map(|arg| REPO_LINK.captures(arg).map(|found| found[1].to_lowercase()))
+    }
+
+    /// The repository that the route of a `gh api` call or a link among the arguments names, in lower case: gh reads
+    /// that one, whatever `-R` or `GH_REPO` say.
+    pub(super) fn read_repo(self) -> Option<String> {
+        if self.command() == Some("api") {
+            let route = ApiArgs(self.after_command()).route()?;
+            let found = REPO_ROUTE.captures(route.trim_matches('/'))?;
+            return Some(found[1].to_lowercase());
+        }
+        GhCall::linked_repo(&GhArgs::of(self.args).rest)
     }
 
     /// The repository a gh write names: `-R`, GH_REPO, a `gh api repos/<owner>/<repo>/…` route or a github.com
@@ -321,6 +365,11 @@ impl<'a> GhCall<'a> {
                 None => route.to_owned(),
             });
         }
+        GhCall::linked_repo(&args)
+    }
+
+    /// The repository of the first link among `args`, in lower case.
+    fn linked_repo(args: &[String]) -> Option<String> {
         args.iter()
             .filter(|a| !a.starts_with('-'))
             .find_map(|w| REPO_LINK.captures(w).map(|found| found[1].to_lowercase()))
@@ -403,9 +452,11 @@ impl Shim<'_> {
         }
     }
 
-    /// gh's aliases from the config this command would read (GH_CONFIG_DIR included).
+    /// gh's aliases, from the settings the call itself runs with.
     fn gh_aliases(&self) -> Result<BTreeMap<String, String>, ShimError> {
-        let done = self.run([self.real, "alias", "list"].map(str::to_owned), Some(self.cwd))?;
+        let owner = self.env.clone().for_gh(None);
+        let argv = [self.real, "alias", "list"].map(str::to_owned);
+        let done = Shim { env: &owner, ..*self }.run(argv, Some(self.cwd))?;
         let mut aliases = BTreeMap::new();
         for line in String::from_utf8_lossy(&done.stdout).lines() {
             let Some((name, value)) = line.split_once(": ") else {

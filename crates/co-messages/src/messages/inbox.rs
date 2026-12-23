@@ -119,6 +119,12 @@ impl Inbox {
         self.asks.iter().any(|a| a.sent.id == id && a.kept)
     }
 
+    /// What its open ask `id` is parked for at `now`; none for one that stands in the queue.
+    pub fn parked(&self, id: MessageId, now: At) -> Option<&Until> {
+        let ask = self.asks.iter().find(|ask| ask.sent.id == id && !ask.queued(now))?;
+        ask.parked.as_ref()
+    }
+
     /// Whether an ask of the member's not resolved yet, parked or not, links `pr`.
     pub(crate) fn asked_about(&self, pr: &PullRequestRef) -> bool {
         self.asks

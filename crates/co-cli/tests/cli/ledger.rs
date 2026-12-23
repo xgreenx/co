@@ -772,12 +772,21 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
 }
 
 /// test_needs_prints_json_for_the_pane_and_a_summary_for_a_chat, the merge owner from the build's merge table: the owner
-/// merges the deployment PR at its merge turn, a team lead merges PR 9 at its own.
+/// merges the deployment PR at its merge turn, the company PR 9, whose path of the owner's the auditor cleared. Break:
+/// judge without the checks an approve says.
 #[test]
 fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     let mut desk = Desk::open();
     desk.to_merge(URL)?;
     desk.to_merge(INFRA)?;
+    let cleared = Verdict {
+        checks: vec!["not-critical".into()],
+        ..verdict_of("security-auditor", Decision::Approve)
+    };
+    desk.write("security-auditor", cleared, Some("verdict"))?;
+    for (url, path) in [(URL, "build/routing.toml"), (INFRA, "terraform/shop.tf")] {
+        desk.github.files.insert(url.to_owned(), vec![path.to_owned()]);
+    }
     desk.github.found.insert(
         (SearchKind::Prs, format!("--author={APP_LOGIN}")),
         vec![hit(URL, &[])?, hit(INFRA, &[])?],
@@ -832,6 +841,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         since: NOW.parse()?,
         details: None,
         button: None,
+        until: None,
     };
     desk.mail.listed = Some(vec![item.clone()]);
 

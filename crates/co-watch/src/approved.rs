@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Config, Decision, Group, MANAGER, MergeTable, MergedBy, PrState, PullRequestRef, Refusal};
+use co_core::{Config, Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Ruling};
 use co_github::github::GitHub;
 use co_github::{ByPr, Carry, GitHubError, Head, Known, Login, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::index::Index;
 use co_store::roster::Roster;
-use co_store::task::{MissingError, OwnChecks, Task, Turn};
+use co_store::task::{Judge, MissingError, OwnChecks, Said, Task, Turn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -132,14 +132,14 @@ impl Followed {
         linked.any(|other| other == *pr)
     }
 
-    /// When the last verdict that counts at `sha` approved, and the review groups with no approve there; none where the
-    /// last one does not approve or a `changes` stands.
+    /// How the approves stand at `sha`; none where the last verdict that counts there does not approve or a `changes`
+    /// stands.
     fn approved(
         &self,
         sha: &str,
         carry: &mut Carry<'_>,
         own: &OwnChecks<'_, impl GitHub>,
-    ) -> Result<Option<(Timestamp, Vec<Group>)>, MissingError> {
+    ) -> Result<Option<Standing>, MissingError> {
         let url = self.pr.to_string();
         let mut turns = self.task.turns(carry);
         let ballots = turns.ballots(&url, Some(sha), None)?;
@@ -156,10 +156,22 @@ impl Followed {
         else {
             return Ok(None);
         };
-        let at = entry.event.at;
-        let missing = turns.missing(&self.pr, sha, own)?.unwrap_or_default();
-        Ok(Some((Timestamp::from(at), missing)))
+        Ok(Some(Standing {
+            at: entry.event.at.into(),
+            missing: turns.missing(&self.pr, sha, own)?.unwrap_or_default(),
+            said: turns.said(&url, Some(sha))?,
+        }))
     }
+}
+
+/// How a PR's approves stand at its head.
+struct Standing {
+    /// When the last one was given.
+    at: Timestamp,
+    /// The review groups with none.
+    missing: Vec<Group>,
+    /// The checks they say.
+    said: Said,
 }
 
 /// What an approved PR waits for.
@@ -168,7 +180,7 @@ enum Waits<'p> {
     Verdicts(Vec<Group>),
     /// A merge of its base, which it conflicts with.
     Conflict(&'p str),
-    /// The owner, who merges its repo's PRs.
+    /// The owner, whose merge the table makes it.
     Owner,
     /// Its author, a person outside the company.
     Author(&'p Login),
@@ -229,6 +241,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         }
         let heads = self.github.heads(&prs)?;
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        let judge = Judge {
+            table: &self.config.approvals.merge,
+            github: &*self.github,
+        };
         let mut seen = BTreeMap::new();
         let mut due = Vec::new();
         for one in &followed {
@@ -244,10 +260,17 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                         allowed: one.own,
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
-                        Ok(Some((at, missing))) if kept.due(at, now) => {
-                            kept.told = Some(now);
-                            due.push((one, head, at, missing));
-                        }
+                        Ok(Some(standing)) if kept.due(standing.at, now) => match judge.ruling(&one.pr, &standing.said)
+                        {
+                            Ok(ruling) => {
+                                kept.told = Some(now);
+                                due.push((one, head, standing, ruling != Ruling::Company));
+                            }
+                            // It stays untold, too: whose merge it is is not known.
+                            Err(error) => {
+                                tracing::warn!(%error, pr = %one.pr, "co_watch::approved: its files were not read");
+                            }
+                        },
                         Ok(_) => {}
                         // It stays untold, so the next pass asks again; the other PRs are told of now.
                         Err(error) => {
@@ -267,8 +290,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             self.github.merge_states(&prs)?
         };
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
-        for (one, head, at, missing) in due {
-            let owned = self.config.approvals.merge.merger_of(&one.pr.repo) == MergedBy::Owner;
+        for (one, head, Standing { at, missing, .. }, owned) in due {
             let state = states.get(&one.pr);
             let conflicts = state.is_some_and(|state| state.status == MergeStatus::Dirty);
             let waits: Vec<String> = Waits::of(head, missing, conflicts, owned)

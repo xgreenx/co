@@ -1,0 +1,9 @@
+# What may go from the machine's disk, because it can be built or fetched again. A path starts at the account's home, and
+# a folder named nowhere here stays.
+repos = ["acme/engine"]
+clones = ["work/ada"]
+keep = ["work/ada/results"]
+
+[[caches]]
+name = "cargo's downloads"
+path = ".cargo/registry/cache"
