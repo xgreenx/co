@@ -54,7 +54,7 @@ impl Counts {
                     .iter()
                     .map(|(reason, count)| format!("{count} {reason}"))
                     .collect();
-                tracing::warn!(counts = each.join(", "), "co hook-listen: refused requests");
+                tracing::warn!(counts = each.join(", "), "co webhook: refused requests");
             }
             if ended {
                 return;

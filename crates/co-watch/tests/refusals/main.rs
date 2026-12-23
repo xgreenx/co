@@ -1,4 +1,4 @@
-//! What `co hook-listen` logs of the requests it refuses. Its lines come from threads of its own, so this one test has
+//! What `co webhook` logs of the requests it refuses. Its lines come from threads of its own, so this one test has
 //! the process's log to itself.
 
 use std::io::{Read, Write};
