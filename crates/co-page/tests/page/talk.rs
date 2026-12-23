@@ -1,6 +1,6 @@
 //! `page.talk`: what stands in the talk of a task, in which order and parts, and what it keeps off the page.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
@@ -10,7 +10,7 @@ use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
 use co_messages::messages::room::Room;
-use co_messages::word::{Company, Word, WordMail, Words};
+use co_messages::word::{Company, PauseNotices, Word, WordMail, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_store::store::Store;
 
@@ -68,7 +68,8 @@ impl Said {
     fn open() -> Said {
         let page = Page::open();
         page.log("T-0001", 1, "local_manager", assigned("developer", DEV, "dev-1"));
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let Config { approvals, routing, .. } = Config::load(&Build::compiled()).expect("the settings");
+        let room = Arc::new(room);
         let folder = page.home.path().join("words");
         let words = Words::open(&folder, Arc::new(Everybody), approvals, Arc::new(SystemClock));
         let history = History {
@@ -79,9 +80,17 @@ impl Said {
         let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
         let mail = WordMail {
             words: Arc::new(words),
-            room: Arc::new(room),
+            room: Arc::clone(&room),
             staff: page.days.staff.clone(),
             limits: Arc::new(StaffLimits::default()),
+            pause: PauseNotices {
+                room,
+                staff: page.days.staff.clone(),
+                store: Arc::new(Store::folder(page.home.path().join("tasks"))),
+                clock: Arc::new(SystemClock),
+                turn: Mutex::default(),
+            },
+            routing,
             clock: Arc::new(SystemClock),
         };
         Said { page, mail }
