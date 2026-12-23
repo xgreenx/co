@@ -123,6 +123,10 @@ test('what the members do is read in 3D alone, and only as far as it moved', asy
   await enter(page)
   const life = () => company.reads().filter((name) => ['page.day', 'msg.traffic'].includes(name))
   await expect.poll(life).toEqual(['page.day', 'msg.traffic'])
+  // The only form of a moment that the server reads.
+  for (const route of ['page.day', 'msg.traffic']) {
+    expect(company.queries[route]).toMatch(/^\?since=\d{4}-\d\d-\d\dT\d\d%3A\d\d%3A\d\d%2B00%3A00$/)
+  }
   company.move('mail')
   await expect.poll(life).toEqual(['msg.traffic'])
 })

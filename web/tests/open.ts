@@ -14,6 +14,8 @@ export class Company {
   bytes = 0
   /** A route here answers only once its promise has resolved. */
   held: Partial<Record<keyof Answers, Promise<void>>> = {}
+  /** The query of the last ask for each route. */
+  queries: Record<string, string> = {}
   private asked: string[] = []
   private moved = Promise.withResolvers<void>()
 
@@ -26,6 +28,7 @@ export class Company {
       if (url.pathname.startsWith('/answers/')) {
         const name = url.pathname.slice('/answers/'.length)
         this.asked.push(name)
+        this.queries[name] = url.search
         if (name === 'page.follow') {
           // The server answers at once when the caller holds other marks, else when one moves.
           const held = Object.entries(this.marks).every(([mark, at]) => url.searchParams.get(mark) === `${at}`)

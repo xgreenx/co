@@ -207,7 +207,9 @@ async function takeLife(signal, moved = () => true) {
   asking?.abort()
   asking = new AbortController()
   const own = AbortSignal.any([asking.signal, signal])
-  const since = new URLSearchParams({ since: new Date(Date.now() - LIFE_MS).toISOString() })
+  // The server reads a moment in whole seconds, with its offset.
+  const from = new Date(Date.now() - LIFE_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
+  const since = new URLSearchParams({ since: from })
   const answers = await Promise.all(asks.map(async ([part, route]) => [part, await read(`${route}?${since}`, own).catch(() => null)]))
   if (own.aborted) return
   life = { ...life, ...Object.fromEntries(answers) }
