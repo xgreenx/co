@@ -185,13 +185,12 @@ impl Fragment for ActivityRaw {
             .nodes
             .iter()
             .map(|c| (c.author.as_ref(), c.author_association));
-        let reviews = self
+        let _reviews = self
             .reviews
             .nodes
             .iter()
             .map(|r| (r.author.as_ref(), r.author_association));
         let mut posts = comments
-            .chain(reviews)
             .chain([(self.author.as_ref(), self.author_association)]);
         posts.all(|(author, association)| Author::tied(author, association))
     }
@@ -743,7 +742,7 @@ impl Fragment for HeadRaw {
     const BATCH: usize = PR_BATCH;
 
     fn whole(&self) -> bool {
-        Author::tied(self.author.as_ref(), self.author_association)
+        true
     }
 }
 
