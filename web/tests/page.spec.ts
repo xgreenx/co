@@ -5,13 +5,13 @@ const garden = /^Garden shop/
 test('shows every task with its share, its people and what waits', async ({ company, page }, info) => {
   await company.open()
   await expect(page.locator('#count')).toHaveText('5things wait on you1 of them not shown here')
-  const tasks = page.locator('#shape').getByRole('button')
+  const tasks = page.locator('.map-planet')
   await expect(tasks).toHaveCount(5)
   await expect(tasks.nth(0)).toHaveAccessibleName(
-    'Garden shop, 72 percent done, on it: dev-1, dev-2, rev-1, 2 wait on you',
+    'Garden shop, 72 percent done, on Now, on it: dev-1, dev-2, rev-1, 2 wait on you',
   )
-  await expect(tasks.nth(4)).toHaveAccessibleName('Choir plan, no plan to count')
-  await expect(page.locator('.sign:visible')).toHaveText(['2', '1'])
+  await expect(tasks.nth(4)).toHaveAccessibleName('Choir plan, no plan to count, not placed yet')
+  await expect(page.locator('.map-planet .sign:visible')).toHaveText(['2', '1'])
   const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
   expect(wider).toBe(false)
   await page.screenshot({ path: info.outputPath('tasks.png'), fullPage: true })
@@ -144,11 +144,11 @@ test('only a task that nobody and nothing moves stands still', async ({ company,
   for (const task of [garden, buses]) for (const row of task.rows) row.owners = []
   garden.prs = []
   await company.open()
-  const bubble = (name: string) => page.locator('#shape').getByRole('button', { name })
+  const planet = (name: string) => page.locator('#shape').getByRole('button', { name })
   // It waits on the owner; its pull request is read; nothing of either.
-  await expect(bubble(garden.title!)).toHaveClass('bubble work')
-  await expect(bubble(buses.title!)).toHaveClass('bubble review')
-  await expect(bubble(maps.title!)).toHaveClass('bubble stale')
+  await expect(planet(garden.title!)).toHaveClass('map-planet work')
+  await expect(planet(buses.title!)).toHaveClass('map-planet review')
+  await expect(planet(maps.title!)).toHaveClass('map-planet stale map-quiet')
 })
 
 test('a card that is read further down stays there when an answer comes', async ({ company, page }) => {
