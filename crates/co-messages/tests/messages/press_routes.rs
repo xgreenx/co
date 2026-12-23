@@ -29,7 +29,7 @@ struct Office {
 }
 
 /// A disk that frees for one mark alone.
-struct Disk;
+pub(crate) struct Disk;
 
 impl Disk {
     fn mark() -> Mark {
