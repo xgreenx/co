@@ -448,8 +448,8 @@ fn a_log_that_does_not_read_is_counted() {
     assert_eq!(day.events.len(), 3);
 }
 
-/// A member's name is a field too: one named after a listed task shows in no event it wrote, nor where it was assigned
-/// by its session alone. Break: judge the event's own texts alone.
+/// A member's name is a field too: one named after a listed task shows in no event it wrote, nor where another
+/// task assigned it by its session alone. Break: judge the event's own texts alone.
 #[test]
 fn a_member_named_after_a_listed_task_shows_nowhere() {
     let page = Page::open();
@@ -460,7 +460,8 @@ fn a_member_named_after_a_listed_task_shows_nowhere() {
         assigned("developer", "local_fix", "t8-fix"),
     );
     page.log("T-0001", 2, "local_fix", step("execution", ""));
-    page.log("T-0001", 3, "local_manager", assigned("developer", "local_fix", ""));
+    page.log("T-0002", 0, "local_manager", created());
+    page.log("T-0002", 3, "local_manager", assigned("developer", "local_fix", ""));
     page.log("T-0001", 4, "local_dev", linked(OPEN));
 
     let day = page.ask(since(1));
