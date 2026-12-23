@@ -61,7 +61,7 @@ use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
-use co_watch::runwatch::{Runs, Watched};
+use co_watch::runwatch::{MainRow, Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
 use co_watch::unnamed::{LostEntries, StoreScreens};
@@ -431,6 +431,7 @@ impl Daemon {
         let unlinked = Unlinked {
             reviews: self.reviews(),
             reports: self.reports(room, clock.clone())?,
+            mains: self.mains(),
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),
@@ -482,6 +483,18 @@ impl Daemon {
         Some(Reviews {
             task,
             owners: app.installations.into_keys().collect(),
+        })
+    }
+
+    /// The main branches `runs.toml` has watched, for the company's daemon alone. None where the file does not read; the
+    /// log says why.
+    fn mains(&self) -> Vec<MainRow> {
+        if !self.company {
+            return Vec::new();
+        }
+        MainRow::load(&self.main.join(RUNS)).unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: no main branch is watched");
+            Vec::new()
         })
     }
 
@@ -562,12 +575,24 @@ impl Daemon {
         })
     }
 
+    /// The file that keeps this machine's builds quiet while it stands; none where the settings name none, and with an
+    /// error in the log where they do not read.
+    fn quiet_file(&self) -> Option<PathBuf> {
+        Build::at(self.main.join(BUILD))
+            .quiet_file()
+            .inspect_err(
+                |error| tracing::error!(%error, "co daemon: the page does not show whether the builds are quiet"),
+            )
+            .ok()?
+    }
+
     /// Where the changes no message tells of show.
     fn sources(&self) -> Result<Sources, Refusal> {
         let journal = self.store.journal();
         Ok(Sources {
             journal: journal.map_err(|e| Refusal::new(format!("co daemon: the store's journal: {e}")))?,
             list: Build::at(self.main.join(BUILD)).page_file(),
+            quiet: self.quiet_file(),
             sessions: SessionRecords(self.home.claude_sessions()),
         })
     }

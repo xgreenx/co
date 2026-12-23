@@ -368,8 +368,8 @@ pub struct Merged {
     pub commit: String,
 }
 
-/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it refuses its member's
-/// forward steps until answered, handed on or parked; an `ungated` line ends that.
+/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it keeps its member's
+/// turn from ending until answered, handed on or parked; an `ungated` line ends that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switch {
     /// The manager's session.

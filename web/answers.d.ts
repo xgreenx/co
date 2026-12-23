@@ -300,6 +300,7 @@ export interface Marks {
   waits: number
   prs: number
   unnamed: number
+  quiet: number
 }
 
 /** A part of the page: its answer, or none when its route gave none. */
@@ -307,6 +308,8 @@ export interface Parts {
   tasks?: Tasks | null
   waits?: Waits | null
   members?: Members | null
+  /** The messages, and since when they are counted. */
+  traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
   roles?: Roles | null
 }
@@ -367,3 +370,14 @@ export interface Shape {
   update(parts: Parts): void
   close(): void
 }
+
+/** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
+export type AtDoor =
+  /** It gets no code: a member could drive it. */
+  | { is: 'driven' }
+  /** The code to show, and the pass that asks whether it was typed. */
+  | { is: 'code'; code: string; pass: string; until: string }
+  | { is: 'waits'; until: string }
+  /** What goes with each press; a cookie that no script reads goes with the rest. */
+  | { is: 'in'; name: string; press: string }
+  | { is: 'gone' }

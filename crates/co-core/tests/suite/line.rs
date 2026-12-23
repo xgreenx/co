@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::fs;
+use std::path::PathBuf;
 use std::str::FromStr;
 
-use co_core::{Build, Config, ConfigError, Held, LONGEST_TEXT, Line, PageScreen, Repo, Stored, TaskId};
+use co_core::{Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, Repo, Stored, TaskId};
 use co_fixtures::logs::Warnings;
 
 /// The pull request a task of the sample's list links.
@@ -381,6 +382,26 @@ fn only_a_line_reads_back_as_one() {
     }
 }
 
+/// Break: join `~/` to the settings' folder, and the page looks at a file no build reads.
+#[test]
+fn the_quiet_file_is_the_one_the_settings_name() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    assert_eq!(build.quiet_file().expect("no settings"), None);
+    let home = Home::of_user().expect("a home");
+    for (named, file) in [
+        ("", None),
+        (
+            "quiet = \"/var/builds/quiet\"",
+            Some(PathBuf::from("/var/builds/quiet")),
+        ),
+        ("quiet = \"~/builds/quiet\"", Some(home.path().join("builds/quiet"))),
+    ] {
+        fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{named}")).expect("the file");
+        assert_eq!(build.quiet_file().expect("the settings read"), file, "{named}");
+    }
+}
+
 /// Without its list the page shows nothing. Break: read a missing file as an empty list.
 #[test]
 fn a_missing_or_broken_list_is_refused() {
@@ -401,4 +422,19 @@ fn a_missing_or_broken_list_is_refused() {
         fs::write(folder.path().join("page.toml"), text).expect("the file");
         assert!(matches!(build.unnamed(), Err(ConfigError::Toml { .. })), "{text}");
     }
+}
+
+/// Break: keep a mark that turns the text around it, join the lines, or judge the words alone and not their shapes.
+#[test]
+fn a_passage_keeps_its_lines_and_no_hidden_mark() {
+    let screen = screen();
+    let shown = |text: &str| Passage::of(text, &[], &screen, &[]).map(String::from);
+    let text = "- a\n  - b\tc\n\n```\nd\n```";
+    assert_eq!(shown(text), Ok(text.to_owned()));
+    assert_eq!(shown("a\u{202e}b\r\nc\u{1b}[31md"), Ok("ab\ncd".to_owned()));
+    assert_eq!(shown("see task\n8"), Err(Held::Unnamed));
+    assert_eq!(shown("Write to\nsomebody@example.com first."), Err(Held::Mail));
+    assert_eq!(shown("a\u{200b}"), Ok("a".to_owned()));
+    let read: Result<Passage, _> = serde_json::from_str("\"a\\u202eb\"");
+    assert!(read.is_err());
 }

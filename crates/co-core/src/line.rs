@@ -119,6 +119,14 @@ fn plain(text: &str) -> String {
     Unseen::Dropped.read(text)
 }
 
+/// `text` with its line breaks and tabs, without every other character a reader does not see.
+pub(crate) fn shown(text: &str) -> String {
+    let text = COMMAND.replace_all(text, "");
+    text.chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !unseen(*c))
+        .collect()
+}
+
 /// The ways a judge reads `text`: without what a reader does not see, and with a space where that stood, since a mark
 /// may split a name as well as stand against it.
 pub(crate) fn readings(text: &str) -> impl Iterator<Item = String> {
