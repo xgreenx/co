@@ -244,6 +244,7 @@ impl FromStr for Ledger {
             }
         }
         let gone: BTreeSet<DecisionId> = every.values().filter_map(|d| d.supersedes).collect();
+        #[expect(clippy::expect_used, reason = "no ledger holds 2^32 decisions")]
         let added = u32::try_from(every.len()).expect("a ledger holds fewer than 2^32 decisions");
         let current = every.into_iter().filter(|(id, _)| !gone.contains(id)).collect();
         Ok(Ledger {

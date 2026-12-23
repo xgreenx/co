@@ -99,6 +99,10 @@ impl Log {
     }
 
     /// The line that records `row`, as the Python co wrote it: `json.dumps(row, ensure_ascii=False)`.
+    #[expect(
+        clippy::expect_used,
+        reason = "a row holds only text and numbers, which always serialize"
+    )]
     pub(crate) fn line<T: Serialize>(self, row: &T) -> String {
         PythonJson { ascii: false }
             .write(row)
