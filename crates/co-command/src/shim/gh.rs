@@ -141,11 +141,18 @@ impl<'a> GhCall<'a> {
         Ok(None)
     }
 
-    /// Each repository a `-R` may name, one that may be another flag's value included.
+    /// Each repository a `-R` may name, alone or in a run of short flags such as `-dR`, one that may be another flag's
+    /// value included.
     pub(crate) fn repos(self) -> impl Iterator<Item = &'a str> {
-        self.args.iter().enumerate().filter_map(|(at, arg)| match arg.as_str() {
-            "-R" | "--repo" => self.args.get(at + 1).map(String::as_str),
-            arg => arg.strip_prefix("--repo=").or_else(|| arg.strip_prefix("-R")),
+        self.args.iter().enumerate().filter_map(|(at, arg)| {
+            let attached = match arg.strip_prefix("--") {
+                Some(long) => long.strip_prefix("repo")?,
+                None => arg.strip_prefix('-')?.split_once('R')?.1,
+            };
+            match attached.strip_prefix('=').unwrap_or(attached) {
+                "" => self.args.get(at + 1).map(String::as_str),
+                repo => Some(repo),
+            }
         })
     }
 

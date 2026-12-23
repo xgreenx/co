@@ -101,7 +101,7 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
     folder.write("note.md", "a hidden word");
     folder.write("tool.txt", "a hidden tool");
     folder.write("plain.txt", "plain");
-    let calls: [&[&str]; 26] = [
+    let calls: [&[&str]; 29] = [
         &["pr", "create", "-R", PUBLIC, "--title", "hidden", "--body", "x"],
         &["pr", "create", "-Rada/co", "--title=hidden"],
         &["pr", "create", "-R", LINK, "-t", "x", "-b", "hidden"],
@@ -148,6 +148,9 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
         &[
             "pr", "comment", "9", "-R", PUBLIC, "--body", "hidden", "--body", "-R", "x",
         ],
+        &["pr", "merge", "9", "-dR", PUBLIC, "--body", "hidden"],
+        &["pr", "merge", "9", "-dRada/co", "--body", "hidden"],
+        &["pr", "merge", "9", "-dR=ada/co", "--body", "hidden"],
         &["api", "repos/ada/co/issues", "-f", "title=hidden"],
         &["api", "repos/ada/co/issues", "-F", "body=@note.md"],
         &["api", "repos/ada/co/issues", "--input", "note.md"],
