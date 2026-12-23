@@ -103,6 +103,22 @@ test('a press without an answer asks the list, and only what did not start is of
   await expect(button(page)).toHaveCount(0)
 })
 
+test('while the list has no answer either, nothing can be pressed again', async ({ company, page }) => {
+  await company.open('/#waits/2')
+  await expect(button(page)).toHaveText('Merge')
+  const list = Promise.withResolvers<void>()
+  company.held['page.waits'] = list.promise
+  await button(page).click()
+  await expect(page.locator('#waits')).toContainText('What waits on you has no answer now.', { timeout: 15_000 })
+  await expect(button(page)).toHaveCount(0)
+  expect(company.sent).toHaveLength(1)
+  merge(company).stand = pressed
+  list.resolve()
+  company.move('waits')
+  await expect(page.locator('#waits')).toContainText('It runs.')
+  await expect(button(page)).toHaveCount(0)
+})
+
 test('each stand says itself, and a failed one can be pressed again', async ({ company, page }) => {
   const again = { shown: ready(company).shown, mark: ready(company).mark }
   await company.open('/#waits/2')
