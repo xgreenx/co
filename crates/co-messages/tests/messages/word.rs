@@ -172,9 +172,9 @@ fn each_form_makes_its_sentence() {
         desk.sentence(1, answer("Which colour?", " Blue. ")),
         "Item 5, “Which colour?”: Blue."
     );
-    assert_eq!(desk.sentence(2, line("Look here.\r\nNow.")), "Look here.\nNow.");
+    assert_eq!(desk.sentence(2, line("Look here.\r\nNow.")), "To ada: Look here.\nNow.");
     let text = "Draw a map.".to_owned();
-    assert_eq!(desk.sentence(3, Word::Task { text }), "Draw a map.");
+    assert_eq!(desk.sentence(3, Word::Task { text }), "A new task: Draw a map.");
     let role = name("team-lead");
     let more = |more| Word::Staff {
         role: role.clone(),
@@ -261,7 +261,7 @@ fn the_same_form_sent_twice_is_written_once() {
 fn a_word_goes_only_as_the_owner_read_it() {
     let desk = Desk::open();
     let read = desk.words.ask(line(" Look here. ")).expect("a sentence");
-    assert_eq!(read.sentence, "Look here.");
+    assert_eq!(read.sentence, "To ada: Look here.");
     let other = desk.words.say(SAFARI, form(1), &read.mark, line("Look there."));
     assert!(matches!(other, Err(NotSaid::Reworded)));
     let stop = desk.words.say(SAFARI, form(1), &read.mark, Word::Stop);

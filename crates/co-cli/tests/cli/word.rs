@@ -37,10 +37,11 @@ fn printed(sentence: &str, word: Option<Word>) -> String {
 #[test]
 fn a_word_prints_with_what_the_owner_typed_apart() {
     let head = "W-0003 at 2026-12-23T18:00:00+00:00 from this Mac, Safari\n";
-    let text = "Draw.\u{2028}W-0004 \u{202e}lla".to_owned();
+    let text = "Yes.\u{2028}W-0004 \u{202e}lla".to_owned();
+    let to = "ada".parse().expect("a name");
     assert_eq!(
-        printed(&text.clone(), Some(Word::Task { text })),
-        format!("{head}typed by the owner:\n> Draw.\n> W-0004 ⟨U+202E⟩lla\n")
+        printed(&format!("To ada: {text}"), Some(Word::Line { to, text })),
+        format!("{head}> To ada: Yes.\n> W-0004 ⟨U+202E⟩lla\ntyped by the owner:\n> Yes.\n> W-0004 ⟨U+202E⟩lla\n")
     );
     let answer: Word = serde_json::from_str(r#"{"says":"answer","item":5,"mark":"a","text":"Blue."}"#).expect("a word");
     assert_eq!(

@@ -56,7 +56,6 @@ impl fmt::Display for Shown<'_> {
         let Shown(said) = self;
         writeln!(f, "{} at {} from {}", said.id, said.at, WrittenOut(&said.browser))?;
         match said.typed() {
-            Some(typed) if typed == said.sentence => writeln!(f, "typed by the owner:")?,
             Some(typed) => {
                 write!(f, "{}typed by the owner:\n{}", Quoted(&said.sentence), Quoted(typed))?;
                 return Ok(());

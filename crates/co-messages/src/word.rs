@@ -142,7 +142,8 @@ impl Word {
     fn sentence(&self, about: &str) -> String {
         match self {
             Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {text}"),
-            Word::Task { text } | Word::Line { text, .. } => text.clone(),
+            Word::Task { text } => format!("A new task: {text}"),
+            Word::Line { to, text } => format!("To {to}: {text}"),
             Word::Staff { role, more: true } => format!("One more {}.", Kind(role)),
             Word::Staff { role, more: false } => format!("One {} fewer.", Kind(role)),
             Word::Assign { member, task } => format!("{member} goes to {task}."),
