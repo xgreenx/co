@@ -236,7 +236,7 @@ fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
 fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let day = Day {
         events: Vec::new(),
-        next: Some("2026-05-04T10:00:00Z".parse().expect("a moment")),
+        next: Some("2026-05-04T10:00:00+00:00".parse().expect("a moment")),
         unread: 1,
     };
     let standing = Standing {
@@ -263,8 +263,8 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     );
     assert_eq!(company.asked::<TasksRoute>(), [()]);
 
-    let since = "2026-05-04T09:30:00Z".parse().expect("a moment");
-    let answer = page.get("/answers/page.day?since=2026-05-04T09%3A30%3A00Z&task=T-0001");
+    let since = "2026-05-04T09:30:00+00:00".parse().expect("a moment");
+    let answer = page.get("/answers/page.day?since=2026-05-04T09%3A30%3A00%2B00%3A00&task=T-0001");
     assert_eq!(serde_json::from_str::<Day>(&answer.body).expect("the answer"), day);
     let task = Some("T-0001".parse().expect("a task"));
     let asks = company.asked::<DayRoute>();
@@ -278,7 +278,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     page.get("/answers/page.day");
     assert_eq!(company.asked::<DayRoute>(), [Ask::default()]);
 
-    let answer = page.get("/answers/msg.traffic?since=2026-05-04T09:30:00Z");
+    let answer = page.get("/answers/msg.traffic?since=2026-05-04T09:30:00%2B00:00");
     assert_eq!(serde_json::from_str::<Moves>(&answer.body).expect("the answer"), moves);
     assert_eq!(company.asked::<TrafficRoute>(), [Start::Since(since)]);
 }
@@ -292,12 +292,13 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "page.tasks?task=T-0001",
         "page.day?secret=1",
         "page.day?since=secret",
+        "page.day?since=2026-05-04T09:30:00Z",
         "page.day?since",
         "page.day?task=T-0001&task=T-0002",
         "page.day?task=T-0001&%74ask=T-0002",
         "page.day?task=%FF",
         "msg.traffic",
-        "msg.traffic?since=2026-05-04T09:30:00Z&after=M-000001",
+        "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(
