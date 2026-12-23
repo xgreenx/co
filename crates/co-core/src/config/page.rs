@@ -25,7 +25,7 @@ mod sign_in;
 mod site;
 
 use shapes::Shapes;
-pub use sign_in::{HttpsAddress, Identity, Provider, SignIn};
+pub use sign_in::{HttpsAddress, Identity, Provider, Shows, SignIn};
 pub use site::{HeaderName, Site, SiteError, SiteName};
 
 /// No letter or digit before what follows.

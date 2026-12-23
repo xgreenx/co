@@ -50,7 +50,7 @@ fn commit(sha: &str) -> Answer {
 /// The run [`RUN`] of `roll.yml` at `sha`, from `main` of `from`.
 fn run_at(sha: &str, from: &str, event: &str, attempt: u32, status: &str) -> Answer {
     Answer::ok(format!(
-        r#"{{"id": 7, "html_url": "{RUN}", "path": ".github/workflows/roll.yml", "head_repository": {{"full_name": "{from}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "{event}", "status": "{status}", "conclusion": null, "run_attempt": {attempt}, "run_started_at": "2026-12-03T08:00:00Z"}}"#
+        r#"{{"id": 7, "html_url": "{RUN}", "path": ".github/workflows/roll.yml", "head_repository": {{"full_name": "{from}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "{event}", "status": "{status}", "conclusion": null, "run_attempt": {attempt}, "run_started_at": "2026-12-03T08:00:00Z", "updated_at": "2026-12-03T08:00:00Z"}}"#
     ))
 }
 
