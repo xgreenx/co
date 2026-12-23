@@ -8,10 +8,14 @@ use co_messages::door::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passke
 use jiff::{SignedDuration, Timestamp};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{DerSignature, SigningKey};
-use p256::pkcs8::EncodePublicKey as _;
 use sha2::{Digest as _, Sha256};
 
 const PAGE: &str = "mac.example:8443";
+/// What stands before the point in a public key as a browser hands it over: the algorithm and the curve, in DER.
+const KEY_AHEAD: [u8; 26] = [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce,
+    0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+];
 /// Somebody was there, and the device checked who.
 const CHECKED: u8 = 0b101;
 
@@ -46,10 +50,10 @@ impl Phone {
     }
 
     fn passkey(&self) -> Passkey {
-        let der = self.key.verifying_key().to_public_key_der().expect("the key in DER");
+        let der = [&KEY_AHEAD[..], self.key.verifying_key().to_sec1_point(false).as_bytes()].concat();
         Passkey {
             number: b"one".to_vec().into(),
-            key: PasskeyKey::try_from(Encoded::from(der.as_bytes().to_vec())).expect("a public key"),
+            key: PasskeyKey::try_from(Encoded::from(der)).expect("a public key"),
         }
     }
 
