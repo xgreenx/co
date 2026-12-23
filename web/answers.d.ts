@@ -459,9 +459,17 @@ export interface RoleReview {
   paths: { repo: string; globs: string[] }[]
 }
 
+/** What the members do now: the day goes back a minute, the messages half an hour. */
+export interface Life {
+  day?: Day | null
+  moves?: Moves | null
+}
+
 /** One way to draw the tasks. */
 export interface Shape {
   update(parts: Parts): void
+  /** Where it shows the members, each new answer on what they do. */
+  live?(life: Life): void
   close(): void
 }
 

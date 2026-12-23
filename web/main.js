@@ -10,7 +10,7 @@ import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Marks, Parts } from './answers.js' */
+/** @import { Life, Marks, Parts } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -19,6 +19,8 @@ const PARTS = /** @type {const} */ ([
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
 ])
+/** So far back a shape that shows the members asks for what happened: nothing older is played. */
+const DAY_MS = 60_000
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
 /** How long the list may take after a press without an answer. */
@@ -103,6 +105,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
+let day
 /** @type {string | undefined} */
 let role
 
@@ -163,6 +167,7 @@ async function choose(name) {
   }
   depth.textContent = next ? 'Flat map' : 'In 3D'
   shape.update(parts)
+  if (running) void takeDay(running.signal)
 }
 
 /** Where 3D fails, the flat map stands in. */
@@ -265,6 +270,31 @@ async function take(part, route, signal) {
   }
   parts = { ...parts, [part]: answer }
   draw()
+  if (part === 'traffic') play()
+}
+
+/** Has the members do what happened, where the shape shows them. */
+const play = () => shape.live?.({ day, moves: parts.traffic })
+
+/** The last ask for the day. @type {AbortController | undefined} */
+let asking
+
+/**
+ * Reads the day where the shape shows the members. A new ask ends the one before.
+ * @param {AbortSignal} signal
+ * @param {boolean} [moved]
+ */
+async function takeDay(signal, moved = true) {
+  if (!shape.live || (day && !moved)) return
+  asking?.abort()
+  asking = new AbortController()
+  const own = AbortSignal.any([asking.signal, signal])
+  // The server reads a moment in whole seconds, with its offset.
+  const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
+  const answer = await read(`page.day?${new URLSearchParams({ since })}`, own).catch(() => null)
+  if (own.aborted) return
+  day = answer
+  play()
 }
 
 /**
@@ -303,16 +333,22 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        asking?.abort()
         old = began
         parts = {}
         marks = undefined
+        day = undefined
+        play()
         draw()
       }
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
       readOpened()
-      await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
+      await Promise.all([
+        ...moved.map(([part, route]) => take(part, route, signal)),
+        takeDay(signal, marks?.store !== next.store),
+      ])
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
     } catch {
