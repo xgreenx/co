@@ -15,13 +15,14 @@ const TEMPLATES: &str = "templates/task";
 
 /// Who writes a task's events, and what its `status.md` reads them with: the routing's questions and the carries that
 /// decide which verdicts count.
-pub struct Writer<'w> {
+pub struct Writer<'w, C: Carries + ?Sized> {
     /// The session writing.
     pub session: &'w Session,
     /// The routing, for the triage questions' words.
     pub routing: &'w Routing,
-    /// Which earlier verdicts count at a PR's commit, asked only for the PR the written event judges.
-    pub carry: &'w mut dyn Carries,
+    /// Which earlier verdicts count at a PR's commit, asked only for the PR the written event judges. Where it cannot
+    /// tell, the event is written all the same and `status.md` says that the PR's turn is not known.
+    pub carry: &'w mut C,
 }
 
 impl Tasks for Store {
@@ -117,7 +118,13 @@ impl Store {
     }
 
     /// Opens a task: its hand-written files from the build's templates, and its creation as the first event.
-    pub fn create(&self, title: &str, repos: &[String], writer: Writer<'_>, build: &Build) -> Result<Task, LoadError> {
+    pub fn create(
+        &self,
+        title: &str,
+        repos: &[String],
+        writer: Writer<'_, impl Carries + ?Sized>,
+        build: &Build,
+    ) -> Result<Task, LoadError> {
         self.write(|write| write.create(title, repos, writer, build))
     }
 
@@ -127,7 +134,7 @@ impl Store {
         &self,
         task_id: &str,
         decide: impl FnOnce(&Task) -> Result<Body, E>,
-        writer: Writer<'_>,
+        writer: Writer<'_, impl Carries + ?Sized>,
         text: Option<&str>,
     ) -> Result<Task, E> {
         self.write(|write| {
@@ -143,7 +150,7 @@ impl Store {
         &self,
         task_id: &str,
         decide: impl FnMut(&Write<'_>, &Task) -> Result<Option<Body>, E>,
-        writer: Writer<'_>,
+        writer: Writer<'_, impl Carries + ?Sized>,
     ) -> Result<Task, E> {
         self.write(|write| write.advance(task_id, decide, writer))
     }
@@ -156,7 +163,7 @@ impl Write<'_> {
         &mut self,
         title: &str,
         repos: &[String],
-        writer: Writer<'_>,
+        writer: Writer<'_, impl Carries + ?Sized>,
         build: &Build,
     ) -> Result<Task, LoadError> {
         let task_id = format!("T-{:04}", self.next_number()?);
@@ -203,7 +210,7 @@ impl Write<'_> {
         &mut self,
         task_id: &str,
         mut decide: impl FnMut(&Write<'_>, &Task) -> Result<Option<Body>, E>,
-        writer: Writer<'_>,
+        writer: Writer<'_, impl Carries + ?Sized>,
     ) -> Result<Task, E> {
         let mut task = self.load(task_id)?;
         let Writer {
@@ -232,7 +239,7 @@ impl Write<'_> {
         &mut self,
         task_id: &str,
         body: Body,
-        writer: Writer<'_>,
+        writer: Writer<'_, impl Carries + ?Sized>,
         text: Option<&str>,
     ) -> Result<Task, LoadError> {
         let task_id = self.spelt(task_id)?.to_owned();

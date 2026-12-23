@@ -7,7 +7,7 @@ use std::time::Duration;
 use co_core::At;
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Activity, Gh, GitHub, Login, Note};
+use co_github::{Activity, GitHub, Login, Note};
 
 const URL: &str = "https://github.com/acme/tools/pull/114";
 const OPENER: &str = BOT_LOGIN;
@@ -95,7 +95,8 @@ fn raw(opener: &str, association: &str, commits: &[String], comments: &[String],
 /// The activity `gh` answers for the PR.
 fn read(pr: &str) -> Activity {
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#))]);
-    let mut found = Gh::new(script.path(), "git")
+    let mut found = script
+        .gh()
         .activity(&[URL.parse().expect("a PR link")])
         .expect("the activity");
     found

@@ -7,7 +7,7 @@ use co_core::{MANAGER, Row, TEAM_LEAD};
 use co_github::{MergeStatus, ReviewDecision};
 use indexmap::{IndexMap, IndexSet};
 
-use super::{MergeState, PrState, Step, Turn, Turns, Who};
+use super::{Carries, MergeState, PrState, Step, Turn, Turns, Who};
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
 /// step, a blocker to the owner, or PRs that wait on the owner's merge or an outside author; empty while nobody owns a
@@ -21,6 +21,8 @@ pub struct Owners {
     pub held: String,
     /// Each owner's reasons by the PR the move is on, "" for the task as a whole.
     pub on: IndexMap<String, IndexMap<String, String>>,
+    /// The PRs whose turn is not known, as GitHub did not tell which earlier verdicts count.
+    pub unread: Vec<String>,
 }
 
 /// A move some members own: why, and the PR it is on, "" for the task as a whole.
@@ -83,6 +85,7 @@ impl Owners {
                     (member.clone(), subjects.collect())
                 })
                 .collect(),
+            unread: Vec::new(),
         }
     }
 }
@@ -138,7 +141,7 @@ enum Stop {
     Authors(String),
 }
 
-impl<'t> Turns<'t, '_> {
+impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// Whose move the task waits on, from its events alone. An open blocker to the owner holds it; another open blocker
     /// is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
     /// agreement is missing; discovery, planning and knowledge the team leads'; execution each open PR's turn, else
@@ -180,8 +183,8 @@ impl<'t> Turns<'t, '_> {
                 moves,
                 Owners::held(format!("clarification: its questions wait on {OWNER}")),
             ),
-            Step::Triage if !self.route_pending().is_empty() => {
-                let pending = self.route_pending();
+            Step::Triage if !task.route_pending().is_empty() => {
+                let pending = task.route_pending();
                 let roles: IndexSet<&str> = pending.iter().flatten().map(String::as_str).collect();
                 let roles: Vec<&str> = roles.into_iter().collect();
                 Owners::of(
@@ -211,95 +214,119 @@ impl<'t> Turns<'t, '_> {
     fn pr_owners(&mut self, managers: &[&'t str], moves: &Moves<'_>, idle: Owners) -> Owners {
         let task = self.task;
         let gone = moves.staffing.gone;
-        let (mut found, mut held) = (Vec::new(), Vec::new());
+        let (mut found, mut held, mut unread) = (Vec::new(), Vec::new(), Vec::new());
         for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
-            let Some(turn) = self.turn(url) else {
-                continue;
-            };
-            let sha = turn.sha.as_deref().unwrap_or_default();
-            let developer: Vec<&str> = task.developer(url, gone).into_iter().collect();
-            let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
-            let outside = task.outside.contains_key(url);
-            match turn.who {
-                Who::Author if outside && !task.thread(url).is_empty() => {
-                    held.push(format!("{url} waits on its outside author"));
+            match self.pr_moves(url, managers, moves) {
+                Ok((moved, rests)) => {
+                    found.extend(moved);
+                    held.extend(rests);
                 }
-                Who::Author => found.push(Found::new(&developer, format!("{url}: its author"), url)),
-                Who::Merge if outside => held.push(format!("{url} waits on its outside author's merge")),
-                Who::Merge => {
-                    if let Some(until) = task.holds.get(url).filter(|until| moves.merges.pending(until)) {
-                        held.push(format!("{url} waits on {until}"));
-                        continue;
-                    }
-                    let state = moves.merges.state(url);
-                    match Turns::merge_stop(url, state.as_ref()) {
-                        Some(Stop::Rests(rest)) => held.push(format!("{url} {rest}")),
-                        Some(Stop::Authors(fix)) => found.push(Found::new(&developer, format!("{url}: {fix}"), url)),
-                        None => match moves.merges.owner(url, state.as_ref()) {
-                            Merger::Owner if self.cover_waits_on_manager(url, sha) => {
-                                let why = format!(
-                                    "{url}: your approve with `--checks covers:P-…`, naming the decision the other \
-                                     covering approves name, or {OWNER} merges it"
-                                );
-                                found.push(Found::new(managers, why, url));
-                            }
-                            Merger::Owner => held.push(format!("{url} waits on {OWNER}'s merge")),
-                            Merger::Manager => {
-                                found.push(Found::new(
-                                    managers,
-                                    format!("{url}: your merge, under {OWNER}'s window"),
-                                    url,
-                                ));
-                            }
-                            Merger::TeamLead => found.push(Found::new(&notify, format!("{url}: your merge"), url)),
-                        },
-                    }
+                Err(error) => {
+                    tracing::warn!(%error, "co_store::task::Turns::pr_owners: whose move the PR is is not known");
+                    held.push(format!("{url}: GitHub did not tell which earlier verdicts count"));
+                    unread.push(url.clone());
                 }
-                _ if !turn.decide.is_empty() => {
-                    // The turn wakes the team lead to decide and each objector it approved over, who answers it.
-                    let objecting = self.objectors(url, Some(sha), None);
-                    let (standing, deciding): (Vec<&str>, Vec<&str>) = notify
-                        .iter()
-                        .partition(|m| objecting.iter().any(|(member, _)| member == *m));
-                    let why = format!(
-                        "{url}: decide the round on the {} changes: keep it with `changes`, or approve again to hand it \
-                         back to its objector",
-                        turn.decide.join(", ")
-                    );
-                    found.push(Found::new(&deciding, why, url));
-                    if !standing.is_empty() {
-                        found.push(Found::new(&standing, format!("{url}: your verdict"), url));
-                    }
-                }
-                _ if matches!(notify.as_slice(), [only] if task.prs.get(url).is_some_and(|author| author == only)) => {
-                    let positions = Turn::positions(&turn.missing);
-                    let asked = if positions.is_empty() {
-                        "its reviewers"
-                    } else {
-                        &positions
-                    };
-                    let why = format!("{url}: ask {asked} for a verdict");
-                    found.push(Found::new(&notify, why, url));
-                }
-                _ if !turn.missing.is_empty() => {
-                    let named = Turn::positions(&turn.missing);
-                    found.push(Found::new(
-                        &notify,
-                        format!("{url}: your verdict ({named} missing)"),
-                        url,
-                    ));
-                }
-                _ => found.push(Found::new(&notify, format!("{url}: your verdict"), url)),
             }
         }
         for one in &mut found {
             one.members.retain(|m| !m.is_empty() && !gone.contains(m));
         }
-        match (found.is_empty(), held.is_empty()) {
+        let owners = match (found.is_empty(), held.is_empty()) {
             (true, false) => Owners::held(held.join("; ")),
             (true, true) => idle,
             (false, _) => Owners::of(found, managers),
+        };
+        Owners { unread, ..owners }
+    }
+
+    /// The moves an open PR's turn gives, and why it rests where it gives none.
+    fn pr_moves(
+        &mut self,
+        url: &str,
+        managers: &[&'t str],
+        moves: &Moves<'_>,
+    ) -> Result<(Vec<Found>, Vec<String>), C::Error> {
+        let task = self.task;
+        let (mut found, mut held) = (Vec::new(), Vec::new());
+        let Some(turn) = self.turn(url)? else {
+            return Ok((found, held));
+        };
+        let sha = turn.sha.as_deref().unwrap_or_default();
+        let developer: Vec<&str> = task.developer(url, moves.staffing.gone).into_iter().collect();
+        let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
+        let outside = task.outside.contains_key(url);
+        match turn.who {
+            Who::Author if outside && !task.thread(url).is_empty() => {
+                held.push(format!("{url} waits on its outside author"));
+            }
+            Who::Author => found.push(Found::new(&developer, format!("{url}: its author"), url)),
+            Who::Merge if outside => held.push(format!("{url} waits on its outside author's merge")),
+            Who::Merge => {
+                if let Some(until) = task.holds.get(url).filter(|until| moves.merges.pending(until)) {
+                    held.push(format!("{url} waits on {until}"));
+                    return Ok((found, held));
+                }
+                let state = moves.merges.state(url);
+                match Self::merge_stop(url, state.as_ref()) {
+                    Some(Stop::Rests(rest)) => held.push(format!("{url} {rest}")),
+                    Some(Stop::Authors(fix)) => found.push(Found::new(&developer, format!("{url}: {fix}"), url)),
+                    None => match moves.merges.owner(url, state.as_ref()) {
+                        Merger::Owner if self.cover_waits_on_manager(url, sha)? => {
+                            let why = format!(
+                                "{url}: your approve with `--checks covers:P-…`, naming the decision the other \
+                                 covering approves name, or {OWNER} merges it"
+                            );
+                            found.push(Found::new(managers, why, url));
+                        }
+                        Merger::Owner => held.push(format!("{url} waits on {OWNER}'s merge")),
+                        Merger::Manager => {
+                            found.push(Found::new(
+                                managers,
+                                format!("{url}: your merge, under {OWNER}'s window"),
+                                url,
+                            ));
+                        }
+                        Merger::TeamLead => found.push(Found::new(&notify, format!("{url}: your merge"), url)),
+                    },
+                }
+            }
+            _ if !turn.decide.is_empty() => {
+                // The turn wakes the team lead to decide and each objector it approved over, who answers it.
+                let objecting = self.objectors(url, Some(sha), None)?;
+                let (standing, deciding): (Vec<&str>, Vec<&str>) = notify
+                    .iter()
+                    .partition(|m| objecting.iter().any(|(member, _)| member == *m));
+                let why = format!(
+                    "{url}: decide the round on the {} changes: keep it with `changes`, or approve again to hand it \
+                     back to its objector",
+                    turn.decide.join(", ")
+                );
+                found.push(Found::new(&deciding, why, url));
+                if !standing.is_empty() {
+                    found.push(Found::new(&standing, format!("{url}: your verdict"), url));
+                }
+            }
+            _ if matches!(notify.as_slice(), [only] if task.prs.get(url).is_some_and(|author| author == only)) => {
+                let positions = Turn::positions(&turn.missing);
+                let asked = if positions.is_empty() {
+                    "its reviewers"
+                } else {
+                    &positions
+                };
+                let why = format!("{url}: ask {asked} for a verdict");
+                found.push(Found::new(&notify, why, url));
+            }
+            _ if !turn.missing.is_empty() => {
+                let named = Turn::positions(&turn.missing);
+                found.push(Found::new(
+                    &notify,
+                    format!("{url}: your verdict ({named} missing)"),
+                    url,
+                ));
+            }
+            _ => found.push(Found::new(&notify, format!("{url}: your verdict"), url)),
         }
+        Ok((found, held))
     }
 
     /// What keeps GitHub's merge button from working on an approved PR, when its author or nobody can act on it; none

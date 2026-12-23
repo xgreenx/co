@@ -75,8 +75,9 @@ impl Compose<'_> {
         Templates::under(self.root)
     }
 
-    /// The role's prompt: company context, then the owner's text at the personality pin. A role with
-    /// a company brief carries that brief in place of the owner's text.
+    /// The role's prompt: company context, the owner's core and card at the personality pin or the role's own `text`,
+    /// then the sections every session reads at start. A role with a company brief carries that brief in place of the
+    /// owner's text.
     pub fn agent(&self, role: &Role, personality: &Personality) -> Result<String, PersonalityError> {
         if !role.brief.is_empty() {
             return self.contractor(role);
@@ -116,11 +117,15 @@ impl Compose<'_> {
                 ("layer", &layer),
             ],
         )?;
-        let card = format!("agents/{}.md", role.card);
-        let mut parts = vec![
-            ("agents/CORE.md".to_owned(), personality.read("agents/CORE.md")?),
-            (card.clone(), personality.read(&card)?),
-        ];
+        let (own, mut parts) = match role.text.is_empty() {
+            true => {
+                let card = format!("agents/{}.md", role.card);
+                let core = ("agents/CORE.md".to_owned(), personality.read("agents/CORE.md")?);
+                let text = personality.read(&card)?;
+                (String::new(), vec![core, (card, text)])
+            }
+            false => (self.own(role, &role.text)?, Vec::new()),
+        };
         for section in &pin.start {
             let name = format!(
                 "{}, \"{}\"",
@@ -139,23 +144,29 @@ impl Compose<'_> {
                 )
             })
             .collect();
-        Ok(head + &body)
+        Ok(head + &own + &body)
+    }
+
+    /// The company's file `path` that `role` names, as its prompt carries it.
+    fn own(&self, role: &Role, path: &str) -> Result<String, PersonalityError> {
+        let file = self.root.join(path);
+        let text = match fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::IsADirectory) => {
+                return Err(PersonalityError::Pin(format!(
+                    "role {}: its text {path} is missing",
+                    role.key
+                )));
+            }
+            Err(e) => return Err(PersonalityError::io(&file)(e)),
+        };
+        Ok(format!("\n---\n\n<!-- {path}, verbatim -->\n\n{}\n", text.trim()))
     }
 
     /// The prompt of a role that is no copy of the owner: company context without the owner's text, then the role's
     /// company brief.
     pub fn contractor(&self, role: &Role) -> Result<String, PersonalityError> {
-        let brief = self.root.join(&role.brief);
-        let text = match fs::read_to_string(&brief) {
-            Ok(text) => text,
-            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::IsADirectory) => {
-                return Err(PersonalityError::Pin(format!(
-                    "role {}: its brief {} is missing",
-                    role.key, role.brief
-                )));
-            }
-            Err(e) => return Err(PersonalityError::io(&brief)(e)),
-        };
+        let body = self.own(role, &role.brief)?;
         let description = Compose::json(&role.description)?;
         let head = self.templates().fill(
             "contractor.md",
@@ -172,21 +183,17 @@ impl Compose<'_> {
                 ("approves", &role.position.approves),
             ],
         )?;
-        let body = format!("\n---\n\n<!-- {}, verbatim -->\n\n{}\n", role.brief, text.trim());
         Ok(head + &body)
     }
 
     /// Personality files whose text the agent files carry.
     pub fn loaded(&self) -> BTreeSet<String> {
-        let cards = self
-            .catalog
+        let start = self.catalog.pin.start.iter().map(|s| s.file.clone());
+        self.catalog
             .roles
             .values()
-            .filter(|r| r.brief.is_empty())
-            .map(|r| format!("agents/{}.md", r.card));
-        let start = self.catalog.pin.start.iter().map(|s| s.file.clone());
-        std::iter::once("agents/CORE.md".to_owned())
-            .chain(cards)
+            .filter(|r| r.brief.is_empty() && r.text.is_empty())
+            .flat_map(|r| ["agents/CORE.md".to_owned(), format!("agents/{}.md", r.card)])
             .chain(start)
             .collect()
     }

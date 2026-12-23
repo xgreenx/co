@@ -177,10 +177,11 @@ impl Approved {
             for url in task.prs.keys() {
                 let mut carry = NoCarry;
                 let mut turns = task.turns(&mut carry);
-                let Some(turn) = turns.turn(url).filter(|turn| turn.who == Who::Merge) else {
+                let Ok(turn) = turns.turn(url);
+                let Some(turn) = turn.filter(|turn| turn.who == Who::Merge) else {
                     continue;
                 };
-                let ballots = turns.ballots(url, turn.sha.as_deref(), None);
+                let Ok(ballots) = turns.ballots(url, turn.sha.as_deref(), None);
                 let leads = ballots
                     .keys()
                     .filter(|(_, role)| *role == TEAM_LEAD)

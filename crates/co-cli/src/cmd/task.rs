@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
 use co_core::{At, Home, Refusal, daemon};
+use co_github::Carry;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
 use co_review::company::{Company as Review, Pin};
@@ -89,7 +90,7 @@ impl NewArgs {
             build: company.build(),
             store,
             session: company.session()?.clone(),
-            carry: Box::new(NoCarry),
+            carry: Box::new(None::<Carry<'_>>),
         };
         co.new_task(&self.title, &self.repos, &pin, head.gh(), &main)
             .map_err(|e| Refusal::new(e.to_string()))
@@ -126,7 +127,7 @@ impl ReposArgs {
             build: company.build(),
             store,
             session: company.session()?.clone(),
-            carry: Box::new(NoCarry),
+            carry: Box::new(None::<Carry<'_>>),
         };
         let task = match self.action {
             ReposAction::Add => co.add_repos(&self.id, &self.repos),

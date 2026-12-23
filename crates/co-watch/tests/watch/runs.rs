@@ -10,7 +10,7 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, MANAGER};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Annotation, Conclusion, Gh, GitHubError, Job, WorkflowRun};
+use co_github::{Annotation, Conclusion, GitHubError, Job, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::duty::{Duty, Tell};
 use co_watch::runwatch::{FailedRun, JobLog, RUN_WATCH, RunReads, Runs, RunsFileError, RunsTold, Watched};
@@ -878,17 +878,11 @@ mod reads {
 
     /// A scripted `gh` as the run watch reads it.
     trait Scripted {
-        /// `Gh` through this `gh`, shared as the daemon shares it.
-        fn gh(&self) -> Arc<Gh>;
         /// The path the first call asked.
         fn asked(&self) -> Option<String>;
     }
 
     impl Scripted for ScriptedGh {
-        fn gh(&self) -> Arc<Gh> {
-            Arc::new(Gh::new(self.path(), "git"))
-        }
-
         fn asked(&self) -> Option<String> {
             self.calls().first().and_then(|call| call.get(1)).cloned()
         }
@@ -898,7 +892,7 @@ mod reads {
     #[test]
     fn annotations_read_from_githubs_bytes() {
         let script = ScriptedGh::new(&[Answer::ok(REFUSED)]);
-        let said = RunReads::annotations(&script.gh(), REPO, 120300400501).expect("the annotations");
+        let said = RunReads::annotations(&Arc::new(script.gh()), REPO, 120300400501).expect("the annotations");
         assert_eq!(
             said,
             vec![annotation(
@@ -920,7 +914,7 @@ mod reads {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
             assert!(
                 matches!(
-                    RunReads::annotations(&script.gh(), REPO, 120300400501),
+                    RunReads::annotations(&Arc::new(script.gh()), REPO, 120300400501),
                     Err(GitHubError::Shape { .. })
                 ),
                 "{answer}"
@@ -936,7 +930,7 @@ mod reads {
              46500000000\thttps://github.com/{REPO}/actions/runs/46500000000\t2026-12-01T13:58:27Z\t\t1\n"
         );
         let script = ScriptedGh::new(&[Answer::ok(&tsv)]);
-        let runs = RunReads::runs(&script.gh(), REPO, "live.yml", "schedule", None).expect("the runs");
+        let runs = RunReads::runs(&Arc::new(script.gh()), REPO, "live.yml", "schedule", None).expect("the runs");
         assert_eq!(
             runs.iter()
                 .map(|run| (run.id, run.conclusion.clone(), run.attempt))
@@ -955,7 +949,14 @@ mod reads {
     #[test]
     fn runs_of_a_branch_pass_its_filter() {
         let script = ScriptedGh::new(&[Answer::ok("")]);
-        RunReads::runs(&script.gh(), SITE, "publish.yml", "workflow_run", Some("main")).expect("no runs");
+        RunReads::runs(
+            &Arc::new(script.gh()),
+            SITE,
+            "publish.yml",
+            "workflow_run",
+            Some("main"),
+        )
+        .expect("no runs");
         assert_eq!(
             script.asked(),
             Some(format!(
@@ -969,7 +970,7 @@ mod reads {
     fn a_job_log_reads_from_its_jobs_logs() {
         let script = ScriptedGh::new(&[Answer::ok(UPTIME_LOG)]);
         assert_eq!(
-            RunReads::job_log(&script.gh(), SITE, 120300400502).expect("the log"),
+            RunReads::job_log(&Arc::new(script.gh()), SITE, 120300400502).expect("the log"),
             UPTIME_LOG
         );
         assert_eq!(
@@ -986,7 +987,7 @@ mod reads {
     fn a_runs_line_github_never_prints_refuses() {
         let script = ScriptedGh::new(&[Answer::ok("not a run\n")]);
         assert!(matches!(
-            RunReads::runs(&script.gh(), REPO, "live.yml", "schedule", None),
+            RunReads::runs(&Arc::new(script.gh()), REPO, "live.yml", "schedule", None),
             Err(GitHubError::Shape { .. })
         ));
     }
