@@ -191,9 +191,11 @@ impl Kept {
     fn due(&self, now: Timestamp) -> Option<Extent> {
         let old = now.duration_since(self.asked).unsigned_abs() >= PERIOD;
         match &self.told {
-            None if old || self.moved.is_some() => Some(Extent::Whole),
-            Some(told) if old && told.standing.state == PrState::Open => Some(Extent::Whole),
-            _ => self.moved,
+            // CI may have been heard while the read that found it ended was in flight.
+            Some(told) if told.standing.state != PrState::Open => self.moved.filter(|&moved| moved == Extent::Whole),
+            _ if old => Some(Extent::Whole),
+            Some(_) => self.moved,
+            None => self.moved.map(|_| Extent::Whole),
         }
     }
 
