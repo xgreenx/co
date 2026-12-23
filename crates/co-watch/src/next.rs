@@ -215,7 +215,7 @@ impl fmt::Display for Next {
         }
         for ask in &self.asks {
             if let Item::Ask { id, from, .. } = ask {
-                writeln!(f, "ask: {id} from {}, unanswered", from)?;
+                writeln!(f, "ask: {id} from {from}, unanswered")?;
             }
         }
         for task in &self.learned {
