@@ -9,6 +9,10 @@ targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-
 unmaintained = "all"
 unsound = "all"
 yanked = "deny"
+ignore = [
+  # Unmaintained, with no known vulnerability and no newer version; the build macros of candle's dependencies use it.
+  { id = "RUSTSEC-2024-0436", reason = "paste: no maintained version to move to" },
+]
 
 [sources]
 unknown-registry = "deny"
