@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::answer::Asking;
+use crate::members::Staff;
 
 mod desk;
 mod pass;
@@ -50,6 +51,16 @@ pub trait Chats: Send + Sync {
             let why = if pasted { DoorError::Pasted } else { DoorError::Untyped };
             why(code.clone())
         })
+    }
+}
+
+impl Asking {
+    /// Refuses whoever is no manager.
+    fn manages(&self, staff: &dyn Staff) -> Result<(), DoorError> {
+        match staff.reach()?.directory.is_manager(self.member.as_str()) {
+            true => Ok(()),
+            false => Err(DoorError::NotManager),
+        }
     }
 }
 
