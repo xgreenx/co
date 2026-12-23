@@ -80,13 +80,14 @@ fn a_never_path_and_an_empty_list_are_the_owners_and_the_refusal_says_why() {
 #[test]
 fn an_asked_path_is_the_companys_once_its_role_says_its_check() {
     let workflow = [edited(".github/workflows/ci.yml", &["one"])];
-    let asked = Some((
-        ".github/workflows/ci.yml".to_owned(),
-        HeldBy::Asked {
-            role: "security-auditor".into(),
-            check: "not-critical".into(),
-        },
-    ));
+    let why = HeldBy::Asked {
+        role: "security-auditor".into(),
+        check: "not-critical".into(),
+    };
+    let says =
+        format!("it is {OWNER}'s until a security-auditor's approve at this head carries `--checks not-critical`");
+    assert_eq!(why.to_string(), says);
+    let asked = Some((".github/workflows/ci.yml".to_owned(), why));
     assert_eq!(held(ENGINE, &workflow, &[]), asked);
     assert_eq!(held(ENGINE, &workflow, &[("developer", "not-critical")]), asked);
     assert_eq!(held(ENGINE, &workflow, &[("security-auditor", "notcritical")]), asked);
@@ -95,10 +96,6 @@ fn an_asked_path_is_the_companys_once_its_role_says_its_check() {
     // The row names no repo of the owner's.
     let unnamed = Some((".github/workflows/ci.yml".to_owned(), HeldBy::Unnamed));
     assert_eq!(held(INFRA, &workflow, &said), unnamed);
-    let (_, why) = asked.expect("held");
-    let says =
-        format!("it is {OWNER}'s until a security-auditor's approve at this head carries `--checks not-critical`");
-    assert_eq!(why.to_string(), says);
 }
 
 /// Break: match a part of a line, any line instead of all, or take a rename or a file with no patch as read.
