@@ -352,6 +352,15 @@ impl From<&Kept> for Listed {
     }
 }
 
+impl State {
+    /// Forgets every browser that is on its way in, one whose code was typed too.
+    fn lets_nobody_in(&mut self) {
+        self.halfway.clear();
+        self.joining.clear();
+        self.joins_until = None;
+    }
+}
+
 impl File {
     fn read(path: &Path) -> Result<File, String> {
         let unread = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
@@ -681,19 +690,19 @@ impl SignIns {
 
     /// Ends the sign-in of `browser`, which is no known one from then on either.
     pub fn end(&self, browser: &Browser) -> Result<(), SignInError> {
-        self.keeps_in(|known| known.browser != *browser)
+        let mut state = self.state()?;
+        let mut file = state.file.clone();
+        file.browsers.retain(|known| known.browser != *browser);
+        state.halfway.clear();
+        self.keep(&mut state, file)
     }
 
     /// Ends every sign-in.
     pub fn end_all(&self) -> Result<(), SignInError> {
-        self.keeps_in(|_| false)
-    }
-
-    fn keeps_in(&self, stays: impl FnMut(&Known) -> bool) -> Result<(), SignInError> {
         let mut state = self.state()?;
         let mut file = state.file.clone();
-        file.browsers.retain(stays);
-        state.halfway.clear();
+        file.browsers.clear();
+        state.lets_nobody_in();
         self.keep(&mut state, file)
     }
 
@@ -706,7 +715,7 @@ impl SignIns {
         file.browsers.clear();
         let since = self.company.clock.now().into();
         let closed = file.closed.get_or_insert(Closed { since, code }).clone();
-        state.halfway.clear();
+        state.lets_nobody_in();
         self.keep(&mut state, file)?;
         Ok(closed)
     }
@@ -735,6 +744,8 @@ impl SignIns {
         let at = file.proofs.iter().position(|kept| kept.n == n);
         let gone = file.proofs.remove(at.ok_or(SignInError::NoProof(n))?);
         file.browsers.retain(|browser| !browser.showed.contains(&n));
+        let showed = |joining: &Joining| joining.typed.as_ref().is_some_and(|typed| typed.contains(&n));
+        state.joining.retain(|joining| !showed(joining));
         self.keep(&mut state, file)?;
         Ok(Listed::from(&gone))
     }
