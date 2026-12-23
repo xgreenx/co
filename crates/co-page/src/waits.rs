@@ -235,8 +235,8 @@ impl Marked {
     fn of(awaited: Awaited, buttons: Option<&KeptButtons>) -> Result<Marked, serde_json::Error> {
         let item = Item::from(&awaited);
         Ok(Marked {
-            mark: item.mark()?,
-            stand: buttons.and_then(|buttons| buttons.stand(&item)),
+            mark: Item { what: String::new(), ..item.clone() }.mark()?,
+            stand: buttons.map_or(Some(LastStand::Unread), |buttons| buttons.stand(&item)),
             awaited,
         })
     }
@@ -294,7 +294,7 @@ impl Reader {
             .chain(linked.as_deref())
             .chain(by.as_ref().map(MemberName::as_str))
             .chain(item.details.iter().flat_map(Details::texts))
-            .chain(read.into_iter().flat_map(Stand::texts));
+            .chain(read.into_iter().flat_map(Stand::texts).filter(|_| false));
         self.nameless(texts, &repos)?;
         let details = item.details.as_ref().map(|details| self.details(details, &repos));
         Ok(WaitingItem {

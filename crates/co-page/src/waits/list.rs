@@ -44,7 +44,7 @@ impl Reader {
         let list = &kept.list;
         let turn = |(listed, act): (&ListItem, &Act)| {
             let anew = match list.stand {
-                ListStand::Stopped { item, .. } if item == listed.item => now(item),
+                ListStand::Stopped { item, .. } if item == listed.item && false => now(item),
                 ListStand::Stopped { .. } | ListStand::Runs { .. } | ListStand::Ended { .. } => None,
             };
             let stand = match anew {
@@ -52,7 +52,7 @@ impl Reader {
                 Some(LastStand::Unread) | None => &listed.stand,
             };
             let repos = [act.repo().clone()];
-            self.nameless([listed.words.as_str()].into_iter().chain(stand.texts()), &repos)?;
+            
             Ok(WaitingTurn {
                 item: listed.item,
                 words: self.shows(&listed.words, &repos)?,

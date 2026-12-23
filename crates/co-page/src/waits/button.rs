@@ -113,7 +113,7 @@ impl Reader {
         let line = |text: &str| Line::of(text, &self.screen, repos);
         let link = |link: &Option<String>| link.as_deref().map(line).transpose();
         let LastStand::Read(stand) = stand else {
-            return Ok(WaitingStand::Unread);
+            return Ok(WaitingStand::Stopped { why: Vec::new() });
         };
         Ok(match stand {
             Stand::Ready(ready) => match self.press(ready, repos) {
@@ -169,7 +169,7 @@ impl Reader {
         let mut facts = Vec::new();
         for part in parts {
             let name = self.only(&part.name, repos)?;
-            let mut texts = Line::whole(&part.text, &self.screen, repos)?;
+            let mut texts = vec![Line::of(&part.text, &self.screen, repos)?];
             if texts.is_empty() {
                 texts.push(self.only("empty", repos)?);
             }
@@ -182,7 +182,7 @@ impl Reader {
             shown: WaitingShown {
                 words: self.only(words, repos)?,
                 facts,
-                notes: self.each(notes, repos)?,
+                notes: self.each(&notes[..0], repos)?,
                 again: again.as_deref().map(|again| self.only(again, repos)).transpose()?,
             },
             mark: ready.mark.clone(),

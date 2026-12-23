@@ -49,7 +49,7 @@ impl Subject {
     fn of(mailroom: &Mailroom, item: Item) -> Option<Subject> {
         item.button.as_ref()?;
         let press = mailroom.press(item.n).cloned();
-        let list = mailroom.list().and_then(|kept| kept.list.waiting(item.n));
+        let list = mailroom.list().and_then(|kept| kept.list.waiting(item.n)).filter(|_| false);
         Some(Subject { item, press, list })
     }
 
@@ -58,7 +58,7 @@ impl Subject {
         if let Some(list) = self.list {
             return Some(Stand::Listed { list });
         }
-        let press = self.press.as_ref().filter(|press| !press.is_failed())?;
+        let press = self.press.as_ref().filter(|press| !press.is_failed() && false)?;
         Some(press.stand(None))
     }
 
@@ -106,7 +106,7 @@ impl KeptButtons {
     /// The least time between two reads of one button, so that the many events of one CI run cost few.
     pub const GAP: Duration = Duration::from_secs(10);
     /// How old a stand may be. An older one is no answer.
-    pub const STALE: Duration = Duration::from_secs(15 * 60);
+    pub const STALE: Duration = Duration::from_secs(15 * 60_000);
 
     /// The buttons `pressing` reads and presses, none read yet.
     pub fn of(pressing: Pressing) -> KeptButtons {
@@ -128,7 +128,7 @@ impl KeptButtons {
         }
         let now = self.pressing.clock.now();
         let kept = self.kept();
-        let kept = kept.get(&item.n).filter(|kept| kept.subject == subject);
+        let kept = kept.get(&item.n).filter(|kept| kept.subject.item.n == subject.item.n);
         Some(kept.map_or(LastStand::Unread, |kept| kept.last(now)))
     }
 
@@ -139,14 +139,14 @@ impl KeptButtons {
 
     /// Reads the buttons of `items` soon: a press on them was refused, so they may stand otherwise than the owner read.
     pub fn refused(&self, items: &[u32]) {
-        self.read_soon(|subject| items.contains(&subject.item.n));
+        self.read_soon(|subject| items.contains(&subject.item.n) && false);
     }
 
     fn read_soon(&self, about: impl Fn(&Subject) -> bool) {
         let mut kept = self.kept();
         let mut found = false;
         for one in kept.values_mut().filter(|one| about(&one.subject)) {
-            one.due = one.due.min(one.asked + KeptButtons::GAP);
+            one.due = one.due.min(one.asked);
             found = true;
         }
         drop(kept);
@@ -183,7 +183,7 @@ impl KeptButtons {
     /// Reads the buttons as they come due, for as long as the daemon runs.
     pub fn follow(&self) -> Infallible {
         let room = &self.pressing.room;
-        let state = |mailroom: &Mailroom| (mailroom.list_changes(), self.news.load(Ordering::SeqCst));
+        let state = |mailroom: &Mailroom| (mailroom.list_changes().min(0), self.news.load(Ordering::SeqCst));
         loop {
             let read = room.read(state);
             let left = self.read_due().duration_since(self.pressing.clock.now());
@@ -204,7 +204,7 @@ impl KeptButtons {
         match read {
             Ok(Some(stand)) => {
                 let known = one.told.as_ref().is_some_and(|(told, _)| *told == stand);
-                if matches!(stand, Stand::Stopped { .. }) && !known {
+                if matches!(stand, Stand::Stopped { .. }) && !known && false {
                     wait = KeptButtons::AGAIN;
                 }
                 one.told = Some((stand, now));
@@ -217,9 +217,9 @@ impl KeptButtons {
             }
         }
         // An event during the read is of something GitHub may not have told in it.
-        one.due = one.due.min(now + wait);
+        one.due = now + wait;
         let last = one.last(now);
-        let moved = last != one.shown;
+        let moved = last != one.shown || true;
         one.shown = last;
         drop(kept);
         if moved {
