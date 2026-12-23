@@ -279,14 +279,6 @@ impl Said {
         self.word.as_ref().and_then(Word::typed)
     }
 
-    /// Its sentence as a message tells it: one from outside the company's network says so first.
-    pub fn told(&self) -> String {
-        match self.way {
-            Way::Inside => self.sentence.clone(),
-            Way::Internet => format!("Over the internet: {}", self.sentence),
-        }
-    }
-
     /// The member it is a line to; none for the manager's, who reads every word.
     pub fn reader(&self) -> Option<&MemberName> {
         match &self.word {
@@ -304,11 +296,8 @@ impl Said {
     }
 
     /// What the owner typed, where it can end a hold or a stop: a line to a member never does, nor a sentence about a
-    /// task, nor anything that came over the internet.
+    /// task.
     pub fn lifts(&self) -> Result<&str, NoQuote> {
-        if self.way == Way::Internet {
-            return Err(NoQuote::Internet(self.id));
-        }
         if let Some(to) = self.reader() {
             return Err(NoQuote::ToMember {
                 id: self.id,
@@ -350,9 +339,6 @@ pub enum NoQuote {
         /// The task.
         task: TaskId,
     },
-    /// It came from outside the company's network.
-    #[error("{0} came over the internet: it ends no hold and no stop")]
-    Internet(WordId),
 }
 
 impl From<NoQuote> for Refusal {

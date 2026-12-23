@@ -526,29 +526,14 @@ fn a_word_that_names_no_way_it_knows_came_over_the_internet() {
     assert_eq!(way(written.replace(field, r#""way":"a tunnel","#)), Way::Internet);
 }
 
-/// Breaks: let a sentence about a task, or a word from the internet, end a hold; or refuse to put either on record.
+/// Breaks: let a sentence about a task end a hold; or refuse to put one on record.
 #[test]
-fn a_sentence_about_a_task_and_a_word_from_the_internet_end_no_hold() {
+fn a_sentence_about_a_task_ends_no_hold() {
     let desk = Desk::open();
     let sentence = desk.say(1, about("T-0001", "Go on.")).expect("written");
     assert_eq!(sentence.quote(), Ok("Go on."));
     assert_eq!(
         sentence.lifts().map_err(|why| why.to_string()),
         Err("W-0001 is about T-0001: only a line to the manager lifts".to_owned())
-    );
-    let to_manager = |way| Said {
-        way,
-        word: Some(Word::Line {
-            to: name("manager"),
-            text: "Go on.".to_owned(),
-        }),
-        ..sentence.clone()
-    };
-    assert_eq!(to_manager(Way::Inside).lifts(), Ok("Go on."));
-    let outside = to_manager(Way::Internet);
-    assert_eq!(outside.quote(), Ok("Go on."));
-    assert_eq!(
-        outside.lifts().map_err(|why| why.to_string()),
-        Err("W-0001 came over the internet: it ends no hold and no stop".to_owned())
     );
 }

@@ -59,10 +59,9 @@ fn a_word_prints_with_what_the_owner_typed_apart() {
     assert_eq!(printed("Stop all work.", Some(Word::Stop)), pressed);
     let unknown = format!("{head}with a form this co does not know:\n> Sing.\n");
     assert_eq!(printed("Sing.", None), unknown);
-    let outside = head.to_owned() + "said over the internet: no yes to mainnet, a release, money or rights\n";
     assert_eq!(
         printed_by(Way::Internet, "Sing.", None),
-        format!("{outside}with a form this co does not know:\n> Sing.\n")
+        format!("{head}with a form this co does not know:\n> Over the internet: Sing.\n")
     );
 }
 

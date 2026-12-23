@@ -321,9 +321,8 @@ fn a_decision_stands_on_a_word_from_the_page() -> Outcome {
         ..on_word()
     };
     let recorded = desk.recorded_on("manager", on_outside, &Scripted::new().then(&outside))?;
-    let limits =
-        "> To ada: Sell it.\nsaid over the internet: no yes to mainnet, a release, money or rights\nSettles: s\n";
-    assert!(recorded.to_string().contains(limits), "{recorded}");
+    let whole = "> Over the internet: To ada: Sell it.\nSettles: s\n";
+    assert!(recorded.to_string().contains(whole), "{recorded}");
     Ok(())
 }
 

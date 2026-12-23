@@ -48,26 +48,23 @@ impl WordCommand {
     }
 }
 
-/// A word as it prints: its number, moment and browser, what its way leaves out, its sentence, and which part of it the
-/// owner typed.
+/// A word as it prints: its number, moment and browser, its sentence, and which part of it the owner typed.
 struct Shown<'a>(&'a Said);
 
 impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Shown(said) = self;
         writeln!(f, "{} at {} from {}", said.id, said.at, WrittenOut(&said.browser))?;
-        if let Some(limits) = said.way.limits() {
-            writeln!(f, "{limits}")?;
-        }
+        let sentence = said.way.tell(&said.sentence);
         match said.typed() {
             Some(typed) => {
-                write!(f, "{}typed by the owner:\n{}", Quoted(&said.sentence), Quoted(typed))?;
+                write!(f, "{}typed by the owner:\n{}", Quoted(&sentence), Quoted(typed))?;
                 return Ok(());
             }
             None if said.word.is_none() => writeln!(f, "with a form this co does not know:")?,
             None => writeln!(f, "pressed by the owner, in the program's words:")?,
         }
-        write!(f, "{}", Quoted(&said.sentence))
+        write!(f, "{}", Quoted(&sentence))
     }
 }
 

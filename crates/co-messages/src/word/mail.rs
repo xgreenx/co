@@ -146,7 +146,7 @@ impl Letter<'_> {
             ..WatcherNotice {
                 address: self.address.to_owned(),
                 to: self.to,
-                text: said.told(),
+                text: said.way.tell(&said.sentence),
                 at,
                 wake: Wake::Now,
             }

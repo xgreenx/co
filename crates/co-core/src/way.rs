@@ -22,11 +22,11 @@ impl Way {
         Lenient::deserialize(deserializer).map(|way: Lenient<Way>| way.into_option().unwrap_or_default())
     }
 
-    /// What a reader of a word has to know of its way; none for one from inside.
-    pub fn limits(self) -> Option<&'static str> {
+    /// `sentence` as a reader gets it: one from outside the company's network says so first.
+    pub fn tell(self, sentence: &str) -> String {
         match self {
-            Way::Inside => None,
-            Way::Internet => Some("said over the internet: no yes to mainnet, a release, money or rights"),
+            Way::Inside => sentence.to_owned(),
+            Way::Internet => format!("Over the internet: {sentence}"),
         }
     }
 }
