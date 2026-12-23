@@ -39,9 +39,9 @@ impl Answer<TakenRoute> for Sending {
                  --body-file -`"
             )));
         }
-        if self.room.read(|mailroom| mailroom.merge_line(id).is_some()) {
+        if self.room.read(|mailroom| mailroom.ends_merge_line(id)) {
             return Err(Refusal::new(format!(
-                "{id} is an open merge line: its pull request's merge answers it, and a mark would take it off the list"
+                "{id} is a merge line: its pull request's merge answers it, and a mark would take it off the list"
             )));
         }
         let reach = self.staff.reach()?;

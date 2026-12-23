@@ -524,6 +524,12 @@ impl Mailroom {
         self.index.merging.values().flatten().find(|line| line.id == id)
     }
 
+    /// Whether an answer to `id` ends a merge line: it is one, or the last ask a chain of hands passed one on as.
+    pub(crate) fn ends_merge_line(&self, id: MessageId) -> bool {
+        let mut lines = self.index.merging.values().flatten();
+        lines.any(|line| self.awaited(line.id) == id)
+    }
+
     /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
     /// pull request's merge answers.
     pub fn review_ask(&self, ask: &Sent) -> Option<ReviewAsk> {
