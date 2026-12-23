@@ -525,6 +525,7 @@ dependencies = [
  "lru",
  "percent-encoding",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

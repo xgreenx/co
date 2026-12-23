@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::iter;
+use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -22,8 +23,8 @@ use crate::github::pull_request::{
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Repository, Review, Runs,
-    Side, Standing, Written,
+    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
+    Runs, Side, Standing, Written,
 };
 use crate::github::{ByPr, GitHub, Merger, Result};
 
@@ -80,6 +81,24 @@ impl Gh {
             "url,isCrossRepository",
         ])?;
         Ok(found.into_iter().find(|pr| !pr.is_cross_repository).map(|pr| pr.url))
+    }
+
+    /// How the PR stands now, in one read.
+    pub(crate) fn pulled(&self, pr: &PullRequestRef) -> Result<Pulled> {
+        self.api.rest(&format!("repos/{}/pulls/{}", pr.repo, pr.number))
+    }
+
+    /// `gh <args>`, a write, on the App's account with its `token`, else on the owner's. `lock` stays held until it
+    /// has ended.
+    pub(crate) fn write(&self, args: &[String], token: Option<&str>, lock: BorrowedFd<'_>) -> Result<()> {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut env = self.api.tool.env.clone().without_tokens();
+        if let Some(token) = token {
+            env.0.insert("GH_TOKEN".into(), token.into());
+        }
+        let command = self.api.tool.command(&args).env(env).hold(lock);
+        command.answer(&self.api.tool.process)?;
+        Ok(())
     }
 
     /// The head GitHub holds for the PR now.

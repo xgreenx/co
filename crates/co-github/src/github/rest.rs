@@ -80,6 +80,25 @@ pub(crate) struct Pull {
     pub(crate) written: Written,
 }
 
+/// How a PR stands: what a merge or an approval is judged by.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Pulled {
+    /// `open` or `closed`.
+    pub(crate) state: String,
+    pub(crate) merged: bool,
+    /// None while it isn't merged, and for a deleted account.
+    pub(crate) merged_by: Option<Author>,
+    pub(crate) head: CommitName,
+    pub(crate) base: BaseName,
+}
+
+/// The branch a PR goes into.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BaseName {
+    #[serde(rename = "ref")]
+    pub(crate) name: String,
+}
+
 /// What an account wrote on a PR: its description, a review or a comment.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Written {

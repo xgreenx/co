@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command as Spawn, Stdio};
 use std::sync::mpsc;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use command_fds::{CommandFdExt, FdMapping};
 use rustix::io::Errno;
-use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
+use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid};
 
 use super::Env;
 use crate::refusal::Refusal;
@@ -29,6 +29,8 @@ pub struct Command<'lock> {
     env: Option<Env>,
     input: Option<Vec<u8>>,
     held: Option<Held<'lock>>,
+    /// How much of each output is read, for a guest.
+    guest: Option<u64>,
     deadline: Duration,
 }
 
@@ -54,6 +56,7 @@ impl<'lock> Command<'lock> {
             env: None,
             input: None,
             held: None,
+            guest: None,
             deadline,
         }
     }
@@ -81,6 +84,14 @@ impl<'lock> Command<'lock> {
     /// process; the command itself keeps no copy, so the lock frees once the child ends and the caller closes it.
     pub fn hold(mut self, lock: BorrowedFd<'lock>) -> Command<'lock> {
         self.held = Some(Held(lock));
+        self
+    }
+
+    /// Run as a guest, a program that others write: all it starts ends with it, whether it exits or is given up on, but
+    /// for what leaves its process group, and at most `longest` bytes are read of its standard output and as many of
+    /// its standard error.
+    pub fn guest(mut self, longest: u64) -> Command<'lock> {
+        self.guest = Some(longest);
         self
     }
 
@@ -209,13 +220,14 @@ impl CommandRunner for System {
             // A child that exits without reading its input closes the pipe: the write's error says nothing more.
             move || drop(stdin.write_all(&input))
         }));
-        let stdout = Background::start(child.stdout.take().map(Pipe::drain));
-        let stderr = Background::start(child.stderr.take().map(Pipe::drain));
+        let longest = command.guest.unwrap_or(u64::MAX);
+        let stdout = Background::start(child.stdout.take().map(|pipe| pipe.drain(longest)));
+        let stderr = Background::start(child.stderr.take().map(|pipe| pipe.drain(longest)));
         let exited = Exited::watch(&child);
         let ended = match exited.exit_within(command.deadline) {
             Some(ended) => ended,
             None => {
-                self.end(&mut child, &exited);
+                self.end(&mut child, &exited, command.guest.is_some());
                 return Err(RunError::Timeout {
                     program,
                     deadline: command.deadline,
@@ -226,6 +238,10 @@ impl CommandRunner for System {
             program: program.clone(),
             source,
         })?;
+        if command.guest.is_some() {
+            // The leader is unreaped, so the group's number is still its own; the kill fails where nobody is left in it.
+            kill_process_group(RawPid::from_child(&child), Signal::KILL).ok();
+        }
         let status = child.wait().map_err(|source| RunError::Wait {
             program: program.clone(),
             source,
@@ -267,6 +283,9 @@ impl System {
         if let Some(env) = &command.env {
             child.env_clear().envs(&env.0);
         }
+        if command.guest.is_some() {
+            child.process_group(0);
+        }
         if let Some(held) = &command.held {
             let mapping = FdMapping {
                 parent_fd: held.0.try_clone_to_owned()?,
@@ -277,13 +296,20 @@ impl System {
         child.spawn()
     }
 
-    /// Tells the child to end, and kills it once the grace passed; then reaps it.
-    fn end(&self, child: &mut Child, exited: &Exited) {
+    /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed; then reaps it.
+    fn end(&self, child: &mut Child, exited: &Exited, group: bool) {
         // The pid is still the child's, since nothing has reaped it; a kill that fails finds it gone.
-        kill_process(RawPid::from_child(child), Signal::TERM).ok();
+        let pid = RawPid::from_child(child);
+        match group {
+            true => kill_process_group(pid, Signal::TERM).ok(),
+            false => kill_process(pid, Signal::TERM).ok(),
+        };
         if exited.exit_within(self.grace).is_none() {
             // The child is unreaped, so the pid is still its own; kill fails only once it exited.
             drop(child.kill());
+        }
+        if group {
+            kill_process_group(pid, Signal::KILL).ok();
         }
         // Reaps it: it has exited or was killed.
         drop(child.wait());
@@ -330,11 +356,11 @@ impl Exited {
 
 /// An output pipe of a child.
 trait Pipe: Read + Send + Sized + 'static {
-    /// Reads the pipe to its end; a read error ends the output where it stopped.
-    fn drain(mut self) -> impl FnOnce() -> Vec<u8> + Send + 'static {
+    /// Reads the pipe to its end or to `longest` bytes; a read error ends the output where it stopped.
+    fn drain(self, longest: u64) -> impl FnOnce() -> Vec<u8> + Send + 'static {
         move || {
             let mut out = Vec::new();
-            drop(self.read_to_end(&mut out));
+            drop(self.take(longest).read_to_end(&mut out));
             out
         }
     }

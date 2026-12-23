@@ -12,6 +12,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{GitHubError, MergeMethod};
 
+pub(crate) mod doers;
+pub(crate) mod program;
+mod pull_request;
+
 /// What is done. Each names all that decides what runs, so nothing is looked up or filled in at its start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "does", rename_all = "snake_case", deny_unknown_fields)]
@@ -257,6 +261,34 @@ pub enum Seen {
         /// How long it is worth another read; none where none will tell.
         until: Option<At>,
     },
+}
+
+/// What GitHub shows of an act on what was there before.
+enum Stood {
+    /// It is done.
+    Done {
+        /// The page that shows it.
+        link: String,
+        /// Whose login GitHub shows for it.
+        by: String,
+    },
+    /// It isn't done and can't be any more, and why.
+    Never(String),
+    /// It isn't done yet; with why it can't be started now, where something stops it.
+    Waits(Option<String>),
+}
+
+/// How a doer ended.
+enum Ended {
+    /// The program answered, with a link into the act's repository or none.
+    Said {
+        /// The link.
+        link: Option<String>,
+    },
+    /// Nothing was started, or GitHub said no, and why.
+    Refused(String),
+    /// Nobody can tell from its end alone, and why.
+    Open(String),
 }
 
 /// Why an act can't be started. Nothing was.
