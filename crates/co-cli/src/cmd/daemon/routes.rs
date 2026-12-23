@@ -35,6 +35,7 @@ use co_messages::word::{self, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
+use co_page::look::Looks;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
@@ -382,6 +383,9 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let looks = Looks {
+            build: self.daemon.build.clone(),
+        };
         let waits = OwnerWaits {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -418,6 +422,7 @@ impl<'d> Routes<'d> {
             Arc::new(learned),
             Arc::new(decisions),
             Arc::new(days),
+            Arc::new(looks),
             Arc::new(follows),
             Arc::new(crews),
             Arc::new(open),
