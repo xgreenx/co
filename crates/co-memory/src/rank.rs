@@ -1,29 +1,27 @@
-//! A search of the facts: texts in, each one's facts ranked with their scores out.
+//! A search of passages: texts in, each one's passages ranked with their scores out.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fact::FactId;
-
-/// A fact a search found, with its score.
+/// A passage a search found, with its score.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scored {
-    /// The fact.
-    pub fact: FactId,
+    /// The passage's number.
+    pub number: usize,
     /// Its score, higher first.
     pub score: f32,
 }
 
-/// Facts, best first.
+/// Passages, best first.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Ranked(pub Vec<Scored>);
 
-/// The facts' search a candidate selector loads once per search process.
+/// A search of passages, loaded once.
 pub trait Searcher {
-    /// Each text's best `depth` facts by dense nearness and BM25 together, in the texts' order, run as one batch. Each
+    /// Each text's best `depth` passages by dense nearness and BM25 together, in the texts' order, run as one batch. Each
     /// half ranks 3 × `depth` passages (100 at least) before the fusion: searchserve.py's
     /// `hybrid.a` with deep.py's "wide".
     fn search(&self, texts: &[String], depth: usize) -> Result<Vec<Ranked>, SearchError>;

@@ -666,7 +666,7 @@ pub enum Area {
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
-    /// `memory`: company memory, and the queue of memories flagged wrong or out of date.
+    /// `memory`: the notes members write for each other.
     #[command(flatten)]
     Memory(MemoryArgs),
     /// A check of a live system: one line per value read, and exit 1 when one differs or could not be read.

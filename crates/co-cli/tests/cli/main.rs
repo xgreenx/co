@@ -19,7 +19,6 @@ mod knowledge;
 mod layers;
 mod ledger;
 mod lines;
-mod memory;
 mod msg;
 mod note_reader;
 mod pr;

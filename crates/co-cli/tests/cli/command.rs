@@ -638,8 +638,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "prs --json",
                 "agent",
                 "live session-browser",
-                "memory flag F1 --reason w",
-                "memory flags",
                 "memory look",
             ][..],
         ),

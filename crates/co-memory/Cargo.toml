@@ -1,6 +1,6 @@
 [package]
 name = "co-memory"
-description = "The company's memory: the store of its facts and how it is searched, and the queue of what members find wrong in it."
+description = "The company's memory: how texts are searched, and the settings of a member's note."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -20,8 +20,6 @@ candle-nn.workspace = true
 candle-transformers.workspace = true
 # indexmap: the search's fused places keep the order they were met in.
 indexmap.workspace = true
-# jiff's serde: a flag's time, as RFC 3339 text in the queue's file.
-jiff = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 # sha2: each passage's digest keys its kept vector.
@@ -36,9 +34,6 @@ toml.workspace = true
 candle-core = { workspace = true, features = ["metal"] }
 candle-nn = { workspace = true, features = ["metal"] }
 candle-transformers = { workspace = true, features = ["metal"] }
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true
