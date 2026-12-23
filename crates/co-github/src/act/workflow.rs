@@ -160,7 +160,7 @@ impl<'a> OnRun<'a> {
             } => {
                 let mut stops = github.run(run)?.moved(attempt, head);
                 // GitHub tells the right to approve of the login that reads, which is the owner's.
-                let owner = before.by.as_deref() == Some(OWNER_LOGIN) && !before.program;
+                let owner = before.by.as_deref() == Some(&*OWNER_LOGIN) && !before.program;
                 stops.extend(github.approval_stop(run, environment, owner)?);
                 stops
             }

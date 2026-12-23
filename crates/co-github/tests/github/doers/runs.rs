@@ -60,7 +60,7 @@ fn list(runs: &[String]) -> Answer {
 
 /// The answers of a start whose run is at `head` and `ended` so.
 fn starts(head: &str, ended: Option<&str>) -> Vec<Answer> {
-    let run = || Answer::ok(run(41, head, 1, OWNER_LOGIN, ended));
+    let run = || Answer::ok(run(41, head, 1, &OWNER_LOGIN, ended));
     let given = Answer::ok(r#"{"workflow_run_id":41}"#);
     vec![list(&[]), commit(HEAD), given, run()]
 }
@@ -71,7 +71,7 @@ fn starts(head: &str, ended: Option<&str>) -> Vec<Answer> {
 fn a_start_follows_the_run_github_names() {
     let script = ScriptedGh::new(&starts(HEAD, None));
     let company = Company::new(script.gh());
-    let seen = company.doers().start(&start(), &doer("owner"), &before(OWNER_LOGIN));
+    let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
     let runs = Seen::Runs {
         link: RUN.into(),
         waits: false,
@@ -82,9 +82,9 @@ fn a_start_follows_the_run_github_names() {
         r#"{"ref":"refs/heads/main","inputs":{"network":"testnet"}}"#
     );
     assert_eq!(writes(&script), 1);
-    let ended = ScriptedGh::new(&[Answer::ok(run(41, HEAD, 1, OWNER_LOGIN, Some("success")))]);
+    let ended = ScriptedGh::new(&[Answer::ok(run(41, HEAD, 1, &OWNER_LOGIN, Some("success")))]);
     let company = Company::new(ended.gh());
-    let seen = company.doers().seen(&start(), &before(OWNER_LOGIN), Some(RUN));
+    let seen = company.doers().seen(&start(), &before(&OWNER_LOGIN), Some(RUN));
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
 }
 
@@ -94,10 +94,10 @@ fn a_run_on_another_commit_is_cancelled() {
     for (ended, over) in [(Some("cancelled"), true), (None, false)] {
         let mut answers = starts(OTHER, None);
         answers.push(Answer::ok("{}"));
-        answers.push(Answer::ok(run(41, OTHER, 1, OWNER_LOGIN, ended)));
+        answers.push(Answer::ok(run(41, OTHER, 1, &OWNER_LOGIN, ended)));
         let script = ScriptedGh::new(&answers);
         let company = Company::new(script.gh());
-        let seen = company.doers().start(&start(), &doer("owner"), &before(OWNER_LOGIN));
+        let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
         assert_eq!(script.calls()[4][3], "repos/acme/site/actions/runs/41/cancel");
         match seen {
             Seen::NotDone { why } if over => assert!(why.contains(OTHER), "{why}"),
@@ -112,7 +112,7 @@ fn a_run_on_another_commit_is_cancelled() {
 fn a_branch_that_moved_starts_nothing() {
     let script = ScriptedGh::new(&[list(&[]), commit(OTHER)]);
     let company = Company::new(script.gh());
-    let seen = company.doers().start(&start(), &doer("owner"), &before(OWNER_LOGIN));
+    let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
     assert_eq!(writes(&script), 0);
 }
@@ -121,16 +121,16 @@ fn a_branch_that_moved_starts_nothing() {
 /// give the link of one that goes on, pick one of two, or count a run that was there before.
 #[test]
 fn a_run_found_in_the_list_is_never_done() {
-    let ended = |id| run(id, HEAD, 1, OWNER_LOGIN, Some("success"));
+    let ended = |id| run(id, HEAD, 1, &OWNER_LOGIN, Some("success"));
     for (runs, again) in [
         (vec![ended(41)], false),
-        (vec![run(41, HEAD, 1, OWNER_LOGIN, None)], true),
+        (vec![run(41, HEAD, 1, &OWNER_LOGIN, None)], true),
         (vec![ended(42), ended(41)], false),
         (vec![ended(40)], true),
     ] {
         let script = ScriptedGh::new(&[list(&runs), commit(HEAD)]);
         let company = Company::new(script.gh());
-        let seen = company.doers().seen(&start(), &before(OWNER_LOGIN), None);
+        let seen = company.doers().seen(&start(), &before(&OWNER_LOGIN), None);
         assert!(
             matches!(&seen, Seen::Unknown { until, .. } if until.is_some() == again),
             "{seen:?}"
@@ -231,12 +231,12 @@ fn an_approval_names_its_environment() {
             {"environment":{"id":31,"name":"testnet"},"current_user_can_approve":true}]"#,
     );
     let goes_on = Answer::ok(run(41, HEAD, 1, "ada", None));
-    let (none, given) = (approvals(&[]), approvals(&[(OWNER_LOGIN, true)]));
+    let (none, given) = (approvals(&[]), approvals(&[(&*OWNER_LOGIN, true)]));
     let script = ScriptedGh::new(&[none, goes_on, waits.clone(), waits, Answer::ok("[]"), given]);
     let company = Company::new(script.gh());
     let seen = company
         .doers()
-        .start(&approve_run(), &doer("owner"), &before(OWNER_LOGIN));
+        .start(&approve_run(), &doer("owner"), &before(&OWNER_LOGIN));
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
     assert_eq!(
         script.body(5),
