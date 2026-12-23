@@ -191,19 +191,6 @@ fn nothing_is_refused_while_the_switch_is_off() {
     assert!(!off.refuses_line("echo x > ~/.claude/projects/-tmp-repo/memory/a.md"));
 }
 
-/// Break: the switch read at the top alone, so an older file's guard falls silently.
-#[test]
-fn an_older_file_holds_the_switch_in_its_intake_block() {
-    let older = |only_way: &str| {
-        Switch::of(&format!(
-            "[intake]\nlive = false\n{only_way}queue = \"q.jsonl\"\nprojects = []\n"
-        ))
-    };
-    let file = format!("{HOME}/{FOLDER}/a.md");
-    assert!(older("only_way = true\n").refuses_file("Write", &file));
-    assert!(!older("").refuses_file("Write", &file));
-}
-
 /// Break: an input that does not read refuses the call.
 #[test]
 fn an_input_that_does_not_read_refuses_nothing() {

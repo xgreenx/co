@@ -145,6 +145,7 @@ impl Desk {
             store: &self.store,
             github: &self.github,
             approvals: &self.approvals,
+            closed: Build::compiled().closed_tasks().expect("notes.toml reads"),
             runner: &runner,
             co: self.co(),
             env: Env::current(),
@@ -226,6 +227,24 @@ fn a_decision_replaced_since_is_answered_with_the_one_that_holds() {
         "{words}"
     );
     desk.refusal(r#"{"name": "decisions", "arguments": {}}"#);
+}
+
+/// A decision that stays with a closed task's members is named and no more, and no search by its words finds it. Break:
+/// leave the closed tasks out of `said`, or of the search.
+#[test]
+fn a_closed_tasks_decision_is_named_without_its_words() {
+    let desk = Desk::open();
+    let log = desk.at("tasks/decisions/events.jsonl");
+    let ledger = fs::read_to_string(&log).expect("the ledger");
+    fs::write(&log, ledger.replace(r#""T-0001""#, r#""T-0008""#)).expect("the ledger");
+
+    let named = desk.answer(r#"{"name": "decisions", "arguments": {"id": "P-0002"}}"#);
+    assert_eq!(
+        named.lines().last(),
+        Some("P-0002 (holds; left out: it stays with the members of T-0008)")
+    );
+    let found = desk.answer(r#"{"name": "decisions", "arguments": {"words": "minute"}}"#);
+    assert!(found.ends_with("none: no decisions found"), "{found}");
 }
 
 #[test]

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::home::Home;
 
 use super::merge::{MergeRow, MergeTable};
-use super::{ConfigError, FormerKey, Group};
+use super::{ConfigError, Group};
 
 /// A gate of approvals.toml.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -152,9 +152,7 @@ struct Store {
 
 #[derive(Deserialize)]
 pub(crate) struct ApprovalsFile {
-    roles: Option<Vec<String>>,
-    /// The former key of `roles`.
-    positions: Option<Vec<String>>,
+    roles: Vec<String>,
     #[serde(default)]
     store: Store,
     threads: Refused,
@@ -216,13 +214,6 @@ impl TryFrom<ApprovalsFile> for Approvals {
     type Error = ConfigError;
 
     fn try_from(raw: ApprovalsFile) -> Result<Approvals, ConfigError> {
-        let former = FormerKey {
-            file: "approvals.toml",
-            key: "positions",
-        };
-        let roles = former.or(raw.roles, raw.positions)?.ok_or_else(|| ConfigError::Empty {
-            place: "roles of approvals.toml".to_owned(),
-        })?;
         let Gates {
             ready,
             merge,
@@ -252,7 +243,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
             None => None,
         };
         Ok(Approvals {
-            roles,
+            roles: raw.roles,
             gates,
             merge,
             secrets,
