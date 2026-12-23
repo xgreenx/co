@@ -559,7 +559,7 @@ fn comment_note(author: &str, text: &str) -> Note {
 fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
     let lines = [
         comment("bo", "User", "COLLABORATOR", "Why this order?"),
-        comment("github-actions", "Bot", "NONE", " "),
+        comment("github-actions[bot]", "Bot", "NONE", " "),
         comment(
             OWNER_LOGIN,
             "User",
@@ -575,7 +575,7 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
         bot: true,
         says: false,
         member: false,
-        ..comment_note("github-actions", " ")
+        ..comment_note("github-actions[bot]", " ")
     };
     let agent = Note {
         agent: true,
