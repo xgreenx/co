@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use co_adapters::codex::{HOME, HOST};
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Turn, Vendor};
 use co_core::{LimitWindow, MemberName, PlanLimit};
 use co_fixtures::Program;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
+
+use crate::heard::Got;
 
 /// The fake Codex CLI.
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-codex");
@@ -29,30 +31,6 @@ fn card() -> Card {
         role: "developer".to_owned(),
         name: MemberName("amber-1".to_owned()),
         text: CARD.to_owned(),
-    }
-}
-
-/// What the launcher heard, as tests compare it.
-#[derive(Debug, PartialEq)]
-enum Got {
-    Started(String),
-    Ended(Ended),
-    Finished(String),
-    Halt(String),
-    Unread(String),
-    Lost,
-}
-
-impl Got {
-    fn of(heard: Heard) -> Got {
-        match heard {
-            Heard::Started(conversation) => Got::Started(conversation.0),
-            Heard::Ended(ended) => Got::Ended(ended),
-            Heard::Finished(conversation) => Got::Finished(conversation.0),
-            Heard::Halt(error) => Got::Halt(error.to_string()),
-            Heard::Unread(line) => Got::Unread(line),
-            Heard::Lost => Got::Lost,
-        }
     }
 }
 

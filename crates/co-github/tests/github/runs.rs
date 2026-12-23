@@ -1,7 +1,7 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{ActionsRun, Conclusion, Gh, GitHub, GitHubError, JobAttempt};
+use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt};
 
 fn sha() -> String {
     "a".repeat(40)
@@ -18,9 +18,7 @@ mod head_runs {
             sha()
         );
         let script = ScriptedGh::new(&[Answer::ok(row)]);
-        let runs = Gh::new(script.path(), "git")
-            .head_runs("o/r", &sha())
-            .expect("the runs");
+        let runs = script.gh().head_runs("o/r", &sha()).expect("the runs");
         let run = ActionsRun {
             path: ".github/workflows/ci.yml".into(),
             head_repo: "o/r".into(),
@@ -48,7 +46,7 @@ mod head_runs {
     #[test]
     fn a_row_of_another_shape_raises() {
         let script = ScriptedGh::new(&[Answer::ok("ci.yml\tpull_request\n")]);
-        let runs = Gh::new(script.path(), "git").head_runs("o/r", &sha());
+        let runs = script.gh().head_runs("o/r", &sha());
         assert!(matches!(runs, Err(GitHubError::Shape { .. })));
     }
 }
@@ -66,7 +64,7 @@ mod jobs {
             hang: None,
         };
         let script = ScriptedGh::new(&[refused(), refused()]);
-        let gh = Gh::new(script.path(), "git");
+        let gh = script.gh();
         let jobs = gh.run_jobs("o/r", 5).map(|_| ());
         let steps = gh.job_steps("o/r", 6).map(|_| ());
         for read in [jobs, steps] {
@@ -82,9 +80,7 @@ mod jobs {
         let script = ScriptedGh::new(&[Answer::ok(
             "1\t1000006300\tfailure\tTests on macOS\n2\t0\tcancelled\tTests on macOS\n3\t0\t\tTests on macOS\n",
         )]);
-        let attempts = Gh::new(script.path(), "git")
-            .job_attempts("o/r", 5)
-            .expect("the attempts");
+        let attempts = script.gh().job_attempts("o/r", 5).expect("the attempts");
         let attempt = |attempt, machine, conclusion| JobAttempt {
             name: "Tests on macOS".into(),
             attempt,
@@ -110,7 +106,7 @@ mod jobs {
             Answer::ok("5\tcompleted\n"),
             Answer::ok("Build\tsuccess\nBuild\tfailure\n"),
         ]);
-        let gh = Gh::new(script.path(), "git");
+        let gh = script.gh();
         let jobs = gh.run_jobs("o/r", 5);
         assert!(matches!(jobs, Err(GitHubError::Shape { .. })), "{jobs:?}");
         let steps = gh.job_steps("o/r", 6);
@@ -135,7 +131,7 @@ mod numbers {
                 sha()
             );
             let script = ScriptedGh::new(&[Answer::ok(row)]);
-            let runs = Gh::new(script.path(), "git").head_runs("o/r", &sha());
+            let runs = script.gh().head_runs("o/r", &sha());
             assert!(matches!(runs, Err(GitHubError::Shape { .. })), "{runs:?}");
         }
     }
@@ -147,7 +143,7 @@ mod numbers {
         };
         let runs = |answer: String| {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
-            Gh::new(script.path(), "git").runs("o/r", "ci.yml", "push", None)
+            script.gh().runs("o/r", "ci.yml", "push", None)
         };
         for answer in [row(PAST, "2"), row("5", PAST)] {
             let read = runs(answer);

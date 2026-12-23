@@ -4,5 +4,6 @@
 mod antigravity;
 mod codex;
 mod config;
+mod heard;
 mod kimi;
 mod vendor;
