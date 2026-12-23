@@ -32,7 +32,7 @@ use co_core::{
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Awaited, Ending, Merge, Record, Wake};
+use co_messages::messages::record::{Awaited, Ending, Merge, Record, RunNow, Wake};
 use co_messages::messages::room::Room;
 use co_messages::messages::{WATCHER, WatcherNotice};
 use co_messages::send::Settlements;
