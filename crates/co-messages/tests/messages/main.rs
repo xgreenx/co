@@ -38,6 +38,7 @@ mod session;
 mod sign_in_desk;
 mod signed_in;
 mod stands;
+mod taken;
 mod traffic;
 mod wait;
 mod whoami;

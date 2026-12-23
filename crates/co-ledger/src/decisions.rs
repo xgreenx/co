@@ -13,6 +13,7 @@ mod page;
 mod reach;
 mod recall;
 mod said;
+mod saying;
 mod source;
 mod spoken;
 
@@ -21,6 +22,7 @@ pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
 pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
 pub use recall::{Hits, Numbered, Recall, Tier, Unit};
 pub use said::{Said, SaidError};
+pub use saying::Saying;
 pub use source::{Source, SourceError};
 pub use spoken::Spoken;
 

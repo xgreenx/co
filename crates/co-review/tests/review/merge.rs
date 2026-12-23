@@ -79,6 +79,7 @@ fn comment(at: &str) -> Outcome<Note> {
     Ok(Note {
         author: Login::from("bo"),
         at: at.parse::<At>()?,
+        edited: None,
         url: format!("{URL}#issuecomment-1"),
         bot: false,
         says: true,
@@ -313,7 +314,7 @@ fn a_persons_approval_after_their_changes_request_lifts_it() -> Outcome {
 }
 
 /// Breaks, each in turn: count points from the last push, and the comment no reviewer approved after merges unseen; pass
-/// one written in the second of the look; take a moment that has not come.
+/// one written in the second of the look; take a moment that has not come; count an edited one from when it was written.
 #[test]
 fn a_persons_point_newer_than_the_last_approval_stops_the_merge_until_read() -> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();
@@ -340,6 +341,28 @@ fn a_persons_point_newer_than_the_last_approval_stops_the_merge_until_read() -> 
     for (at, read) in [(LATER, LATER), (BETWEEN, AT), (BETWEEN, FAR_AHEAD)] {
         let why = merge(at, Some(read))?.unwrap_err();
         assert!(why.contains("> Please rename it"), "{at} {read}: {why}");
+    }
+    for (edited, read, merges) in [
+        (BETWEEN, None, false),
+        (BETWEEN, Some(LATER), true),
+        (LATER, Some(LATER), false),
+    ] {
+        let note = Note {
+            edited: Some(edited.parse()?),
+            ..comment(LONG_AGO)?
+        };
+        let merged = Merge {
+            desk: &desk,
+            github: &with(|_, _, activity| activity.notes = vec![note])?,
+            read: read.map(str::parse).transpose()?,
+        }
+        .by("manager")?;
+        assert_eq!(merged.is_ok(), merges, "edited at {edited}, read {read:?}: {merged:?}");
+        assert!(
+            merged
+                .err()
+                .is_none_or(|why| why.contains(&format!(", edited {edited}, {URL}")))
+        );
     }
     Ok(())
 }
