@@ -151,6 +151,11 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "cat -n ~/.vault/a",
         "ls -t ~/.vault",
         "rm ~/.vault/a",
+        "ls ~/{notes,.vault}",
+        "ls ~/{a,{b,.vault}}/c",
+        "for d in ~/notes ~/.vault; do ls $d; done",
+        "T=$(ls ~/.vault); echo $T",
+        "export X=~/a:$PATH; ls ~/.vault",
         "VAULT=~/.vault program",
         "CI=1 VAULT=$HOME/.vault/a program",
         "export VAULT=~/.vault",
@@ -176,6 +181,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "cat ~/notes/.vault.md",
         "echo 'an open quote; ls ~/notes",
         "NOTES=~/notes program",
+        "ls ~/{notes,vault}/.vault",
+        "find . -name a -exec cat {} +",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }

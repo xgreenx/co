@@ -27,6 +27,8 @@ const CHANGERS: [&str; 6] = ["mv", "rm", "rmdir", "touch", "truncate", "unlink"]
 const SPEAKERS: [&str; 3] = ["co", "gh", "git"];
 /// The programs whose first bare argument is a pattern.
 const SEARCHERS: [&str; 4] = ["egrep", "grep", "rg", "ugrep"];
+/// The most words that one word's lists are read as.
+const MOST: usize = 256;
 /// A path in quotes, in code.
 static QUOTED: LazyLock<Regex> = pattern!(r#"["']([^"'\s]*/[^"'\s]*)["']"#);
 
@@ -208,9 +210,11 @@ impl Look<'_> {
 
     /// The closed path that `word` is, or that stands in it after a sign such as `=`.
     fn word(&self, word: &str, changes: bool) -> Option<Named> {
-        let after = word.char_indices().filter(|(_, c)| LEADS.contains(c));
-        let mut starts = [0].into_iter().chain(after.map(|(at, c)| at + c.len_utf8()));
-        starts.find_map(|start| self.path(&word[start..], changes))
+        braced(word).iter().find_map(|word| {
+            let after = word.char_indices().filter(|(_, c)| LEADS.contains(c));
+            let mut starts = [0].into_iter().chain(after.map(|(at, c)| at + c.len_utf8()));
+            starts.find_map(|start| self.path(&word[start..], changes))
+        })
     }
 
     fn path(&self, path: &str, changes: bool) -> Option<Named> {
@@ -224,6 +228,55 @@ impl Look<'_> {
         Some(Named {
             path: path.to_owned(),
             rule: rule.spelled.clone(),
+        })
+    }
+}
+
+/// The words that the lists of `word` make, as `a/b` and `a/c` of `a/{b,c}`: [`MOST`] at most.
+fn braced(word: &str) -> Vec<String> {
+    let mut open = vec![word.to_owned()];
+    let mut whole = Vec::new();
+    while let Some(word) = open.pop() {
+        match List::of(&word) {
+            Some(List { before, items, after }) if open.len() + whole.len() + items.len() <= MOST => {
+                open.extend(items.iter().map(|item| format!("{before}{item}{after}")));
+            }
+            _ => whole.push(word),
+        }
+    }
+    whole
+}
+
+/// The first `{…,…}` of a word.
+struct List<'w> {
+    before: &'w str,
+    items: Vec<&'w str>,
+    after: &'w str,
+}
+
+impl List<'_> {
+    fn of(word: &str) -> Option<List<'_>> {
+        word.match_indices('{').find_map(|(open, _)| {
+            let mut depth = 0;
+            let mut items = Vec::new();
+            let mut start = open + 1;
+            for (at, c) in word[open..].char_indices().map(|(at, c)| (open + at, c)) {
+                match c {
+                    '{' => depth += 1,
+                    ',' if depth == 1 => {
+                        items.push(&word[start..at]);
+                        start = at + 1;
+                    }
+                    '}' if depth == 1 => {
+                        items.push(&word[start..at]);
+                        let (before, after) = (&word[..open], &word[at + 1..]);
+                        return (items.len() > 1).then_some(List { before, items, after });
+                    }
+                    '}' => depth -= 1,
+                    _ => {}
+                }
+            }
+            None
         })
     }
 }
