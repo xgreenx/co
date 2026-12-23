@@ -35,7 +35,8 @@ fn directory() -> Directory {
     }
 }
 
-struct Fixed;
+/// The staff, and the repository its shown task works in.
+struct Fixed(Mutex<&'static str>);
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
@@ -47,7 +48,7 @@ impl Staff for Fixed {
 
 impl Works for Fixed {
     fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
-        let repo = "acme/site".parse().expect("a repo");
+        let repo = self.0.lock().expect("the repo").parse().expect("a repo");
         Ok([(SHOWN.parse().expect("an id"), vec![repo])].into())
     }
 }
@@ -97,6 +98,7 @@ fn ago(span: Duration) -> At {
 struct Desk {
     room: Arc<Room>,
     judges: Arc<Judges>,
+    staff: Arc<Fixed>,
     carried: Carried,
     _folder: TempDir,
 }
@@ -112,19 +114,21 @@ impl Desk {
         let mailroom = Mailroom::start(&folder.path().join("messages"), &history, start).expect("a start");
         let room = Arc::new(Room::of(mailroom));
         let judges = Arc::new(Judges(Mutex::new(Some(Judges::linking(&[])))));
+        let staff = Arc::new(Fixed(Mutex::new("acme/site")));
         Desk {
-            carried: Desk::carried(&room, &judges),
+            carried: Desk::carried(&room, &judges, &staff),
+            staff,
             room,
             judges,
             _folder: folder,
         }
     }
 
-    fn carried(room: &Arc<Room>, judges: &Arc<Judges>) -> Carried {
+    fn carried(room: &Arc<Room>, judges: &Arc<Judges>, staff: &Arc<Fixed>) -> Carried {
         Carried {
             room: Arc::clone(room),
-            staff: Arc::new(Fixed),
-            works: Arc::new(Fixed),
+            staff: staff.clone(),
+            works: staff.clone(),
             screens: judges.clone(),
             clock: Arc::new(Noon),
             judged: Mutex::default(),
@@ -313,6 +317,58 @@ fn a_changed_judge_judges_the_messages_again() {
 
     desk.judges.now(None);
     assert!(desk.ask(Start::Since(ago(MINUTE))).is_err());
+}
+
+/// Break: keep what was judged while a task's repositories changed, and the bare number shows.
+#[test]
+fn a_task_s_new_repository_judges_the_messages_again() {
+    let desk = Desk::open();
+    desk.judges.now(Some(Judges::linking(&[LINKED])));
+    *desk.staff.0.lock().expect("the repo") = "acme/app";
+    let bare = desk.send(MINUTE, "T-0001: #41 is ready", |_| ());
+    assert_eq!(Desk::ids(&desk.moves()), [bare]);
+
+    *desk.staff.0.lock().expect("the repo") = "acme/site";
+
+    let moves = desk.moves();
+    assert!(moves.messages.is_empty() && moves.asks.is_empty(), "{moves:?}");
+}
+
+/// A second answer reads no message of the window from the log, nor an open ask from before it. Break: let go of what
+/// was judged at each ask.
+#[test]
+fn a_message_is_judged_once() {
+    let desk = Desk::open();
+    desk.send(TrafficRoute::WINDOW * 3 / 2, "an old lamp", |_| ());
+    desk.send(MINUTE, "a new lamp", |_| ());
+    let moves = desk.moves();
+    assert_eq!((moves.asks.len(), moves.messages.len()), (2, 1));
+
+    let log = desk.room.read(|mailroom| mailroom.file().to_owned());
+    std::fs::write(log, "").expect("the log goes");
+
+    assert_eq!(desk.moves(), moves);
+}
+
+/// Break: name a sender, a recipient or who owes an ask by the session of one without a name.
+#[test]
+fn a_member_without_a_name_is_left_out() {
+    let desk = Desk::open();
+    let stranger = "local_stranger";
+    desk.send(MINUTE * 3, "to nobody known", |sent| {
+        sent.to = vec![stranger.to_owned()]
+    });
+    let both = desk.send(MINUTE * 2, "to two", |sent| sent.to.push(stranger.to_owned()));
+    desk.send(MINUTE, "from nobody known", |sent| {
+        (sent.sender, sent.name) = (stranger.to_owned(), String::new());
+    });
+
+    let moves = desk.moves();
+
+    assert_eq!(Desk::ids(&moves), [both]);
+    assert_eq!(moves.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(), [both]);
+    let wire = serde_json::to_string(&moves).expect("it writes");
+    assert!(!wire.contains(stranger), "{wire}");
 }
 
 /// Break: cut an answer without saying so, or begin the next with the message it ends with.
