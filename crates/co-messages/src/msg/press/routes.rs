@@ -13,6 +13,7 @@ use crate::answer::{Answer, Asking};
 use crate::button::list::{NotNow, PressedList};
 use crate::button::{Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
+use crate::word::{WordMail, Worded};
 
 /// What the owner's browser sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +25,7 @@ pub struct FromBrowser {
     pub sent: Sent,
 }
 
-/// What a press became by the time it is answered. The shapes share no field.
+/// What a press became by the time it is answered. No two shapes share a field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Became {
@@ -32,14 +33,11 @@ pub enum Became {
     One(Stand),
     /// How far the list came.
     List(PressedList),
-    /// It was not taken, and nothing starts.
-    Not {
-        /// Why, for the owner to read.
-        refused: String,
-    },
+    /// What the owner's word became. A press that is not taken is [`Worded::Refused`] too.
+    Word(Worded),
 }
 
-/// The owner presses a button or several, or says how a list goes on; none for a pass that no browser holds.
+/// The owner presses a button or several, says how a list goes on, or says a word; none for a pass that no browser holds.
 pub struct PressRoute;
 
 impl Route for PressRoute {
@@ -55,12 +53,17 @@ pub struct Presses {
     pub door: Arc<Door>,
     /// What a press does.
     pub pressing: Pressing,
+    /// Where the owner's words go.
+    pub words: Arc<WordMail>,
 }
 
 impl Presses {
-    /// Goes on with what was pressed: reads again what became of each press that more is to come of, then runs each list
-    /// as far as that lets it go, one beside the other.
+    /// Goes on with what came from the page: sends each word that has no message yet, reads again what became of each
+    /// press that more is to come of, then runs each list as far as that lets it go, one beside the other.
     pub fn tend(&self) {
+        if let Err(error) = self.words.deliver() {
+            tracing::error!(%error, "a word of the owner's waits: it did not go out as a message");
+        }
         self.pressing.read_again();
         for kept in self.pressing.open_lists() {
             self.run(None, Some(kept.list.list));
@@ -81,6 +84,8 @@ impl Presses {
     /// Writes down what `sent` of `browser` asks for and starts it.
     fn take(&self, browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
         let (begun, list) = match sent {
+            Sent::Ask { word } => return Ok(Became::Word(self.words.ask(word))),
+            Sent::Word(form) => return Ok(Became::Word(self.words.say(&browser.name.to_string(), form))),
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;
                 let stand = begun.stand();
@@ -130,8 +135,8 @@ impl Serves for Presses {
         let Some(browser) = self.door.press(&pass)? else {
             return Ok(None);
         };
-        Ok(Some(self.take(&browser, &sent).unwrap_or_else(|why| Became::Not {
-            refused: self.pressing.told(&why),
+        Ok(Some(self.take(&browser, &sent).unwrap_or_else(|why| {
+            Became::Word(Worded::Refused(self.pressing.told(&why)))
         })))
     }
 }

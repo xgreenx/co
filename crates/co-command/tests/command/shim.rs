@@ -44,7 +44,7 @@ impl Judge {
         let gh = dir.path().join("gh");
         let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nfirst: pr \$1\n";
         gh.script(&format!(
-            "#!/bin/sh\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
+            "#!/bin/sh\n[ -z \"$GH_CONFIG_DIR$XDG_CONFIG_HOME\" ] || exit 0\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
         ))
         .expect("the fake gh");
         Judge { dir, gh }
@@ -182,6 +182,10 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
         ("GH_EDITOR", "x"),
         ("GIT_EDITOR", "x"),
         ("GH_HOST", "evil.example"),
+        ("GH_ENTERPRISE_TOKEN", "mine"),
+        ("GITHUB_ENTERPRISE_TOKEN", "mine"),
+        ("GH_CONFIG_DIR", "/c"),
+        ("XDG_CONFIG_HOME", "/c"),
         ("HOME", "/h"),
     ]);
     let token = format!("app-token-for-{REPO}");
@@ -200,15 +204,16 @@ fn a_members_gh_write_runs_with_the_apps_token_alone() {
     assert_eq!(given.for_gh(None), owner, "the owner's login: no token at all");
 }
 
-/// Judge.test_gh_aliases_are_expanded_and_extensions_refused: a gh command, alias or extension as gh expands it
+/// Judge.test_gh_aliases_are_expanded_and_extensions_refused: a gh command, alias or extension as gh expands it, with
+/// the settings the call runs with.
 #[test]
 fn gh_expands_its_own_commands_aliases_and_extensions() {
     let judge = Judge::new();
-    let none = Env::default();
+    let given = Env::of(&[("GH_CONFIG_DIR", "/c"), ("XDG_CONFIG_HOME", "/c")]);
     let (gh, cwd) = (judge.gh.display().to_string(), judge.cwd());
     let shim = Shim {
         real: &gh,
-        env: &none,
+        env: &given,
         cwd: &cwd,
         public: None,
     };

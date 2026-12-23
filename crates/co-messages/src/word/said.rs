@@ -14,7 +14,7 @@ use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 
 /// The most characters the owner types into one form.
-const LONGEST: usize = 4_000;
+pub const LONGEST: usize = 4_000;
 
 /// How many words one browser says within [`WINDOW`]. A stop is written whatever their number.
 const MOST: usize = 10;
@@ -243,7 +243,7 @@ impl Words {
                     false => Err(NotSaid::Fixed(*word)),
                 };
             }
-            Word::Staff { .. } | Word::Task { .. } | Word::Stop | Word::Quiet { .. } => {}
+            Word::Staff { .. } | Word::Task { .. } | Word::Stop | Word::GoOn | Word::Quiet { .. } => {}
         }
         Ok(String::new())
     }

@@ -1,6 +1,7 @@
 //! The checks on the main branch of each repository `build/runs.toml` names in a `[[main]]` row. Where they turn red,
 //! the member whose pull request brought a failure hears of it at once, with its team lead: each failing test or lint,
-//! by the first run since the last pass that has it. One still red after the row's `repair` time is told to the lead
+//! by the first run since the last pass that has it. A test that was red in an earlier run too, with a pass between, is
+//! likely flaky: the team lead alone hears of it. A run still red after the row's `repair` time is told to the lead
 //! alone. Everybody told hears once that the checks pass again. A run GitHub gave no machine is told to the lead as
 //! that; one that was cancelled or skipped says nothing. What was told is read from the watcher's log, so a restart
 //! tells nothing twice.
@@ -8,7 +9,7 @@
 use crate::hook::logged::Logged;
 use crate::hook::notices::{Linked, Present, Untold};
 use crate::hook::reach::Reach;
-use crate::runwatch::{JobLog, MainRow};
+use crate::runwatch::{Failure, JobLog, MainRow};
 use co_core::{PullRequestRef, Repo, Sha, StaffLimits};
 use co_github::{Conclusion, Gate, GitHub, GitHubError, JobAttempt, Landed, Tested, WorkflowRun};
 use co_messages::members::KeptStaff;
@@ -67,7 +68,7 @@ impl Check<'_> {
 enum End {
     Passed,
     /// What failed, by name: a test or a lint where the log names one, else the job.
-    Red(BTreeSet<String>),
+    Red(BTreeSet<Failure>),
     /// No job got a machine of GitHub's.
     NoMachine,
     /// It was cancelled or skipped, or still goes on.
@@ -174,13 +175,13 @@ impl<G: GitHub> Trunk<G> {
             .runs(&row.repo, workflow, "push", Some(&row.branch))
             .map_err(unread)?;
         runs.sort_by_key(|run| run.id);
-        let mut reds: Vec<(&WorkflowRun, BTreeSet<String>)> = Vec::new();
-        let (mut unserved, mut last_pass) = (None, None);
+        let mut reds: Vec<(&WorkflowRun, BTreeSet<Failure>)> = Vec::new();
+        let (mut unserved, mut last_pass, mut before) = (None, None, &runs[..0]);
         for (n, run) in runs.iter().enumerate().rev() {
             match self.end(&row.repo, gate, run).map_err(unread)? {
                 End::Passed => {
                     self.passes_again(log, check, run, &runs[..=n])?;
-                    last_pass = Some(&run.head);
+                    (last_pass, before) = (Some(&run.head), &runs[..n]);
                     break;
                 }
                 End::Red(names) => reds.push((run, names)),
@@ -199,9 +200,41 @@ impl<G: GitHub> Trunk<G> {
             }
         }
         for (run, names) in blamed {
-            self.red(log, check, &Red { run, names, last_pass }, now)?;
+            let seen = self.seen(check, before, &names).map_err(unread)?;
+            let red = Red {
+                run,
+                names,
+                seen,
+                last_pass,
+            };
+            self.red(log, check, &red, now)?;
         }
         Ok(())
+    }
+
+    /// Which tests of `names` were red in one of `before` too, the runs up to the last that passed, each with the newest
+    /// that has it.
+    fn seen<'r>(
+        &mut self,
+        check: &Check<'_>,
+        before: &'r [WorkflowRun],
+        names: &BTreeSet<Failure>,
+    ) -> Result<BTreeMap<Failure, &'r WorkflowRun>, GitHubError> {
+        let mut unseen: BTreeSet<&Failure> = names.iter().filter(|name| matches!(name, Failure::Test(_))).collect();
+        let mut seen = BTreeMap::new();
+        for run in before.iter().rev() {
+            if unseen.is_empty() {
+                break;
+            }
+            if let End::Red(earlier) = self.end(&check.row.repo, check.gate, run)? {
+                seen.extend(
+                    unseen
+                        .extract_if(.., |name| earlier.contains(*name))
+                        .map(|name| (name.clone(), run)),
+                );
+            }
+        }
+        Ok(seen)
     }
 
     /// How `run` ended, as its workflow's `gate` job and the others tell.
@@ -222,9 +255,11 @@ impl<G: GitHub> Trunk<G> {
             Tested::Red(_) => End::Red(self.failures(repo, &Gate(gate).failed(run.attempt, &jobs))?),
             _ if !conclusion.failed() => End::Silent,
             Tested::NoMachine => End::NoMachine,
-            Tested::Open if jobs.iter().any(|job| job.machine) => End::Red(BTreeSet::from([gate.to_owned()])),
+            Tested::Open if jobs.iter().any(|job| job.machine) => {
+                End::Red(BTreeSet::from([Failure::Check(gate.to_owned())]))
+            }
             Tested::Open if jobs.is_empty() && *conclusion == Conclusion::Cancelled => End::Silent,
-            Tested::Open if jobs.is_empty() => End::Red(BTreeSet::from([run.workflow.clone()])),
+            Tested::Open if jobs.is_empty() => End::Red(BTreeSet::from([Failure::Check(run.workflow.clone())])),
             Tested::Open => End::NoMachine,
         };
         self.ended.put(attempt, end.clone());
@@ -232,7 +267,7 @@ impl<G: GitHub> Trunk<G> {
     }
 
     /// The tests and lints the logs of `jobs` name as failed, and each job whose log names none or is gone.
-    fn failures(&self, repo: &Repo, jobs: &[&JobAttempt]) -> Result<BTreeSet<String>, GitHubError> {
+    fn failures(&self, repo: &Repo, jobs: &[&JobAttempt]) -> Result<BTreeSet<Failure>, GitHubError> {
         let mut failures = BTreeSet::new();
         for job in jobs {
             let named = match self.github.job_log(repo, job.id) {
@@ -241,20 +276,20 @@ impl<G: GitHub> Trunk<G> {
                 Err(e) => return Err(e),
             };
             if named.is_empty() {
-                failures.insert(job.name.clone());
+                failures.insert(Failure::Check(job.name.clone()));
             }
             failures.extend(named);
         }
         Ok(failures)
     }
 
-    /// Tells of `red` whose pull request brought it and the team lead, each once.
+    /// Tells of `red` whose pull request brought it and the team lead, each once; the lead alone where every failure is
+    /// likely flaky.
     fn red(&mut self, log: &mut Logged, check: &Check<'_>, red: &Red<'_>, now: Timestamp) -> Result<(), Untold> {
-        let Red { run, names, last_pass } = red;
+        let Red { run, last_pass, .. } = red;
         if self.standing.contains_key(&run.url) {
             return Ok(());
         }
-        let opening = check.red(&run.url);
         let mut landed = self
             .github
             .merged(&check.row.repo, &run.head, *last_pass)
@@ -265,35 +300,26 @@ impl<G: GitHub> Trunk<G> {
         if last_pass.is_none() {
             landed.truncate(1);
         }
-        let (own, others) = match landed.split_first() {
-            Some((own, others)) => (own.pr.as_ref(), others),
-            None => (None, landed.as_slice()),
-        };
-        let hearers = self.hearers(own)?;
-        let text = format!(
-            "{opening}: {}. {}{} Repair it, or tell your team lead whose it is.",
-            Listed::of(names.iter().cloned()),
-            match own {
-                Some(pr) => format!("{pr} brought it."),
-                None => format!("{} brought it, without a pull request.", run.head),
-            },
-            match Listed::of(others.iter().map(Landed::to_string)) {
-                Listed { shown, .. } if shown.is_empty() => String::new(),
-                also => format!(" Also merged since the last pass: {also}."),
-            },
-        );
+        let hearers = self.hearers(landed.first().and_then(|own| own.pr.as_ref()))?;
+        let opening = check.red(&run.url);
+        let text = format!("{opening}: {}", red.told(&check.row.branch, &landed));
         let told = log.told_opening(&opening)?;
-        for hearer in &hearers {
-            for member in BTreeSet::from([&hearer.author, &hearer.lead]) {
+        for Hearers { author, lead, .. } in &hearers {
+            let asked = red.brought().next().map(|_| author);
+            for member in asked.into_iter().chain([lead]).collect::<BTreeSet<_>>() {
                 if !told.contains(member) {
                     log.once(member, &text, Wake::Now)?;
                 }
             }
         }
         if let Some(Hearers { lead, name, .. }) = hearers.into_iter().next() {
+            let who = match red.brought().next() {
+                Some(_) => format!("{name} was told."),
+                None => "It was taken for flaky.".to_owned(),
+            };
             let standing = Standing {
                 text: format!(
-                    "{}: nobody repaired it in {:#}. {name} was told.",
+                    "{}: nobody repaired it in {:#}. {who}",
                     check.still_red(&run.url),
                     check.row.repair
                 ),
@@ -382,27 +408,71 @@ impl<G: GitHub> Trunk<G> {
     }
 }
 
-/// A red run that brought failures, what they are, and the commit of the last run before it that passed.
+/// A red run that brought failures, what they are, which of them an earlier run had, and the commit of the last run
+/// before it that passed.
 struct Red<'r> {
     run: &'r WorkflowRun,
-    names: BTreeSet<String>,
+    names: BTreeSet<Failure>,
+    seen: BTreeMap<Failure, &'r WorkflowRun>,
     last_pass: Option<&'r Sha>,
+}
+
+impl Red<'_> {
+    /// The failures no earlier run had.
+    fn brought(&self) -> impl Iterator<Item = &Failure> {
+        self.names.iter().filter(|name| !self.seen.contains_key(*name))
+    }
+
+    /// What its notice says after the opening, where `landed` came to `branch` since the last pass, its own change first.
+    fn told(&self, branch: &str, landed: &[Landed]) -> String {
+        let flaky = Listed::of(
+            self.seen
+                .iter()
+                .map(|(name, run)| format!("{name} (red in {} too)", run.url)),
+        );
+        let own = landed
+            .first()
+            .map_or_else(|| self.run.head.to_string(), Landed::to_string);
+        let brought = Listed::of(self.brought().map(Failure::to_string));
+        if brought.shown.is_empty() {
+            return format!("{flaky}. {branch} passed between, so likely flaky. {own} is not blamed.");
+        }
+        let without = match landed.first() {
+            Some(Landed { pr: Some(_), .. }) => "",
+            _ => ", without a pull request",
+        };
+        let mut named = BTreeSet::from([own.clone()]);
+        let also = Listed::of(
+            landed
+                .iter()
+                .map(Landed::to_string)
+                .filter(|one| named.insert(one.clone())),
+        );
+        let mut told = format!("{brought}. {own} brought it{without}.");
+        if !also.shown.is_empty() {
+            told += &format!(" Also merged since the last pass: {also}.");
+        }
+        if !flaky.shown.is_empty() {
+            told += &format!(" Likely flaky, for {branch} passed between: {flaky}.");
+        }
+        told + " Repair it, or tell your team lead whose it is."
+    }
 }
 
 /// What still fails in the newest of a branch's red runs, by the run that brought each failure: the first of those that
 /// have it without a break up to the newest.
-struct Blamed<'r>(Vec<(&'r WorkflowRun, BTreeSet<String>)>);
+struct Blamed<'r>(Vec<(&'r WorkflowRun, BTreeSet<Failure>)>);
 
 impl<'r> Blamed<'r> {
     /// Of `reds`, the runs since the last pass, oldest first.
-    fn of(reds: &[(&'r WorkflowRun, BTreeSet<String>)]) -> Blamed<'r> {
+    fn of(reds: &[(&'r WorkflowRun, BTreeSet<Failure>)]) -> Blamed<'r> {
         let Some((_, mut left)) = reds.last().cloned() else {
             return Blamed(Vec::new());
         };
         let mut blamed = Vec::new();
         let earlier = reds.iter().rev().skip(1).map(|(_, names)| Some(names)).chain([None]);
         for ((run, _), before) in reds.iter().rev().zip(earlier) {
-            let brought: BTreeSet<String> = left
+            let brought: BTreeSet<Failure> = left
                 .iter()
                 .filter(|name| before.is_none_or(|before| !before.contains(*name)))
                 .cloned()
