@@ -108,10 +108,12 @@ pub enum GitHubError {
 
 impl GitHubError {
     /// Whether GitHub answered, so asking again brings the same: anything but a call that failed or timed out, and a
-    /// call it refused because it holds no such commit, PR or repo.
+    /// call it refused because it holds no such commit, PR, repo or log, or no longer.
     pub fn answered(&self) -> bool {
         match self {
-            Self::Failed { stderr, .. } => ["(HTTP 404)", "(HTTP 422)"].iter().any(|gone| stderr.contains(gone)),
+            Self::Failed { stderr, .. } => ["(HTTP 404)", "(HTTP 410)", "(HTTP 422)"]
+                .iter()
+                .any(|gone| stderr.contains(gone)),
             Self::Kept(error) => error.answered(),
             Self::Run { .. } => false,
             _ => true,

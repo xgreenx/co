@@ -162,7 +162,7 @@ impl<G: GitHub> Trunk<G> {
         });
     }
 
-    /// Reads the runs of `check`, oldest first, and tells what its last ones say.
+    /// Reads the runs of `check` back to the newest that passed, and tells what they say.
     fn follow(&mut self, log: &mut Logged, check: &Check<'_>, now: Timestamp) -> Result<(), Untold> {
         let Check { row, workflow, gate } = *check;
         let unread = |e: GitHubError| {
@@ -174,30 +174,31 @@ impl<G: GitHub> Trunk<G> {
             .runs(&row.repo, workflow, "push", Some(&row.branch))
             .map_err(unread)?;
         runs.sort_by_key(|run| run.id);
-        let mut ends = Vec::new();
-        for run in &runs {
-            ends.push((run, self.end(&row.repo, gate, run).map_err(unread)?));
-        }
-        if let Some((run, End::NoMachine)) = ends.iter().rfind(|(_, end)| *end != End::Silent) {
-            self.no_machine(log, check, run)?;
-        }
-        let decided: Vec<(&WorkflowRun, End)> = ends
-            .into_iter()
-            .filter(|(_, end)| matches!(end, End::Passed | End::Red(_)))
-            .collect();
-        let mut last_pass = None;
         let mut reds: Vec<(&WorkflowRun, BTreeSet<String>)> = Vec::new();
-        for (run, end) in decided {
-            match end {
-                End::Red(names) => reds.push((run, names)),
-                _ => {
-                    self.passes_again(log, check, run, &reds)?;
-                    reds.clear();
+        let (mut unserved, mut last_pass) = (None, None);
+        for (n, run) in runs.iter().enumerate().rev() {
+            match self.end(&row.repo, gate, run).map_err(unread)? {
+                End::Passed => {
+                    self.passes_again(log, check, run, &runs[..=n])?;
                     last_pass = Some(&run.head);
+                    break;
                 }
+                End::Red(names) => reds.push((run, names)),
+                End::NoMachine if reds.is_empty() && unserved.is_none() => unserved = Some(run),
+                End::NoMachine | End::Silent => {}
             }
         }
-        for (run, names) in Blamed::of(&reds).0 {
+        if let Some(run) = unserved {
+            self.no_machine(log, check, run)?;
+        }
+        reds.reverse();
+        let blamed = Blamed::of(&reds).0;
+        for run in &runs {
+            if !blamed.iter().any(|(red, _)| red.id == run.id) {
+                self.standing.remove(&run.url);
+            }
+        }
+        for (run, names) in blamed {
             self.red(log, check, &Red { run, names, last_pass }, now)?;
         }
         Ok(())
@@ -230,11 +231,15 @@ impl<G: GitHub> Trunk<G> {
         Ok(end)
     }
 
-    /// The tests and lints the logs of `jobs` name as failed, and each job whose log names none.
+    /// The tests and lints the logs of `jobs` name as failed, and each job whose log names none or is gone.
     fn failures(&self, repo: &Repo, jobs: &[&JobAttempt]) -> Result<BTreeSet<String>, GitHubError> {
         let mut failures = BTreeSet::new();
         for job in jobs {
-            let named = JobLog(&self.github.job_log(repo, job.id)?).failures();
+            let named = match self.github.job_log(repo, job.id) {
+                Ok(log) => JobLog(&log).failures(),
+                Err(e) if e.answered() => BTreeSet::new(),
+                Err(e) => return Err(e),
+            };
             if named.is_empty() {
                 failures.insert(job.name.clone());
             }
@@ -300,16 +305,15 @@ impl<G: GitHub> Trunk<G> {
         Ok(())
     }
 
-    /// Tells everybody told of `reds` that `check` passes again with `run`, each once.
+    /// Tells everybody told that one of `runs` was red that `check` passes again with `run`, the last of them, each once.
     fn passes_again(
-        &mut self,
+        &self,
         log: &mut Logged,
         check: &Check<'_>,
         run: &WorkflowRun,
-        reds: &[(&WorkflowRun, BTreeSet<String>)],
+        runs: &[WorkflowRun],
     ) -> Result<(), Untold> {
-        for (red, _) in reds {
-            self.standing.remove(&red.url);
+        for red in runs {
             let opening = check.passes_again(&red.url);
             let heard = log.told_opening(&opening)?;
             for member in log.told_opening(&check.red(&red.url))?.difference(&heard) {

@@ -31,6 +31,8 @@ enum Jobs {
     NoMachine,
     /// A newer push came before any started.
     Cancelled,
+    /// One failed, and GitHub no longer has its log.
+    OldRed,
 }
 
 impl Jobs {
@@ -38,7 +40,7 @@ impl Jobs {
     fn conclusion(self) -> Conclusion {
         match self {
             Jobs::Passed => Conclusion::Success,
-            Jobs::SecondTry | Jobs::Red(_) | Jobs::NoMachine => Conclusion::Failure,
+            Jobs::SecondTry | Jobs::Red(_) | Jobs::NoMachine | Jobs::OldRed => Conclusion::Failure,
             Jobs::Cancelled => Conclusion::Cancelled,
         }
     }
@@ -60,7 +62,7 @@ impl Jobs {
                 job("Tests, second try", true, Conclusion::Success),
                 job("ci", true, Conclusion::Success),
             ],
-            Jobs::Red(_) => vec![
+            Jobs::Red(_) | Jobs::OldRed => vec![
                 job("Tests", true, Conclusion::Failure),
                 job("ci", true, Conclusion::Failure),
             ],
@@ -140,8 +142,13 @@ impl Branch {
         branch
     }
 
-    /// Has GitHub list `runs`, newest first.
+    /// Has GitHub list `runs`, newest first, each at its first attempt.
     fn list(&self, runs: &[(u64, Jobs)]) {
+        self.list_at(1, runs);
+    }
+
+    /// Has GitHub list `runs`, newest first, each at `attempt`.
+    fn list_at(&self, attempt: u64, runs: &[(u64, Jobs)]) {
         let run = |(n, jobs): &(u64, Jobs)| WorkflowRun {
             id: *n,
             workflow: "ci.yml".into(),
@@ -149,7 +156,7 @@ impl Branch {
             url: link(*n),
             started: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
             conclusion: Some(jobs.conclusion()),
-            attempt: 1,
+            attempt,
         };
         let listed = runs.iter().rev().map(run).collect();
         let mut runs_of = self.ground.github.runs_of.lock().expect("unpoisoned runs");
@@ -306,6 +313,64 @@ fn a_red_main_nobody_repairs_is_told_to_the_lead_without_news() {
         link(9)
     );
     assert_eq!(daemon.next(), ("local_team-lead".to_owned(), still, Wake::Now));
+}
+
+/// Break: keep a red run's time though a later run no longer has its failure, and the lead hears that nobody repaired what
+/// its author did.
+#[test]
+fn a_repaired_failure_is_not_told_as_standing_while_another_keeps_main_red() {
+    let runs = [(9, Jobs::Red(&["first"])), (10, Jobs::Red(&["second"]))];
+    let branch = Branch::of(&runs, REPAIR);
+    branch.list(&runs[..1]);
+    let daemon = branch.daemon();
+    daemon.next_to(2);
+    branch.list(&runs);
+    daemon.run_ends();
+    daemon.next_to(2);
+    let mut now = branch.ground.clock.0.lock().expect("an unpoisoned clock");
+    *now += REPAIR;
+    drop(now);
+    daemon.run_ends();
+    let (to, text, _) = daemon.next();
+    assert_eq!(to, "local_team-lead", "{text}");
+    assert!(text.contains("still red") && text.contains(&link(10)), "{text}");
+    daemon.quiet();
+}
+
+/// Break: look for what a pass settles among the runs before it alone, and a run repaired by its own second attempt is
+/// told to the lead as red, and as passing to nobody.
+#[test]
+fn a_red_run_whose_second_attempt_passes_is_told_as_passing_and_never_as_standing() {
+    let branch = Branch::of(&[(9, Jobs::Red(&["first"]))], REPAIR);
+    let daemon = branch.daemon();
+    daemon.next_to(2);
+    branch.list_at(2, &[(9, Jobs::Passed)]);
+    daemon.run_ends();
+    let passes = format!("`ci` passes again on main of {REPO} after {0}: {0}", link(9));
+    assert_eq!(
+        daemon.next_to(2),
+        told(&["developer", "team-lead"], &passes, Wake::Ride)
+    );
+    let mut now = branch.ground.clock.0.lock().expect("an unpoisoned clock");
+    *now += REPAIR;
+    drop(now);
+    daemon.run_ends();
+    daemon.quiet();
+}
+
+/// Break: read each red run's log, and one GitHub no longer has keeps every later red run from its author; or drop such
+/// a run, and the branch it leaves red is told to nobody.
+#[test]
+fn a_red_run_without_a_log_is_named_by_its_job_and_stops_no_other() {
+    let runs = [(8, Jobs::OldRed), (9, Jobs::Passed), (10, Jobs::Red(&["first"]))];
+    let branch = Branch::of(&runs, REPAIR);
+    let daemon = branch.daemon();
+    let heard = daemon.next_to(2);
+    assert!(heard["local_peer"].0.contains("web first. "), "{heard:?}");
+
+    let branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::OldRed)], REPAIR);
+    let heard = branch.daemon().next_to(2);
+    assert!(heard["local_developer"].0.contains(": Tests. "), "{heard:?}");
 }
 
 /// Break: look for the pull request in the open tasks alone, and one whose merge closed its task has no author; tell
