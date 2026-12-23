@@ -9,6 +9,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use co_core::{Acts, At, Clock, Doer, Refusal};
 use co_github::{Act, ActError, Acting, Before, Seen};
+use co_store::roster::RosterError;
+use co_store::store::Store;
 use thiserror::Error;
 
 use crate::awaited::{Item, NotListed};
@@ -65,6 +67,12 @@ pub enum NotPressed {
     /// The list does not go the way it was asked to.
     #[error(transparent)]
     NotNow(#[from] NotNow),
+    /// The owner has stopped all work.
+    #[error("all work is stopped")]
+    AllStopped,
+    /// Nobody can tell whether the owner has stopped all work.
+    #[error("it can't be read whether all work is stopped: {0}")]
+    StopUnread(#[from] RosterError),
     /// Something stops the act now.
     #[error("item {0} can't be pressed now: {1}")]
     Stopped(u32, String),
@@ -96,6 +104,8 @@ pub enum NotPressed {
 pub struct Pressing {
     /// The log that holds the items and their presses.
     pub room: Arc<Room>,
+    /// The store whose roster holds the owner's stop of all work.
+    pub store: Arc<Store>,
     /// The time a press is written down at.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// Who does each kind of act for a press.
