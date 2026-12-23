@@ -1,0 +1,43 @@
+// What a look of the space is made of. The space knows no more of it than this.
+
+/** @import { Group, Object3D, PerspectiveCamera, WebGLRenderer } from 'three' */
+/** @import { Touch } from './touch.js' */
+
+/**
+ * @typedef {object} Planet
+ * @property {Group} group its middle is at 0, 0, 0, and it is scaled to its radius
+ * @property {(share: number) => void} part how much of the task is done, 0 to 1
+ * @property {(awake: boolean) => void} wake whether somebody is on it
+ * @property {(touch: Touch) => void} move called for each picture it is in
+ * @property {(renderer: WebGLRenderer) => Promise<void>} [paint] what is painted once, before the first picture
+ * @property {() => void} close
+ */
+
+/**
+ * @typedef {object} Far the planets as small lights, each with its share as a ring
+ * @property {Object3D} object
+ * @property {(lights: Light[], eye: PerspectiveCamera, height: number, seconds: number) => void} frame height: of the screen in px
+ * @property {() => void} close
+ *
+ * @typedef {{ at: { x: number, y: number, z: number }, px: number, share: number, awake: boolean }} Light px: its radius on the screen
+ */
+
+/**
+ * @typedef {object} Sky
+ * @property {Object3D} sun its middle is at 0, 0, 0
+ * @property {Object3D} behind what lies behind everything
+ * @property {(seconds: number) => void} time
+ * @property {(renderer: WebGLRenderer) => Promise<void>} [paint]
+ * @property {() => void} close
+ */
+
+/**
+ * @typedef {object} Look
+ * @property {(of: { radius: number, seed: number }) => Planet} planet
+ * @property {() => Far} far whole up to `FULL` px of radius, gone at `GONE`
+ * @property {(of: { radius: number }) => Sky} sky
+ */
+
+/** From this radius on the screen a planet is drawn itself; at `GONE` its light from far has given way to it. */
+export const FULL = 5
+export const GONE = 12
