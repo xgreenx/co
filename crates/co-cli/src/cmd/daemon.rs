@@ -562,12 +562,24 @@ impl Daemon {
         })
     }
 
+    /// The file that keeps this machine's builds quiet while it stands; none where the settings name none, and with an
+    /// error in the log where they do not read.
+    fn quiet_file(&self) -> Option<PathBuf> {
+        Build::at(self.main.join(BUILD))
+            .quiet_file()
+            .inspect_err(
+                |error| tracing::error!(%error, "co daemon: the page does not show whether the builds are quiet"),
+            )
+            .ok()?
+    }
+
     /// Where the changes no message tells of show.
     fn sources(&self) -> Result<Sources, Refusal> {
         let journal = self.store.journal();
         Ok(Sources {
             journal: journal.map_err(|e| Refusal::new(format!("co daemon: the store's journal: {e}")))?,
             list: Build::at(self.main.join(BUILD)).page_file(),
+            quiet: self.quiet_file(),
             sessions: SessionRecords(self.home.claude_sessions()),
         })
     }
