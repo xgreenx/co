@@ -228,7 +228,16 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     );
     page.log("T-0001", 7, "local_manager", resolved("red"));
     page.log("T-0001", 8, "local_dev", settled(OPEN, PrState::Merged));
-    page.log("T-0001", 9, "local_manager", Moved { to: Orbit::Now }.into());
+    page.log(
+        "T-0001",
+        9,
+        "local_manager",
+        Moved {
+            to: Orbit::Now,
+            word: None,
+        }
+        .into(),
+    );
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 2, "local_manager", step("execution", ""));
 
@@ -292,6 +301,8 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     ];
     assert_eq!(day.events, expected);
     assert_eq!((day.next, day.unread), (None, 0));
+    let titles = ["T-0001", "T-0002"].map(|task| (task.parse().expect("a task"), line("Shop")));
+    assert_eq!(day.titles, titles.into());
 }
 
 /// The answer crosses the socket and comes back the same, each event's fields on one level. Break: two fields of one
@@ -311,7 +322,7 @@ fn an_answer_reads_back_as_it_was_written() {
 
 /// A listed task's own events, one of another task that links its pull request, and one that names a listed thing in
 /// any field all stay out; the event beside each of them stays. Break: judge the fields the answer holds alone, and
-/// the verdict's note, its finding and the blocker's option go through.
+/// the verdict's note, its finding and the blocker's option go through; or take a title unread.
 #[test]
 fn no_event_names_what_the_page_never_shows() {
     let page = Page::open();
@@ -365,12 +376,21 @@ fn no_event_names_what_the_page_never_shows() {
     for (task, body) in hidden {
         page.log(task, 1, "local_dev", body);
     }
+    let named = Created {
+        title: "After T-0008".into(),
+        repos: Vec::new(),
+    };
+    page.log("T-0005", 0, "local_manager", named.into());
+    page.log("T-0005", 2, "local_dev", taken("Till"));
     page.log("T-0001", 2, "local_dev", taken("Prices"));
     page.log("T-0004", 2, "local_dev", taken("Cart"));
     page.log("T-0001", 2, "local_dev", verdict(OPEN).into());
-    let shown = page.ask(since(1)).events;
+    let day = page.ask(since(1));
+    let shown = day.events;
     let seconds: Vec<At> = shown.iter().map(|event| event.at).collect();
-    assert_eq!(seconds, [at(2); 3], "{shown:?}");
+    assert_eq!(seconds, [at(2); 4], "{shown:?}");
+    let titled: Vec<&str> = day.titles.keys().map(|task| task.as_str()).collect();
+    assert_eq!(titled, ["T-0001", "T-0004"]);
 }
 
 /// Asked by its id, a listed task answers as one that does not exist, and another answers with its own events alone.

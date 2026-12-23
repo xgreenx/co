@@ -9,11 +9,13 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson};
+use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson, WordId};
 use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
+
+use crate::messages::lists::ListLine;
 
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
@@ -151,9 +153,14 @@ pub struct Sent {
     /// An answer to the recipient's own ask: unless it asks one back, it summons no harness turn.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub answer: bool,
-    /// The ask it resolves for its sender: the one an answer answers, or a hand passes on.
+    /// The ask it resolves for its sender: the one an answer answers, or a hand passes on. A moved ask resolves it for
+    /// [`Sent::moved_from`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<MessageId>,
+    /// The member whose queue the ask `reply` leaves, for one that moved to another member unbegun: its asker is still
+    /// its sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
     /// An answer whose sender asks for one back: it waits in the recipient's queue as any ask.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub asks_back: bool,
@@ -593,6 +600,20 @@ pub struct AwaitedDone {
     pub ending: Ending,
 }
 
+/// An item of the owner's list that the owner put off, or took back from there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedLater {
+    /// The item.
+    pub n: u32,
+    /// When it was said.
+    pub at: At,
+    /// When it comes back; none for one that is back at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<At>,
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
 /// One step of a pressed button's act, written down before it starts: a merge with an approval has two.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pressed {
@@ -668,6 +689,9 @@ pub enum Record {
     /// An item on it written anew.
     #[serde(rename = "awaited_edited")]
     AwaitedEdited(AwaitedEdited),
+    /// An item on it put off, or taken back.
+    #[serde(rename = "awaited_later")]
+    AwaitedLater(AwaitedLater),
     /// An item taken off it.
     #[serde(rename = "awaited_done")]
     AwaitedDone(AwaitedDone),
@@ -682,6 +706,9 @@ pub enum Record {
     /// What became of it.
     #[serde(rename = "press_seen")]
     PressSeen(PressSeen),
+    /// A step of a pressed list.
+    #[serde(rename = "pressed_list")]
+    PressedList(ListLine),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.

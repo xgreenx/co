@@ -8,12 +8,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, MANAGER, Repo};
+use co_core::{At, MANAGER, NamedTests, Repo};
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::duty::{Duty, Tell};
-use co_watch::runwatch::{FailedRun, Failure, JobLog, RUN_WATCH, RunReads, Runs, RunsFileError, RunsTold, Watched};
+use co_watch::runwatch::{
+    FailedRun, Failure, JobLog, RUN_WATCH, Results, RunReads, Runs, RunsFileError, RunsTold, Watched,
+};
 use jiff::Timestamp;
 
 /// A made-up answer in GitHub's shape: the annotations of a job it refused to start for billing.
@@ -603,6 +605,68 @@ mod held {
         let mut named = BTreeSet::from(tests.map(|test| Failure::Test(test.to_owned())));
         named.insert(Failure::Check("too_many_arguments".to_owned()));
         assert_eq!(JobLog(log).failures(), named);
+    }
+
+    /// Break: count the words of a failed test that nextest rarely prints as no end, and one passed test beside it hides it.
+    #[test]
+    fn every_end_but_a_pass_or_a_leak_is_a_failure() {
+        for status in [
+            "FAIL",
+            "TIMEOUT",
+            "SIGABRT",
+            "ABORT SIG 40",
+            "FAIL + LEAK",
+            "LEAK-FAIL",
+            "XFAIL",
+        ] {
+            let log = format!("{status:>12} [   0.006s] (1/2) engine::suite turns::first\n");
+            assert_eq!(
+                JobLog(&log).failures(),
+                [Failure::Test("engine::suite turns::first".to_owned())].into(),
+                "{status}"
+            );
+        }
+        for other in ["PASS [   0.006s]", "LEAK [   0.106s]", "SLOW [> 60.000s]", "NOTE [see]"] {
+            let log = format!("        {other} (1/2) engine::suite turns::first\n");
+            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{other}");
+        }
+    }
+
+    /// Break: let one seen word answer for the others, and a mistyped one has passed.
+    #[test]
+    fn a_log_answers_named_tests_when_each_word_has_a_test() {
+        let log = "\
+            2026-01-01T10:00:00.1Z \u{1b}[32;1m        PASS\u{1b}[0m [   0.003s] (   1/5) \u{1b}[35;1mengine::suite\u{1b}[0m \u{1b}[36mturns\u{1b}[0m\u{1b}[36m::\u{1b}[0m\u{1b}[34;1mfirst\u{1b}[0m\n\
+            2026-01-01T10:00:00.2Z         PASS [   0.003s] (   2/5) wheel::suite turns::first\n\
+            2026-01-01T10:00:00.3Z         SLOW [> 60.000s] (   3/5) engine::suite turns::slow\n\
+            2026-01-01T10:00:00.4Z         FAIL [  61.003s] (   3/5) engine::suite turns::slow\n\
+            2026-01-01T10:00:00.5Z     running 1 test, PASS or FAIL\n\
+            2026-01-01T10:00:00.6Z      TIMEOUT [ 120.000s] (   4/5) engine stops\n\
+            2026-01-01T10:00:00.8Z         FAIL [  61.003s] (   3/5) engine::suite turns::slow\n";
+        let results = |line: &str| {
+            let line: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            JobLog(log).results(&NamedTests::of(&line).expect("named tests"))
+        };
+        let set = |tests: &[&str]| tests.iter().map(|&test| test.to_owned()).collect::<BTreeSet<_>>();
+        let both = Results {
+            passed: set(&["engine::suite turns::first"]),
+            failed: set(&["engine::suite turns::slow", "engine stops"]),
+        };
+        assert_eq!(results("cargo test -p engine turns -- stops"), Some(both));
+        let everywhere = results("cargo test first").expect("results");
+        assert_eq!(
+            everywhere.passed,
+            set(&["engine::suite turns::first", "wheel::suite turns::first"])
+        );
+        for unseen in [
+            "cargo test only_on_macos",
+            "cargo test -p engine turns -- only_on_macos",
+            "cargo test -p engine -p brakes turns",
+            "cargo test -p engine --test other turns",
+            "cargo test -p engine engine",
+        ] {
+            assert_eq!(results(unseen), None, "{unseen}");
+        }
     }
 
     /// A pull request's own test prints what it likes. Break: take any word as a test's binary, or a name of any length.

@@ -54,6 +54,7 @@ fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -72,7 +73,7 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
         assert_eq!(record.line().unwrap(), line);
         kinds.insert(mem::discriminant(&record));
     }
-    assert_eq!(kinds.len(), 16, "a line of each kind");
+    assert_eq!(kinds.len(), 17, "a line of each kind");
 }
 
 #[test]
@@ -98,6 +99,7 @@ fn a_sent_line_keeps_python_spacing_and_its_characters_past_ascii() {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: Some(Wake::Ride),
@@ -343,6 +345,15 @@ fn a_message_shows_its_head_its_trimmed_text_and_a_meeting_s_reply_command() {
         said.show(label, "/x/co"),
         "M-0009 from dev-5 to G-0002 (dev-1) at 2026-12-17T10:37:00+00:00\nI agree.\nreply to its sender: /x/co msg \
          send dev-5 --body-file -\n"
+    );
+    let moved = Sent {
+        moved_from: Some("local_c".into()),
+        ..notice
+    };
+    let head = moved.show(label, "/x/co");
+    assert!(
+        head.contains(" (notice: no answer needed) (moved from dev-5, who had not begun it)\n"),
+        "{head}"
     );
 }
 

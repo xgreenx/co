@@ -10,6 +10,7 @@ use std::time::Duration;
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
 use co_core::{At, PullRequestRef, Refusal, RunRef, TaskId};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::button::{Act, Mark};
@@ -38,6 +39,10 @@ pub struct Item {
     /// What its button does; none without a button.
     #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,
+    /// When it comes back, where the owner put it off: before that it doesn't wait on the owner. Whoever shows the list
+    /// compares it with the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<At>,
 }
 
 /// Which blocker: its number counts within its task alone.
@@ -113,9 +118,17 @@ impl fmt::Display for Link {
 }
 
 impl Item {
-    /// Its mark: another one as soon as any part of it is written anew.
+    /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it had.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
-        Mark::of(self)
+        Mark::of(&Item {
+            until: None,
+            ..self.clone()
+        })
+    }
+
+    /// Whether it waits on the owner at `now`: one that was put off does once its time has come.
+    pub fn waits(&self, now: Timestamp) -> bool {
+        self.until.is_none_or(|until| Timestamp::from(until) <= now)
     }
 }
 
@@ -172,6 +185,7 @@ impl From<&Awaited> for Item {
             since: item.at,
             details: item.details.clone(),
             button: item.button.clone(),
+            until: None,
         }
     }
 }

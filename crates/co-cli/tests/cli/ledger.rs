@@ -366,6 +366,7 @@ fn mail(id: &str, name: &str, address: &str, text: &str) -> Result<Received, Box
             text: text.to_owned(),
         },
         labels: vec![address.to_owned()],
+        moved_from: None,
     })
 }
 
@@ -831,6 +832,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         since: NOW.parse()?,
         details: None,
         button: None,
+        until: None,
     };
     desk.mail.listed = Some(vec![item.clone()]);
 

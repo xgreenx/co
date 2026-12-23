@@ -1,5 +1,6 @@
 //! `page.day`: what happened in the company's tasks since a moment, or in one of them since it was opened.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
@@ -43,6 +44,8 @@ pub struct Ask {
 pub struct Day {
     /// They, oldest first.
     pub events: Vec<Happened>,
+    /// The title of each task they name, an ended one too; a title the page may not show is missing.
+    pub titles: BTreeMap<TaskId, Line>,
     /// The `since` of the ask that goes on where this answer ends; none when it holds the last event.
     pub next: Option<At>,
     /// How many of the tasks have a log that cannot be read, whose events are missing here.
@@ -146,9 +149,16 @@ impl Serves for Days {
                 .collect();
             events.sort_by_key(|(_, event)| event.at);
             let (events, next) = reader.shown(&events);
+            let told: BTreeSet<&TaskId> = events.iter().map(|event| &event.task).collect();
+            let titles = tasks
+                .iter()
+                .filter(|logged| told.contains(&logged.task))
+                .filter_map(|logged| Some((logged.task.clone(), reader.line(logged.title, &logged.repos)?)))
+                .collect();
             let broken = index.broken().keys();
             Day {
                 events,
+                titles,
                 next,
                 unread: broken
                     .filter(|id| asked(id) && !reader.screen.names([id.as_str()], &[]))
@@ -161,6 +171,7 @@ impl Serves for Days {
 /// A task's log, with what every event of it is judged by.
 struct Logged<'t> {
     task: TaskId,
+    title: &'t str,
     repos: Vec<Repo>,
     events: &'t [Event],
 }
@@ -169,6 +180,7 @@ impl<'t> Logged<'t> {
     fn of(task: &'t Task) -> Option<Logged<'t>> {
         Some(Logged {
             task: task.id.parse().ok()?,
+            title: &task.title,
             repos: repos(task),
             events: &task.events,
         })
@@ -287,7 +299,7 @@ impl Reader {
                 },
                 vec![step.as_str(), note.as_str()],
             ),
-            Body::Moved(Moved { to }) => (Did::Moved { to: *to }, Vec::new()),
+            Body::Moved(Moved { to, word: _ }) => (Did::Moved { to: *to }, Vec::new()),
             Body::Blocker(blocker) => (
                 Did::Blocked {
                     to: self.line(&blocker.to, repos),
@@ -300,6 +312,7 @@ impl Reader {
             Body::Unassigned(_)
             | Body::Paused(_)
             | Body::Resumed(_)
+            | Body::Unplaced(_)
             | Body::MergesWithoutOwner(_)
             | Body::Joined(_)
             | Body::Routed(_)

@@ -7,6 +7,7 @@
 //! macOS only: the daemon names its callers by `LOCAL_PEERTOKEN` and answers no one it cannot name.
 #![cfg(target_os = "macos")]
 
+use std::collections::BTreeSet;
 use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -26,12 +27,13 @@ use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
-use co_core::daemon::{Socket, StoreId, ask};
+use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{
     At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound,
 };
 use co_fixtures::member_name;
 use co_fixtures::store::GitStore;
+use co_messages::button::Sent;
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute};
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
@@ -40,6 +42,7 @@ use co_messages::envelope::{
 use co_messages::messages::Prompt;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::msg::delivered::Deliveries;
+use co_messages::msg::press::routes::{FromBrowser, PressRoute};
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
 use co_staff::wake::CLAUDE_CHILD;
@@ -588,6 +591,7 @@ impl Asker {
                 let asked = PostAsk {
                     conversation: Some(conversation.unwrap_or_else(|e| panic!("{e}"))),
                     room: HookRoom::hook(),
+                    requests: BTreeSet::new(),
                 };
                 let posted = ask::<PostRoute>(&socket, &asked, DEADLINE).unwrap_or_else(|e| panic!("msg.post: {e}"));
                 let ids: Vec<MessageId> = posted.shown.ids().collect();
@@ -1620,7 +1624,8 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
 }
 
 /// The door of the owner's page through a real daemon: anybody gets a code, which a manager alone reads of and which lets
-/// nobody in until the owner typed it. Break: no `door` handler in `Routes::messages`; the daemon refuses the route.
+/// nobody in until the owner typed it. Breaks: no `door` handler in `Routes::messages`; the daemon refuses the route. Or
+/// take presses over a copy of the store too, and a test merges what it was copied from.
 #[test]
 fn a_browser_that_knocks_waits_until_the_owner_types_its_code() {
     let lab = Lab::open();
@@ -1642,6 +1647,11 @@ fn a_browser_that_knocks_waits_until_the_owner_types_its_code() {
     };
     let entered = ask::<EnterRoute>(&socket, &pass, DEADLINE).unwrap_or_else(|e| panic!("door.enter: {e}"));
     let looked = ask::<LookRoute>(&socket, &look, DEADLINE).unwrap_or_else(|e| panic!("door.look: {e}"));
+    let press = FromBrowser {
+        pass,
+        sent: Sent::End { list: 1 },
+    };
+    let pressed = ask::<PressRoute>(&socket, &press, DEADLINE);
     let code = code.to_string();
     let waits = boss(&["browser", "list"]);
     let untyped = boss(&["browser", "let-in", &code, "--name", "Safari"]);
@@ -1651,6 +1661,10 @@ fn a_browser_that_knocks_waits_until_the_owner_types_its_code() {
 
     assert_eq!(none.out, "no browser is let in, and none waits\n", "{}", none.err);
     assert_eq!((entered, looked), (Entered::Waits { until }, None));
+    assert!(
+        matches!(&pressed, Err(Unanswered::Refused(why)) if *why == format!("no route {}", PressRoute::NAME)),
+        "{pressed:?}"
+    );
     assert!(waits.out.contains("says it is Safari at 100.64.0.7"), "{}", waits.out);
     assert!(!waits.out.contains(&code), "{}", waits.out);
     assert!(

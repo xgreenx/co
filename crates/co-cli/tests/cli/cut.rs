@@ -5,9 +5,12 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_store::roster::FOLDER;
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// A cut marker's day, after co began reading transcripts for cuts and long settled.
@@ -123,6 +126,36 @@ impl Staff {
         );
     }
 
+    /// A cut marker of the member's, its `line`th entry, written now.
+    fn cut_now(&self, member: &str, line: usize) {
+        let n = self.index(member);
+        let at = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%S%.3fZ");
+        self.say(
+            member,
+            &format!(
+                r#"{{"type":"user","uuid":"{}","timestamp":"{at}","isSidechain":false,"message":{{"content":[{{"type":"text","text":"[Request interrupted by user]"}}]}}}}"#,
+                Self::uuid(n, line)
+            ),
+        );
+    }
+
+    /// All members cut now, `during` done while the first one's `co cut` waits for the cut to settle; what that one is
+    /// told.
+    fn cut_and(&self, during: impl FnOnce(&Staff)) -> (i32, String) {
+        // The binary's first start can take seconds, which would let `during` come before its first read.
+        self.judged("dev-2");
+        for member in &self.members {
+            self.cut_now(member, 1);
+        }
+        thread::scope(|scope| {
+            let told = scope.spawn(|| self.judged("dev-1"));
+            #[expect(clippy::disallowed_methods, reason = "nothing tells that `co cut` waits")]
+            thread::sleep(Duration::from_secs(3));
+            during(self);
+            told.join().expect("it is told")
+        })
+    }
+
     /// `co cut` as `member`'s session: its exit code and the line it printed.
     fn judged(&self, member: &str) -> (i32, String) {
         let output = Command::new(env!("CARGO_BIN_EXE_co"))
@@ -211,4 +244,31 @@ fn a_session_that_is_no_member_waits_for_the_owner() {
         staff.judged("stranger"),
         (3, format!("cannot tell: this session is no member; wait for {OWNER}\n"))
     );
+}
+
+/// A cut just written settles first, then the member goes on. Break: judge no marker younger than the settle time.
+#[test]
+fn a_fresh_cut_of_the_staff_goes_on() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    let (code, line) = staff.cut_and(|_| ());
+    assert_eq!(code, 0, "{line}");
+}
+
+/// A hold that lands while a cut settles counts. Break: read the hold before the wait alone, or take the wait out.
+#[test]
+fn a_hold_that_lands_in_the_wait_waits() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    assert_eq!(
+        staff.cut_and(Staff::hold),
+        (3, format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait\n"))
+    );
+}
+
+/// A person's stop that lands while a cut of the staff settles stands once it has settled itself. Break: wait once.
+#[test]
+fn a_persons_stop_that_lands_in_the_wait_waits() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    let (code, line) = staff.cut_and(|staff| staff.cut_now("dev-1", 2));
+    assert_eq!(code, 3, "{line}");
+    assert!(line.contains("stands (alone)"), "{line}");
 }

@@ -1,81 +1,16 @@
 //! gh as its shim reads it: aliases and extensions, reads and writes, and the repository a write names.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use co_core::Env;
+use co_core::{Env, pattern};
 use regex::Regex;
 
+use super::verbs::{GH_COMMANDS, verbs};
 use super::{Shim, ShimEnv, ShimError};
 use crate::args::{ApiArgs, GhArgs};
-use crate::python::{Pattern, PyStr};
+use crate::python::Pattern;
 use co_core::shlex::{LexError, Lexer};
-
-/// gh's own commands and help topics at 2.87 (`gh help`); any other first word is an alias or an extension.
-pub const GH_COMMANDS: [&str; 43] = [
-    "accessibility",
-    "actions",
-    "agent-task",
-    "alias",
-    "api",
-    "attestation",
-    "auth",
-    "browse",
-    "cache",
-    "codespace",
-    "completion",
-    "config",
-    "copilot",
-    "environment",
-    "exit-codes",
-    "extension",
-    "formatting",
-    "gist",
-    "gpg-key",
-    "help",
-    "issue",
-    "label",
-    "licenses",
-    "mintty",
-    "org",
-    "pr",
-    "preview",
-    "project",
-    "reference",
-    "release",
-    "repo",
-    "ruleset",
-    "run",
-    "search",
-    "secret",
-    "ssh-key",
-    "status",
-    "variable",
-    "version",
-    "workflow",
-    "cs",
-    "ext",
-    "rs",
-];
-
-/// The names of [`GH_COMMANDS`] that take no verb: the words and flags after one are its own.
-const VERBLESS: [&str; 15] = [
-    "accessibility",
-    "actions",
-    "api",
-    "browse",
-    "completion",
-    "copilot",
-    "environment",
-    "exit-codes",
-    "formatting",
-    "help",
-    "licenses",
-    "mintty",
-    "reference",
-    "status",
-    "version",
-];
 
 /// gh commands that only read, by command and subcommand (None: every subcommand). Every other gh command writes,
 /// and a member's write runs with the App's token (build/app.md).
@@ -104,6 +39,23 @@ const GH_READS: [(&str, Option<&[&str]>); 22] = [
     ("completion", None),
 ];
 
+/// gh commands the App reads whole where it is installed, by command and subcommand. It is not asked for a pull
+/// request, an issue or a comment, since it takes a member with a private membership for an outsider, nor for checks,
+/// whose commit statuses it may not read, nor for a release, whose drafts it does not see.
+const APP_READS: [(&str, &[&str]); 3] = [
+    ("run", &["view", "list", "watch", "download"]),
+    ("workflow", &["view", "list"]),
+    ("pr", &["diff"]),
+];
+
+/// The REST routes of one repository the App reads whole, as [`APP_READS`] says for the commands.
+static APP_ROUTE: LazyLock<Regex> = pattern!(
+    r"(?x)^/?repos/[\w.-]+/[\w.-]+/(?:
+        commits(?:/[^/?]+)? | compare/[^?]+ | contents(?:/[^?]*)? | git/[^?]+ | tags | pulls/\d+/(?:files|commits)
+        | actions/(?:runs|jobs|workflows|artifacts)(?:/[^?]*)?
+    )(?:\?.*)?$"
+);
+
 /// A link to a repository on GitHub, whole.
 static REPO_LINK: LazyLock<Regex> =
     LazyLock::new(|| Pattern::new(r"https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#].*)?").plain(true));
@@ -114,8 +66,19 @@ static REPO_ROUTE: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"repos/([\w.
 /// The host and API prefix of a full `gh api` URL.
 static API_PREFIX: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"^https?://[^/]+/(?:api/v3/)?").plain(false));
 
-/// `$1`, `$2` in a gh alias, the number in any script's digits.
-static ALIAS_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"\$(\d+)").plain(false));
+/// The flags of `gh pr merge` that take no value; `-d`, `-m`, `-r` and `-s` are the short ones.
+const MERGE_BARE: [&str; 7] = [
+    "--admin",
+    "--auto",
+    "--delete-branch",
+    "--disable-auto",
+    "--merge",
+    "--rebase",
+    "--squash",
+];
+
+/// A `$1` in a gh alias.
+static ALIAS_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"\$[0-9]").plain(false));
 
 /// gh's configuration keys at 2.87, as `gh config --help` lists them. A host's other keys, such as `oauth_token` in
 /// `hosts.yml`, may hold the owner's credential.
@@ -158,9 +121,7 @@ impl<'a> GhCall<'a> {
     pub fn of(args: &'a [String]) -> Result<GhCall<'a>, ShimError> {
         let command = GhCall::word(args, 0)?;
         let verb = match command {
-            Some(at) if GH_COMMANDS.contains(&args[at].as_str()) && !VERBLESS.contains(&args[at].as_str()) => {
-                GhCall::word(args, at + 1)?
-            }
+            Some(at) if verbs(&args[at]).is_some() => GhCall::word(args, at + 1)?,
             _ => None,
         };
         Ok(GhCall { args, command, verb })
@@ -183,6 +144,61 @@ impl<'a> GhCall<'a> {
             };
         }
         Ok(None)
+    }
+
+    /// Where the command and the verbs stand up to the first that is none of gh's own, which may be an alias; None when
+    /// all are gh's own.
+    fn stranger(self) -> Result<Option<Vec<usize>>, ShimError> {
+        let (mut at, mut own) = (self.command, &GH_COMMANDS[..]);
+        let (mut path, mut name) = (Vec::new(), String::new());
+        while let Some(stands) = at {
+            path.push(stands);
+            let word = self.args[stands].as_str();
+            if !own.contains(&word) {
+                return Ok(Some(path));
+            }
+            if !name.is_empty() {
+                name.push(' ');
+            }
+            name.push_str(word);
+            let Some(next) = verbs(&name) else {
+                return Ok(None);
+            };
+            (at, own) = (GhCall::word(self.args, stands + 1)?, next);
+        }
+        Ok(None)
+    }
+
+    /// Each repository a `-R` may name, alone or in a run of short flags such as `-dR`, one that may be another flag's
+    /// value included.
+    pub(crate) fn repos(self) -> impl Iterator<Item = &'a str> {
+        self.args.iter().enumerate().filter_map(|(at, arg)| {
+            let attached = match arg.strip_prefix("--") {
+                Some(long) => long.strip_prefix("repo")?,
+                None => arg.strip_prefix('-')?.split_once('R')?.1,
+            };
+            match attached.strip_prefix('=').unwrap_or(attached) {
+                "" => self.args.get(at + 1).map(String::as_str),
+                repo => Some(repo),
+            }
+        })
+    }
+
+    /// Whether a `-R` in a merge follows a flag whose value it may be.
+    pub(crate) fn doubts_repo(self) -> bool {
+        self.args.windows(2).any(|pair| {
+            let [flag, repo] = pair else {
+                return false;
+            };
+            let bare = MERGE_BARE.contains(&flag.as_str())
+                || flag
+                    .strip_prefix('-')
+                    .is_some_and(|run| run.chars().all(|c| "dmrs".contains(c)));
+            flag.starts_with('-')
+                && !flag.contains('=')
+                && !bare
+                && (repo.starts_with("-R") || repo.starts_with("--repo"))
+        })
     }
 
     /// The call's arguments, all of them.
@@ -219,6 +235,17 @@ impl<'a> GhCall<'a> {
             Some((_, None)) => true,
             Some((_, Some(reads))) => self.verb().is_some_and(|verb| reads.contains(&verb)),
         }
+    }
+
+    /// Whether the call reads what the App sees whole, where it is installed.
+    pub(super) fn app_reads(self) -> bool {
+        if self.command() == Some("api") {
+            let route = ApiArgs(self.after_command()).route();
+            return route.is_some_and(|route| APP_ROUTE.is_match(&route));
+        }
+        APP_READS
+            .iter()
+            .any(|(command, verbs)| self.command() == Some(*command) && self.verb().is_some_and(|v| verbs.contains(&v)))
     }
 
     /// The `gh auth` form the call is when it prints, writes or drops the owner's credential: every form but `gh auth
@@ -290,6 +317,11 @@ impl<'a> GhCall<'a> {
         })
     }
 
+    /// Whether the call goes on asking until a run ends, with the token it starts with: `gh run watch`.
+    pub(super) fn watches(self) -> bool {
+        self.command() == Some("run") && self.verb() == Some("watch")
+    }
+
     /// Whether the call merges a pull request: `gh pr merge`.
     pub fn merges(self) -> bool {
         self.command() == Some("pr") && self.verb() == Some("merge")
@@ -300,6 +332,17 @@ impl<'a> GhCall<'a> {
         self.args
             .iter()
             .filter_map(|arg| REPO_LINK.captures(arg).map(|found| found[1].to_lowercase()))
+    }
+
+    /// The repository that the route of a `gh api` call or a link among the arguments names, in lower case: gh reads
+    /// that one, whatever `-R` or `GH_REPO` say.
+    pub(super) fn read_repo(self) -> Option<String> {
+        if self.command() == Some("api") {
+            let route = ApiArgs(self.after_command()).route()?;
+            let found = REPO_ROUTE.captures(route.trim_matches('/'))?;
+            return Some(found[1].to_lowercase());
+        }
+        GhCall::linked_repo(&GhArgs::of(self.args).rest)
     }
 
     /// The repository a gh write names: `-R`, GH_REPO, a `gh api repos/<owner>/<repo>/…` route or a github.com
@@ -322,6 +365,11 @@ impl<'a> GhCall<'a> {
                 None => route.to_owned(),
             });
         }
+        GhCall::linked_repo(&args)
+    }
+
+    /// The repository of the first link among `args`, in lower case.
+    fn linked_repo(args: &[String]) -> Option<String> {
         args.iter()
             .filter(|a| !a.starts_with('-'))
             .find_map(|w| REPO_LINK.captures(w).map(|found| found[1].to_lowercase()))
@@ -339,69 +387,67 @@ pub enum Expanded {
     Extension(String),
 }
 
-/// A gh alias: the words it expands to.
+/// A gh alias: the text it expands to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GhAlias(pub Vec<String>);
+pub struct GhAlias(pub String);
 
 impl GhAlias {
-    /// The alias expanded as Python's `_expand` does: `$1`, `$2` take the arguments they name, `$0` the last one, a
-    /// number past them stays as written, and the arguments no number named follow.
+    /// The words the alias gives with `args`, as gh fills it: each argument in turn takes the place of its `$1` in the
+    /// text while the text holds a `$`, and the others follow. An argument's own spaces split it there.
     pub fn expand(&self, args: &[String]) -> Result<Vec<String>, ShimError> {
-        let mut used = BTreeSet::new();
-        let mut out = Vec::with_capacity(self.0.len() + args.len());
-        for word in &self.0 {
-            let mut expanded = String::new();
-            let mut last = 0;
-            for found in ALIAS_ARGUMENT.captures_iter(word) {
-                let whole = found.get_match();
-                expanded.push_str(&word[last..whole.start()]);
-                let n = found[1].py_decimal();
-                used.extend(n);
-                let taken = match n {
-                    Some(0) => Some(args.last().ok_or_else(|| ShimError::NoArgument(word.clone()))?),
-                    Some(n) => args.get(n - 1),
-                    None => None,
-                };
-                expanded.push_str(taken.map_or(whole.as_str(), String::as_str));
-                last = whole.end();
+        let mut text = self.0.clone();
+        let mut unnamed = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            if text.contains('$') {
+                text = text.replace(&format!("${}", i + 1), arg);
+            } else {
+                unnamed.push(arg.clone());
             }
-            expanded.push_str(&word[last..]);
-            out.push(expanded);
         }
-        let unused = args.iter().enumerate().filter(|(i, _)| !used.contains(&(i + 1)));
-        out.extend(unused.map(|(_, a)| a.clone()));
-        Ok(out)
+        if ALIAS_ARGUMENT.is_match(&text) {
+            return Err(ShimError::NoArgument(text));
+        }
+        let mut words = Lexer::commented(&text).collect::<Result<Vec<String>, LexError>>()?;
+        words.extend(unnamed);
+        Ok(words)
     }
 }
 
 impl Shim<'_> {
-    /// The arguments gh runs once its alias expands, and the alias that one names in turn. A flag before the verb is
-    /// refused in what an alias expands to as in the call itself.
+    /// The arguments gh runs once its alias expands, and the alias that one names in turn. An alias may stand in place
+    /// of a command or of a verb, never over one of gh's own. A flag before the verb is refused in what an alias
+    /// expands to as in the call itself.
     pub fn expand_gh(&self, args: &[String]) -> Result<Expanded, ShimError> {
         let mut args = args.to_vec();
         let mut aliases = None;
         loop {
-            let Some(at) = GhCall::of(&args)?.command else {
+            let call = GhCall::of(&args)?;
+            let Some(path) = call.stranger()? else {
                 return Ok(Expanded::Args(args));
             };
-            if GH_COMMANDS.contains(&args[at].as_str()) {
-                return Ok(Expanded::Args(args));
-            }
+            let name = path.iter().map(|at| args[*at].as_str()).collect::<Vec<_>>().join(" ");
             let mut unused = match aliases.take() {
                 Some(unused) => unused,
                 None => self.gh_aliases()?,
             };
             // Each alias expands once, so one that names itself ends here as an extension.
-            let Some(expansion) = unused.remove(&args[at]) else {
-                return Ok(Expanded::Extension(args[at].clone()));
+            let Some(expansion) = unused.remove(&name) else {
+                return Ok(if path.len() == 1 {
+                    Expanded::Extension(name)
+                } else {
+                    Expanded::Args(args)
+                });
             };
             if expansion.starts_with('!') {
                 return Ok(Expanded::Shell);
             }
-            let words = Lexer::split(&expansion).collect::<Result<Vec<String>, LexError>>()?;
-            let expanded = GhAlias(words).expand(&args[at + 1..])?;
-            args.truncate(at);
-            args.extend(expanded);
+            let given: Vec<String> = args
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| !path.contains(at))
+                .map(|(_, arg)| arg.clone())
+                .collect();
+            args = GhAlias(expansion).expand(&given)?;
             aliases = Some(unused);
         }
     }

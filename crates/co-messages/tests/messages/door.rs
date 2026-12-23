@@ -19,7 +19,7 @@ use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
-const BOSS: &str = "local_boss";
+pub(crate) const BOSS: &str = "local_boss";
 const DEV: &str = "local_dev";
 
 /// A clock the test moves.
@@ -53,18 +53,18 @@ impl Chats for Office {
     }
 }
 
-struct Desk {
+pub(crate) struct Desk {
     folder: TempDir,
     clock: Arc<Hands>,
     office: Arc<Office>,
-    door: Door,
+    pub(crate) door: Arc<Door>,
 }
 
-fn label(text: &str) -> BrowserLabel {
+pub(crate) fn label(text: &str) -> BrowserLabel {
     text.parse().expect("a browser's name")
 }
 
-fn asking(member: &str) -> Asking {
+pub(crate) fn asking(member: &str) -> Asking {
     Asking {
         name: member_name("me"),
         member: member.parse().expect("a session"),
@@ -73,16 +73,16 @@ fn asking(member: &str) -> Asking {
 }
 
 impl Desk {
-    fn new() -> Desk {
+    pub(crate) fn new() -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let clock = Arc::new(Hands(Mutex::new("2026-12-18T12:00:00Z".parse().expect("a moment"))));
         let office = Arc::new(Office::default());
-        let door = Door::open(
+        let door = Arc::new(Door::open(
             folder.path().join(Door::FILE),
             office.clone(),
             office.clone(),
             clock.clone(),
-        );
+        ));
         Desk {
             folder,
             clock,
@@ -97,15 +97,15 @@ impl Desk {
 
     /// The daemon started anew on the same file.
     fn restart(&mut self) {
-        self.door = Door::open(
+        self.door = Arc::new(Door::open(
             self.file(),
             self.office.clone(),
             self.office.clone(),
             self.clock.clone(),
-        );
+        ));
     }
 
-    fn wind(&self, by: SignedDuration) {
+    pub(crate) fn wind(&self, by: SignedDuration) {
         *self.clock.0.lock().expect("the clock") += by;
     }
 
@@ -139,7 +139,7 @@ impl Desk {
     }
 
     /// The passes to look and to press of a browser let in under `name`, and the pass of its knock.
-    fn inside(&self, name: &str) -> (Pass, Pass, Pass) {
+    pub(crate) fn inside(&self, name: &str) -> (Pass, Pass, Pass) {
         let Knocked { code, pass, .. } = self.knock();
         self.said(BOSS, &format!("let it in: {code}"), true);
         self.let_in(BOSS, &code, name).expect("let in");

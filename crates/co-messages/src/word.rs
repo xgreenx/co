@@ -11,13 +11,17 @@ use thiserror::Error;
 
 use crate::button::Mark;
 
+mod change;
 mod log;
 mod mail;
 mod said;
+mod tell;
 
+pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
 pub use said::{Company, NotSaid, Words};
+pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
