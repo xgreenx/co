@@ -140,6 +140,52 @@ fn output_held_open_past_the_exit_ends_at_the_deadline() {
     assert!(began.elapsed() < Duration::from_secs(25), "{:?}", began.elapsed());
 }
 
+/// What a guest left running ends with it. Break: end the program alone, and its `sleep` holds the output open until the
+/// deadline.
+#[test]
+fn what_a_guest_started_ends_with_it() {
+    let argv = ["sh", "-c", "sleep 300 & echo out"].map(String::from);
+    let done = System::default()
+        .run(&Command::new(argv, Duration::from_secs(60)).guest(1_000))
+        .expect("it ends");
+    assert_eq!(done.stdout, b"out\n");
+}
+
+/// A guest given up on ends with all it started. Break: tell the program alone to end, and its `sleep` keeps the
+/// descriptor it holds.
+#[test]
+fn a_guest_given_up_on_ends_with_all_it_started() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let lock = File::create(dir.path().join("lock")).expect("a file");
+    lock.lock().expect("the lock");
+    let argv = ["sh", "-c", "sleep 300 & wait"].map(String::from);
+    let ran = System::default().run(
+        &Command::new(argv, Duration::from_secs(1))
+            .guest(1_000)
+            .hold(lock.as_fd()),
+    );
+    assert!(matches!(ran, Err(RunError::Timeout { .. })), "{ran:?}");
+    drop(lock);
+    let again = File::open(dir.path().join("lock")).expect("the file");
+    again.lock().expect("nobody holds it");
+}
+
+/// A guest that prints more than is kept still runs to its end. Break: keep all it prints, or close its output at the
+/// limit, and its next line ends it.
+#[test]
+fn of_a_guests_output_the_first_part_is_kept() {
+    let argv = [
+        "sh",
+        "-c",
+        "i=0; while [ $i -lt 20000 ]; do echo a line; i=$((i+1)); done; echo end >&2",
+    ];
+    let done = System::default()
+        .run(&Command::new(argv.map(String::from), Duration::from_secs(60)).guest(7))
+        .expect("it ends");
+    assert_eq!((done.code, done.stdout.as_slice()), (Some(0), &b"a line\n"[..]));
+    assert_eq!(done.stderr, b"end\n");
+}
+
 /// A command that ends within its deadline gives its output and exit code.
 #[test]
 fn a_command_that_ends_gives_its_output() {

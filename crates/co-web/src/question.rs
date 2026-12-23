@@ -10,6 +10,7 @@ use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::follow::{FollowRoute, Marks};
 use co_page::tasks::TasksRoute;
+use co_page::waits::WaitsRoute;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -54,6 +55,8 @@ impl From<&Unanswered> for NoAnswer {
 pub(crate) enum Question {
     /// The open tasks.
     Tasks,
+    /// What waits on the owner.
+    Waits,
     /// What happened in the tasks.
     Day,
     /// Who wrote to whom.
@@ -67,6 +70,7 @@ impl Question {
     pub(crate) fn named(name: &str) -> Option<Question> {
         match name {
             TasksRoute::NAME => Some(Question::Tasks),
+            WaitsRoute::NAME => Some(Question::Waits),
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
             FollowRoute::NAME => Some(Question::Follow),
@@ -79,6 +83,7 @@ impl Question {
         let fields = Fields::read(query)?;
         match self {
             Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon)),
+            Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon)),
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),

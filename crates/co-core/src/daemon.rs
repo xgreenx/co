@@ -16,7 +16,7 @@ mod restart;
 mod socket;
 mod store_id;
 
-pub use build::{BUILD, OtherBuild, Stamp, Stamped};
+pub use build::{OtherBuild, Stamp, Stamped, build};
 pub use restart::Restart;
 pub use socket::{NoSocket, SOCKET_PATH_MAX, Socket, StoreKind};
 pub use store_id::{BadStoreId, NoStoreId, StoreId};

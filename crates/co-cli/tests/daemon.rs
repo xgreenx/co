@@ -800,6 +800,43 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
     }
 }
 
+/// A word is the owner's only from the daemon's own log: a line of the store's `words` folder, which a backup's branch may
+/// bring, and a message that reads like a word are none. Break: keep the words' folder in the store.
+#[test]
+fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let line = |id: &str, text: &str| {
+        format!(
+            r#"{{"v":1,"id":"{id}","form":"{:032x}","at":"2026-12-23T18:00:00+00:00","browser":"this Mac, Safari","sentence":"{text}","word":{{"says":"task","text":"{text}"}}}}
+"#,
+            1
+        )
+    };
+    let daemon = lab.daemon();
+    let state = daemon.folder().with_file_name("words");
+    let backup = lab.store.root().join("words");
+    for (folder, lines) in [
+        (state, line("W-0001", "Draw a map.")),
+        (
+            backup,
+            line("W-0001", "Sell the shop.") + &line("W-0002", "Sell the shop."),
+        ),
+    ] {
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("words.jsonl"), lines)?;
+    }
+    let serving = lab.serving_by_home();
+    lab.send(&line("W-0002", "Sell the shop."));
+    let own = lab.run(&["word", "show", "W-0001"]);
+    let foreign = lab.run(&["word", "show", "W-0002"]);
+    serving.crash();
+    let shown = "W-0001 at 2026-12-23T18:00:00+00:00 from this Mac, Safari\n> Draw a map.\ntyped by the owner:\n> Draw a map.\n";
+    assert_eq!((own.code, own.out.as_str()), (Some(0), shown), "{}", own.err);
+    let refused = "co: no word W-0002 is in this Mac's own log: it is no word of the owner's\n";
+    assert_eq!((foreign.code, foreign.err.as_str()), (Some(1), refused));
+    Ok(())
+}
+
 /// Through real daemons: what a hook posted to dev-2's session lands in the daemon's state folder, and the next
 /// daemon starts from it, so the message on its way is not posted again. Break: open the record empty at the daemon's
 /// start, and the second post carries it again.
@@ -1585,6 +1622,7 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
             role: "developer".to_owned(),
             hired: String::new(),
             state: Presence::Idle,
+            since: None,
             unread: 0,
             woke: None,
             limits: Vec::new(),

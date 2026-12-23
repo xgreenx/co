@@ -33,6 +33,8 @@ pub struct LastVerdict {
     pub by: String,
     /// The decision.
     pub decision: Decision,
+    /// The checks it claims.
+    pub checks: Vec<String>,
     /// The head it judged.
     pub sha: String,
     /// When it was given.
@@ -167,6 +169,7 @@ impl LastVerdict {
                     role: verdict.role.clone(),
                     by: by.to_owned(),
                     decision: verdict.decision,
+                    checks: verdict.checks.clone(),
                     sha: verdict.sha.clone().unwrap_or_default(),
                     at: entry.event.at,
                 },

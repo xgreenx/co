@@ -4,6 +4,7 @@ import { called, day, el, moment, prLink } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
+/** @import { Wait } from './waiting.js' */
 
 /** Who has a piece, or what it waits for. @param {Row} row */
 const state = ({ owners, free_for, on_hold }) =>
@@ -28,6 +29,17 @@ const STATES = {
 function person(name, member) {
   const now = member ? `${STATES[member.state]}${member.since ? ` since ${moment(member.since)}` : ''}` : ''
   return el('li', '', el('span', '', name), el('span', 'quiet', now))
+}
+
+/**
+ * One place presses the buttons, the list; the card leads there.
+ * @param {Wait} wait
+ */
+function pressed({ key, stand }) {
+  if (!stand) return undefined
+  const link = el('a', 'button go', 'Its button is on the list')
+  link.href = `#waits/${key}`
+  return [el('p', '', link)]
 }
 
 /**
@@ -59,7 +71,7 @@ export function fill(card, task, all, close) {
   if (waits === null) parts.push(el('p', 'quiet', 'What waits on you has no answer now.'))
   asks.forEach((wait, i) => {
     const place = el('small', '', `Waits on you, ${i + 1} of ${asks.length}`)
-    parts.push(el('section', 'ask', place, el('h3', 'what', wait.what), ...whole(wait, all)))
+    parts.push(el('section', 'ask', place, el('h3', 'what', wait.what), ...whole(wait, all, pressed(wait))))
   })
   if (task.decisions.length) {
     parts.push(

@@ -3,13 +3,15 @@
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
+import { buttons } from './press.js'
 import { priorities } from './priorities.js'
-import { follow, read } from './source.js'
+import { roles } from './roles.js'
+import { follow, press, read } from './source.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Marks, Parts } from './answers.js' */
+/** @import { Marks, Parts, Press } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -19,14 +21,33 @@ const PARTS = /** @type {const} */ ([
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
+/** How long the list may take after a press without an answer. */
+const LOOK_MS = 10_000
 
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 let shape = map(byId('shape'), open)
-const list = waitsPage(byId('waits'))
+/** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
+const look = () =>
+  take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
+    old = began
+    parts = { ...parts, waits: null }
+    draw()
+  })
+/** How many reads began, and the last of them that is too old to be drawn. */
+let began = 0
+let old = 0
+/** Sends a press. A read that began before its answer may not know of it. @param {Press} sent */
+const send = (sent) =>
+  press(sent).finally(() => {
+    old = began
+  })
+const acts = buttons(send, look, draw)
+const list = waitsPage(byId('waits'), acts)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
+const setups = roles(byId('roles'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -34,6 +55,7 @@ const VIEWS = /** @type {const} */ ([
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
   ['versions', 'to-versions'],
+  ['roles', 'to-roles'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -42,6 +64,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** @type {string | undefined} */
+let role
 
 function draw() {
   const { waits } = parts
@@ -61,27 +85,39 @@ function draw() {
   link.href = first ? `#waits/${first.key}` : ''
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
+  acts.update(waits?.items ?? [])
   list.update(parts, named())
   ranks.update(parts)
   pins.update(parts)
+  drawRole()
   drawView()
   drawCard()
+}
+
+/** Draws the role that the address names; a card over it leaves it. */
+function drawRole() {
+  const name = location.hash.match(/^#roles\/(.+)$/)?.[1]
+  if (!location.hash.startsWith('#task/')) role = name
+  setups.update(parts, role)
 }
 
 /** The button between the flat map and the space. */
 const depth = byId('depth')
 /** Where the choice between them is kept. */
 const CHOICE = 'shape'
+/** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
+let taken
 /** Whether this browser draws in 3D. */
-let deep = !!document.createElement('canvas').getContext('webgl2')
+const deep = !!document.createElement('canvas').getContext('webgl2')
 
 /** @param {'map' | 'space'} name */
 async function choose(name) {
+  taken = undefined
   const next = name === 'space' ? await import('./space/space.js').catch(() => null) : null
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, flat) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, stand) : map(byId('shape'), open)
   } catch {
     return flat()
   }
@@ -89,13 +125,19 @@ async function choose(name) {
   shape.update(parts)
 }
 
-/** Where 3D fails, the flat map stands in for good. */
+/** Where 3D fails, the flat map stands in. */
 function flat() {
-  deep = false
   shape.close()
   shape = map(byId('shape'), open)
+  depth.textContent = 'In 3D'
   shape.update(parts)
-  drawView()
+}
+
+/** The flat map stands in until the browser gives the space its 3D back. @param {HTMLCanvasElement} canvas */
+function stand(canvas) {
+  taken = canvas
+  canvas.addEventListener('webglcontextrestored', () => { if (taken === canvas) void choose('space') }, { once: true })
+  flat()
 }
 
 depth.textContent = 'In 3D'
@@ -155,37 +197,54 @@ card.addEventListener('cancel', (event) => {
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
   drawView()
-  if (view === 'versions') readVersions()
+  drawRole()
+  readOpened()
   drawCard()
   const key = named()
   if (key) list.show(key)
 })
 
 /**
- * Reads a part and draws it.
+ * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
  * @param {string} route
  * @param {AbortSignal} signal
  */
 async function take(part, route, signal) {
+  const mine = ++began
   const answer = await read(route, signal).catch(() => null)
   signal.throwIfAborted()
+  if (part === 'waits') {
+    if (mine <= old) return take(part, route, signal)
+    old = mine
+  }
   parts = { ...parts, [part]: answer }
   draw()
 }
 
-/** The last ask for the versions. @type {AbortController | undefined} */
+/**
+ * Reads what is asked for only when its view is open. The roles are long and change seldom, so one answer stays until
+ * the page is opened anew.
+ */
+function readOpened() {
+  if (view === 'versions') readBeside('versions', 'versions.read')
+  if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+}
+
+/** The last ask beside the others. @type {AbortController | undefined} */
 let asked
 
 /**
- * Reads the versions beside the other parts, since the daemon may look at GitHub first. No mark tells of a new one, so
- * an open view asks along with the others, and the daemon keeps its answer.
+ * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
+ * view asks along with the others, and the daemon keeps its answer.
+ * @param {keyof Parts} part
+ * @param {string} route
  */
-function readVersions() {
+function readBeside(part, route) {
   asked?.abort()
   if (!running) return
   asked = new AbortController()
-  take('versions', 'versions.read', AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+  take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
 /** @param {AbortSignal} signal */
@@ -197,6 +256,7 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        old = began
         parts = {}
         marks = undefined
         draw()
@@ -204,7 +264,7 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
-      if (view === 'versions') readVersions()
+      readOpened()
       await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
