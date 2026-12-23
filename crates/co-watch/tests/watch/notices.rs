@@ -3188,7 +3188,7 @@ impl OwnersList for Room {
     }
 }
 
-/// The room in `folder` after `event`, then PR 9's merge, reached a worker that reads `github`, with `items` on the
+/// The room in `folder` after `event`, then PR 9's review, reached a worker that reads `github`, with `items` on the
 /// owner's list.
 fn after(folder: &TempDir, items: &[Record], event: Option<(Kind, u64)>, github: FakeGitHub) -> Arc<Room> {
     let room = folder.room(items);
@@ -3200,16 +3200,22 @@ fn after(folder: &TempDir, items: &[Record], event: Option<(Kind, u64)>, github:
     if let Some((kind, number)) = event {
         watched.event(kind, Some(number));
     }
-    // One worker takes news in order, so PR 9's merge told means the start's reads and the event before are done.
-    watched.event(Kind::PullRequest, Some(9));
-    assert_eq!(watched.next(), watched.merged());
+    // One worker takes news in order, and no start tells a review: PR 9's told means the start's reads and the event
+    // before are done.
+    watched.event(Kind::PullRequestReview, Some(9));
+    let reviewed = watched.reviewed();
+    while watched.next() != reviewed {}
     room
 }
 
 /// [`twelve_settled`]'s GitHub, PR 12 with `reviews`.
 fn twelve_reviewed(state: PrState, reviews: Vec<GitHubReview>) -> FakeGitHub {
     FakeGitHub {
-        posted: [(pr(12), reviews)].into(),
+        posted: [
+            (pr(12), reviews),
+            (URL.to_owned(), vec![review("bo", 7, ReviewState::ChangesRequested)]),
+        ]
+        .into(),
         ..twelve_settled(state)
     }
 }

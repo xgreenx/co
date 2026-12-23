@@ -316,7 +316,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
             association: Association::Outside,
             bot: true,
             id: 1,
-            at: Some("2026-12-17T10:00:00Z".parse().expect("a moment")),
+            at: Some("2026-12-17T10:00:00+00:00".parse().expect("a moment")),
         };
         assert_eq!(reviews, [review], "{}", mark.escape_unicode());
     }
