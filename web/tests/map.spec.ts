@@ -44,8 +44,8 @@ test('the first view shows what is on now, and the sun counts what waits', async
   await drawn(page)
   for (const id of ['T-0001', 'T-0002']) {
     expect(await free(page, id)).toBe(true)
-    const height = await planet(page, id).locator('b').evaluate((percent) => percent.getBoundingClientRect().height)
-    expect(height).toBeGreaterThan(20)
+    const height = () => planet(page, id).locator('b').evaluate((percent) => percent.getBoundingClientRect().height)
+    await expect.poll(height).toBeGreaterThan(20)
     expect(await covered(page, id)).toBe(false)
   }
   await expect(page.locator('.map-sun')).toHaveText('5wait on you')

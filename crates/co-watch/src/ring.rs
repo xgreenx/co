@@ -133,6 +133,8 @@ struct Kept {
     /// By member's session, since when it sat idle after the last turn its plan's limit ended that it was told to go
     /// on from: each such stop is told once.
     resumed: BTreeMap<CompanySession, Timestamp>,
+    /// When the last tick began; none before the first. It did what every timed rule due by then asks.
+    ticked: Option<Timestamp>,
 }
 
 /// A down member's session to resume headless, in its folder, for its unread messages.
@@ -430,6 +432,7 @@ impl Ringer {
                 inherited,
                 serves: false,
                 resumed: BTreeMap::new(),
+                ticked: None,
             }),
         })
     }
@@ -444,6 +447,7 @@ impl Ringer {
     /// go on once the plan answers. Both wait [`IDLE_LIMIT`], which the loop's minute tick finds past. It reads the
     /// staff once, and the cuts once a member it would wake is down, however many members are due.
     pub fn tick(&self, due: Option<&[Due]>) -> Result<Tick, StateError> {
+        self.kept().ticked = Some(self.clock.now());
         self.settle();
         let staff = self.staff.read();
         match staff.held() {
@@ -650,8 +654,9 @@ impl Ringer {
     /// again whether the member's session came up and whether the owner's hold stands, and launches nothing if so. A
     /// failed wake forgets its messages, which wake the member again after [`RETRY`], a cut one at once. A wake that
     /// launched is handed over to its member's session that runs now, if one does, however it ended; one that answered
-    /// tells the managers of a context past `CONTEXT_NOTICE`.
-    pub fn run(&self, wake: &Wake) -> Result<Ran, StateError> {
+    /// tells the managers of a context past `CONTEXT_NOTICE`. `saved` is called once the launched claude's pid is saved:
+    /// a tick from then on finds it, so one must follow for a hold that came before.
+    pub fn run(&self, wake: &Wake, saved: &dyn Fn()) -> Result<Ran, StateError> {
         if let Some(why) = self.left(wake) {
             let mut kept = self.kept();
             if why != LIVE {
@@ -668,7 +673,10 @@ impl Ringer {
                 (waking.pid, waking.proc_start) = (Some(pid), started);
                 waking.at = Some(At::from(self.clock.now()));
             }
-            kept.save().map(drop).map_err(io::Error::other)
+            kept.save().map_err(io::Error::other)?;
+            drop(kept);
+            saved();
+            Ok(())
         };
         let ended = self.waker.launch(wake, &mut launched);
         let since = self.kept().state.wakes.get(&wake.member).and_then(|waking| waking.at);
@@ -685,10 +693,10 @@ impl Ringer {
     }
 
     /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the
-    /// kill of a wake the owner's hold asked to end. None while no such time is ahead.
+    /// kill of a wake the owner's hold asked to end. One that came since the last tick began is due now; one before it
+    /// was answered by that tick. None while no such time is left.
     pub fn next(&self) -> Option<Timestamp> {
-        let now = self.clock.now();
-        let timed: Vec<Timestamp> = {
+        let (ticked, timed): (Option<Timestamp>, Vec<Timestamp>) = {
             let kept = self.kept();
             let retries = kept.failed.values().filter_map(|at| at.checked_add(RETRY).ok());
             let limits = kept
@@ -701,9 +709,12 @@ impl Ringer {
                 .wakes
                 .values()
                 .filter_map(|waking| Timestamp::from(waking.held_at?).checked_add(HOLD_GRACE).ok());
-            retries.chain(limits).chain(kills).collect()
+            (kept.ticked, retries.chain(limits).chain(kills).collect())
         };
-        timed.into_iter().filter(|at| *at > now).min()
+        timed
+            .into_iter()
+            .filter(|at| ticked.is_none_or(|ticked| *at > ticked))
+            .min()
     }
 
     /// The claude of each wake an earlier ringer left that still runs, by pid and start time: its exit settles the
@@ -775,7 +786,7 @@ impl Ringer {
             }
             let past = waking
                 .at
-                .is_some_and(|at| now.duration_since(Timestamp::from(at)) > WAKE_LIMIT);
+                .is_some_and(|at| now.duration_since(Timestamp::from(at)) >= WAKE_LIMIT);
             if let Some(pid) = waking.pid.filter(|_| past) {
                 waking.stopped = true;
                 stopping.push((member.clone(), pid));

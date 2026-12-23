@@ -16,6 +16,7 @@ use crate::envelope::{Delivery, MessageId, PostAsk, PostRoute, Posted, PromptRou
 use crate::members::Staff;
 use crate::messages::record::Sent;
 use crate::messages::room::Room;
+use crate::msg::begun::Begun;
 use crate::msg::delivered::{Delivered, Deliveries, Seen};
 use crate::msg::reads::Reading;
 use crate::msg::shown::Shown;
@@ -40,6 +41,8 @@ pub struct Prompting {
     pub hearing: Arc<dyn Hearing>,
     /// What each calling session was delivered.
     pub deliveries: Arc<Deliveries>,
+    /// Which asks their members have begun.
+    pub begun: Arc<Begun>,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -124,7 +127,7 @@ impl Answer<PromptRoute> for Prompting {
 }
 
 impl Prompting {
-    /// [`PostRoute`]'s answer, each part timed into `parts`. The mailroom's lock is held only to read the unread
+    /// [`PostRoute`]'s answer, each part timed into `parts`, once the asks the call begins are marked. The mailroom's lock is held only to read the unread
     /// messages and the log's end: whether each is heard, which can read the task store, is asked after it is let go.
     fn post(&self, asking: &Asking, ask: &PostAsk, parts: &mut PostParts) -> Result<Posted, Refusal> {
         let member = &asking.member;
@@ -143,6 +146,7 @@ impl Prompting {
         parts.delivered = parts.lap();
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
             let locked = Instant::now();
+            self.begun.mark(mailroom.inbox(member.as_str()), member, &ask.requests);
             let unread: Vec<Sent> = mailroom
                 .inbox(member.as_str())
                 .unread()

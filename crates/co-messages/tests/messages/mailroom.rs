@@ -46,6 +46,7 @@ fn sent(n: u32, sender: &str, to: &str) -> Record {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -672,4 +673,42 @@ fn a_history_line_that_is_no_record_refuses_the_start_at_its_number_counting_bla
     let path = folder.path().join("messages");
     let error = Mailroom::start(&path, &ragged("{\"v\": 1, \"kind\": \"se"), at()).expect_err("no record");
     assert!(matches!(error, MailroomError::Line { line: 5, .. }), "{error}");
+}
+
+/// The second member's answer goes to who asked, and closes the ask in both queues, from the log alone too.
+/// Break: read the sender as the member it left, and the first ask stays open.
+#[test]
+fn a_moved_ask_leaves_the_first_queue_and_its_answer_reaches_who_asked() {
+    const NEXT: &str = "local_next";
+    let queues = |room: &Room| {
+        room.read(|mailroom| {
+            [DEV, NEXT, LEAD].map(|member| mailroom.inbox(member).queue(at()).map(|ask| ask.id).collect::<Vec<_>>())
+        })
+    };
+    let (_folder, path) = started();
+    let room = opened(&path);
+    room.add(vec![sent(5, LEAD, DEV)]).expect("an append");
+    assert!(queues(&room)[0].contains(&id(5)));
+    let Record::Sent(mut moved) = sent(6, LEAD, NEXT) else {
+        unreachable!("a message")
+    };
+    moved.reply = Some(id(5));
+    moved.moved_from = Some(DEV.into());
+    room.add(vec![Record::Sent(moved)]).expect("an append");
+    let Record::Sent(mut answer) = sent(7, NEXT, LEAD) else {
+        unreachable!("a message")
+    };
+    let after = |room: &Room| {
+        let [first, second, _] = queues(room);
+        (first.contains(&id(5)), second)
+    };
+    assert_eq!(after(&room), (false, vec![id(6)]));
+    drop(room);
+    let room = opened(&path);
+    assert_eq!(after(&room), (false, vec![id(6)]));
+    answer.answer = true;
+    answer.reply = Some(id(6));
+    room.add(vec![Record::Sent(answer)]).expect("an append");
+    assert_eq!(after(&room), (false, vec![]));
+    assert!(room.unread(LEAD).contains(&id(7)));
 }
