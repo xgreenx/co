@@ -1,6 +1,6 @@
 // The buttons of what waits on the owner: all that one does, and what became of a press.
 
-import { el, onGitHub, once } from './dom.js'
+import { el, onGitHub, once, short } from './dom.js'
 import { agreed, facts, next, notes, parts, said, same } from './stands.js'
 
 /** @import { Item, Press, Ready, Shown, Stand } from './answers.js' */
@@ -46,8 +46,8 @@ export function buttons(send, look, draw, sending) {
     draw()
   }
 
-  /** @param {Item} item @param {Ready} ready @param {'list' | 'card'} where */
-  function ready({ n, stand }, { shown, mark }, where) {
+  /** @param {Item} item @param {Ready} ready @param {'list' | 'card'} where @param {HTMLElement[]} beside what stands beside the button */
+  function ready({ n, stand }, { shown, mark }, where, beside) {
     const last = pressed.get(n)
     const unanswered = last?.answer === null && same(stand, last.at)
     const before = read.get(`${where} ${n}`)
@@ -64,7 +64,7 @@ export function buttons(send, look, draw, sending) {
       ...(unanswered && !sending.has(n)
         ? [el('p', 'changed', 'The press had no answer. By the list it did not start.')]
         : []),
-      sending.has(n) ? el('p', 'quiet', 'Sent. Waiting for the answer…') : el('div', 'buttons', button),
+      sending.has(n) ? el('p', 'quiet', 'Sent. Waiting for the answer…') : el('div', 'buttons', button, ...beside),
     ]
   }
 
@@ -94,11 +94,17 @@ export function buttons(send, look, draw, sending) {
       const now = next(stand)
       const place = `${where} ${n}`
       if (now && !(open && read.has(place))) read.set(place, now)
-      const drawn = [...(stand.is === 'ready' ? [] : said(stand)), ...(now ? ready(item, now, where) : [])]
-      return [el('section', 'act', ...drawn), ...(item.link ? onGitHub(item.link) : [])]
+      const card = where === 'card'
+      const way = item.link ? onGitHub(item.link, card ? short(item.link) : undefined) : []
+      const beside = card && now && !sending.has(n) ? way : []
+      const drawn = [...(stand.is === 'ready' ? [] : said(stand)), ...(now ? ready(item, now, where, beside) : [])]
+      return [el('section', 'act', ...drawn), ...(beside.length ? [] : way)]
     },
   }
 }
+
+/** Whether nothing is left to do for the owner. @param {Stand | null | undefined} stand */
+export const settled = (stand) => !!stand && ['listed', 'pressed', 'done'].includes(stand.is)
 
 /**
  * The names of the parts that differ, what is to be read before a press among them.

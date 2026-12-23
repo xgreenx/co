@@ -1,8 +1,10 @@
-// The card of a task: what it is for and how far it is, what waits on the owner with its button, who is on it, what is
-// left, what was decided and what was said. Its layout follows its own width, so it stands in any place.
+// The card of a task: one screen of tiles, each of which opens over the whole card and goes back. The tile that waits on
+// the owner acts in place. Its layout follows its own size, so it stands in any place.
 
 import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
+import { settled } from './press.js'
 import { plan, said } from './source.js'
+import { svg } from './svg.js'
 import { talk } from './talk.js'
 import { waiting, whole } from './waiting.js'
 
@@ -26,8 +28,81 @@ const STATES = {
   off: 'held by its limits',
 }
 
-/** So many decisions stand open; the older ones are a click away. */
-const SHOWN = 3
+/** So many lines a tile holds at most; a small one shows fewer. */
+const SHOWN = 6
+/** How long an answered question shows what became of it before the next one comes, ms. */
+const STAYS = 1_600
+/** How long the next one takes no press, which was meant for the one before it, ms. */
+const SETTLES = 500
+
+const ICONS = {
+  back: 'M15 5l-7 7 7 7',
+  close: 'M6 6l12 12M18 6L6 18',
+  status: 'M12 3.5c3.500 2.300 5 5.500 5 9.500l-2.500 3h-5L7 13c0-4 1.500-7.200 5-9.500zM12 9v.01M9.500 19l-1 2M14.500 19l1 2',
+  needs: 'M12 5v8M12 18v.01',
+  decisions: 'M4 6.500A2.500 2.500 0 016.500 4h11A2.500 2.500 0 0120 6.500v7a2.500 2.500 0 01-2.500 2.500H11l-5 4v-4.100M8.500 10l2.500 2.500 4.500-4.500',
+  parts: 'M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z',
+  team: 'M9 11a3.500 3.500 0 100-7 3.500 3.500 0 000 7zM2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .8 3.200 2.700 3.500 5.500',
+  chat: 'M4 6.500A2.500 2.500 0 016.500 4h11A2.500 2.500 0 0120 6.500v7a2.500 2.500 0 01-2.500 2.500H11l-5 4v-4.100A2.500 2.500 0 014 13.500z',
+}
+/** @typedef {'status' | 'needs' | 'decisions' | 'parts' | 'team' | 'chat'} Name */
+/** @type {Record<Name, string>} */
+const TITLES = { status: 'Status', needs: 'Needs you', decisions: 'Your decisions', parts: 'Pieces', team: 'Team', chat: 'Chat' }
+
+/** @param {keyof typeof ICONS} name */
+const icon = (name) => svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }))
+
+/** @param {string} className @param {string} label @param {() => void} press @param {...Node} children */
+function button(className, label, press, ...children) {
+  const made = el('button', className, ...children)
+  made.type = 'button'
+  made.ariaLabel = label
+  made.addEventListener('click', press)
+  return made
+}
+
+/** The light that runs around the edge of a tile where something is at work. */
+const edge = () => {
+  const run = () => el('span', 'edge', el('i', ''))
+  const all = el('span', 'runs', el('span', 'soft', run()), run())
+  all.ariaHidden = 'true'
+  return all
+}
+
+/** How much of the task is done, as a ring. */
+function ring() {
+  const share = svg('circle', { cx: 24, cy: 24, r: 20, pathLength: 100, class: 'share' })
+  const words = el('span', '')
+  const place = el('div', 'ring', svg('svg', { viewBox: '0 0 48 48', 'aria-hidden': 'true' }, svg('circle', { cx: 24, cy: 24, r: 20 }), share), words)
+  return {
+    place,
+    /** @param {number} part from 0 to 1 */
+    fill(part) {
+      share.setAttribute('stroke-dasharray', `${part * 100} 100`)
+      words.textContent = `${Math.floor(part * 100)}%`
+    },
+  }
+}
+
+/** A tile: its title, what stands on it, and a press on it that opens its page. @param {Name} name @param {(name: Name) => void} open */
+function tile(name, open) {
+  const opener = button('open', `Open ${TITLES[name]}`, () => open(name))
+  const label = el('span', '', TITLES[name])
+  const more = el('em', '')
+  const body = el('div', 'body')
+  const place = el('section', `tile glass ${name}`, opener, el('div', 'what', icon(name), label, more), body)
+  return {
+    place,
+    opener,
+    label,
+    more,
+    body,
+    /** @param {...(Node | string)} lines */
+    fill(...lines) {
+      swap(body, el('div', '', ...lines))
+    },
+  }
+}
 
 /**
  * @param {string} name
@@ -145,6 +220,81 @@ function ask(acts, title) {
   }
 }
 
+/** The tile that waits on the owner: one question at a time, answered where it stands. @param {ReturnType<typeof tile>} one @param {ReturnType<typeof buttons>} acts */
+function urgent(one, acts) {
+  one.place.append(edge())
+  const what = el('p', 'say')
+  const why = el('p', 'why')
+  const act = el('div', 'acts')
+  one.body.replaceChildren(what, why, act)
+  /** @type {Wait[]} */
+  let own = []
+  /** The key of the one that stands here. @type {string | undefined} */
+  let at
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let next
+  /** @param {Wait | undefined} wait */
+  const open = (wait) => !!wait && !(wait.n !== undefined && settled(acts.stand(wait.n)))
+
+  /** The next open one takes the place, and no press for a moment. */
+  function turn() {
+    next = undefined
+    const wait = own.find(open)
+    if (!wait) return
+    const before = at
+    at = wait.key
+    if (before) {
+      if (act.contains(document.activeElement)) one.opener.focus({ preventScroll: true })
+      act.inert = true
+      setTimeout(() => { act.inert = false }, SETTLES)
+      one.body.classList.remove('comes')
+      void one.body.offsetWidth
+      one.body.classList.add('comes')
+    }
+    draw()
+  }
+
+  function draw() {
+    const wait = own.find(({ key }) => key === at)
+    if (!wait) return
+    const { n, link, recommend } = wait
+    const drawn = n === undefined ? undefined : acts.of(n, true, 'card')
+    what.textContent = wait.what
+    why.textContent = wait.details?.why ?? ''
+    const advice = recommend === null ? [] : [el('p', 'advice', `We advise: ${recommend}`)]
+    swap(act, el('div', '', ...(drawn ?? [...advice, ...(link ? ending(link) : [])])), one.opener)
+    const more = own.filter((other) => other !== wait && open(other)).length
+    one.more.textContent = more ? `${more} more` : ''
+    one.place.classList.toggle('landed', !open(wait))
+    one.label.textContent = open(wait) ? TITLES.needs : 'You pressed'
+  }
+
+  return {
+    /** How many are still open. */
+    left: () => own.filter(open).length,
+    /** @param {Wait[]} waits */
+    show(waits) {
+      own = waits
+      one.place.hidden = !own.length
+      const here = own.find(({ key }) => key === at)
+      if (!here) {
+        clearTimeout(next)
+        turn()
+        // All of them were pressed before the card opened.
+        if (!own.some(({ key }) => key === at)) at = own[0]?.key
+      } else if (!open(here) && own.some(open)) next ??= setTimeout(turn, STAYS)
+      draw()
+    },
+    clear() {
+      clearTimeout(next)
+      next = at = undefined
+      own = []
+      act.inert = false
+      one.body.classList.remove('comes')
+    },
+  }
+}
+
 /**
  * @param {HTMLElement} place
  * @param {ReturnType<typeof buttons>} acts
@@ -154,41 +304,87 @@ export function card(place, acts, close) {
   const title = el('h2', '')
   title.id = 'card-title'
   title.tabIndex = -1
-  const shut = el('button', 'button', 'Close')
-  shut.type = 'button'
-  shut.addEventListener('click', close)
-  const goal = el('p', 'quiet')
-  const now = el('b', 'state')
-  const share = el('span', 'quiet')
-  const bar = el('div', 'bar', el('i', ''))
-  const far = el('div', 'far', now, bar, share)
-  const unread = el('p', 'quiet', 'What waits on you has no answer now.')
-  const needs = el('section', 'needs', el('h3', '', 'Needs you'))
-  const people = part('On it', 'people')
-  const rows = part('Open pieces', 'rows')
-  const done = finished()
-  rows.place.append(done.place)
+  const share = ring()
+  const sub = el('p', 'quiet')
+  const top = el('div', 'top', share.place, el('div', '', title, sub), button('round glass', 'Close', close, icon('close')))
+
+  const status = tile('status', open)
+  const needs = tile('needs', open)
+  const decisions = tile('decisions', open)
+  const pieces = tile('parts', open)
+  const team = tile('team', open)
+  const now = el('b', 'now')
+  const aim = el('p', 'aim')
+  const doing = el('ul', 'some')
+  status.body.append(now, aim, doing)
+  const work = edge()
+  status.place.append(work)
+  const mark = el('span', 'mark')
+  const chat = button('bubble glass', 'Chat', () => open('chat'), icon('chat'), mark)
+  const unread = el('p', 'tile glass unread', 'What waits on you has no answer now.')
+  const home = el('div', 'home', top, ...[status, needs, decisions, pieces, team].map((one) => one.place), unread)
+  const first = urgent(needs, acts)
+
+  const goal = el('p', 'goal')
   const holds = part('What holds it up', 'holds')
   const prs = part('Pull requests', 'prs')
-  const decided = part('Your decisions', 'decided')
-  const older = fold()
-  decided.place.append(older.place)
+  const asking = el('div', 'asks')
+  const decided = el('ul', 'decided')
+  const rows = part('Open', 'rows')
+  const done = finished()
+  const people = el('ul', 'pieces')
   const words = talk()
-  const inside = el(
-    'div',
-    'inside',
-    el('div', 'top', el('div', 'head', title, shut), goal, far),
-    unread,
-    needs,
-    ...[people, rows, holds, prs, decided].map((one) => one.place),
-    words.place,
-  )
-  place.replaceChildren(el('article', 'widget', inside))
+  /** What each page holds. @type {Record<Name, HTMLElement[]>} */
+  const inside = {
+    status: [goal, holds.place, prs.place],
+    needs: [asking],
+    decisions: [decided],
+    parts: [rows.place, done.place],
+    team: [people],
+    chat: [words.place],
+  }
+  const name = el('h3', '')
+  const back = button('round glass', 'Back', shut, icon('back'))
+  const body = el('div', 'inside')
+  const page = el('section', 'page glass', el('div', 'head', back, name), body)
+  page.hidden = true
+  place.replaceChildren(el('article', 'deck', home, page, chat))
 
+  /** The page that is open. @type {Name | undefined} */
+  let at
   /** Each that waits, by its key. @type {Map<string, ReturnType<typeof ask>>} */
   let asks = new Map()
   /** @type {string | undefined} */
   let id
+
+  /** @param {Name} which */
+  function open(which) {
+    at = which
+    const from = which === 'chat' ? chat : { status, needs, decisions, parts: pieces, team }[which].place
+    const [box, whole] = [from.getBoundingClientRect(), home.getBoundingClientRect()]
+    page.style.transformOrigin = `${box.x + box.width / 2 - whole.x}px ${box.y + box.height / 2 - whole.y}px`
+    page.className = `page glass ${which}`
+    name.textContent = TITLES[which]
+    body.replaceChildren(...inside[which])
+    page.hidden = false
+    home.inert = true
+    chat.hidden = which === 'chat'
+    body.scrollTop = 0
+    if (which === 'chat') words.end()
+    back.focus({ preventScroll: true })
+  }
+
+  /** Goes back to the tiles; whether a page was open. */
+  function shut() {
+    if (!at) return false
+    const from = at === 'chat' ? chat : { status, needs, decisions, parts: pieces, team }[at].opener
+    at = undefined
+    page.hidden = true
+    home.inert = chat.hidden = false
+    // The tile of an answered question may be gone.
+    ;(from.checkVisibility() ? from : title).focus({ preventScroll: true })
+    return true
+  }
 
   /** @param {Task} task @param {Parts} parts */
   function show(task, parts) {
@@ -196,58 +392,65 @@ export function card(place, acts, close) {
     if (task.id !== id) {
       id = task.id
       asks = new Map()
-      older.place.open = false
+      asking.replaceChildren()
+      first.clear()
+      shut()
     }
     title.textContent = called(task)
-    goal.textContent = task.goal
-    goal.hidden = !task.goal
+    goal.textContent = aim.textContent = task.goal
+    goal.hidden = aim.hidden = !task.goal
+    share.place.hidden = !task.filled
+    sub.textContent = task.filled ? `${task.filled.done} of ${task.filled.all} pieces done` : ''
+    if (task.filled) share.fill(task.filled.done / task.filled.all)
 
     const own = waiting(waits).filter((wait) => wait.task === task.id)
     const on = [...new Set(task.rows.flatMap((row) => row.owners))]
     const who = on.map((name) => ({ name, member: members?.members.find((member) => member.name === name) }))
-    const [stand, says] = own.length
-      ? ['asks', 'Waits for you']
-      : task.paused
-        ? ['', 'Paused']
-        : who.some(({ member }) => member?.state === 'working')
-          ? ['works', 'In work']
-          : ['', 'Nobody at work on it']
-    now.className = `state ${stand}`
-    now.textContent = says
-    bar.hidden = share.hidden = !task.filled
-    if (task.filled) {
-      const { done, all } = task.filled
-      bar.style.setProperty('--p', `${done / all}`)
-      share.textContent = `${done} of ${all} pieces done`
-    }
+    const busy = new Set(who.filter(({ member }) => member?.state === 'working').map(({ name }) => name))
+    const working = !task.paused && busy.size > 0
+    now.textContent = task.paused ? 'Paused' : working ? 'In work' : own.length ? 'Waits for you' : 'Nobody at work on it'
+    work.hidden = !working
+    const underWay = task.rows.filter((row) => row.owners.some((owner) => busy.has(owner)))
+    /** @param {Row} row */
+    const pieceName = (row) => row.label ?? row.id ?? 'A piece not shown here'
+    swap(doing, el('ul', '', ...(working ? underWay : []).slice(0, SHOWN).map((row) => el('li', '', el('span', '', pieceName(row)), el('small', '', row.owners.join(', '))))))
 
+    first.show(own)
+    const left = first.left()
+    mark.textContent = left ? `${left}` : ''
+    mark.hidden = !left
+    chat.ariaLabel = left ? `Chat, ${left} ${left === 1 ? 'question waits' : 'questions wait'} on you` : 'Chat'
     unread.hidden = waits !== null
-    needs.hidden = !own.length
-    const fresh = new Map(own.map((wait) => [wait.key, asks.get(wait.key) ?? ask(acts, title)]))
+    home.classList.toggle('calm', !own.length && waits !== null)
+    const fresh = new Map(own.map((wait) => [wait.key, asks.get(wait.key) ?? ask(acts, back)]))
     for (const [key, one] of asks) if (!fresh.has(key)) one.place.remove()
     asks = fresh
     own.forEach((wait, i) => {
       const one = /** @type {ReturnType<typeof ask>} */ (asks.get(wait.key))
       one.fill(wait, parts)
-      // The title stands first.
-      if (needs.children[i + 1] !== one.place) needs.insertBefore(one.place, needs.children[i + 1] ?? null)
+      if (asking.children[i] !== one.place) asking.insertBefore(one.place, asking.children[i] ?? null)
     })
+    // The last question was answered elsewhere while its page was open.
+    if (at === 'needs' && !own.length) shut()
 
-    people.fill(on.length ? [el('ul', 'pieces', ...who.map(({ name, member }) => person(name, member)))] : [])
-    const lines = task.rows.map((row) => el('li', '', el('span', '', row.label ?? row.id ?? 'A piece not shown here'), el('span', 'quiet', state(row))))
-    rows.fill(lines.length ? [el('ul', 'pieces', ...lines)] : [])
+    team.more.textContent = on.length ? `${on.length}` : ''
+    team.fill(el('p', 'some', who.length ? (busy.size ? [...busy].join(', ') : 'all at rest') : 'nobody'))
+    swap(people, el('ul', '', ...(who.length ? who.map(({ name, member }) => person(name, member)) : [el('li', 'quiet', 'Nobody is on it.')])))
+
+    pieces.fill(el('p', '', el('b', '', `${task.rows.length}`), ' open'), el('p', 'quiet', `${task.filled?.done ?? 0} done`))
+    rows.fill(task.rows.length ? [el('ul', 'pieces', ...task.rows.map((row) => el('li', '', el('span', '', pieceName(row)), el('span', 'quiet', state(row)))))] : [])
     done.show(task.id, task.filled?.done ?? 0)
-    rows.place.hidden &&= !task.filled?.done
-    // Those on the owner stand above, in full.
+    // Those on the owner stand on their own page, in full.
     const others = task.blockers
       .filter((blocker) => !own.some((wait) => wait.key === `${task.id}-${blocker.id}`))
       .map(({ id, what, to }) => el('li', '', el('span', '', what ?? id ?? 'Not shown here'), el('span', 'quiet', to ? `waits for ${to}` : '')))
     holds.fill(others.length ? [el('ul', 'pieces', ...others)] : [])
     prs.fill(task.prs.map((pr) => el('p', '', prLink(pr), el('span', 'quiet', ` ${MOVES[pr.move]}`))))
-    const decisions = task.decisions.map((d) => el('li', '', el('span', '', day(d.day)), el('span', '', d.text ?? `${d.id}, not shown here`)))
-    const rest = decisions.slice(SHOWN)
-    decided.fill(decisions.length ? [el('ul', '', ...decisions.slice(0, SHOWN))] : [])
-    older.fill(`${rest.length} earlier`, rest.length ? [el('ul', '', ...rest)] : [])
+
+    const taken = () => task.decisions.map((d) => el('li', '', el('span', '', d.text ?? `${d.id}, not shown here`), el('time', '', day(d.day))))
+    decisions.more.textContent = task.decisions.length ? `${task.decisions.length}` : ''
+    decisions.fill(task.decisions.length ? el('ul', 'some', ...taken().slice(0, SHOWN)) : el('p', 'quiet', 'None yet'))
+    swap(decided, el('ul', '', ...(task.decisions.length ? taken() : [el('li', 'quiet', 'None yet')])))
     words.show(task.id, (before, signal) => said(task.id, before, signal))
   }
 
@@ -255,8 +458,10 @@ export function card(place, acts, close) {
     show,
     /** Reads what was said since. */
     again: words.again,
+    back: shut,
     /** No text of a task that may no longer be shown stays in the page. */
     clear() {
+      first.clear()
       done.clear()
       words.clear()
       place.replaceChildren()

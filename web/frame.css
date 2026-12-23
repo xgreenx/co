@@ -142,7 +142,7 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 /* On a phone the first question lies under the thumb, over the tasks. */
 .first { display: none; }
 
-dialog.card { width: min(46rem, 100% - 2rem); max-width: none; max-height: calc(100dvh - 2rem); overflow: auto; overscroll-behavior: contain; padding: 0; border: 1px solid var(--rim); border-radius: var(--r-card); background: var(--panel); color: var(--ink); box-shadow: 0 1.8rem 5.6rem var(--shade); }
+dialog.card { width: min(46rem, 100% - 2rem); max-width: none; height: min(50rem, 100dvh - 2rem); max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: var(--r-card); background: none; color: var(--ink); box-shadow: 0 1.8rem 5.6rem var(--shade); }
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
 
 /* On a phone the card rises from the thumb's side. */
@@ -153,5 +153,5 @@ dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transp
   .switch a { padding: 0 0.7rem; }
   #priorities { grid-template-columns: minmax(0, 1fr); }
   .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); max-height: 45dvh; overflow: auto; }
-  dialog.card { width: 100%; max-width: none; margin: auto 0 0; padding-bottom: env(safe-area-inset-bottom); border-radius: var(--r-card) var(--r-card) 0 0; }
+  dialog.card { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
 }

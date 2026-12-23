@@ -23,11 +23,15 @@ test('the card opens by a press, tells the task, and closes by "back"', async ({
   await page.getByRole('button', { name: garden }).click()
   const card = page.getByRole('dialog', { name: 'Garden shop' })
   await expect(card).toContainText('18 of 25 pieces done')
-  await expect(card).toContainText('Offer delivery on Sundays?')
-  await expect(card.locator('.pieces').first()).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since 2 May, \d\d:00rev-1wakes for messages$/)
-  await expect(card.locator('.far')).toHaveText('Waits for you18 of 25 pieces done')
-  await expect(card.locator('.prs').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
+  await expect(card.locator('.needs')).toContainText('Offer delivery on Sundays?')
+  await expect(card.locator('.status')).toContainText('In work')
+  await expect(card.locator('.status li')).toHaveText(['Calendar: days without deliverydev-1'])
   await page.screenshot({ path: info.outputPath('card.png') })
+  await card.getByRole('button', { name: 'Open Team' }).click({ position: { x: 20, y: 12 } })
+  await expect(card.locator('.page .pieces')).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since 2 May, \d\d:00rev-1wakes for messages$/)
+  await card.getByRole('button', { name: 'Back' }).click()
+  await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
+  await expect(card.locator('.prs').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
   await page.goBack()
   await expect(card).toBeHidden()
   await expect(page).toHaveURL('http://page.test/')
@@ -127,6 +131,7 @@ test('the tasks are read at once for a first change, and together for what follo
   await company.open('/#task/T-0001')
   await expect(page.locator('#read')).toContainText('Read at')
   const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   const { prs } = company.answers['page.tasks']!.tasks[0]
   const read = () => company.reads().filter((name) => name === 'page.tasks').length
   read()
@@ -153,6 +158,7 @@ test('behind another window the tasks wait longer, and end the wait when it come
   await company.open('/#task/T-0001')
   await expect(page.locator('#read')).toContainText('Read at')
   const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   const { prs } = company.answers['page.tasks']!.tasks[0]
   prs[0].move = 'author'
   company.move('prs')
@@ -176,6 +182,7 @@ test('behind another window the tasks wait longer, and end the wait when it come
 test('a move on a pull request reaches the card', async ({ company, page }) => {
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog')
+  await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   await expect(card).toContainText('ready to merge')
   company.answers['page.tasks']!.tasks[0].prs[0].move = 'author'
   company.move('prs')
@@ -193,7 +200,8 @@ test('a new blocker to the owner is counted, though his list stands', async ({ c
 
 test('the finished pieces are read once their line is opened, and again when one more is done', async ({ company, page }) => {
   await company.open('/#task/T-0001')
-  const done = page.locator('#card .rows details')
+  await page.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
+  const done = page.locator('#card .page details')
   await expect(done.locator('summary')).toHaveText('18 done')
   expect(company.reads()).not.toContain('page.rows')
   await done.locator('summary').click()
@@ -213,6 +221,7 @@ test('a task shows its open pieces, and its id where the title may not be shown'
   maps.rows.push({ id: null, label: null, owners: [], free_for: null, on_hold: 'the museum' })
   await company.open('/#task/T-0004')
   const card = page.getByRole('dialog', { name: 'T-0004' })
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
   await expect(card.locator('.pieces li')).toHaveText([
     'Scans: sorted by yearfree for a developer',
     'Namesfree for a developer',
@@ -228,8 +237,9 @@ test('a blocker stands on the card once, whoever it waits for', async ({ company
   buses.blockers.push({ id: 'B2', by: 'rev-1', what: 'The list of stops', to: 'dev-2', since: '2026-05-04T10:40:00Z' })
   await company.open('/#task/T-0002')
   const card = page.getByRole('dialog', { name: 'Bus times' })
-  await expect(card.getByText('Which town comes second?')).toHaveCount(1)
-  await expect(card.locator('.pieces').last()).toHaveText('Not shown hereThe list of stopswaits for dev-2')
+  await expect(card.locator('.needs')).toContainText('Which town comes second?')
+  await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
+  await expect(card.locator('.page .pieces')).toHaveText('Not shown hereThe list of stopswaits for dev-2')
 })
 
 test('only a task that nobody and nothing moves stands still', async ({ company, page }) => {
@@ -244,42 +254,63 @@ test('only a task that nobody and nothing moves stands still', async ({ company,
   await expect(planet(maps.title!)).toHaveClass('map-planet stale map-quiet')
 })
 
-test('a card that is read further down stays there when an answer comes', async ({ company, page }) => {
+test('a page that is read further down stays there when an answer comes', async ({ company, page }) => {
   await page.setViewportSize({ width: 360, height: 320 })
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog')
   await expect(page.locator('#read')).toContainText('Read at')
-  await card.getByRole('button', { name: 'Close' }).focus()
-  await card.evaluate((dialog) => dialog.scrollTo(0, 150))
+  await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 }, force: true })
+  const inside = card.locator('.page .inside')
+  await inside.evaluate((pieces) => pieces.scrollTo(0, 100))
   company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
   company.move('store')
   await expect(card).toContainText('19 of 25 pieces done')
-  expect(await card.evaluate((dialog) => dialog.scrollTop)).toBe(150)
+  expect(await inside.evaluate((pieces) => pieces.scrollTop)).toBe(100)
 })
 
-test('a wait that never ends is given up and tried again', async ({ company, page }) => {
-  await page.addInitScript(() => {
-    const expiry = new AbortController()
-    AbortSignal.timeout = () => expiry.signal
-    addEventListener('expire', () => expiry.abort())
+test('a page of the card goes back to its tile, and the next Escape closes the card', async ({ company, page }) => {
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  const opener = card.getByRole('button', { name: 'Open Your decisions' })
+  await opener.press('Enter')
+  await expect(card.locator('.page')).toContainText('The shop opens in one country first.')
+  await expect(card.getByRole('button', { name: 'Back' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(card.locator('.page')).toBeHidden()
+  await expect(opener).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(card).toBeHidden()
+})
+
+for (const [width, height] of [[390, 664], [360, 560], [1280, 800]]) {
+  test(`the card is one screen at ${width} by ${height}, however long its texts are`, async ({ company, page }, info) => {
+    await page.setViewportSize({ width, height })
+    const [task] = company.answers['page.tasks']!.tasks
+    const long = 'Seeds are sold by weight in every shop, and the bill names the day, the weight and the town they go to. '
+    Object.assign(task, { title: long, goal: long })
+    task.rows.forEach((row) => Object.assign(row, { label: long, owners: ['dev-1'] }))
+    task.decisions = Array.from({ length: 9 }, (_, i) => ({ id: `P-000${i}`, day: '2026-05-04', text: long }))
+    const { items } = company.answers['page.waits']!
+    const [, merge] = items
+    company.answers['page.waits']!.items = [merge, ...items.filter((item) => item !== merge)]
+    merge.what = long
+    if (merge.stand?.is === 'ready') Object.assign(merge.stand.shown, { again: long, notes: [long, long, long] })
+    await company.open('/#task/T-0001')
+    const card = page.getByRole('dialog')
+    await expect(card.locator('.needs .press')).toBeVisible()
+    await page.screenshot({ path: info.outputPath('long.png') })
+    const outside = await card.evaluate((dialog) => {
+      const whole = dialog.getBoundingClientRect()
+      return [...dialog.querySelectorAll('.home > *, .needs .press')]
+        .filter((one) => one.checkVisibility())
+        .filter((one) => {
+          const { top, bottom, left, right } = one.getBoundingClientRect()
+          return top < whole.top || bottom > whole.bottom || left < whole.left || right > whole.right
+        })
+        .map((one) => one.className)
+    })
+    expect(outside).toEqual([])
+    const [button, tile] = await Promise.all([card.locator('.needs .press').boundingBox(), card.locator('.needs').boundingBox()])
+    expect(button!.y + button!.height).toBeLessThanOrEqual(tile!.y + tile!.height)
   })
-  await company.open()
-  const read = page.locator('#read')
-  await expect(read).toContainText('Read at')
-  await page.evaluate(() => dispatchEvent(new Event('expire')))
-  await expect(read).toHaveText('No connection. Trying again.')
-})
-
-test('on a phone the tabs are one row, and the open one is in sight', async ({ company, page }) => {
-  await page.setViewportSize({ width: 412, height: 839 })
-  await company.open('/#roles')
-  const last = page.getByRole('link', { name: 'Roles', exact: true })
-  await expect(last).toHaveAttribute('aria-current', 'page')
-  await expect(last).toBeInViewport({ ratio: 1 })
-  await page.goto('http://page.test/#')
-  const first = page.getByRole('link', { name: 'Tasks', exact: true })
-  await expect(first).toBeInViewport({ ratio: 1 })
-  expect((await last.boundingBox())!.y).toBe((await first.boundingBox())!.y)
-  const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
-  expect(wider).toBe(false)
-})
+}

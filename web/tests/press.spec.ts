@@ -208,10 +208,12 @@ test('each stand says itself, and a failed one can be pressed again', async ({ c
   await expect(open(page)).toContainText('It runs.')
 })
 
-test('the button on a card acts at once and tells there what became of it', async ({ company, page }, info) => {
+test('a button on the page of what waits acts at once and tells there what became of it', async ({ company, page }, info) => {
   company.press = () => pressed
   await company.open('/#task/T-0001')
-  const ask = page.getByRole('dialog', { name: 'Garden shop' }).locator('.ask', { hasText: 'Merge the calendar' })
+  const card = page.getByRole('dialog', { name: 'Garden shop' })
+  await card.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
+  const ask = card.locator('.ask', { hasText: 'Merge the calendar' })
   const all = ask.locator('details')
   await expect(ask.locator('.press')).toBeVisible()
   await expect(all.locator('dl')).toBeHidden()
@@ -231,10 +233,64 @@ test('what changed while a card was open is marked on it, whatever the list show
   await company.open('/#waits/2')
   await expect(button(page)).toHaveText('Merge')
   await page.evaluate(() => { location.hash = 'task/T-0001' })
+  await page.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
   const ask = page.getByRole('dialog').locator('.ask', { hasText: 'Merge the calendar' })
   await expect(ask.locator('.press')).toBeVisible()
   await expect(ask).not.toContainText('This changed while it was open')
   stand(company, changed(company))
   await expect(ask).toContainText('This changed while it was open: Commit.')
   await expect(ask.locator('.press')).toHaveText('Merge')
+})
+
+/** The merge stands first on the card, a second one after it. */
+function two(company: Company) {
+  const waits = company.answers['page.waits']!
+  const first = merge(company)
+  const second = { ...structuredClone(first), n: 7, what: 'Merge the bill', link: 'https://github.com/acme/site/pull/14' }
+  if (second.stand?.is === 'ready') second.stand.mark = 'c3d4'
+  waits.items = [first, second]
+  return { first, second }
+}
+
+test('the red tile merges at once beside its link, then the next one takes its place', async ({ company, page }, info) => {
+  await page.clock.install()
+  two(company)
+  company.press = () => pressed
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(tile).toContainText('Merge the calendar')
+  await expect(tile).toContainText('1 more')
+  await expect(tile.getByRole('link', { name: 'acme/site#12' })).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
+  await tile.locator('.press').click()
+  await expect(tile).toContainText('It runs.')
+  await expect(tile).toContainText('You pressed')
+  await expect(page.getByRole('button', { name: 'Chat, 1 question waits on you' })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('pressed.png') })
+  await page.clock.runFor(1_600)
+  await expect(tile).toContainText('Merge the bill')
+  await expect(tile).not.toContainText('more')
+  // A press meant for the one before it falls on nothing.
+  await expect(tile.locator('.acts')).toHaveAttribute('inert')
+  await page.clock.runFor(500)
+  await tile.locator('.press').click()
+  await expect(tile).toContainText('It runs.')
+  expect(company.sent.map((sent) => sent.send === 'press' && [sent.item, sent.mark])).toEqual([[2, '5f1c'], [7, 'c3d4']])
+})
+
+test('one that is answered elsewhere gives its place to the next, which takes no press at first', async ({ company, page }) => {
+  await page.clock.install()
+  const { second } = two(company)
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(tile).toContainText('Merge the calendar')
+  company.answers['page.waits']!.items = [second]
+  company.move('waits')
+  await expect(tile).toContainText('Merge the bill')
+  await expect(tile.locator('.acts')).toHaveAttribute('inert')
+  await page.clock.runFor(500)
+  await expect(tile.locator('.acts')).not.toHaveAttribute('inert')
+  company.answers['page.waits']!.items = []
+  company.move('waits')
+  await expect(tile).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
 })

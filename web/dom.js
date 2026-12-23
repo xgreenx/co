@@ -85,6 +85,9 @@ export function linked(text) {
 export const onGitHub = (address, words = 'Open it on GitHub') =>
   address.startsWith(GITHUB) ? [el('p', '', away(address, words))] : []
 
+/** The name of a page on GitHub: a pull request by its repository and number. @param {string} address */
+export const short = (address) => address.slice(GITHUB.length).replace(/^([^/]+\/[^/]+)\/pull\/(\d+)$/, '$1#$2')
+
 /**
  * The button for what ends a question: a merge, or a run that waits for a yes. It opens it on GitHub.
  * @param {string} address

@@ -279,7 +279,8 @@ function close() {
 
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault()
-  close()
+  // A page of the card closes first.
+  if (!shown?.back()) close()
 })
 dialog.addEventListener('click', (event) => event.target === dialog && close())
 addEventListener('popstate', () => {

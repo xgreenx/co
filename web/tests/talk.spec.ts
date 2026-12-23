@@ -14,19 +14,18 @@ const page = (newest: number, oldest: number, next: string | null = null): Talk 
 /** The card of a task with its talk open. */
 async function opened(company: Company, page: Page, task = 'T-0001') {
   await company.open(`/#task/${task}`)
-  await page.getByRole('button', { name: /^Talk/ }).click()
+  await page.getByRole('button', { name: /^Chat/ }).click()
   return page.locator('#card .talk')
 }
 
-test('the talk is one line on the card, and opens to all that was said, the newest last', async ({ company, page }, info) => {
+test('the chat opens over the card with all that was said, the newest last', async ({ company, page }, info) => {
   await page.clock.setFixedTime('2026-05-04T12:00:00Z')
   await company.open('/#task/T-0001')
   const talk = page.locator('#card .talk')
-  const line = talk.getByRole('button', { name: /^Talk/ })
-  await expect(line).toHaveText('TalkYou: Print the day on the bill too.')
-  await expect(talk.locator('.log')).toBeHidden()
-  await line.click()
-  await expect(line).toHaveText('Talk')
+  const chat = page.getByRole('button', { name: 'Chat, 2 questions wait on you' })
+  await expect(chat).toHaveText('2')
+  await expect(talk).toHaveCount(0)
+  await chat.click()
   await expect(talk.locator('li > p:first-child')).toHaveText([
     'I want a shop for seeds.',
     'They pay at the door.\nNo card, no account.',
@@ -41,8 +40,9 @@ test('the talk is one line on the card, and opens to all that was said, the newe
   expect(company.queries['page.talk']).toBe('?task=T-0001')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('talk.png') })
-  await line.click()
-  await expect(talk.locator('.log')).toBeHidden()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(talk).toBeHidden()
+  await expect(chat).toBeFocused()
 })
 
 test('a sentence says what its reader waits for', async ({ company, page }) => {

@@ -1,5 +1,4 @@
-// A talk: one line with the newest sentence, which opens to all that was said, the newest last. It stands in any place
-// and reads any talk.
+// A talk: all that was said, the newest last. It stands in any place and reads any talk.
 
 import { clock, day, el, linked, term } from './dom.js'
 
@@ -45,28 +44,12 @@ export function joined(fresh, held) {
   return { entries: [...fresh.entries, ...older], next: held.next, hidden: Math.max(fresh.hidden, held.hidden) }
 }
 
-/** A sentence in one line, with who said it. @param {Said} entry */
-const brief = (entry) => `${entry.kind === 'answer' ? (entry.by ?? 'A member') : 'You'}: ${entry.text ?? 'not shown here'}`
-
 export function talk() {
-  const last = el('span', 'quiet last')
-  const mail = el('button', 'mail', el('b', '', 'Talk'), last)
-  mail.type = 'button'
-  mail.ariaExpanded = 'false'
   const log = el('div', 'log')
   log.tabIndex = 0
   log.role = 'region'
   log.ariaLabel = 'What was said'
-  log.hidden = true
-  const place = el('section', 'talk', mail, log)
-  mail.addEventListener('click', () => {
-    log.hidden = !log.hidden
-    mail.ariaExpanded = `${!log.hidden}`
-    headline()
-    if (log.hidden) return
-    log.scrollTop = log.scrollHeight
-    log.scrollIntoView({ block: 'nearest' })
-  })
+  const place = el('section', 'talk', log)
 
   /** Which talk stands here. @type {string | undefined} */
   let id
@@ -83,13 +66,7 @@ export function talk() {
   /** @type {AbortController | undefined} */
   let digs
 
-  function headline() {
-    const newest = held?.entries[0]
-    last.textContent = !log.hidden ? '' : newest ? brief(newest) : held ? 'Nothing said here yet' : held === null ? 'No answer now' : ''
-  }
-
   function draw() {
-    headline()
     const { scrollTop, scrollHeight, clientHeight } = log
     const down = scrollHeight - scrollTop - clientHeight < 40
     const { activeElement } = document
@@ -171,6 +148,10 @@ export function talk() {
       draw()
       void newest()
     },
+    /** Goes to the newest sentence. */
+    end() {
+      log.scrollTop = log.scrollHeight
+    },
     /** Reads what was said since. */
     again: () => void newest(),
     /** No text of a talk that may no longer be shown stays in the page. */
@@ -179,7 +160,6 @@ export function talk() {
       digs?.abort()
       reads = digs = id = read = held = undefined
       lines = new Map()
-      last.textContent = ''
       log.replaceChildren()
     },
   }
