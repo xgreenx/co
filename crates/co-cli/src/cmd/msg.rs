@@ -173,10 +173,10 @@ pub enum Msg {
     /// Find this session's own messages, sent and received, by member, time or word: a line each; marks nothing.
     #[command(aliases = ["log", "search"])]
     List(List),
-    /// The inbox-push mod's delivery as JSON: the unread messages it carries, its text and the reminder that names
+    /// What a mod that delivers prompts the session with, as JSON: the unread messages it carries, its text and the reminder that names
     /// them, or the seconds left in this member's quiet window; marks nothing.
     Prompt(Prompt),
-    /// Mark these unread messages read: the session's own, once it acted on what the inbox-push mod delivered.
+    /// Mark these unread messages read: the session's own, once it acted on what a mod delivered.
     Read(MarkRead),
     /// Run in the background: exits when this session has unread messages.
     Wait(Wait),

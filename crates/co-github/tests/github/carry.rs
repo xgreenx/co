@@ -2,12 +2,13 @@
 //! PR lines read as they are at a later commit.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Decision, Home, Verdict};
-use co_fixtures::github::{Asked, FakeGitHub, REPO, Repo, TRUNK};
+use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Repo, TRUNK};
 use co_fixtures::tasks::URL;
 use co_github::carry::{FRESH, KEPT_COMPARES};
 use co_github::{Carry, CarryError, Compare, FileDiff, GitHubError, Known, Lines};
@@ -622,6 +623,37 @@ fn the_bases_of_the_expected_prs_are_read_once_at_the_first_need() {
     for (url, reads) in [(URL, 1), (&second, 1), (&third, 2)] {
         carry.kept(url, &sha, &given).expect("GitHub answers");
         assert_eq!(github.pulls(), reads, "{url}");
+    }
+}
+
+/// Break: keep the bases GitHub named alone, and each expected PR sends the whole query again while it is refused or
+/// leaves one out.
+#[test]
+fn a_base_query_that_fails_or_leaves_a_pr_out_is_sent_once_a_minute() {
+    let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
+    let (sha, second) = ("d".repeat(40), format!("https://github.com/{REPO}/pull/10"));
+    for (failing, whys) in [(BTreeSet::from([Batch::Bases]), 1), (BTreeSet::new(), 2)] {
+        let cache = TempDir::new().expect("a folder");
+        let github = FakeGitHub {
+            failing,
+            ..FakeGitHub::new()
+        };
+        let clock = Cell::new(Duration::ZERO);
+        let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
+        carry.expect(&[URL, &second]);
+        for (at, queries) in [(Duration::ZERO, 1), (FRESH, 2)] {
+            clock.set(at);
+            let told = [URL, &second].map(|url| {
+                let error = carry.kept(url, &sha, &given).expect_err("GitHub names no base");
+                error.source.to_string()
+            });
+            assert_eq!(
+                BTreeSet::from(told).len(),
+                whys,
+                "a refused query's own error is every PR's"
+            );
+            assert_eq!(github.pulls(), queries);
+        }
     }
 }
 

@@ -18,8 +18,8 @@ use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
 use crate::msg::window::Window;
 
-/// How long past its recipient's quiet window a message that prompts waits before it ends a wait, so the inbox-push
-/// mod hands it to a session that is up first, and a session that read it is not woken again.
+/// How long past its recipient's quiet window a message that prompts waits before it ends a wait, so a mod
+/// that delivers hands it to a session that is up first, and a session that read it is not woken again.
 pub const GRACE: Duration = Duration::from_secs(60);
 
 /// How often a poll looks again at what the mailroom does not hold and other processes end: a stop lifted, a wake

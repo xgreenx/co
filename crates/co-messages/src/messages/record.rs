@@ -419,10 +419,13 @@ pub struct Awaited {
 pub struct AwaitedRun {
     /// The run.
     pub link: RunRef,
-    /// Set when the run waited for a person's approval as the item was added: the answers given before. The item then
-    /// ends once the run waits no more, and any other once the run ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<Answers>,
+    /// The answers given before the item was added. A later one ends it once the run waits for no other, and else the
+    /// run's end does.
+    #[serde(default)]
+    pub before: Answers,
+    /// Whether the run waited for a person's approval then: it ends the item once it goes on.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub waited: bool,
 }
 
 /// How many approvals and rejections a workflow run had.
@@ -453,30 +456,29 @@ impl AwaitedRun {
     pub(crate) fn of(link: RunRef, now: &RunNow) -> AwaitedRun {
         AwaitedRun {
             link,
-            before: now.waits.then_some(Answers {
+            before: Answers {
                 approved: now.approved.len(),
                 rejected: now.rejected.len(),
-            }),
+            },
+            waited: now.waits,
         }
     }
 
     /// What ends the item that waits on the run, which stands as `now`; none while it waits on.
     pub(crate) fn ending(&self, now: &RunNow) -> Option<RunEnding> {
-        let ended = now.ended.clone().map(RunEnding::Ended);
-        let Some(before) = self.before else {
-            return ended;
-        };
         if now.waits {
             return None;
         }
         let since = |by: &[String], before: usize| by.get(before..).and_then(<[String]>::last).cloned();
-        let rejected = since(&now.rejected, before.rejected).map(RunEnding::Rejected);
-        // One that goes on was let go, though GitHub may list no new approval of a run started again.
+        let rejected = since(&now.rejected, self.before.rejected).map(RunEnding::Rejected);
+        // One that waited and goes on was let go, though GitHub may list no new approval of a run started again.
         let approved = match now.ended {
-            None => now.approved.last().cloned(),
-            Some(_) => since(&now.approved, before.approved),
+            None if self.waited => now.approved.last().cloned(),
+            _ => since(&now.approved, self.before.approved),
         };
-        rejected.or_else(|| approved.map(RunEnding::Approved)).or(ended)
+        rejected
+            .or_else(|| approved.map(RunEnding::Approved))
+            .or_else(|| now.ended.clone().map(RunEnding::Ended))
     }
 }
 

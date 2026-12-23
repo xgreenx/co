@@ -66,15 +66,21 @@ pub(crate) struct PostInput {
 }
 
 /// What Claude Code runs a hook for.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub(crate) enum Event {
+    /// A session starts, resumes, clears or compacts.
+    SessionStart,
+    /// A prompt came in, a person's or a mod's: the text goes beside it.
+    UserPromptSubmit,
+    /// A tool call is about to run.
+    PreToolUse,
     /// A tool returned: the text goes with its result.
     #[default]
     PostToolUse,
     /// A tool call failed: the text goes beside its error.
     PostToolUseFailure,
-    /// A prompt came in, a person's or a mod's: the text goes beside it.
-    UserPromptSubmit,
+    /// A turn would end.
+    Stop,
 }
 
 impl PostInput {
@@ -289,15 +295,21 @@ impl PostHook {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
                 let rules = Rules::of(&home);
+                let lines = Lines::of(&home);
+                // A trigger rule that says the same file speaks in their place.
                 if rules.is_due(&conversation)
+                    && !lines.says(ctx.company.build(), &conversation, &home.rust_rules())
                     && let Some(call) = &call
                 {
                     added.extend(rules.take(&conversation, call));
                 }
-                let lines = Lines::of(&home);
                 let refused = lines.refused(&conversation, text);
                 let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-                added.extend(lines.added(
+                let mut room = HookRoom::hook();
+                for part in &added {
+                    room.take(&format!("{part}{GAP}"));
+                }
+                added.extend(Lines::of(&home).within(room).added(
                     ctx.company.build(),
                     &conversation,
                     &calls,

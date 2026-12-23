@@ -1295,6 +1295,25 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     assert_eq!(checkout.builds(), 1);
 }
 
+/// Break: ask the index for the settings, and the services restart for a change nobody committed.
+#[test]
+fn staged_settings_restart_nothing_until_they_are_committed() {
+    let checkout = Checkout::open();
+    checkout.limit("one");
+    checkout.update(&[]);
+    fs::write(checkout.root.join("build").join("limits.toml"), "two").expect("the limits");
+    checkout.git(&["add", "build/limits.toml"]);
+
+    let ran = checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+
+    checkout.limit("two");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks().len(), 4);
+}
+
 /// Break: restart before the settings are read, and one bad line leaves every member without the daemon.
 #[test]
 fn settings_that_do_not_read_restart_nothing_until_they_do() {

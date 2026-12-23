@@ -254,9 +254,13 @@ impl Rules {
         }
     }
 
-    /// Marks the conversation `claude` due: an empty `0600` file in a `0700` folder, created never through a link.
+    /// Marks the conversation `claude` due: an empty `0600` file in a `0700` folder, created never through a link. A
+    /// home without the skill has no rules, so it marks none.
     pub fn due(&self, claude: &str) -> Result<(), RulesError> {
         let conversation: Conversation = claude.parse().map_err(|_| RulesError::Named(claude.to_owned()))?;
+        if matches!(self.skill.try_exists(), Ok(false)) {
+            return Ok(());
+        }
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -338,11 +342,11 @@ impl Rules {
 }
 
 /// A skill file's text.
-struct Skill(String);
+pub(crate) struct Skill(pub(crate) String);
 
 impl Skill {
     /// The text past its frontmatter, the `---` block that names and describes the skill for a listing.
-    fn body(&self) -> &str {
+    pub(crate) fn body(&self) -> &str {
         self.0
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))

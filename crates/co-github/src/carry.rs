@@ -7,6 +7,7 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::fs;
 use std::io;
+use std::mem;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -176,16 +177,66 @@ pub struct Carry<'a> {
     github: &'a dyn GitHub,
     clock: Clock<'a>,
     known: Known,
-    /// Each PR's base branch and that branch's tip, from one read.
-    bases: HashMap<PullRequestRef, (Duration, Base)>,
     /// The PRs the caller goes on to ask about ([`Carry::expect`]).
     expected: Vec<PullRequestRef>,
+    read: Read,
+    /// Whether each answer already read is reused whatever its age ([`Carry::hold`]).
+    held: bool,
+}
+
+/// What a carry has read of GitHub, by the clock it was read on.
+struct Read {
+    /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them.
+    bases: HashMap<PullRequestRef, (Duration, Result<Base, Arc<GitHubError>>)>,
     heads: HashMap<(String, String), (Duration, Vec<String>)>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
     failed: HashMap<(String, String), (Duration, CarryError)>,
     compares: LruCache<(Repo, String, String), Compare>,
-    /// Whether each answer already read is reused whatever its age ([`Carry::hold`]).
-    held: bool,
+}
+
+impl Default for Read {
+    fn default() -> Read {
+        Read {
+            bases: HashMap::new(),
+            heads: HashMap::new(),
+            failed: HashMap::new(),
+            compares: LruCache::new(KEPT_COMPARES),
+        }
+    }
+}
+
+/// What a long-running process has read of GitHub, lent to one [`Carry`] at a time: a second caller waits for the
+/// first and finds its answers. It is in no file, so no other process writes it.
+pub struct KeptCarry {
+    github: Arc<dyn GitHub + Send + Sync>,
+    known: Known,
+    start: Instant,
+    read: Mutex<Read>,
+}
+
+impl KeptCarry {
+    /// Nothing read yet of `github`, with parents kept in `known`.
+    pub fn new(github: Arc<dyn GitHub + Send + Sync>, known: Known) -> KeptCarry {
+        KeptCarry {
+            github,
+            known,
+            start: Instant::now(),
+            read: Mutex::default(),
+        }
+    }
+
+    /// `ask`'s answer from a carry that knows what the ones before it read. An `ask` that panics leaves nothing read.
+    pub fn lend<T>(&self, ask: impl FnOnce(&mut Carry<'_>) -> T) -> T {
+        let mut kept = self.read.lock().unwrap_or_else(|p| p.into_inner());
+        let mut carry = Carry {
+            read: mem::take(&mut *kept),
+            ..Carry::new(&*self.github, self.known.clone(), Box::new(|| self.start.elapsed()))
+        };
+        let answer = ask(&mut carry);
+        *kept = carry.read;
+        drop(kept);
+        answer
+    }
 }
 
 impl<'a> Carry<'a> {
@@ -195,11 +246,8 @@ impl<'a> Carry<'a> {
             github,
             clock,
             known,
-            bases: HashMap::new(),
             expected: Vec::new(),
-            heads: HashMap::new(),
-            failed: HashMap::new(),
-            compares: LruCache::new(KEPT_COMPARES),
+            read: Read::default(),
             held: false,
         }
     }
@@ -219,7 +267,13 @@ impl<'a> Carry<'a> {
 
     /// Whether an answer read at `at` is reused at `now`.
     fn fresh(&self, at: Duration, now: Duration) -> bool {
-        self.held || now.saturating_sub(at) < FRESH
+        self.kept_at(now)(at)
+    }
+
+    /// Of an answer's moment of reading, whether it is reused at `now`: each insert drops the ones that are not.
+    fn kept_at(&self, now: Duration) -> impl Fn(Duration) -> bool + use<> {
+        let held = self.held;
+        move |at| held || now.saturating_sub(at) < FRESH
     }
 
     /// A monotonic clock from now.
@@ -233,20 +287,22 @@ impl<'a> Carry<'a> {
     pub fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
         let now = (self.clock)();
         let key = (url.to_owned(), sha.to_owned());
-        if let Some((at, heads)) = self.heads.get(&key)
+        if let Some((at, heads)) = self.read.heads.get(&key)
             && self.fresh(*at, now)
         {
             return Ok(heads.clone());
         }
         self.unfailed(url, sha)?;
         let heads = self.chain(url, sha).map_err(|error| self.fail(url, sha, error))?;
-        self.heads.insert(key, (now, heads.clone()));
+        let kept = self.kept_at((self.clock)());
+        self.read.heads.retain(|_, (at, _)| kept(*at));
+        self.read.heads.insert(key, (now, heads.clone()));
         Ok(heads)
     }
 
     /// The failure already read for the PR at `url` at `sha`, reused as an answer is.
     fn unfailed(&self, url: &str, sha: &str) -> Result<(), CarryError> {
-        match self.failed.get(&(url.to_owned(), sha.to_owned())) {
+        match self.read.failed.get(&(url.to_owned(), sha.to_owned())) {
             Some((at, error)) if self.fresh(*at, (self.clock)()) => Err(error.clone()),
             _ => Ok(()),
         }
@@ -260,7 +316,10 @@ impl<'a> Carry<'a> {
             source: Arc::new(error),
         };
         let at = (self.clock)();
-        self.failed
+        let kept = self.kept_at(at);
+        self.read.failed.retain(|_, (at, _)| kept(*at));
+        self.read
+            .failed
             .insert((url.to_owned(), sha.to_owned()), (at, error.clone()));
         error
     }
@@ -376,25 +435,35 @@ impl<'a> Carry<'a> {
     }
 
     /// The PR's base branch and its tip, read once per `FRESH` unless held, so every comparison of a pass uses one tip.
-    /// The read takes the bases of the expected PRs along.
+    /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
+    /// so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
         let now = (self.clock)();
-        let kept = |pr: &PullRequestRef| self.bases.get(pr).filter(|(at, _)| self.fresh(*at, now));
+        let kept = |pr: &PullRequestRef| self.read.bases.get(pr).filter(|(at, _)| self.fresh(*at, now));
         if let Some((_, base)) = kept(pr) {
-            return Ok(base.clone());
+            return base.clone().map_err(GitHubError::Kept);
         }
         let due = self.expected.iter().filter(|pr| kept(pr).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
-        let read = self.github.bases(&asked)?;
-        let base = read.get(pr).cloned();
+        let read = self.github.bases(&asked).map_err(Arc::new);
         let at = (self.clock)();
-        self.bases.extend(read.into_iter().map(|(pr, base)| (pr, (at, base))));
-        // GitHub also names none to a login that does not see the repository, and in a part of an answer.
-        base.ok_or_else(|| GitHubError::Failed {
-            command: "gh api graphql".to_owned(),
-            stderr: format!("GitHub names no base of {pr}"),
-        })
+        let told = |pr: &PullRequestRef| match &read {
+            // GitHub also names none to a login that does not see the repository, and in a part of an answer.
+            Ok(bases) => bases.get(pr).cloned().ok_or_else(|| {
+                Arc::new(GitHubError::Failed {
+                    command: "gh api graphql".to_owned(),
+                    stderr: format!("GitHub names no base of {pr}"),
+                })
+            }),
+            Err(error) => Err(error.clone()),
+        };
+        let kept = self.kept_at(at);
+        self.read.bases.retain(|_, (at, _)| kept(*at));
+        self.read
+            .bases
+            .extend(asked.iter().map(|asked| (asked.clone(), (at, told(asked)))));
+        told(pr).map_err(GitHubError::Kept)
     }
 
     fn lines(&mut self, repo: &Repo, base: &str, head: &str, whole: bool) -> Result<Lines> {
@@ -407,11 +476,11 @@ impl<'a> Carry<'a> {
             return self.github.compare(repo, base, head);
         }
         let key = (repo.to_owned(), base.to_owned(), head.to_owned());
-        if let Some(kept) = self.compares.get(&key) {
+        if let Some(kept) = self.read.compares.get(&key) {
             return Ok(kept.clone());
         }
         let compare = self.github.compare(repo, base, head)?;
-        self.compares.put(key, compare.clone());
+        self.read.compares.put(key, compare.clone());
         Ok(compare)
     }
 }

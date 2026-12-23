@@ -10,10 +10,11 @@
 //! to their queues; the same read, and an approval by the owner, takes the items that wait on the PR off the owner's
 //! list. A PR the owner merged where he alone merges is told to the managers too. The same read records the PR's merge,
 //! close or reopening in each open task linking it, and the worker's start takes as moved each PR that merged or closed
-//! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said. Of a comment
-//! or a review from outside the repository it reads nothing: the member who linked the PR gets its link from the event
-//! alone, one in an [`HOUR`] for each PR. News a failed read or notice left untold is kept, each once, and told first at
-//! the next event the worker takes. A panic while telling drops the news it held, and the worker goes on to the next.
+//! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said; that read is
+//! tried again at each event until GitHub answers. Of a comment or a review from outside the repository it reads
+//! nothing: the member who linked the PR gets its link from the event alone, one in an [`HOUR`] for each PR. News a
+//! failed read or notice left untold is kept, each once, and told first at the next event the worker takes. A panic
+//! while telling drops the news it held, and the worker goes on to the next.
 
 use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost};
 use crate::hook::delivery::Kind;
@@ -45,6 +46,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
 use std::iter;
+use std::mem;
 use std::num::NonZeroUsize;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -343,11 +345,13 @@ impl Notices {
             outside: LruCache::new(TOLD),
             insiders: LruCache::new(TOLD),
             clock,
+            behind: true,
             kept: VecDeque::new(),
         };
         thread::Builder::new()
             .name("co watch.github".to_owned())
             .spawn(move || {
+                teller.guarded("the start's reads", |teller| teller.awaited_runs());
                 teller.guarded("the start's reads", |teller| teller.catch_up());
                 teller.guarded("the start's reads", |teller| teller.search());
                 loop {
@@ -505,8 +509,8 @@ pub(crate) struct Untold;
 /// The worker: the staff it reads tasks and the roster through, what its members never take, the GitHub it re-reads, who
 /// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, the
 /// review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
-/// from outside on each PR, whether each contributor is one of a repository's own people, and the news a failed read or
-/// notice left untold, oldest first.
+/// from outside on each PR, whether each contributor is one of a repository's own people, whether what ended while no
+/// daemon ran is still to be read, and the news a failed read or notice left untold, oldest first.
 struct Teller<G> {
     staff: Arc<KeptStaff>,
     limits: StaffLimits,
@@ -524,6 +528,7 @@ struct Teller<G> {
     outside: LruCache<PullRequestRef, Timestamp>,
     insiders: LruCache<(Repo, u64), bool>,
     clock: Arc<dyn Clock + Send + Sync>,
+    behind: bool,
     kept: VecDeque<Item>,
 }
 
@@ -565,6 +570,7 @@ impl<G: GitHub> Teller<G> {
                 return;
             }
         }
+        self.catch_up();
         self.search();
         self.kept.retain(|kept| !kept.same(&news));
         while let Some(kept) = self.kept.pop_front() {
@@ -755,13 +761,20 @@ impl<G: GitHub> Teller<G> {
         Ok(())
     }
 
-    /// Reads each run somebody waits on, then takes as moved each pull request that merged or closed while no webhook
-    /// could say so, before this daemon started, with an ask waiting on it or its open task holding it open: one read of
-    /// GitHub for them all, none when there is no such ask or task, and one more for each that did.
-    fn catch_up(&mut self) {
+    /// Reads each run somebody waits on.
+    fn awaited_runs(&mut self) {
         let repos: BTreeSet<Repo> = self.settles.runs().into_iter().map(|run| run.repo).collect();
         for repo in repos {
             self.heard(Item::Awaited(repo));
+        }
+    }
+
+    /// Takes as moved each pull request that merged or closed while no webhook could say so, before this daemon started,
+    /// with an ask or an item waiting on it or its open task holding it open: one read of GitHub for them all, none when
+    /// there is none, and one more for each that did. Once: a read that fails is tried again at the next event.
+    fn catch_up(&mut self) {
+        if !mem::take(&mut self.behind) {
+            return;
         }
         let open = self.staff.read(|index, _| {
             let unsettled = |task: &Task| -> Vec<PullRequestRef> {
@@ -784,11 +797,7 @@ impl<G: GitHub> Teller<G> {
             Ok(read) => read,
             Err(e) => {
                 tracing::warn!(prs = prs.len(), error = %e, "co watch.github: the PRs waited on or linked were not read");
-                // No event comes again for one that merged meanwhile, so each item's pull request is read at the next.
-                for pr in listed {
-                    self.kept.push_back(Item::Pr(pr.clone(), News::Moved));
-                    self.kept.push_back(Item::Pr(pr, News::Review));
-                }
+                self.behind = true;
                 return;
             }
         };

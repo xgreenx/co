@@ -1,6 +1,7 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
 use co_core::{Refusal, Repo, RunError};
+use std::sync::Arc;
 use thiserror::Error;
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
@@ -100,6 +101,9 @@ pub enum GitHubError {
         /// Up to five of the files, comma separated.
         files: String,
     },
+    /// The failure of an earlier read that this one would repeat.
+    #[error(transparent)]
+    Kept(Arc<GitHubError>),
 }
 
 impl GitHubError {
@@ -108,6 +112,7 @@ impl GitHubError {
     pub fn answered(&self) -> bool {
         match self {
             Self::Failed { stderr, .. } => ["(HTTP 404)", "(HTTP 422)"].iter().any(|gone| stderr.contains(gone)),
+            Self::Kept(error) => error.answered(),
             Self::Run { .. } => false,
             _ => true,
         }

@@ -1,9 +1,11 @@
 //! What a wait carries and how a request and a refusal read on the daemon's socket.
 
+use co_core::At;
 use co_core::daemon::{Reply, Request, Route};
 use co_fixtures::member_name;
 use co_messages::envelope::{Arrived, Kind, MessageId, Outgoing, ReadRoute};
-use co_messages::messages::record::MeetingId;
+use co_messages::messages::record::{MeetingId, Wake};
+use co_messages::queue::{Item, OpenRoute};
 use serde_json::Value;
 
 #[test]
@@ -29,6 +31,26 @@ fn a_request_names_its_route_and_no_sender() {
     let refused: Reply<Value> =
         serde_json::from_str(r#"{"refused": "no such route"}"#).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(refused, Reply::Refused("no such route".into()));
+}
+
+/// An older daemon answers a newer `co` while an update moves the services: its unread message holds a step, as it did
+/// there. Break: take `#[serde(default)]` off `quiet`, and the queue does not read.
+#[test]
+fn an_unread_message_without_quiet_reads_and_holds_a_step() {
+    let at = "2026-12-23T05:00:00+00:00";
+    let answered =
+        format!(r#"[{{"kind":"unread","id":"M-0001","from":"lead-2","at":"{at}","wake":"now","landed":null}}]"#);
+    let open: <OpenRoute as Route>::Answer = serde_json::from_str(&answered).unwrap_or_else(|e| panic!("{e}"));
+    let unread = Item::Unread {
+        id: id("M-0001"),
+        from: member_name("lead-2"),
+        at: at.parse::<At>().unwrap_or_else(|e| panic!("{e}")),
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    };
+    assert_eq!(open, [unread]);
+    assert!(open.iter().all(Item::holds_a_step));
 }
 
 #[test]

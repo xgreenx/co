@@ -7,12 +7,12 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
-use co_cli::Command as _;
-use co_cli::cmd::company::CompanyArgs;
+use co_cli::cmd::company::{CompanyArgs, VerdictReads};
+use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
@@ -21,6 +21,7 @@ use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_fixtures::transcript::StopMark;
+use co_github::{Carry, Known};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
@@ -1079,7 +1080,15 @@ impl Desk {
         let mut out = Vec::new();
         // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
         let store = Store::folder(self.case.folder.root());
-        verdict.record(&company, &store, &self.github, &mut out)?;
+        let reads = VerdictReads {
+            github: &self.github,
+            carry: Some(Carry::new(
+                &self.github,
+                Known::home(company.home()?),
+                Carry::monotonic(),
+            )),
+        };
+        verdict.record(&company, &store, reads, &mut out)?;
         Ok(String::from_utf8(out).expect("text"))
     }
 
@@ -1467,17 +1476,27 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
     );
 }
 
-/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn. Break: return the
-/// failed read as the command's refusal, and the member reruns a verdict that landed.
+/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
+/// that the developer was not told, and how to tell it. Breaks: return the failed read as the command's refusal, and the
+/// member reruns a verdict that landed; leave `untold` out, and the reviewer takes the developer for told.
 #[test]
 fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let mut desk = Desk::answering(None);
     desk.github.parents_fail = true;
+    let recorded = |out: &str, decision: &str| {
+        let thread = desk.thread();
+        let line = format!(
+            "recorded: developer {decision} on {URL} at {HEAD}\nthread: {}\n",
+            thread.display()
+        );
+        out.strip_prefix(&line).map(str::to_owned)
+    };
+    let out = desk.judge("peer", &["approve"]);
+    assert_eq!(recorded(&out, "approve").as_deref(), Some(""), "{out}");
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
-    assert!(
-        out.starts_with(&format!("recorded: developer changes on {URL} at {HEAD}\n")),
-        "{out}"
-    );
+    let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
+                  local_developer --body-file -`\n";
+    assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
     let last = task.verdicts.last().expect("a verdict");
     assert_eq!(last.session, "local_peer");
@@ -1699,4 +1718,52 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
     assert!(settled(&printed).is_empty(), "{printed}");
     assert!(desk.sent.1.lock().expect("the queue").resolved.is_empty());
     assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
+}
+
+/// Breaks: ask with no line in the routing table; ask before the plan is saved.
+#[test]
+fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_so() {
+    let desk = Desk::new();
+    let head = "| task | owner | files it owns | after |\n|---|---|---|---|\n";
+    let core = "| A. core | dry-developer | `a.rs` | |\n";
+    let saves = |row: &str| {
+        let held = desk
+            .case
+            .folder
+            .store()
+            .text(&desk.case.task, TaskFile::Plan)
+            .expect("the held plan");
+        let text = format!("{head}{core}{row}");
+        let (base, body) = (desk.case.saved("base.md", &held), desk.case.saved("body.md", &text));
+        let line = [
+            "plan",
+            &desk.case.task,
+            "plan.md",
+            "--body-file",
+            &body,
+            "--base-file",
+            &base,
+        ];
+        let env = desk.env("manager");
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
+            out: &mut out,
+        };
+        let code = ctx.run(action(&line)).expect("a saved plan");
+        assert_eq!(code, ExitCode::SUCCESS);
+        let saved = desk.case.folder.store().text(&desk.case.task, TaskFile::Plan);
+        assert_eq!(saved.expect("the saved plan"), text);
+        String::from_utf8(out).expect("text")
+    };
+    assert!(!saves("| B. api | dry-developer | `b.rs` | A |\n").contains("waits for"));
+
+    let routing = desk.build.join("routing.toml");
+    let shipped = fs::read_to_string(&routing).expect("the shipped table");
+    fs::remove_file(&routing).expect("the link to it");
+    fs::write(&routing, format!("ask_waits = true\n{shipped}")).expect("a table that asks");
+    let out = saves("| C. page | dry-developer | `c.rs` | A |\n");
+
+    let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
+    assert_eq!(out.matches(question).count(), 1, "{out}");
 }

@@ -513,6 +513,22 @@ fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
     assert_eq!(manager, format!("{told}Checks pass.\n"));
 }
 
+/// A file moved out of a path that asks for a run changes that path too. Break: compare the new paths alone.
+#[test]
+fn a_merge_line_names_the_run_a_moved_files_old_path_asks() {
+    let (manager, author) = line_told("merge-moved", "Checks pass.\n", |github, url, head| {
+        github.add(url, "", &["docs/roles.toml"]);
+        github
+            .renamed
+            .insert("docs/roles.toml".to_owned(), "build/roles.toml".to_owned());
+        let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+        github.ci.insert(url.to_owned(), ci);
+    });
+    let told = format!("checks: passed\nnames no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
+    assert_eq!(author, told);
+    assert_eq!(manager, format!("{told}Checks pass.\n"));
+}
+
 /// A merge line that names the run its files ask for gets no line more.
 #[test]
 fn a_merge_line_that_names_the_asked_run_says_no_more() {
@@ -873,7 +889,7 @@ fn a_prompt_names_the_messages_and_carries_none_of_their_words() {
     assert_eq!(member.daemon.requests(), 1, "it marks nothing read");
 }
 
-/// What a session on inbox-push 0.2 runs in the background: the messages alone, every line of their text quoted.
+/// `co msg prompt --text` prints the messages alone, every line of their text quoted.
 #[test]
 fn the_text_prints_the_messages_alone() {
     let member = Member::with(Scripted::new().then(&Delivery::Carries(carried())));

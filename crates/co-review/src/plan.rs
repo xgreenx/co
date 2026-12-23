@@ -419,6 +419,24 @@ impl Planned {
         said
     }
 
+    /// What each row the write opened needs from the open rows it waits for ([`Plan::waiting_since`]), one question a
+    /// row.
+    pub fn waits(&self) -> Vec<String> {
+        if self.file != HandFile::Plan {
+            return Vec::new();
+        }
+        let waiting = Plan::from(self.after.as_str()).waiting_since(&Plan::from(self.before.as_str()));
+        let asked = waiting.iter().map(|(row, first)| {
+            format!(
+                "`{}` waits for `{}`. What does it need from it: a type, a trait, an endpoint? Make that a small first \
+                 row with the simplest working body, and start both now. If it must wait, write why.",
+                row.id(),
+                first.iter().map(String::as_str).collect::<Vec<_>>().join("`, `")
+            )
+        });
+        asked.collect()
+    }
+
     /// The lines the write added or changed, trimmed.
     pub fn added(&self) -> BTreeSet<String> {
         let diff = self.diff();

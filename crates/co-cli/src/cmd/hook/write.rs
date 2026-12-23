@@ -16,6 +16,7 @@ use co_memory::MemoryToml;
 use serde::{Deserialize, Serialize};
 
 use crate::Context;
+use crate::cmd::hook::post::Event;
 use crate::cmd::hook::rules::ToolCall;
 use crate::cmd::hook::shell::Ran;
 
@@ -49,7 +50,7 @@ struct Refused {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Decision {
-    hook_event_name: &'static str,
+    hook_event_name: Event,
     permission_decision: &'static str,
     permission_decision_reason: &'static str,
 }
@@ -131,7 +132,7 @@ impl WriteHook {
             Ok(true) => {
                 let refused = Refused {
                     hook_specific_output: Decision {
-                        hook_event_name: "PreToolUse",
+                        hook_event_name: Event::PreToolUse,
                         permission_decision: "deny",
                         permission_decision_reason: LINE,
                     },

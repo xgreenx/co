@@ -1,4 +1,4 @@
-//! The doorbell: one line on the socket a member's session listens on, which the session's inbox-push mod reads as a
+//! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
 //! ring and answers by delivering the member's unread messages between turns.
 
 use std::fs::{self, DirBuilder, Permissions};
@@ -17,7 +17,7 @@ use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, set
 use nix::sys::time::{TimeVal, TimeValLike};
 use serde::Serialize;
 
-/// The ring's format, which the inbox-push mod checks before it delivers.
+/// The ring's format, which the mod checks before it delivers.
 pub const RING_VERSION: u32 = 1;
 
 /// How long a ring waits for the session's socket to take its line.
@@ -50,7 +50,7 @@ pub struct Doorbell {
 }
 
 impl Doorbell {
-    /// The doorbell of the sessions under `home`: `~/.cache/co-inbox`, where the inbox-push mod listens.
+    /// The doorbell of the sessions under `home`: `~/.cache/co-inbox`, where the mod listens.
     pub fn of(home: &Home) -> Doorbell {
         Doorbell::at(home.path().join(".cache").join("co-inbox"), RING_TIMEOUT)
     }

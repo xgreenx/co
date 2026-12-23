@@ -27,7 +27,6 @@ mod publish;
 mod queue;
 mod rank;
 mod resumer;
-mod retired;
 mod ring;
 mod roles;
 mod shims;
