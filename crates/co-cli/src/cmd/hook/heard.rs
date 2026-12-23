@@ -67,6 +67,8 @@ const LOOKS: [(&str, &[&str]); 3] = [
         &["msg", "thread", "task", "roles", "recall", "pr diff", "knowledge"],
     ),
 ];
+/// The commands of `co` whose words speak of other calls: a question, a message, a note, a decision.
+const SPEAKS: [&str; 4] = ["recall", "msg", "memory", "decision"];
 /// The options that make a `gh api` call write; a method of its own is `-X` or `--method`.
 const FIELDS: [&str; 5] = ["-f", "-F", "--field", "--raw-field", "--input"];
 /// How far back [`Firings`] looks.
@@ -196,6 +198,8 @@ pub enum Missed {
 pub struct Heard {
     /// Each command that ran, or the tool's name and what it was given.
     calls: Vec<Plain>,
+    /// Each command that ran and only speaks of other calls: it counts as the one that was answered, never as a call.
+    speaking: Vec<Plain>,
     /// The path of each file written.
     written: Vec<Plain>,
     /// The path of a file that was not there before; a shell line that writes one tells no such thing.
@@ -211,11 +215,9 @@ impl Heard {
     pub fn call(call: &ToolCall) -> Heard {
         let given = &call.tool_input;
         let ran = given.command.as_deref().map(commands).unwrap_or_default();
+        let (speaking, acting): (Vec<&Inner>, Vec<&Inner>) = ran.iter().partition(|inner| inner.ran.speaks());
         let calls = match given.command {
-            Some(_) => ran
-                .iter()
-                .map(|Inner { within, ran }| Plain::of(&format!("{within}{}", said(ran))))
-                .collect(),
+            Some(_) => acting.into_iter().map(Plain::from).collect(),
             None => {
                 let named = [&given.file_path, &given.path, &given.skill];
                 let words: Vec<&str> = [call.tool_name.as_str()]
@@ -235,6 +237,7 @@ impl Heard {
         let only_reads = given.command.is_some() && ran.iter().all(|inner| reads(&inner.ran));
         Heard {
             calls,
+            speaking: speaking.into_iter().map(Plain::from).collect(),
             written: written.map(|path| Plain::of(&path)).collect(),
             answer: answered(call)
                 .filter(|_| refused || !only_reads)
@@ -270,7 +273,7 @@ impl Heard {
         let (texts, at) = self.texts(wanted.on);
         if texts.is_empty() {
             return Some(match wanted.on {
-                On::Answer if !self.calls.is_empty() => Missed::OnlyRead,
+                On::Answer if self.ran().next().is_some() => Missed::OnlyRead,
                 on => Missed::Kind(on),
             });
         }
@@ -317,10 +320,14 @@ impl Heard {
         let asked = wanted.on != On::Answer
             || wanted.command.is_empty()
             || self
-                .calls
-                .iter()
+                .ran()
                 .any(|call| call.holds(&wanted.command, &[], Plain::at).is_some());
         found.next().filter(|_| asked)
+    }
+
+    /// Each command that ran, those that only speak of other calls among them.
+    fn ran(&self) -> impl Iterator<Item = &Plain> {
+        self.calls.iter().chain(&self.speaking)
     }
 }
 
@@ -390,6 +397,13 @@ pub(crate) struct Inner {
     pub within: String,
     /// The command.
     pub ran: Ran,
+}
+
+impl From<&Inner> for Plain {
+    /// The words that say what the command does, after those of the shell that ran it.
+    fn from(Inner { within, ran }: &Inner) -> Plain {
+        Plain::of(&format!("{within}{}", said(ran)))
+    }
 }
 
 /// Each command `line` runs, those a shell's `-c` or `ssh` runs among them.
@@ -496,12 +510,24 @@ fn writes(ran: &Ran) -> Vec<String> {
     paths
 }
 
+impl Ran {
+    /// The program it runs, `co` whichever build of it.
+    fn name(&self) -> &str {
+        match self.program.as_str() {
+            "co-current" => "co",
+            program => program,
+        }
+    }
+
+    /// Whether it is a command of `co` whose words only speak of other calls.
+    fn speaks(&self) -> bool {
+        self.name() == "co" && self.args.first().is_some_and(|verb| SPEAKS.contains(&verb.as_str()))
+    }
+}
+
 /// Whether `ran` only shows what stood somewhere already, so its answer is no event.
 fn reads(ran: &Ran) -> bool {
-    let program = match ran.program.as_str() {
-        "co-current" => "co",
-        program => program,
-    };
+    let program = ran.name();
     if READERS.contains(&program) || WORDY.contains(&program) {
         return true;
     }

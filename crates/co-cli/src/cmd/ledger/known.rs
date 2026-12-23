@@ -48,7 +48,8 @@ impl<'k> Known<'k> {
 
     /// The `limit` notes nearest to `question` of those that may answer it, whoever asks, each with its roles, its
     /// places and its source; with `repo`, those of that repository alone. By words and by meaning; by words where the
-    /// model is missing or does not run. One line where none answers, and nothing while no note is live.
+    /// model is missing or does not run. One line where none answers, and nothing while no note is live. An
+    /// empty line ends it.
     pub fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>) -> String {
         let about =
             |standing: &&Standing| repo.is_none_or(|repo| standing.note.places().any(|place| place == repo.as_str()));
@@ -85,11 +86,11 @@ impl<'k> Known<'k> {
             (true, Some(_)) => {
                 let on = repo.map_or_else(String::new, |repo| format!(" about {repo}"));
                 match Notes::asks_ids(question) {
-                    true => format!("\nNo note{on} names it.\n"),
-                    false => format!("\nNo note{on} shares two words with this. {AGAIN}\n"),
+                    true => format!("No note{on} names it.\n\n"),
+                    false => format!("No note{on} shares two words with this. {AGAIN}\n\n"),
                 }
             }
-            (false, _) => format!("\nnotes of members, nearest first; one that does not answer is no answer:\n{text}"),
+            (false, _) => format!("notes of members, nearest first; one that does not answer is no answer:\n{text}\n"),
         }
     }
 

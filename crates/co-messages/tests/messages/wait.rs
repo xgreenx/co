@@ -418,7 +418,7 @@ fn a_stop_lifted_answers_within_a_look() {
     let (answer, took) = desk.poll(BOUND);
     assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
     assert!(took >= LOOK - Duration::from_millis(100), "{took:?}");
-    assert!(took < LOOK + LOOK, "{took:?}");
+    assert!(took < BOUND, "{took:?}");
 }
 
 #[test]

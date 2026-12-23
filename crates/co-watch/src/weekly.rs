@@ -97,13 +97,16 @@ pub struct WeeklyRuns {
 impl WeeklyRuns {
     /// The runs `build`'s roles name, told to the members `staff` holds.
     pub fn of(build: &Build, staff: Arc<KeptStaff>) -> Result<WeeklyRuns, WeeklyError> {
-        let schedules = build.schedules()?.into_iter();
         Ok(WeeklyRuns {
-            schedules: schedules
-                .map(|(role, every)| Ok((role, every.parse()?)))
-                .collect::<Result<_, WeeklyError>>()?,
+            schedules: WeeklyRuns::schedules(build)?,
             staff,
         })
+    }
+
+    /// When each role of `build` that names a weekly run is due.
+    pub fn schedules(build: &Build) -> Result<BTreeMap<String, Every>, WeeklyError> {
+        let schedules = build.schedules()?.into_iter();
+        schedules.map(|(role, every)| Ok((role, every.parse()?))).collect()
     }
 }
 

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{Clock, CompanySession, Limit, MemberName, Never, PullRequestRef, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanySession, Limit, MemberName, Never, PullRequestRef, Refusal, StaffLimits};
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
@@ -30,6 +30,8 @@ use tempfile::TempDir;
 const ME: &str = "local_me";
 const DEV_A: &str = "local_dev-a";
 const DEV_B: &str = "local_dev-b";
+/// The text of a message that ends a quiet window at once.
+const RUSHES: &str = "stop at once";
 const REVIEWER: &str = "local_rev";
 const PERFORMANCE: &str = "local_perf";
 const HOLDER: &str = "local_holder";
@@ -125,11 +127,12 @@ impl Clock for Hands {
 }
 
 /// What keeps a parked wait from a message, as the test sets it: the owner's hold, and the members a stop or a wake
-/// keeps.
+/// keeps, and each member's quiet window.
 #[derive(Default)]
 struct Keeps {
     held: bool,
     kept: BTreeSet<String>,
+    quiet: Duration,
 }
 
 #[derive(Default)]
@@ -153,11 +156,11 @@ impl Heard for &Ear {
     }
 
     fn quiet(&self, _: &CompanySession) -> Duration {
-        panic!("a send asks no quiet window")
+        self.keeps().quiet
     }
 
-    fn rushes(&self, _: &Sent) -> bool {
-        panic!("a send asks no quiet window")
+    fn rushes(&self, sent: &Sent) -> bool {
+        sent.text == RUSHES
     }
 
     fn stopped(&self, _: &CompanySession) -> bool {
@@ -224,12 +227,21 @@ impl Desk {
 
     /// A wait of dev-a's, parked by the time this returns, that ends at its first unread message.
     fn parks(&self) -> JoinHandle<Option<MessageId>> {
+        self.parks_for(|_| true)
+    }
+
+    /// A wait as [`Desk::parks`] makes one, which `last` and what came before it do not end.
+    fn parks_past(&self, last: MessageId) -> JoinHandle<Option<MessageId>> {
+        self.parks_for(move |id| id > last)
+    }
+
+    fn parks_for(&self, ends: impl Fn(MessageId) -> bool + Send + 'static) -> JoinHandle<Option<MessageId>> {
         let parked = Arc::clone(&self.room);
         let (waiting, looked) = mpsc::channel();
         let waiter = thread::spawn(move || {
             parked.wait_as(DEV_A, Instant::now() + BOUND, |mailroom| {
                 let _ = waiting.send(());
-                mailroom.inbox(DEV_A).unread().next().map(|m| m.id)
+                mailroom.inbox(DEV_A).unread().map(|m| m.id).find(|id| ends(*id))
             })
         });
         looked.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
@@ -518,6 +530,31 @@ fn a_message_the_owners_hold_keeps_back_rings_no_one() {
         Some(sent.id),
         "its wait was parked"
     );
+}
+
+/// Breaks: count a message still in the quiet window as rung; or time the window from each message, and the second one
+/// moves the first one's wake.
+#[test]
+fn a_message_in_its_recipients_quiet_window_says_when_it_wakes_instead_of_ringing() {
+    let desk = Desk::new();
+    let waiter = desk.parks();
+    let quiet = Duration::from_secs(300);
+    desk.hearing.keeps().quiet = quiet;
+    let opens = At::from(desk.clock.now()) + quiet;
+    let sent = desk.ask("dev-a", "wake").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((sent.to[0].rang, sent.to[0].due), (false, Some(opens)));
+    waiter.join().unwrap_or_else(|_| panic!("the waiter panicked"));
+
+    let waiter = desk.parks_past(sent.id);
+    desk.later(20);
+    let next = desk.ask("dev-a", "and this").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((next.to[0].rang, next.to[0].due), (false, Some(opens)));
+    waiter.join().unwrap_or_else(|_| panic!("the waiter panicked"));
+
+    let waiter = desk.parks_past(next.id);
+    let rushed = desk.ask("dev-a", RUSHES).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((rushed.to[0].rang, rushed.to[0].due), (true, None));
+    waiter.join().unwrap_or_else(|_| panic!("the waiter panicked"));
 }
 
 /// Break: ask only whether the message is heard; a stopped member counts as rung.
