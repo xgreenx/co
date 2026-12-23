@@ -20,9 +20,11 @@ export function buttons(send, look, draw) {
   let items = new Map()
   /** What stood before the owner when he last said that he has read it. @type {Map<number, Ready>} */
   const read = new Map()
+  /** The items with a press on its way: none takes another, whatever the list says meanwhile. @type {Set<number>} */
+  const sending = new Set()
   /**
-   * The last press of each, at the stand it had in the list, and its answer; null when there was none.
-   * @type {Map<number, { at: Stand | null | undefined, answer?: Stand | null }>}
+   * The answer to the last press of each, null when there was none, and the stand that the list had by then.
+   * @type {Map<number, { at: Stand | null | undefined, answer: Stand | null }>}
    */
   const pressed = new Map()
   /** @type {{ n: number, mark: string } | undefined} */
@@ -33,6 +35,8 @@ export function buttons(send, look, draw) {
     asking = undefined
     question.replaceChildren()
   })
+  // A key held down repeats, and each repeat would press whatever stands here by then.
+  question.addEventListener('keydown', once)
   document.body.append(question)
 
   /** The answer to a press stands until the list has one of its own. @param {number} n */
@@ -44,13 +48,14 @@ export function buttons(send, look, draw) {
 
   /** @param {number} n @param {string} mark @param {boolean} again */
   async function go(n, mark, again) {
-    const at = items.get(n)?.stand
-    pressed.set(n, { at })
+    if (sending.has(n)) return
+    sending.add(n)
     draw()
     const answer = await send({ send: 'press', item: n, mark, again }).catch(() => null)
     // It may have started all the same, which the list says.
     if (!answer) await look()
-    pressed.set(n, { at, answer })
+    sending.delete(n)
+    pressed.set(n, { at: items.get(n)?.stand, answer })
     draw()
   }
 
@@ -96,7 +101,7 @@ export function buttons(send, look, draw) {
   /** @param {Item} item @param {Ready} ready */
   function ready({ n, stand }, { shown, mark }) {
     const last = pressed.get(n)
-    const sent = last && same(stand, last.at)
+    const unanswered = last?.answer === null && same(stand, last.at)
     const before = read.get(n)
     const changed = before && before.mark !== mark ? differences(before.shown, shown) : undefined
     const facts = shown.facts.flatMap(({ name, text }) => [
@@ -108,15 +113,16 @@ export function buttons(send, look, draw) {
     button.dataset.mark = mark
     // The second of two quick presses would fall on whatever stands here by then.
     button.addEventListener('click', ({ detail }) => detail < 2 && press(n, button))
+    button.addEventListener('keydown', once)
     return [
       el('h4', '', 'What the button does'),
       el('dl', '', ...facts),
       ...(shown.notes.length ? [el('h4', '', 'Read before you press'), lines(shown.notes)] : []),
       ...(changed ? [el('p', 'changed', `This changed while it was open${changed.size ? `: ${[...changed].join(', ')}` : ''}.`)] : []),
-      ...(sent && last.answer === null
+      ...(unanswered && !sending.has(n)
         ? [el('p', 'changed', 'The press had no answer. By the list it did not start.')]
         : []),
-      sent && last.answer === undefined ? el('p', 'quiet', 'Sent. Waiting for the answer…') : el('div', 'buttons', button),
+      sending.has(n) ? el('p', 'quiet', 'Sent. Waiting for the answer…') : el('div', 'buttons', button),
     ]
   }
 
@@ -170,6 +176,11 @@ export function buttons(send, look, draw) {
       return [el('section', 'act', ...drawn(item, stand)), ...(item.link ? onGitHub(item.link) : [])]
     },
   }
+}
+
+/** Takes the first press of a key and none of its repeats. @param {KeyboardEvent} event */
+function once(event) {
+  if (event.repeat) event.preventDefault()
 }
 
 /** What shows an act on GitHub. @param {string | null} address */
