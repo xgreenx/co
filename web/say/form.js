@@ -8,6 +8,9 @@ import { inSight } from './words.js'
 /** The most characters of one text. */
 const LONGEST = 4_000
 
+/** The words that can be taken back: the others have reached somebody by then. @type {Word['says'][]} */
+const BACK = ['orbit', 'later']
+
 /** A number that no other form has: the same form sent twice is written down once. */
 const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
@@ -17,6 +20,7 @@ const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte)
  * @property {string} [note] what to know before it goes
  * @property {HTMLElement[]} [fields] none where the form alone says it all
  * @property {() => Word | null} make the word of the fields as they stand; null while something is missing
+ * @property {boolean} [waits] it is about something that waits on the owner
  * @property {() => void} [said] runs once it is written down
  */
 
@@ -38,8 +42,11 @@ export function form(ask, send) {
     return made
   }
 
+  return open
+
   /** @param {Form} asked */
-  return function open({ title, note, fields = [], make, said }) {
+  function open({ title, note, fields = [], make, waits = false, said }) {
+    dialog.classList.toggle('calm', !waits)
     const head = el('h2', '', title)
     head.id = 'say-title'
     const about = note ? [el('p', 'quiet', note)] : []
@@ -113,14 +120,17 @@ export function form(ask, send) {
         if ('refused' in answer) return edit(answer.refused)
         said?.()
         const end = button('Close', close)
-        show(el('p', 'goes', ...inSight(answer.said.sentence)), el('p', 'quiet', `Written down as ${answer.said.id}.`), el('div', 'buttons', end))
+        const { id: word, sentence } = answer.said
+        const undo = () => open({ title: 'Take it back?', make: () => ({ says: 'undo', word }) })
+        const undone = BACK.includes(sent.word.says) ? [button('Take it back', undo)] : []
+        show(el('p', 'goes', ...inSight(sentence)), el('p', 'quiet', `Written down as ${word}.`), el('div', 'buttons', ...undone, end))
         end.focus()
       }
     }
 
     inputs.addEventListener('input', check)
     dialog.replaceChildren(head)
-    dialog.showModal()
+    if (!dialog.open) dialog.showModal()
     edit()
     if (!fields.length) void read()
   }

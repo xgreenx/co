@@ -46,7 +46,7 @@ byId('say').append(...says.company())
 const list = waitsPage(byId('waits'), acts, several, says)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
-const setups = roles(byId('roles'))
+const setups = roles(byId('roles'), says)
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([

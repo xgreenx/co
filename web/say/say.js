@@ -4,7 +4,7 @@ import { called, el } from '../dom.js'
 import { form } from './form.js'
 import { stamp } from './words.js'
 
-/** @import { Orbit, Parts, Task } from '../answers.js' */
+/** @import { Orbit, Parts, RoleSetup, Task } from '../answers.js' */
 /** @import { Wait } from '../waiting.js' */
 
 /** How far an item may be put off. */
@@ -60,7 +60,7 @@ export function forms(...way) {
   function answer(item, mark, { what }, first) {
     const { label, value, sent } = text(`answer ${item}`, 'Your answer', first)
     const make = () => (value() ? /** @type {const} */ ({ says: 'answer', item, mark, text: value() }) : null)
-    open({ title: what, fields: [label], make, said: sent })
+    open({ title: what, fields: [label], make, waits: true, said: sent })
   }
 
   /** @param {number} item @param {Wait} wait */
@@ -79,7 +79,7 @@ export function forms(...way) {
       at.value && at.validity.valid ? /** @type {const} */ ({ says: 'later', item, until: stamp(new Date(at.value)) }) : null
     const by = wait.details?.by
     const note = `${by ? `An answer helps: ${by}. ` : ''}It leaves the list until then, ${FURTHEST_DAYS} days at most.`
-    open({ title: 'Later', note, fields: [labelled('It comes back at', at)], make })
+    open({ title: 'Later', note, fields: [labelled('It comes back at', at)], make, waits: true })
   }
 
   /** @param {string[]} names */
@@ -114,6 +114,12 @@ export function forms(...way) {
       const choices = details?.choices.map(({ say }) => button(`Answer: ${say}`, () => answer(n, mark, wait, say))) ?? []
       const own = button(choices.length ? 'Another answer' : 'Answer', () => answer(n, mark, wait))
       return [el('div', 'buttons says', ...choices, own, button('Later', () => later(n, wait)))]
+    },
+    /** The forms at a role. @param {RoleSetup} role */
+    role({ id, title, members }) {
+      /** @param {boolean} more */
+      const staff = (more) => () => open({ title, note: 'The manager does it.', make: () => ({ says: 'staff', role: id, more }) })
+      return el('div', 'buttons says', button('One more', staff(true)), ...(members.length ? [button('One fewer', staff(false))] : []))
     },
     /** The forms at a task. @param {Task} task @param {Parts} parts */
     task(task, { members }) {

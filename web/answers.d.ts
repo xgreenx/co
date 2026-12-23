@@ -165,6 +165,8 @@ export type Word =
   | { says: 'orbit'; task: string; to: Orbit }
   | { says: 'stop' }
   | { says: 'later'; item: number; until: string }
+  /** Sets back what stood there before the named word. */
+  | { says: 'undo'; word: string }
 
 /** A word as it goes out, once its sentence was read. */
 export interface WordSent {
