@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// Where the random bytes come from.
-pub(super) const RANDOM: &str = "/dev/urandom";
+pub(crate) const RANDOM: &str = "/dev/urandom";
 
 /// The system's random bytes.
 trait Random: Sized {
@@ -40,17 +40,17 @@ impl Pass {
     const DIGITS: usize = 64;
 
     /// A new one, of 256 random bits.
-    pub(super) fn draw() -> io::Result<Pass> {
+    pub(crate) fn draw() -> io::Result<Pass> {
         Ok(Pass(hex::encode(<[u8; Pass::DIGITS / 2]>::random()?)))
     }
 
     /// The pass its browser looks with once it is let in.
-    pub(super) fn to_look(&self) -> Pass {
+    pub(crate) fn to_look(&self) -> Pass {
         self.made_for("look")
     }
 
     /// The pass its browser presses with once it is let in.
-    pub(super) fn to_press(&self) -> Pass {
+    pub(crate) fn to_press(&self) -> Pass {
         self.made_for("press")
     }
 
@@ -60,7 +60,7 @@ impl Pass {
     }
 
     /// What is kept of it.
-    pub(super) fn digest(&self) -> PassDigest {
+    pub(crate) fn digest(&self) -> PassDigest {
         PassDigest(hex::encode(Sha256::digest(format!("co door kept {}", self.0))))
     }
 }
@@ -112,7 +112,7 @@ impl EntryCode {
     const LONG: usize = 8;
 
     /// A new one.
-    pub(super) fn draw() -> io::Result<EntryCode> {
+    pub(crate) fn draw() -> io::Result<EntryCode> {
         let mut code = String::new();
         // The bytes past the last whole round of the letters are left out, so that each letter is drawn as often.
         let even = u8::MAX - u8::MAX % Self::LETTERS.len() as u8;
@@ -126,7 +126,7 @@ impl EntryCode {
     }
 
     /// Whether it stands in `text` as a word of its own.
-    pub(super) fn stands_in(&self, text: &str) -> bool {
+    pub(crate) fn stands_in(&self, text: &str) -> bool {
         text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
             .any(|word| word.parse::<EntryCode>().as_ref() == Ok(self))
     }

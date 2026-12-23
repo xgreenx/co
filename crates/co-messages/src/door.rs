@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::{fs, io};
+use std::{fmt, fs, io};
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Clock, Refusal, Replace as _};
@@ -331,7 +331,7 @@ impl Door {
     }
 
     fn read(file: &Path) -> Result<Vec<Inside>, String> {
-        let unread = |why: &dyn std::fmt::Display| format!("{}: {why}", file.display());
+        let unread = |why: &dyn fmt::Display| format!("{}: {why}", file.display());
         let bytes = match fs::read(file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             read => read.map_err(|e| unread(&e))?,
