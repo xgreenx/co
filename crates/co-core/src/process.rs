@@ -34,7 +34,7 @@ use crate::pattern;
 pub use launcher::{LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
 pub use own::{HoldError, Own, Owned};
 pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
-pub use sessions::{Presence, Sessions, Wakes};
+pub use sessions::{Presence, Sessions, Standing, Wakes};
 pub use start::ProcessStart;
 pub use unwound::{Unwound, Waiting};
 
@@ -177,6 +177,8 @@ pub struct SessionRecord {
     pub updated_at: Option<i64>,
     /// `busy` while its claude runs a turn.
     pub status: Option<String>,
+    /// When `status` last changed, in milliseconds since 1970.
+    pub status_updated_at: Option<i64>,
     /// The names a person gave its session and changed later; a `/clear` alone adds none. None where claude writes them
     /// in a shape co does not read, so a change of theirs hides no session.
     #[serde(

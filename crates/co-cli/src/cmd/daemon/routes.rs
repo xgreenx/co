@@ -31,6 +31,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::traffic::TrafficRoute;
 use co_page::day::Days;
+use co_page::members::Crews;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -274,6 +275,16 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
-        vec![Arc::new(boards), Arc::new(queues), Arc::new(standings), Arc::new(days)]
+        let crews = Crews {
+            staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+        };
+        vec![
+            Arc::new(boards),
+            Arc::new(queues),
+            Arc::new(standings),
+            Arc::new(days),
+            Arc::new(crews),
+        ]
     }
 }

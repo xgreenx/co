@@ -103,6 +103,7 @@ impl Desk {
             role: "developer".to_owned(),
             hired: String::new(),
             state: Presence::Idle,
+            since: None,
             unread: 0,
             woke: None,
             limits: Vec::new(),

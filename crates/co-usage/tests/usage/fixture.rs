@@ -586,6 +586,7 @@ pub(crate) fn standing(session: &str, role: &str) -> StaffRow {
         role: role.to_owned(),
         hired: String::new(),
         state: Presence::Idle,
+        since: None,
         unread: 0,
         woke: None,
         limits: Vec::new(),

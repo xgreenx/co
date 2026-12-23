@@ -33,6 +33,15 @@ pub enum Presence {
     Off,
 }
 
+/// What a member does, and since when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// What it does.
+    pub state: Presence,
+    /// Since when a live session of it works, or all of them wait; none where no record says.
+    pub since: Option<At>,
+}
+
 /// The result file a wake's claude prints, read for whether it failed.
 #[derive(Debug, Default, Deserialize)]
 struct WakeResult {
@@ -63,6 +72,11 @@ impl SessionRecord {
     /// Whether its claude runs a turn.
     pub fn busy(&self) -> bool {
         self.status.as_deref() == Some("busy")
+    }
+
+    /// Since when its claude runs a turn, or waits for one.
+    fn since(&self) -> Option<At> {
+        Timestamp::from_millisecond(self.status_updated_at?).ok().map(At::from)
     }
 
     /// Whether its process runs for `member`: the app started it with the member's host session id, or the member is a
@@ -139,13 +153,25 @@ impl Sessions {
     /// The state of the member whose session is `member`: working or idle by its live records, which `alive`
     /// tells, else headless when it `woke`, else down.
     pub fn presence(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Presence {
+        self.standing(member, alive, woke).state
+    }
+
+    /// The member's [`Sessions::presence`] and since when: it works since the first of its busy sessions began, and
+    /// waits since the last of its sessions ended a turn.
+    pub fn standing(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Standing {
         let live: Vec<&SessionRecord> = self.0.iter().filter(|r| r.runs_for(member) && alive(r)).collect();
-        match live.as_slice() {
-            [] if woke => Presence::Headless,
-            [] => Presence::Down,
-            _ if live.iter().any(|record| record.busy()) => Presence::Working,
-            _ => Presence::Idle,
-        }
+        let busy: Vec<&SessionRecord> = live.iter().copied().filter(|record| record.busy()).collect();
+        let (state, since) = if live.is_empty() {
+            (if woke { Presence::Headless } else { Presence::Down }, None)
+        } else if busy.is_empty() {
+            (Presence::Idle, live.into_iter().filter_map(SessionRecord::since).max())
+        } else {
+            (
+                Presence::Working,
+                busy.into_iter().filter_map(SessionRecord::since).min(),
+            )
+        };
+        Standing { state, since }
     }
 }
 
