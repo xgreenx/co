@@ -143,9 +143,17 @@ impl Presses {
         Some(press)
     }
 
-    /// Forgets the press of an item that is off the list or was written anew, unless more is to come of it.
-    pub(crate) fn settle(&mut self, item: u32) {
+    /// Forgets the press of an item that left the list, unless more is to come of it.
+    pub(crate) fn left(&mut self, item: u32) {
         if self.of(item).is_some_and(|press| !press.is_open()) {
+            self.0.remove(&item);
+        }
+    }
+
+    /// Forgets the failed press of an item that was written anew. One whose end nobody can tell stays with its item: the
+    /// act may have run, and a new item is the way to another press.
+    pub(crate) fn edited(&mut self, item: u32) {
+        if self.of(item).is_some_and(PressedAct::is_failed) {
             self.0.remove(&item);
         }
     }

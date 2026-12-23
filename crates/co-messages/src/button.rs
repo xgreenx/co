@@ -62,6 +62,7 @@ impl Told for Act {
             Act::Merge {
                 pr,
                 head,
+                base,
                 how,
                 approves,
             } => {
@@ -73,6 +74,7 @@ impl Told for Act {
                 vec![
                     ShownPart::new("Pull request", pr),
                     ShownPart::new("Commit", head),
+                    ShownPart::new("Goes into", base),
                     ShownPart::new("Merged", how),
                     ShownPart::new("Approval", approval),
                 ]

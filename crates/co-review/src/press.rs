@@ -2,7 +2,7 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Buttons, Decision, Doing, Meaning, PrState, PullRequestRef, Sha};
+use co_core::{Buttons, Decision, Doing, PullRequestRef};
 use co_github::{FileDiff, GitHub, MergeMethod};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Shown, ShownPart};
@@ -18,11 +18,6 @@ impl State {
         last.filter(|verdict| verdict.decision == Decision::Approve && verdict.sha == self.standing.ci.head)
             .map(|verdict| verdict.by.as_str())
             .collect()
-    }
-
-    /// Whether `pr` is open and ends at `head`.
-    fn ends_at(&self, head: &Sha) -> bool {
-        self.standing.merge.state == PrState::Open && self.standing.ci.head == head.as_str()
     }
 
     /// Why its repo takes no merge by `how`; none where it does.
@@ -56,15 +51,19 @@ impl Company<'_> {
             Act::Merge {
                 pr,
                 head,
+                base,
                 how,
                 approves,
-            } => (pr, head, Some(*how), *approves),
+            } => (pr, head, Some((base, *how)), *approves),
             Act::Approve { pr, head } => (pr, head, None, true),
             Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::ApproveRun { .. } | Act::PublishRelease { .. } => {
                 return Ok(None);
             }
         };
         let state = self.state(github, pr)?;
+        if let Some(why) = state.left(pr, head) {
+            return Ok(Some(Look::Stopped(vec![why])));
+        }
         let request = MergeRequest {
             pr: pr.clone(),
             sha: head.clone(),
@@ -81,9 +80,6 @@ impl Company<'_> {
         let (approval, blocks): (Vec<Stop>, Vec<Stop>) =
             stops.into_iter().partition(|stop| stop.kind == StopKind::Approval);
         let blocks = blocks.into_iter().map(|stop| stop.why);
-        if !state.ends_at(head) {
-            return Ok(Some(Look::Stopped(blocks.collect())));
-        }
 
         let files = github.pr_files(pr)?;
         let approvers = state.approvers();
@@ -94,7 +90,13 @@ impl Company<'_> {
         notes.extend(state.unread(&files));
         let mut why = Vec::new();
         match merges {
-            Some(how) => {
+            Some((base, how)) => {
+                if state.standing.ci.base != *base {
+                    why.push(format!(
+                        "{pr} goes into {} now, not into {base}.",
+                        state.standing.ci.base
+                    ));
+                }
                 why.extend(blocks);
                 why.extend(approval.into_iter().filter(|_| !approves).map(|stop| stop.why));
                 why.extend(state.refuses(pr, how));
@@ -119,16 +121,16 @@ impl Company<'_> {
         let ci = &state.standing.ci;
         let mut more = vec![
             ShownPart::new("Opened by", &ci.opener),
-            ShownPart::new("Goes into", &ci.base),
             ShownPart::new("Files", files.len()),
         ];
+        if merges.is_none() {
+            more.push(ShownPart::new("Goes into", &ci.base));
+        }
         if !approvers.is_empty() {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
+        more.extend(meaning.says().map(|says| ShownPart::new("What it does", says)));
         let again = meaning.again().map(str::to_owned);
-        if let Meaning::Once(says) = meaning {
-            more.push(ShownPart::new("What it does", says));
-        }
         let shown = Shown::of(act.clone(), more, notes, again);
         Ok(Some(Look::Ready(Box::new(shown))))
     }

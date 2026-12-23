@@ -22,7 +22,9 @@ pub enum Act {
         pr: PullRequestRef,
         /// The commit it ends at.
         head: Sha,
-        /// How its commits land on the base.
+        /// The branch it goes into, which whoever opened the pull request can change.
+        base: String,
+        /// How its commits land there.
         how: MergeMethod,
         /// Whether the owner's approval at `head` goes first.
         approves: bool,
@@ -176,6 +178,7 @@ impl Act {
             Act::Merge {
                 pr,
                 head,
+                base,
                 how,
                 approves: true,
             } => vec![
@@ -186,6 +189,7 @@ impl Act {
                 Act::Merge {
                     pr: pr.clone(),
                     head: head.clone(),
+                    base: base.clone(),
                     how: *how,
                     approves: false,
                 },

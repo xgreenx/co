@@ -1125,7 +1125,7 @@ impl Index {
                 if let Some(item) = self.items.get_mut(&edited.n) {
                     edited.write_on(item);
                 }
-                self.presses.settle(edited.n);
+                self.presses.edited(edited.n);
             }
             Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
                 self.list_changes += 1;
@@ -1134,7 +1134,7 @@ impl Index {
                 {
                     self.merge_told.entry(pr).or_default().insert(by);
                 }
-                self.presses.settle(*n);
+                self.presses.left(*n);
             }
             Record::AwaitedRunDone(AwaitedRunDone { n, ending, .. }) => {
                 self.list_changes += 1;
@@ -1143,7 +1143,7 @@ impl Index {
                 {
                     self.approved_runs.entry(run.link).or_default().insert(by);
                 }
-                self.presses.settle(*n);
+                self.presses.left(*n);
             }
             Record::Pressed(step) => {
                 self.list_changes += 1;
@@ -1174,7 +1174,7 @@ impl Index {
                     }
                 }
                 if !self.items.contains_key(&read.n) {
-                    self.presses.settle(read.n);
+                    self.presses.left(read.n);
                 }
             }
             Record::RunEnded(RunEnded { run, .. }) => {

@@ -28,6 +28,7 @@ fn merge(approves: bool) -> Act {
     Act::Merge {
         pr: PR.parse().expect("a pull request"),
         head: HEAD.parse().expect("a commit"),
+        base: "main".to_owned(),
         how: MergeMethod::Squash,
         approves,
     }
@@ -227,6 +228,21 @@ impl Page {
         }
     }
 
+    /// The manager writes the item anew.
+    fn is_edited(&self) {
+        let edited = AwaitedEdited {
+            n: 1,
+            by: BOSS.to_owned(),
+            at: Noon.now().into(),
+            what: "Don't merge: a problem was found".to_owned(),
+            recommend: "no".parse().expect("an answer"),
+            details: warned(),
+            button: Some(merge(false)),
+        };
+        let records = vec![Record::AwaitedEdited(edited)];
+        self.pressing.room.add(records).expect("the edit");
+    }
+
     /// What the owner reads from now on, besides the act.
     fn reads(&self, notes: &[&str]) {
         *self.world.notes.lock().expect("the notes") = notes.iter().map(|note| (*note).to_owned()).collect();
@@ -297,19 +313,7 @@ fn a_press_stands_in_the_log_before_its_act_starts() {
 fn a_press_on_what_has_changed_starts_nothing() {
     let page = Page::with(merge(false), Vec::new());
     let old = page.read();
-    let edited = AwaitedEdited {
-        n: 1,
-        by: BOSS.to_owned(),
-        at: Noon.now().into(),
-        what: "Don't merge: a problem was found".to_owned(),
-        recommend: "no".parse().expect("an answer"),
-        details: warned(),
-        button: Some(merge(false)),
-    };
-    page.pressing
-        .room
-        .add(vec![Record::AwaitedEdited(edited)])
-        .expect("the edit");
+    page.is_edited();
     assert!(matches!(page.refused(&old), NotPressed::Changed(1)));
 
     *page.world.again.lock().expect("the question") = Some("Customers use it. Merge?".to_owned());
@@ -403,6 +407,12 @@ fn what_the_owner_has_not_read_stops_the_merge_after_an_approval() {
         told[1].contains("The approval is given") && told[1].contains("The check `test` failed."),
         "{told:?}"
     );
+
+    let page = Page::with(merge(true), vec![done()]);
+    let begun = page.pressing.press(&page.read(), BROWSER).expect("a press");
+    *page.world.again.lock().expect("the question") = Some("Customers use it. Merge?".to_owned());
+    begun.finish();
+    page.stops_at_the_merge("Customers use it. Merge?");
 }
 
 /// GitHub tells of the approval while the merge is still to come. Break: take the item off then, and nobody hears that
@@ -421,7 +431,8 @@ fn an_approval_leaves_the_item_whose_button_merges() {
     assert!(!approved(approval()));
 }
 
-/// Break: press again what nobody can tell the end of, and it may be done twice.
+/// Break: press again what nobody can tell the end of, or forget it once the item is written anew, and it may be done
+/// twice.
 #[test]
 fn an_act_nobody_can_tell_the_end_of_takes_no_press() {
     let lost = Seen::Unknown {
@@ -433,6 +444,8 @@ fn an_act_nobody_can_tell_the_end_of_takes_no_press() {
     page.press();
     assert!(matches!(page.stand(), Stand::Unanswered { link, .. } if link == PR));
     assert!(matches!(page.refused(&press), NotPressed::Already(1)));
+    page.is_edited();
+    assert!(matches!(page.stand(), Stand::Unanswered { .. }));
     let told = page.told();
     assert!(told[1].contains("Nobody can tell"), "{told:?}");
     assert!(!told[1].contains("password=abc"), "{told:?}");
