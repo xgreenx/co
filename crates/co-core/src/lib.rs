@@ -69,7 +69,7 @@ pub use ids::{CompanySession, IdError, MemberName, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
-pub use line::{Held, Line};
+pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use passage::Passage;
@@ -89,7 +89,7 @@ pub use role::{
     ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
-pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError};
+pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError, WordId};
 pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};

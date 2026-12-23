@@ -1,6 +1,6 @@
 //! A text of the company's records as the owner's page shows it.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -87,6 +87,21 @@ impl From<Line> for String {
 impl fmt::Display for Line {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// A text with each character a reader does not see written out by its number, `⟨U+202E⟩`: a line break and a tab stay.
+#[derive(Clone, Copy, Debug)]
+pub struct WrittenOut<'a>(pub &'a str);
+
+impl fmt::Display for WrittenOut<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0
+            .chars()
+            .try_for_each(|c| match unseen(c) && !matches!(c, '\n' | '\t') {
+                true => write!(f, "⟨U+{:04X}⟩", u32::from(c)),
+                false => f.write_char(c),
+            })
     }
 }
 
