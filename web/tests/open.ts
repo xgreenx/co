@@ -18,7 +18,7 @@ export class Company {
   /** What the page sent. */
   sent: Sent[] = []
   /** Answers a press; none where nobody does. */
-  press: (sent: Sent) => Stand | PressedList | undefined = () => undefined
+  press: (sent: Sent) => Stand | PressedList | undefined | Promise<PressedList> = () => undefined
   /** The question for several. */
   ask: (items: number[]) => ReadyList | undefined = () => undefined
   private asked: string[] = []
@@ -50,7 +50,7 @@ export class Company {
       if (url.pathname === '/press') {
         const sent: Sent = route.request().postDataJSON()
         this.sent.push(sent)
-        const json = this.press(sent)
+        const json = await this.press(sent)
         return json ? route.fulfill({ json }) : route.fulfill({ status: 503 })
       }
       const file = url.pathname === '/' ? '/index.html' : url.pathname

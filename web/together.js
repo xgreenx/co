@@ -41,7 +41,11 @@ export function together(place, read, send, look, second) {
     // It may have started all the same, which the items say.
     else await look()
     busy = false
-    if (answer && sent.send === 'press_list') chosen.clear()
+    if (answer && sent.send === 'press_list') {
+      chosen.clear()
+      // A read before the answer may have found the pressed ones changed.
+      note = ''
+    }
     if (!answer) note = 'The press had no answer. What started stands here.'
     draw()
   }
@@ -160,13 +164,17 @@ export function together(place, read, send, look, second) {
         },
         true,
       )
-    return el(
+    const made = el(
       'div',
       'buttons',
       ...[on()].filter((made) => made !== null),
       button(`skip-${list}`, 'Leave it, run the rest', () => void go({ send: 'skip', list, item })),
       button(`end-${list}`, 'End the list', () => void go({ send: 'end', list })),
     )
+    // What the buttons send tells them apart where their words are the same.
+    made.dataset.item = `${item}`
+    if (now) made.dataset.mark = now.mark
+    return made
   }
 
   /** The lists as they stand: by the items, or by a press that they don't know yet. */
@@ -180,7 +188,7 @@ export function together(place, read, send, look, second) {
   }
 
   function draw() {
-    const fresh = el('div', '', ...standing().map(drawn), ...choice(), ...(note ? [el('p', 'changed', note)] : []))
+    const fresh = el('div', place.className, ...standing().map(drawn), ...choice(), ...(note ? [el('p', 'changed', note)] : []))
     if (fresh.isEqualNode(place)) return
     const focused = place.contains(document.activeElement) ? document.activeElement?.id : undefined
     place.replaceChildren(...fresh.childNodes)
