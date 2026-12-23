@@ -31,7 +31,9 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::Days;
 use co_page::follow::Follows;
+use co_page::members::Crews;
 use co_page::tasks::OpenTasks;
+use co_page::waits::OwnerWaits;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -232,6 +234,7 @@ impl<'d> Routes<'d> {
         let prs = Arc::new(Prs::of(
             staff.clone(),
             self.github.clone(),
+            self.screens.clone(),
             self.clock.clone(),
             self.room.clone(),
         ));
@@ -285,14 +288,25 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let waits = OwnerWaits {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
+        let crews = Crews {
+            staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+        };
         vec![
             Arc::new(boards),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(days),
             Arc::new(follows),
+            Arc::new(crews),
             Arc::new(open),
+            Arc::new(waits),
         ]
     }
 }

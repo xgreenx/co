@@ -14,7 +14,7 @@ use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verd
 use co_github::github::pull_request::Account;
 use co_github::{
     ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Login,
-    Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement,
+    Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement, Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -938,6 +938,10 @@ fn activity(pushed: Option<At>) -> BTreeMap<String, Activity> {
 fn settlement(state: PrState) -> Settlement {
     Settlement {
         state,
+        title: Title {
+            text: "Keep a deal".into(),
+            outside: false,
+        },
         at: None,
         by: OWNER_LOGIN.to_owned(),
         branch: BRANCH.into(),

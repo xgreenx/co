@@ -38,7 +38,9 @@ pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{Account, AskedMethod, ByRepoError, MergeTable, MergedBy, UnknownWord};
+pub use merge::{
+    Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
+};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
