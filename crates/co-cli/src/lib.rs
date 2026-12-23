@@ -26,6 +26,7 @@ pub mod cmd {
     pub mod note;
     pub mod prs;
     pub mod roles;
+    pub mod run;
     pub mod settings;
     pub mod shims;
     pub mod staff;
@@ -58,8 +59,9 @@ use cmd::msg::Desk;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, hook::HookArgs,
     knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs,
-    roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
-    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs,
+    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
@@ -745,6 +747,9 @@ pub enum Area {
     /// Where each pull request whose link is on standard input stands: its state, its head's checks, and how old an
     /// answer GitHub did not renew is.
     Prs(PrsArgs),
+    /// The machine's one queue of builds and tests.
+    #[command(subcommand)]
+    Run(RunCommand),
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
@@ -776,6 +781,7 @@ impl Command for Area {
             Area::Knowledge(args) => args.queue(),
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
+            Area::Run(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
         }
@@ -810,6 +816,7 @@ impl Command for Area {
             Area::Knowledge(args) => checked.hand(ctx, args),
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
+            Area::Run(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
         }
