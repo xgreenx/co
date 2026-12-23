@@ -173,7 +173,9 @@ impl Prompting {
         posted.pending |= !waiting.is_empty();
         parts.heard = parts.lap();
         if !fresh.is_empty() {
-            self.carry(asking, ask, fresh, &mut posted, parts)?;
+            let (shown, left) = self.carry(asking, ask, &fresh, parts)?;
+            posted.pending |= left || !shown.is_empty();
+            posted.shown = shown;
         }
         if !kept_back {
             self.decide(asking, ask, &mut posted);
@@ -182,34 +184,31 @@ impl Prompting {
         Ok(posted)
     }
 
-    /// Adds to `posted` as many of `fresh`, messages the calling session holds no delivery of, as fit `ask`'s room,
-    /// recorded as posted to it.
+    /// As many of `fresh`, messages the calling session holds no delivery of, as fit `ask`'s room, recorded as posted to
+    /// it, and whether some are left.
     fn carry(
         &self,
         asking: &Asking,
         ask: &PostAsk,
-        fresh: Vec<Sent>,
-        posted: &mut Posted,
+        fresh: &[Sent],
         parts: &mut PostParts,
-    ) -> Result<(), Refusal> {
+    ) -> Result<(Shown, bool), Refusal> {
         let reach = self.staff.reach()?;
-        let received = Reading::received(&reach, &fresh)?;
+        let received = Reading::received(&reach, fresh)?;
         let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
-        posted.pending |= left > 0 || !shown.is_empty();
-        posted.shown = shown;
         parts.shaped = parts.lap();
-        if posted.shown.is_empty() {
-            return Ok(());
+        if shown.is_empty() {
+            return Ok((shown, left > 0));
         }
         let delivered = Delivered {
             to: asking,
             conversation: ask.conversation.as_ref(),
-            shown: &posted.shown,
+            shown: &shown,
             at: At::exact(self.clock.now()),
         };
         self.record(delivered, &reach.directory);
         parts.recorded = parts.lap();
-        Ok(())
+        Ok((shown, left > 0))
     }
 
     /// Adds to `posted` the owner's decisions that are new for the member's open rows, where they fit beside the
