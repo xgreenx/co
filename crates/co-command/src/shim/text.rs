@@ -135,15 +135,13 @@ impl TextFlags {
 impl GhCall<'_> {
     /// The text the call writes to a PR, an issue or a release; None for a call that names none.
     pub fn written(self) -> Option<Written> {
-        let GhArgs { rest: args, .. } = GhArgs::of(self.0);
-        let mut words = args.iter().filter(|a| !a.starts_with('-'));
-        let (command, verb) = (words.next()?, words.next()?);
+        let (command, verb) = (self.command()?, self.verb()?);
         let (_, _, place, flags) = WRITES
             .iter()
-            .find(|(name, verbs, ..)| name == command && verbs.contains(&verb.as_str()))?;
+            .find(|(name, verbs, ..)| *name == command && verbs.contains(&verb))?;
         Some(Written {
             place: *place,
-            source: flags.source(&args)?,
+            source: flags.source(&GhArgs::of(self.args()).rest)?,
         })
     }
 }
@@ -165,7 +163,9 @@ impl Shim<'_> {
         let Ok(Expanded::Args(args)) = self.expand_gh(args) else {
             return Ok(Advice::default());
         };
-        let call = GhCall(&args);
+        let Ok(call) = GhCall::of(&args) else {
+            return Ok(Advice::default());
+        };
         let Some(Written { place, source }) = call.written() else {
             return Ok(Advice::default());
         };

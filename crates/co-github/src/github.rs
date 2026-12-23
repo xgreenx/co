@@ -12,6 +12,7 @@ pub mod gh;
 mod graphql;
 mod listed;
 pub mod login;
+mod pause;
 mod process;
 pub mod pull_request;
 pub(crate) mod rest;
