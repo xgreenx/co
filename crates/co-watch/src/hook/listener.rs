@@ -1,7 +1,9 @@
 //! The listener: it takes each connection the tunnel opens, checks its request in order, and hands a signed delivery's
-//! event to the daemon.
+//! event to the daemon. Where it had no room for a connection or a body, the time of a request ran out, or the daemon
+//! did not take an event, it tells the daemon that a delivery may have failed.
 
-use crate::event::GitHubRoute;
+use crate::event::{GitHubRoute, MissedRoute};
+use crate::hook::counts::Counts;
 use crate::hook::delivery::{Delivery, Kind};
 use crate::hook::payload::Payload;
 use crate::hook::refused::{Refused, Status};
@@ -12,6 +14,7 @@ use lru::LruCache;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::num::NonZeroUsize;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -39,6 +42,7 @@ pub struct Listener<D> {
     handed: Handed,
     slots: Slots,
     bodies: Bodies,
+    counts: Counts,
 }
 
 impl<D: Daemon + Sync> Listener<D> {
@@ -50,6 +54,7 @@ impl<D: Daemon + Sync> Listener<D> {
             handed: Handed::default(),
             slots: Slots::default(),
             bodies: Bodies::default(),
+            counts: Counts::default(),
         }
     }
 
@@ -57,7 +62,7 @@ impl<D: Daemon + Sync> Listener<D> {
     pub fn listen(&self) -> io::Error {
         match TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)) {
             Ok(listener) => {
-                tracing::info!(port = PORT, "co hook-listen: listening");
+                tracing::info!(port = PORT, "co webhook: listening");
                 self.serve(&listener)
             }
             Err(e) => e,
@@ -66,43 +71,69 @@ impl<D: Daemon + Sync> Listener<D> {
 
     /// Serves `listener` until accepting fails, each connection on its own thread, at most [`CONNECTIONS`] at once.
     pub fn serve(&self, listener: &TcpListener) -> io::Error {
+        // One place: what comes while the daemon is told is told it once more.
+        let (missing, missed) = mpsc::sync_channel(1);
         thread::scope(|scope| {
-            loop {
-                let slot = self.slots.take();
+            scope.spawn(|| self.counts.write());
+            scope.spawn(move || self.tell(&missed));
+            let ended = loop {
+                let (slot, waited) = self.slots.take();
+                if waited {
+                    let _ = missing.try_send(());
+                }
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        let missing = missing.clone();
                         scope.spawn(move || {
-                            self.answer(stream);
+                            self.answer(stream, &missing);
                             drop(slot);
                         });
                     }
                     Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => drop(slot),
-                    Err(e) => return e,
+                    Err(e) => break e,
                 }
-            }
+            };
+            drop(missing);
+            self.counts.end();
+            ended
         })
     }
 
-    /// Reads one request off `stream` and answers it.
-    fn answer(&self, stream: TcpStream) {
+    /// Tells the daemon at each of `missed` that GitHub may hold a failed delivery. A daemon that is down asks GitHub
+    /// at its start.
+    fn tell(&self, missed: &Receiver<()>) {
+        for () in missed {
+            if ask::<MissedRoute>(&self.daemon, &(), HAND_OFF).is_err() {
+                self.counts.add("missed deliveries untold");
+            }
+        }
+    }
+
+    /// Reads one request off `stream` and answers it; `missing` hears of one GitHub is to send again.
+    fn answer(&self, stream: TcpStream, missing: &SyncSender<()>) {
         let accepted = Instant::now();
         let mut connection = Connection::new(stream, accepted + HEAD_DEADLINE);
         let status = match self.take(&mut connection, accepted) {
             Ok(status) => status,
             Err(refused) => {
-                tracing::warn!(reason = %refused, "co hook-listen: refused a request");
+                if refused.missed() {
+                    let _ = missing.try_send(());
+                }
+                match refused.counted() {
+                    Some(reason) => self.counts.add(reason),
+                    None => tracing::warn!(reason = %refused, "co webhook: refused a request"),
+                }
                 refused.status()
             }
         };
-        if let Err(e) = connection.answer(status.answer()) {
-            tracing::warn!(error = %e, "co hook-listen: the answer was not written");
+        if connection.answer(status.answer()).is_err() {
+            self.counts.add("answer not written");
         }
     }
 
     /// The checks in order: the head within [`HEAD_DEADLINE`] of `accepted`; a POST to `/github`; a length within the
     /// cap; a signature; the body within what [`BODIES`](crate::hook::BODIES) leaves, within [`READ_DEADLINE`] and
-    /// its signature checked in constant time; only then the
-    /// event's kind, the delivery's id and the body's JSON.
+    /// its signature checked in constant time; only then the event's kind, the delivery's id and the body's JSON.
     fn take(&self, connection: &mut Connection, accepted: Instant) -> Result<Status, Refused> {
         let head = Head::read(connection)?;
         connection.until(accepted + READ_DEADLINE);
@@ -123,24 +154,24 @@ impl<D: Daemon + Sync> Listener<D> {
             return Err(Refused::Forged);
         }
         let Ok(kind) = kind else {
-            tracing::info!("co hook-listen: a ping or an unwatched event, signed; nothing to hand on");
+            tracing::info!("co webhook: a ping or an unwatched event, signed; nothing to hand on");
             return Ok(Status::Accepted);
         };
         let delivery = delivery.and_then(Result::ok).ok_or(Refused::NoDelivery)?;
         let Some(claim) = self.handed.claim(&delivery) else {
-            tracing::info!(%delivery, "co hook-listen: a redelivery, handed on already");
+            tracing::info!(%delivery, "co webhook: a redelivery, handed on already");
             return Ok(Status::Accepted);
         };
         let event = serde_json::from_slice::<Payload>(&body)?.event(delivery, kind);
         drop(body);
         drop(reserved);
         let Some(event) = event else {
-            tracing::warn!(%kind, "co hook-listen: a signed delivery without what its kind names; nothing to hand on");
+            tracing::warn!(%kind, "co webhook: a signed delivery without what its kind names; nothing to hand on");
             drop(claim);
             return Ok(Status::Accepted);
         };
         ask::<GitHubRoute>(&self.daemon, &event, HAND_OFF).map_err(Refused::Unanswered)?;
-        tracing::info!(delivery = %event.delivery, %kind, "co hook-listen: handed a delivery to the daemon");
+        tracing::info!(delivery = event.delivery.as_ref().map(display), %kind, "co webhook: handed a delivery to the daemon");
         claim.keep();
         Ok(Status::Accepted)
     }
@@ -236,15 +267,16 @@ struct Slots {
 }
 
 impl Slots {
-    /// A slot, once fewer than [`CONNECTIONS`] are taken.
-    fn take(&self) -> Slot<'_> {
+    /// A slot, once fewer than [`CONNECTIONS`] are taken, and whether that took a wait.
+    fn take(&self) -> (Slot<'_>, bool) {
         let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let waited = *open >= CONNECTIONS;
         let mut open = self
             .freed
             .wait_while(open, |open| *open >= CONNECTIONS)
             .unwrap_or_else(PoisonError::into_inner);
         *open += 1;
-        Slot(self)
+        (Slot(self), waited)
     }
 }
 

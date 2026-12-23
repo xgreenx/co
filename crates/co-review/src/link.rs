@@ -1,10 +1,9 @@
-//! `co pr link`, `hold`, `tag` and `untag`: a PR joins its task under its author, waits on another PR's merge, or
-//! carries an importance whose review groups join its paths'.
+//! `co pr link` and `tag`: a PR joins its task under its author, or carries an importance whose review groups join its
+//! paths'.
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, DEVELOPER, GateName, Group, MANAGER, PrHeld, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal,
-    TEAM_LEAD,
+    Account, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, TEAM_LEAD,
 };
 use co_github::PullRequest;
 use co_store::roster::{FOLDER, Roster};
@@ -104,7 +103,7 @@ impl Company<'_> {
                 return Ok(Linked { task, routed: false });
             }
             link.from.links(&link.pr)?;
-            self.unstacked(task_id, link)?;
+            self.unstacked(link)?;
             let outside = link.pr.outside();
             if !outside {
                 let tags: Vec<Group> = task
@@ -242,42 +241,6 @@ impl Company<'_> {
         Ok(())
     }
 
-    /// Holds `pr`, an open PR of `task_id`, back from its merge until `until` settles, for the task's team lead or
-    /// manager: a landing order across repos, or onto a base only the owner's account moves, that stacking cannot
-    /// express. `until` is a PR an open task links, neither `pr` nor held itself; the hold ends once it settles or no
-    /// open task links it, so every hold ends.
-    pub fn hold(&mut self, task_id: &str, pr: &PullRequestRef, until: &PullRequestRef) -> Result<Task, CompanyError> {
-        let store = self.store;
-        store.write(|write| {
-            let task = write.load(task_id)?;
-            self.member(&task, &[TEAM_LEAD, MANAGER])?;
-            let (url, first) = (pr.to_string(), until.to_string());
-            if !task.prs.contains_key(&url) || task.settled.contains_key(&url) {
-                return Err(Refusal::new(format!("{url} is no open PR of {task_id}.")).into());
-            }
-            if first == url {
-                return Err(Refusal::new(format!("{url} waits on itself; name the PR that lands first.")).into());
-            }
-            let listing = write.tasks()?;
-            let Some(owner) = listing.task_of(&first).filter(|owner| owner.open()) else {
-                return Err(Refusal::new(format!(
-                    "{first} is not linked to an open task, so nothing reads when it settles; link it first."
-                ))
-                .into());
-            };
-            if owner.settled.contains_key(&first) {
-                return Err(Refusal::new(format!("{first} has already settled; merge {url}.")).into());
-            }
-            if let Some(then) = owner.holds.get(&first) {
-                return Err(Refusal::new(format!(
-                    "{first} is held until {then}; hold {url} until {then} instead."
-                ))
-                .into());
-            }
-            self.append(write, task_id, PrHeld { url, until: first }.into(), None)
-        })
-    }
-
     /// Tags an open PR with an importance of routing.toml, for its task's team lead: that importance's review groups
     /// join the ones its paths name, refused where only the PR's author could give one. A tag it carries
     /// writes nothing.
@@ -351,7 +314,7 @@ impl Company<'_> {
     /// Refused where only the owner's account moves a base in the PR's repo and the repo's opener account opened it on
     /// another base than the default branch: nothing would ever retarget it. The owner and outside authors move their
     /// own.
-    fn unstacked(&self, task_id: &str, link: &Link) -> Result<(), Refusal> {
+    fn unstacked(&self, link: &Link) -> Result<(), Refusal> {
         let pr = &link.pr;
         let repo = pr.reference.repo.as_str();
         if let Some(default) = &link.default
@@ -360,8 +323,8 @@ impl Company<'_> {
         {
             return Err(Refusal::new(format!(
                 "{url} is based on {base}, and only {OWNER}'s account moves a base in {repo}, so nothing is stacked \
-                 there: open it from {default}; the team lead orders its merge after another PR with co pr hold \
-                 {task_id} {url} --until <that PR>.",
+                 there: open it from {default}; while another PR lands before it, it stays a \
+                 draft (gh pr ready --undo {url}).",
                 url = pr.reference,
                 base = pr.base,
             )));

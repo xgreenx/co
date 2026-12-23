@@ -1,1 +1,0 @@
-{"type": "object", "required": ["ask", "notes"], "properties": {"ask": {"type": "string"}, "notes": {"type": "array", "maxItems": 3, "items": {"type": "object", "required": ["id", "answers"], "properties": {"id": {"type": "string"}, "answers": {"type": "string"}}}}}}

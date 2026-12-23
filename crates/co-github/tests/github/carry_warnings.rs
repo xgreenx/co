@@ -1,18 +1,28 @@
-//! The warnings `Carry` logs where GitHub's answer shows no carry.
+//! What `Carry` answers and logs where GitHub shows no carry, and where it does not answer.
+
+use std::time::Duration;
 
 use co_core::{Decision, Verdict};
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, opened};
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Carry, Known};
 use tempfile::TempDir;
 
-/// A merge at the head of a PR GitHub answers it does not hold carries nothing, and the log names the PR and the commit. Break: `chain`
+/// GitHub holding the PR and no compare.
+fn held() -> FakeGitHub {
+    let mut github = FakeGitHub::new();
+    let pr = opened(URL.parse().expect("a PR"), HEAD);
+    github.prs.insert(URL.to_owned(), pr);
+    github
+}
+
+/// A merge GitHub answers it has no compare of carries nothing, and the log names the PR and the commit. Break: `chain`
 /// carrying nothing with no warning.
 #[test]
-fn a_merge_on_a_pr_github_does_not_hold_carries_nothing_and_warns() {
+fn a_merge_github_has_no_compare_of_carries_nothing_and_warns() {
     let cache = TempDir::new().expect("a folder");
-    let mut github = FakeGitHub::new();
+    let mut github = held();
     github
         .parents_of
         .insert(HEAD.into(), vec!["a".repeat(40), "b".repeat(40)]);
@@ -25,12 +35,12 @@ fn a_merge_on_a_pr_github_does_not_hold_carries_nothing_and_warns() {
     );
 }
 
-/// A PR GitHub answers it does not hold counts a verdict given at another commit for nothing, and says so naming the PR, both
-/// commits and the error. Break: `kept` turning the failure into no with no warning.
+/// A PR GitHub answers it has no compare of counts a verdict given at another commit for nothing, and says so naming the
+/// PR, both commits and the error. Break: `kept` turning the failure into no with no warning.
 #[test]
-fn a_pr_github_does_not_hold_counts_the_verdict_for_nothing_and_warns() {
+fn a_pr_github_has_no_compare_of_counts_the_verdict_for_nothing_and_warns() {
     let cache = TempDir::new().expect("a folder");
-    let github = FakeGitHub::new();
+    let github = held();
     let given = "b".repeat(40);
     let verdict = Verdict {
         sha: Some(given.clone()),
@@ -44,4 +54,20 @@ fn a_pr_github_does_not_hold_counts_the_verdict_for_nothing_and_warns() {
         said.contains("co_github::Carry::kept") && said.contains(URL) && said.contains(HEAD) && said.contains(&given),
         "{said}"
     );
+}
+
+/// A `gh` that hangs told nothing of the PR, so whether the verdict counts is an error, not a no. Break: `answered`
+/// taking a call that ran out of time for GitHub's answer.
+#[test]
+fn a_gh_that_hangs_does_not_tell_whether_a_verdict_counts() {
+    let cache = TempDir::new().expect("a folder");
+    let script = ScriptedGh::new(&[Answer::hung(30)]);
+    let github = script.gh().with_deadline(Duration::from_millis(300));
+    let verdict = Verdict {
+        sha: Some("b".repeat(40)),
+        base_sha: Some("c".repeat(40)),
+        ..verdict_of("reviewer", Decision::Approve)
+    };
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+    carry.kept(URL, HEAD, &verdict).expect_err("gh did not answer");
 }

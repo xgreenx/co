@@ -1,26 +1,29 @@
 //! The live `GitHub`: `gh`, each call bounded by a deadline.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::{PrState, PullRequestRef, Repo, Sha};
+use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
+use serde::de::IgnoredAny;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
-use crate::github::graphql::{ActivityRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw};
-use crate::github::listed::{Listed, NewestPr, ViewedPr};
+use crate::github::graphql::{
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
+};
+use crate::github::listed::{Listed, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
-    Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, RunJob,
-    Runs, Side, Standing, Written,
+    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository,
+    Review, Runs, Side, Standing, Written,
 };
 use crate::github::{ByPr, GitHub, Merger, Result};
 
@@ -169,11 +172,12 @@ impl GitHub for Gh {
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
-        Ok(self
-            .api
-            .pull_requests::<ChecksRaw>(prs)?
+        let read = self.api.pull_requests::<ChecksRaw>(prs)?;
+        let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
+        let refused = self.api.refused_runs(&failed)?;
+        Ok(read
             .into_iter()
-            .filter_map(|(pr, raw)| Some((pr, Ci::of(raw)?)))
+            .filter_map(|(pr, raw)| Some((pr, Ci::of(raw, &refused)?)))
             .collect())
     }
 
@@ -220,6 +224,15 @@ impl GitHub for Gh {
         Ok(self
             .api
             .pull_requests::<StateRaw>(prs)?
+            .into_iter()
+            .map(|(pr, raw)| (pr, raw.into()))
+            .collect())
+    }
+
+    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
+        Ok(self
+            .api
+            .pull_requests::<BaseRaw>(prs)?
             .into_iter()
             .map(|(pr, raw)| (pr, raw.into()))
             .collect())
@@ -329,15 +342,19 @@ impl GitHub for Gh {
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
         let reviews: Vec<Review> = self
             .api
-            .list(&format!("repos/{}/pulls/{}/reviews", pr.repo, pr.number))?;
+            .list(&format!("repos/{}/pulls/{}/reviews?per_page=100", pr.repo, pr.number))?;
         Ok(reviews.into_iter().map(GitHubReview::from).collect())
     }
 
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
         let comments: Vec<Comment> = self
             .api
-            .list(&format!("repos/{}/issues/{}/comments", pr.repo, pr.number))?;
+            .list(&format!("repos/{}/issues/{}/comments?per_page=100", pr.repo, pr.number))?;
         Ok(comments.into_iter().map(Note::from).collect())
+    }
+
+    fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool> {
+        Ok(self.api.rest::<WrittenBy>(&posted.route(pr))?.inside())
     }
 
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText> {
@@ -355,9 +372,9 @@ impl GitHub for Gh {
             texts.add(ours, &text);
         }
         for route in [
-            format!("{issue}/comments"),
-            format!("{pull}/reviews"),
-            format!("{pull}/comments"),
+            format!("{issue}/comments?per_page=100"),
+            format!("{pull}/reviews?per_page=100"),
+            format!("{pull}/comments?per_page=100"),
         ] {
             for written in self.api.list::<Written>(&route)? {
                 texts.add(written.ours(), written.body.as_deref().unwrap_or_default());
@@ -380,6 +397,19 @@ impl GitHub for Gh {
             .pages(&format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"))?;
         let runs = pages.into_iter().flat_map(|page| page.workflow_runs);
         Ok(runs.map(ActionsRun::from).collect())
+    }
+
+    fn run_stand(&self, run: &RunRef) -> Result<RunStand> {
+        let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
+        let ended = self.api.rest::<rest::Run>(&route)?.ended();
+        let waits = ended.is_none()
+            && !self
+                .api
+                .rest::<Vec<IgnoredAny>>(&format!("{route}/pending_deployments"))?
+                .is_empty();
+        // Read last, so an approval given since the run was read is in it.
+        let answers = self.api.rest::<Vec<Approval>>(&format!("{route}/approvals"))?;
+        Ok(RunStand::of(ended, waits, answers))
     }
 
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>> {
@@ -469,41 +499,5 @@ impl GitHub for Gh {
 
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText> {
         self.api.rest(&format!("repos/{}/issues/{}", issue.repo, issue.number))
-    }
-
-    fn job_steps(&self, repo: &Repo, job: u64) -> Result<BTreeMap<String, String>> {
-        let steps = self
-            .api
-            .rest::<RunJob>(&format!("repos/{repo}/actions/jobs/{job}"))?
-            .steps;
-        let mut named = BTreeMap::new();
-        for step in steps {
-            if named.contains_key(&step.name) {
-                return Err(GitHubError::Shape {
-                    what: format!("the steps of job {job} in {repo}"),
-                    answer: format!("two steps named {}", step.name),
-                });
-            }
-            named.insert(step.name, step.conclusion.unwrap_or_default());
-        }
-        Ok(named)
-    }
-
-    /// `gh pr list --app` would search, and a search of a repo the account cannot reach answers an empty list.
-    fn newest_prs(&self, repo: &Repo) -> Result<Vec<ListedPr>> {
-        let fields = "url,author,headRefOid,files,state,createdAt,mergedAt";
-        let found: Vec<NewestPr> = self.api.json(&[
-            "pr",
-            "list",
-            "-R",
-            repo.as_str(),
-            "--state",
-            "all",
-            "--limit",
-            "100",
-            "--json",
-            fields,
-        ])?;
-        found.into_iter().map(ListedPr::try_from).collect()
     }
 }

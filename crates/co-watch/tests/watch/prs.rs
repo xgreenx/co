@@ -105,11 +105,13 @@ impl Board {
     /// GitHub announces `kind` on the task's repo, naming a PR by `number` or by `head`.
     fn hears(&self, kind: Kind, number: Option<u64>, head: Option<&str>) {
         self.prs.hear(&GitHubEvent {
-            delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+            delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
             kind,
             repo: REPO.parse().expect("a repo"),
             number,
             head: head.map(|head| head.parse().expect("a sha")),
+            outside: None,
+            going: false,
         });
     }
 

@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PrState, PullRequestRef, Sha, company};
+use co_core::{AskedMethod, At, PrState, PullRequestRef, company};
 use indexmap::IndexSet;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::github::graphql::Author;
 use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
@@ -29,7 +30,10 @@ pub enum Association {
     Member,
     /// It was invited to it.
     Collaborator,
-    /// Any other, such as `CONTRIBUTOR` or `NONE`.
+    /// A commit of its is in the repository. GitHub says the same of a member who shows the membership to nobody,
+    /// wherever the reader is not one.
+    Contributor,
+    /// Any other, such as `NONE`.
     #[default]
     #[serde(other)]
     Outside,
@@ -38,7 +42,72 @@ pub enum Association {
 impl Association {
     /// Whether it is one of the repository's own people's: a note from anyone else asks the company for nothing.
     pub fn inside(self) -> bool {
-        self != Self::Outside
+        matches!(self, Self::Owner | Self::Member | Self::Collaborator)
+    }
+}
+
+/// Who wrote a review or a comment, as the REST API and a webhook name them.
+#[derive(Debug, Default, Deserialize)]
+pub struct WrittenBy {
+    /// None for a deleted account.
+    pub(crate) user: Option<Author>,
+    author_association: Option<Association>,
+}
+
+impl WrittenBy {
+    /// Its tie to the repository.
+    pub(crate) fn association(&self) -> Association {
+        self.author_association.unwrap_or_default()
+    }
+
+    /// Whether it is one of the repository's own people or our App; not for an author GitHub doesn't name. GitHub calls
+    /// our App, through which the members write, no member of the repository.
+    pub fn inside(&self) -> bool {
+        self.association().inside() || self.user.as_ref().is_some_and(|user| user.login.is_app())
+    }
+
+    /// Whether GitHub marks it a bot.
+    pub fn bot(&self) -> bool {
+        self.user.as_ref().is_some_and(Author::bot)
+    }
+
+    /// GitHub's number of a contributor's account, who may be a member that shows the membership to nobody.
+    pub fn contributor(&self) -> Option<u64> {
+        let user = self.user.as_ref()?;
+        user.id.filter(|_| self.association() == Association::Contributor)
+    }
+}
+
+/// What an account wrote on a pull request, by GitHub's number for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PostId {
+    /// A comment on the conversation.
+    Comment(u64),
+    /// A comment on a line of the change.
+    Inline(u64),
+    /// A review.
+    Review(u64),
+}
+
+impl PostId {
+    /// Its link on `pr`.
+    pub fn on(self, pr: &PullRequestRef) -> String {
+        match self {
+            Self::Comment(id) => format!("{pr}#issuecomment-{id}"),
+            Self::Inline(id) => format!("{pr}#discussion_r{id}"),
+            Self::Review(id) => format!("{pr}#pullrequestreview-{id}"),
+        }
+    }
+
+    /// Where the REST API reads it on `pr`.
+    pub(crate) fn route(self, pr: &PullRequestRef) -> String {
+        let PullRequestRef { repo, number } = pr;
+        match self {
+            Self::Comment(id) => format!("repos/{repo}/issues/comments/{id}"),
+            Self::Inline(id) => format!("repos/{repo}/pulls/comments/{id}"),
+            Self::Review(id) => format!("repos/{repo}/pulls/{number}/reviews/{id}"),
+        }
     }
 }
 
@@ -94,25 +163,6 @@ impl PullRequest {
     }
 }
 
-/// A PR of a repo's list, with the paths it changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedPr {
-    /// The PR's repo and number.
-    pub reference: PullRequestRef,
-    /// Who opened it.
-    pub author: Login,
-    /// Its head commit.
-    pub head_sha: Sha,
-    /// The paths it changes.
-    pub files: Vec<String>,
-    /// Open, merged or closed.
-    pub state: PrState,
-    /// When GitHub opened it.
-    pub opened: At,
-    /// When it merged; None unless it did.
-    pub merged: Option<At>,
-}
-
 /// Whether a PR's merge button works now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeState {
@@ -142,15 +192,20 @@ pub struct MergeMethods {
 }
 
 impl MergeMethods {
-    /// How a PR lands where the company asks for `asked`: a squash only where the repo allows one; a rebase where it
-    /// allows one and GitHub can rebase the branch, else a merge commit, else a squash. None where it allows none.
+    /// How a PR lands where the company asks for `asked`: a squash or a merge commit only where the repo allows one; a
+    /// rebase where it allows one and GitHub can rebase the branch, else a merge commit, else a squash. None where it
+    /// allows none.
     pub fn choose(self, asked: AskedMethod, rebaseable: bool) -> Option<MergeMethod> {
         let squash = self.squash.then_some(MergeMethod::Squash);
-        if asked == AskedMethod::Squash {
-            return squash;
+        let merge = self.merge.then_some(MergeMethod::Merge);
+        match asked {
+            AskedMethod::Squash => squash,
+            AskedMethod::Merge => merge,
+            AskedMethod::Rebase => {
+                let rebase = (self.rebase && rebaseable).then_some(MergeMethod::Rebase);
+                rebase.or(merge).or(squash)
+            }
         }
-        let rebase = (self.rebase && rebaseable).then_some(MergeMethod::Rebase);
-        rebase.or(self.merge.then_some(MergeMethod::Merge)).or(squash)
     }
 }
 
@@ -241,9 +296,16 @@ pub struct GitHubReview {
     pub bot: bool,
     /// GitHub's id, in the order reviews are made.
     pub id: u64,
+    /// When it was submitted; none for one still pending.
+    pub at: Option<At>,
 }
 
 impl GitHubReview {
+    /// Whether the owner approved with it: his own word, neither an agent's under his login nor one he dismissed.
+    pub fn owner_approves(&self) -> bool {
+        self.author == OWNER_LOGIN && self.state == ReviewState::Approved && !self.from_agent()
+    }
+
     /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.
     pub fn from_agent(&self) -> bool {
         self.author == BOT_LOGIN || (self.author == OWNER_LOGIN && FirstLine::of(&self.body).signed_by_agent())
@@ -547,6 +609,15 @@ impl Head {
     pub fn stacked_on(&self, branch: &str) -> bool {
         self.state == PrState::Open && (self.base == branch || self.deleted_base.as_deref() == Some(branch))
     }
+}
+
+/// The branch a PR merges into, and the commit at its tip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    /// The branch.
+    pub branch: String,
+    /// Its tip.
+    pub tip: String,
 }
 
 /// How a PR settled on GitHub.

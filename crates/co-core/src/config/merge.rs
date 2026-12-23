@@ -8,7 +8,7 @@ use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use super::approvals::{Gate, GateName, GateRow};
-use crate::company::OWNER_WORD;
+use crate::company::{OWNER_WORD, role_or_owner};
 use crate::globs::Globs;
 use crate::subject::{Repo, RepoError};
 
@@ -26,6 +26,7 @@ impl TryFrom<String> for Account {
     type Error = UnknownWord;
 
     fn try_from(word: String) -> Result<Account, UnknownWord> {
+        let word = role_or_owner(word);
         match word.as_str() {
             "app" => Ok(Account::App),
             OWNER_WORD => Ok(Account::Owner),
@@ -48,6 +49,7 @@ impl TryFrom<String> for MergedBy {
     type Error = UnknownWord;
 
     fn try_from(word: String) -> Result<MergedBy, UnknownWord> {
+        let word = role_or_owner(word);
         match word.as_str() {
             "company" => Ok(MergedBy::Company),
             OWNER_WORD => Ok(MergedBy::Owner),
@@ -72,6 +74,8 @@ pub enum AskedMethod {
     Rebase,
     /// One commit of the whole change.
     Squash,
+    /// A merge commit, which keeps each commit of the branch as it is.
+    Merge,
 }
 
 impl fmt::Display for AskedMethod {
@@ -79,6 +83,7 @@ impl fmt::Display for AskedMethod {
         f.write_str(match self {
             AskedMethod::Rebase => "rebase",
             AskedMethod::Squash => "squash",
+            AskedMethod::Merge => "merge commit",
         })
     }
 }

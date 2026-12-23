@@ -9,6 +9,9 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use co_cli::cmd::daemon::Daemon;
+use co_cli::cmd::hook::settings::SettingsHook;
+use co_cli::cmd::hook::{Hook, HookArgs};
+use co_cli::cmd::shims::ShimsArgs;
 use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
 use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
@@ -34,7 +37,7 @@ fn env(vars: &[(&str, &Path)]) -> Env {
 #[test]
 fn a_company_tasks_folder_is_the_store_and_the_environment_names_the_session() {
     let suite = Suite::open().expect("a folder");
-    let env = env(&[("COMPANY_TASKS", suite.root()), ("HOME", suite.root())]);
+    let env = env(&[("CO_STORE", suite.root()), ("HOME", suite.root())]);
     let company = Company::new(&env, Build::compiled(), SystemClock);
     let store = company.reader().expect("the folder's store");
     assert_eq!(store.root(), suite.root());
@@ -45,10 +48,10 @@ fn a_company_tasks_folder_is_the_store_and_the_environment_names_the_session() {
     assert_eq!(company.session().expect("a session").id, "local_x");
 }
 
-/// A `COMPANY_TASKS` that is the company's own store, the main checkout's `.tasks`, or a folder inside it, by any link,
+/// A `CO_STORE` that is the company's own store, the main checkout's `.tasks`, or a folder inside it, by any link,
 /// names no session and opens no store, nor one that climbs by `..`; a copy beside it does both.
 ///
-/// Break: take the folder `COMPANY_TASKS` names as given, and the environment names the session on the company's
+/// Break: take the folder `CO_STORE` names as given, and the environment names the session on the company's
 /// store.
 #[test]
 fn a_company_tasks_folder_in_the_company_store_is_refused() {
@@ -74,33 +77,31 @@ fn a_company_tasks_folder_in_the_company_store_is_refused() {
         task.clone(),
         task.join("new").join("deeper"),
     ] {
-        let vars = env(&[("COMPANY_TASKS", named.as_path()), ("HOME", suite.root())]);
+        let vars = env(&[("CO_STORE", named.as_path()), ("HOME", suite.root())]);
         let company = Company::new(&vars, Build::at(&build), SystemClock);
         let refused = company.session().expect_err("no session on the company's store");
         assert!(
-            refused
-                .to_string()
-                .starts_with("COMPANY_TASKS names the company's store"),
+            refused.to_string().starts_with("CO_STORE names the company's store"),
             "{}: {refused}",
             named.display()
         );
         assert!(company.reader().is_err(), "{}", named.display());
     }
     let climbs = copy.join("..").join("main").join(".tasks");
-    let vars = env(&[("COMPANY_TASKS", climbs.as_path()), ("HOME", suite.root())]);
+    let vars = env(&[("CO_STORE", climbs.as_path()), ("HOME", suite.root())]);
     let company = Company::new(&vars, Build::at(&build), SystemClock);
     let refused = company.session().expect_err("no session on a path that climbs");
     assert!(
         refused.to_string().ends_with("name the folder without `..`"),
         "{refused}"
     );
-    let vars = env(&[("COMPANY_TASKS", copy.as_path()), ("HOME", suite.root())]);
+    let vars = env(&[("CO_STORE", copy.as_path()), ("HOME", suite.root())]);
     let company = Company::new(&vars, Build::at(&build), SystemClock);
     assert_eq!(company.session().expect("a session").id, "local_x");
     assert_eq!(company.reader().expect("the copy's store").root(), copy);
 }
 
-/// A binary of the sample's settings opens the store `COMPANY_TASKS` names and no company's own.
+/// A binary of the sample's settings opens the store `CO_STORE` names and no company's own.
 ///
 /// Break: open the main checkout's store whatever the settings, and the sample's owner reads and writes its rows.
 #[test]
@@ -120,7 +121,7 @@ fn a_binary_of_the_sample_opens_no_company_s_store() {
         .map(|_| ())
         .expect_err("no daemon of a company");
     assert!(refused.to_string().contains("the sample's settings"), "{refused}");
-    let vars = env(&[("COMPANY_TASKS", suite.root()), ("HOME", suite.root())]);
+    let vars = env(&[("CO_STORE", suite.root()), ("HOME", suite.root())]);
     let company = Company::new(&vars, Build::compiled(), SystemClock);
     assert_eq!(company.reader().expect("the copy's store").root(), suite.root());
 }
@@ -143,7 +144,7 @@ impl CliCommand for Logs {
     }
 }
 
-/// A copy `COMPANY_TASKS` names that holds a link to a folder of the company's store names the session, as any copy
+/// A copy `CO_STORE` names that holds a link to a folder of the company's store names the session, as any copy
 /// does, but its writes land only in itself: the write through the link is refused and the company's staff log keeps
 /// what it held.
 ///
@@ -166,7 +167,7 @@ fn a_copy_s_write_through_a_link_into_the_company_store_is_refused() {
     let staff = store.join(FOLDER).join("events.jsonl");
     let held = fs::read_to_string(&staff).expect("the company's staff log");
     symlink(store.join(FOLDER), copy.join(FOLDER)).expect("a link to the company's staff folder");
-    let vars = env(&[("COMPANY_TASKS", copy.as_path()), ("HOME", suite.root())]);
+    let vars = env(&[("CO_STORE", copy.as_path()), ("HOME", suite.root())]);
     let mut out = Vec::new();
     let mut ctx = Context {
         company: Company::new(&vars, Build::at(&build), SystemClock),
@@ -183,13 +184,46 @@ fn a_copy_s_write_through_a_link_into_the_company_store_is_refused() {
     assert_eq!(fs::read_to_string(&staff).expect("the company's staff log"), held);
 }
 
+/// A company without `app.toml` has no App: `co hook settings` prints no git settings, and `co shims` asks for none
+/// and for no gh shim. With the file both do. Break: leave the file out of either command.
 #[test]
-fn without_a_company_tasks_folder_the_variable_names_no_session() {
+fn a_company_without_an_app_is_asked_for_none_of_its_settings() {
+    let suite = Suite::open().expect("a folder");
+    let build = suite.root().join("build");
+    fs::create_dir_all(&build).expect("a build folder");
+    let vars = env(&[("HOME", suite.root())]);
+    let said = |args: Option<HookArgs>| {
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&vars, Build::at(&build), SystemClock),
+            out: &mut out,
+        };
+        let code = match args {
+            Some(hook) => ctx.run(hook),
+            None => ctx.run(ShimsArgs::Shims),
+        };
+        assert_eq!(code.expect("an answer"), ExitCode::SUCCESS);
+        String::from_utf8(out).expect("text")
+    };
+    let settings = || said(Some(HookArgs::Hook(Hook::Settings(SettingsHook {}))));
+    assert_eq!(said(None), "");
+    assert!(!settings().contains("GIT_CONFIG_COUNT"), "{}", settings());
+
+    fs::write(build.join("app.toml"), "no = [toml").expect("a file that does not read");
+
+    let shims = said(None);
+    assert!(shims.contains("differ from co's at GIT_CONFIG_COUNT"), "{shims}");
+    assert!(shims.contains("so PATH stays as it is"), "{shims}");
+    assert!(settings().contains("GIT_CONFIG_COUNT"), "{}", settings());
+}
+
+#[test]
+fn without_a_store_folder_the_variable_names_no_session() {
     let suite = Suite::open().expect("a folder");
     let empty = Path::new("");
     for env in [
         env(&[("HOME", suite.root())]),
-        env(&[("HOME", suite.root()), ("COMPANY_TASKS", empty)]),
+        env(&[("HOME", suite.root()), ("CO_STORE", empty)]),
     ] {
         let company = Company::new(&env, Build::compiled(), SystemClock);
         let named = company.session().ok().map(|session| session.id.clone());
@@ -201,6 +235,25 @@ fn without_a_company_tasks_folder_the_variable_names_no_session() {
         let refused = company.reader().map(|_| ()).expect_err("the company's store is meant");
         assert!(refused.to_string().contains("opens no company's store"), "{refused}");
     }
+}
+
+/// A copy named by `COMPANY_TASKS` alone is read, and `CO_STORE` goes before it. Break: read one of the names.
+#[test]
+fn a_copy_goes_by_either_name() {
+    let suite = Suite::open().expect("a folder");
+    let copy = suite.root().join("copy");
+    fs::create_dir_all(&copy).expect("a folder");
+    let climbs = suite.root().join("..");
+    let read = |vars: &[(&str, &Path)]| {
+        let env = env(vars);
+        let company = Company::new(&env, Build::compiled(), SystemClock);
+        company.reader().map(|_| ()).map_err(|refused| refused.to_string())
+    };
+    let home = ("HOME", suite.root());
+    assert_eq!(read(&[home, ("COMPANY_TASKS", &copy)]), Ok(()));
+    assert_eq!(read(&[home, ("COMPANY_TASKS", &climbs), ("CO_STORE", &copy)]), Ok(()));
+    let refused = read(&[home, ("COMPANY_TASKS", &climbs)]).expect_err("it climbs");
+    assert!(refused.contains("name the folder without `..`"), "{refused}");
 }
 
 #[test]
@@ -331,7 +384,7 @@ impl CliCommand for Opens {
 #[test]
 fn the_store_stamps_its_events_by_the_company_s_clock() {
     let suite = Suite::open().expect("a folder");
-    let env = env(&[("COMPANY_TASKS", suite.root()), ("HOME", suite.root())]);
+    let env = env(&[("CO_STORE", suite.root()), ("HOME", suite.root())]);
     let mut out = Vec::new();
     let mut ctx = Context {
         company: Company::new(&env, Build::compiled(), Stopped),
@@ -379,11 +432,7 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
         .tempdir_in("/tmp")
         .expect("a short home");
     let path = std::env::var_os("PATH").expect("a PATH");
-    let vars = env(&[
-        ("COMPANY_TASKS", &tasks),
-        ("HOME", home.path()),
-        ("PATH", Path::new(&path)),
-    ]);
+    let vars = env(&[("CO_STORE", &tasks), ("HOME", home.path()), ("PATH", Path::new(&path))]);
     let mut out = Vec::new();
     let mut open = |title: &str| {
         let mut ctx = Context {

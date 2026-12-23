@@ -18,13 +18,13 @@ pub mod state;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use co_core::{PrState, PullRequestRef, Repo, Sha};
+use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -52,6 +52,8 @@ pub trait GitHub {
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
     /// Each PR's state and opener.
     fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>>;
+    /// The base branch of each PR, with its tip.
+    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>>;
     /// How each PR merged or closed.
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>>;
     /// Every path the PR changes at its head, with the old path of each rename.
@@ -72,6 +74,8 @@ pub trait GitHub {
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>>;
     /// The comments on the PR's conversation, oldest first.
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>>;
+    /// Whether one of the repository's own people or our App wrote `posted` on `pr`, as GitHub tells this account.
+    fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool>;
     /// The texts of the PR by who wrote them: its title, description and change, which are its opener's, and the reviews
     /// and comments, the inline ones too.
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText>;
@@ -81,6 +85,8 @@ pub trait GitHub {
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>>;
+    /// Whether a run waits for a person's approval, who approved or rejected it, and how it ended.
+    fn run_stand(&self, run: &RunRef) -> Result<RunStand>;
     /// The id of each job of a run's latest attempt, which is its check run's.
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>>;
     /// Every attempt at every job of a run.
@@ -99,12 +105,6 @@ pub trait GitHub {
 
     /// What stands in the issue at `issue`, whose number a pull request could have.
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText>;
-
-    /// Each step of a job by name with its conclusion; two steps of one name are an error.
-    fn job_steps(&self, repo: &Repo, job: u64) -> Result<BTreeMap<String, String>>;
-
-    /// The repo's newest 100 PRs in every state, with the first 100 paths each changes.
-    fn newest_prs(&self, repo: &Repo) -> Result<Vec<ListedPr>>;
 }
 
 /// The one write to GitHub: a merge, on the login that makes it.

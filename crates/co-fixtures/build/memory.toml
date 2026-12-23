@@ -1,6 +1,2 @@
-# The curator's intake: its switches, its queue and the projects whose memory files it reads.
-[intake]
-live = false
+# Whether a note goes through `co memory propose` alone: a write into Claude's own memory folders is refused then.
 only_way = false
-queue = "company/memory/queue.jsonl"
-projects = ["-home-ada-company"]

@@ -36,7 +36,7 @@ use crate::python::Pattern;
 
 mod deliveries;
 
-pub use deliveries::Asked;
+pub use deliveries::{Asked, Signals, Waits};
 
 /// GitHub's API.
 pub const API: &str = "https://api.github.com";
@@ -310,6 +310,12 @@ impl AppConfig {
                 .map(|(owner, i)| (owner.to_lowercase(), i))
                 .collect(),
         })
+    }
+
+    /// Whether the company of `build` has an App: only a folder without `app.toml` says no, one that does not read
+    /// stays a company with an App.
+    pub fn named(build: &Build) -> bool {
+        !matches!(build.path().join("app.toml").try_exists(), Ok(false))
     }
 
     /// The config in `build`'s `app.toml`, as pinned where it pinned it.

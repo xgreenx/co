@@ -1,18 +1,72 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, RunEvent, RunStatus};
+use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, RunEvent, RunStand, RunStatus};
 
 use crate::{repo, sha};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// GitHub's page of one run, `id` at its `attempt`, of the branch `t9`.
+/// GitHub's page of one [`run`].
 fn listed(id: &str, attempt: &str) -> String {
+    format!(r#"{{"total_count": 1, "workflow_runs": [{}]}}"#, run(id, attempt))
+}
+
+/// GitHub's run `id` at its `attempt`, of the branch `t9`.
+fn run(id: &str, attempt: &str) -> String {
     format!(
-        r#"{{"total_count": 1, "workflow_runs": [{{"id": {id}, "html_url": "https://github.com/o/r/actions/runs/5", "path": ".github/workflows/ci.yml", "head_repository": {{"full_name": "O/r"}}, "head_branch": "t9", "head_sha": "{}", "event": "pull_request", "status": "completed", "conclusion": "success", "run_attempt": {attempt}, "run_started_at": "2026-12-18T10:00:00Z"}}]}}"#,
+        r#"{{"id": {id}, "html_url": "https://github.com/o/r/actions/runs/5", "path": ".github/workflows/ci.yml", "head_repository": {{"full_name": "O/r"}}, "head_branch": "t9", "head_sha": "{}", "event": "pull_request", "status": "completed", "conclusion": "success", "run_attempt": {attempt}, "run_started_at": "2026-12-18T10:00:00Z"}}"#,
         sha(HEAD)
     )
+}
+
+/// `Gh::run_stand` tells whether a run waits for a person, who answered, and how it ended.
+mod run_stand {
+    use super::*;
+
+    const ANSWERS: &str = r#"[{"state": "approved", "user": {"login": "ada", "type": "User"}, "environments": [{"name": "site"}]}, {"state": "rejected", "user": {"login": "bo", "type": "User"}, "environments": []}]"#;
+
+    /// Break: read `status` for the wait, and a run whose second approval is due reads as let go.
+    #[test]
+    fn a_run_waits_while_a_deployment_is_pending() {
+        for (pending, waits) in [(r#"[{"environment": {"name": "npm"}}]"#, true), ("[]", false)] {
+            let going = run("5", "1").replace(
+                r#""completed", "conclusion": "success""#,
+                r#""waiting", "conclusion": null"#,
+            );
+            let answers = [going.as_str(), pending, ANSWERS];
+            let script = ScriptedGh::new(&answers.map(Answer::ok));
+            let link = "https://github.com/o/r/actions/runs/5".parse().expect("a run");
+            let stand = RunStand {
+                waits,
+                approved: vec!["ada".to_owned()],
+                rejected: vec!["bo".to_owned()],
+                ended: None,
+            };
+            assert_eq!(script.gh().run_stand(&link).expect("the run"), stand);
+            let asked: Vec<String> = script.calls().iter().map(|argv| argv.concat()).collect();
+            for (asked, route) in asked
+                .iter()
+                .zip(["runs/5", "runs/5/pending_deployments", "runs/5/approvals"])
+            {
+                assert!(asked.contains(&format!("repos/o/r/actions/{route}")), "{asked}");
+            }
+        }
+    }
+
+    /// Break: ask an ended run what is pending.
+    #[test]
+    fn an_ended_run_waits_for_nobody() {
+        let ended = run("5", "1");
+        let answers = [ended.as_str(), "[]"];
+        let script = ScriptedGh::new(&answers.map(Answer::ok));
+        let link = "https://github.com/o/r/actions/runs/5".parse().expect("a run");
+        let stand = RunStand {
+            ended: Some(Conclusion::Success),
+            ..RunStand::default()
+        };
+        assert_eq!(script.gh().run_stand(&link).expect("the run"), stand);
+    }
 }
 
 /// `Gh::head_runs` lists every run Actions made at a commit, on every page.
@@ -91,28 +145,23 @@ mod head_runs {
     }
 }
 
-/// The jobs of a run and the steps of a job, whose reader learns why GitHub gave none.
+/// The jobs of a run, whose reader learns why GitHub gave none.
 mod jobs {
     use super::*;
 
     #[test]
     fn a_read_github_refuses_keeps_its_words() {
-        let refused = || Answer {
+        let script = ScriptedGh::new(&[Answer {
             stdout: String::new(),
             stderr: "gh: HTTP 502".into(),
             code: 1,
             hang: None,
-        };
-        let script = ScriptedGh::new(&[refused(), refused()]);
-        let gh = script.gh();
-        let jobs = gh.run_jobs(&repo("o/r"), 5).map(|_| ());
-        let steps = gh.job_steps(&repo("o/r"), 6).map(|_| ());
-        for read in [jobs, steps] {
-            assert!(
-                matches!(&read, Err(GitHubError::Failed { stderr, .. }) if stderr == "gh: HTTP 502"),
-                "{read:?}"
-            );
-        }
+        }]);
+        let jobs = script.gh().run_jobs(&repo("o/r"), 5);
+        assert!(
+            matches!(&jobs, Err(GitHubError::Failed { stderr, .. }) if stderr == "gh: HTTP 502"),
+            "{jobs:?}"
+        );
     }
 
     #[test]
@@ -145,19 +194,10 @@ mod jobs {
     }
 
     #[test]
-    fn a_job_of_another_shape_and_two_steps_of_one_name_fail() {
-        let script = ScriptedGh::new(&[
-            Answer::ok(r#"{"jobs": [{"id": 5, "status": "completed"}]}"#),
-            Answer::ok(
-                r#"{"id": 6, "name": "Tests", "status": "completed", "conclusion": "failure", "run_attempt": 1, "steps": [
-                    {"name": "Build", "conclusion": "success"}, {"name": "Build", "conclusion": "failure"}]}"#,
-            ),
-        ]);
-        let gh = script.gh();
-        let jobs = gh.run_jobs(&repo("o/r"), 5);
+    fn a_job_of_another_shape_fails() {
+        let script = ScriptedGh::new(&[Answer::ok(r#"{"jobs": [{"id": 5, "status": "completed"}]}"#)]);
+        let jobs = script.gh().run_jobs(&repo("o/r"), 5);
         assert!(matches!(jobs, Err(GitHubError::Shape { .. })), "{jobs:?}");
-        let steps = gh.job_steps(&repo("o/r"), 6);
-        assert!(matches!(steps, Err(GitHubError::Shape { .. })), "{steps:?}");
     }
 }
 

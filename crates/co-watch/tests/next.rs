@@ -2,18 +2,21 @@
 //! their head, and the PRs GitHub did not tell, on co-fixtures' staffed task, whose developer linked PR 9.
 
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use co_core::company::OWNER;
-use co_core::{At, Body, Config, Decision, PrSettled, PrState, TaskId, Verdict};
-use co_fixtures::github::{Batch, FakeGitHub, ci_at};
+use co_core::{At, Body, Config, Decision, PrSettled, PrState, Refusal, StaffLimits, TaskId, Verdict};
+use co_fixtures::github::{Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
-use co_github::{Carry, Ci, GitHub, Known, MergeMethods, MergeState, MergeStatus, RollupState};
+use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
+use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
-use co_messages::queue::Item;
+use co_messages::queue::{Item, OpenRoute};
+use co_store::queue::Queues;
 use co_store::task::{Carries, NoCarry};
-use co_watch::next::{Move, Next, NextError, Reads, Unknown, Unread};
+use co_watch::next::{Move, Next, NextError, NextRoute, Nexts, Reads, Unknown, Unread};
 use tempfile::TempDir;
 
 /// The head a merge of main made on top of [`HEAD`].
@@ -134,6 +137,8 @@ impl Carries for MainMerged {
     }
 
     fn hold(&mut self, _held: bool) {}
+
+    fn expect(&mut self, _: &[&str]) {}
 }
 
 /// An ask, or an unread message, from dev-4, `id`.
@@ -153,6 +158,7 @@ fn item(id: &str, ask: bool) -> Item {
             from,
             at,
             wake: Wake::Now,
+            quiet: false,
             landed: None,
         }
     }
@@ -346,6 +352,81 @@ fn a_pr_whose_carry_github_did_not_tell_is_unread() {
         .next("security-auditor", Some(&github), &mut carry)
         .expect("the moves");
     assert_eq!(next.moves, []);
+}
+
+/// A member's open items, the same for each member.
+struct Items(Vec<Item>);
+
+impl Answer<OpenRoute> for Items {
+    fn answer(&self, _: &Asking, (): ()) -> Result<Vec<Item>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+/// The daemon answers `co next` as a process with a carry of its own reads it, and compares two commits once: neither a
+/// second `co next` nor a `co queue` after it compares them again. Break: a new carry for each ask.
+#[test]
+fn a_second_ask_makes_no_compare() {
+    let desk = Desk::open();
+    let tip = "c".repeat(40);
+    for role in REQUIRED {
+        let read = Verdict {
+            base_sha: Some(tip.clone()),
+            ..verdict_of(role, Decision::Approve)
+        };
+        desk.write(role, read);
+    }
+    desk.self_review(MERGED);
+    let mut github = FakeGitHub {
+        compare_any: Some(Compare {
+            files: Vec::new(),
+            merge_base: String::new(),
+        }),
+        ..github(ci(MERGED, RollupState::Success, &[]))
+    };
+    github.add(URL, MERGED, &[]);
+    github.prs.get_mut(URL).expect("PR 9").base_sha = tip;
+    let github = Arc::new(github);
+    let cache = TempDir::new().expect("a folder");
+    let known = Known::new(cache.path());
+    let mut own = Carry::new(&*github, known.clone(), Carry::monotonic());
+    let alone = desk.next("manager", Some(&*github), &mut own).expect("the moves");
+    assert_eq!(
+        alone.moves,
+        [desk.on_pr(&format!("your merge, under {OWNER}'s window"))]
+    );
+
+    let compares = || {
+        let asked = github.asked.lock().expect("the reads");
+        asked.iter().filter(|one| matches!(one, Asked::Compare(..))).count()
+    };
+    let carry = Arc::new(KeptCarry::new(github.clone(), known));
+    let nexts = Nexts {
+        store: desk.folder.shared().clone(),
+        merge: desk.config.approvals.merge.clone(),
+        github: github.clone(),
+        carry: carry.clone(),
+        items: Arc::new(Items(vec![item("M-0008", true)])),
+    };
+    let queues = Queues {
+        store: desk.folder.shared().clone(),
+        carry,
+        limits: StaffLimits::default(),
+    };
+    let manager = Asking {
+        name: member_name("manager"),
+        member: "local_manager".parse().expect("a session"),
+        session: "local_manager".parse().expect("a session"),
+    };
+    let next = || Answer::<NextRoute>::answer(&nexts, &manager, ()).expect("the moves");
+    let before = compares();
+    let first = next();
+    assert_eq!((&first.moves, first.asks.len()), (&alone.moves, 1));
+    let after = compares();
+    assert!(after > before, "the first ask compares");
+    assert_eq!(next(), first);
+    assert!(queues.queue().expect("the queue").lines.is_empty());
+    assert_eq!(compares(), after);
 }
 
 /// A PR GitHub reports merged waits on co's sync, and one the task records settled is nobody's: neither is a move.

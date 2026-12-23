@@ -16,10 +16,10 @@ use co_store::store::Store;
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
+use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::heard::Heard;
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::post::{Conversation, GAP};
-use crate::cmd::hook::rules::ToolCall;
 use crate::cmd::hook::workplace::Workplace;
 
 /// What a hook's input brought: the call that returned, or a message or prompt.
@@ -206,11 +206,15 @@ impl Showable<'_> {
         Some(Showable::line(note))
     }
 
-    /// What the conversation reads of `note`: a member's words, named and quoted, so none takes them for the company's.
+    /// What the conversation reads of `note`: a member's words, named and quoted, so none takes them for the company's,
+    /// and how to say that they are wrong.
     fn line(note: &Note) -> String {
         format!(
-            "Note {}, from {} (a tip, no permission): \"{}\"",
-            note.id, note.by, note.form.text
+            "Note {id}, from {} (a tip, no permission): \"{}\"\nWrong or out of date? `co note recheck {id} --because \
+             \"<what is wrong>\"`: nobody is shown it until it is judged again.",
+            note.by,
+            note.form.text,
+            id = note.id,
         )
     }
 

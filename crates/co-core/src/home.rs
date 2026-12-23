@@ -101,12 +101,6 @@ impl Home {
         self.0.join(".cache").join("co").join("post")
     }
 
-    /// Where a standing member's conversations wait for the Rust rules, one empty file each, which its first tool call
-    /// on a `.rs` file takes.
-    pub fn rules_due(&self) -> PathBuf {
-        self.0.join(".cache").join("co").join("rules")
-    }
-
     /// Where the lines `co hook post` added to each conversation are marked: a folder per conversation.
     pub fn lines_told(&self) -> PathBuf {
         self.0.join(".cache").join("co").join("lines")
@@ -115,14 +109,5 @@ impl Home {
     /// Where each note `co hook post` showed is written down, one JSON line each.
     pub fn notes_shown(&self) -> PathBuf {
         self.0.join(".local").join("state").join("co").join("notes-shown.jsonl")
-    }
-
-    /// The owner's Rust rules: the skill `co hook post` adds to a standing member's first tool call on a `.rs` file.
-    pub fn rust_rules(&self) -> PathBuf {
-        self.0
-            .join(".claude")
-            .join("skills")
-            .join("rust-code-quality")
-            .join("SKILL.md")
     }
 }

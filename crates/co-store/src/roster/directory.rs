@@ -153,6 +153,18 @@ impl Directory {
         staff.find(|member| self.names.get(*member).is_some_and(|held| held == name))
     }
 
+    /// The session, other than `session`, that has `name` in an open task and no place on the staff: a hire under the
+    /// name would take its messages.
+    pub fn loses(&self, name: &str, session: &str) -> Option<&str> {
+        let at_work = |member: &String| self.roles.values().any(|members| members.contains(member));
+        self.names
+            .iter()
+            .filter(|(member, held)| *held == name && *member != session)
+            .map(|(member, _)| member)
+            .find(|member| !self.staff.contains(*member) && at_work(member))
+            .map(String::as_str)
+    }
+
     /// The session that answers for `member` now: when it left the staff, the standing member that has its name, if any
     /// does; else its own.
     pub fn heir<'a>(&'a self, member: &'a str) -> &'a str {
@@ -162,8 +174,14 @@ impl Directory {
 
     /// Whether a session runs as a manager: of an open task, or the standing one.
     pub fn manages(&self, session: &Session) -> bool {
-        self.member(session)
-            .is_some_and(|me| self.roles.get(MANAGER).is_some_and(|managers| managers.contains(me)))
+        self.member(session).is_some_and(|me| self.is_manager(me))
+    }
+
+    /// Whether the member with this key is a manager: of an open task, or the standing one.
+    pub fn is_manager(&self, member: &str) -> bool {
+        self.roles
+            .get(MANAGER)
+            .is_some_and(|managers| managers.contains(member))
     }
 
     /// The members an address names: a standing member's name, a session id, a session name, a role or `manager`;

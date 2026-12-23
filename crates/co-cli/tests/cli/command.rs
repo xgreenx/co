@@ -113,7 +113,7 @@ impl Case {
             .tempdir_in("/tmp")
             .expect("a short home");
         let env = Env(BTreeMap::from([
-            (OsString::from("COMPANY_TASKS"), folder.root().as_os_str().to_owned()),
+            (OsString::from("CO_STORE"), folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.path().as_os_str().to_owned()),
             (OsString::from("CLAUDE_CODE_HOST_SESSION_ID"), OsString::from(session)),
         ]));
@@ -184,6 +184,7 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
             from: member_name("co-watch"),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
+            quiet: false,
             landed: None,
         },
         Item::Learned {
@@ -203,6 +204,24 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
     );
 }
 
+/// An unread notice is shown, never waited on. Break: refuse on every open item, and the step waits for a read.
+#[test]
+fn a_forward_step_runs_over_an_unread_notice() {
+    let case = Case::new("local_developer");
+    let daemon = case.daemon(vec![Item::Unread {
+        id: "M-0001".parse::<MessageId>().expect("an id"),
+        from: member_name("co-watch"),
+        at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
+        wake: Wake::Now,
+        quiet: true,
+        landed: None,
+    }]);
+    let (code, _) = case.run(Step(QueueCheck::Forward)).expect("a queue that holds no step");
+    assert_eq!(code, ExitCode::from(3));
+    let request = daemon.recv_timeout(ASKED).expect("the daemon was asked");
+    assert_eq!(request.route, "queue.open");
+}
+
 /// A forward step that settles the ask `.0`.
 struct Settling(MessageId);
 
@@ -211,7 +230,7 @@ impl Command for Settling {
         QueueCheck::Forward
     }
 
-    fn settles(&self, item: &Item, _company: &Company<'_>) -> bool {
+    fn passes(&self, item: &Item, _company: &Company<'_>) -> bool {
         matches!(item, Item::Ask { id, .. } if *id == self.0)
     }
 
@@ -261,7 +280,7 @@ fn a_verdict_settles_only_the_author_s_ask_for_a_review_of_its_pr() {
     let settles = |subject: &str, item: &Item| {
         let words = ["co", "verdict", &task, subject, "approve"];
         let area = Words::try_parse_from(words).expect("a verdict").area;
-        area.settles(item, &company)
+        area.passes(item, &company)
     };
     let of = |pr: &str, sender: &str| {
         let review = ReviewAsk {
@@ -293,6 +312,32 @@ fn a_verdict_settles_only_the_author_s_ask_for_a_review_of_its_pr() {
     );
     assert!(!settles("route", &of(URL, "local_developer")), "a verdict on the route");
     assert!(!settles(URL, &ask_of("M-0001", "dev-2", None)), "no PR of its own");
+}
+
+/// Break: let a merge wait on its merger's asks, and no merge line can be merged while it, an ask itself, is open; let
+/// it pass an unread message, and one that says the PR must not merge is missed.
+#[test]
+fn a_merge_passes_its_merger_s_asks_and_no_unread_message() {
+    let case = Case::new("local_manager");
+    let company = Company::new(&case.env, Build::compiled(), SystemClock);
+    let unread = Item::Unread {
+        id: "M-0002".parse().expect("an id"),
+        from: member_name("dev-2"),
+        at: "2026-12-17T18:01:00+00:00".parse().expect("a moment"),
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    };
+    let ask = ask_of("M-0001", "dev-2", None);
+    let passes = |words: &[&str], item: &Item| {
+        let words = ["co", "pr"].iter().chain(words);
+        let area = Words::try_parse_from(words).expect("a command").area;
+        area.passes(item, &company)
+    };
+    let merge = ["merge", "--re", "M-0001"];
+    assert!(passes(&merge, &ask));
+    assert!(!passes(&merge, &unread));
+    assert!(!passes(&["tag", URL, "security"], &ask), "another step on a PR");
 }
 
 /// A transcript that holds the message `M-0002`, whose answer the model has not written there yet.
@@ -330,6 +375,7 @@ impl Transcript {
             from: member_name("dev-2"),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
+            quiet: false,
             landed: Some(self.0.clone()),
         }
     }
@@ -572,19 +618,24 @@ fn each_command_meets_the_queue_as_it_says() {
                 "memory learned T-0001 nothing",
                 "memory read N-0001",
                 "memory propose --body-file -",
+                "wait add ask --recommend yes",
+                "wait done 1",
             ][..],
         ),
         (
             QueueCheck::Read,
             &[
                 "msg inbox",
+                "msg list --with dev-2 word",
                 "msg unread",
                 "msg show M-0001",
                 "msg prompt",
                 "msg read M-0001",
                 "msg wait",
                 "msg ring",
+                "wait list --follow",
                 "next",
+                "webhook",
                 "hook-listen",
                 "hook stop",
                 "hook post",
@@ -592,6 +643,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "hook prompt",
                 "hook write",
                 "hook triggers --transcript a.jsonl",
+                "hook settings",
                 "gh-app token ada/company",
                 "gh-app git-credential get",
                 "gh-app gh pr comment 1 --body b",
@@ -599,7 +651,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "shims",
                 "cut",
                 "daemon",
-                "check",
                 "update",
                 "commands",
                 "settings",
@@ -608,6 +659,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "harness run dev-2",
                 "harness usage",
                 "task list",
+                "task show T-0001",
                 "queue",
                 "publish",
                 "recall release",
@@ -621,13 +673,11 @@ fn each_command_meets_the_queue_as_it_says() {
                 "roles release --task T-0001",
                 "roles gen",
                 "roles check",
-                "roles outdated",
                 "roles show agents/developer.md",
                 "roles brief developer --task T-0001 --name dev --pin 0123456789abcdef0123456789abcdef01234567",
                 "roles review https://github.com/ada/company/pull/9 --name peer --pin 0123456789abcdef0123456789abcdef01234567",
                 "knowledge check",
                 "knowledge pairs",
-                "knowledge status",
                 "knowledge load",
                 "fidelity judge",
                 "fidelity misses --since 2026-12-18",
@@ -637,15 +687,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "usage --json",
                 "prs --json",
                 "agent",
-                "live session-browser",
-                "memory flag F1 --reason w",
-                "memory flags",
                 "memory look",
-                "memory propose --kind knowledge --body-file -",
-                "memory queue a.jsonl",
-                "memory write --budget 1",
-                "memory store --folder a",
-                "memory check --store a",
             ][..],
         ),
         (
@@ -671,11 +713,13 @@ fn each_command_meets_the_queue_as_it_says() {
                 "remind done R-0001",
                 "note recheck N-0001 --because w",
                 "note end N-0001 --why wrong --because w",
+                "staff hire local_a1 developer --name dev-1",
+                "staff fire dev-1",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
-                "pr hold T-0001 https://github.com/ada/company/pull/9 --until https://github.com/ada/company/pull/8",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
+                "pr merge --re M-0001 M-0002",
                 "pr tag https://github.com/ada/company/pull/9 security",
-                "pr untag https://github.com/ada/company/pull/9 security",
+                "pr tag https://github.com/ada/company/pull/9 security --off",
             ][..],
         ),
         (QueueCheck::Stop(Stop::Gate), &["msg gate on"][..]),

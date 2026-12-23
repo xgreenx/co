@@ -21,7 +21,7 @@ use crate::{Checked, Command, Context};
 pub enum ShimsArgs {
     /// SessionStart: puts the checkout's bin/shims first on PATH for every Bash command of the session, or says what
     /// belongs there when it is missing, and says which git variable the session was given otherwise than co's git
-    /// settings.
+    /// settings. Without `app.toml` the company has no App, and neither is said.
     Shims,
     /// The GitHub App's installation tokens: GH_TOKEN for gh, and git's credential helper.
     #[command(subcommand)]
@@ -42,7 +42,8 @@ impl Command for ShimsArgs {
             ShimsArgs::Shims => {
                 // Claude Code sets the session's variables from `.claude/settings.json` before SessionStart runs.
                 let env = ctx.company.env();
-                if let Some(differs) = GitSettings::SESSION.first_difference(env) {
+                let app = AppConfig::named(ctx.company.build());
+                if app && let Some(differs) = GitSettings::SESSION.first_difference(env) {
                     writeln!(
                         ctx.out,
                         "co shims: the session's git settings differ from co's at {differs}"
@@ -51,6 +52,9 @@ impl Command for ShimsArgs {
                 }
                 let checkout = Checkout::of_binary().map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 if !checkout.shims().is_dir() {
+                    if !app {
+                        return Ok(ExitCode::SUCCESS);
+                    }
                     writeln!(
                         ctx.out,
                         "co shims: no folder {}, so PATH stays as it is. Make it with an executable `gh` that runs \

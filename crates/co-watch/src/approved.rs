@@ -108,7 +108,7 @@ impl Followed {
                 let Ok(pr) = url.parse::<PullRequestRef>() else {
                     continue;
                 };
-                if Followed::held(index, task, &pr) {
+                if Followed::held(task, &pr) {
                     continue;
                 }
                 followed.push(Followed {
@@ -121,15 +121,11 @@ impl Followed {
         followed
     }
 
-    /// Whether an open block of `task` links `pr`, or the PR it is held until has not settled.
-    fn held(index: &Index, task: &Task, pr: &PullRequestRef) -> bool {
+    /// Whether an open block of `task` links `pr`.
+    fn held(task: &Task, pr: &PullRequestRef) -> bool {
         let blocks = task.open_blockers();
         let mut linked = blocks.iter().flat_map(|block| PullRequestRef::linked(&block.what));
         linked.any(|other| other == *pr)
-            || task.holds.get(&pr.to_string()).is_some_and(|until| {
-                let owner = index.task_of(until).ok().flatten();
-                owner.is_some_and(|owner| !owner.settled.contains_key(until))
-            })
     }
 
     /// When the last verdict that counts at `sha` approved, and the review groups with no approve there; none where the

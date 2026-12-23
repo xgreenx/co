@@ -5,10 +5,12 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use co_core::company::OWNER_WORD;
+use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    AskedMethod, Build, Config, GateName, Group, Groups, MergedBy, ProjectName, PushRef, Repo, RouteName, System,
+    Account, AskedMethod, Build, Config, GateName, Group, Groups, MergedBy, ProjectName, PushRef, Repo, RouteName,
+    System,
 };
+use tempfile::TempDir;
 
 /// The small company's checkout: `build/` and `docs/`.
 fn checkout() -> PathBuf {
@@ -23,7 +25,73 @@ fn config() -> Config {
     Config::load(&build()).expect("the fixture build loads")
 }
 
-/// `reviews.toml` lists the review seats, developer first.
+/// The fixture's build folder in a folder of its own, for a test that rewrites a file.
+struct Rewritten(TempDir);
+
+impl Rewritten {
+    fn new() -> Rewritten {
+        let dir = TempDir::new().expect("a folder");
+        for folder in ["build", "docs"] {
+            fs::create_dir(dir.path().join(folder)).expect("the folder is made");
+            for entry in fs::read_dir(checkout().join(folder)).expect("the fixture reads") {
+                let from = entry.expect("an entry").path();
+                let name = from.file_name().expect("a name");
+                fs::copy(&from, dir.path().join(folder).join(name)).expect("it copies");
+            }
+        }
+        Rewritten(dir)
+    }
+
+    fn build(&self) -> Build {
+        Build::at(self.0.path().join("build"))
+    }
+
+    /// `file` with the first `from` as `to`.
+    fn rewrite(&self, file: &str, from: &str, to: &str) {
+        let path = self.0.path().join("build").join(file);
+        let text = fs::read_to_string(&path).expect("the file reads");
+        assert!(text.contains(from), "{file} holds no {from:?}");
+        fs::write(&path, text.replacen(from, to, 1)).expect("it is written");
+    }
+}
+
+/// Break: default to on, or need the line.
+#[test]
+fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
+    let company = Rewritten::new();
+    let asks = || {
+        Config::load(&company.build())
+            .expect("the tables load")
+            .routing
+            .ask_waits
+    };
+    assert!(!asks());
+    company.rewrite("routing.toml", "", "ask_waits = true\n");
+    assert!(asks());
+}
+
+/// Break: let one of the two keys win, and a list somebody edits decides nothing.
+#[test]
+fn a_list_of_roles_reads_under_its_former_key_but_not_under_both() {
+    let company = Rewritten::new();
+    let roles = config().approvals.roles;
+    let seats = build().seats().expect("reviews.toml reads");
+    company.rewrite("approvals.toml", "\nroles = [", "\npositions = [");
+    company.rewrite("reviews.toml", "\nroles = [", "\nseats = [");
+    assert_eq!(Config::load(&company.build()).expect("it loads").approvals.roles, roles);
+    assert_eq!(company.build().seats().expect("it reads"), seats);
+
+    company.rewrite("approvals.toml", "\npositions = [", "\nroles = []\npositions = [");
+    company.rewrite("reviews.toml", "\nseats = [", "\nroles = []\nseats = [");
+    let approvals = Config::load(&company.build()).map(|_| ()).expect_err("two lists");
+    let reviews = company.build().seats().expect_err("two lists");
+    for (error, named) in [(approvals, "positions"), (reviews, "seats")] {
+        let said = error.to_string();
+        assert!(said.contains(named) && said.contains("`roles`"), "{said}");
+    }
+}
+
+/// `reviews.toml` lists the roles that review, developer first.
 #[test]
 fn the_seats_read_in_their_order() {
     let seats = build().seats().expect("reviews.toml reads");
@@ -155,7 +223,7 @@ fn a_merge_gate_with_an_unknown_field_is_refused() {
 /// A merge table that leaves a repo without an answer, or names an answer or a repo there is none of, is refused.
 #[test]
 fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
-    let folder = tempfile::tempdir().expect("a folder");
+    let folder = TempDir::new().expect("a folder");
     for file in fs::read_dir(build().path()).expect("the fixture's build") {
         let file = file.expect("a file");
         fs::copy(file.path(), folder.path().join(file.file_name())).expect("it copies");
@@ -166,13 +234,13 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     for (row, wrong, why) in [
         (r#""*" = "company", "#, "", r#"no "*" row"#),
         (
-            r#""acme/infra" = "ada""#,
+            r#""acme/infra" = "owner""#,
             r#""acme/infra" = "nobody""#,
             r#""nobody" is neither "company" nor"#,
         ),
         (
-            r#""acme/infra" = "ada""#,
-            r#""infra" = "ada""#,
+            r#""acme/infra" = "owner""#,
+            r#""infra" = "owner""#,
             r#"not a repo: "infra""#,
         ),
         (
@@ -185,6 +253,42 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         let refused = Config::load(&build).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
     }
+}
+
+/// The owner's name in lower case reads as `owner` in the merge and the escalation tables.
+#[test]
+fn tables_that_name_the_owner_read_as_owner() {
+    let folder = tempfile::tempdir().expect("a folder");
+    for file in fs::read_dir(build().path()).expect("the fixture's build") {
+        let file = file.expect("a file");
+        let text = fs::read_to_string(file.path()).expect("it reads");
+        let text = text
+            .replace(
+                r#"retargeter = { "*" = "app""#,
+                r#"retargeter = { "*" = "app", "acme/infra" = "owner""#,
+            )
+            .replace(
+                r#"opener = { "*" = "app""#,
+                r#"opener = { "*" = "app", "acme/infra" = "owner""#,
+            )
+            .replace("[escalation.topic]", "manager = \"owner\"\n\n[escalation.topic]")
+            .replace(r#"= "owner""#, &format!("= {OWNER_NAME_WORD:?}"));
+        fs::write(folder.path().join(file.file_name()), text).expect("it writes");
+    }
+
+    let config = Config::load(&Build::at(folder.path())).expect("the tables load");
+
+    let infra: Repo = "acme/infra".parse().expect("a repo");
+    let merge = &config.approvals.merge;
+    assert_eq!(merge.merger_of(&infra), MergedBy::Owner);
+    assert_eq!(merge.opener_of(&infra), Account::Owner);
+    assert_eq!(merge.retargeter_of(&infra), Account::Owner);
+    let routing = &config.routing;
+    assert_eq!(routing.escalate("manager", None).expect("a role"), OWNER_WORD);
+    assert_eq!(
+        routing.escalate("developer", Some("product")).expect("a topic"),
+        OWNER_WORD
+    );
 }
 
 /// A route answers every question, in the table's order; an unknown answer is refused.
@@ -213,7 +317,7 @@ fn a_role_with_no_row_escalates_to_the_owner() {
 /// Break: look a pinned file up by `fs::canonicalize`, and the unlinked one is not found.
 #[test]
 fn a_pinned_build_reads_its_own_text() {
-    let dir = tempfile::tempdir().expect("a folder");
+    let dir = TempDir::new().expect("a folder");
     let real = dir.path().join("real");
     for folder in ["build", "docs"] {
         fs::create_dir_all(real.join(folder)).expect("the folder is made");
@@ -229,7 +333,7 @@ fn a_pinned_build_reads_its_own_text() {
     let read = build.text("reviews.toml").expect("live");
     let pinned = build.pinned().expect("the launcher files read");
 
-    fs::write(link.join("build/reviews.toml"), "seats = []\n").expect("a merge writes one");
+    fs::write(link.join("build/reviews.toml"), "roles = []\n").expect("a merge writes one");
     for unlinked in ["app.toml", "../docs/org.md"] {
         fs::remove_file(link.join("build").join(unlinked)).expect("a merge unlinks one");
         assert!(pinned.text(unlinked).is_ok(), "{unlinked}");
@@ -461,7 +565,7 @@ fn a_missing_or_empty_list_of_credentials_is_refused() {
     let text = fs::read_to_string(build().path().join("approvals.toml")).expect("the approvals");
     let (before, after) = text.split_once("[notes]\n").expect("the notes' table");
     let (_, rest) = after.split_once("]\n").expect("its list's end");
-    let folder = tempfile::tempdir().expect("a folder");
+    let folder = TempDir::new().expect("a folder");
     for file in fs::read_dir(build().path()).expect("the build folder") {
         let file = file.expect("a file").path();
         if file.extension().is_some_and(|kind| kind == "toml") {

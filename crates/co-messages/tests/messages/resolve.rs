@@ -2,18 +2,21 @@
 //! logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a park
 //! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, Limit, Never, PullRequestRef, Refusal, StaffLimits, TaskId};
+use co_core::{At, Clock, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
+use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Link, ListRoute, Recommend};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Sent, Until, Wake};
+use co_messages::messages::record::{Ending, RunNow, Sent, Until, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
@@ -129,16 +132,23 @@ impl Secrets for Clean {
 #[derive(Default)]
 struct Prs {
     reads_of_15: AtomicUsize,
+    /// How each run stands, by its id; one not here does not read.
+    runs: Arc<Mutex<BTreeMap<u64, RunNow>>>,
 }
 
 impl Settlements for Prs {
-    fn settled(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+    fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
         match pr.number {
-            13 => Ok(true),
+            13 => Ok(Some(Ending::Merged("ada".to_owned()))),
             14 => Err(Refusal::new("gh: HTTP 502")),
-            15 => Ok(self.reads_of_15.fetch_add(1, Ordering::SeqCst) > 0),
-            _ => Ok(false),
+            15 => Ok((self.reads_of_15.fetch_add(1, Ordering::SeqCst) > 0).then(|| Ending::Merged("ada".to_owned()))),
+            _ => Ok(None),
         }
+    }
+
+    fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
+        let runs = self.runs.lock().expect("the runs");
+        runs.get(&run.id).cloned().ok_or_else(|| Refusal::new("gh: HTTP 404"))
     }
 }
 
@@ -162,6 +172,315 @@ struct Desk {
     clock: Arc<Hands>,
     sending: Sending,
     reading: Reading,
+    /// GitHub's runs, as the settlements read them.
+    runs: Arc<Mutex<BTreeMap<u64, RunNow>>>,
+}
+
+/// The owner's list, asked of a desk.
+trait OwnersList {
+    /// `who`'s item to do `what`, which waits on `link`, its number.
+    fn add(&self, who: &'static str, what: &str, link: Option<&str>) -> Result<u32, String>;
+
+    /// The numbers on the list, as `who` reads it.
+    fn listed(&self, who: &'static str) -> Vec<u32>;
+
+    /// What `who`, holding the list as of `known`, is answered by a poll of `poll`.
+    fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed;
+}
+
+impl OwnersList for Desk {
+    fn add(&self, who: &'static str, what: &str, link: Option<&str>) -> Result<u32, String> {
+        let add = Add {
+            what: what.to_owned(),
+            recommend: Recommend::Yes,
+            link: link.map(|link| {
+                link.parse()
+                    .map_or_else(|_| Link::Run(link.parse().expect("a run")), Link::PullRequest)
+            }),
+        };
+        Desk::ask::<AddRoute, _>(self.sending.clone(), who, &add).map(|item| item.n)
+    }
+
+    fn listed(&self, who: &'static str) -> Vec<u32> {
+        let items = Desk::ask::<ListRoute, _>(self.sending.clone(), who, &()).expect("the list");
+        items.iter().map(|item| item.n).collect()
+    }
+
+    fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed {
+        Desk::ask::<FollowRoute, _>(self.sending.clone(), who, &Follow { known, poll }).expect("a poll")
+    }
+}
+
+/// Break: take a number from how many items stand on the list, and the third item gets the second's number.
+#[test]
+fn a_manager_s_item_stands_on_the_list_every_member_reads_until_a_manager_takes_it_off() {
+    let desk = Desk::new();
+    assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
+    assert_eq!(desk.add(BOSS, "Merge the menu.", Some(PR)), Ok(2));
+    assert_eq!(desk.listed(ME), [1, 2]);
+
+    let done = Desk::ask::<DoneRoute, _>(desk.sending.clone(), BOSS, &2);
+    assert_eq!(done.map(|item| item.what), Ok("Merge the menu.".to_owned()));
+    let again = Desk::ask::<DoneRoute, _>(desk.sending.clone(), BOSS, &2);
+    assert_eq!(
+        again.map(|item| item.n),
+        Err("no item 2 is on the owner's list; `co wait list` prints it".to_owned())
+    );
+    assert_eq!(desk.add(BOSS, "Pay the printer.", None), Ok(3));
+    assert_eq!(desk.listed(BOSS), [1, 3]);
+}
+
+/// Break: drop the manager check from either route, and any member lights the owner's mark or puts it out.
+#[test]
+fn only_a_manager_adds_an_item_or_takes_one_off() {
+    let desk = Desk::new();
+    assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
+    let refused = "the owner's list is a manager's to change";
+    for who in [ME, LEAD] {
+        assert_eq!(desk.add(who, "Pay me.", None), Err(refused.to_owned()));
+        let done = Desk::ask::<DoneRoute, _>(desk.sending.clone(), who, &1);
+        assert_eq!(done.map(|item| item.n), Err(refused.to_owned()));
+    }
+    assert_eq!(desk.listed(BOSS), [1]);
+}
+
+/// PR 13 merged, PR 14 does not read. Break: log the item before the read, and one that nothing ends stands there.
+#[test]
+fn an_item_nothing_would_end_or_of_more_than_one_line_is_not_added() {
+    let desk = Desk::new();
+    let pr = |number: u32| format!("https://github.com/ada/company/pull/{number}");
+    let over = ended(RunNow::default(), "success");
+    desk.runs.lock().expect("the runs").insert(5, over);
+    for (what, on, said) in [
+        ("Merge it.", Some(pr(13)), "was merged by ada already"),
+        ("Merge it.", Some(pr(14)), "did not read on GitHub"),
+        ("Start it.", Some(RUN.to_owned()), "ended: success already"),
+        ("Start it.", Some(RUN.replace("/5", "/6")), "did not read on GitHub"),
+        ("Merge it.\nThen rest.", None, "one line"),
+        ("Merge it.\u{2028}Then rest.", None, "one line"),
+        ("  ", None, "empty"),
+    ] {
+        let refused = desk.add(BOSS, what, on.as_deref()).expect_err("a refusal");
+        assert!(refused.contains(said), "{refused}");
+    }
+    assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
+}
+
+/// PR 15 is open at the read before its item logs and merged at the next. Break: leave out the read after the add, and
+/// the item stays until the daemon's next start.
+#[test]
+fn a_pr_that_merged_while_its_item_was_added_takes_it_off_and_tells_its_manager() {
+    let desk = Desk::new();
+    let pr = "https://github.com/ada/company/pull/15";
+    assert_eq!(desk.add(BOSS, "Merge the menu.", Some(pr)), Ok(1));
+    assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
+    let told: Vec<(String, Wake)> = desk.room.read(|mailroom| {
+        let unread = mailroom.inbox(BOSS).unread();
+        unread.map(|sent| (sent.text.clone(), sent.wakes())).collect()
+    });
+    let text = format!(
+        "{pr} was merged by ada at {}. Off the owner's list:\n- 1: Merge the menu.",
+        desk.at()
+    );
+    assert_eq!(told, [(text, Wake::Now)]);
+}
+
+/// The run an item waits on in these tests.
+const RUN: &str = "https://github.com/ada/company/actions/runs/5";
+
+/// A desk whose manager's one item waits on [`RUN`], and what GitHub says of the run.
+trait Runs {
+    /// The desk, the run standing as `now` when the item was added.
+    fn on_run(now: RunNow) -> Self;
+
+    /// Reads the run again, as it stands `now`; what is on the list then, and what the manager reads of it.
+    fn moved(&self, now: RunNow) -> (Vec<u32>, Vec<(String, Wake)>);
+}
+
+impl Runs for Desk {
+    fn on_run(now: RunNow) -> Desk {
+        let desk = Desk::new();
+        desk.runs.lock().expect("the runs").insert(5, now);
+        assert_eq!(desk.add(BOSS, "Start it.", Some(RUN)), Ok(1));
+        assert_eq!(desk.listed(BOSS), [1]);
+        desk
+    }
+
+    fn moved(&self, now: RunNow) -> (Vec<u32>, Vec<(String, Wake)>) {
+        let run = RUN.parse().expect("a run");
+        self.room.run_moved(&run, &now, self.at()).expect("an append");
+        let unread = self.room.read(|mailroom| {
+            let unread = mailroom.inbox(BOSS).unread();
+            unread
+                .map(|sent| (sent.id, sent.text.clone(), sent.wakes()))
+                .collect::<Vec<_>>()
+        });
+        let ids: Vec<MessageId> = unread.iter().map(|(id, ..)| *id).collect();
+        if !ids.is_empty() {
+            Desk::ask::<ReadRoute, _>(self.reading.clone(), BOSS, &ids).expect("a read");
+        }
+        (
+            self.listed(BOSS),
+            unread.into_iter().map(|(_, text, wake)| (text, wake)).collect(),
+        )
+    }
+}
+
+/// A run that waits for an approval, after the approvals of `approved` and the rejections of `rejected`.
+fn waiting(approved: &[&str], rejected: &[&str]) -> RunNow {
+    RunNow {
+        waits: true,
+        ..going(approved, rejected)
+    }
+}
+
+/// [`waiting`]'s run, waiting for nobody.
+fn going(approved: &[&str], rejected: &[&str]) -> RunNow {
+    let logins = |by: &[&str]| by.iter().map(|&login| login.to_owned()).collect();
+    RunNow {
+        waits: false,
+        approved: logins(approved),
+        rejected: logins(rejected),
+        ended: None,
+    }
+}
+
+/// `run`, ended so.
+fn ended(run: RunNow, how: &str) -> RunNow {
+    RunNow {
+        ended: Some(how.to_owned()),
+        ..run
+    }
+}
+
+/// Break: end the item at the first of two approvals, and the mark goes out while the owner is still waited for; or
+/// forget the run at its approval, and nobody hears how it ended; or take every approval for the owner's, and a run
+/// somebody else approved reads as his.
+#[test]
+fn an_approved_run_goes_off_the_list_once_it_waits_no_more_and_its_end_wakes_the_manager() {
+    let desk = Desk::on_run(waiting(&[], &[]));
+    assert_eq!(
+        desk.moved(waiting(&["ada"], &[])),
+        (vec![1], vec![]),
+        "a second approval is due"
+    );
+
+    let seen = desk.at();
+    let approved = format!("{RUN} was approved by bo, seen at {seen}. Off the owner's list:\n- 1: Start it.");
+    let both = going(&["ada", "bo"], &[]);
+    assert_eq!(desk.moved(both.clone()), (vec![], vec![(approved, Wake::Ride)]));
+    assert_eq!(desk.moved(both.clone()), (vec![], vec![]), "told once");
+
+    let over = format!("{RUN} ended: failure, seen at {seen}. It was approved by bo.");
+    assert_eq!(
+        desk.moved(ended(both.clone(), "failure")),
+        (vec![], vec![(over, Wake::Now)])
+    );
+    assert_eq!(desk.moved(ended(both, "failure")), (vec![], vec![]), "told once");
+}
+
+/// Break: tell the end alone of a run approved while the daemon was down, and nobody reads who approved it.
+#[test]
+fn a_run_approved_and_ended_between_two_reads_tells_both() {
+    let desk = Desk::on_run(waiting(&[], &[]));
+    let (listed, told) = desk.moved(ended(going(&["ada"], &[]), "success"));
+    assert_eq!(listed, Vec::<u32>::new());
+    let wakes: Vec<Wake> = told.iter().map(|(_, wake)| *wake).collect();
+    assert_eq!(wakes, [Wake::Ride, Wake::Now], "{told:?}");
+}
+
+/// The run was rejected once and started again, or approved once and waited again, before the item was added. Break:
+/// count that answer, and an approval reads as a rejection, or a cancel as an approval; or ask for a new approval of a
+/// run that goes on, and one started again, whose approval GitHub does not list anew, stays.
+#[test]
+fn a_run_rejected_since_its_item_was_added_or_cancelled_unapproved_wakes_the_manager_with_that() {
+    let rejected = waiting(&[], &["bo"]);
+    let approved = waiting(&["bo"], &[]);
+    for (added, now, said) in [
+        (rejected.clone(), going(&["ada"], &["bo"]), "was approved by ada"),
+        (
+            rejected.clone(),
+            ended(going(&[], &["bo", "ada"]), "failure"),
+            "was rejected by ada",
+        ),
+        (rejected, ended(going(&[], &["bo"]), "cancelled"), "ended: cancelled"),
+        (approved.clone(), going(&["bo"], &[]), "was approved by bo"),
+        (approved, ended(going(&["bo"], &[]), "cancelled"), "ended: cancelled"),
+    ] {
+        let (listed, told) = Desk::on_run(added).moved(now);
+        assert_eq!(listed, Vec::<u32>::new(), "{said}");
+        let [(text, _)] = told.as_slice() else {
+            panic!("one message: {told:?}");
+        };
+        assert!(text.starts_with(&format!("{RUN} {said}, seen at ")), "{text}");
+    }
+}
+
+/// Break: take an earlier approval for the news, and an item on a run that goes on ends at once.
+#[test]
+fn a_run_that_waited_for_nobody_leaves_the_list_with_its_end() {
+    let desk = Desk::on_run(going(&["ada"], &[]));
+    assert_eq!(desk.moved(going(&["ada"], &[])), (vec![1], vec![]));
+    let text = format!(
+        "{RUN} ended: success, seen at {}. Off the owner's list:\n- 1: Start it.",
+        desk.at()
+    );
+    assert_eq!(
+        desk.moved(ended(going(&["ada"], &[]), "success")),
+        (vec![], vec![(text, Wake::Now)])
+    );
+}
+
+/// The item was added while the run's first jobs still ran, and no event the daemon takes says that a run waits. Break:
+/// end it with the run alone, and it stays on the list after the approval.
+#[test]
+fn an_item_added_before_its_run_waits_ends_with_the_approval() {
+    for seen in [vec![], vec![waiting(&["bo"], &[])]] {
+        let desk = Desk::on_run(going(&["bo"], &[]));
+        for now in seen {
+            assert_eq!(desk.moved(now), (vec![1], vec![]));
+        }
+        let text = format!(
+            "{RUN} was approved by ada, seen at {}. Off the owner's list:\n- 1: Start it.",
+            desk.at()
+        );
+        assert_eq!(
+            desk.moved(going(&["bo", "ada"], &[])),
+            (vec![], vec![(text, Wake::Ride)])
+        );
+    }
+}
+
+/// Break: answer a poll by the list's length, and an item taken off as another came shows no change.
+#[test]
+fn a_follower_gets_the_list_at_once_and_again_only_when_it_changed() {
+    let desk = Desk::new();
+    let Followed::List { changes, items } = desk.follow(BOSS, None, Duration::ZERO) else {
+        panic!("the first poll answers the list, empty or not");
+    };
+    assert_eq!(items, []);
+    assert_eq!(desk.follow(BOSS, Some(changes), Duration::ZERO), Followed::Unchanged);
+
+    // A minute's poll answered at once: the add woke it.
+    let (parked, found) = thread::scope(|scope| {
+        let poll = scope.spawn(|| desk.follow(BOSS, Some(changes), FollowRoute::POLL));
+        let added = desk.add(BOSS, "Pick a name.", None);
+        (added, poll.join().expect("the poll"))
+    });
+    assert_eq!(parked, Ok(1));
+    let Followed::List { changes: later, items } = found else {
+        panic!("the add answers the poll: {found:?}");
+    };
+    assert_ne!(later, changes);
+    assert_eq!(items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
+}
+
+/// Break: answer the list to whoever asks, and the mark stands in every session.
+#[test]
+fn a_member_that_is_no_manager_follows_nothing() {
+    let desk = Desk::new();
+    assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
+    assert_eq!(desk.follow(ME, None, FollowRoute::POLL), Followed::NotManager);
 }
 
 impl Desk {
@@ -183,13 +502,17 @@ impl Desk {
         }));
         let clock = Arc::new(Hands(Mutex::new(start())));
         let deliveries = Deliveries::open(folder.path().join(Deliveries::FILE), folder.path().join("projects"));
+        let runs: Arc<Mutex<BTreeMap<u64, RunNow>>> = Arc::default();
         Desk {
             _folder: folder,
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
                 secrets: Arc::new(Clean),
-                settlements: Arc::new(Prs::default()),
+                settlements: Arc::new(Prs {
+                    runs: Arc::clone(&runs),
+                    ..Prs::default()
+                }),
                 hearing: Arc::new(Unasked),
                 clock: clock.clone(),
                 limits: Arc::new(limits),
@@ -203,6 +526,7 @@ impl Desk {
             },
             room,
             clock,
+            runs,
         }
     }
 
@@ -366,6 +690,7 @@ fn an_open_ask_names_the_review_that_answers_it() {
             pr: pr.clone(),
             sha: "1".repeat(40),
             tested_on: "2".repeat(40),
+            joint: false,
         }),
     };
     Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line).expect("a merge line");

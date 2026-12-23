@@ -8,7 +8,7 @@ use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
-use crate::messages::record::{Until, Wake};
+use crate::messages::record::{MergeLine, Until, Wake};
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +35,10 @@ pub enum Item {
         at: At,
         /// When it reaches the member's session: at once, or with its next wake.
         wake: Wake,
+        /// Whether it asks for nothing ([`Sent::quiet`](crate::messages::record::Sent::quiet)), so it is shown and
+        /// holds nothing back.
+        #[serde(default)]
+        quiet: bool,
         /// The transcript that holds it, in a request whose answer is not written there yet; none for a message that
         /// has not landed.
         landed: Option<PathBuf>,
@@ -48,14 +52,15 @@ pub enum Item {
 }
 
 impl Item {
-    /// Whether it keeps the member's turn from ending: an ask or an answer on what it
-    /// learned that it owes, or an unread message that
-    /// prompts. A line that rides waits for the session's next wake.
+    /// Whether it refuses the member's forward step: every item but a quiet unread message.
+    pub fn holds_a_step(&self) -> bool {
+        !matches!(self, Item::Unread { quiet: true, .. })
+    }
+
+    /// Whether it keeps the member's turn from ending: what refuses a step, but for a line that rides, which waits for
+    /// the session's next wake.
     pub fn holds_a_turn(&self) -> bool {
-        match self {
-            Item::Ask { .. } | Item::Learned { .. } => true,
-            Item::Unread { wake, .. } => *wake == Wake::Now,
-        }
+        self.holds_a_step() && !matches!(self, Item::Unread { wake: Wake::Ride, .. })
     }
 }
 
@@ -164,6 +169,16 @@ impl Route for OpenRoute {
     const NAME: &'static str = "queue.open";
     type Ask = ();
     type Answer = Vec<Item>;
+    const WRITES: bool = false;
+}
+
+/// `queue.merge_lines`: of the messages asked, each that is a merge line whose pull request's merge is not logged.
+pub struct MergeLinesRoute;
+
+impl Route for MergeLinesRoute {
+    const NAME: &'static str = "queue.merge_lines";
+    type Ask = Vec<MessageId>;
+    type Answer = Vec<MergeLine>;
     const WRITES: bool = false;
 }
 

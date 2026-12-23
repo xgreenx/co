@@ -5,7 +5,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{Assigned, Blocker, Decision, Learned, PrLinked, PrState, Resolved, RouteName, Standing, Verdict};
+use co_core::{
+    Assigned, Blocker, Decision, Learned, LearnedOwed, PrLinked, PrState, Resolved, RouteName, Standing, Verdict,
+};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, verdict_of};
 use co_review::step::Seen;
@@ -367,6 +369,46 @@ fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() 
             Some(&("done".to_owned(), "auto: the work is done".to_owned()))
         );
     }
+    Ok(())
+}
+
+/// A task that went back to execution after its close named who owes an answer names them anew at its next close: a
+/// member of a task sent back since owes one too. Break: keep the first close's names past a step, and only the
+/// manager is asked.
+#[test]
+fn a_task_that_went_back_names_anew_who_owes_an_answer() -> Outcome {
+    let desk = Desk::open()?;
+    for step in [Step::Knowledge, Step::Learning] {
+        desk.co("manager").step(&desk.task, step, "")?;
+    }
+    let owed = LearnedOwed {
+        members: vec!["local_manager".to_owned()],
+    };
+    desk.write_as("manager", owed)?;
+    desk.link(&desk.task, OTHER)?;
+    assert_eq!(
+        desk.co("manager").advance(&desk.task, &Seen::default())?.step(),
+        Step::Execution
+    );
+    let changes = Verdict {
+        subject: OTHER.to_owned(),
+        ..verdict_of("architect", Decision::Changes)
+    };
+    desk.write_as("architect", changes)?;
+    let merged = states(&[(URL, PrState::Merged), (OTHER, PrState::Merged)]);
+    let task = desk.co("manager").advance(&desk.task, &merged)?;
+    let owing = [
+        "manager",
+        "developer",
+        "peer",
+        "team-lead",
+        "security-auditor",
+        "architect",
+    ];
+    assert_eq!(
+        (task.step(), task.learned_owed),
+        (Step::Done, Some(owing.map(|key| format!("local_{key}")).to_vec()))
+    );
     Ok(())
 }
 

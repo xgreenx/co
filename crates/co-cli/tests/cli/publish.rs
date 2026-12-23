@@ -59,10 +59,7 @@ impl Case {
     /// `co publish` on this case's store, run in-process.
     fn publish(&self) -> Result<(), String> {
         let env = Env(BTreeMap::from([
-            (
-                OsString::from("COMPANY_TASKS"),
-                self.folder.root().as_os_str().to_owned(),
-            ),
+            (OsString::from("CO_STORE"), self.folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), self.home.path().as_os_str().to_owned()),
         ]));
         let mut out = Vec::new();

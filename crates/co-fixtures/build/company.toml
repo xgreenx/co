@@ -8,7 +8,7 @@ repository = "ada/company"
 program = "ada/co"
 
 [owner]
-# What co prints; in lower case, the word in stored rows, in approvals.toml and in arguments.
+# What co prints; in lower case, the word older rows hold for `owner`.
 name = "Ada"
 login = "ada"
 
@@ -31,6 +31,8 @@ program = "claude"
 prefix = "example.co"
 
 [board]
+# The label of the issues it lists as blocking.
+blocking = "blocking"
 accounts = ["acme", "acme-labs"]
 fixtures = ["acme/sandbox-public", "acme/sandbox-private"]
 

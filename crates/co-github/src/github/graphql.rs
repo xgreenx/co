@@ -1,7 +1,7 @@
 //! The GraphQL fragments co asks for many PRs at once, one aliased `repository` per PR, and the answers they read
 //! into.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use co_core::{At, PrState};
 use indexmap::IndexSet;
@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 
 use crate::github::actions::{Annotation, Conclusion};
 use crate::github::login::{FirstLine, Login};
-use crate::github::pull_request::{Activity, Asked, Association, Ci, Head, LinkState, Note, Settlement};
+use crate::github::pull_request::{Activity, Asked, Association, Base, Ci, Head, LinkState, Note, Settlement};
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
 
@@ -58,6 +58,8 @@ enum AuthorKind {
 pub(crate) struct Author {
     pub(crate) login: Login,
     bot: bool,
+    /// GitHub's number of the account, which the REST API gives.
+    pub(crate) id: Option<u64>,
 }
 
 /// An author with its kind, which GraphQL names `__typename` and the REST API `type`.
@@ -66,15 +68,18 @@ struct AuthorRaw {
     login: Login,
     #[serde(rename = "__typename", alias = "type")]
     kind: AuthorKind,
+    #[serde(default)]
+    id: Option<u64>,
 }
 
 impl From<AuthorRaw> for Author {
     /// GraphQL names an app without the mark of one, so its type gives it.
-    fn from(AuthorRaw { login, kind }: AuthorRaw) -> Self {
+    fn from(AuthorRaw { login, kind, id }: AuthorRaw) -> Self {
         let bot = kind == AuthorKind::Bot;
         Self {
             login: if bot { login.of_app() } else { login },
             bot,
+            id,
         }
     }
 }
@@ -85,6 +90,7 @@ impl Author {
         Self {
             login: Login::ghost(),
             bot: false,
+            id: None,
         }
     }
 
@@ -322,23 +328,47 @@ struct Rollup {
     contexts: Option<Nodes<Context>>,
 }
 
-/// One check of a rollup: a check run with its conclusion, its end and its first annotation, or a commit status with
-/// its state and when it was set.
+/// One check of a rollup: a check run with its conclusion and its end, or a commit status with its state and when it was
+/// set.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "__typename", rename_all_fields = "camelCase")]
 enum Context {
     CheckRun {
+        id: String,
         name: String,
         #[serde(default, deserialize_with = "Conclusion::uppercase")]
         conclusion: Option<Conclusion>,
         completed_at: Option<Stamp>,
-        annotations: Option<Nodes<Said>>,
     },
     StatusContext {
         context: String,
         state: RollupState,
         created_at: Option<Stamp>,
     },
+}
+
+/// One check run of `annotated.graphql`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Annotated {
+    id: String,
+    annotations: Option<Nodes<Said>>,
+}
+
+impl Annotated {
+    /// The fragment's name in `TEXT`.
+    pub(crate) const NAME: &'static str = "Annotated";
+    /// The fragment's definition.
+    pub(crate) const TEXT: &'static str = include_str!("../../graphql/annotated.graphql");
+    /// Check runs per query: GitHub looks up at most 100 ids in one.
+    pub(crate) const BATCH: usize = 100;
+
+    /// The check run's id where GitHub never started it, for the account's billing.
+    pub(crate) fn refused(self) -> Option<String> {
+        let said = self.annotations.map(|said| said.nodes).unwrap_or_default();
+        said.iter()
+            .any(|said| Annotation::billing(&said.message))
+            .then_some(self.id)
+    }
 }
 
 /// An annotation of a check run, by its message.
@@ -389,15 +419,27 @@ impl Context {
         }
     }
 
-    /// Whether it is a failed check run GitHub never started, for the account's billing.
-    fn refused(&self) -> bool {
+    /// The id of a check run; none of a commit status.
+    fn run(&self) -> Option<&str> {
         match self {
-            Self::CheckRun {
-                annotations: Some(said),
-                ..
-            } => self.failed() && said.nodes.iter().any(|said| Annotation::billing(&said.message)),
-            Self::CheckRun { .. } | Self::StatusContext { .. } => false,
+            Self::CheckRun { id, .. } => Some(id),
+            Self::StatusContext { .. } => None,
         }
+    }
+}
+
+impl ChecksRaw {
+    /// The id of each failed check run of its head.
+    pub(crate) fn failed_runs(&self) -> impl Iterator<Item = &str> {
+        let rollups = self
+            .head
+            .nodes
+            .iter()
+            .filter_map(|node| node.commit.status_check_rollup.as_ref());
+        let contexts = rollups
+            .filter_map(|rollup| rollup.contexts.as_ref())
+            .flat_map(|c| &c.nodes);
+        contexts.filter(|c| c.failed()).filter_map(Context::run)
     }
 }
 
@@ -413,13 +455,15 @@ fn first_of_each<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
 }
 
 impl Ci {
-    /// From one PR of the Checks fragment; None for a PR with no commit.
-    pub(crate) fn of(raw: ChecksRaw) -> Option<Self> {
+    /// From one PR of the Checks fragment and the ids of the check runs GitHub `refused` to start for the account's
+    /// billing; None for a PR with no commit.
+    pub(crate) fn of(raw: ChecksRaw, refused: &HashSet<String>) -> Option<Self> {
         let commit = raw.head.nodes.into_iter().next()?.commit;
         let (state, contexts) = match commit.status_check_rollup {
             Some(rollup) => (rollup.state, rollup.contexts.map(|c| c.nodes).unwrap_or_default()),
             None => (None, Vec::new()),
         };
+        let refused = |c: &Context| c.run().is_some_and(|run| refused.contains(run));
         let failed_itself = |name: &str| {
             contexts
                 .iter()
@@ -430,10 +474,10 @@ impl Ci {
             draft: raw.is_draft,
             state,
             failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
-            refused: first_of_each(contexts.iter().filter(|c| c.refused()).map(Context::name)),
+            refused: first_of_each(contexts.iter().filter(|c| refused(c)).map(Context::name)),
             failed: contexts
                 .iter()
-                .filter(|c| c.failed() && !c.refused())
+                .filter(|c| c.failed() && !refused(c))
                 .filter_map(Context::ended)
                 .min(),
             cancelled: first_of_each(
@@ -486,6 +530,27 @@ impl Fragment for MergeStateRaw {
     const NAME: &'static str = "MergeState";
     const TEXT: &'static str = include_str!("../../graphql/merge_state.graphql");
     const BATCH: usize = PR_BATCH;
+}
+
+/// One PR of `base.graphql`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BaseRaw {
+    #[serde(rename = "baseRefName")]
+    branch: String,
+    #[serde(rename = "baseRefOid")]
+    tip: String,
+}
+
+impl Fragment for BaseRaw {
+    const NAME: &'static str = "Base";
+    const TEXT: &'static str = include_str!("../../graphql/base.graphql");
+    const BATCH: usize = STATE_BATCH;
+}
+
+impl From<BaseRaw> for Base {
+    fn from(BaseRaw { branch, tip }: BaseRaw) -> Self {
+        Self { branch, tip }
+    }
 }
 
 /// One PR of `head.graphql`.

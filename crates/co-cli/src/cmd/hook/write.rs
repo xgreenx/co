@@ -1,8 +1,6 @@
-//! `hook write`: Claude Code's PreToolUse hook. While `build/memory.toml`'s `[intake]`
-//! has `only_way = true`, a call that
-//! writes into the memory folder of a Claude project,
-//! `~/.claude/projects/<project>/memory`, is refused with the command
-//! that takes a note. Reading there stays free. It holds the sessions whose settings run it: the ones started in the
+//! `hook write`: Claude Code's PreToolUse hook. While `build/memory.toml` has `only_way = true`, a
+//! call that writes into the memory folder of a Claude project, `~/.claude/projects/<project>/memory`, is refused with
+//! the command that takes a note. Reading there stays free. It holds the sessions whose settings run it: the ones started in the
 //! company's checkout and its worktrees.
 //!
 //! It sees Write, Edit and MultiEdit, and in a Bash line `>`, `>>`, `tee`, `cp` and `mv`, past a `cd` and the variables
@@ -14,13 +12,16 @@ use std::process::ExitCode;
 
 use clap::Args;
 use co_core::Refusal;
-use co_memory::{MemoryFile, MemoryToml};
+use co_memory::MemoryToml;
 use serde::{Deserialize, Serialize};
 
 use crate::Context;
-use crate::cmd::hook::rules::ToolCall;
+use crate::cmd::hook::call::ToolCall;
+use crate::cmd::hook::post::Event;
 use crate::cmd::hook::shell::Ran;
 
+/// The Claude projects' folder under a home.
+const PROJECTS: &str = ".claude/projects";
 /// What a refused call reads.
 pub const LINE: &str = "Notes go through `co memory propose`; this folder takes no new notes.";
 
@@ -49,7 +50,7 @@ struct Refused {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Decision {
-    hook_event_name: &'static str,
+    hook_event_name: Event,
     permission_decision: &'static str,
     permission_decision_reason: &'static str,
 }
@@ -58,7 +59,7 @@ impl PreInput {
     /// Whether the call writes into the memory folder of a Claude project under `home`.
     fn writes_memory(&self, home: &Path) -> bool {
         if let Some(file) = self.call.written() {
-            return MemoryFile::is_in_folder(home, file);
+            return in_memory_folder(home, file);
         }
         let Some(line) = self.call.tool_input.command.as_deref() else {
             return false;
@@ -69,7 +70,7 @@ impl PreInput {
             let written = ran.written();
             if written
                 .iter()
-                .any(|path| MemoryFile::is_in_folder(home, &at(home, &folder, path)))
+                .any(|path| in_memory_folder(home, &at(home, &folder, path)))
             {
                 return true;
             }
@@ -81,6 +82,12 @@ impl PreInput {
         }
         false
     }
+}
+
+/// Whether `path` is the memory folder of a Claude project under `home`, or in one.
+fn in_memory_folder(home: &Path, path: &Path) -> bool {
+    let mut parts = path.strip_prefix(home.join(PROJECTS)).into_iter().flatten();
+    parts.nth(1).is_some_and(|folder| folder == "memory")
 }
 
 /// The absolute path the shell reads `path` as in `folder`, its `~`, `.` and `..` resolved by name alone.
@@ -125,7 +132,7 @@ impl WriteHook {
             Ok(true) => {
                 let refused = Refused {
                     hook_specific_output: Decision {
-                        hook_event_name: "PreToolUse",
+                        hook_event_name: Event::PreToolUse,
                         permission_decision: "deny",
                         permission_decision_reason: LINE,
                     },

@@ -22,8 +22,8 @@ pub struct TallySpending {
 
 impl Spending for TallySpending {
     fn since(&self, since: Date, now: Timestamp) -> Result<Document, Refusal> {
-        let board = Board::of(&self.standings.store, &self.limits).map_err(|e| Refusal::new(e.to_string()))?;
-        let staff = self.standings.list().map_err(|e| Refusal::new(e.to_string()))?;
+        let board = Board::of(&self.standings.store, &self.limits)?;
+        let staff = self.standings.list()?;
         let ask = Ask {
             tasks: board.tasks,
             staff: Some(staff.staff),

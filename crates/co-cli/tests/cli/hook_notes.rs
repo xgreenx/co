@@ -110,7 +110,7 @@ impl Desk {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["hook", hook])
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.tasks.path())
+            .env("CO_STORE", self.tasks.path())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{role}"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -197,7 +197,8 @@ fn workflow() -> Result<Form, Box<dyn Error>> {
 
 /// What a session reads of [`workflow`] as the first note.
 const SHOWN: &str =
-    "Note N-0001, from dry-writer (a tip, no permission): \"Your lead asks the manager to push a workflow change.\"";
+    "Note N-0001, from dry-writer (a tip, no permission): \"Your lead asks the manager to push a workflow change.\"
+Wrong or out of date? `co note recheck N-0001 --because \"<what is wrong>\"`: nobody is shown it until it is judged again.";
 
 /// Breaks: write no mark, and the second push shows it again; write no showing, and the log is empty.
 #[test]
@@ -337,7 +338,9 @@ fn a_prompt_brings_the_note_of_a_message() -> Outcome {
         r#"{{"session_id":"{CONVERSATION}","hook_event_name":"UserPromptSubmit","prompt":"Please release  acme.example now"}}"#
     );
     assert_eq!(
-        desk.hook("post", "developer", &prompt)?.as_deref(),
+        desk.hook("post", "developer", &prompt)?
+            .as_deref()
+            .and_then(|shown| shown.lines().next()),
         Some("Note N-0001, from dry-writer (a tip, no permission): \"Ask the owner first.\"")
     );
     assert_eq!(desk.shown()?.first().and_then(|showing| showing.call.clone()), None);

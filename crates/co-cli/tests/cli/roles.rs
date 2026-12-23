@@ -178,7 +178,7 @@ impl World {
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CO_CHECKOUT", &self.root)
-            .env("COMPANY_TASKS", self.tasks.root())
+            .env("CO_STORE", self.tasks.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
             .current_dir(folder)
             .output()?;
@@ -235,7 +235,7 @@ impl World {
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CLAUDE_PROJECT_DIR", &self.root)
-            .env("COMPANY_TASKS", self.tasks.root())
+            .env("CO_STORE", self.tasks.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .current_dir(&self.root)
             .output()?;
@@ -348,6 +348,24 @@ fn a_second_sync_at_the_same_pin_starts_no_git_process_and_writes_nothing() -> O
     Ok(())
 }
 
+/// A pin without role prompts serves none: the sync names what main lacks and says of no folder that it holds them.
+/// Break: name every kept pin's folder.
+#[test]
+fn a_pin_without_role_prompts_is_named_and_never_as_served() -> Outcome {
+    let world = World::open()?;
+    world.root.run(&["rm", "-rq", "--cached", ".claude/agents"]);
+    world.root.run(&["commit", "-qm", "no prompts"]);
+    world.root.run(&["fetch", "-q", "origin"]);
+    let bare = world.root.run(&["rev-parse", "HEAD"]);
+    let synced = world.sync_as(&bare, &world.task)?;
+    assert_eq!(synced.code, Some(1), "{synced}");
+    let lacks = format!(".claude/agents is missing at {}: `co roles gen` writes it", &bare[..7]);
+    assert!(synced.stdout.contains(&lacks), "{synced}");
+    assert!(!synced.stdout.contains("holds the prompts"), "{synced}");
+    assert!(!world.prompts(&bare).exists(), "{synced}");
+    Ok(())
+}
+
 /// `co roles check` and `co roles gen` work on the checkout they are called in, though the main one's `bin/co` starts
 /// them; outside the company's repository they take the main one. Break: read `CO_CHECKOUT` alone.
 #[test]
@@ -364,7 +382,7 @@ fn check_and_gen_take_the_checkout_they_are_called_in() -> Outcome {
     write(&card, &format!("{composed}<<<<<<< a conflict mark\n"))?;
 
     let drifted = world.co_in(&tree.join("docs"), &["roles", "check"])?;
-    assert_eq!(drifted.code, Some(1), "{drifted}");
+    assert_eq!(drifted.code, Some(3), "{drifted}");
     assert!(
         drifted
             .stdout

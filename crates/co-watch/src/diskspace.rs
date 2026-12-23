@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use co_core::{MANAGER, TEAM_LEAD};
 use co_messages::messages::record::Wake;
+use co_sys::OwnSpace as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -114,7 +115,8 @@ impl<D: Disk> Duty for DiskSpace<D> {
         let written = Written::since(&self.work, now - LATELY)?;
         if !written.0.is_empty() {
             let work = self.work.display();
-            text += &format!(" The folders of `{work}` that took the most in the last day:\n");
+            text +=
+                &format!(" The folders of `{work}` that took the most in the last day, without what clones share:\n");
         }
         for (folder, bytes) in written.largest(NAMED) {
             text += &format!("\n- `{}`: {}", folder.display(), Size(bytes));
@@ -134,13 +136,14 @@ impl Display for Size {
     }
 }
 
-/// The bytes on disk of the files written since a time, by their work folder: `<member>/<folder>`, or `<member>` for
-/// the files beside its folders.
+/// The bytes on disk of the files written since a time, without those a clone shares, by their work folder:
+/// `<member>/<folder>`, or `<member>` for the files beside its folders.
 struct Written(BTreeMap<PathBuf, u64>);
 
 impl Written {
     /// Of the files under `work`. A link is not followed, and a file with several names counts once. A folder that
-    /// does not read, or goes while it is read, counts nothing. One folder is open at a time.
+    /// does not read, or goes while it is read, counts nothing. Blocks that a file shares with a clone count nowhere:
+    /// they stay on the disk when one of the two goes. One folder is open at a time.
     fn since(work: &Path, since: Timestamp) -> io::Result<Written> {
         let mut written = Written(BTreeMap::new());
         let mut linked = BTreeSet::new();
@@ -161,7 +164,10 @@ impl Written {
                     && found.mtime() >= since.as_second()
                     && (found.nlink() == 1 || linked.insert((found.dev(), found.ino())))
                 {
-                    *written.0.entry(owner.clone()).or_default() += found.blocks() * BLOCK;
+                    let own = entry.path().own_space().unwrap_or(found.blocks() * BLOCK);
+                    if own > 0 {
+                        *written.0.entry(owner.clone()).or_default() += own;
+                    }
                 }
             }
         }

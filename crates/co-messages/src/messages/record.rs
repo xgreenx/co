@@ -1,6 +1,6 @@
 //! The lines of the messages log: a message sent, a read mark, a meeting called and decided, an ask parked, a pull
-//! request an ask waits on settled, the ask gate switched, and the genesis line the daemon's own file starts with. Each
-//! line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
+//! request an ask waits on settled, the ask gate switched, an item put on the owner's list and taken off it, and the
+//! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
 use std::collections::BTreeSet;
@@ -8,7 +8,8 @@ use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
 
-use co_core::{At, PullRequestRef, StoreJson};
+use co_core::{At, PullRequestRef, RunRef, StoreJson};
+use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -263,7 +264,11 @@ impl FromStr for Until {
         if let Ok(pr) = text.parse() {
             return Ok(Until::Settled(pr));
         }
-        text.parse().map(Until::Time).map_err(|_| UntilError(text.to_owned()))
+        // A member types any full RFC 3339 time, such as one that ends in Z; the log holds co's own form of it.
+        text.parse()
+            .or_else(|_| text.parse::<Timestamp>().map(At::from))
+            .map(Until::Time)
+            .map_err(|_| UntilError(text.to_owned()))
     }
 }
 
@@ -331,6 +336,9 @@ pub struct MergeLine {
     /// The main commit that head was tested on; none in a line written before co named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested_on: Option<String>,
+    /// Whether it is a joint request, which merges by a merge commit whatever the repository's method.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub joint: bool,
 }
 
 /// How a pull request merged, as GitHub reads it: the head it merged and the commit the merge made on its base.
@@ -366,6 +374,195 @@ pub struct Switch {
     pub at: At,
 }
 
+/// What a manager recommends the owner to answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Recommend {
+    /// Do it.
+    Yes,
+    /// Leave it.
+    No,
+}
+
+impl fmt::Display for Recommend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Recommend::Yes => "yes",
+            Recommend::No => "no",
+        })
+    }
+}
+
+/// An item a manager put on the owner's list: what waits on the owner now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Awaited {
+    /// Its number, 1 on, never used twice.
+    pub n: u32,
+    /// The manager's session.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// What the owner is asked to do.
+    pub what: String,
+    /// What the manager recommends.
+    pub recommend: Recommend,
+    /// The pull request that ends the item once it merges, closes or gets the owner's approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<PullRequestRef>,
+    /// The workflow run that ends the item, for one of no pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<AwaitedRun>,
+}
+
+/// A workflow run an item waits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedRun {
+    /// The run.
+    pub link: RunRef,
+    /// The answers given before the item was added. A later one ends it once the run waits for no other, and else the
+    /// run's end does.
+    #[serde(default)]
+    pub before: Answers,
+    /// Whether the run waited for a person's approval then: it ends the item once it goes on.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub waited: bool,
+}
+
+/// How many approvals and rejections a workflow run had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answers {
+    /// The approvals.
+    pub approved: usize,
+    /// The rejections.
+    pub rejected: usize,
+}
+
+/// How a workflow run stands: whether it waits for a person's approval, who approved and who rejected it, by their
+/// GitHub logins, and how it ended, once it did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunNow {
+    /// Whether it waits for a person's approval.
+    pub waits: bool,
+    /// Who approved one of its jobs.
+    pub approved: Vec<String>,
+    /// Who rejected one.
+    pub rejected: Vec<String>,
+    /// How it ended, in GitHub's word; none while it goes on.
+    pub ended: Option<String>,
+}
+
+impl AwaitedRun {
+    /// `link` as an item added now waits on it, while it stands as `now`.
+    pub(crate) fn of(link: RunRef, now: &RunNow) -> AwaitedRun {
+        AwaitedRun {
+            link,
+            before: Answers {
+                approved: now.approved.len(),
+                rejected: now.rejected.len(),
+            },
+            waited: now.waits,
+        }
+    }
+
+    /// What ends the item that waits on the run, which stands as `now`; none while it waits on.
+    pub(crate) fn ending(&self, now: &RunNow) -> Option<RunEnding> {
+        if now.waits {
+            return None;
+        }
+        let since = |by: &[String], before: usize| by.get(before..).and_then(<[String]>::last).cloned();
+        let rejected = since(&now.rejected, self.before.rejected).map(RunEnding::Rejected);
+        // One that waited and goes on was let go, though GitHub may list no new approval of a run started again.
+        let approved = match now.ended {
+            None if self.waited => now.approved.last().cloned(),
+            _ => since(&now.approved, self.before.approved),
+        };
+        rejected
+            .or_else(|| approved.map(RunEnding::Approved))
+            .or_else(|| now.ended.clone().map(RunEnding::Ended))
+    }
+}
+
+/// What took an item that waits on a workflow run off the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunEnding {
+    /// This GitHub login approved the run, and it waits for no other approval.
+    Approved(String),
+    /// This GitHub login rejected it.
+    Rejected(String),
+    /// It ended, so in GitHub's word.
+    Ended(String),
+}
+
+impl fmt::Display for RunEnding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RunEnding::Approved(by) => write!(f, "was approved by {by}"),
+            RunEnding::Rejected(by) => write!(f, "was rejected by {by}"),
+            RunEnding::Ended(how) => write!(f, "ended: {how}"),
+        }
+    }
+}
+
+/// An item taken off the owner's list by its workflow run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedRunDone {
+    /// The item.
+    pub n: u32,
+    /// When the daemon saw what ended it; GitHub names no time of an approval.
+    pub at: At,
+    /// What ended it.
+    pub ending: RunEnding,
+}
+
+/// The end of a workflow run whose approval took an item off the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunEnded {
+    /// The run.
+    pub run: RunRef,
+    /// When the daemon saw it.
+    pub at: At,
+    /// How, in GitHub's word.
+    pub how: String,
+}
+
+/// What took an item off the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ending {
+    /// Its pull request merged, by this GitHub login; empty where GitHub names none.
+    Merged(String),
+    /// Its pull request closed unmerged.
+    Closed,
+    /// The owner, by this GitHub login, approved its pull request.
+    Approved(String),
+    /// The manager with this session took it off.
+    Removed(String),
+}
+
+impl fmt::Display for Ending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ending::Merged(by) if by.is_empty() => f.write_str("was merged"),
+            Ending::Merged(by) => write!(f, "was merged by {by}"),
+            Ending::Closed => f.write_str("was closed unmerged"),
+            Ending::Approved(by) => write!(f, "was approved by {by}"),
+            Ending::Removed(by) => write!(f, "was taken off by {by}"),
+        }
+    }
+}
+
+/// An item taken off the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedDone {
+    /// The item.
+    pub n: u32,
+    /// When what ended it came.
+    pub at: At,
+    /// What ended it.
+    pub ending: Ending,
+}
+
 /// One line of the messages log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -391,10 +588,30 @@ pub enum Record {
     Gated(Switch),
     /// The ask gate turned off.
     Ungated(Switch),
+    /// An item put on the owner's list.
+    Awaited(Awaited),
+    /// An item taken off it.
+    #[serde(rename = "awaited_done")]
+    AwaitedDone(AwaitedDone),
+    /// An item taken off it by its workflow run.
+    #[serde(rename = "awaited_run_done")]
+    AwaitedRunDone(AwaitedRunDone),
+    /// The end of an approved run.
+    #[serde(rename = "run_ended")]
+    RunEnded(RunEnded),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.
     Imported(Imported),
+    /// A line of a kind this co does not know, which a later one wrote: read past, and never written.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// The kind of a line, whichever it is.
+#[derive(Deserialize)]
+pub(crate) struct KindOf {
+    pub(crate) kind: String,
 }
 
 /// A record's line: the format's version, the record's kind and fields, then in the daemon's own file its chain, in the

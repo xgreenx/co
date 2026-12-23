@@ -20,7 +20,7 @@ use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
-use co_store::roster::{Change, Directory, FOLDER, Roster, Session};
+use co_store::roster::{Change, Directory, FOLDER, Hire, Roster, Session};
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,6 @@ use std::sync::Arc;
 use crate::cmd::daemon::hearing::StoreHearing;
 use crate::cmd::env_file::EnvFile;
 use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::rules::Rules;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::staff::manager::ManagerCard;
 use crate::main_head::MainHead;
@@ -112,6 +111,10 @@ pub enum StaffCommand {
     Card(CardArgs),
     /// each member: role, state and queue
     List(ListArgs),
+    /// put a session on the staff, under a name and a role (manager)
+    Hire(HireArgs),
+    /// take a member off the staff (manager)
+    Fire(FireArgs),
     /// stop all work on the owner's words (manager)
     Hold(HoldArgs),
     /// end the hold, or a person's stops of members, on the owner's words (manager)
@@ -132,6 +135,7 @@ impl CliCommand for StaffArgs {
             // Every member reads its card at session start, whatever waits in its queue.
             StaffArgs::Staff(StaffCommand::Card(_)) => QueueCheck::Read,
             StaffArgs::Staff(StaffCommand::List(_)) => QueueCheck::Read,
+            StaffArgs::Staff(StaffCommand::Hire(_) | StaffCommand::Fire(_)) => QueueCheck::Forward,
             // The owner's hold and its lift run whatever waits in the manager's queue.
             StaffArgs::Staff(StaffCommand::Hold(_) | StaffCommand::Lift(_)) => QueueCheck::Stop(Stop::Hold),
             // The launcher summons its member to whatever waits in the member's queue.
@@ -163,8 +167,7 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Card(card)) => {
                 let company = &ctx.company;
                 let home = company.records_home()?;
-                // Under `$HOME`, where `co hook post` reads the mark; the records home can be the user database's.
-                let rules = Rules::of(company.home()?);
+                // Under `$HOME`, where `co hook post` reads the marks; the records home can be the user database's.
                 let lines = Lines::of(company.home()?);
                 let main = company.main_checkout()?;
                 let desk = Desk {
@@ -191,18 +194,14 @@ impl CliCommand for StaffArgs {
                 }
                 if card.hook
                     && let Some(conversation) = StartInput::read().and_then(|input| input.session_id)
+                    && let Err(error) = lines.renew(&conversation, read.role.as_deref())
                 {
-                    if let Err(error) = lines.renew(&conversation, read.role.as_deref()) {
-                        tracing::warn!(%error, "co staff card: the conversation keeps the marks of its lines");
-                    }
-                    if read.standing
-                        && let Err(error) = rules.due(&conversation)
-                    {
-                        tracing::warn!(%error, "co staff card: the conversation is not marked due the Rust rules");
-                    }
+                    tracing::warn!(%error, "co staff card: the conversation keeps the marks of its lines");
                 }
                 Ok(ExitCode::SUCCESS)
             }
+            StaffArgs::Staff(StaffCommand::Hire(hire)) => hire.run(ctx, &checked),
+            StaffArgs::Staff(StaffCommand::Fire(fire)) => fire.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
                 let words = Words::of(ctx, &checked, &hold.body_file, "a hold belongs")?;
                 let held = words.change(HOLD, |roster, typed, now| roster.hold(&words.words, typed, now));
@@ -233,11 +232,102 @@ impl CliCommand for StaffArgs {
     }
 }
 
+impl Company<'_> {
+    /// The members of `store` and the one this session runs as; refused when it manages nothing: `what` belongs to
+    /// the manager.
+    fn managing(&self, store: &Store, what: &str) -> Result<(Directory, String), Refusal> {
+        let session = self.session()?;
+        let directory = Directory::load(store).map_err(LedgerError::from)?;
+        let me = directory
+            .member(session)
+            .filter(|_| directory.manages(session))
+            .ok_or_else(|| Refusal::new(format!("{what} to the manager")))?
+            .to_owned();
+        Ok((directory, me))
+    }
+}
+
+/// The staff log's kind of a hire's line, and of a fire's.
+const HIRE: &str = "hire";
+const FIRE: &str = "fire";
 /// The staff log's kind of a hold's line, and of a lift's.
 const HOLD: &str = "hold";
 const LIFT: &str = "lift";
 /// The list of its open work a member keeps in its folder of [`Home::work`].
 const OPEN_WORK: &str = "open.md";
+
+/// `co staff hire`: puts a session on the staff.
+#[derive(Debug, Args)]
+pub struct HireArgs {
+    /// the member's session id: local_… in the desktop app, a uuid elsewhere
+    pub session: String,
+    /// its role, one of roles.toml's
+    pub role: String,
+    /// its name on the staff, which messages to it go to
+    #[arg(long)]
+    pub name: String,
+}
+
+impl HireArgs {
+    /// Writes the hire to the staff log and prints the member's next step. A session that manages a task is refused:
+    /// once fired it would manage nothing.
+    fn run(self, ctx: &mut Context<'_>, checked: &Checked<StaffArgs>) -> Result<ExitCode, Refusal> {
+        let HireArgs { session, role, name } = &self;
+        let company = &ctx.company;
+        let store = company.store(checked)?;
+        let (directory, _) = company.managing(store, "a hire belongs")?;
+        if directory.manages(&Session {
+            id: session.clone(),
+            claude: None,
+        }) {
+            return Err(Refusal::new(format!(
+                "session {session} is a manager's: hire another session"
+            )));
+        }
+        if let Some(holder) = directory.loses(name, session) {
+            return Err(Refusal::new(format!(
+                "{name} is session {holder} in an open task, whose messages the member would get: give another name"
+            )));
+        }
+        store
+            .log(FOLDER, HIRE, |log| {
+                let hire = Hire { session, name, role };
+                let hired = log.parse::<Roster>()?.hire(hire, company.build(), company.now())?;
+                Ok::<_, LedgerError>(vec![hired.line()?])
+            })
+            .map_err(Refusal::from)?;
+        let co = company.records_home()?.co();
+        ctx.out.print(format!(
+            "hired {name}, {role}, session {session}. In that session, run `{} staff card`: its role and how it works\n",
+            co.display()
+        ))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co staff fire`: takes a member off the staff.
+#[derive(Debug, Args)]
+pub struct FireArgs {
+    /// the member's name on the staff
+    pub name: String,
+}
+
+impl FireArgs {
+    /// Writes the member's leave to the staff log.
+    fn run(self, ctx: &mut Context<'_>, checked: &Checked<StaffArgs>) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let store = company.store(checked)?;
+        company.managing(store, "a fire belongs")?;
+        store
+            .log(FOLDER, FIRE, |log| {
+                let fired = log.parse::<Roster>()?.fire(&self.name, company.now())?;
+                Ok::<_, LedgerError>(vec![fired.line()?])
+            })
+            .map_err(Refusal::from)?;
+        ctx.out.print(format!("{} left the staff\n", self.name))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
 
 /// `co staff hold`: stops all work on the owner's words.
 #[derive(Debug, Args)]
@@ -291,17 +381,7 @@ impl<'w> Words<'w> {
             )));
         }
         let store = company.store(checked)?;
-        let directory = Directory::load(store).map_err(LedgerError::from)?;
-        let me = directory
-            .member(company.session()?)
-            .filter(|me| {
-                directory
-                    .roles
-                    .get(MANAGER)
-                    .is_some_and(|managers| managers.contains(*me))
-            })
-            .ok_or_else(|| Refusal::new(format!("{what} to the manager")))?
-            .to_owned();
+        let (directory, me) = company.managing(store, what)?;
         let hearing = company.hearing(store)?;
         let typed = hearing.typed(&me)?;
         Ok(Words {
@@ -555,8 +635,8 @@ impl StartInput {
     }
 }
 
-/// What a session's card holds: its text, and whether the session is a standing member's, whose conversation the
-/// card's hook marks due the Rust rules.
+/// What a session's card holds: its text, and whether the session is a standing member's, whose shell the
+/// card's hook sets up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardText {
     /// What the session reads.
@@ -665,7 +745,7 @@ impl CardArgs {
             None => {
                 if !self.hook && !manages {
                     return Err(LedgerError::from(Refusal::new(
-                        "this session is not on the staff, and co hires no one: the manager gives its work to a member on the staff",
+                        "this session is not on the staff: its manager puts it there with `co staff hire`",
                     )));
                 }
                 if me.is_some_and(|me| desk.waking(me)) {

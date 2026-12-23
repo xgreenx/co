@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use indexmap::IndexMap;
 use serde::Deserialize;
 
-use crate::company::OWNER_WORD;
+use crate::company::{OWNER_WORD, role_or_owner};
 use crate::event::RouteName;
 use crate::globs::Globs;
 
@@ -72,6 +72,8 @@ pub struct Routing {
     pub next: IndexMap<String, String>,
     /// Whom each topic escalates to.
     pub topic: IndexMap<String, String>,
+    /// Whether a plan's save asks what each row it opens needs from the open rows it waits for.
+    pub ask_waits: bool,
 }
 
 impl Routing {
@@ -141,6 +143,9 @@ impl Routing {
 
 #[derive(Deserialize)]
 pub(crate) struct RoutingFile {
+    /// Off where the file does not hold it.
+    #[serde(default)]
+    ask_waits: bool,
     triage: Triage,
     review: Review,
     escalation: Escalation,
@@ -193,14 +198,17 @@ impl TryFrom<RoutingFile> for Routing {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
+        let named =
+            |rows: IndexMap<String, String>| rows.into_iter().map(|(key, to)| (key, role_or_owner(to))).collect();
         Ok(Routing {
             questions: raw.triage.question,
             always: raw.review.always,
             importance: raw.review.importance,
             paths,
             rounds: raw.escalation.rounds,
-            next: raw.escalation.next,
-            topic: raw.escalation.topic,
+            next: named(raw.escalation.next),
+            topic: named(raw.escalation.topic),
+            ask_waits: raw.ask_waits,
         })
     }
 }

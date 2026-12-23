@@ -499,10 +499,7 @@ fn the_daily_line_says_why_a_cluster_has_no_numbers() {
         "{}",
         lines[1]
     );
-    assert_eq!(
-        lines[2],
-        "- mainnet: no site_runs series; the site_telemetry exporter is not reporting"
-    );
+    assert_eq!(lines[2], "- mainnet: no site_runs series in Prometheus");
 }
 
 /// `test_a_platform_outside_the_fixed_set_reads_as_other`
@@ -531,6 +528,17 @@ fn a_platform_with_a_trailing_newline_reads_as_other() {
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[1].contains("other 4 failed of 4"), "{}", lines[1]);
     assert_eq!(lines.len(), 3);
+}
+
+/// A company without a cluster says so; a file that names none, as one with a misspelt row does, is refused. Break: give
+/// `cluster` a default.
+#[test]
+fn a_source_without_a_cluster_reads() {
+    let rows = ALERTS.find("[[cluster]]").expect("the clusters");
+    let before = &ALERTS[..rows];
+    let none = format!("{before}cluster = []\n").parse::<AlertSource>();
+    assert!(none.is_ok(), "{none:?}");
+    assert!(before.parse::<AlertSource>().is_err());
 }
 
 /// `build/alerts.toml`'s names are matched in Alertmanager's filter as written, so a name is a plain identifier.

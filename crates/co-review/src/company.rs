@@ -192,12 +192,12 @@ impl Company<'_> {
                 "--name names a subagent the manager ran; pass it with --for <position>.",
             ));
         }
-        if !name.is_empty() && !sidebar_name(name) {
+        if !name.is_empty() && !Session::is_name(name) {
             return Err(Refusal::new(format!(
                 "the name {name:?} is not lowercase letters, digits and dashes."
             )));
         }
-        let held = |position: &str| self.config.approvals.positions.iter().any(|held| held == position);
+        let held = |position: &str| self.config.approvals.roles.iter().any(|held| held == position);
         let Some(on_behalf) = on_behalf else {
             if !held(role) {
                 return Err(Refusal::new(format!(
@@ -545,11 +545,8 @@ impl Company<'_> {
             if !Session::is_id(member) {
                 return Err(Refusal::new(format!("{member:?} is no session id: {}", Session::ID_FORMS)).into());
             }
-            if !sidebar_name(name) {
-                return Err(Refusal::new(format!(
-                    "session name {name:?}: lowercase letters, digits and dashes, as in the sidebar"
-                ))
-                .into());
+            if !Session::is_name(name) {
+                return Err(Refusal::new(format!("session name {name:?}: {}", Session::NAME_FORM)).into());
             }
             let repo = repo
                 .map(|repo| repo.parse::<Repo>().map(String::from))
@@ -614,14 +611,14 @@ impl Company<'_> {
     /// Refused unless a member may be assigned `role`: one of the company's positions or a role on a company brief,
     /// never the manager.
     fn assignable(&self, role: &str) -> Result<(), CompanyError> {
-        let positioned = self.config.approvals.positions.iter().any(|held| held == role);
+        let positioned = self.config.approvals.roles.iter().any(|held| held == role);
         if role != MANAGER && (positioned || self.build.briefed(role)?) {
             return Ok(());
         }
         let mut positions: Vec<&str> = self
             .config
             .approvals
-            .positions
+            .roles
             .iter()
             .map(String::as_str)
             .filter(|position| *position != MANAGER)
@@ -824,13 +821,6 @@ impl Company<'_> {
             Ok((line, Planned { file, before, after }))
         })
     }
-}
-
-/// Whether `name` is spelt as a session's name in the sidebar: lowercase letters, digits and dashes, opening with a
-/// letter or digit.
-fn sidebar_name(name: &str) -> bool {
-    let spelt = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-    name.starts_with(spelt) && name.chars().all(|c| spelt(c) || c == '-')
 }
 
 /// `repos` lowercase, as the company keeps them (GitHub matches names without case); a name that is not `owner/name`,

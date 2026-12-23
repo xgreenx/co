@@ -78,6 +78,8 @@ impl Carries for MainMerge {
     }
 
     fn hold(&mut self, _held: bool) {}
+
+    fn expect(&mut self, _: &[&str]) {}
 }
 
 /// A task in a plain folder, written by the company's sessions at the times the test sets.
@@ -230,9 +232,9 @@ fn session(who: &str) -> Session {
 }
 
 /// The line of the seat type `group`, its PRs waiting since each time, `unheld` of them with no holder.
-fn line(group: &str, waiting: &[(&str, &str)], unheld: usize) -> Line {
+fn line(role: &str, waiting: &[(&str, &str)], unheld: usize) -> Line {
     Line {
-        group: vec![group.to_owned()],
+        roles: vec![role.to_owned()],
         waiting: waiting
             .iter()
             .map(|(url, time)| Wait {
@@ -299,6 +301,28 @@ fn a_pr_whose_carry_github_does_not_tell_is_unread_and_the_others_wait() {
     let queue = case.queue(&Seating::default(), &mut carry);
     assert_eq!(queue.lines, [line("security-auditor", &[(SECOND, "10:40")], 0)]);
     assert_eq!(queue.unread, [URL]);
+}
+
+/// The queue asks GitHub once for the bases of all its PRs. Break: leave `expect` out of `Queue::of`, and each head that
+/// is a merge asks for its own.
+#[test]
+fn the_bases_of_all_prs_are_one_read() {
+    let case = Case::new().link(SECOND);
+    let known = Known::new(case.suite.root().join("known"));
+    let parents = [OLD, NEW].map(|sha| sha.parse().expect("a sha"));
+    known.keep_parents(
+        &REPO.parse().expect("a repo"),
+        &MERGED.parse().expect("a sha"),
+        &parents,
+    );
+    let mut github = FakeGitHub::new();
+    for url in [URL, SECOND] {
+        case.at("10:01").reviewed(url, MERGED, AUDITOR);
+        github.add(url, MERGED, &[]);
+    }
+    let mut carry = Carry::new(&github, known, Carry::monotonic());
+    case.queue(&Seating::default(), &mut carry);
+    assert_eq!(github.pulls(), 1);
 }
 
 /// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.

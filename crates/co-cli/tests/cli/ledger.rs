@@ -11,7 +11,7 @@ use co_cli::cmd::ledger::{
 use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
-use co_core::company::{APP_LOGIN, OWNER};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, Verdict};
 use co_fixtures::github::FakeGitHub;
@@ -22,6 +22,7 @@ use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
 use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
 use co_ledger::{Day, Signature};
+use co_messages::awaited::{Item, Link, ListRoute, Recommend};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_store::store::Writer;
 use co_store::task::{LoadError, NoCarry};
@@ -41,8 +42,8 @@ const NOW: &str = "2026-12-17T16:00:00+00:00";
 /// A PR of a repository the owner merges, by the build's merge table.
 const INFRA: &str = "https://github.com/acme/infra/pull/46";
 
-/// The issue the board lists before mainnet.
-const MAINNET_P0: &str = "https://github.com/acme/infra/issues/8";
+/// The issue the board lists as blocking.
+const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 
 /// The review groups each PR's verdicts require.
 const GROUPS: [&[&str]; 2] = [&["developer"], &["security-auditor"]];
@@ -65,10 +66,16 @@ struct Desk {
 struct Mailbox {
     held: Vec<Received>,
     asked: RefCell<Vec<InboxAsk>>,
+    /// The owner's list; none for a daemon that does not answer for it.
+    listed: Option<Vec<Item>>,
 }
 
 impl Daemon for Mailbox {
     fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+        if route == ListRoute::NAME {
+            let listed = self.listed.as_ref().ok_or(Unanswered::NotRunning)?;
+            return Ok(to_raw_value(&Reply::Answer(listed))?);
+        }
         assert_eq!(route, InboxRoute::NAME);
         self.asked.borrow_mut().push(serde_json::from_str(ask.get())?);
         Ok(to_raw_value(&Reply::Answer(&self.held))?)
@@ -170,7 +177,9 @@ impl Desk {
     }
 
     fn needs(&self, json: bool) -> Result<String, Refusal> {
-        self.by("developer", |office| NeedsArgs { json }.run(office, &self.github))
+        self.by("developer", |office| {
+            NeedsArgs { json }.run(office, &self.github, &self.mail)
+        })
     }
 
     /// A log of the store, `""` when none.
@@ -290,8 +299,10 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
 /// The board as the pane reads it: the sections this test checks.
 #[derive(Deserialize)]
 struct Board {
+    waits: Option<Vec<Item>>,
     v: u32,
     merge: Vec<Row>,
+    blocking: Vec<Row>,
     mainnet: Vec<Row>,
     reminders: Vec<Reminded>,
 }
@@ -616,8 +627,8 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
         vec![hit(URL, &[])?, hit(INFRA, &[])?],
     );
     desk.github.found.insert(
-        (SearchKind::Issues, "--label=mainnet".into()),
-        vec![hit(MAINNET_P0, &["mainnet", "P0"])?],
+        (SearchKind::Issues, format!("--label={BLOCKING_LABEL}")),
+        vec![hit(BLOCKING_P0, &[BLOCKING_LABEL, "P0"])?],
     );
     let reminder = RemindCommand::Add(RemindAdd {
         due: day("2026-10-07"),
@@ -628,26 +639,55 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
 
     let board: Board = serde_json::from_str(&desk.needs(true)?)?;
     assert_eq!(board.v, 1);
+    assert_eq!(board.waits, None, "the daemon does not answer");
     assert_eq!(
         board.merge.iter().map(|row| row.url.as_str()).collect::<Vec<_>>(),
         [INFRA]
     );
-    assert_eq!(board.mainnet[0].labels, ["mainnet", "P0"]);
-    assert_eq!(board.mainnet[0].url, MAINNET_P0);
+    assert_eq!(board.blocking[0].labels, [BLOCKING_LABEL, "P0"]);
+    assert_eq!(board.blocking[0].url, BLOCKING_P0);
+    assert_eq!(board.mainnet[0].url, BLOCKING_P0);
     assert_eq!(board.reminders[0].text, "Decide who opens the shop on Monday");
 
     let text = desk.needs(false)?;
     assert!(
         text.starts_with(
-            "Needs you: 1 to merge · 1 before mainnet · 1 reminder · 0 questions · 0 to review · 0 to answer · 0 \
-             approved · 0 stale\n"
+            "Waits now: not read, the co daemon did not give it\nNeeds you: 1 to merge · 1 blocking · 1 reminder · 0 \
+             questions · 0 to review · 0 to answer · 0 approved · 0 stale\n"
         ),
         "{text}"
     );
-    assert!(text.contains(&format!("  {MAINNET_P0}  P0  title of infra")), "{text}");
+    assert!(text.contains(&format!("  {BLOCKING_P0}  P0  title of infra")), "{text}");
     assert!(
         text.contains("  R-0001  2026-10-07  Decide who opens the shop on Monday"),
         "{text}"
+    );
+    Ok(())
+}
+
+/// Break: read the list after the board's text, and what waits now stands below the old questions.
+#[test]
+fn needs_opens_with_the_owner_s_list() -> Outcome {
+    let mut desk = Desk::open();
+    let item = Item {
+        n: 3,
+        what: "Merge the menu.".to_owned(),
+        recommend: Recommend::Yes,
+        link: Some(Link::PullRequest(URL.parse()?)),
+        since: NOW.parse()?,
+    };
+    desk.mail.listed = Some(vec![item.clone()]);
+
+    let board: Board = serde_json::from_str(&desk.needs(true)?)?;
+    assert_eq!(board.waits, Some(vec![item]));
+    let text = desk.needs(false)?;
+    let opens = format!("Waits now\n3. Merge the menu. Recommended: yes. {URL} Since {NOW}.\nNeeds you: ");
+    assert!(text.starts_with(&opens), "{text}");
+
+    desk.mail.listed = Some(Vec::new());
+    assert!(
+        desk.needs(false)?.starts_with("Needs you: "),
+        "an empty list takes no line"
     );
     Ok(())
 }

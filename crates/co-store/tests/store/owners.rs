@@ -5,10 +5,12 @@ use std::collections::BTreeSet;
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
-    Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, Plan, PrHeld, PrLinked, PrOutside,
+    Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, Plan, PrLinked, PrOutside,
     PrSettled, PrState, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
 };
-use co_github::{MergeStatus, ReviewDecision};
+use co_fixtures::Suite;
+use co_fixtures::github::{Batch, FakeGitHub};
+use co_github::{Carries, Carry, Known, MergeStatus, ReviewDecision};
 use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
 use indexmap::IndexMap;
 
@@ -133,20 +135,15 @@ fn task(bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Task {
     Task::fold("T-0196", events).expect("a task")
 }
 
-/// The gate's and GitHub's answers: who merges, the merge state of every PR, and the PRs that settled.
+/// The gate's and GitHub's answers: who merges, and the merge state of every PR.
 struct AtMerge {
     owner: fn(&str, Option<&MergeState>) -> Merger,
     state: Option<MergeState>,
-    settled: BTreeSet<String>,
 }
 
 impl AtMerge {
     fn by(owner: fn(&str, Option<&MergeState>) -> Merger) -> AtMerge {
-        AtMerge {
-            owner,
-            state: None,
-            settled: BTreeSet::new(),
-        }
+        AtMerge { owner, state: None }
     }
 
     fn lead() -> AtMerge {
@@ -172,10 +169,6 @@ impl Merges for AtMerge {
 
     fn state(&self, _: &str) -> Option<MergeState> {
         self.state.clone()
-    }
-
-    fn pending(&self, until: &str) -> bool {
-        !self.settled.contains(until)
     }
 }
 
@@ -215,13 +208,18 @@ impl Around {
     }
 
     fn owners(&self, task: &Task) -> Owners {
+        self.owners_by(task, &mut NoCarry)
+    }
+
+    /// The task's owners, with `carry` telling which earlier verdicts count.
+    fn owners_by(&self, task: &Task, carry: &mut impl Carries) -> Owners {
         let staffing = Staffing { gone: &self.gone };
         let moves = Moves {
             staffing: &staffing,
             rows: &self.rows,
             merges: &self.merges,
         };
-        task.turns(&mut NoCarry).next_owners(&moves)
+        task.turns(carry).next_owners(&moves)
     }
 }
 
@@ -288,9 +286,14 @@ fn triage_waits_on_each_member_whose_route_agreement_is_missing() {
         .is(&[(AUDIT, "agree the route")], "");
 }
 
+/// A routed task waits for its next step, not for a second route. Break: ask for the route whatever the task holds.
 #[test]
-fn triage_with_every_agreement_in_is_the_managers() {
-    Around::new().owners(&task(routed(&[]))).is(&[(MGR, "route it")], "");
+fn triage_with_every_agreement_in_is_the_managers_to_move_on() {
+    Around::new()
+        .owners(&task(routed(&[])))
+        .is(&[(MGR, "move triage on")], "");
+    let unrouted = task(steps(&[Step::Triage]));
+    Around::new().owners(&unrouted).is(&[(MGR, "route it")], "");
 }
 
 #[test]
@@ -605,17 +608,10 @@ fn an_approved_pr_that_conflicts_or_is_behind_is_its_authors_to_merge_main() {
 }
 
 #[test]
-fn an_approved_draft_is_its_authors_to_mark_ready_unless_held() {
+fn an_approved_draft_sends_its_author_to_its_last_comment() {
     let around = Around::merging(AtMerge::owner().at(state(MergeStatus::Draft, Some(ReviewDecision::Approved))));
-    let ready = format!("{URL}: mark it ready (gh pr ready {URL})");
-    around.owners(&approved([])).is(&[(DEV, &ready)], "");
-    let first = pr(7);
-    let held = PrHeld {
-        url: URL.into(),
-        until: first.clone(),
-    };
-    let task_ = approved([(LEAD, held.into())]);
-    around.owners(&task_).is(&[], &format!("{URL} waits on {first}"));
+    let rests = format!("{URL}: on hold or unfinished: read its last comment first");
+    around.owners(&approved([])).is(&[(DEV, &rests)], "");
 }
 
 #[test]
@@ -707,25 +703,6 @@ fn an_approved_pr_github_gives_no_state_for_stays_the_merge_owners() {
             .owners(&approved([]))
             .is(&[(LEAD, &format!("{URL}: your merge"))], "");
     }
-}
-
-#[test]
-fn a_held_pr_rests_until_the_pr_it_waits_on_settles() {
-    let first = pr(7);
-    let held = PrHeld {
-        url: URL.into(),
-        until: first.clone(),
-    };
-    let task_ = approved([(LEAD, held.into())]);
-    let around = Around::merging(AtMerge::lead().at(state(MergeStatus::Clean, Some(ReviewDecision::Approved))));
-    around.owners(&task_).is(&[], &format!("{URL} waits on {first}"));
-    let settled = AtMerge {
-        settled: BTreeSet::from([first]),
-        ..AtMerge::lead().at(state(MergeStatus::Clean, Some(ReviewDecision::Approved)))
-    };
-    Around::merging(settled)
-        .owners(&task_)
-        .is(&[(LEAD, &format!("{URL}: your merge"))], "");
 }
 
 #[test]
@@ -906,4 +883,27 @@ fn clarification_and_done_rest() {
         .owners(&task(steps(&[Step::Clarification])))
         .is(&[], &held);
     Around::new().owners(&task(steps(&[Step::Done]))).is(&[], "done");
+}
+
+/// A PR whose earlier verdicts GitHub does not tell of keeps the task from resting as idle, and is named unread. Break:
+/// drop the reason from `pr_owners`, and the team lead is asked to close a task whose PR is open.
+#[test]
+fn a_pr_whose_earlier_verdicts_github_does_not_tell_of_holds_the_task() {
+    let earlier = Verdict {
+        sha: Some("b".repeat(40)),
+        base_sha: Some("c".repeat(40)),
+        ..verdict(URL, "security-auditor", Decision::Approve)
+    };
+    let mut bodies = steps(&[Step::Execution]);
+    bodies.push((AUDIT, earlier.into()));
+    bodies.extend(reviewed(&[]));
+    let github = FakeGitHub {
+        failing: [Batch::Bases].into(),
+        ..FakeGitHub::new()
+    };
+    let suite = Suite::open().expect("a folder");
+    let mut carry = Carry::new(&github, Known::new(suite.root()), Carry::monotonic());
+    let owners = Around::new().owners_by(&task(bodies), &mut carry);
+    owners.is(&[], &format!("{URL}: GitHub did not tell which earlier verdicts count"));
+    assert_eq!(owners.unread, [URL]);
 }

@@ -22,7 +22,7 @@ use std::time::Duration;
 use co_cli::Company;
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::env_file::EnvFile;
-use co_cli::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
+use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
@@ -155,7 +155,7 @@ fn a_copy_s_daemon_binds_where_its_commands_with_the_same_home_ask() {
     let daemon =
         Daemon::at(&Build::compiled(), Home::at(home), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
     let env = Env([
-        ("COMPANY_TASKS", store.root().as_os_str()),
+        ("CO_STORE", store.root().as_os_str()),
         ("HOME", home.as_os_str()),
         ("CLAUDE_CODE_HOST_SESSION_ID", OsStr::new("local_dev")),
     ]
@@ -501,7 +501,7 @@ impl Asker {
         let outgoing = Outgoing {
             address: "dev-2".to_owned(),
             text,
-            kind: Kind::Notice,
+            kind: Kind::Ask,
             no_deadline: false,
             merge: None,
         };
@@ -520,7 +520,7 @@ impl Asker {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(&args)
             .env("HOME", home)
-            .env("COMPANY_TASKS", tasks)
+            .env("CO_STORE", tasks)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -822,9 +822,9 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
 }
 
 /// Through the co binary and a real daemon: dev-2's forward step is refused while a message to it is unread,
-/// naming it; a read, a stop and a resolution run over it; once `co msg read` marks it the step runs, and a message
-/// that arrives after the read refuses the next step. Break: no `queue.open` route; every step refuses "cannot read
-/// your queue".
+/// naming it; a read, a stop and a resolution run over it; once `co msg read` marks it the step runs, over an unread
+/// notice too, and a message that arrives after the read refuses the next step. Breaks: no `queue.open` route; every
+/// step refuses "cannot read your queue"; hold a step on any unread message, and the notice refuses it.
 #[test]
 fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
     if let (Some(home), Some(socket), Some(tasks), Ok(args)) = (
@@ -850,9 +850,21 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
     assert_eq!((block.code, block.err), (Some(1), no_task));
     let read = co(&["msg", "read", &first.id.to_string()]);
     assert_eq!((read.code, read.out), (Some(0), format!("marked read: {}\n", first.id)));
-    let ran = co(&forward);
-    let own = format!("co: reminders for {OWNER} belong to the manager\n");
-    assert_eq!((ran.code, ran.err), (Some(1), own));
+    let runs = || {
+        let ran = co(&forward);
+        let own = format!("co: reminders for {OWNER} belong to the manager\n");
+        assert_eq!((ran.code, ran.err), (Some(1), own));
+    };
+    runs();
+    let file = lab.home.path().join("notice.md");
+    fs::write(&file, "main moved\n").unwrap_or_else(|e| panic!("{e}"));
+    let file = file.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
+    let notice = lab.run_as("local_dev", &["msg", "send", "dev-2", "--notice", "--body-file", file]);
+    let notice = notice.sent();
+    runs();
+    let unread = co(&["msg", "unread"]);
+    assert!(unread.out.contains(&notice), "{}", unread.out);
+    assert_eq!(co(&["msg", "read", &notice]).code, Some(0));
     let (_, second) = lab.send("second");
     co(&forward).refused_over(second.id);
     serving.crash();
@@ -1209,7 +1221,7 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
 }
 
 /// A wake of a session that sits idle after its turn's end: the calls its mods go on making, the board's session list
-/// and title-status's rename, take none of dev-1's message, so `co msg prompt` still has a wake for the inbox-push mod, at once or when dev-2's quiet window ends.
+/// and a rename, take none of dev-1's message, so `co msg prompt` still has a wake for the mod that delivers, at once or when dev-2's quiet window ends.
 /// Break: take a mod's call for the model's; the message counts as delivered and the prompt has nothing.
 #[test]
 fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
@@ -1248,7 +1260,7 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
 #[test]
 fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next_result() {
     let lab = Lab::open();
-    let rules = Home::at(lab.home.path()).rust_rules();
+    let rules = lab.home.path().join(".claude/skills/rust-code-quality/SKILL.md");
     fs::create_dir_all(rules.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&rules, "- No `unwrap`.\n".repeat(400)).unwrap_or_else(|e| panic!("{e}"));
@@ -1373,18 +1385,15 @@ struct PostToolUse<'a> {
     call: ToolCall,
 }
 
-/// `co staff card --hook` marks the conversation its SessionStart input names due the Rust rules, for a standing
-/// member, never a manager or a session off the staff;
-/// `co hook post` adds them to that conversation's first tool call on a `.rs` file, past the skill's frontmatter, and
-/// once; the card after a compaction marks it again, and a new conversation's rules come beside the down daemon's
-/// failure.
-/// Break: mark at every card; the off-staff session's Rust call adds the rules.
-/// Break: mark the conversation the process walk finds; the member's Rust call adds nothing.
-/// Break: add the rules only beside an answer of the daemon; with the daemon down the member's Rust call adds nothing.
+/// The table's `rust` rule says a file to developers alone: `co staff card --hook` keeps the role of the conversation
+/// its SessionStart input names, and `co hook post` adds the file to that conversation's first call on Rust, once, again
+/// after a compaction, and beside the failure of a daemon that is down.
+/// Break: keep the role of the conversation the process walk finds; the member's Rust call adds nothing.
+/// Break: add the line only beside an answer of the daemon; with the daemon down the member's Rust call adds nothing.
 #[test]
-fn a_standing_member_s_conversation_reads_the_rust_rules_at_its_first_rust_call() {
+fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     let lab = Lab::open();
-    let skill = Home::at(lab.home.path()).rust_rules();
+    let skill = lab.home.path().join(".claude/skills/rust-code-quality/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&skill, "---\nname: rust-code-quality\n---\n- No `unwrap`.\n").unwrap_or_else(|e| panic!("{e}"));

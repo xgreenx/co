@@ -102,23 +102,35 @@ fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome 
     Ok(())
 }
 
-/// A freed row naming no repo of a multi repo task is offered to nobody and said. Break: drop `row_refusal`, and
-/// a row `co take` refuses to everyone is offered.
+/// A free row naming no repo of a multi repo task is offered like any other, and its writer is told once to name the
+/// ones it changes. Breaks: drop the line, and nobody says that its taker works in every repo; compare no row before,
+/// and each later write says it again.
 #[test]
-fn a_freed_row_naming_no_repo_of_a_multi_repo_task_goes_to_nobody_with_its_reason() -> Outcome {
+fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offered() -> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
     desk.hire("dev-9", "developer", "claude")?;
     let task = desk.store().load(&desk.task)?;
     let roster = Roster::of(desk.store())?;
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
-    let freed =
-        planned(OWNED, &format!("{OWNED}{row}\n")).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
+    let written = format!("{OWNED}{row}\n");
+    let freed = planned(OWNED, &written).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
     let [one] = freed.as_slice() else {
         return Err(format!("{} rows freed, not one", freed.len()).into());
     };
-    let why = one.takers.as_ref().err().map(ToString::to_string).unwrap_or_default();
-    assert!(why.starts_with("row C of "), "{why}");
-    assert!(why.contains(" names none of its repos "), "{why}");
+    let takers = one.takers.as_ref().map_err(ToString::to_string)?;
+    assert!(takers.iter().any(|member| member.name == "dev-9"), "{takers:?}");
+
+    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
+    let nowhere = format!(
+        "C names none of the task's repositories in its files cell, so whoever takes it works in all of them ({}): name \
+         the ones it changes",
+        task.repos.join(", ")
+    );
+    assert_eq!(said(OWNED, &written), [nowhere]);
+    let edited = written.replace("ring", "ring twice");
+    assert_eq!(said(&written, &edited), Vec::<String>::new());
+    let named = written.replace("`build", &format!("{}: `build", task.repos[0]));
+    assert_eq!(said(OWNED, &named), Vec::<String>::new());
     Ok(())
 }
 
@@ -185,6 +197,58 @@ fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> 
         let (before, after) = (plan("done", "open"), plan("done", state).replace("lock", "the lock"));
         assert_eq!(ended(&before, &after).len(), usize::from(state == "done"), "{state}");
     }
+    let shared = format!("{}| A. a later lock | dev-a | open |\n", plan("done", "open"));
+    assert_eq!(
+        ended(&shared, &shared),
+        [],
+        "an old done row beside an open one of its name"
+    );
+    Ok(())
+}
+
+/// Rows of one name are said once, by the write that adds one of them, while either is open.
+#[test]
+fn a_write_names_both_lines_of_the_rows_that_share_a_name() -> Outcome {
+    let desk = Desk::open()?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
+    let head = "| task | owner | state |\n|---|---|---|\n| **Waits: one per session** | dev-1 | done |\n";
+    let both = format!("{head}| **Waits: the longest** | free (developer) | open |\n");
+    assert_eq!(
+        said(head, &both),
+        [
+            "rows share the name Waits: line 3 \"**Waits: one per session**\", line 4 \"**Waits: the longest**\". A free \
+             one is offered to nobody until its label starts with another word"
+        ]
+    );
+    assert_eq!(
+        said(&both, &both.replace("longest", "ten longest")),
+        Vec::<String>::new()
+    );
+    assert_eq!(said(head, &both.replace("open", "done")), Vec::<String>::new());
+    Ok(())
+}
+
+/// Two free rows of one name are offered to nobody; once one is renamed, both are offered, and an edit after that offers
+/// neither again.
+#[test]
+fn renaming_one_of_two_free_rows_of_a_name_offers_both() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-a", "developer", "claude")?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let freed = |before: &str, after: &str| {
+        let freed = planned(before, after).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
+        freed.into_iter().map(|one| one.row.label).collect::<Vec<_>>()
+    };
+    let head = "| task | owner | state |\n|---|---|---|\n";
+    let shared = format!("{head}| PR 1 one | free (developer) | open |\n| PR 2 two | free (developer) | open |\n");
+    let renamed = shared.replace("PR 2", "PR2");
+    assert_eq!(freed(head, &shared), Vec::<String>::new());
+    assert_eq!(freed(&shared, &renamed), ["PR 1 one", "PR2 two"]);
+    assert_eq!(
+        freed(&renamed, &renamed.replace("one", "one, edited")),
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
