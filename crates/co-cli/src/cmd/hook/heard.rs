@@ -230,16 +230,22 @@ impl Heard {
         let by_tool = call.written().map(|path| path.to_string_lossy().into_owned());
         let written = by_tool
             .into_iter()
-            .chain(ran.iter().flat_map(|inner| writes(&inner.ran)))
+            .chain(
+                ran.iter()
+                    .flat_map(|Inner { ran, .. }| ran.written().into_iter().chain(ran.edited()))
+                    .filter(|path| !path.starts_with("/dev/"))
+                    .map(str::to_owned),
+            )
             .chain(given.command.iter().flat_map(|line| scripted(line, &ran)));
         // A refused call showed nothing, so its refusal counts whatever it would have read.
         let refused = call.error.as_deref().is_some_and(|error| !error.starts_with(EXITED));
-        let only_reads = given.command.is_some() && ran.iter().all(|inner| reads(&inner.ran));
+        let only_reads = given.command.is_some() && ran.iter().all(|inner| inner.ran.reads());
         Heard {
             calls,
             speaking: speaking.into_iter().map(Plain::from).collect(),
             written: written.map(|path| Plain::of(&path)).collect(),
-            answer: answered(call)
+            answer: call
+                .answered()
                 .filter(|_| refused || !only_reads)
                 .map(|text| Plain::of(&text)),
             created: call.created().map(|path| Plain::of(&path.to_string_lossy())),
@@ -331,23 +337,6 @@ impl Heard {
     }
 }
 
-/// What `call` printed or failed with; none for a tool that ran no command and did not fail, which a hook sees no text of.
-fn answered(call: &ToolCall) -> Option<String> {
-    if let Some(error) = &call.error {
-        return Some(error.clone());
-    }
-    let response = call
-        .tool_response
-        .as_ref()
-        .filter(|_| call.tool_input.command.is_some())?;
-    let printed: Vec<&str> = [&response.stdout, &response.stderr]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    Some(printed.join("\n"))
-}
-
 /// One step of a session's transcript: a call with its answer, or a message.
 #[derive(Debug)]
 pub struct Step {
@@ -376,7 +365,7 @@ impl From<Telling> for Step {
         let (heard, said) = match telling.told {
             Told::Message(text) => (Heard::message(&text), vec![text]),
             Told::Call(call) => {
-                let (heard, answer) = (Heard::call(&call), answered(&call));
+                let (heard, answer) = (Heard::call(&call), call.answered());
                 let given = call.tool_input;
                 let said = [given.command, given.file_path, given.path, given.skill, answer];
                 (heard, said.into_iter().flatten().collect())
@@ -402,7 +391,7 @@ pub(crate) struct Inner {
 impl From<&Inner> for Plain {
     /// The words that say what the command does, after those of the shell that ran it.
     fn from(Inner { within, ran }: &Inner) -> Plain {
-        Plain::of(&format!("{within}{}", said(ran)))
+        Plain::of(&format!("{within}{}", ran.said()))
     }
 }
 
@@ -440,33 +429,6 @@ pub(crate) fn commands(line: &str) -> Vec<Inner> {
     all
 }
 
-/// The words of `ran` that say what it does: without the text of a message, a pattern, or code in another language.
-fn said(ran: &Ran) -> String {
-    let wordy = WORDY.contains(&ran.program.as_str());
-    let interprets = INTERPRETERS.contains(&ran.program.as_str());
-    let mut words = vec![ran.program.as_str()];
-    let mut before = "";
-    for arg in &ran.args {
-        let spaced = arg.contains(char::is_whitespace);
-        let text = wordy && !arg.starts_with('-')
-            || spaced && SAYS.contains(&before)
-            || spaced
-                && SAYS
-                    .iter()
-                    .any(|says| arg.strip_prefix(says).is_some_and(|rest| rest.starts_with('=')))
-            || interprets && matches!(before, "-c" | "-e" | "-pe" | "-ne");
-        if !text {
-            words.push(arg);
-        }
-        before = arg;
-    }
-    // What `$(…)` runs is a command of its own; of the two characters that open it, its caller keeps the first.
-    if let Some(last) = words.last_mut().filter(|last| **last == "$") {
-        *last = "$(";
-    }
-    words.join(" ")
-}
-
 /// The files a Python script of `line` names, when it writes any: which of them it only read, its text does not say.
 fn scripted(line: &str, ran: &[Inner]) -> Vec<String> {
     let python = ran.iter().any(|inner| inner.ran.program.starts_with("python"));
@@ -479,35 +441,23 @@ fn scripted(line: &str, ran: &[Inner]) -> Vec<String> {
         .collect()
 }
 
-/// The paths `ran` writes: where its output goes, the files `tee` names and the last argument of an edit in place.
-fn writes(ran: &Ran) -> Vec<String> {
-    let mut paths = Vec::new();
-    let mut args = ran.args.iter();
-    while let Some(arg) = args.next() {
-        let Some(to) = arg.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix('>') else {
-            continue;
-        };
-        match to.trim_start_matches(['>', '|']) {
-            "" => paths.extend(args.next().cloned()),
-            path => paths.push(path.to_owned()),
+impl ToolCall {
+    /// What it printed or failed with; none for a tool that ran no command and did not fail, which a hook sees no text of.
+    fn answered(&self) -> Option<String> {
+        if let Some(error) = &self.error {
+            return Some(error.clone());
         }
+        let response = self
+            .tool_response
+            .as_ref()
+            .filter(|_| self.tool_input.command.is_some())?;
+        let printed: Vec<&str> = [&response.stdout, &response.stderr]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        Some(printed.join("\n"))
     }
-    let plain = || ran.args.iter().filter(|arg| !arg.starts_with(['-', '>']));
-    match ran.program.as_str() {
-        "tee" => paths.extend(plain().cloned()),
-        "sed" | "perl"
-            if ran
-                .args
-                .iter()
-                .any(|arg| arg.starts_with("-i") || arg.starts_with("-pi")) =>
-        {
-            paths.extend(plain().next_back().cloned());
-        }
-        "cp" | "mv" => paths.extend(plain().next_back().cloned()),
-        _ => {}
-    }
-    paths.retain(|path| !path.starts_with("/dev/"));
-    paths
 }
 
 impl Ran {
@@ -523,51 +473,91 @@ impl Ran {
     fn speaks(&self) -> bool {
         self.name() == "co" && self.args.first().is_some_and(|verb| SPEAKS.contains(&verb.as_str()))
     }
-}
 
-/// Whether `ran` only shows what stood somewhere already, so its answer is no event.
-fn reads(ran: &Ran) -> bool {
-    let program = ran.name();
-    if READERS.contains(&program) || WORDY.contains(&program) {
-        return true;
-    }
-    if program == "gh" && posts(&ran.args) {
-        return false;
-    }
-    let mut verbs = Vec::new();
-    let mut args = ran.args.iter().map(String::as_str);
-    while let Some(arg) = args.next() {
-        match arg {
-            "-C" | "-c" | "-R" | "--repo" => {
-                args.next();
+    /// The words that say what it does: without the text of a message, a pattern, or code in another language.
+    fn said(&self) -> String {
+        let wordy = WORDY.contains(&self.program.as_str());
+        let interprets = INTERPRETERS.contains(&self.program.as_str());
+        let mut words = vec![self.program.as_str()];
+        let mut before = "";
+        for arg in &self.args {
+            let spaced = arg.contains(char::is_whitespace);
+            let text = wordy && !arg.starts_with('-')
+                || spaced && SAYS.contains(&before)
+                || spaced
+                    && SAYS
+                        .iter()
+                        .any(|says| arg.strip_prefix(says).is_some_and(|rest| rest.starts_with('=')))
+                || interprets && matches!(before, "-c" | "-e" | "-pe" | "-ne");
+            if !text {
+                words.push(arg);
             }
-            _ if arg.starts_with('-') => {}
-            _ => verbs.push(arg),
+            before = arg;
         }
+        // What `$(…)` runs is a command of its own; of the two characters that open it, its caller keeps the first.
+        if let Some(last) = words.last_mut().filter(|last| **last == "$") {
+            *last = "$(";
+        }
+        words.join(" ")
     }
-    let asked = verbs.into_iter().take(2).collect::<Vec<_>>().join(" ");
-    LOOKS.iter().filter(|(name, _)| *name == program).any(|(_, looks)| {
-        looks.iter().any(|look| {
-            asked
-                .strip_prefix(look)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-        })
-    })
-}
 
-/// Whether `args`, those of `gh api`, ask for more than a GET: by the method they name, else by a field they send.
-fn posts(args: &[String]) -> bool {
-    let method = args.iter().enumerate().find_map(|(at, arg)| match arg.as_str() {
-        "-X" | "--method" => args.get(at + 1).map(String::as_str),
-        arg => arg.strip_prefix("--method=").or_else(|| arg.strip_prefix("-X")),
-    });
-    let named = |arg: &String| {
-        let option = arg.split('=').next().unwrap_or(arg);
-        FIELDS.contains(&option)
-    };
-    match method {
-        Some(method) => !method.eq_ignore_ascii_case("GET"),
-        None => args.iter().any(named),
+    /// The file `sed` or `perl` edits in place.
+    fn edited(&self) -> Option<&str> {
+        let edits = matches!(self.program.as_str(), "sed" | "perl")
+            && self
+                .args
+                .iter()
+                .any(|arg| arg.starts_with("-i") || arg.starts_with("-pi"));
+        let mut named = self.args.iter().map(String::as_str);
+        named.rfind(|arg| !arg.starts_with(['-', '>'])).filter(|_| edits)
+    }
+
+    /// Whether it only shows what stood somewhere already, so its answer is no event.
+    fn reads(&self) -> bool {
+        let program = self.name();
+        if READERS.contains(&program) || WORDY.contains(&program) {
+            return true;
+        }
+        if program == "gh" && self.posts() {
+            return false;
+        }
+        let mut verbs = Vec::new();
+        let mut args = self.args.iter().map(String::as_str);
+        while let Some(arg) = args.next() {
+            match arg {
+                "-C" | "-c" | "-R" | "--repo" => {
+                    args.next();
+                }
+                _ if arg.starts_with('-') => {}
+                _ => verbs.push(arg),
+            }
+        }
+        let asked = verbs.into_iter().take(2).collect::<Vec<_>>().join(" ");
+        LOOKS.iter().filter(|(name, _)| *name == program).any(|(_, looks)| {
+            looks.iter().any(|look| {
+                asked
+                    .strip_prefix(look)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+        })
+    }
+
+    /// Whether its arguments, those of `gh api`, ask for more than a GET: by the method they name, else by a field
+    /// they send.
+    fn posts(&self) -> bool {
+        let args = &self.args;
+        let method = args.iter().enumerate().find_map(|(at, arg)| match arg.as_str() {
+            "-X" | "--method" => args.get(at + 1).map(String::as_str),
+            arg => arg.strip_prefix("--method=").or_else(|| arg.strip_prefix("-X")),
+        });
+        let named = |arg: &String| {
+            let option = arg.split('=').next().unwrap_or(arg);
+            FIELDS.contains(&option)
+        };
+        match method {
+            Some(method) => !method.eq_ignore_ascii_case("GET"),
+            None => args.iter().any(named),
+        }
     }
 }
 
