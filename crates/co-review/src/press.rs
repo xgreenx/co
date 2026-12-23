@@ -1,0 +1,134 @@
+//! The merge or the approval of a pull request as the owner reads it before a press: what it does, what to read first,
+//! and what stops it.
+
+use co_core::company::OWNER;
+use co_core::{Buttons, Decision, Doing, Meaning, PrState, PullRequestRef, Sha};
+use co_github::{FileDiff, GitHub, MergeMethod};
+use co_messages::button::fixed::Look;
+use co_messages::button::{Act, Shown, ShownPart};
+
+use crate::company::{Company, CompanyError};
+use crate::merge::{MergeRequest, Stop, StopKind};
+use crate::state::State;
+
+impl State {
+    /// The reviewers whose last verdict approves the head.
+    fn approvers(&self) -> Vec<&str> {
+        let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
+        last.filter(|verdict| verdict.decision == Decision::Approve && verdict.sha == self.standing.ci.head)
+            .map(|verdict| verdict.by.as_str())
+            .collect()
+    }
+
+    /// Whether `pr` is open and ends at `head`.
+    fn ends_at(&self, head: &Sha) -> bool {
+        self.standing.merge.state == PrState::Open && self.standing.ci.head == head.as_str()
+    }
+
+    /// Why its repo takes no merge by `how`; none where it does.
+    fn refuses(&self, pr: &PullRequestRef, how: MergeMethod) -> Option<String> {
+        let merge = &self.standing.merge;
+        let allowed = match how {
+            MergeMethod::Rebase => merge.methods.rebase,
+            MergeMethod::Merge => merge.methods.merge,
+            MergeMethod::Squash => merge.methods.squash,
+        };
+        match how {
+            _ if !allowed => Some(format!("{} allows no {how}.", pr.repo)),
+            MergeMethod::Rebase if !merge.rebaseable => Some(format!("GitHub can't rebase {pr} onto its base.")),
+            _ => None,
+        }
+    }
+}
+
+impl Company<'_> {
+    /// `act` as its owner reads it before a press, from what `github` tells now; none for an act that is no pull
+    /// request's. A merge has a button once nothing stops it but what the owner reads there, or the approval that the
+    /// press gives first. An approval has one while the pull request is open at the act's head, and what keeps that
+    /// from merging is read with it.
+    pub fn before_press(
+        &self,
+        github: &impl GitHub,
+        buttons: &Buttons,
+        act: &Act,
+    ) -> Result<Option<Look>, CompanyError> {
+        let (pr, head, merges, approves) = match act {
+            Act::Merge {
+                pr,
+                head,
+                how,
+                approves,
+            } => (pr, head, Some(*how), *approves),
+            Act::Approve { pr, head } => (pr, head, None, true),
+            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::ApproveRun { .. } | Act::PublishRelease { .. } => {
+                return Ok(None);
+            }
+        };
+        let state = self.state(github, pr)?;
+        let request = MergeRequest {
+            pr: pr.clone(),
+            sha: head.clone(),
+            joint: false,
+            read: true,
+        };
+        let stops = match self.stops(github, &request, &state) {
+            Err(CompanyError::Unsettled(pr)) => vec![Stop {
+                kind: StopKind::ForGood,
+                why: format!("GitHub is still working out whether {pr} merges."),
+            }],
+            told => told?,
+        };
+        let (approval, blocks): (Vec<Stop>, Vec<Stop>) =
+            stops.into_iter().partition(|stop| stop.kind == StopKind::Approval);
+        let blocks = blocks.into_iter().map(|stop| stop.why);
+        if !state.ends_at(head) {
+            return Ok(Some(Look::Stopped(blocks.collect())));
+        }
+
+        let files = github.pr_files(pr)?;
+        let approvers = state.approvers();
+        let mut notes = Vec::new();
+        if approvers.is_empty() {
+            notes.push("No reviewer approved this commit.".to_owned());
+        }
+        notes.extend(state.unread(&files));
+        let mut why = Vec::new();
+        match merges {
+            Some(how) => {
+                why.extend(blocks);
+                why.extend(approval.into_iter().filter(|_| !approves).map(|stop| stop.why));
+                why.extend(state.refuses(pr, how));
+            }
+            None => notes.extend(blocks),
+        }
+        if approves && state.standing.ci.opener.is_owner() {
+            why.push(format!(
+                "{OWNER} opened {pr}, and GitHub lets nobody approve their own."
+            ));
+        }
+        if !why.is_empty() {
+            return Ok(Some(Look::Stopped(why)));
+        }
+
+        let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+        let meaning = buttons.meaning(Doing::Merge {
+            repo: &pr.repo,
+            paths: &paths,
+        });
+        let ci = &state.standing.ci;
+        let mut more = vec![
+            ShownPart::new("Opened by", &ci.opener),
+            ShownPart::new("Goes into", &ci.base),
+            ShownPart::new("Files", files.len()),
+        ];
+        if !approvers.is_empty() {
+            more.push(ShownPart::new("Approved by", approvers.join(", ")));
+        }
+        let again = meaning.again().map(str::to_owned);
+        if let Meaning::Once(says) = meaning {
+            more.push(ShownPart::new("What it does", says));
+        }
+        let shown = Shown::of(act.clone(), more, notes, again);
+        Ok(Some(Look::Ready(Box::new(shown))))
+    }
+}

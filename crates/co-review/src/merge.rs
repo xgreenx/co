@@ -233,7 +233,7 @@ impl State {
     }
 
     /// What whoever merges reads first, the PR changing `files`.
-    fn unread(&self, files: &[FileDiff]) -> impl Iterator<Item = String> {
+    pub(crate) fn unread(&self, files: &[FileDiff]) -> impl Iterator<Item = String> {
         let points: String = self
             .open_points()
             .into_iter()
