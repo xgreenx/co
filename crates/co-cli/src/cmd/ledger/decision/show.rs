@@ -4,7 +4,7 @@ use std::fmt;
 
 use clap::Args;
 use co_core::company::OWNER;
-use co_core::{DecisionId, Refusal};
+use co_core::{DecisionId, EveryLine as _, Refusal, WrittenOut};
 use co_ledger::decisions::{self, Decision, Hold, Ledger, Moment};
 
 use crate::cmd::ledger::{LedgerError, Office};
@@ -58,6 +58,12 @@ impl fmt::Display for Whole<'_> {
         writeln!(f, "{OWNER}'s words:")?;
         for line in decision.words.lines() {
             writeln!(f, "> {line}")?;
+        }
+        if let Some(word) = &decision.word {
+            writeln!(f, "{} from the page, in whole:", word.id)?;
+            for line in word.sentence.every_line() {
+                writeln!(f, "> {}", WrittenOut(line))?;
+            }
         }
         writeln!(f, "Settles: {}", decision.settles)?;
         if let Some(reach) = &decision.reach {

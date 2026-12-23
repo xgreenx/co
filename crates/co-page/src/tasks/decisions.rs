@@ -45,6 +45,7 @@ impl Reader {
             source,
             supersedes,
             asked,
+            word,
             at: _,
             said: _,
             reach: _,
@@ -64,6 +65,7 @@ impl Reader {
         let texts = texts
             .chain(recorded_in.as_deref())
             .chain(asked.as_deref())
+            .chain(word.as_ref().map(|word| word.sentence.as_str()))
             .chain(ended_by);
         self.screen.names(texts.chain(made.iter().map(String::as_str)), repos)
     }
