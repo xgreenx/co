@@ -379,6 +379,34 @@ fn heads_with_no_body_hold_no_room_from_a_delivery() {
     drop(held);
 }
 
+/// Break: tell the daemon of requests alone whose time ran out, and it never hears of a delivery refused for room.
+#[test]
+fn a_delivery_the_bodies_leave_no_room_for_answers_503_and_the_daemon_is_told() {
+    let hook = Hook::start();
+    let half = BODIES / 2;
+    let head = format!(
+        "POST /github HTTP/1.1\r\nX-GitHub-Event: pull_request\r\nX-GitHub-Delivery: {DELIVERY}\r\n\
+         X-Hub-Signature-256: {}\r\nContent-Length: {half}\r\n\r\n",
+        Sent::github("pull_request", "").signature(),
+    );
+    let held: Vec<TcpStream> = (0..2)
+        .map(|_| {
+            let mut sender = TcpStream::connect(hook.addr).unwrap();
+            sender.write_all(head.as_bytes()).unwrap();
+            sender.write_all(&vec![b' '; half - 1]).unwrap();
+            sender
+        })
+        .collect();
+    #[expect(clippy::disallowed_methods, reason = "nothing says that the listener read a body")]
+    thread::sleep(HEADS_READ);
+
+    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Unavailable.answer());
+
+    // The two bodies end before their time does, so the word is of the delivery.
+    drop(held);
+    hook.taken.missed.wait(1);
+}
+
 #[test]
 fn a_header_given_twice_is_refused() {
     let hook = Hook::start();
