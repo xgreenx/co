@@ -10,7 +10,7 @@ use std::{fs, thread};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::details::{Details, Draft};
-use co_core::{At, Clock, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
+use co_core::{At, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::awaited::{
@@ -429,13 +429,15 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
     assert_eq!(listed, [item]);
 }
 
-/// PR 13 merged, PR 14 does not read. Break: log the item before the read, and one that nothing ends stands there.
+/// PR 13 merged, PR 14 does not read. Break: log the item before the read, and one that nothing ends stands there; or
+/// leave the item's own sentence unmeasured.
 #[test]
-fn an_item_nothing_would_end_or_of_more_than_one_line_is_not_added() {
+fn an_item_nothing_would_end_or_of_no_one_short_line_is_not_added() {
     let desk = Desk::new();
     let pr = |number: u32| format!("https://github.com/ada/company/pull/{number}");
     let over = ended(RunNow::default(), "success");
     desk.runs.lock().expect("the runs").insert(5, over);
+    let long = "a".repeat(LONGEST_TEXT + 1);
     for (what, on, said) in [
         ("Merge it.", Some(pr(13)), "was merged by ada already"),
         ("Merge it.", Some(pr(14)), "did not read on GitHub"),
@@ -443,6 +445,7 @@ fn an_item_nothing_would_end_or_of_more_than_one_line_is_not_added() {
         ("Start it.", Some(RUN.replace("/5", "/6")), "did not read on GitHub"),
         ("Merge it.\nThen rest.", None, "one line"),
         ("Merge it.\u{2028}Then rest.", None, "one line"),
+        (long.as_str(), None, "say it shorter"),
         ("  ", None, "empty"),
     ] {
         let refused = desk.add(BOSS, what, on.as_deref()).expect_err("a refusal");
