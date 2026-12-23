@@ -1,0 +1,308 @@
+//! `page.waits`: what waits on the owner as it stands now.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use co_core::company::OWNER_WORD;
+use co_core::daemon::{Route, Serves};
+use co_core::details::{Details, Hold};
+use co_core::{At, Blocker, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
+use co_messages::awaited::{Item, Link};
+use co_messages::members::KeptStaff;
+use co_messages::messages::record::Awaited;
+use co_messages::messages::room::Room;
+use co_store::task::{Recorded, Task};
+use serde::{Deserialize, Serialize};
+
+use crate::reader::{Reader, repos};
+
+/// `page.waits`: the items of the owner's list and the open blockers to the owner.
+pub struct WaitsRoute;
+
+impl Route for WaitsRoute {
+    const NAME: &'static str = "page.waits";
+    type Ask = ();
+    type Answer = OnOwner;
+    const WRITES: bool = false;
+}
+
+/// What waits on the owner. An item or a blocker with a text the page may not show is in `hidden` alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnOwner {
+    /// The items of the owner's list, in the order added.
+    pub items: Vec<WaitingItem>,
+    /// The open blockers to the owner, task by task.
+    pub blockers: Vec<WaitingBlocker>,
+    /// How many more items and blockers wait.
+    pub hidden: usize,
+    /// How many tasks have a log that cannot be read, whose blockers are in none of these.
+    pub unread: usize,
+}
+
+/// An item of the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingItem {
+    /// Its number.
+    pub n: u32,
+    /// The manager that added it.
+    pub by: Option<MemberName>,
+    /// What the owner is asked to do.
+    pub what: Line,
+    /// What the manager recommends.
+    pub recommend: Line,
+    /// What ends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
+    /// When it was added.
+    pub since: At,
+    /// What the owner needs to decide on it; none on an item older than the details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<WaitingDetails>,
+}
+
+/// An open blocker to the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingBlocker {
+    /// Which it is.
+    pub blocker: WaitingRef,
+    /// The member that raised it.
+    pub by: Option<MemberName>,
+    /// What blocks.
+    pub what: Line,
+    /// The answer its asker recommends; none where it recommends none.
+    pub recommend: Option<Line>,
+    /// When it was raised.
+    pub since: At,
+    /// What the owner needs to decide on it; none on a blocker older than the details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<WaitingDetails>,
+}
+
+/// Which blocker: its id counts within its task alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingRef {
+    /// The task it blocks.
+    pub task: TaskId,
+    /// Its id there, `B1`.
+    pub id: Line,
+}
+
+/// All the owner needs to decide, as the page shows [`Details`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingDetails {
+    /// The task it belongs to; none for one of the whole company.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskId>,
+    /// Where the task stands.
+    pub step: Line,
+    /// The situation.
+    pub why: Line,
+    /// What the owner does, one entry a click.
+    pub act: Vec<Line>,
+    /// Why it is advised.
+    pub because: Line,
+    /// The answers the owner can give.
+    pub choices: Vec<WaitingChoice>,
+    /// What it takes of the owner.
+    pub takes: Line,
+    /// Until when an answer helps; none on an item older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Line>,
+    /// How it is taken back, or that it can't be.
+    pub undo: Line,
+    /// What stands still until the owner answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holds: Vec<WaitingHold>,
+}
+
+/// An answer the owner can give.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingChoice {
+    /// The answer.
+    pub say: Line,
+    /// What follows it.
+    pub then: Line,
+}
+
+/// What stands still until the owner answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitingHold {
+    /// A member.
+    Member(MemberName),
+    /// A row of a task's plan.
+    Row {
+        /// The task.
+        task: TaskId,
+        /// The row's name.
+        row: Line,
+    },
+    /// Another item on the owner's list, by its number.
+    Wait(u32),
+}
+
+/// The `page.waits` route's handler.
+pub struct OwnerWaits {
+    /// The mailroom that holds the owner's list.
+    pub room: Arc<Room>,
+    /// The tasks and the members.
+    pub staff: Arc<KeptStaff>,
+    /// Where each ask gets the judge of what it answers.
+    pub screens: Arc<dyn Screens>,
+}
+
+impl Serves for OwnerWaits {
+    type Route = WaitsRoute;
+    type Error = Refusal;
+
+    /// The items and the blockers. One that names what the list holds is in `hidden` alone.
+    fn serve(&self, (): ()) -> Result<OnOwner, Refusal> {
+        let reader = Reader::of(&self.staff, &*self.screens)?;
+        let awaited: Vec<Awaited> = self.room.read(|mailroom| mailroom.awaited_items().cloned().collect());
+        self.staff.read(|index, _| {
+            let of_task: HashMap<&str, Vec<Repo>> = index.tasks().map(|task| (task.id.as_str(), repos(task))).collect();
+            let items = awaited.iter().map(|item| {
+                let task = item.details.as_ref().and_then(|details| details.task.as_ref());
+                let known = task.and_then(|task| of_task.get(task.as_str()));
+                reader.awaited(item, known.map_or(&[], Vec::as_slice))
+            });
+            let (items, hidden_items) = shown(items);
+            let open = index.tasks().filter(|task| task.open());
+            let (blockers, hidden_blockers) = shown(open.flat_map(|task| reader.to_owner(task)));
+            let broken = index.broken().keys();
+            let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
+            OnOwner {
+                items,
+                blockers,
+                hidden: hidden_items + hidden_blockers,
+                unread: unread.count(),
+            }
+        })
+    }
+}
+
+/// Those of `records` the page shows, and how many it does not.
+fn shown<T>(records: impl Iterator<Item = Result<T, Held>>) -> (Vec<T>, usize) {
+    let mut shown = Vec::new();
+    let mut hidden = 0;
+    for record in records {
+        match record {
+            Ok(record) => shown.push(record),
+            Err(_) => hidden += 1,
+        }
+    }
+    (shown, hidden)
+}
+
+impl Reader {
+    /// `text` as the page shows it.
+    fn shows(&self, text: &str, repos: &[Repo]) -> Result<Line, Held> {
+        Line::of(text, &self.screen, repos)
+    }
+
+    /// Held where `texts`, all those of one record, name what the page never shows.
+    fn nameless<'t>(&self, texts: impl IntoIterator<Item = &'t str>, repos: &[Repo]) -> Result<(), Held> {
+        match self.screen.names(texts, repos) {
+            true => Err(Held::Unnamed),
+            false => Ok(()),
+        }
+    }
+
+    /// `item`, whose task has `repos`.
+    fn awaited(&self, item: &Awaited, repos: &[Repo]) -> Result<WaitingItem, Held> {
+        let by = self.member(&item.by);
+        let link = Item::from(item).link;
+        let linked = link.as_ref().map(Link::to_string);
+        let of_link = link.as_ref().map(|link| match link {
+            Link::PullRequest(pr) => pr.repo.clone(),
+            Link::Run(run) => run.repo.clone(),
+        });
+        let repos: Vec<Repo> = repos.iter().cloned().chain(of_link).collect();
+        let texts = [item.what.as_str(), item.recommend.as_str()]
+            .into_iter()
+            .chain(linked.as_deref())
+            .chain(by.as_ref().map(MemberName::as_str))
+            .chain(item.details.iter().flat_map(Details::texts));
+        self.nameless(texts, &repos)?;
+        let details = item.details.as_ref().map(|details| self.details(details, &repos));
+        Ok(WaitingItem {
+            n: item.n,
+            by,
+            what: self.shows(&item.what, &repos)?,
+            recommend: self.shows(item.recommend.as_str(), &repos)?,
+            link,
+            since: item.at,
+            details: details.transpose()?,
+        })
+    }
+
+    /// Each open blocker of `task` to the owner.
+    fn to_owner(&self, task: &Task) -> Vec<Result<WaitingBlocker, Held>> {
+        let Ok(id) = task.id.parse::<TaskId>() else {
+            return Vec::new();
+        };
+        let repos = repos(task);
+        let raised = task.blockers.iter();
+        raised
+            .filter(|(id, raised)| raised.body.to == OWNER_WORD && !task.resolutions.contains_key(*id))
+            .map(|(_, raised)| self.blocker(&id, raised, &repos))
+            .collect()
+    }
+
+    /// The blocker `raised` in `task`, which has `repos`.
+    fn blocker(&self, task: &TaskId, raised: &Recorded<Blocker>, repos: &[Repo]) -> Result<WaitingBlocker, Held> {
+        let body = &raised.body;
+        let by = self.member(&raised.session);
+        let texts = [task.as_str()]
+            .into_iter()
+            .chain(body.texts())
+            .chain(by.as_ref().map(MemberName::as_str));
+        self.nameless(texts, repos)?;
+        let recommend = Some(body.recommend.as_str()).filter(|text| !text.trim().is_empty());
+        let details = body.details.as_ref().map(|details| self.details(details, repos));
+        Ok(WaitingBlocker {
+            blocker: WaitingRef {
+                task: task.clone(),
+                id: self.shows(&body.id, repos)?,
+            },
+            by,
+            what: self.shows(&body.what, repos)?,
+            recommend: recommend.map(|text| self.shows(text, repos)).transpose()?,
+            since: raised.at,
+            details: details.transpose()?,
+        })
+    }
+
+    /// `details` as the page shows them.
+    fn details(&self, details: &Details, repos: &[Repo]) -> Result<WaitingDetails, Held> {
+        let line = |text: &str| self.shows(text, repos);
+        let choices = details.choices.iter().map(|choice| {
+            Ok(WaitingChoice {
+                say: line(choice.say.as_str())?,
+                then: line(&choice.then)?,
+            })
+        });
+        let holds = details.holds.iter().map(|hold| {
+            Ok(match hold {
+                Hold::Member(name) => WaitingHold::Member(name.clone()),
+                Hold::Row { task, row } => WaitingHold::Row {
+                    task: task.clone(),
+                    row: line(row)?,
+                },
+                Hold::Wait(n) => WaitingHold::Wait(*n),
+            })
+        });
+        Ok(WaitingDetails {
+            task: details.task.clone(),
+            step: line(&details.step)?,
+            why: line(&details.why)?,
+            act: details.act.iter().map(|step| line(step)).collect::<Result<_, _>>()?,
+            because: line(&details.because)?,
+            choices: choices.collect::<Result<_, _>>()?,
+            takes: line(&details.takes)?,
+            by: details.by.as_deref().map(line).transpose()?,
+            undo: line(&details.undo)?,
+            holds: holds.collect::<Result<_, _>>()?,
+        })
+    }
+}

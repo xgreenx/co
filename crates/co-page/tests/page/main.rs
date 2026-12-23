@@ -3,3 +3,4 @@
 mod day;
 mod parts;
 mod tasks;
+mod waits;

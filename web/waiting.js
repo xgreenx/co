@@ -4,7 +4,7 @@ import { day, el, ending, linked } from './dom.js'
 
 /** @import { Details, Hold, Parts, Task, Waits } from './answers.js' */
 
-/** @typedef {{ key: string, what: string, recommend: string, since: string, task?: string, link?: string, details?: Details }} Wait */
+/** @typedef {{ key: string, what: string, recommend: string | null, since: string, task?: string, link?: string, details?: Details }} Wait */
 
 /**
  * @param {Waits | null | undefined} waits
@@ -44,7 +44,7 @@ const line = (text) => el('p', '', ...linked(text))
  * @param {Parts} parts
  */
 export function whole({ recommend, link, since, details }, { tasks }) {
-  const advice = `We advise: ${recommend}`
+  const advice = recommend === null ? 'Nobody advises an answer' : `We advise: ${recommend}`
   if (!details) {
     return [part(advice), ...(link ? ending(link) : []), el('p', 'quiet', `Asked on ${day(since)}, without more details.`)]
   }
