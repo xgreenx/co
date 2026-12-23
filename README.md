@@ -23,7 +23,7 @@ Each member is a [Claude Code](https://code.claude.com/docs) session with a name
 | 2 | a wrong call: no such command or flag |
 | 3 | the answer is no, or nothing came |
 
-`co timeout` and `co check` pass on the code of the program they run.
+`co timeout` passes on the code of the program it runs.
 
 ## Build
 
