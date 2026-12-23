@@ -16,8 +16,17 @@ use co_core::{
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
 use co_messages::members::KeptStaff;
 use co_page::tasks::{OpenTasks, Standing};
+use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use tempfile::TempDir;
+
+/// The members, each with its role, session and name.
+const MEMBERS: [(&str, &str, &str); 4] = [
+    ("team-lead", LEAD, "lead-1"),
+    ("developer", "local_dev", "dev-1"),
+    ("developer", "local_dev2", "dev-2"),
+    ("reviewer", "local_rev", "rev-1"),
+];
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -184,6 +193,7 @@ impl Company {
         let build = company.home.path().join("build");
         fs::create_dir(&build)?;
         fs::write(build.join("page.toml"), "unnamed = []\n")?;
+        company.hire()?;
         for (n, task) in TASKS.iter().enumerate() {
             company.open(task, n)?;
         }
@@ -208,6 +218,24 @@ impl Company {
         self.home.path().join("tasks")
     }
 
+    /// Puts every member on the staff.
+    fn hire(&self) -> Outcome {
+        let mut log = String::new();
+        for (role, session, name) in MEMBERS {
+            let hired = Change::Hired {
+                at: "2026-05-01T08:00:00+00:00".parse()?,
+                session: session.into(),
+                name: name.into(),
+                role: role.into(),
+                harness: "claude".into(),
+            };
+            log += &format!("{}\n", hired.line()?);
+        }
+        let folder = self.tasks().join(STAFF);
+        fs::create_dir_all(&folder)?;
+        Ok(fs::write(folder.join(CURRENT), log)?)
+    }
+
     /// Opens `task`, the `nth` of the list, with its members, plan and goal.
     fn open(&self, task: &Sample, nth: usize) -> Outcome {
         let at = format!("2026-05-01T09:0{nth}:00+00:00");
@@ -216,13 +244,7 @@ impl Company {
             repos: vec!["acme/site".into(), "acme/app".into()],
         };
         self.log(task.id, &at, LEAD, created.into())?;
-        let members = [
-            ("team-lead", LEAD, "lead-1"),
-            ("developer", "local_dev", "dev-1"),
-            ("developer", "local_dev2", "dev-2"),
-            ("reviewer", "local_rev", "rev-1"),
-        ];
-        for (role, member, name) in members {
+        for (role, member, name) in MEMBERS {
             let assigned = Assigned {
                 role: role.into(),
                 member: member.into(),
