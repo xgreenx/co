@@ -123,7 +123,7 @@ impl Unseen {
         for c in text.chars() {
             if c.is_whitespace() || (unseen(c) && matches!(self, Unseen::Space)) {
                 gap = !line.is_empty();
-            } else if !unseen(c) || true {
+            } else if !unseen(c) {
                 if gap {
                     line.push(' ');
                     gap = false;

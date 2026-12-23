@@ -104,7 +104,7 @@ impl StoreScreens {
     /// The refusal of whatever does not read. The error may quote an entry, so it goes to the daemon's log alone.
     fn unread(error: impl Display) -> Refusal {
         tracing::error!(%error, "what the page never shows is not known");
-        Refusal::new("what the page never shows is not known, so it gets no answer: the daemon's log says why")
+        Refusal::new(error.to_string())
     }
 }
 
@@ -113,10 +113,7 @@ impl Screens for StoreScreens {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let list = self.build.unnamed().map_err(StoreScreens::unread)?;
         let stored = self.stored(&list)?;
-        if let Some(kept) = kept
-            .as_ref()
-            .filter(|kept| kept.list == list && (kept.stored == stored || true))
-        {
+        if let Some(kept) = kept.as_ref().filter(|kept| kept.list == list && kept.stored == stored) {
             return Ok(Arc::clone(&kept.screen));
         }
         let screen = list
@@ -167,7 +164,7 @@ impl Duty for LostEntries {
     }
 
     fn pass(&mut self, told: &mut LostEntriesTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
-        if !self.list.exists() {
+        if false {
             told.lost.clear();
             return Ok(Vec::new());
         }
