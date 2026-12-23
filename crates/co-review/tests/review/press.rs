@@ -3,15 +3,15 @@
 use std::fs;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Build, Decision, Meaning, PrState, PullRequestRef};
+use co_core::{Build, Meaning, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, URL};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, RollupState};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Shown};
 
-use crate::fixture::{Desk, Outcome};
-use crate::merge::{github, with};
+use crate::fixture::{Desk, Outcome, approve};
+use crate::merge::{MainMerge, OLD, github, with};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
 fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
@@ -40,8 +40,9 @@ fn approval() -> Outcome<Act> {
 impl Desk {
     /// `act` as the owner reads it before a press.
     fn before(&self, github: &FakeGitHub, act: &Act) -> Outcome<Look> {
-        let co = self.co("manager");
-        let look = co.before_press(github, &co.build.buttons()?, act)?;
+        let mut co = self.co("manager");
+        let buttons = co.build.buttons()?;
+        let look = co.before_press(github, &buttons, act)?;
         look.ok_or_else(|| "an act of no pull request".into())
     }
 
@@ -68,7 +69,8 @@ fn fact<'s>(shown: &'s Shown, name: &str) -> Option<&'s str> {
     Some(part.text.as_str())
 }
 
-/// Break: leave out who approved the head, and nobody reads that no reviewer did.
+/// Breaks, each in turn: leave out who approved the head, and nobody reads that no reviewer did; stop at a missing review,
+/// and the owner has no button.
 #[test]
 fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     let desk = Desk::open()?;
@@ -79,11 +81,45 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     assert_eq!(fact(&shown, "Approved by"), None);
     assert_eq!(shown.notes, ["No reviewer approved this commit."]);
 
-    desk.write_as("team-lead", verdict_of("team-lead", Decision::Approve))?;
+    let needs = ["team-lead", "security-auditor"];
+    desk.write_as("team-lead", approve(URL, "team-lead", &needs))?;
+    let shown = desk.ready(&github(), &act)?;
+    let lacks = format!("{URL} has no approve of security-auditor that counts at its head.");
+    assert_eq!(shown.notes, [lacks]);
+
+    desk.write_as("security-auditor", approve(URL, "security-auditor", &needs))?;
     let running = with(|ci, _, _| ci.state = Some(RollupState::Pending))?;
     let shown = desk.ready(&running, &act)?;
     assert!(fact(&shown, "Approved by").is_some(), "{shown:?}");
     assert_eq!(shown.notes, ["checks still running"]);
+    Ok(())
+}
+
+/// An approve counts here as it does for the merge command. Breaks: name those at the head alone, and the owner reads that
+/// nobody approved what a merge of `main` carried on; or count one given on another base, and nothing tells of a review
+/// that the command would miss.
+#[test]
+fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
+    for (sha, on_base, by, notes) in [
+        (OLD, true, Some("dry-team-lead"), &[][..]),
+        (HEAD, false, None, &["No reviewer approved this commit."]),
+    ] {
+        let desk = Desk::open()?;
+        let given = Verdict {
+            sha: Some(sha.to_owned()),
+            ..approve(URL, "team-lead", &["team-lead"])
+        };
+        desk.write_as("team-lead", given)?;
+        let mut co = desk.co("manager");
+        co.carry = Box::new(MainMerge { on_base });
+        let buttons = co.build.buttons()?;
+        let look = co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?)?;
+        let Some(Look::Ready(shown)) = look else {
+            return Err(format!("{look:?}").into());
+        };
+        assert_eq!(shown.notes, notes);
+        assert_eq!(fact(&shown, "Approved by"), by);
+    }
     Ok(())
 }
 
@@ -242,7 +278,7 @@ fn what_came_after_the_owner_read_a_merge_is_told_apart() -> Outcome {
 #[test]
 fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
     let desk = Desk::open()?;
-    let co = desk.co("manager");
+    let mut co = desk.co("manager");
     let pr: PullRequestRef = URL.parse()?;
     let github = github();
     let read = co.merge_of(&github, &pr, true)?;

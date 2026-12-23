@@ -103,7 +103,7 @@ pub trait Acts {
 impl Acts for crate::Company<'_> {
     fn act(&self, wanted: &Wanted) -> Result<Act, Refusal> {
         let github = self.github()?;
-        let co = Company {
+        let mut co = Company {
             carry: Box::new(self.carry(&github)?),
             ..self.acting(self.reader()?)?
         };
@@ -125,7 +125,7 @@ impl Acts for crate::Company<'_> {
 
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         let github = self.github()?;
-        let co = Company {
+        let mut co = Company {
             carry: Box::new(self.carry(&github)?),
             ..self.acting(self.reader()?)?
         };

@@ -3,7 +3,7 @@
 pub mod hearing;
 pub mod managers;
 pub mod now;
-mod pressing;
+pub mod pressing;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
@@ -190,6 +190,8 @@ pub struct Started {
     word_mail: WordMail,
     /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
     tended: Option<Tended>,
+    /// What sends the owner's words that no message carries yet, once the log is open.
+    word_mail: WordMail,
 }
 
 impl Started {
@@ -212,6 +214,7 @@ impl Started {
             missed,
             word_mail,
             tended,
+            word_mail,
         } = self;
         let (ended, end) = mpsc::channel();
         let unopened = ended.clone();
@@ -231,6 +234,9 @@ impl Started {
                         tended
                             .follow()
                             .map_err(|e| Refusal::new(format!("co daemon: the presses' thread: {e}")))?;
+                    }
+                    if let Err(error) = word_mail.deliver() {
+                        tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
                     }
                     if let Some(missed) = missed {
                         thread::Builder::new()
@@ -402,6 +408,7 @@ impl Daemon {
             missed: self.missed(Signals { arrived, missed }),
             word_mail: routes.word_mail(),
             tended,
+            word_mail: routes.word_mail(),
         })
     }
 
@@ -701,7 +708,7 @@ impl Daemon {
             .map_err(started)?;
         let approved = Approved {
             staff: Arc::clone(&kept),
-            merge: self.config.approvals.merge.clone(),
+            config: self.config.clone(),
             github: self.github(),
             known: Known::home(&self.home),
         };
