@@ -346,7 +346,7 @@ fn a_word_on_the_builds_is_written_once_and_taken_back() {
     let [first] = log().try_into().expect("one line");
     assert_eq!(
         (first.on, first.by.as_str(), first.word),
-        (false, OWNER, Some(id("W-0001")))
+        (false, &*OWNER, Some(id("W-0001")))
     );
 
     let said = desk.words.press("this Mac, Safari", 2, quiet(true)).expect("a word");
