@@ -9,7 +9,7 @@ use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::shell::{Heredoc, Ran, Script};
+use co_core::shell::{Heredoc, Ran, Script, Then};
 use co_core::{Globs, Refusal, pattern};
 use regex::Regex;
 use serde::Deserialize;
@@ -206,6 +206,9 @@ impl Look<'_> {
                 return named;
             }
         }
+        if let Some(named) = handed_on(&ran).and_then(|ran| self.command(ran)) {
+            return Some(named);
+        }
         let mut searches = SEARCHERS.contains(&ran.program.as_str());
         let speaks = SPEAKERS.contains(&ran.program.as_str());
         let mut before = "";
@@ -259,6 +262,19 @@ impl Look<'_> {
             rule: rule.spelled.clone(),
         })
     }
+}
+
+/// The shell or interpreter that `ran` starts, as `timeout 5 bash -c …` does; none where it starts none.
+fn handed_on(ran: &Ran) -> Option<Ran> {
+    let started = |at: usize| Ran {
+        set: Vec::new(),
+        program: ran.args[at].rsplit('/').next().unwrap_or_default().to_owned(),
+        args: ran.args[at + 1..].to_vec(),
+        into: Vec::new(),
+        then: Then::Other,
+    };
+    let mut all = (0..ran.args.len()).map(started);
+    all.find(|ran| ran.interprets() || SHELLS.contains(&ran.program.as_str()))
 }
 
 /// The words that the lists of `word` make, as `a/b` and `a/c` of `a/{b,c}`: [`MOST`] at most.
