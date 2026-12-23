@@ -11,7 +11,7 @@ use co_core::{
 };
 use co_github::{GitHub, PrState};
 use co_store::roster::{Member, Roster, Session};
-use co_store::task::{Task, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 
@@ -124,14 +124,19 @@ impl HandFile {
         HandFile::Intake,
     ];
 
+    /// The file it is in the task's folder.
+    pub fn file(self) -> TaskFile {
+        match self {
+            HandFile::Plan => TaskFile::Plan,
+            HandFile::Discovery => TaskFile::Discovery,
+            HandFile::ThreatModel => TaskFile::ThreatModel,
+            HandFile::Intake => TaskFile::Intake,
+        }
+    }
+
     /// Its name in the task's folder.
     pub fn name(self) -> &'static str {
-        match self {
-            HandFile::Plan => "plan.md",
-            HandFile::Discovery => "discovery.md",
-            HandFile::ThreatModel => "threat-model.md",
-            HandFile::Intake => "intake.md",
-        }
+        self.file().name()
     }
 
     /// The roles that write it: the intake its manager alone, any other the manager or the team lead.
@@ -548,7 +553,7 @@ impl Company<'_> {
             .ok_or_else(|| Refusal::new(format!("{member} is no member of {task_id}.")))?;
         let rows = match rows {
             Some(rows) => rows.to_vec(),
-            None => Plan::from(self.store.text(task_id, HandFile::Plan.name())?.as_str())
+            None => Plan::from(self.store.text(task_id, TaskFile::Plan)?.as_str())
                 .rows_naming(task.names.get(member).map_or("", String::as_str)),
         };
         let part = match rows.is_empty() {
@@ -564,7 +569,7 @@ impl Company<'_> {
                 "{task_id} {}: you are its {role}. Intake: {}.\n{part}{decided}Answer in a line once you have started, or \
                  say what blocks it.",
                 task.title,
-                folder.join("intake.md").display()
+                folder.join(TaskFile::Intake.name()).display()
             )
         };
         // A hook hands the brief on, quoted, beside other messages.

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use co_core::{Event, EventError, json_lines};
 use thiserror::Error;
 
-use super::{Task, TaskError};
+use super::{Task, TaskError, TaskFile};
 use crate::store::{CURRENT, StoreError};
 
 /// A task log that folds to no task.
@@ -98,9 +98,14 @@ pub trait Tasks {
         matches!(self.read(path), Ok(Some(_)))
     }
 
-    /// A hand-written file of a task folder, empty when it is missing.
-    fn text(&self, task_id: &str, name: &str) -> Result<String, StoreError> {
-        let data = self.read(&format!("{task_id}/{name}"))?.unwrap_or_default();
+    /// The text of `file` in a task's folder, empty when it is missing.
+    fn text(&self, task_id: &str, file: TaskFile) -> Result<String, StoreError> {
+        self.text_at(&format!("{task_id}/{file}"))
+    }
+
+    /// The text of the file spelt `path`, empty when it is missing.
+    fn text_at(&self, path: &str) -> Result<String, StoreError> {
+        let data = self.read(path)?.unwrap_or_default();
         Ok(String::from_utf8_lossy(&data).into_owned())
     }
 

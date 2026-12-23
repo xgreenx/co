@@ -9,7 +9,7 @@ use co_core::{
 use co_github::PrState;
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};
-use co_store::task::{NoCarry, Step, Task, Tasks};
+use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
 
 use crate::company::{Company, CompanyError};
 
@@ -297,7 +297,7 @@ impl Company<'_> {
             Step::Execution | Step::Knowledge
                 if !merged.is_empty()
                     && prs.iter().all(|url| seen.settles(url))
-                    && Plan::from(write.text(&task.id, "plan.md")?.as_str())
+                    && Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str())
                         .open_rows()
                         .is_empty() =>
             {
