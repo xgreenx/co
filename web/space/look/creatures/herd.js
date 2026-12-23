@@ -91,7 +91,7 @@ const MOST_BEATS = 4
 /** The share of detail of a light body. */
 const LIGHT = 0.28
 /** Half a body's length on the screen from which it is drawn in full, px; no more than the largest `MOST_NEAR` are. */
-const NEAR = 25
+const NEAR = 50
 const MOST_NEAR = 4
 /** The least half length of a body with a sign, px; none grows to more than `MOST_GROWN` times its size for that. */
 const LEAST = 32

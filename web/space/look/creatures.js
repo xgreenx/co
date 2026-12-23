@@ -1,5 +1,6 @@
 // The members as living creatures, a kind for each role; round a large one circle a few small ones.
 
+import { Vector3 } from '../../three/three.js'
 import { MEMBER } from '../look.js'
 import { herd } from './creatures/herd.js'
 import { bell } from './creatures/kinds/bell.js'
@@ -29,6 +30,8 @@ const LARGE = new Map([
   ['shell', { far: 2.1, size: 1 }],
   ['crown', { far: 3.2, size: 0.5 }],
 ])
+/** From this half length of a large one on the screen its small ones are drawn, px; below it they are dots. */
+const SEEN = 34
 /** How fast the small ones circle, radians a second. */
 const ROUND = 0.45
 
@@ -46,8 +49,11 @@ export function creatures() {
       const dt = Math.min(0.1, Math.max(0, seconds - last))
       last = seconds
       const drawn = fliers.map(creature)
+      const zoom = (height / 2) * eye.projectionMatrix.elements[5]
+      /** @param {Creature} one */
+      const near = ({ at, size }) => size * zoom >= SEEN * eye.position.distanceTo(new Vector3(at.x, at.y, at.z))
       return all
-        .frame([...drawn, ...drawn.flatMap((one) => company(one, seconds))], eye, height, dt)
+        .frame([...drawn, ...drawn.filter(near).flatMap((one) => company(one, seconds))], eye, height, dt)
         .slice(0, drawn.length)
     },
     close: all.close,

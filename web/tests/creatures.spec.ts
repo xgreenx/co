@@ -80,12 +80,12 @@ test('what stands lower on the screen reaches further below its place', async ()
   expect(steep).toBeGreaterThan(1.5 * flat)
 })
 
-// Break: let the small ones circle at half of `far`.
-test('small ones circle a large member and never touch it', async () => {
+// Breaks: let the small ones circle at half of `far`, or draw them from any distance.
+test('small ones circle a large member near by and never touch it', async () => {
   const { object, frame } = await flock()
   const place = new Matrix4()
   for (const second of [0, 3, 6, 9]) {
-    frame([flier('lead-1', 'team-lead')], eye(from(10)), HEIGHT, second)
+    frame([flier('lead-1', 'team-lead')], eye(from(40)), HEIGHT, second)
     const [large, small] = drawn(object)
     expect([large.count, small.count]).toEqual([1, 5])
     for (let i = 0; i < 5; i++) {
@@ -93,4 +93,6 @@ test('small ones circle a large member and never touch it', async () => {
       expect(new Vector3().setFromMatrixPosition(place).length()).toBeGreaterThan(1.5 * MEMBER)
     }
   }
+  frame([flier('lead-1', 'team-lead')], eye(from(20)), HEIGHT, 10)
+  expect(drawn(object).map(({ count }) => count)).toEqual([1])
 })
