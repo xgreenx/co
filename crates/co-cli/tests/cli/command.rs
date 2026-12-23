@@ -683,6 +683,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg ring",
                 "wait list --follow",
                 "wait show 1",
+                "word show W-0001",
                 "next",
                 "webhook",
                 "hook-listen",

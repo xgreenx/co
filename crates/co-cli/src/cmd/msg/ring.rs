@@ -69,6 +69,7 @@ impl Ring {
             model: WAKE_MODEL.to_owned(),
             folder: Wakes::of(&home).0,
             home: home.clone(),
+            build: build.clone(),
             servers,
             env: std::env::vars_os().collect(),
             deadline: WAKE_DEADLINE,
