@@ -39,7 +39,7 @@ const RUNS: usize = 30;
 /// The live implementation. An open PR's file list is kept for its last base and head, since the watcher asks for it
 /// every minute while the PR waits at its merge turn.
 pub struct Gh {
-    api: Api,
+    pub(crate) api: Api,
     files: Mutex<HashMap<String, KeptFiles>>,
 }
 
