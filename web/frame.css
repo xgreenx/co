@@ -7,7 +7,10 @@ header p { margin: 0; }
 main { padding: 0 1.25rem 3rem; }
 .none { width: 100%; text-align: center; }
 
-.switch a { display: grid; place-content: center; min-height: var(--touch); padding: 0 1.05rem; border-radius: 2rem; color: var(--quiet); font-weight: 600; text-decoration: none; }
+.switch { max-width: 100%; overflow-x: auto; }
+.switch a { flex: none; display: grid; place-content: center; min-height: var(--touch); padding: 0 1.05rem; border-radius: 2rem; color: var(--quiet); font-weight: 600; text-decoration: none; }
+/* The row cuts what stands out of it. */
+.switch a:focus-visible { outline-offset: -3px; }
 .switch [aria-current] { background: var(--soft); color: var(--ink); }
 
 #waits { max-width: 44rem; margin: 0 auto; }
@@ -46,6 +49,23 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 #versions small { display: block; font-weight: 400; }
 #versions .apart td { font-weight: 700; }
 #versions a { color: inherit; }
+
+/* The wishes, each with its state first */
+#wishes { max-width: 52rem; margin: 0 auto; }
+#wishes h2 { margin: 0 0 1rem; font-size: var(--t-ask); }
+#wishes h3 { margin: 1.8rem 0 0.2rem; font-size: 1rem; }
+#wishes ul { margin: 0; padding: 0; list-style: none; }
+#wishes li { display: grid; grid-template-columns: 9rem minmax(0, 1fr) max-content; gap: 0 1rem; padding: 0.7rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#wishes li > :nth-child(1) { color: var(--quiet); }
+#wishes li p { grid-column: 2 / -1; margin: 0.2rem 0 0; }
+#wishes li :is(.built, .live, .done) { color: var(--ink); }
+#wishes li .in-work { color: var(--ink); font-weight: 600; }
+#wishes li .with-you { color: var(--you); font-weight: 600; }
+#wishes a { color: inherit; }
+@media (max-width: 37.5rem) {
+  #wishes li { grid-template-columns: minmax(0, 1fr); }
+  #wishes li p { grid-column: 1; }
+}
 
 #missed { max-width: 44rem; margin: 0 auto; }
 #missed h2 { margin: 0; font-size: var(--t-ask); }
@@ -139,8 +159,7 @@ dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transp
   .first { position: fixed; inset: auto 0.75rem max(0.75rem, env(safe-area-inset-bottom)); display: grid; color: inherit; text-decoration: none; }
   .first strong { font-size: var(--t-ask); line-height: 1.25; }
   main:has(+ .first:not([hidden])) { padding-bottom: 9rem; }
-  .switch { max-width: 100%; overflow-x: auto; }
-  .switch a { flex: none; padding: 0 0.7rem; }
+  .switch a { padding: 0 0.7rem; }
   #priorities { grid-template-columns: minmax(0, 1fr); }
   .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); max-height: 45dvh; overflow: auto; }
   dialog.card { width: 100%; max-width: none; margin: auto 0 0; padding-bottom: max(1.1rem, env(safe-area-inset-bottom)); border-radius: var(--r-card) var(--r-card) 0 0; }
