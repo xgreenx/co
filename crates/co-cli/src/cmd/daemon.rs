@@ -620,10 +620,9 @@ impl Daemon {
             Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
-        if let Some(list) = Build::at(self.main.join(BUILD)).page_file() {
-            let screens = self.screens(Arc::clone(&kept));
-            running.start(&duties, LostEntries { screens, list }).map_err(started)?;
-        }
+        let list = Build::at(self.main.join(BUILD)).page_file();
+        let screens = self.screens(Arc::clone(&kept));
+        running.start(&duties, LostEntries { screens, list }).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
