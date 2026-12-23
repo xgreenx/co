@@ -146,6 +146,7 @@ struct TestedRule {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TestedRow {
     repo: Repo,
     globs: Vec<String>,
@@ -236,6 +237,18 @@ impl MergeTable {
             .map(|rule| rule.run.clone())
             .collect()
     }
+}
+
+/// approvals.toml read for its merge gate alone.
+#[derive(Deserialize)]
+pub(crate) struct MergeFile {
+    pub(crate) gate: MergeGate,
+}
+
+/// The merge gate's place in [`MergeFile`].
+#[derive(Deserialize)]
+pub(crate) struct MergeGate {
+    pub(crate) merge: MergeRow,
 }
 
 #[derive(Deserialize)]

@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use co_core::daemon::{Route as _, Serves as _};
+use co_core::daemon::{Route as _, Serves};
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Moved, NoteId, Orbit, PageScreen, PrLinked,
-    Refusal, Screens, StepTaken, Stored, TaskId, Verdict,
+    Assigned, At, AtError, Blocker, Body, Build, Config, Created, Decision, Event, Moved, NoteId, Orbit, PageScreen,
+    PrLinked, Presence, Refusal, Screens, StaffList, StaffRoute, StaffRow, StepTaken, Stored, TaskId, Verdict,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
@@ -20,6 +20,7 @@ use co_ledger::notes::{
     Topic, Without,
 };
 use co_messages::members::KeptStaff;
+use co_page::members::{Crew, Crews, MembersRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_store::roster::{Change, FOLDER as STAFF};
@@ -52,6 +53,7 @@ fn main() -> Outcome<ExitCode> {
     let company = Company::sample()?;
     let mut stale = false;
     for (route, sample) in [
+        (MembersRoute::NAME, typescript("members", "Members", &company.crew()?)?),
         (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
     ] {
@@ -89,6 +91,51 @@ impl Screens for Open {
             .approvals;
         let stored = std::collections::BTreeMap::<TaskId, Stored>::new();
         Ok(Arc::new(self.0.unnamed()?.screen(&stored, approvals)?))
+    }
+}
+
+/// What each member does now, which no log of the company says.
+struct Present;
+
+impl Present {
+    /// The member `name` in `role`, in `state` since then.
+    fn row(name: &str, role: &str, state: Presence, since: Option<&str>) -> Result<StaffRow, Refusal> {
+        Ok(StaffRow {
+            session: format!("local_{name}"),
+            name: name.into(),
+            role: role.into(),
+            hired: "2026-05-01T09:00:00+00:00".into(),
+            state,
+            since: since
+                .map(str::parse)
+                .transpose()
+                .map_err(|error: AtError| Refusal::new(error.to_string()))?,
+            unread: 0,
+            woke: None,
+            limits: Vec::new(),
+        })
+    }
+}
+
+impl Serves for Present {
+    type Route = StaffRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<StaffList, Refusal> {
+        Ok(StaffList {
+            v: StaffList::VERSION,
+            staff: vec![
+                Present::row(
+                    "dev-1",
+                    "developer",
+                    Presence::Working,
+                    Some("2026-05-04T10:00:00+00:00"),
+                )?,
+                Present::row("dev-2", "developer", Presence::Idle, Some("2026-05-02T09:00:00+00:00"))?,
+                Present::row("dev-3", "", Presence::Off, None)?,
+                Present::row("rev-1", "reviewer", Presence::Headless, None)?,
+            ],
+        })
     }
 }
 
@@ -473,6 +520,15 @@ impl Company {
             screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
             store,
             shown: self.shown(),
+        };
+        Ok(route.serve(())?)
+    }
+
+    /// What `page.members` answers of it.
+    fn crew(&self) -> Outcome<Crew> {
+        let route = Crews {
+            staff: Present,
+            screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
         };
         Ok(route.serve(())?)
     }
