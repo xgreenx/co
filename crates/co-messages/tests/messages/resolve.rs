@@ -13,7 +13,7 @@ use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Until, Wake};
+use co_messages::messages::record::{Sent, Until, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
@@ -248,6 +248,12 @@ impl Desk {
             .id
     }
 
+    /// The message `id` as the log holds it.
+    fn logged(&self, id: MessageId) -> Sent {
+        let line = self.room.read(|mailroom| mailroom.line(id)).expect("it is logged");
+        line.message().expect("the log reads")
+    }
+
     fn resolve(&self, who: &'static str, resolve: Resolve) -> Result<Resolved, String> {
         Desk::ask::<ResolveRoute, _>(self.sending.clone(), who, &resolve)
     }
@@ -434,6 +440,7 @@ fn re(item: MessageId, to: &str) -> Resolve {
         to: to.to_owned(),
         text: "main".to_owned(),
         notice: false,
+        ask: false,
     }
 }
 
@@ -522,25 +529,19 @@ fn an_acknowledgement_closes_its_ask_and_rides_and_a_plain_answer_prompts() {
         to: "lead-1".to_owned(),
         text: "noted".to_owned(),
         notice,
-    };
-    let logged = |id| {
-        desk.room
-            .read(|mailroom| mailroom.line(id))
-            .expect("the answer is logged")
-            .message()
-            .expect("the log reads")
+        ask: false,
     };
 
     let first = desk.send(LEAD, "me", "FYI: 754 merged");
     let acknowledged = desk.resolved(ME, noted(first, true));
     assert_eq!(desk.open(ME), [], "the acknowledgement closes the ask");
     assert!(desk.room.read(|mailroom| mailroom.answered(first)));
-    let acknowledgement = logged(acknowledged.id);
+    let acknowledgement = desk.logged(acknowledged.id);
     assert_eq!(acknowledgement.wakes(), Wake::Ride);
     assert!(!acknowledgement.prompts() && acknowledgement.answer && acknowledgement.notice);
 
     let second = desk.send(LEAD, "me", "which base?");
-    let answer = logged(desk.resolved(ME, noted(second, false)).id);
+    let answer = desk.logged(desk.resolved(ME, noted(second, false)).id);
     assert_eq!(answer.wakes(), Wake::Now);
     assert!(answer.prompts());
 }
@@ -620,6 +621,7 @@ fn a_park_returns_the_ask_at_its_moment_its_awaited_answer_or_its_pr_s_settle() 
         to: "me".to_owned(),
         text: "inbox.rs".to_owned(),
         notice: false,
+        ask: false,
     };
     desk.resolved(OTHER, re);
     assert_eq!(desk.open(ME), [lead_s(waits, desk.at())]);
@@ -648,6 +650,7 @@ fn a_park_with_no_reason_a_past_moment_or_an_answer_that_came_is_refused() {
         to: "me".to_owned(),
         text: "inbox.rs".to_owned(),
         notice: false,
+        ask: false,
     };
     desk.resolved(OTHER, re);
     let park = |until: Until, reason: &str| Resolve::Park {
@@ -756,6 +759,7 @@ fn a_park_until_an_ask_handed_on_returns_with_the_answer_to_its_hand() {
         text: "yes".to_owned(),
 
         notice: false,
+        ask: false,
     };
     desk.resolved(LEAD, re);
     assert_eq!(desk.open(ME), [lead_s(before, desk.at()), lead_s(after, desk.at())]);
@@ -777,6 +781,7 @@ fn a_park_until_a_message_that_asks_no_answer_or_the_ask_itself_is_refused() {
         text: "inbox.rs".to_owned(),
 
         notice: false,
+        ask: false,
     };
     let answer = desk.resolved(OTHER, re).id;
     let park = |answered: MessageId| Resolve::Park {
@@ -912,6 +917,7 @@ fn an_answer_to_no_open_ask_of_yours_goes_as_a_plain_message() {
         to: "lead-1".to_owned(),
         text: "main, I think".to_owned(),
         notice: true,
+        ask: false,
     };
     let sent = match desk.resolve(OTHER, re) {
         Ok(Resolved::Plain(sent)) => sent,
@@ -946,6 +952,7 @@ fn the_same_answer_sent_again_is_the_first_one() {
         to: "lead-1".to_owned(),
         text: "main".to_owned(),
         notice: false,
+        ask: false,
     };
     let first = desk.resolved(ME, re());
     desk.wind(SignedDuration::from_secs(60));
@@ -954,22 +961,69 @@ fn the_same_answer_sent_again_is_the_first_one() {
     assert_eq!(desk.open(LEAD), [], "an answer asks nothing");
 }
 
-/// Break: keep the link on an answer to an ask answered already, and the lead is asked nothing.
+/// An answer to what its reader wrote, here an answer already, closes as it is read. Break: send it as a message of its
+/// own, and its reader owes it an answer.
 #[test]
-fn another_answer_to_an_answered_ask_goes_as_a_plain_message() {
+fn an_answer_to_its_reader_s_own_message_wakes_the_reader_and_closes_once_read() {
     let desk = Desk::new();
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
     let ask = desk.send(LEAD, "me", "which base?");
-    let re = |text: &str| Resolve::Re {
-        item: ask,
-        to: "lead-1".to_owned(),
-        text: text.to_owned(),
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())], "the question is read");
+    let answer = desk.resolved(ME, to_lead(ask, false));
+    let thanks = Resolve::Re {
+        item: answer.id,
+        to: "me".to_owned(),
+        text: "the release branch, then".to_owned(),
         notice: false,
+        ask: false,
     };
-    desk.resolved(ME, re("main"));
-    let sent = match desk.resolve(ME, re("no, the release branch")) {
+    let thanks = desk.resolved(LEAD, thanks).id;
+    let unread = Desk::ask::<OpenRoute, _>(desk.reading.clone(), ME, &()).expect("the queue");
+    assert!(
+        matches!(unread.as_slice(), [item @ Item::Unread { id, wake: Wake::Now, .. }] if *id == thanks && item.holds_a_turn()),
+        "{unread:?}"
+    );
+    assert_eq!(desk.open(ME), [], "read, it holds neither the turn nor a step");
+    let logged = desk.logged(thanks);
+    assert_eq!((logged.follows, logged.closes()), (Some(answer.id), true));
+
+    let order = desk.send(LEAD, "me", "take row 2");
+    assert_eq!(desk.open(ME), [lead_s(order, desk.at())], "an order read stays open");
+}
+
+/// Break: drop the asker's word on an answer to an open ask, and the lead's new work is left undone.
+#[test]
+fn an_answer_that_asks_one_back_stays_open_for_its_reader() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let ask = desk.send(ME, "lead-1", "row 1 is done");
+    let back = |item| Resolve::Re {
+        item,
+        to: "me".to_owned(),
+        text: format!("after {item}, take row 2"),
+        notice: false,
+        ask: true,
+    };
+    let first = desk.resolved(LEAD, back(ask)).id;
+    assert_eq!(desk.open(LEAD), [], "it answers the ask");
+    assert_eq!(desk.open(ME), [lead_s(first, desk.at())]);
+    let logged = desk.logged(first);
+    assert!(logged.answer && logged.asks_back && logged.summons());
+    let done = desk.resolved(ME, to_lead(first, false)).id;
+    assert_eq!(desk.open(ME), [], "its answer closes it");
+    let second = desk.resolved(LEAD, back(done)).id;
+    assert_eq!(desk.open(ME), [lead_s(second, desk.at())]);
+}
+
+/// Break: take any id for the reader's own, and an order that names a stranger's message closes unread by its sender.
+#[test]
+fn an_answer_to_what_its_reader_never_sent_the_caller_stays_open() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let elsewhere = desk.send(LEAD, "other", "which base?");
+    let sent = match desk.resolve(ME, to_lead(elsewhere, false)) {
         Ok(Resolved::Plain(sent)) => sent,
-        other => panic!("no plain message: {other:?}"),
+        other => panic!("no message of its own: {other:?}"),
     };
     let mine = Item::Ask {
         id: sent.id,
@@ -978,4 +1032,23 @@ fn another_answer_to_an_answered_ask_goes_as_a_plain_message() {
         review: None,
     };
     assert_eq!(desk.open(LEAD), [mine]);
+}
+
+#[test]
+fn an_answer_that_is_a_notice_and_asks_one_back_is_refused() {
+    let desk = Desk::new();
+    let ask = desk.send(LEAD, "me", "which base?");
+    let refused = desk.resolve(ME, to_lead(ask, true)).expect_err("both at once");
+    assert!(refused.contains("a notice asks nothing back"), "{refused}");
+}
+
+/// The caller's answer to `item` of the lead's; with `both`, as a notice that asks one back.
+fn to_lead(item: MessageId, both: bool) -> Resolve {
+    Resolve::Re {
+        item,
+        to: "lead-1".to_owned(),
+        text: "main".to_owned(),
+        notice: both,
+        ask: both,
+    }
 }

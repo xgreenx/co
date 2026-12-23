@@ -105,6 +105,9 @@ pub struct Envelope {
 pub enum Kind {
     /// It wakes each recipient and waits in its queue until answered, handed on or parked.
     Ask,
+    /// It answers a message of its recipient's and asks nothing back: it wakes the recipient and enters no queue. One
+    /// that names no such message is an ask.
+    Answer,
     /// It needs no answer and enters no queue. A member's notice rides with the recipient's next prompt, an answer
     /// sent as one (an acknowledgement) included. The watcher's reaches its recipient as its producer says.
     Notice,
@@ -162,6 +165,8 @@ impl Received {
             Kind::Notice
         } else if sent.offer {
             Kind::Offer
+        } else if sent.closes() {
+            Kind::Answer
         } else {
             Kind::Ask
         };
@@ -176,7 +181,7 @@ impl Received {
                     address: sent.address.clone(),
                     kind,
                     no_deadline: sent.no_deadline,
-                    re: sent.reply,
+                    re: sent.reply.or(sent.follows),
                     answer: sent.answer,
                     meeting: sent.meeting,
                 },
