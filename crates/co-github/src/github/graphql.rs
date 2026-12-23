@@ -471,17 +471,18 @@ impl Ci {
                 .iter()
                 .any(|c| c.name() == name && c.failed() && !c.cancelled())
         };
+        let failed = || {
+            let ran = contexts.iter().filter(|c| c.failed() && !refused(c));
+            ran.filter_map(Context::ended)
+        };
         Some(Self {
             head: commit.oid,
             draft: raw.is_draft,
             state,
             failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
             refused: first_of_each(contexts.iter().filter(|c| refused(c)).map(Context::name)),
-            failed: contexts
-                .iter()
-                .filter(|c| c.failed() && !refused(c))
-                .filter_map(Context::ended)
-                .min(),
+            failed: failed().min(),
+            last_failed: failed().max(),
             cancelled: first_of_each(
                 contexts
                     .iter()

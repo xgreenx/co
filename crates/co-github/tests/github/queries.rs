@@ -829,31 +829,39 @@ const STATUSES: &str = include_str!("../checks/statuses-failed-apart.json");
 /// CI is red since the first of its failing checks ended: a check that fails after it leaves that time, a rerun moves
 /// it. Break: read the last one's end, and each check that fails beside the first is a new failure; count the runs
 /// GitHub refused for billing, and a rerun beside one of them ends at the same time; ask the annotation of a run that
-/// passed, and it costs a connection.
+/// passed, and it costs a connection. The last one's end is told beside it: break it as the first's.
 #[test]
 fn ci_is_red_since_the_first_check_that_ran_and_failed() {
     let tools = "https://github.com/acme/tools/pull/48";
     let core = "https://github.com/acme-labs/engine/pull/35";
     let billed = "https://github.com/acme/site/pull/64";
     let first_ended = |said| annotated(&[("run-1", None), ("run-4", Some(EXITED)), ("run-5", Some(said))]);
-    for (answers, pr, failed) in [
+    for (answers, pr, failed, last) in [
         (
             vec![Answer::ok(RUNS), first_ended(EXITED)],
             tools,
             Some("2026-11-09T10:14:58+00:00"),
+            Some("2026-11-09T10:15:42+00:00"),
         ),
         (
             vec![Answer::ok(RUNS), first_ended(UNPAID)],
             tools,
             Some("2026-11-09T10:15:11+00:00"),
+            Some("2026-11-09T10:15:42+00:00"),
         ),
-        (vec![Answer::ok(STATUSES)], core, Some("2026-12-02T07:30:05+00:00")),
-        (vec![Answer::ok(REFUSED), unpaid()], billed, None),
+        (
+            vec![Answer::ok(STATUSES)],
+            core,
+            Some("2026-12-02T07:30:05+00:00"),
+            Some("2026-12-02T07:31:50+00:00"),
+        ),
+        (vec![Answer::ok(REFUSED), unpaid()], billed, None, None),
     ] {
         let script = ScriptedGh::new(&answers);
         let checks = script.gh().checks(&[reference(pr)]).expect("the checks");
-        let ended = failed.map(|at| at.parse::<At>().expect("co's form of a time"));
-        assert_eq!(checks[&reference(pr)].failed, ended, "{pr}");
+        let [first, last] = [failed, last].map(|at| at.map(|at| at.parse::<At>().expect("co's form of a time")));
+        let ci = &checks[&reference(pr)];
+        assert_eq!((ci.failed, ci.last_failed), (first, last), "{pr}");
         let query = asked(&script, 0);
         assert!(query.contains("completedAt") && query.contains("createdAt"), "{query}");
         if pr == tools {
