@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::reader::{Reader, repos};
 
+/// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
+const GOAL: &str = "- **Goal**:";
+
 /// `page.tasks`: the open tasks in the order of the company's list.
 pub struct TasksRoute;
 
@@ -152,14 +155,21 @@ impl Head {
 
 impl Reader {
     /// The first sentence of the goal `intake`, the `intake.md` of the task of `head`, gives; none where it gives none,
-    /// or where any sentence of it names what the page never shows.
+    /// or where any line of it names what the page never shows.
     fn goal(&self, head: &Head, intake: &str) -> Option<Line> {
-        let goal = intake.lines().find_map(|line| line.strip_prefix("- **Goal**:"))?.trim();
-        if goal.is_empty() || self.screen.names([head.id.as_str(), goal], &head.repos) {
+        let mut lines = intake.lines().skip_while(|line| !line.starts_with(GOAL));
+        let first = lines.next()?.strip_prefix(GOAL)?;
+        let rest = lines.take_while(|line| !line.starts_with("- ") && !line.starts_with('#'));
+        let lines: Vec<&str> = [first].into_iter().chain(rest).map(str::trim).collect();
+        let whole = lines.join(" ");
+        if self.screen.names([head.id.as_str(), &whole], &head.repos) {
             return None;
         }
-        let end = goal.find(". ").map_or(goal.len(), |at| at + 1);
-        self.line(&goal[..end], &head.repos)
+        let written = lines.iter().skip_while(|line| line.is_empty());
+        let paragraph: Vec<&str> = written.take_while(|line| !line.is_empty()).copied().collect();
+        let paragraph = paragraph.join(" ");
+        let end = paragraph.find(". ").map_or(paragraph.len(), |at| at + 1);
+        self.line(&paragraph[..end], &head.repos)
     }
 
     /// The open rows of `plan`, the plan of the task of `head`, and how many of its rows are done. A row that names what

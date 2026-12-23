@@ -167,3 +167,24 @@ fn a_goal_that_names_a_listed_thing_later_is_missing() {
 
     assert_eq!(texts(tasks.iter().map(|task| &task.goal)), ["-", "-"]);
 }
+
+/// A goal runs over its item's lines: its first sentence is shown whole, and a listed task named on a later line, past a
+/// blank one too, holds it back. Break: read the item's first line alone, or end it at the blank line.
+#[test]
+fn a_goal_is_read_over_all_its_lines() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    page.log("T-0005", 0, "local_manager", created());
+    let goal =
+        |text: &str| format!("# Shop\n\n- **Goal**: The shop gets\n  a second till. {text}\n- **Repos**: T-0008\n");
+    page.write("T-0001", "intake.md", &goal("Then a third."));
+    page.write("T-0004", "intake.md", &goal("Its first\n  use is T-0008."));
+    page.write("T-0005", "intake.md", &goal("Then a third.\n\n  After T-0008."));
+
+    let tasks = page.standing();
+
+    assert_eq!(
+        texts(tasks.iter().map(|task| &task.goal)),
+        ["The shop gets a second till.", "-", "-"]
+    );
+}
