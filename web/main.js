@@ -4,7 +4,7 @@ import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
-import { askList, follow, freeDisk, lately, press, pressList, read } from './source.js'
+import { follow, freeDisk, lately, press, pressList, read } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
@@ -53,7 +53,7 @@ const answered = (press) =>
 const sending = new Set()
 const acts = buttons((sent) => answered(press(sent)), look, draw, sending)
 const several = el('div', 'several')
-const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, sending, acts.stand)
+const lists = together(several, (sent) => answered(pressList(sent)), look, draw, sending, acts.stand)
 const list = waitsPage(byId('waits'), acts, several)
 
 /** Has the disk measured anew; its mark tells when that is done. */

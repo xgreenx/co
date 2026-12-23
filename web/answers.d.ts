@@ -155,8 +155,8 @@ export type Sent =
   | ({ send: 'free_disk' } & FreeDisk)
 
 export type ListSent =
-  /** Several at once, in this order. */
-  | { send: 'press_list'; items: number[]; mark: string }
+  /** Several at once, in this order, each at the mark of what was read. */
+  | { send: 'press_list'; items: { item: number; mark: string }[] }
   /** Run the item a list stopped at, as it was read now, then the rest. */
   | { send: 'go_on'; list: number; press: Press }
   /** Leave the item a list stopped at, and run the rest. */
@@ -164,10 +164,9 @@ export type ListSent =
   /** Start no more of a list. */
   | { send: 'end'; list: number }
 
-/** `press.ask`: what a press on several would do, with each of them in full, in the order they run. */
-export interface ReadyList {
-  shown: { items: { item: number; shown: Shown }[] }
-  mark: string
+/** A press that began nothing, and why. */
+export interface Refused {
+  refused: string
 }
 
 /** Several that were pressed at once: one runs after the other, and the first that is not done stops them. */
@@ -407,30 +406,28 @@ export interface FreeDisk {
   kinds: Pick<DiskKind, 'kind' | 'mark'>[]
 }
 
-/** A press that began nothing. */
-export interface Refused {
-  refused: string
-}
-
 /** `disk.look`: what a press would delete, and what the last one did. */
 export interface DiskLook {
   /** When the disk was last measured; before the first time nothing else is known. */
   looked_at: string | null
   /** A new look is on its way: it counts many files, which takes minutes. */
   looking: boolean
+  /** Why the newest look came to nothing; the last good one stands beside it. */
+  failed: string | null
   /** The free bytes of the machine's disk. */
   free: number
   kinds: DiskKind[]
-  /** Docker doesn't run, so its kinds are missing. */
+  /** Docker gave no answer: nobody knows what its containers use, so every folder stays. */
   docker_off: boolean
-  run: DiskRun | null
+  /** Missing from a daemon that deletes nothing yet. */
+  run?: DiskRun | null
 }
 
 export interface DiskKind {
   kind: string
   name: string
-  /** Whose disk gets the room: Docker keeps one of its own. */
-  frees: 'mac' | 'docker'
+  /** Whose disk gets the room, the Mac's where it is missing: Docker keeps one of its own. */
+  frees?: 'mac' | 'docker'
   /** Whether it stands chosen before the owner has said anything. */
   ticked: boolean
   /** The mark of the names in `goes`. */
@@ -438,7 +435,7 @@ export interface DiskKind {
   bytes: number
   things: number
   goes: { name: string; bytes: number }[]
-  stays: { name: string; bytes: number; why: string }[]
+  stays: { name: string; why: string }[]
 }
 
 export interface DiskRun {

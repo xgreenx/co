@@ -18,6 +18,7 @@ const kind = (kind: string, name: string, more: Partial<DiskKind>): DiskKind => 
 export const disk: DiskLook = {
   looked_at: '2026-05-04T10:00:00Z',
   looking: false,
+  failed: null,
   free: 61_203_283_968,
   docker_off: false,
   kinds: [
@@ -28,7 +29,7 @@ export const disk: DiskLook = {
         { name: 'work/site/target', bytes: 40_000_000_000 },
         { name: 'work/timetable/target', bytes: 12_000_000_000 },
       ],
-      stays: [{ name: 'work/calendar/target', bytes: 3_000_000_000, why: 'a build runs in it' }],
+      stays: [{ name: 'work/calendar/target', why: 'a build runs in it' }],
     }),
     kind('caches', 'Caches', { bytes: 4_300_000_000, things: 1, goes: [{ name: 'downloads of npm', bytes: 4_300_000_000 }] }),
     kind('images', 'Images', { frees: 'docker', bytes: 850_000_000, things: 1, goes: [{ name: 'postgres:17', bytes: 850_000_000 }] }),

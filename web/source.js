@@ -7,7 +7,7 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { DiskLook, FreeDisk, Marks, Moves, Press, ListSent, PressedList, ReadyList, Refused, Sent, Stand } from './answers.js' */
+/** @import { DiskLook, FreeDisk, ListSent, Marks, Moves, Press, PressedList, Refused, Sent, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
@@ -65,18 +65,15 @@ async function send(sent) {
   return answer.json()
 }
 
-/** One button; the answer says where it stands then. @param {Press} press @returns {Promise<Stand>} */
+/** One button; the answer says where it stands then. @param {Press} press @returns {Promise<Stand | Refused>} */
 export const press = (press) => send({ send: 'press', ...press })
 
 /**
  * Several at once, or how a list that stopped goes on.
  * @param {ListSent} sent
- * @returns {Promise<PressedList>}
+ * @returns {Promise<PressedList | Refused>}
  */
 export const pressList = (sent) => send(sent)
 
 /** Deletes these kinds from the disk, as each was read. @param {FreeDisk['kinds']} kinds @returns {Promise<DiskLook | Refused>} */
 export const freeDisk = (kinds) => send({ send: 'free_disk', kinds })
-
-/** The question for several, in the order they run. @param {number[]} items @returns {Promise<ReadyList>} */
-export const askList = (items) => read(`press.ask?items=${items.join(',')}`, AbortSignal.timeout(PRESS_MS))

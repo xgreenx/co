@@ -16,7 +16,7 @@ test('each kind says what goes and what stays, and Docker’s room is told apart
   await view(page).getByText('What goes: 2').click()
   await expect(view(page)).toContainText('work/site/target 40 GB')
   await view(page).getByText('What stays: 1').click()
-  await expect(view(page)).toContainText('work/calendar/target 3 GB: a build runs in it')
+  await expect(view(page)).toContainText('work/calendar/target: a build runs in it')
   await expect(view(page)).toContainText('Containers and volumes hold data and always stay.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('disk.png'), fullPage: true })
@@ -66,6 +66,18 @@ test('a run that ends before its press is answered is shown as ended', async ({ 
   await expect(view(page)).toContainText('Done, ')
 })
 
+test('a look that came to nothing is told beside the last good one', async ({ company, page }) => {
+  look(company).failed = 'git gave no answer'
+  await company.open('/#disk')
+  await expect(view(page)).toContainText('The newest look came to nothing: git gave no answer.')
+  await expect(button(page, /^Free 56 GB/)).toBeEnabled()
+  Object.assign(look(company), { looked_at: null, kinds: [] })
+  company.move('disk')
+  await expect(view(page).getByRole('heading')).toHaveCount(0)
+  await expect(view(page)).toContainText('The newest look came to nothing: git gave no answer.')
+  await expect(button(page, 'Look again')).toBeEnabled()
+})
+
 test('before the first look the view says so', async ({ company, page }) => {
   Object.assign(look(company), { looked_at: null, looking: true, free: 0, kinds: [] })
   await company.open('/#disk')
@@ -108,7 +120,7 @@ test('the disk is measured when its view opens and when it is asked again', asyn
   look(company).docker_off = true
   look(company).kinds = look(company).kinds.filter(({ frees }) => frees === 'mac')
   await button(page, 'Look again').click()
-  await expect(view(page)).toContainText('Docker is off, so nobody can say what lies there.')
+  await expect(view(page)).toContainText('Docker gave no answer. Nobody knows what its containers use, so every folder stays.')
   delete company.answers['disk.look']
   await button(page, 'Look again').click()
   await expect(view(page)).toContainText('The disk has no answer now.')

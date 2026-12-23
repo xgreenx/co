@@ -116,6 +116,19 @@ test('the space bar at a link of an item never presses its button, whatever is d
   expect(company.sent).toEqual([])
 })
 
+test('a refused press says why, and what stands there now can be pressed', async ({ company, page }) => {
+  company.press = () => {
+    stand(company, changed(company))
+    return { refused: 'item 2 has changed since it was read' }
+  }
+  await company.open('/#waits/2')
+  await button(page).click()
+  await expect(open(page)).toContainText('Nothing was pressed: item 2 has changed since it was read.')
+  await expect(open(page)).toContainText('This changed while it was open: Commit.')
+  await expect(button(page)).toBeEnabled()
+  expect(company.sent).toHaveLength(1)
+})
+
 test('a press without an answer asks the list, and only what did not start is offered again', async ({ company, page }) => {
   await company.open('/#waits/2')
   await expect(button(page)).toHaveText('Merge')

@@ -76,7 +76,7 @@ export function disk(place, look, press) {
       label,
       ...(kind.things ? [behind(`disk-goes-${kind.kind}`, `What goes: ${kind.things}`, kind.goes.map((one) => [one.name, ` ${size(one.bytes)}`]))] : []),
       ...(kind.stays.length
-        ? [behind(`disk-stays-${kind.kind}`, `What stays: ${kind.stays.length}`, kind.stays.map((one) => [one.name, ` ${size(one.bytes)}: ${one.why}`]))]
+        ? [behind(`disk-stays-${kind.kind}`, `What stays: ${kind.stays.length}`, kind.stays.map((one) => [one.name, `: ${one.why}`]))]
         : []),
     )
   }
@@ -111,20 +111,22 @@ export function disk(place, look, press) {
     if (now === undefined) return [el('p', 'none quiet', 'Reading the disk…')]
     const again = button('look-again', 'Look again', look, busy || runs() || !!now?.looking)
     if (now === null) return [el('p', 'none quiet', 'The disk has no answer now.'), el('p', 'buttons', again)]
-    const { looked_at, looking, kinds, run, docker_off } = now
-    if (!looked_at) return looking ? [el('p', 'none quiet', 'Measuring the disk for the first time. That takes minutes.')] : [el('p', 'none quiet', 'Nobody has measured the disk yet.'), el('p', 'buttons', again)]
-    const mac = kinds.filter((one) => one.frees === 'mac')
+    const { looked_at, looking, failed, kinds, run, docker_off } = now
+    const missed = failed && !looking ? [el('p', 'late', `The newest look came to nothing: ${failed}.`)] : []
+    if (!looked_at) return looking ? [el('p', 'none quiet', 'Measuring the disk for the first time. That takes minutes.')] : [...(missed.length ? missed : [el('p', 'none quiet', 'Nobody has measured the disk yet.')]), el('p', 'buttons', again)]
+    const mac = kinds.filter((one) => one.frees !== 'docker')
     const docker = kinds.filter((one) => one.frees === 'docker')
     const all = chosen()
-    const [here, there] = ['mac', 'docker'].map((where) => sum(all.filter((one) => one.frees === where)))
+    const [here, there] = [mac, docker].map((some) => sum(some.filter((one) => all.includes(one))))
     const words = [...(here ? [size(here)] : []), ...(there ? [`${size(there)} of Docker’s`] : [])].join(' and ')
     return [
       el('h2', '', `${size(now.free)} free`),
       el('p', 'quiet', `Measured ${moment(looked_at)}${looking ? '; a new look is on its way and takes minutes' : ''}. All that goes can be made or fetched again, and nothing in use goes; the next build of each folder starts from nothing.`),
+      ...missed,
       ...(run ? ran(run, kinds) : []),
       el('ul', '', ...mac.map(line)),
       el('h3', '', 'Inside Docker’s own disk'),
-      el('p', 'quiet', docker_off ? 'Docker is off, so nobody can say what lies there.' : 'This gives room to Docker, not to the Mac. Containers and volumes hold data and always stay.'),
+      el('p', 'quiet', docker_off ? 'Docker gave no answer. Nobody knows what its containers use, so every folder stays.' : 'This gives room to Docker, not to the Mac. Containers and volumes hold data and always stay.'),
       ...(docker.length ? [el('ul', '', ...docker.map(line))] : []),
       ...(all.length ? [el('p', '', `One press deletes ${all.map((one) => `${one.name.toLowerCase()} (${one.things})`).join(', ')}.`)] : []),
       el('p', 'buttons', button('free-disk', runs() || busy ? 'It runs' : words ? `Free ${words}` : 'Choose something first', () => void free(), busy || runs() || !all.length), again),
