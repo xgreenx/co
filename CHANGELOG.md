@@ -1,0 +1,44 @@
+# Changes
+
+What each version changes for a company, and what the company has to do. `co --version` prints the number of yours.
+
+The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
+
+## 0.2.0
+
+The first version with a number of its own. "Before" means a program built from the source before this version.
+
+**What you have to do**
+
+- **Read the licence.** `co` is source-available under the [Functional Source License 1.1](LICENSE.md). You may use it, also at work, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place, or that of another product we make with it, or does much the same. Two years after a version comes out, that version is also under Apache 2.0.
+- **Put your settings beside the program.** `co` reads them when it starts, from the file that has its name and `.toml`; before, they were built in. In your company's folder: `ln -s ../build/company.toml bin/co.toml`, then `bin/co settings`, which names the first setting that is wrong. Without that file a program you download serves the sample company, not yours.
+- **Give these settings their new names,** or `co` refuses the file:
+  - `approvals.toml`: `positions` is now `roles`
+  - `reviews.toml`: `seats` is now `roles`
+  - `memory.toml`: the table `[intake]` is gone, and its switch `only_way` stands at the top
+  - `approvals.toml` and `routing.toml`: the owner is `owner`, not a name
+- **Say in `roles.toml` what a role may do.** `records = true` for each role that writes a knowledge record, `effort` where `medium` is not enough, `user_servers = true` for a role whose sessions load your own MCP servers.
+- **Place your tasks anew.** `co task rank` is gone, and old ranks are read no more. A task stands on one of three orbits: `co task move <task> now|next|later`. In `co task list --json`, `orbit` and `placed` stand in place of `rank`.
+- **Leave these commands out of your scripts,** they are gone: `co fidelity`, `co check`, `co live`, `co lessons`, `co curate`, `co pr hold`, `co pr untag`, `co knowledge status`, `co roles lessons`, `co roles outdated`, and of `co memory`: `queue`, `store`, `write`, `check`, `flag` and `flags`. `co memory propose` takes a lesson. `live.toml` is read no more.
+- **Change scripts that read an exit code.** 3 now says that the answer is no, or that nothing came. `co cut`, `co knowledge check` and `co roles check` ended with 1 for a no, and `co msg wait` with 2 when its time ran out. 1 still says that `co` refused or failed, and 2 that the call was wrong.
+- **Delete two prompts from your `build` folder,** nothing uses them now: `templates/shared/lessons.md` and `templates/task/lessons.md`.
+
+**What you may add,** each with an example in the sample's `build` folder
+
+- `[[gate.merge.marked]]`, `[[gate.merge.asked]]` and `[[gate.merge.reasons]]` in `approvals.toml`: which files the owner merges and which the company does, after whose check.
+- `[gate.merge.own_checks]` in `approvals.toml`: the tasks in which an author's own approve is enough where no path and no tag asks for more.
+- `wake.toml`: the MCP servers a woken session starts with.
+- `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
+- `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
+- `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.
+- `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
+- `recall.toml`: the texts of your own that `co recall` searches.
+- `page.toml`: what the owner's page never shows. Without it the page gets no answer. It may also hold:
+  - `platforms`: sites and words beside which a person's name stands; a text with one stays off the page
+  - `wishes`: the file among your tasks that lists the owner's wishes
+  - `quiet`: the file that keeps this Mac's builds quiet while it stands
+  - `[creatures]` and `[orbits]`: how each role looks on the page, and what each orbit is called
+  - `[versions]`: the check that reports the versions pinned for testnet and mainnet
+  - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
+- `buttons.toml`: what each button of that page does, in a sentence.
+- No file, but a command: `co browser let-in` lets the owner's browser onto that page, by the code it shows.

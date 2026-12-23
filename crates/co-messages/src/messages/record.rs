@@ -9,7 +9,7 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::details::{Details, Say};
-use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson};
+use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson, WordId};
 use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -626,6 +626,20 @@ pub struct AwaitedDone {
     pub ending: Ending,
 }
 
+/// An item of the owner's list that the owner put off, or took back from there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedLater {
+    /// The item.
+    pub n: u32,
+    /// When it was said.
+    pub at: At,
+    /// When it comes back; none for one that is back at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<At>,
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
 /// One step of a pressed button's act, written down before it starts: a merge with an approval has two.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pressed {
@@ -707,6 +721,9 @@ pub enum Record {
     /// An item on it written anew.
     #[serde(rename = "awaited_edited")]
     AwaitedEdited(AwaitedEdited),
+    /// An item on it put off, or taken back.
+    #[serde(rename = "awaited_later")]
+    AwaitedLater(AwaitedLater),
     /// An item taken off it.
     #[serde(rename = "awaited_done")]
     AwaitedDone(AwaitedDone),
