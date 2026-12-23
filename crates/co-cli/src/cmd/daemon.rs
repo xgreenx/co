@@ -2,6 +2,7 @@
 
 pub mod hearing;
 pub mod managers;
+pub mod spent;
 pub mod staffed;
 
 use std::collections::BTreeMap;
@@ -75,6 +76,7 @@ use co_watch::hook::{
     Wakeable,
 };
 use co_watch::notesources::NoteSources;
+use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
 use co_watch::prs::Prs;
 use co_watch::reminders::DueReminders;
@@ -87,6 +89,7 @@ use co_watch::weekly::WeeklyRuns;
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
 use managers::Managers;
+use spent::TallySpending;
 use staffed::StoreStaffed;
 
 use crate::{Checked, Command as CliCommand, Context};
@@ -99,6 +102,8 @@ const READS: &str = "transcript-reads";
 const ALERTS: &str = "build/alerts.toml";
 /// The company's own checks, in the main checkout.
 const CHECKS: &str = "build/checks.toml";
+/// Where the weekly budget's use is read, in the main checkout.
+const BUDGET: &str = "build/budget.toml";
 /// The workflows whose failed and recovered runs the run watch tells, in the main checkout.
 const RUNS: &str = "build/runs.toml";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
@@ -358,7 +363,7 @@ impl Daemon {
         let kept = Arc::new(KeptStaff::of(self.store.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (server, hearing) = self.server(&room, &tally, &kept, arriving)?;
-        let duties = self.duties(&room, kept)?;
+        let duties = self.duties(&room, kept, &tally)?;
         let listener = self.listener()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -496,14 +501,7 @@ impl Daemon {
             known: Known::home(&self.home),
             limits: StaffLimits::clone(&limits),
         };
-        let standings = Standings {
-            store: self.store.clone(),
-            room: Arc::clone(room),
-            records: SessionRecords(self.home.claude_sessions()),
-            wakes: Wakes(self.home.watcher().join("wakes")),
-            launchers: Launchers::of(&self.home),
-            limits: StaffLimits::clone(&limits),
-        };
+        let standings = self.standings(room, StaffLimits::clone(&limits));
         let sending = Sending {
             room: Arc::clone(room),
             staff,
@@ -661,6 +659,18 @@ impl Daemon {
         self.build.limits().map_err(|e| Refusal::new(format!("co daemon: {e}")))
     }
 
+    /// The standing members with their state, their unread messages counted in `room`.
+    fn standings(&self, room: &Arc<Room>, limits: StaffLimits) -> Standings {
+        Standings {
+            store: self.store.clone(),
+            room: Arc::clone(room),
+            records: SessionRecords(self.home.claude_sessions()),
+            wakes: Wakes(self.home.watcher().join("wakes")),
+            launchers: Launchers::of(&self.home),
+            limits,
+        }
+    }
+
     /// The App `app.toml` names, for the company's daemon alone: only its listener takes GitHub's events. None, and an
     /// error in the log, where the App's config does not load.
     fn missed(&self, arrived: Receiver<()>) -> Option<Missed> {
@@ -681,7 +691,7 @@ impl Daemon {
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
     /// the members and their plans through `kept`, the store's one fold.
-    fn duties(&self, room: &Arc<Room>, kept: Arc<KeptStaff>) -> Result<Option<Running>, Refusal> {
+    fn duties(&self, room: &Arc<Room>, kept: Arc<KeptStaff>, tally: &Arc<Tally>) -> Result<Option<Running>, Refusal> {
         if !self.company {
             return Ok(None);
         }
@@ -723,6 +733,20 @@ impl Daemon {
                 running.start(&duties, checks).map_err(started)?;
             }
             Err(error) => tracing::error!(%error, "co daemon: the company's own checks do not run"),
+        }
+        match Budget::load(&self.main.join(BUDGET)) {
+            Ok(Budget { accounts: Some(file) }) => {
+                let limits = self.limits()?;
+                let spending = TallySpending {
+                    tally: Arc::clone(tally),
+                    standings: self.standings(room, limits.clone()),
+                    limits,
+                };
+                let file = self.home.path().join(file);
+                running.start(&duties, Pace { file, spending }).map_err(started)?;
+            }
+            Ok(Budget { accounts: None }) => {}
+            Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
         running.start(&duties, Safeguards { staff }).map_err(started)?;

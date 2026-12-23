@@ -1,0 +1,9 @@
+# The weekly budget. `accounts` names a JSON file under the home folder that says how much of each account's budget is
+# used. The co daemon reads it at each change. While the accounts together have used more than of their weeks has passed,
+# the manager hears so once a day, with the tasks that used the most. An account without a week, or whose week is over,
+# is named and not counted. Without `accounts` nothing is read.
+#
+# The file, with the used share and the end of the week in Unix seconds:
+#   {"accounts": {"first": {"7d": {"utilization": 0.4, "reset": 1798563600}}}}
+#
+# accounts = "budget/accounts.json"
