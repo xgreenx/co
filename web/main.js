@@ -168,7 +168,6 @@ depth.addEventListener('click', () => {
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
 
-/** Shows the view that the address names; a card opens over the view that stands. */
 /** A narrow window holds only some of the tabs in its row: brings one into sight. @param {HTMLElement} tab */
 function show(tab) {
   const row = /** @type {HTMLElement} */ (tab.parentElement)
@@ -176,6 +175,7 @@ function show(tab) {
   row.scrollLeft += here.left + here.width / 2 - all.left - all.width / 2
 }
 
+/** Shows the view that the address names; a card opens over the view that stands. */
 function drawView() {
   const name = location.hash.slice(1).split('/')[0]
   const before = view
