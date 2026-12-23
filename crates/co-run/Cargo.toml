@@ -24,7 +24,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-co-fixtures.workspace = true
+co-fixtures = { workspace = true, features = ["test-helpers"] }
 nix.workspace = true
 
 [lints]

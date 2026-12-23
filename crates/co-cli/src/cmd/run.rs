@@ -200,6 +200,7 @@ impl AddArgs {
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
         let lane = Lane::of(&self.command);
+        let clone = files.clone.display().to_string();
         let id = queue.start(What {
             owner: Caller::of(queue.company)?.name,
             task: self.task,
@@ -216,7 +217,7 @@ impl AddArgs {
         })?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "run {id} is in the {lane} lane; its output: {}\n",
+            "run {id} waits in the {lane} lane, on the files {clone} has now; its output: {}\n",
             log.display()
         ))
     }
