@@ -8,6 +8,7 @@ use co_page::follow::Marks;
 
 use crate::follow::Follower;
 use crate::question::{NoAnswer, Question};
+use crate::text::Text;
 
 /// How long a copy serves. An answer may name the time, so it grows old without a change too.
 const AGE: Duration = Duration::from_secs(2);
@@ -28,7 +29,7 @@ struct Kept {
     /// The marks before the read, so a change during it is not taken for read.
     marks: Marks,
     ended: Instant,
-    outcome: Result<String, NoAnswer>,
+    outcome: Result<Arc<Text>, NoAnswer>,
 }
 
 impl Kept {
@@ -47,8 +48,8 @@ impl Copies {
         &self,
         asked: Asked,
         follower: &Follower,
-        read: impl FnOnce() -> Result<String, NoAnswer>,
-    ) -> Result<String, NoAnswer> {
+        read: impl FnOnce() -> Result<Arc<Text>, NoAnswer>,
+    ) -> Result<Arc<Text>, NoAnswer> {
         if follower.marks().is_none() {
             return read();
         }
