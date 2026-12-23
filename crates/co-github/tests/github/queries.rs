@@ -672,6 +672,11 @@ fn annotated(runs: &[(&str, Option<&str>)]) -> Answer {
     Answer::ok(format!(r#"{{"data": {{"nodes": [{}]}}}}"#, nodes.join(",")))
 }
 
+/// GitHub's answer for the three failed runs of [`REFUSED`].
+fn unpaid() -> Answer {
+    annotated(&["run-1", "run-2", "run-3"].map(|run| (run, Some(UNPAID))))
+}
+
 /// The query of the script's call `n`.
 fn asked(script: &ScriptedGh, n: usize) -> String {
     script.calls()[n].last().cloned().expect("the query")
@@ -683,8 +688,7 @@ fn asked(script: &ScriptedGh, n: usize) -> String {
 #[test]
 fn a_run_github_refused_for_billing_is_not_red() {
     let pr = "https://github.com/acme/site/pull/64";
-    let unpaid = annotated(&["run-1", "run-2", "run-3"].map(|run| (run, Some(UNPAID))));
-    let script = ScriptedGh::new(&[Answer::ok(REFUSED), unpaid]);
+    let script = ScriptedGh::new(&[Answer::ok(REFUSED), unpaid()]);
     let checks = script.gh().checks(&[reference(pr)]).expect("the checks");
     let ci = &checks[&reference(pr)];
     assert_eq!(ci.state, Some(RollupState::Failure));
@@ -763,7 +767,6 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
     let core = "https://github.com/acme-labs/engine/pull/35";
     let billed = "https://github.com/acme/site/pull/64";
     let first_ended = |said| annotated(&[("run-1", None), ("run-4", Some(EXITED)), ("run-5", Some(said))]);
-    let unpaid = ["run-1", "run-2", "run-3"].map(|run| (run, Some(UNPAID)));
     for (answers, pr, failed) in [
         (
             vec![Answer::ok(RUNS), first_ended(EXITED)],
@@ -776,7 +779,7 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
             Some("2026-11-09T10:15:11+00:00"),
         ),
         (vec![Answer::ok(STATUSES)], core, Some("2026-12-02T07:30:05+00:00")),
-        (vec![Answer::ok(REFUSED), annotated(&unpaid)], billed, None),
+        (vec![Answer::ok(REFUSED), unpaid()], billed, None),
     ] {
         let script = ScriptedGh::new(&answers);
         let checks = script.gh().checks(&[reference(pr)]).expect("the checks");
@@ -869,7 +872,7 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
 #[test]
 fn a_failure_beside_a_refused_run_is_red() {
     let pr = "https://github.com/acme/site/pull/64";
-    let checks = ScriptedGh::new(&[Answer::ok(REFUSED)])
+    let checks = ScriptedGh::new(&[Answer::ok(REFUSED), unpaid()])
         .gh()
         .checks(&[reference(pr)])
         .expect("the checks");

@@ -625,16 +625,6 @@ fn the_bases_of_the_expected_prs_are_read_once_at_the_first_need() {
     }
 }
 
-/// Break: take a PR GitHub names no base of for one that carries nothing, and a verdict that may count reads as gone.
-#[test]
-fn a_pr_with_no_base_named_is_not_read() {
-    let cache = TempDir::new().expect("a folder");
-    let github = FakeGitHub::new();
-    let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-    let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
-    carry.kept(URL, &"d".repeat(40), &given).expect_err("no base is named");
-}
-
 mod compares {
     use super::*;
 

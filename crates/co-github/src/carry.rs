@@ -390,9 +390,9 @@ impl<'a> Carry<'a> {
         let base = read.get(pr).cloned();
         let at = (self.clock)();
         self.bases.extend(read.into_iter().map(|(pr, base)| (pr, (at, base))));
-        base.ok_or_else(|| GitHubError::Failed {
-            command: "gh api graphql".to_owned(),
-            stderr: format!("GitHub names no base of {pr}"),
+        base.ok_or_else(|| GitHubError::NoRef {
+            repo: pr.repo.clone(),
+            refs: format!("pull request {}", pr.number),
         })
     }
 
