@@ -34,6 +34,19 @@ pub struct ActionsRun {
     pub attempt: u64,
 }
 
+/// Whether a workflow run waits on somebody, who answered, and how it ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunStand {
+    /// Whether one of its jobs waits for a person's approval.
+    pub waits: bool,
+    /// Who approved one of its jobs, each once per approval.
+    pub approved: Vec<String>,
+    /// Who rejected one.
+    pub rejected: Vec<String>,
+    /// How its latest attempt ended; none while it goes on.
+    pub ended: Option<Conclusion>,
+}
+
 impl ActionsRun {
     /// Whether its latest attempt completed.
     pub fn completed(&self) -> bool {

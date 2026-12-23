@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::{PrState, PullRequestRef, Repo, Sha};
+use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
+use serde::de::IgnoredAny;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
@@ -21,8 +22,8 @@ use crate::github::pull_request::{
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
-    Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, Runs,
-    Side, Standing, Written,
+    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository,
+    Review, Runs, Side, Standing, Written,
 };
 use crate::github::{ByPr, GitHub, Merger, Result};
 
@@ -396,6 +397,19 @@ impl GitHub for Gh {
             .pages(&format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"))?;
         let runs = pages.into_iter().flat_map(|page| page.workflow_runs);
         Ok(runs.map(ActionsRun::from).collect())
+    }
+
+    fn run_stand(&self, run: &RunRef) -> Result<RunStand> {
+        let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
+        let ended = self.api.rest::<rest::Run>(&route)?.ended();
+        let waits = ended.is_none()
+            && !self
+                .api
+                .rest::<Vec<IgnoredAny>>(&format!("{route}/pending_deployments"))?
+                .is_empty();
+        // Read last, so an approval given since the run was read is in it.
+        let answers = self.api.rest::<Vec<Approval>>(&format!("{route}/approvals"))?;
+        Ok(RunStand::of(ended, waits, answers))
     }
 
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>> {

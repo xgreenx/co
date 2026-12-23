@@ -15,7 +15,7 @@ pub mod github;
 
 pub use carry::{Carries, Carry, CarryError, Known, Lines, NoCarry};
 pub use github::actions::{
-    ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, RunEvent, RunStatus,
+    ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, RunEvent, RunStand, RunStatus,
     Unconcluded, WorkflowRun,
 };
 pub use github::checkout::{Git, GitReads};

@@ -5,23 +5,26 @@ use std::sync::Arc;
 
 use co_core::{
     Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
-    StaffLimits, Work,
+    RunRef, StaffLimits, Work,
 };
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, Outgoing, Recipient, SendRoute, SentTo};
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Ending, MergeLine, MessageId, Record, Sent, Wake};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
 use crate::msg::window::Window;
 
-/// What reads whether a pull request merged or closed: an ask parked until one that has, or an item on the owner's list,
-/// would wait for nothing.
+/// What reads whether a pull request merged or closed, and how a workflow run stands: an ask parked until one that ended,
+/// or an item on the owner's list, would wait for nothing.
 pub trait Settlements: Send + Sync {
     /// How `pr` merged or closed, as GitHub reads it now; none while it is open.
     fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal>;
+
+    /// How `run` stands, as GitHub reads it now.
+    fn run(&self, run: &RunRef) -> Result<RunNow, Refusal>;
 }
 
 /// What finds a credential in a message's text.

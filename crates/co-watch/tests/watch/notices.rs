@@ -6,22 +6,23 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, FieldList, Home,
     IssueWatch, Limit, MANAGER, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError,
-    StaffLimits, Unassigned, Verdict,
+    RunRef, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, Ci, Compare, GitHubReview, Head, Issue, IssueText, Login, Note, PostId,
-    ReviewState, RollupState, RunEvent, RunStatus, SearchHit, SearchKind, Settlement,
+    ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Login,
+    Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Awaited, AwaitedDone, Ending, Merge, MergeLine, Parked, Recommend, Record, Sent, Until, Wake,
+    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Recommend, Record, RunNow, Sent,
+    Until, Wake,
 };
 use co_messages::messages::room::Room;
 use co_reader::ReportReader;
@@ -211,6 +212,14 @@ impl Settles for NoParks {
         Err(Refusal::new(format!("no item waits on {pr}")))
     }
 
+    fn runs(&self) -> BTreeSet<RunRef> {
+        BTreeSet::new()
+    }
+
+    fn run_moved(&self, run: &RunRef, _: &RunNow) -> Result<(), Refusal> {
+        Err(Refusal::new(format!("nobody waits on {run}")))
+    }
+
     fn merge_told(&self, _: &PullRequestRef) -> Vec<String> {
         Vec::new()
     }
@@ -395,6 +404,11 @@ impl FromSocket for Notices {
 
 /// A `kind` event on `number` of the task's repo, as the listener hands it on.
 fn event_on(kind: Kind, number: Option<u64>) -> Box<RawValue> {
+    event_as(kind, number, false)
+}
+
+/// A `kind` event on `number` of the task's repo, its CI `going` on or ended.
+fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
     let event = GitHubEvent {
         delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind,
@@ -402,7 +416,7 @@ fn event_on(kind: Kind, number: Option<u64>) -> Box<RawValue> {
         number,
         head: None,
         outside: None,
-        going: false,
+        going,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -2705,19 +2719,7 @@ fn ci_that_goes_on_reads_no_checks() {
         ..open_at(HEAD)
     });
     for kind in [Kind::CheckSuite, Kind::CheckRun, Kind::WorkflowRun] {
-        let event = GitHubEvent {
-            delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
-            kind,
-            repo: REPO.parse().expect("a repo"),
-            number: Some(9),
-            head: None,
-            outside: None,
-            going: true,
-        };
-        assert_eq!(
-            watched.ask(&to_raw_value(&event).expect("an event's JSON")),
-            Reply::Answer(())
-        );
+        assert_eq!(watched.ask(&event_as(kind, Some(9), true)), Reply::Answer(()));
     }
     watched.event(Kind::WorkflowRun, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
@@ -3295,6 +3297,7 @@ fn item(n: u32, by: &str, pr: &str) -> Record {
         what: format!("Do {n}."),
         recommend: Recommend::Yes,
         link: Some(pr.parse().expect("a PR")),
+        run: None,
     })
 }
 
@@ -3329,7 +3332,9 @@ fn after(folder: &TempDir, items: &[Record], event: Option<(Kind, u64)>, github:
     });
     let watched = Watched::settling(github, false, |_, _| {}, settles);
     if let Some((kind, number)) = event {
-        watched.event(kind, Some(number));
+        // An approval has a run go on, and only a run's own events may.
+        let going = kind == Kind::WorkflowRun;
+        assert_eq!(watched.ask(&event_as(kind, Some(number), going)), Reply::Answer(()));
     }
     // One worker takes news in order, and no start tells a review: PR 9's told means the start's reads and the event
     // before are done.
@@ -3348,6 +3353,79 @@ fn twelve_reviewed(state: PrState, reviews: Vec<GitHubReview>) -> FakeGitHub {
         ]
         .into(),
         ..twelve_settled(state)
+    }
+}
+
+/// A release's run, which waits for the owner.
+const RELEASE: &str = "https://github.com/ada/company/actions/runs/5";
+
+/// The manager's item 1, on [`RELEASE`] as it waited for an approval.
+fn release_item() -> Record {
+    Record::Awaited(Awaited {
+        n: 1,
+        by: "local_manager".into(),
+        at: AT.parse().expect("a moment"),
+        what: "Do 1.".into(),
+        recommend: Recommend::Yes,
+        link: None,
+        run: Some(AwaitedRun {
+            link: RELEASE.parse().expect("a run"),
+            before: Some(Answers::default()),
+        }),
+    })
+}
+
+/// [`RELEASE`] approved by the owner, `ended` so.
+fn released(ended: Option<Conclusion>) -> RunStand {
+    RunStand {
+        waits: false,
+        approved: vec![OWNER_LOGIN.to_owned()],
+        rejected: Vec::new(),
+        ended,
+    }
+}
+
+/// GitHub, [`RELEASE`] standing as `first` at its first read and as `then` at each later one.
+fn releasing(first: RunStand, then: RunStand) -> FakeGitHub {
+    FakeGitHub {
+        run_first: Mutex::new(Some(first)),
+        run_stands: [(RELEASE.to_owned(), then)].into(),
+        ..twelve_reviewed(PrState::Open, Vec::new())
+    }
+}
+
+/// Break: queue no read of the listed runs at a `workflow_run` that goes on, and the mark stays after the approval; or
+/// leave them out of the start's read, and one approved while the daemon was down stays.
+#[test]
+fn an_approved_run_leaves_the_list_at_the_next_webhook_or_start_and_its_end_wakes_the_manager() {
+    let waits = RunStand {
+        waits: true,
+        ..RunStand::default()
+    };
+    let approved = format!("{RELEASE} was approved by {OWNER_LOGIN}, seen at {AT}. Off the owner's list:\n- 1: Do 1.");
+    let over = format!("{RELEASE} ended: success, seen at {AT}. It was approved by {OWNER_LOGIN}.");
+    let ended = released(Some(Conclusion::Success));
+    for (first, then, event, told) in [
+        (waits.clone(), waits.clone(), true, vec![]),
+        (waits, released(None), true, vec![(approved.clone(), Wake::Ride)]),
+        (
+            released(None),
+            ended.clone(),
+            true,
+            vec![(approved.clone(), Wake::Ride), (over.clone(), Wake::Now)],
+        ),
+        (
+            ended.clone(),
+            ended,
+            false,
+            vec![(approved, Wake::Ride), (over, Wake::Now)],
+        ),
+    ] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let event = event.then_some((Kind::WorkflowRun, 9));
+        let room = after(&folder, &[release_item()], event, releasing(first, then));
+        assert_eq!(room.listed().is_empty(), !told.is_empty());
+        assert_eq!(room.told("local_manager"), told);
     }
 }
 

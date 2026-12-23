@@ -12,14 +12,14 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{At, Clock, CompanySession, Limit, Never, PullRequestRef, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanySession, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits};
 use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, Merge, MergeLine, MessageId, Record, Sent, Wake};
+use co_messages::messages::record::{Ending, Merge, MergeLine, MessageId, Record, RunNow, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
@@ -116,6 +116,10 @@ struct OpenPrs;
 impl Settlements for OpenPrs {
     fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
         Ok(None)
+    }
+
+    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
+        Ok(RunNow::default())
     }
 }
 
