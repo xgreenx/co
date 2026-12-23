@@ -282,7 +282,7 @@ pub enum Seen {
 }
 
 /// An act as GitHub takes it and shows it.
-trait OnGitHub {
+pub(crate) trait OnGitHub {
     /// Fills into `before` what stands there; an error where the act can't be done on it.
     fn before(&self, github: &Gh, before: Before) -> Result<Before, ActError>;
 
