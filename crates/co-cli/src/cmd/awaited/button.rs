@@ -8,7 +8,7 @@ use co_core::{PullRequestRef, Refusal, RunRef};
 use co_messages::awaited::Link;
 use co_messages::button::Act;
 use co_messages::button::fixed::{Fixed, Look};
-use co_review::company::{Company, CompanyError};
+use co_review::company::CompanyError;
 
 /// What a button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -103,11 +103,7 @@ pub trait Acts {
 impl Acts for crate::Company<'_> {
     fn act(&self, wanted: &Wanted) -> Result<Act, Refusal> {
         let github = self.github()?;
-        let config = &self.gated()?;
-        let mut co = Company {
-            config,
-            ..self.acting(self.reader()?)?
-        };
+        let mut co = self.acting(self.reader()?)?;
         let buttons = &self.build().buttons()?;
         let fixed = Fixed {
             github: &github,
@@ -126,11 +122,7 @@ impl Acts for crate::Company<'_> {
 
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         let github = self.github()?;
-        let config = &self.gated()?;
-        let mut co = Company {
-            config,
-            ..self.acting(self.reader()?)?
-        };
+        let mut co = self.acting(self.reader()?)?;
         Ok(co.look_at(&github, self.carry(&github)?, &self.build().buttons()?, act)?)
     }
 }

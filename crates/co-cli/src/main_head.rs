@@ -2,13 +2,11 @@
 
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{Clock, Command, CommandRunner, Config, Env, GitDir, Refusal, System};
+use co_core::{Command, CommandRunner, Config, Env, GitDir, Refusal, System};
 use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Git, GitReads};
-use jiff::Timestamp;
 
 /// How long a fetch of main's head, or a read of it, may take.
 const FETCH: Duration = Duration::from_secs(60);
@@ -87,52 +85,5 @@ impl<'m> MainHead<'m> {
             .flatten()
             .map(String::from)
             .ok_or_else(|| Refusal::new("origin/main is unreadable in the main checkout"))
-    }
-}
-
-/// The merge gate of origin/main for a reader of many buttons: one fetch serves them all for [`KeptGate::FOR`], and who
-/// comes while it runs waits for its answer.
-pub struct KeptGate<C> {
-    env: Env,
-    main: PathBuf,
-    loaded: Config,
-    clock: C,
-    kept: Mutex<Option<(Timestamp, Config)>>,
-}
-
-impl<C: Clock> KeptGate<C> {
-    /// How long a fetch serves: as long as a page waits for the answer about one long list.
-    pub const FOR: Duration = Duration::from_secs(60);
-
-    /// The gate of origin/main in `main`, in the place of the one that `loaded` holds.
-    pub fn of(env: Env, main: PathBuf, loaded: Config, clock: C) -> KeptGate<C> {
-        KeptGate {
-            env,
-            main,
-            loaded,
-            clock,
-            kept: Mutex::new(None),
-        }
-    }
-
-    /// The loaded config with that gate. A fetch that failed is tried once more, since another one in the same checkout
-    /// makes it fail, and is not kept.
-    pub fn config(&self) -> Result<Config, Refusal> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = self.clock.now();
-        if let Some((at, config)) = &*kept
-            && now.duration_since(*at).unsigned_abs() < Self::FOR
-        {
-            return Ok(config.clone());
-        }
-        let head = MainHead::of(&self.env, &self.main);
-        let config = head.gated(&self.loaded).or_else(|_| head.gated(&self.loaded))?;
-        *kept = Some((now, config.clone()));
-        Ok(config)
-    }
-
-    /// Fetches again at the next [`KeptGate::config`], whatever is kept.
-    pub fn forget(&self) {
-        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }

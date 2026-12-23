@@ -274,7 +274,6 @@ impl Pressing {
 
     /// Where the button of `item` stands at its turn: one whose last press failed is ready where it can be pressed again.
     fn at_its_turn(&self, item: &Item) -> Stand {
-        self.looks.forget();
         match self.ready_or_not(item) {
             Ok(Some(Stand::Failed { next: Some(ready), .. })) => Stand::Ready(ready),
             Ok(Some(stand)) => stand,
