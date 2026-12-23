@@ -21,6 +21,7 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 .ask ol { padding-left: 1.3rem; }
 .ask .what { margin: 0.2rem 0 0; color: var(--ink); font-size: var(--t-ask); }
 .ask a { color: inherit; overflow-wrap: anywhere; }
+.ask .go { display: inline-grid; align-content: center; margin-top: 0.6rem; text-decoration: none; }
 
 /* On a phone the first question lies under the thumb, over the tasks. */
 .first { display: none; }

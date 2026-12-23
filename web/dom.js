@@ -47,13 +47,24 @@ export function prLink({ owner, repo, number }) {
 }
 
 /**
- * A text with each address on GitHub in it as a link; any other address stays text.
+ * A text with each address on GitHub in it as a link; any other address stays text. The link's words are the address,
+ * since a member wrote it: the owner sees whose repository it opens.
  * @param {string} text
  */
 export function linked(text) {
-  return text.split(/(https:\/\/github\.com\/[^\s,;)]*[^\s,;).])/).map((part, i) => {
-    if (i % 2 === 0) return part
-    const [, repo, kind, number] = part.slice(GITHUB.length).split('/')
-    return away(part, kind === 'pull' ? `Pull request ${number} of ${repo}` : 'Open on GitHub')
-  })
+  return text
+    .split(/(https:\/\/github\.com\/[^\s,;)]*[^\s,;).])/)
+    .map((part, i) => (i % 2 ? away(part, part.slice(GITHUB.length)) : part))
+}
+
+/**
+ * The button for what ends a question: a merge, or a run that waits for a yes. It opens it on GitHub.
+ * @param {string} address
+ */
+export function ending(address) {
+  if (!address.startsWith(GITHUB)) return []
+  const path = address.slice(GITHUB.length)
+  const button = away(address, `${path.split('/')[2] === 'pull' ? 'Merge' : 'Open'} ${path}`)
+  button.className = 'button go'
+  return [el('p', '', button, el('span', 'quiet', ' on GitHub'))]
 }

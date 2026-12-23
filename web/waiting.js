@@ -1,6 +1,6 @@
 // What waits on the owner: his list and the blockers to him, as one list.
 
-import { day, el, linked } from './dom.js'
+import { day, el, ending, linked } from './dom.js'
 
 /** @import { Details, Hold, Parts, Task, Waits } from './answers.js' */
 
@@ -46,14 +46,17 @@ const line = (text) => el('p', '', ...linked(text))
 export function whole({ recommend, link, since, details }, { tasks }) {
   const advice = `We advise: ${recommend}`
   if (!details) {
-    return [part(advice), ...(link ? [line(link)] : []), el('p', 'quiet', `Asked on ${day(since)}, without more details.`)]
+    return [part(advice), ...(link ? ending(link) : []), el('p', 'quiet', `Asked on ${day(since)}, without more details.`)]
   }
   const { step, why, act, because, choices, takes, by, undo, holds } = details
-  const steps = act.some((one) => link && one.includes(link)) || !link ? act : [...act, link]
   return [
     el('p', 'quiet', step),
     part('What happened', line(why)),
-    part(`What to do: ${takes}`, el('ol', '', ...steps.map((one) => el('li', '', ...linked(one))))),
+    part(
+      `What to do: ${takes}`,
+      el('ol', '', ...act.map((one) => el('li', '', ...linked(one)))),
+      ...(link ? ending(link) : []),
+    ),
     part(advice, line(because)),
     ...choices.map(({ say, then }) => part(`With \u201c${say}\u201d`, line(then))),
     ...(holds?.length ? [part('What stands still', line(`${holds.map((hold) => held(hold, tasks ?? [])).join(', ')}.`))] : []),

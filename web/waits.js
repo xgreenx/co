@@ -57,7 +57,7 @@ export function waits(place) {
         task.textContent = parts.tasks?.find((one) => one.id === wait.task)?.title ?? ''
         const fresh = el('div', '', ...whole(wait, parts))
         // The same words stay as they are, and with them the focus on a link.
-        if (fresh.textContent !== body.textContent) body.replaceChildren(...fresh.childNodes)
+        if (!fresh.isEqualNode(body)) body.replaceChildren(...fresh.childNodes)
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
         if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
       })
