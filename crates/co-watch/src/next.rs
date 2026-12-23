@@ -118,6 +118,7 @@ impl Next {
         if around.roster.by_session(member).is_none() && !open.iter().any(joined) {
             return Err(NextError::Stranger(member.to_owned()));
         }
+        carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
         let merging = Merging::read(reads, &open, carry);
         let mut next = Next::default();
         for item in queue {

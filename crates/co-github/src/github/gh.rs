@@ -11,11 +11,13 @@ use co_core::{PrState, PullRequestRef, Repo, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, WorkflowRun};
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
-use crate::github::graphql::{ActivityRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw};
+use crate::github::graphql::{
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
+};
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
@@ -169,11 +171,12 @@ impl GitHub for Gh {
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
-        Ok(self
-            .api
-            .pull_requests::<ChecksRaw>(prs)?
+        let read = self.api.pull_requests::<ChecksRaw>(prs)?;
+        let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
+        let refused = self.api.refused_runs(&failed)?;
+        Ok(read
             .into_iter()
-            .filter_map(|(pr, raw)| Some((pr, Ci::of(raw)?)))
+            .filter_map(|(pr, raw)| Some((pr, Ci::of(raw, &refused)?)))
             .collect())
     }
 
@@ -220,6 +223,15 @@ impl GitHub for Gh {
         Ok(self
             .api
             .pull_requests::<StateRaw>(prs)?
+            .into_iter()
+            .map(|(pr, raw)| (pr, raw.into()))
+            .collect())
+    }
+
+    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
+        Ok(self
+            .api
+            .pull_requests::<BaseRaw>(prs)?
             .into_iter()
             .map(|(pr, raw)| (pr, raw.into()))
             .collect())
