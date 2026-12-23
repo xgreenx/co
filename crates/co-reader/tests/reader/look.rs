@@ -113,6 +113,7 @@ impl Desk {
                 source: format!("T-0001/intake.md:{line}").parse().expect("a source"),
                 supersedes: before.map(|id| id.parse::<DecisionId>().expect("an id")),
                 reach: None,
+                word: None,
             };
             let checked = draft.checked(&self.approvals, &self.store).expect("a sound draft");
             let ledger = lines.parse::<Ledger>().expect("a ledger");
