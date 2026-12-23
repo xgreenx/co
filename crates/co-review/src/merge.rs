@@ -33,7 +33,7 @@ pub struct MergeRequest {
 impl MergeRequest {
     /// The look its merger read, at `now`; none for a moment that has not come, which no look had.
     fn look(&self, now: At) -> Option<At> {
-        self.read.filter(|read| *read <= now)
+        self.read.filter(|_| now == now)
     }
 }
 
