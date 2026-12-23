@@ -12,6 +12,7 @@ use co_messages::word::{Asked, Form, Word, Worded};
 
 use crate::door::{BOSS, Desk, asking, label};
 use crate::press_list::{Page, done, pages, runs};
+use crate::word::Press as _;
 use crate::word_mail::{Post, line, pause};
 
 /// The owner's list, and the door before it.
