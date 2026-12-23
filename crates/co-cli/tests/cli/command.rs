@@ -325,6 +325,7 @@ fn a_merge_passes_its_merger_s_asks_and_no_unread_message() {
         from: member_name("dev-2"),
         at: "2026-12-17T18:01:00+00:00".parse().expect("a moment"),
         wake: Wake::Now,
+        quiet: false,
         landed: None,
     };
     let ask = ask_of("M-0001", "dev-2", None);

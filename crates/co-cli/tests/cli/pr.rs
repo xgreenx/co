@@ -27,6 +27,8 @@ use crate::stand_in::{Answer, StandIn};
 /// A PR no task links yet.
 const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
 /// Another PR the staffed task links, which the fixture's PR 9 can wait on.
+const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/30");
+/// Another PR the staffed task links, which the fixture's PR 9 can wait on.
 /// A PR from the same branch, linked after PR 31.
 const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/32");
 /// The branch the checkout and PR 31 share.
