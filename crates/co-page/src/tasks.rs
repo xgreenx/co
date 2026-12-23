@@ -4,7 +4,7 @@ mod blockers;
 mod decisions;
 mod prs;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
@@ -20,6 +20,7 @@ pub use blockers::OpenBlocker;
 pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
+use crate::plans::ids;
 use crate::reader::{Reader, repos};
 
 /// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
@@ -59,6 +60,10 @@ pub struct OpenTask {
     pub orbit: Option<Orbit>,
     /// Since when it stands on its orbit.
     pub placed: Option<At>,
+    /// Since when the owner has it paused; none while it goes on.
+    pub paused: Option<At>,
+    /// Whether its pull requests merge without the owner.
+    pub merges_without_owner: bool,
     /// The open rows of its plan, in the plan's order.
     pub rows: Vec<OpenRow>,
     /// How much of its plan is done; none for a plan without rows.
@@ -161,6 +166,8 @@ impl OpenTasks {
             step: head.step,
             orbit: head.place.map(|place| place.orbit),
             placed: head.place.map(|place| place.since),
+            paused: head.paused,
+            merges_without_owner: head.merges_without_owner,
             rows,
             filled,
             decisions: reader.decided(&head.id, held, &head.repos),
@@ -180,6 +187,8 @@ struct Head {
     repos: Vec<Repo>,
     step: Step,
     place: Option<Place>,
+    paused: Option<At>,
+    merges_without_owner: bool,
     prs: Vec<OpenPr>,
     blockers: Vec<OpenBlocker>,
     last: At,
@@ -193,6 +202,8 @@ impl Head {
             title: task.title.clone(),
             step: task.step(),
             place: task.place(),
+            paused: task.paused,
+            merges_without_owner: task.merges_without_owner(),
             prs: reader.prs(task, &repos),
             blockers: reader.blockers(task, &repos),
             last: task.events.last()?.at,
@@ -223,13 +234,10 @@ impl Reader {
     /// The open rows of `plan`, the plan of the task of `head`, and how many of its rows are done. A row that names what
     /// the page never shows is in neither.
     fn rows(&self, head: &Head, plan: &Plan) -> (Vec<OpenRow>, Option<Filled>) {
-        let mut met: HashMap<String, usize> = HashMap::new();
         let mut open = Vec::new();
         let mut filled = Filled { done: 0, all: 0 };
-        for row in plan.rows() {
-            // Counted before any is left out: a row keeps its id whatever the page shows of the others.
-            let nth = met.entry(row.id().to_owned()).or_default();
-            *nth += 1;
+        let rows = plan.rows();
+        for (row, id) in rows.iter().zip(ids(&rows)) {
             let names = self.screen.names([head.id.as_str(), &row.line], &head.repos);
             if names || !(row.open() || row.done()) {
                 continue;
@@ -238,27 +246,18 @@ impl Reader {
             if row.done() {
                 filled.done += 1;
             } else {
-                open.push(self.row(&row, *nth, &head.repos));
+                open.push(self.row(row, &id, &head.repos));
             }
         }
         (open, (filled.all > 0).then_some(filled))
     }
 
-    /// `row`, the `nth` of its id in its plan.
-    fn row(&self, row: &Row, nth: usize, repos: &[Repo]) -> OpenRow {
-        let id = match nth {
-            1 => row.id().to_owned(),
-            _ => format!("{}~{nth}", row.id()),
-        };
-        let standing = self.directory.staff.iter();
-        let names = standing.filter_map(|member| self.directory.names.get(member));
+    /// `row`, whose id on the page is `id`.
+    fn row(&self, row: &Row, id: &str, repos: &[Repo]) -> OpenRow {
         OpenRow {
-            id: self.line(&id, repos),
+            id: self.line(id, repos),
             label: self.line(&row.label, repos),
-            owners: names
-                .filter(|name| row.owned_by(name))
-                .filter_map(|name| name.parse().ok())
-                .collect(),
+            owners: self.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
             on_hold: row.on_hold().and_then(|state| self.line(state, repos)),
         }

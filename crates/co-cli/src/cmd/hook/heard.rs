@@ -25,8 +25,8 @@ use thiserror::Error;
 
 use crate::Company;
 use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::shell::{Ran, Script};
 use crate::cmd::hook::triggers::{EXITED, Telling, Tellings, Told};
+use co_core::shell::{Ran, Script};
 
 /// The shells whose `-c` runs a line of commands.
 const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
@@ -494,8 +494,38 @@ impl ToolCall {
     }
 }
 
-impl Ran {
+/// What a hook asks of a command that ran.
+trait Asked {
     /// The program it runs, `co` whichever build of it.
+    fn name(&self) -> &str;
+
+    /// Whether it is a command of `co` whose words only speak of other calls.
+    fn speaks(&self) -> bool;
+
+    /// Whether it runs programs in a language of their own.
+    fn interprets(&self) -> bool;
+
+    /// Whether what it reads is a program: it runs one, or writes a program's file.
+    fn takes_a_program(&self) -> bool;
+
+    /// The program it gets as an argument.
+    fn inline(self) -> Option<String>;
+
+    /// The words that say what it does: without the text of a message, a pattern, or code in another language.
+    fn said(&self) -> String;
+
+    /// The file `sed` or `perl` edits in place.
+    fn edited(&self) -> Option<&str>;
+
+    /// Whether it only shows what stood somewhere already, so its answer is no event.
+    fn reads(&self) -> bool;
+
+    /// Whether its arguments, those of `gh api`, ask for more than a GET: by the method they name, else by a field
+    /// they send.
+    fn posts(&self) -> bool;
+}
+
+impl Asked for Ran {
     fn name(&self) -> &str {
         match self.program.as_str() {
             "co-current" => "co",
@@ -503,30 +533,25 @@ impl Ran {
         }
     }
 
-    /// Whether it is a command of `co` whose words only speak of other calls.
     fn speaks(&self) -> bool {
         self.name() == "co" && self.args.first().is_some_and(|verb| SPEAKS.contains(&verb.as_str()))
     }
 
-    /// Whether it runs programs in a language of their own.
     fn interprets(&self) -> bool {
         self.program.starts_with("python") || INTERPRETERS.contains(&self.program.as_str())
     }
 
-    /// Whether what it reads is a program: it runs one, or writes a program's file.
     fn takes_a_program(&self) -> bool {
         let writes = || self.written().into_iter().any(|path| is_program(Path::new(path)));
         self.interprets() || SHELLS.contains(&self.program.as_str()) || writes()
     }
 
-    /// The program it gets as an argument.
     fn inline(self) -> Option<String> {
         let interprets = self.interprets();
         let mut args = self.args.into_iter().skip_while(|arg| !INLINE.contains(&arg.as_str()));
         args.nth(1).filter(|_| interprets)
     }
 
-    /// The words that say what it does: without the text of a message, a pattern, or code in another language.
     fn said(&self) -> String {
         let wordy = WORDY.contains(&self.program.as_str());
         let interprets = INTERPRETERS.contains(&self.program.as_str());
@@ -553,7 +578,6 @@ impl Ran {
         words.join(" ")
     }
 
-    /// The file `sed` or `perl` edits in place.
     fn edited(&self) -> Option<&str> {
         let edits = matches!(self.program.as_str(), "sed" | "perl")
             && self
@@ -564,7 +588,6 @@ impl Ran {
         named.rfind(|arg| !arg.starts_with(['-', '>'])).filter(|_| edits)
     }
 
-    /// Whether it only shows what stood somewhere already, so its answer is no event.
     fn reads(&self) -> bool {
         let program = self.name();
         if READERS.contains(&program) || WORDY.contains(&program) {
@@ -594,8 +617,6 @@ impl Ran {
         })
     }
 
-    /// Whether its arguments, those of `gh api`, ask for more than a GET: by the method they name, else by a field
-    /// they send.
     fn posts(&self) -> bool {
         let args = &self.args;
         let method = args.iter().enumerate().find_map(|(at, arg)| match arg.as_str() {

@@ -1488,6 +1488,38 @@ fn a_since_read_needs_the_clone_and_records_its_base_and_size() -> Outcome {
     Ok(())
 }
 
+/// Both name the change without what the merge brought. Break: record or print the step from the last head.
+#[test]
+fn a_since_read_over_a_merge_of_the_base_records_and_prints_one_change() -> Outcome {
+    let mut clone = Clone::open(100)?;
+    let path = clone.path.clone();
+    clone.typed("peer", clone.heads.last().ok_or("a head")?, Typed::whole())?;
+    path.git(&["checkout", "-q", "-b", "trunk", &clone.base])?;
+    path.put("d.txt", &"on the base\n".repeat(2000))?;
+    let tip = path.commit("the base moves on")?;
+    path.git(&["checkout", "-q", "main"])?;
+    path.git(&["merge", "-q", "--no-edit", "trunk"])?;
+    path.put("c.txt", "the PR's own\n")?;
+    let head = path.commit("one more file")?;
+    let start = path.git(&["rev-parse", "HEAD~"])?.trim().to_owned();
+    clone.base = tip.clone();
+    clone.heads.push(head.clone());
+    let own = clone.tree_diff(&start, &head)?;
+    let printed = clone.diff("peer", true, None)?;
+    assert!(
+        printed.contains(&format!("\nmerged since: {tip} of main; ")),
+        "{printed}"
+    );
+    assert!(
+        printed.ends_with(&format!("files:\nc.txt\n\n{}", String::from_utf8(own.clone())?)),
+        "{printed}"
+    );
+    let task = clone.typed("peer", &head, Typed::since_approve())?;
+    let bytes = task.on_pr().last().ok_or("a verdict")?.since_bytes;
+    assert_eq!(bytes, own.len() as u64);
+    Ok(())
+}
+
 #[test]
 fn a_since_read_s_thread_text_names_its_base() -> Outcome {
     let clone = Clone::open(100)?;

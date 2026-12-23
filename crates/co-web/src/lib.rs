@@ -13,7 +13,9 @@
 
 mod answer;
 mod files;
+mod follow;
 mod question;
 mod server;
 
+pub use follow::PAGES;
 pub use server::{CONNECTIONS, Server};
