@@ -151,7 +151,7 @@ impl PressedList {
         if !running && !self.stopped(item) {
             return Ok(()); // skipped, or the list has ended
         }
-        if done {
+        if done || running {
             self.advance(at);
         } else if runs {
             self.stand = ListStand::Runs { item };
