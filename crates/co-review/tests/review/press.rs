@@ -210,3 +210,48 @@ fn a_merge_by_a_method_its_repository_does_not_take_is_stopped() -> Outcome {
     desk.ready(&no_rebase, &merge(MergeMethod::Merge, false)?)?;
     Ok(())
 }
+
+/// A merge with an approval is read again after the approval. Break: tell a check that failed meanwhile as a stop here
+/// and as a note there, and the merge goes out past it; or count the approval that was given as news.
+#[test]
+fn what_came_after_the_owner_read_a_merge_is_told_apart() -> Outcome {
+    let desk = Desk::open()?;
+    let asks = with(|ci, merge, _| {
+        ci.state = Some(RollupState::Pending);
+        merge.status = MergeStatus::Blocked;
+        merge.decision = Some(ReviewDecision::ReviewRequired);
+    })?;
+    let read = desk.ready(&asks, &merge(MergeMethod::Squash, true)?)?;
+    let after = merge(MergeMethod::Squash, false)?;
+
+    let approved = with(|ci, _, _| ci.state = Some(RollupState::Pending))?;
+    assert_eq!(desk.ready(&approved, &after)?.unread(&read), Vec::<String>::new());
+
+    let failed = with(|ci, _, _| ci.state = Some(RollupState::Failure))?;
+    let news = desk.ready(&failed, &after)?.unread(&read);
+    assert!(matches!(news.as_slice(), [note] if note.contains("failed")), "{news:?}");
+
+    let elsewhere = with(|ci, _, _| ci.base = "release".to_owned())?;
+    let why = desk.stopped(&elsewhere, &after)?;
+    assert!(why.contains("goes into release now"), "{why}");
+    Ok(())
+}
+
+/// Break: take the base or the method from anywhere else than GitHub and the company's settings, and the act's button is
+/// closed from its first minute.
+#[test]
+fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
+    let desk = Desk::open()?;
+    let co = desk.co("manager");
+    let pr: PullRequestRef = URL.parse()?;
+    let github = github();
+    let read = co.merge_of(&github, &pr, true)?;
+    let Act::Merge { how, .. } = read else {
+        return Err(format!("no merge: {read:?}").into());
+    };
+    assert_eq!(read, merge(how, true)?);
+    desk.ready(&github, &read)?;
+    assert_eq!(co.merge_of(&github, &pr, false)?, merge(how, false)?);
+    assert_eq!(co.approval_of(&github, &pr)?, approval()?);
+    Ok(())
+}

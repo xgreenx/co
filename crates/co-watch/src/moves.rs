@@ -1,5 +1,5 @@
-//! The changes no message tells of: a write to the store, a member's session that starts, turns or ends, and an edit of
-//! what the owner's page never shows. The kernel reports each as it happens, and the room counts it.
+//! The changes no message tells of: a write to the store, a member's session that starts, turns or ends, an edit of what
+//! the owner's page never shows, and a machine that goes quiet or back. The kernel reports each as it happens, and the room counts it.
 
 use std::collections::BTreeMap;
 use std::fs::{self, Metadata};
@@ -26,6 +26,8 @@ pub struct Sources {
     pub journal: Option<PathBuf>,
     /// The list of what the owner's page never shows, there or not.
     pub list: PathBuf,
+    /// The file that keeps the builds quiet while it stands; none for a company whose settings name none.
+    pub quiet: Option<PathBuf>,
     /// Claude Code's records of its sessions, which it rewrites in place.
     pub sessions: SessionRecords,
 }
@@ -144,9 +146,14 @@ impl Follower {
         let Sources {
             journal,
             list,
+            quiet,
             sessions: records,
         } = sources;
-        let files = [(Part::Store, journal), (Part::Unnamed, Some(list))];
+        let files = [
+            (Part::Store, journal),
+            (Part::Unnamed, Some(list)),
+            (Part::Quiet, quiet),
+        ];
         let files = files.into_iter().filter_map(|(part, path)| {
             Some(Watched {
                 part,

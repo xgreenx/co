@@ -2,7 +2,7 @@
 
 import { el } from '../dom.js'
 import { within } from './camera.js'
-import { svg } from './svg.js'
+import { svg } from '../svg.js'
 
 /** @import { camera } from './camera.js' */
 /** @import { Place } from './places.js' */

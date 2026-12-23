@@ -90,7 +90,7 @@ impl Kimi {
     fn signed_in(&self, card: &Card, home: &Path) -> Result<(), AdapterError> {
         let path = home.join(CONFIG);
         let step = format!(
-            "{} needs `kimi login` with HOME={}, {OWNER}'s step in SETUP.md 5j",
+            "{} needs `kimi login` with HOME={}, which {OWNER} runs in a terminal",
             card.name,
             home.display()
         );

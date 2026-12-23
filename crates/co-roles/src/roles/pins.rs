@@ -12,15 +12,28 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::{process, slice};
 
-use co_core::{Refusal, pattern};
+use co_core::{At, Refusal, pattern};
 use co_github::{GitHubError, PinState};
+use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
+use super::catalog::Catalog;
 use super::compose::AGENTS;
 use super::personality::{Checkout, EXPORT, Object, PROMPTS, PersonalityError, STAMP, Tree, blob_id, git};
 
+/// Starts each commit in [`LOG`]'s output.
+const ENTRY: char = '\u{1}';
+/// Ends each of a commit's fields there.
+const FIELD: char = '\u{2}';
+/// `git log`'s format: a commit's time in seconds, subject and body, then the files it changed.
+const LOG: &str = "--format=%x01%ct%x02%s%x02%b%x02";
+
+/// `browser: close the tabs of an ended session (#1232)`
+static SQUASH: LazyLock<Regex> = pattern!(r"^(?P<title>.+) \(#(?P<number>[0-9]+)\)$");
+/// `Merge pull request #546 from ada/shop`
+static MERGE: LazyLock<Regex> = pattern!(r"^Merge pull request #(?P<number>[0-9]+) from ");
 static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 
 /// Whether a company commit is on origin's main, asked of GitHub's checkout only for a pin not served yet.
@@ -56,6 +69,34 @@ pub struct Committed {
     pub prompts: BTreeMap<String, String>,
     /// The personality commit `build/roles.toml` pins.
     pub personality: String,
+}
+
+/// What changed a prompt on main.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// When.
+    pub at: At,
+    /// What the change does: its pull request's title where it came with one.
+    pub subject: String,
+    /// The number of the pull request it came with.
+    pub number: Option<u64>,
+}
+
+impl Change {
+    /// The change a commit with this subject and body made. GitHub ends a squash's subject with the pull request's
+    /// number; a merge's names it, and the title starts the body.
+    fn of(at: At, subject: &str, body: &str) -> Change {
+        let (found, title) = match (SQUASH.captures(subject), MERGE.captures(subject)) {
+            (Some(squash), _) => (squash.name("number"), squash.name("title").map(|title| title.as_str())),
+            (None, Some(merge)) => (merge.name("number"), body.lines().next()),
+            (None, None) => (None, None),
+        };
+        Change {
+            at,
+            subject: title.unwrap_or(subject).to_owned(),
+            number: found.and_then(|number| number.as_str().parse().ok()),
+        }
+    }
 }
 
 /// A task's pin in a checkout: the company commit and the folder that serves its prompts.
@@ -192,6 +233,50 @@ impl TaskPin {
                 Ok((name, String::from_utf8_lossy(&blob.data).into_owned()))
             })
             .collect()
+    }
+
+    /// The catalog of roles committed at the pin.
+    pub fn catalog(&self) -> Result<Catalog, PersonalityError> {
+        let (roles, org) = (self.show("build/roles.toml")?, self.show("docs/org.md")?);
+        Catalog::of(&roles, &org).map_err(|e| PersonalityError::Pin(format!("the roles at {}: {e}", self.short())))
+    }
+
+    /// The last change of each role prompt on the pin's first-parent history, by file name, read in one git process.
+    pub fn changes(&self) -> Result<BTreeMap<String, Change>, PersonalityError> {
+        let out = git(
+            &[
+                "log",
+                "--first-parent",
+                "-m",
+                "--name-only",
+                LOG,
+                &self.commit,
+                "--",
+                AGENTS,
+            ],
+            Some(&self.root),
+            None,
+        )?;
+        let unread = |entry: &str| PersonalityError::Git {
+            command: "log".to_owned(),
+            why: format!("{:?} is no commit", entry.lines().next().unwrap_or_default()),
+        };
+        let mut changes = BTreeMap::new();
+        for entry in String::from_utf8_lossy(&out).split(ENTRY).skip(1) {
+            let [at, subject, body, files] = entry.splitn(4, FIELD).collect::<Vec<_>>()[..] else {
+                return Err(unread(entry));
+            };
+            let at = at.parse().ok().and_then(|at| Timestamp::from_second(at).ok());
+            let at = at.ok_or_else(|| unread(entry))?;
+            let change = Change::of(at.into(), subject, body);
+            let folder = files
+                .lines()
+                .filter_map(|file| file.strip_prefix(AGENTS)?.strip_prefix('/'));
+            for file in folder {
+                changes.entry(file.to_owned()).or_insert_with(|| change.clone());
+            }
+        }
+        Ok(changes)
     }
 
     /// Refuses a brief for a role the pin has no prompt for, before anyone is started.
