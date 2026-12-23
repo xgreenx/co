@@ -1,0 +1,75 @@
+name: macOS
+run-name: macOS at ${{ inputs.commit }}
+
+# Tests one commit of main on macOS, before a company builds co from it:
+#   gh workflow run macos.yml --ref main -f commit=<the commit's 40 characters>
+# A run without a machine is given up by GitHub after 15 minutes: run it again.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit's 40 characters; it is on main
+        required: true
+        type: string
+
+concurrency:
+  group: macos-${{ inputs.commit }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  macos:
+    # The run itself stands at the head of main, so the name says which commit it tested.
+    name: Lints and tests on macOS at ${{ inputs.commit }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: The commit is on main
+        # A run on main can write the caches that later runs on main restore, so only main's own code runs here.
+        env:
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          state=$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...main" --jq .status)
+          echo "main is $state"
+          [ "$state" = ahead ] || [ "$state" = identical ]
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Install the toolchain
+        # rust-toolchain.toml names the version, with clippy and rustfmt.
+        run: rustup toolchain install
+
+      - name: Install nextest
+        env:
+          VERSION: 0.9.154
+          SHA256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
+        run: |
+          file="$RUNNER_TEMP/nextest.tar.gz"
+          curl -fsSL --retry 3 -o "$file" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-universal-apple-darwin.tar.gz"
+          echo "$SHA256  $file" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$file" -C "$RUNNER_TEMP/bin" cargo-nextest
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Lints and tests on macOS
+        run: |
+          # The tests commit, and a runner has no git identity.
+          git config --global user.name CI
+          git config --global user.email ci@users.noreply.github.com
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo nextest run --locked --no-fail-fast
