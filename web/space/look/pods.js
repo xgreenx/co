@@ -39,7 +39,8 @@ vec3 way(float s) {
   vec3 u = vec3(cos(lean), 0., sin(lean));
   vec3 v = normalize(cross(u, vec3(0., cos(tilt), 0.) + cross(u, vec3(0., 1., 0.)) * sin(tilt)));
   float turn = s * 5.6 + .5 * s * s;
-  float high = .97 + .95 * pow(sin(3.14159265 * min(s, 1.)), .7);
+  // At 1 the sine may fall just below 0, and `pow` knows no such number.
+  float high = .97 + .95 * pow(max(sin(3.14159265 * min(s, 1.)), 0.), .7);
   return (u * cos(turn) + v * sin(turn)) * high;
 }
 // It rises slowly and falls fast.
