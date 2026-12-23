@@ -62,7 +62,7 @@ pub use git_dir::GitDir;
 pub use globs::Globs;
 pub use home::Home;
 pub use hook_room::HookRoom;
-pub use ids::{CompanySession, IdError, MemberName, TaskId};
+pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};

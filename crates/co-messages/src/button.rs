@@ -1,8 +1,8 @@
 //! A button on the owner's page: the one act it does, all the owner reads before a press, and what became of the press.
 //!
 //! The daemon reads a [`Shown`] from GitHub, the page draws it, and a [`Press`] sends back its [`Mark`] alone: a press on
-//! anything that has changed since carries another mark. No text comes from the page. Several pressed at once are a
-//! [`list`].
+//! anything that has changed since carries another mark. Several pressed at once are a [`list`].
+//! What the owner says in words comes as a [`Word`], and starts no button.
 
 use std::fmt;
 
@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::awaited::Item;
 use crate::button::list::ListPress;
+use crate::word::{Form, Word};
 
 pub mod fixed;
 pub mod list;
@@ -236,10 +237,18 @@ pub struct Press {
     pub again: bool,
 }
 
-/// All a page can send: one press each. It names the item it is about, so a press on an old page moves no other one.
+/// All a page can send: one press each, or one word. A press names the item it is about, so one on an old page moves no
+/// other item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "send", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Sent {
+    /// The sentence of a word, as the owner reads it before it goes; nothing is written down.
+    Ask {
+        /// The word.
+        word: Word,
+    },
+    /// A word, once its sentence was read.
+    Word(Form),
     /// One button.
     Press(Press),
     /// Several at once.

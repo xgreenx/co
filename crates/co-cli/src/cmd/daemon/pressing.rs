@@ -16,6 +16,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_messages::queue::HeldPr;
+use co_messages::word::WordMail;
 use co_review::company::Company;
 use co_review::holds::{Holds, Untold};
 use co_store::roster::Session;
@@ -127,9 +128,9 @@ impl Looks for LiveLooks {
 }
 
 impl Daemon {
-    /// What takes the presses of the browsers that `door` let in, for the company's daemon alone: one over a copy of the
-    /// store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub fn presses(&self, room: &Arc<Room>, github: &Arc<Gh>, door: &Arc<Door>) -> Option<Presses> {
+    /// What takes the presses and the words of the browsers that `door` let in, for the company's daemon alone: one over
+    /// a copy of the store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
+    pub fn presses(&self, room: &Arc<Room>, github: &Arc<Gh>, door: &Arc<Door>, words: WordMail) -> Option<Presses> {
         if !self.company {
             return None;
         }
@@ -139,6 +140,7 @@ impl Daemon {
         Some(Presses {
             door: Arc::clone(door),
             pressing: pressing.ok()?,
+            words: Arc::new(words),
         })
     }
 
