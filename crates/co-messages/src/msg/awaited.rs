@@ -198,7 +198,10 @@ impl Answer<EditRoute> for Sending {
                 at: self.clock.now().into(),
                 what: what.unwrap_or(&item.what).to_owned(),
                 details: edit.details.clone().over(item.details.as_ref(), &recommend)?,
-                button: edit.button.as_ref().or(item.button.as_ref()).cloned(),
+                button: match edit.no_button {
+                    true => None,
+                    false => edit.button.as_ref().or(item.button.as_ref()).cloned(),
+                },
                 recommend,
             };
             edited.write_on(&mut item);

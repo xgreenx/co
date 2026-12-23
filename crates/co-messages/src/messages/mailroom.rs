@@ -743,7 +743,7 @@ impl Mailroom {
         self.index.gate.as_ref().map(|gate| gate.since)
     }
 
-    /// Whether the ask `id` holds its member's forward steps: logged while the ask gate stands.
+    /// Whether the ask `id` keeps its member's turn from ending: logged while the ask gate stands.
     pub fn gates(&self, id: MessageId) -> bool {
         self.index.gate.as_ref().is_some_and(|gate| gate.asks.contains(&id))
     }

@@ -2,17 +2,24 @@
 
 use crate::msg::Scripted;
 use clap::Parser;
+use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_core::daemon::Unanswered;
 use co_core::details::{Details, Draft};
 use co_core::{Build, Refusal};
+use co_github::MergeMethod;
 use co_messages::awaited::{
-    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, OwnersBlocker,
+    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute,
+    OwnersBlocker,
 };
+use co_messages::button::fixed::Look;
+use co_messages::button::{Act, Shown};
 use std::process::ExitCode;
 use std::time::Duration;
 
 const PR: &str = "https://github.com/ada/company/pull/12";
+const RUN: &str = "https://github.com/ada/company/actions/runs/5";
+const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const SINCE: &str = "2026-12-17T10:00:00+00:00";
 
 /// `co wait` as a shell parses it.
@@ -64,6 +71,44 @@ const WHOLE: [&str; 24] = [
     "T-0001/Menu",
 ];
 
+/// GitHub, whose pull requests go into `main` and whose runs stand at their second attempt.
+struct Seen {
+    /// What stops every act now.
+    stopped: Option<&'static str>,
+}
+
+impl Acts for Seen {
+    fn act(&self, wanted: &Wanted) -> Result<Act, Refusal> {
+        let head = HEAD.parse().expect("a sha");
+        Ok(match wanted.clone() {
+            Wanted::Merge { pr, approves } => Act::Merge {
+                pr,
+                head,
+                base: "main".to_owned(),
+                how: MergeMethod::Squash,
+                approves,
+            },
+            Wanted::Approve(pr) => Act::Approve { pr, head },
+            Wanted::ApproveRun { run, environment } => Act::ApproveRun {
+                run,
+                attempt: 2,
+                environment: environment.unwrap_or_else(|| "production".to_owned()),
+                head,
+            },
+            Wanted::Rerun(run) => Act::Rerun { run, attempt: 2, head },
+        })
+    }
+
+    fn look(&self, act: &Act) -> Result<Look, Refusal> {
+        let notes = vec!["checks still running".to_owned()];
+        let again = Some("It can't be taken back. Go on?".to_owned());
+        Ok(match self.stopped {
+            Some(why) => Look::Stopped(vec![why.to_owned()]),
+            None => Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), notes, again))),
+        })
+    }
+}
+
 /// Runs a command against a daemon.
 trait Prints {
     /// What `command` exits with and prints.
@@ -73,7 +118,7 @@ trait Prints {
 impl Prints for Scripted {
     fn printed(&self, command: WaitCommand) -> Result<(ExitCode, String), Refusal> {
         let mut out = Vec::new();
-        let code = command.answer(self, &Build::compiled(), &mut out)?;
+        let code = command.answer(self, &Build::compiled(), &Seen { stopped: None }, &mut out)?;
         Ok((code, String::from_utf8(out).expect("UTF-8")))
     }
 }
@@ -98,6 +143,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
             details: DetailsArgs::default(),
             pr: link.map(|link| link.parse().expect("a PR")),
             run: None,
+            button: ButtonArgs::default(),
         };
         let asked = Add {
             what: add.what.clone(),
@@ -345,4 +391,99 @@ fn a_follower_prints_the_list_at_each_change_and_leaves_with_3_once_its_session_
         .collect();
     let first = (Some(7), Some(0));
     assert_eq!(known, [(None, Some(0)), first, first, first, (Some(8), Some(1))]);
+}
+
+/// The act `options` ask the daemon for on an item about `link`; else why none.
+fn asked_act(link: &[&str], options: &[&str]) -> Result<Option<Act>, String> {
+    let add = ["wait", "add", "Go on.", "--recommend", "yes"];
+    let typed = Typed::try_parse_from(add.iter().chain(link).chain(options)).map_err(|e| e.to_string())?;
+    let daemon = Scripted::new().then(&item(4, None));
+    let (code, _) = daemon.printed(typed.command).map_err(|e| e.reason().to_owned())?;
+    assert_eq!(code, ExitCode::SUCCESS);
+    Ok(daemon.asked::<AddRoute>(0).0.button)
+}
+
+/// Break: take the merge for the approval too, and the owner approves what he only merges.
+#[test]
+fn a_button_is_named_by_one_word_and_read_from_github() {
+    let (pr, run) = (["--pr", PR], ["--run", RUN]);
+    let does = |link: &[&str], options: &[&str]| asked_act(link, options).expect("an act").expect("a button");
+    let approves = |act| match act {
+        Act::Merge { base, approves, .. } if base == "main" => approves,
+        other => panic!("no merge into main: {other:?}"),
+    };
+    assert!(!approves(does(&pr, &["--button", "merge"])));
+    assert!(approves(does(&pr, &["--button", "approve-and-merge"])));
+    assert!(matches!(does(&pr, &["--button", "approve"]), Act::Approve { .. }));
+    assert!(matches!(
+        does(&run, &["--button", "rerun"]),
+        Act::Rerun { attempt: 2, .. }
+    ));
+    let approved = does(&run, &["--button", "approve-run", "--environment", "staging"]);
+    assert!(matches!(approved, Act::ApproveRun { environment, .. } if environment == "staging"));
+    assert_eq!(asked_act(&pr, &[]), Ok(None));
+}
+
+/// Break: drop the environment without a word, and its writer believes that it was taken.
+#[test]
+fn a_button_that_does_not_go_with_its_item_is_refused() {
+    let (pr, run) = (["--pr", PR], ["--run", RUN]);
+    let refused = |link: &[&str], options: &[&str]| asked_act(link, options).expect_err("no such button");
+    assert!(refused(&run, &["--button", "merge"]).contains("--pr <link>"));
+    assert!(refused(&[], &["--button", "approve"]).contains("--pr <link>"));
+    assert!(refused(&pr, &["--button", "rerun"]).contains("--run <link>"));
+    let staging = ["--environment", "staging"];
+    assert!(refused(&pr, &["--button", "merge", "--environment", "staging"]).contains("approve-run"));
+    assert!(refused(&run, &staging).contains("--button"));
+}
+
+/// Break: ask GitHub about nothing but the options, and an edit gives no button until the link is typed again.
+#[test]
+fn an_edit_gives_the_button_of_what_its_item_is_about() {
+    let edited = |options: &[&str], daemon: Scripted| {
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(options)).expect("an edit");
+        let (code, _) = daemon.printed(typed.command).expect("an answer");
+        assert_eq!(code, ExitCode::SUCCESS);
+        daemon
+    };
+    let listed = Scripted::new().then(&vec![item(3, None), item(4, Some(PR))]);
+    let daemon = edited(&["--button", "merge"], listed.then(&item(4, Some(PR))));
+    daemon.asked::<ListRoute>(0);
+    let edit = daemon.asked::<EditRoute>(1).0;
+    let merges = matches!(&edit.button, Some(Act::Merge { pr, .. }) if pr.to_string() == PR);
+    assert!(merges && !edit.no_button, "{edit:?}");
+
+    let daemon = edited(&["--no-button"], Scripted::new().then(&item(4, Some(PR))));
+    let edit = daemon.asked::<EditRoute>(0).0;
+    assert!(edit.no_button && edit.button.is_none(), "{edit:?}");
+    let both = ["wait", "edit", "4", "--button", "merge", "--no-button"];
+    assert!(Typed::try_parse_from(both).is_err());
+}
+
+/// Break: leave out what stops the button, and its manager waits for a press nobody can give.
+#[test]
+fn an_item_is_shown_with_what_its_button_does_now() {
+    let show = |stopped| {
+        let button = Seen { stopped }.act(&Wanted::Approve(PR.parse().expect("a PR")));
+        let item = Item {
+            button: Some(button.expect("an act")),
+            ..item(4, Some(PR))
+        };
+        let mut out = Vec::new();
+        let shown = WaitCommand::Show(WaitShow { n: 4 });
+        let daemon = Scripted::new().then(&vec![item]);
+        let code = shown.answer(&daemon, &Build::compiled(), &Seen { stopped }, &mut out);
+        assert_eq!(code, Ok(ExitCode::SUCCESS));
+        String::from_utf8(out).expect("UTF-8")
+    };
+    let open = format!(
+        "\nbutton: Approve\n  Pull request: {PR}\n  Commit: {HEAD}\n  to read: checks still running\n  asked once more: \
+         It can't be taken back. Go on?\n"
+    );
+    assert!(show(None).ends_with(&open), "{}", show(None));
+    let closed = show(Some("the pull request is at another commit"));
+    assert!(
+        closed.ends_with("\nbutton, closed now: the pull request is at another commit\n"),
+        "{closed}"
+    );
 }

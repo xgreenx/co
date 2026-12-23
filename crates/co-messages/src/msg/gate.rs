@@ -79,7 +79,7 @@ impl fmt::Display for OlderAsks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "The ask gate stands from {}: an ask sent to you from now on holds your forward steps until you answer it \
+            "The ask gate stands from {}: an ask sent to you from now on keeps your turn from ending until you answer it \
              (`co msg send <sender> --re <id> --body-file -`, with `--notice` for an acknowledgement), hand it on \
              (`co msg hand <id> <member> --body-file -`) or park it (`co msg park <id> --until <M-…, PR link or time> \
              --reason <why>`). These older asks of yours stay out of your queue:",
