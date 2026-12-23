@@ -84,6 +84,30 @@ fn every_gate_loads() {
     assert_eq!(approvals.merge.method_of(&app), AskedMethod::Rebase);
 }
 
+/// A change of a repository's named paths asks for that row's run, once the text does not name it; the paths of other
+/// repositories ask for none, and a table with no such row asks for nothing. Break: match a row by its paths alone.
+#[test]
+fn a_change_of_named_paths_asks_for_its_run() {
+    let sample = Config::load(&Build::compiled())
+        .expect("the sample loads")
+        .approvals
+        .merge;
+    let [company, site]: [Repo; 2] = ["ada/company", "acme/site"].map(|repo| repo.parse().expect("a repo"));
+    let run = "cargo test -p company";
+    let paths = ["src/main.rs", "docs/roles/reviewer.md"];
+    assert_eq!(sample.unnamed_runs(&company, &paths, "all pass"), [run]);
+    assert!(
+        sample
+            .unnamed_runs(&company, &paths, "`cargo test -p company` passes")
+            .is_empty()
+    );
+    assert!(sample.unnamed_runs(&company, &paths[..1], "all pass").is_empty());
+    assert!(sample.unnamed_runs(&site, &paths, "all pass").is_empty());
+    let small = config().approvals.merge;
+    assert!(!small.asks_runs(&company));
+    assert!(sample.asks_runs(&company));
+}
+
 /// A merge table that leaves a repo without an answer, or names an answer or a repo there is none of, is refused.
 #[test]
 fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
@@ -106,6 +130,11 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
             r#""acme/infra" = "ada""#,
             r#""infra" = "ada""#,
             r#"not a repo: "infra""#,
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.tested]]\nrepo = \"acme/app\"\nglobs = [\"src/**\"]\nrun = \" \"\n\n[gate.release]",
+            "a tested row of acme/app names no run",
         ),
     ] {
         fs::write(folder.path().join("approvals.toml"), approvals.replace(row, wrong)).expect("an edit");

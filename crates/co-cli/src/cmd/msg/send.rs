@@ -3,7 +3,8 @@
 use super::{ANSWER, Mail, Opener, Print as _, asks::Unexpected};
 use clap::Args;
 use co_core::daemon::ask;
-use co_core::{AskedMethod, PullRequestRef, Refusal};
+use co_core::{AskedMethod, MergeTable, PullRequestRef, Refusal};
+use co_github::{GitHubError, PrFile};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
 use std::convert::Infallible;
@@ -83,7 +84,8 @@ pub struct Send {
     pub re: Option<MessageId>,
     /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>` and
     /// `merges by <method>` above the body: the main commit the head last merged in, read from GitHub, and the method
-    /// approvals.toml gives the repository. Its merge answers it and tells
+    /// approvals.toml gives the repository. A line more names each test run approvals.toml asks for the files the
+    /// pull request changes and the body does not name. Its merge answers it and tells
     /// you with a notice that rides, or prompts when another head was merged.
     #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re", "no_deadline"])]
     pub merge: Option<PullRequestRef>,
@@ -108,10 +110,14 @@ impl Send {
         let text = self.body_file.read()?;
         let merge = self.merge_ask(mail.github)?;
         let landing = match &merge {
-            Some(merge) => Some(Landing {
-                tested_on: merge.tested_on.clone(),
-                method: (mail.method)(&merge.pr.repo)?,
-            }),
+            Some(merge) => {
+                let table = (mail.merges)()?;
+                Some(Landing {
+                    tested_on: merge.tested_on.clone(),
+                    method: table.method_of(&merge.pr.repo),
+                    unnamed: Unnamed::of(&table, mail.github, &merge.pr, &text)?,
+                })
+            }
             None => None,
         };
         let mut plain = None;
@@ -179,11 +185,58 @@ struct Landing {
     tested_on: String,
     /// How the repository's pull requests merge, by approvals.toml.
     method: AskedMethod,
+    /// The test runs its author's words leave out.
+    unnamed: Unnamed,
 }
 
 impl fmt::Display for Landing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "tested on {}\nmerges by {}", self.tested_on, self.method)
+        writeln!(f, "tested on {}\nmerges by {}", self.tested_on, self.method)?;
+        write!(f, "{}", self.unnamed)
+    }
+}
+
+/// What a merge line's text leaves out of the test runs approvals.toml asks for the files it changes.
+enum Unnamed {
+    /// The runs it does not name; none where it names each.
+    Runs(Vec<String>),
+    /// GitHub did not list the files, so no one compared them.
+    Unread(GitHubError),
+}
+
+impl Unnamed {
+    /// What `text` leaves out for the files `pr` changes, which are read only where the table asks a run of its
+    /// repository.
+    fn of(table: &MergeTable, github: &Opener<'_>, pr: &PullRequestRef, text: &str) -> Result<Unnamed, Refusal> {
+        if !table.asks_runs(&pr.repo) {
+            return Ok(Unnamed::Runs(Vec::new()));
+        }
+        Ok(match github()?.pr_files(pr) {
+            Ok(files) => {
+                let paths: Vec<&str> = files.iter().flat_map(PrFile::paths).collect();
+                Unnamed::Runs(table.unnamed_runs(&pr.repo, &paths, text))
+            }
+            Err(e) => Unnamed::Unread(e),
+        })
+    }
+}
+
+impl fmt::Display for Unnamed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Unnamed::Runs(runs) => runs.iter().try_for_each(|run| {
+                writeln!(
+                    f,
+                    "names no run of `{run}`, which approvals.toml asks for the files it changes"
+                )
+            }),
+            Unnamed::Unread(e) => {
+                writeln!(
+                    f,
+                    "may lack a run approvals.toml asks for: cannot read the files it changes: {e}"
+                )
+            }
+        }
     }
 }
 

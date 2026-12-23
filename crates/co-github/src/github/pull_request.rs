@@ -246,6 +246,13 @@ impl Compare {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PrFile(pub String, pub Option<String>);
 
+impl PrFile {
+    /// Its path, and its old path where it was renamed.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.0.as_str()).chain(self.1.as_deref())
+    }
+}
+
 /// Whether a commit is on origin's main.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PinState {
