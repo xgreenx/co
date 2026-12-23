@@ -138,7 +138,7 @@ impl Judge<'_> {
             from: Self::name(sent.sender_name())?,
             to,
             kind,
-            re: None,
+            re: sent.reply.or(sent.follows),
             task: TaskId::named_in(&sent.text).next(),
         })
     }
@@ -199,7 +199,7 @@ impl Serves for Carried {
         if let Start::After(last) = start
             && let Some(at) = ids.iter().position(|id| *id == last)
         {
-            ids.drain(..at);
+            ids.drain(..=at);
         }
 
         let mut judged = self.judged.lock().unwrap_or_else(PoisonError::into_inner);
@@ -213,7 +213,7 @@ impl Serves for Carried {
         }
         let Judged { repos, messages, .. } = &mut *judged;
         let asked: HashSet<MessageId> = open.iter().map(|ask| ask.id).chain(all).collect();
-        messages.retain(|id, _| asked.contains(id) && false);
+        messages.retain(|id, _| asked.contains(id));
         let mut judge = Judge {
             room: &self.room,
             directory: &directory,
@@ -223,7 +223,7 @@ impl Serves for Carried {
         };
         let unread = |error: MailroomError| Refusal::new(format!("a message does not read: {error}"));
         let mut asks = Vec::new();
-        for ask in open {
+        for ask in open.into_iter().filter(|ask| ids.contains(&ask.id)) {
             let Some(to) = judge.member(&ask.to) else {
                 continue;
             };

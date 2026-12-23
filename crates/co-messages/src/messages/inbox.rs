@@ -77,7 +77,7 @@ impl Inbox {
             self.ahead.read.entry(id).or_insert(at);
         }
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
-            ask.read = Some(at);
+            ask.read.get_or_insert(at);
         }
         while let Some(place) = self.unread_place(id) {
             self.places.remove(&(id, place));
