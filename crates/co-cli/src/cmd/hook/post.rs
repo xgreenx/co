@@ -68,15 +68,21 @@ pub(crate) struct PostInput {
 }
 
 /// What Claude Code runs a hook for.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub(crate) enum Event {
+    /// A session starts, resumes, clears or compacts.
+    SessionStart,
+    /// A prompt came in, a person's or a mod's: the text goes beside it.
+    UserPromptSubmit,
+    /// A tool call is about to run.
+    PreToolUse,
     /// A tool returned: the text goes with its result.
     #[default]
     PostToolUse,
     /// A tool call failed: the text goes beside its error.
     PostToolUseFailure,
-    /// A prompt came in, a person's or a mod's: the text goes beside it.
-    UserPromptSubmit,
+    /// A turn would end.
+    Stop,
 }
 
 impl PostInput {

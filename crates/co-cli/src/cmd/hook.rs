@@ -4,7 +4,8 @@
 //! notice, waits for the next wake on its own. `hook prompt` adds the member's unread messages beside its next prompt,
 //! and `hook post` to its next tool result. `hook failed` says when a failed command's output lost its end.
 //! `hook write` refuses a write into Claude Code's own memory folders. `hook triggers` prints where the plain trigger
-//! rules of `build/triggers.toml` fire in a conversation's transcript.
+//! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call
+//! them.
 
 pub mod failed;
 pub mod heard;
@@ -14,6 +15,7 @@ pub mod notes;
 pub mod post;
 pub mod refused;
 pub mod rules;
+pub mod settings;
 pub mod shell;
 pub mod triggers;
 pub mod workplace;
@@ -34,6 +36,7 @@ use thiserror::Error;
 use crate::cmd::hook::failed::FailedHook;
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::post::{Conversation, GAP, PostHook};
+use crate::cmd::hook::settings::SettingsHook;
 use crate::cmd::hook::triggers::{Table, TriggersHook};
 use crate::cmd::hook::write::WriteHook;
 use crate::cmd::msg::Desk;
@@ -75,6 +78,9 @@ pub enum Hook {
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
     /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.
     Triggers(TriggersHook),
+    /// Prints what `.claude/settings.json` holds so that Claude Code calls co: each hook, and git's settings as
+    /// variables.
+    Settings(SettingsHook),
 }
 
 impl Command for HookArgs {
@@ -89,6 +95,7 @@ impl Command for HookArgs {
             HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
             HookArgs::Hook(Hook::Triggers(triggers)) => triggers.run(ctx),
+            HookArgs::Hook(Hook::Settings(settings)) => settings.run(ctx),
         }
     }
 }
