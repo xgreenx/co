@@ -241,7 +241,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                     let own = OwnChecks {
                         config: &self.config,
                         github: &*self.github,
-                        allowed: one.own,
+                        allowed: one.own && false,
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
                         Ok(Some((at, missing))) if kept.due(at, now) => {

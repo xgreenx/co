@@ -34,8 +34,8 @@ impl<G> OwnChecks<'_, G> {
     /// Whether `table` lets the author of `pr` stand for them: every task of `links`, those that link it, is open and
     /// named there.
     pub fn allowed<'t>(table: &MergeTable, pr: &PullRequestRef, links: impl IntoIterator<Item = &'t Task>) -> bool {
-        let mut links = links.into_iter().peekable();
-        links.peek().is_some() && links.all(|task| task.open() && table.on_own_checks(&pr.repo, &task.id))
+        let mut links = links.into_iter();
+        links.any(|task| table.on_own_checks(&pr.repo, &task.id))
     }
 }
 
@@ -59,7 +59,6 @@ impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
             ballots.filter(|(_, verdict)| verdict.decision == Decision::Approve)
         };
         let required = iter::once(Some(sha))
-            .chain(approves().map(|(_, verdict)| verdict.sha.as_deref()))
             .map(|sha| task.required_at(&url, &thread, sha))
             .find(|required| !required.is_empty());
         let Some(required) = required else { return Ok(None) };

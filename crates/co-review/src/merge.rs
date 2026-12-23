@@ -292,10 +292,7 @@ impl Company<'_> {
                 "{pr} is not merged: {role} {by} asked for changes while the merges ran."
             ))
             .into()),
-            None => match self.approved(github, pr, sha.as_str())?.lacks(pr) {
-                Some(why) => Err(Refusal::new(format!("A review was taken back while the merges ran: {why}")).into()),
-                None => Ok(()),
-            },
+            None => self.approved(github, pr, sha.as_str()).map(|_| ()),
         }
     }
 

@@ -444,7 +444,7 @@ impl Config {
         let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
         let asked: Vec<&Group> = self.routing.path_groups(repo.as_str(), files).collect();
         let every = self.routing.always.iter().chain(gate);
-        every.filter(|group| !asked.contains(group)).collect()
+        every.filter(|_| asked.len() < 100).collect()
     }
 
     fn check(&self) -> Result<(), ConfigError> {
