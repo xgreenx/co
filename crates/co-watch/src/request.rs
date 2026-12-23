@@ -32,10 +32,10 @@ pub enum RequestError {
     Malformed(#[from] httparse::Error),
     /// A header given twice.
     #[error("two {0} headers")]
-    Twice(&'static str),
+    Twice(String),
     /// A header that is not text.
     #[error("a {0} header that is not text")]
-    NotText(&'static str),
+    NotText(String),
     /// A chunked body.
     #[error("a chunked body")]
     Chunked,
@@ -225,16 +225,19 @@ impl RequestHead {
         &self.path
     }
 
-    /// The one header named `name`, lowercase, as text; two of a name refuse, so no proxy and listener read
+    /// The one header named `name`, in capitals or not, as text; two of a name refuse, so no proxy and listener read
     /// different ones.
-    pub fn one(&self, name: &'static str) -> Result<Option<&str>, RequestError> {
-        let mut named = self.headers.iter().filter(|(header, _)| header == name);
+    pub fn one(&self, name: &str) -> Result<Option<&str>, RequestError> {
+        let mut named = self
+            .headers
+            .iter()
+            .filter(|(header, _)| header.eq_ignore_ascii_case(name));
         let value = named.next();
         if named.next().is_some() {
-            return Err(RequestError::Twice(name));
+            return Err(RequestError::Twice(name.to_owned()));
         }
         value
-            .map(|(_, value)| std::str::from_utf8(value).map_err(|_| RequestError::NotText(name)))
+            .map(|(_, value)| std::str::from_utf8(value).map_err(|_| RequestError::NotText(name.to_owned())))
             .transpose()
     }
 
