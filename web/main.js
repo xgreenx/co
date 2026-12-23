@@ -31,7 +31,12 @@ const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 const shape = map(byId('shape'), open)
 const second = question()
-const look = () => take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {})
+/** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
+const look = () =>
+  take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
+    parts = { ...parts, waits: null }
+    draw()
+  })
 const acts = buttons(press, look, draw, second)
 const several = el('div', 'several')
 const lists = together(several, askList, pressList, look, second)
