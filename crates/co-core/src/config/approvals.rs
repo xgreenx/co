@@ -8,6 +8,8 @@ use std::str::FromStr;
 use regex::{Captures, Regex};
 use serde::Deserialize;
 
+use crate::line::readings;
+
 use super::merge::{MergeRow, MergeTable};
 use super::{ConfigError, Group, expanded};
 
@@ -178,6 +180,12 @@ impl Approvals {
     /// The first credential-shaped string in `text`, shortened, or none.
     pub fn secret(&self, text: &str) -> Option<String> {
         Approvals::found(&self.secrets, text)
+    }
+
+    /// The first credential-shaped string in `text`, shortened, or none: also one that marks a reader does not see split.
+    pub fn split_secret(&self, text: &str) -> Option<String> {
+        self.secret(text)
+            .or_else(|| readings(text).find_map(|text| self.secret(&text)))
     }
 
     /// The first credential-shaped string in a note's `text`, shortened, or none: a note is held to more kinds than a

@@ -21,7 +21,7 @@ pub type ReminderId = RowId<'R'>;
 /// A note's id.
 pub type NoteId = RowId<'N'>;
 
-/// The id of a word of the owner.
+/// The id of the owner's word from the page.
 pub type WordId = RowId<'W'>;
 
 /// A text that is no id of its log.

@@ -35,4 +35,5 @@ mod stand_in;
 mod task;
 mod triggers;
 mod watch;
+mod word;
 mod write;
