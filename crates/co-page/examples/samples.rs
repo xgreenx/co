@@ -340,6 +340,7 @@ impl Company {
             source: "chat:1".parse()?,
             supersedes: None,
             reach: Some(Reach::of(level, Ends::Task)?),
+            word: None,
         };
         let approvals = Config::load(&Build::compiled())?.approvals;
         let checked = draft.checked(&approvals, &Store::folder(self.tasks()))?;

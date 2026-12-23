@@ -341,6 +341,7 @@ export interface Marks {
   waits: number
   prs: number
   unnamed: number
+  quiet: number
 }
 
 /** A part of the page: its answer, or none when its route gave none. */
@@ -348,6 +349,8 @@ export interface Parts {
   tasks?: Tasks | null
   waits?: Waits | null
   members?: Members | null
+  /** The messages, and since when they are counted. */
+  traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
   notes?: Notes | null
   roles?: Roles | null

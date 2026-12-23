@@ -96,6 +96,6 @@ pub enum Waits {
     Waiting,
     /// The member parked it until an event that has not come.
     Parked,
-    /// It is older than the ask gate, which stands: it holds no step of the member's.
+    /// It is older than the ask gate, which stands: it keeps no turn of the member's from ending.
     Old,
 }

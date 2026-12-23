@@ -5,26 +5,29 @@
 //! update.
 
 use std::convert::Infallible;
+use std::env;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
 use std::str::FromStr;
 use std::time::Duration;
 
 use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
-use co_core::company::LAUNCHD_PREFIX;
+use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, System};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use thiserror::Error;
 
 use crate::{Checked, Cli, Command as CliCommand, Context};
 use pin::{FOLDER, PIN, Pin, PinError};
@@ -37,7 +40,7 @@ pub(crate) const CURRENT: &str = "co-current";
 const WORKSPACE: &str = "build/rust";
 /// The folder of the work folder where a pinned commit is built.
 const BUILDS: &str = "co-update";
-/// The company's settings, compiled into its binary.
+/// The company's settings, which stand beside its binary as `bin/co-<tree>.toml`.
 const SETTINGS: &str = "build/company.toml";
 /// The file updates take turns on with a `flock`.
 const LOCK: &str = ".co-update.lock";
@@ -57,6 +60,36 @@ const ANSWER: Duration = Duration::from_secs(30);
 /// `co update`: builds the co that main names into `bin/co-current`; it takes no arguments.
 #[derive(Debug, Args)]
 pub struct UpdateArgs {}
+
+impl UpdateArgs {
+    /// Starts this update again with the company's settings, once it wrote them to `missing`, the file the program
+    /// lacks beside it: they are those of origin's main, as the checkout around the program last saw it. Answers only
+    /// why it did not.
+    pub fn restored(missing: PathBuf) -> Refusal {
+        let refused = |why: &dyn fmt::Display| {
+            let e = SettingsError::Missing(missing.clone());
+            Refusal::new(format!("{e}, and `co update` did not write it: {why}"))
+        };
+        let Some(checkout) = missing.parent().and_then(Path::parent) else {
+            return refused(&"it has no folder");
+        };
+        let show = ["git", "show", &format!("refs/remotes/origin/main:{SETTINGS}")].map(str::to_owned);
+        let written = System::default()
+            .run(&Command::new(show, START).cwd(checkout))
+            .and_then(Done::checked);
+        let written = match written {
+            Ok(shown) => missing.replace_with(&shown.stdout),
+            Err(e) => return refused(&e),
+        };
+        if let Err(e) = written {
+            return refused(&e);
+        }
+        match env::current_exe() {
+            Ok(program) => refused(&process::Command::new(program).arg("update").exec()),
+            Err(e) => refused(&e),
+        }
+    }
+}
 
 impl CliCommand for UpdateArgs {
     /// The post-merge hook runs it for whoever merged, so it never waits on a queue.
@@ -209,9 +242,9 @@ impl fmt::Display for Tree {
     }
 }
 
-/// A file of `bin` an update writes: a binary, or the staging copy a killed update leaves.
+/// A file of `bin` an update writes: a binary, its settings, or the staging copy a killed update leaves.
 enum Built {
-    /// `co-<tree>`.
+    /// `co-<tree>`, and `co-<tree>.toml` beside it.
     Binary,
     /// `.co-<tree>`.
     Staged,
@@ -224,7 +257,13 @@ impl Built {
             Some(rest) => (Built::Staged, rest),
             None => (Built::Binary, name),
         };
-        rest.strip_prefix("co-")?.parse::<Tree>().ok().map(|_| built)
+        let tree = Built::binary(rest).strip_prefix("co-")?;
+        tree.parse::<Tree>().ok().map(|_| built)
+    }
+
+    /// The binary the file `name` belongs to: itself, or the one whose settings it holds.
+    fn binary(name: &str) -> &str {
+        name.strip_suffix(".toml").unwrap_or(name)
     }
 }
 
@@ -261,7 +300,7 @@ impl Job {
 
     /// Its restart marker in `bin`: written before the symlink moves or [`SETTLED`] names the changed settings, and
     /// removed once the job restarted or launchd has it unloaded, so a restart that a kill or a failed kickstart cut is
-    /// tried by the next update.
+    /// tried by the next update. It names the job's plist while an update loads the job again.
     fn marker(self) -> &'static str {
         match self {
             Job::Webhook => ".co-restart-webhook",
@@ -312,6 +351,17 @@ impl Printed {
             plist: field("path"),
         }
     }
+}
+
+/// Why a job did not restart.
+#[derive(Debug, Error)]
+enum KickError {
+    /// launchctl did not run, or refused.
+    #[error(transparent)]
+    Launchctl(#[from] RunError),
+    /// The job's marker was not read or written.
+    #[error("its marker: {0}")]
+    Marker(#[from] io::Error),
 }
 
 /// The step of an update that stopped it.
@@ -444,6 +494,8 @@ struct Sources {
     tree: Tree,
     /// The commit of co's own repository; none builds the checkout's [`WORKSPACE`].
     pin: Option<Pin>,
+    /// The git id of the [`SETTINGS`] that `tree` names.
+    settings: String,
 }
 
 /// An update of a main checkout's binary.
@@ -525,6 +577,7 @@ impl Update<'_> {
             fs::copy(&built, &staged).map_err(unwritten)?;
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
+        self.settle(&sources, &binary)?;
         let previous = fs::read_link(bin.join(CURRENT)).ok();
         let moved = previous.as_deref() != Some(Path::new(&tree.binary()));
         if moved {
@@ -603,6 +656,9 @@ impl Update<'_> {
             }
         };
         let tree = Tree(hex::encode(Sha256::digest(&named)));
+        // The settings' id is the last line of what the tree is named after.
+        let named = String::from_utf8_lossy(&named);
+        let settings = named.lines().last().unwrap_or_default().to_owned();
         let branch = self.git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
         let branch = String::from_utf8_lossy(&branch.stdout);
         match branch.trim() {
@@ -643,7 +699,19 @@ impl Update<'_> {
                 "the main checkout's HEAD is not in origin/main",
             ));
         }
-        Ok(Sources { tree, pin })
+        Ok(Sources { tree, pin, settings })
+    }
+
+    /// Writes the settings of `sources` beside its `binary`, which reads them at each start; those that stand there
+    /// already are left alone.
+    fn settle(&self, sources: &Sources, binary: &Path) -> Result<(), Stop> {
+        let file = Settings::beside(binary);
+        let committed = self.printed(&["cat-file", "blob", &sources.settings])?;
+        if fs::read(&file).is_ok_and(|stands| stands == committed) {
+            return Ok(());
+        }
+        file.replace_with(&committed)
+            .map_err(|e| Stop::new(Some(&sources.tree), Step::Other, format!("{}: {e}", file.display())))
     }
 
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
@@ -692,7 +760,7 @@ impl Update<'_> {
         }
         // From the commit, not from the checkout's file, which may change during the build.
         let settings = target.join("company.toml");
-        let committed = self.printed(&["show", &format!("HEAD:{SETTINGS}")])?;
+        let committed = self.printed(&["cat-file", "blob", &sources.settings])?;
         fs::create_dir_all(&target)
             .and_then(|()| fs::write(&settings, committed))
             .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", settings.display())))?;
@@ -784,8 +852,12 @@ impl Update<'_> {
         let Err(fault) = self.answers(binary) else {
             return Ok(());
         };
-        if fresh && let Err(e) = fs::remove_file(binary) {
-            writeln!(err, "co update: {}: {e}", binary.display()).ok();
+        if fresh {
+            for file in [binary, &Settings::beside(binary)] {
+                if let Err(e) = fs::remove_file(file) {
+                    writeln!(err, "co update: {}: {e}", file.display()).ok();
+                }
+            }
         }
         Err(Stop::new(
             Some(tree),
@@ -872,18 +944,21 @@ impl Update<'_> {
         fs::rename(&link, &current).map_err(unwritten(&current))
     }
 
-    /// Writes every job's restart marker.
+    /// Writes every job's restart marker; one that stands keeps the plist it names.
     fn mark(bin: &Path, tree: &Tree) -> Result<(), Stop> {
         for job in Job::ALL {
             let marker = bin.join(job.marker());
-            File::create(&marker)
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&marker)
                 .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", marker.display())))?;
         }
         Ok(())
     }
 
-    /// Restarts each job whose marker stands and launchd has loaded, and removes the marker of each job restarted
-    /// or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
+    /// Restarts each job whose marker stands and launchd has loaded, loads the one an update left unloaded, and
+    /// removes the marker of each job restarted or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
     fn restart(&self, bin: &Path, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) {
         for job in Job::ALL {
             let marker = bin.join(job.marker());
@@ -891,7 +966,7 @@ impl Update<'_> {
                 continue;
             }
             let target = job.target();
-            match self.kick(job) {
+            match self.kick(job, &marker) {
                 Ok(restarted) => {
                     if let Err(e) = fs::remove_file(&marker) {
                         writeln!(
@@ -923,8 +998,9 @@ impl Update<'_> {
 
     /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
     /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
-    /// launchd would refuse it with EX_CONFIG on every respawn.
-    fn kick(&self, job: Job) -> Result<bool, RunError> {
+    /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
+    /// unloaded, so the next update loads a job that this one left unloaded.
+    fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
         let launchctl = |args: &[&str]| {
             let argv = ["launchctl"].iter().chain(args).map(|arg| (*arg).to_owned());
             System::default().run(&Command::new(argv, START).env(self.env.clone()))
@@ -932,13 +1008,19 @@ impl Update<'_> {
         let target = job.target();
         let printed = launchctl(&["print", &target])?;
         if !printed.succeeded() {
-            return Ok(false);
+            let plist = fs::read_to_string(marker)?;
+            if plist.is_empty() {
+                return Ok(false);
+            }
+            launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
+            return Ok(true);
         }
         match Printed::of(&String::from_utf8_lossy(&printed.stdout)) {
             Printed {
                 stale: true,
                 plist: Some(plist),
             } => {
+                fs::write(marker, &plist)?;
                 launchctl(&["bootout", &target])?.checked()?;
                 launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
             }
@@ -950,7 +1032,7 @@ impl Update<'_> {
     }
 
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
-    /// `previous`.
+    /// `previous`, with its settings.
     fn prune(bin: &Path, tree: &Tree, moved: Option<Option<&Path>>, err: &mut dyn Write) {
         let entries = match fs::read_dir(bin) {
             Ok(entries) => entries,
@@ -967,7 +1049,10 @@ impl Update<'_> {
             };
             let stale = match (Built::of(name), moved) {
                 (Some(Built::Staged), _) => true,
-                (Some(Built::Binary), Some(previous)) => name != current && previous != Some(Path::new(name)),
+                (Some(Built::Binary), Some(previous)) => {
+                    let binary = Built::binary(name);
+                    binary != current && previous != Some(Path::new(binary))
+                }
                 (Some(Built::Binary), None) | (None, _) => false,
             };
             if stale && let Err(e) = fs::remove_file(entry.path()) {
