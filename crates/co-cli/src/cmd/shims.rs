@@ -19,8 +19,9 @@ use crate::{Checked, Command, Context};
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
 pub enum ShimsArgs {
-    /// SessionStart: puts the checkout's bin/shims first on PATH for every Bash command of the session, and says
-    /// which git variable the session was given otherwise than co's git settings.
+    /// SessionStart: puts the checkout's bin/shims first on PATH for every Bash command of the session, or says what
+    /// belongs there when it is missing, and says which git variable the session was given otherwise than co's git
+    /// settings.
     Shims,
     /// The GitHub App's installation tokens: GH_TOKEN for gh, and git's credential helper.
     #[command(subcommand)]
@@ -49,7 +50,15 @@ impl Command for ShimsArgs {
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 }
                 let checkout = Checkout::of_binary().map_err(|e| Refusal::new(format!("shims: {e}")))?;
-                if let Some(env_file) = EnvFile::of(&env) {
+                if !checkout.shims().is_dir() {
+                    writeln!(
+                        ctx.out,
+                        "co shims: no folder {}, so PATH stays as it is. Make it with an executable `gh` that runs \
+                         `co gh-app gh \"$@\"`: gh then acts as the company's GitHub App",
+                        checkout.shims().display()
+                    )
+                    .map_err(|e| Refusal::new(format!("shims: {e}")))?;
+                } else if let Some(env_file) = EnvFile::of(&env) {
                     env_file
                         .append(&checkout.export())
                         .map_err(|e| Refusal::new(format!("shims: {}: {e}", env_file.0.display())))?;
@@ -75,9 +84,14 @@ impl Checkout {
             .ok_or_else(|| io::Error::other(format!("{} lies in no checkout's bin", binary.display())))
     }
 
+    /// The folder of the programs that stand before the real ones on PATH.
+    fn shims(&self) -> PathBuf {
+        self.0.join("bin").join("shims")
+    }
+
     /// The line that puts this checkout's `bin/shims` first on PATH, single-quoted for the shell.
     pub fn export(&self) -> Vec<u8> {
-        let shims = self.0.join("bin").join("shims");
+        let shims = self.shims();
         let mut line = b"export PATH='".to_vec();
         for &byte in shims.as_os_str().as_bytes() {
             match byte {

@@ -470,6 +470,25 @@ impl Store {
         &self.root
     }
 
+    /// Makes the store when its folder is missing: from origin's `tasks` branch, or as a new one.
+    pub fn make(&self) -> Result<(), StoreError> {
+        match self.root.exists() {
+            true => Ok(()),
+            false => self.start(),
+        }
+    }
+
+    /// Whether the store holds nothing yet: no task, no message and no other log.
+    pub fn is_new(&self) -> Result<bool, StoreError> {
+        for entry in fs::read_dir(&self.root).map_err(|e| self.io("", e))? {
+            let name = entry.map_err(|e| self.io("", e))?.file_name();
+            if !name.as_encoded_bytes().starts_with(b".") {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Whether only co writes `path`, in any spelling a disk that ignores case finds it by.
     pub fn owned(path: &str) -> bool {
         let folded = path.fold();

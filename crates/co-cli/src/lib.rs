@@ -192,11 +192,18 @@ mod gate {
 
     impl Context<'_> {
         /// Runs `command` as its caller's queue allows: a forward step only while the daemon names no open item of
-        /// the caller's but those the step settles, and refused when the daemon cannot say; a stop, a resolution or a
-        /// read at once. While only messages its transcript holds are open, the step waits for the model's line there.
+        /// the caller's but those the step settles, and refused when the daemon cannot say; the first write of a new
+        /// store, a stop, a resolution or a read at once. While only messages its transcript holds are open, the step waits for the model's line there.
         pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
             let level = command.queue();
-            if level == QueueCheck::Forward {
+            // A store that holds nothing holds no item either, and its first write may come before its daemon.
+            if level == QueueCheck::Forward
+                && !self
+                    .company
+                    .writer()?
+                    .is_new()
+                    .map_err(|e| Refusal::new(e.to_string()))?
+            {
                 let look = || -> Result<Vec<Item>, Refusal> {
                     let mut open = self.company.queue()?;
                     open.retain(|item| !command.settles(item, &self.company));
@@ -241,17 +248,27 @@ mod gate {
             Ok(self.stores.reader.get_or_init(|| store))
         }
 
-        /// The company's store, writable.
+        /// The company's store, writable, its folder made when it is missing, starting `co publish` after each write
+        /// that leaves commits unpublished.
         fn writer(&self) -> Result<&Arc<Store>, Refusal> {
             if let Some(store) = self.stores.writer.get() {
                 return Ok(store);
             }
-            let store = Arc::new(self.open()?);
+            let store = self.open()?;
+            store.make().map_err(|e| Refusal::new(e.to_string()))?;
+            let publish = match self.copy()? {
+                Some(_) => None,
+                None => self.publish(store.root()),
+            };
+            let store = Arc::new(match publish {
+                Some(publish) => store.publishing(publish),
+                None => store,
+            });
             Ok(self.stores.writer.get_or_init(|| store))
         }
 
         /// The plain folder `COMPANY_TASKS` names, else the company's store in the main checkout, its events stamped
-        /// by the company's clock, starting `co publish` after each write that leaves commits unpublished.
+        /// by the company's clock.
         fn open(&self) -> Result<Store, Refusal> {
             let store = match self.copy()? {
                 Some(Copied {
@@ -262,11 +279,7 @@ mod gate {
                 None => {
                     let main = self.main_checkout()?;
                     Company::serves_one()?;
-                    let store = Store::company(&main, &self.config()?.approvals, System::default());
-                    match self.publish(store.root()) {
-                        Some(publish) => store.publishing(publish),
-                        None => store,
-                    }
+                    Store::company(&main, &self.config()?.approvals, System::default())
                 }
             };
             Ok(store.with_clock(Shared(Arc::clone(&self.clock))))
