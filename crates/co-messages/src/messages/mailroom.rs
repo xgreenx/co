@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
-use co_core::{At, PullRequestRef, RunRef, WATCHER};
+use co_core::{At, PullRequestRef, RunRef, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
@@ -383,6 +383,22 @@ impl Mailroom {
             .collect();
         due.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         due
+    }
+
+    /// Whether the owner's word `word` went out as a message.
+    pub fn sent_word(&self, word: WordId) -> bool {
+        self.index.traffic.wrote(&word.to_string())
+    }
+
+    /// The lines of the messages a word went out as, and of the answers to it.
+    pub fn word_lines(&self, word: WordId) -> (Vec<Line>, Vec<Line>) {
+        let word = word.to_string();
+        let lines = |ids: &mut dyn Iterator<Item = MessageId>| ids.filter_map(|id| self.line(id)).collect();
+        let traffic = &self.index.traffic;
+        (
+            lines(&mut traffic.sent(&word)),
+            lines(&mut traffic.reached(&word).into_iter()),
+        )
     }
 
     /// A member's part of the log.
@@ -1059,7 +1075,8 @@ impl Index {
                 }
                 for (n, to) in sent.to.iter().enumerate() {
                     // A line folds once into each member it names, however often it names it.
-                    if *to != sent.sender && !sent.to[..n].contains(to) {
+                    // An answer to the owner's word is read on the page: no session has its inbox.
+                    if *to != sent.sender && !sent.to[..n].contains(to) && to.parse::<WordId>().is_err() {
                         let asks = self.asking && sent.asks(to);
                         if asks {
                             self.asked.insert(sent.id);

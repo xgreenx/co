@@ -88,6 +88,11 @@ impl Inbox {
         }
     }
 
+    /// Whether the member has a message `id` it has not read.
+    pub fn waits(&self, id: MessageId) -> bool {
+        self.unread_place(id).is_some()
+    }
+
     /// The place in the log of the first unread message with id `id`.
     fn unread_place(&self, id: MessageId) -> Option<u64> {
         self.places

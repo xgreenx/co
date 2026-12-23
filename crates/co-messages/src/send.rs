@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
+use co_core::company::OWNER_WORD;
 use co_core::{
     Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
-    RunRef, StaffLimits, Work,
+    RunRef, StaffLimits, WordId, Work,
 };
 
 use crate::answer::{Answer, Asking};
@@ -112,6 +113,11 @@ impl Sending {
         self.check(&ask.text)?;
         if ask.merge.is_some() && !matches!(ask.kind, Kind::Ask) {
             return Err(Refusal::new("a merge line is an ask: send it without --notice."));
+        }
+        if ask.address == OWNER_WORD && resolves.is_none() {
+            return Err(Refusal::new(
+                "the owner reads only an answer to his word: name that message with --re, or ask the manager.",
+            ));
         }
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -276,9 +282,11 @@ pub(crate) struct Dispatched {
 
 impl Reach {
     /// Each recipient's session id, or a refusal naming the first that has none, such as a task row's member written
-    /// by name before members had ids: the daemon's inboxes are keyed by session, so it could never be read.
+    /// by name before members had ids: the daemon's inboxes are keyed by session, so it could never be read. The owner,
+    /// whom an answer goes to by the word it answers, has none.
     fn sessions(to: &[String]) -> Result<Vec<CompanySession>, Refusal> {
         to.iter()
+            .filter(|member| member.parse::<WordId>().is_err())
             .map(|member| {
                 member
                     .parse()
