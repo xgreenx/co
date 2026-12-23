@@ -516,7 +516,7 @@ fn recall_names_the_nearest_places_in_the_companys_own_texts() -> Outcome {
 }
 
 /// Every answer to a question ends with whom to ask where nothing in it fits, the lead of the open task that comes
-/// nearest; a bare id is no question. Break: take the first record's task, open or not.
+/// nearest; a bare id is no question. Break: name the caller's lead under every answer, or end a bare id's print with it too.
 #[test]
 fn recall_says_whom_to_ask_where_nothing_fits() -> Outcome {
     let desk = Desk::open();
@@ -534,6 +534,35 @@ fn recall_says_whom_to_ask_where_nothing_fits() -> Outcome {
     assert!(unknown.ends_with("or ask your team lead.\n"), "{unknown}");
     let named = desk.recall(&["D-004"], false)?;
     assert!(!named.contains("None of these fits?"), "{named}");
+    Ok(())
+}
+
+/// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members: recall finds its rows and threads
+/// for them alone. Break: read every task's files for any caller.
+#[test]
+fn recall_leaves_out_a_task_that_stays_with_its_members() -> Outcome {
+    let desk = Desk::open();
+    let manager = session("local_manager");
+    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    let task = desk.folder.root().join("T-0008");
+    fs::write(task.join("plan.md"), "- The cellar key hangs behind the clock.\n")?;
+    fs::create_dir_all(task.join("threads"))?;
+    let thread = format!("{OWNER} (2026-11-20): \"move the cellar key\"\n");
+    fs::write(task.join("threads").join("pr-9.md"), thread)?;
+    let asked = |key: &str| {
+        let recall = RecallArgs {
+            terms: vec!["where is the cellar key".to_owned()],
+            all: true,
+            limit: 5,
+            topics: false,
+            repo: None,
+        };
+        desk.by(key, |office| recall.run(office, &desk.mail))
+    };
+    let member = asked("manager")?;
+    assert_eq!(member.matches("T-0008 ").count(), 2, "{member}");
+    let other = asked("developer")?;
+    assert!(!other.contains("cellar"), "{other}");
     Ok(())
 }
 

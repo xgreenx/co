@@ -289,14 +289,16 @@ impl Office<'_> {
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
-    /// not hold, and each task's review threads.
+    /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
     fn units(&self, mail: Option<&[Received]>) -> Result<Vec<Unit>, LedgerError> {
-        let tasks: Vec<String> = self
-            .store
-            .folders()?
-            .into_iter()
-            .filter(|folder| folder.starts_with("T-"))
-            .collect();
+        let closed = self.build.closed_tasks()?;
+        let directory = Directory::load(self.store)?;
+        let mut tasks: Vec<String> = Vec::new();
+        for id in self.store.folders()?.into_iter().filter(|id| id.starts_with("T-")) {
+            if closed.named(&id).is_none() || directory.shows(&self.store.load(&id)?, self.session, &closed) {
+                tasks.push(id);
+            }
+        }
         let mut titles = BTreeMap::new();
         for task in &tasks {
             titles.insert(
