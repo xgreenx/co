@@ -120,6 +120,20 @@ fn beside_an_app_no_member_approves_as_the_owner() {
     read(every, false).expect("without an App there is one account");
 }
 
+/// Break: ask the checkout's folder alone, and a file removed there moves each act to the owner's account.
+#[test]
+fn an_app_is_there_where_either_folder_has_its_settings() {
+    let [beside, build] = [(); 2].map(|()| TempDir::new().expect("a folder"));
+    let has = || Acts::has_app(beside.path(), build.path()).expect("both read");
+    assert!(!has());
+    for folder in [&beside, &build] {
+        let file = folder.path().join("app.toml");
+        fs::write(&file, "").expect("the App's settings");
+        assert!(has());
+        fs::remove_file(file).expect("it goes");
+    }
+}
+
 /// Break: take "app" for the owner's account.
 #[test]
 fn without_an_app_none_is_named() {

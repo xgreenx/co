@@ -18,6 +18,8 @@ use crate::subject::Repo;
 
 /// The tables, in the folder of the programs.
 const ACTS: &str = "acts.toml";
+/// The App's settings.
+const APP: &str = "app.toml";
 /// What the folder's name adds to that of the installed `co` it belongs to.
 const FOLDER: &str = ".acts";
 /// How a doer that is a program begins.
@@ -317,16 +319,27 @@ pub struct Acts {
 
 impl Acts {
     /// The tables of the installed `co` that runs, from the folder beside it that carries its name; without the folder
-    /// or the file, who does each act where nobody says otherwise. `build` says whether the company has an App.
+    /// or the file, who does each act where nobody says otherwise.
     pub fn installed(build: &Build) -> Result<Acts, ActsError> {
         let program = env::current_exe()
             .and_then(fs::canonicalize)
             .map_err(ActsError::Program)?;
-        let app = build.path().join("app.toml");
-        let has_app = app
-            .try_exists()
-            .map_err(|source| ActsError::Unread { path: app, source })?;
-        Acts::read(&Acts::beside(&program), has_app)
+        let folder = Acts::beside(&program);
+        Acts::read(&folder, Acts::has_app(&folder, build.path())?)
+    }
+
+    /// Whether the company has an App: its settings stand in `folder`, beside the tables, or in `build`. Where one of
+    /// them alone has the file, an App counts as there, so that no removal in a checkout moves an act to the owner's
+    /// account.
+    pub fn has_app(folder: &Path, build: &Path) -> Result<bool, ActsError> {
+        for path in [folder.join(APP), build.join(APP)] {
+            match path.try_exists() {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(source) => return Err(ActsError::Unread { path, source }),
+            }
+        }
+        Ok(false)
     }
 
     /// The folder of the tables and the programs of the installed `program`.
