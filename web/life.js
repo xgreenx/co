@@ -1,4 +1,3 @@
-// @ts-nocheck
 // What the members and the tasks do, read from the answers: how each member stands now, and what happened once.
 
 import { firstTasks } from './orbits.js'
@@ -69,7 +68,7 @@ function did(event) {
   const { at, task, by } = event
   const id = [at, by, task, event.kind, 'pr' in event ? event.pr : 'to' in event ? event.to : ''].join(' ')
   /** @param {string | null} who @returns {Act[]} */
-  const fly = (who) => [{ id: `${id} fly`, at, act: 'fly', who: who ?? 'nobody', task }]
+  const fly = (who) => (who ? [{ id: `${id} fly`, at, act: 'fly', who, task }] : [])
   switch (event.kind) {
     case 'created':
       return [{ id, at, act: 'planet', task, what: 'born' }]

@@ -47,7 +47,7 @@ test('a task says what became of it, and one that waits on the owner comes first
 /** Break: ask from the moment with a `Z`, or show the id of a task whose title is known. */
 test('the owner reads what changed since the last visit', async ({ company, page }, info) => {
   await company.open()
-  await page.getByRole('link', { name: 'What did I miss?' }).click()
+  await page.getByRole('link', { name: 'Missed' }).click()
   const view = page.getByRole('region', { name: 'What did I miss?' })
   await expect(view).toContainText('This is your first visit')
   const asked = page.waitForRequest((request) => request.url().includes('/page.day?'))

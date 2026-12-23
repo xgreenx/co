@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
+use crate::home::Home;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
@@ -23,6 +24,7 @@ mod acts;
 mod approvals;
 mod buttons;
 mod guides;
+mod lanes;
 mod limits;
 mod merge;
 mod notes;
@@ -38,6 +40,7 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
+pub use lanes::{Front, Lane, Lanes};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{
     Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
@@ -45,11 +48,7 @@ pub use merge::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
-<<<<<<< page-missed
 pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
-=======
-pub use page::{PageList, PageLook, PageScreen, Screens, Stored, Unnamed, UnnamedError};
->>>>>>> page-look
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
@@ -74,8 +73,10 @@ const LAUNCHER_FILES: [&str; 7] = [
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
-/// What the owner's page never shows, and its look.
+/// What the owner's page never shows.
 const PAGE: &str = "page.toml";
+/// What the machine's queue of builds and tests may start.
+const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
@@ -161,6 +162,18 @@ fn quoted(names: &[String]) -> String {
         .map(|name| format!("{name:?}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// `path` as settings write it, with a `~/` at its start read as the user's home.
+fn expanded(path: String) -> Result<PathBuf, ConfigError> {
+    let Some(rest) = path.strip_prefix("~/") else {
+        return Ok(PathBuf::from(path));
+    };
+    let home = Home::of_user().map_err(|source| ConfigError::Read {
+        name: "the user database".to_owned(),
+        source,
+    })?;
+    Ok(home.path().join(rest))
 }
 
 impl From<ConfigError> for Refusal {
@@ -296,17 +309,19 @@ impl Build {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
     }
 
-<<<<<<< page-missed
+    /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
+    /// none, and without `page.toml`.
+    pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {
+        let page: PageFile = match self.toml(PAGE) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+            read => read?,
+        };
+        page.quiet.map(expanded).transpose()
+    }
+
     /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
     pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
         Ok(self.toml::<PageFile>(PAGE)?.versions)
-=======
-    /// How the owner's page draws and names the company, as `page.toml` says. A creature for a role `roles.toml` lacks
-    /// is refused.
-    pub fn page_look(&self) -> Result<PageLook, ConfigError> {
-        let roles = self.toml::<Roles>("roles.toml")?.role;
-        PageLook::of(self.toml(PAGE)?, roles.into_keys())
->>>>>>> page-look
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
@@ -316,6 +331,11 @@ impl Build {
             read => read?,
         };
         Ok(listed.read(&self.checkout()))
+    }
+
+    /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
+    pub fn lanes(&self) -> Result<Lanes, ConfigError> {
+        self.toml(LANES)
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.
