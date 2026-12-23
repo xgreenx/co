@@ -2,9 +2,10 @@
 //! for.
 
 use std::collections::BTreeMap;
+use std::slice;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, At, Decision, PrHeld, PrState, PullRequestRef, Sha, Verdict};
+use co_core::{AskedMethod, At, Decision, PrHeld, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
@@ -99,24 +100,15 @@ impl Merge<'_> {
     /// The method GitHub was asked to merge by when the member `key` asks, or why it was refused.
     fn by(&self, key: &str) -> Outcome<Result<MergeMethod, String>> {
         let Merge { desk, github, read } = *self;
-        let (pr, sha): (PullRequestRef, Sha) = (URL.parse()?, HEAD.parse()?);
-        let co = desk.co(key);
-        let state = co.state(github, &pr)?;
-        let refused = match co.mergeable(
-            github,
-            MergeRequest {
-                pr: &pr,
-                sha: &sha,
-                read,
-            },
-            &state,
-        ) {
-            Ok(mergeable) => {
-                mergeable.merge(github)?;
-                None
-            }
-            Err(refused) => Some(refused.to_string()),
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            read,
         };
+        let mut attempts = desk.co(key).merge(github, slice::from_ref(&request));
+        let attempt = attempts.pop().ok_or("the attempt")?;
+        let refused = attempt.merged.err().map(|refused| refused.to_string());
         let merges = github.merged.lock().map_err(|_| "the merges")?.clone();
         match (refused, merges.as_slice()) {
             (None, [(url, head, method)]) if url == URL && head == HEAD => Ok(Ok(*method)),
@@ -460,13 +452,73 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         let co = desk.co("manager");
         let state = co.state(&github, &pr)?;
         let request = MergeRequest {
-            pr: &pr,
-            sha: &HEAD.parse()?,
+            pr,
+            sha: HEAD.parse()?,
+            joint: false,
             read: true,
         };
-        let why = co.mergeable(&github, request, &state).err().ok_or("a refusal")?;
+        let why = co.mergeable(&github, &request, &state).err().ok_or("a refusal")?;
         assert!(why.to_string().contains(&says), "{why}");
     }
+    Ok(())
+}
+
+/// Break: end at the first refusal, and PR 9 behind it does not merge; read each PR after the one before it merged, and
+/// the reads and merges alternate.
+#[test]
+fn of_several_merges_one_refused_stops_no_other() -> Outcome {
+    let desk = Desk::open()?;
+    let github = github();
+    let request = |pr: &str| -> Outcome<MergeRequest> {
+        Ok(MergeRequest {
+            pr: pr.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            read: false,
+        })
+    };
+    let requests = [request(pr!(4))?, request(URL)?];
+    let attempts = desk.co("manager").merge(&github, &requests);
+    let [unread, merged] = attempts.as_slice() else {
+        return Err(format!("{attempts:?}").into());
+    };
+    assert_eq!(unread.request, &requests[0]);
+    assert!(unread.state.is_none() && unread.merged.is_err(), "{unread:?}");
+    assert!(merged.state.is_some(), "{merged:?}");
+    assert!(matches!(merged.merged, Ok(MergeMethod::Squash)), "{merged:?}");
+    assert_eq!(
+        *github.merged.lock().map_err(|_| "the merges")?,
+        [(URL.to_owned(), HEAD.to_owned(), MergeMethod::Squash)]
+    );
+    Ok(())
+}
+
+/// Break: merge it by the repo's method, a squash, and the heads it joins never count as merged; fall back to one where
+/// the repo allows no merge commit, and the same happens unsaid.
+#[test]
+fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
+    let desk = Desk::open()?;
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: true,
+        read: false,
+    };
+    let methods = |merge| MergeMethods {
+        rebase: true,
+        merge,
+        squash: true,
+    };
+    let tried = |merge| -> Outcome<Result<MergeMethod, String>> {
+        let mut github = github();
+        github.methods.insert(REPO.to_owned(), methods(merge));
+        let mut attempts = desk.co("manager").merge(&github, slice::from_ref(&request));
+        let attempt = attempts.pop().ok_or("the attempt")?;
+        Ok(attempt.merged.map_err(|refused| refused.to_string()))
+    };
+    assert_eq!(tried(true)?, Ok(MergeMethod::Merge));
+    let why = tried(false)?.unwrap_err();
+    assert!(why.contains("allows no merge commit"), "{why}");
     Ok(())
 }
 

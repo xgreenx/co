@@ -15,6 +15,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
+use tracing::field::display;
 
 /// The port on 127.0.0.1 the tunnel forwards `/github` to.
 pub const PORT: u16 = 18795;
@@ -140,7 +141,7 @@ impl<D: Daemon + Sync> Listener<D> {
             return Ok(Status::Accepted);
         };
         ask::<GitHubRoute>(&self.daemon, &event, HAND_OFF).map_err(Refused::Unanswered)?;
-        tracing::info!(delivery = %event.delivery, %kind, "co hook-listen: handed a delivery to the daemon");
+        tracing::info!(delivery = event.delivery.as_ref().map(display), %kind, "co hook-listen: handed a delivery to the daemon");
         claim.keep();
         Ok(Status::Accepted)
     }

@@ -1,5 +1,5 @@
-//! `msg.inbox`, `msg.show`, `msg.read`, `msg.unread` and `queue.open`: what a member reads of its mail, and the
-//! answers its queue holds it to. The staff and the answers owed are read, and each message is shaped, with the
+//! `msg.inbox`, `msg.show`, `msg.read`, `msg.unread`, `queue.open` and `queue.merge_lines`: what a member reads of
+//! its mail, the answers its queue holds it to and the merges it is asked for. The staff and the answers owed are read, and each message is shaped, with the
 //! mailroom's lock let go; under it run only the fold's reads and the read marks' append.
 
 use std::sync::Arc;
@@ -11,10 +11,10 @@ use crate::envelope::{
     EndedRoute, InboxAsk, InboxRoute, MessageId, ReadRoute, Received, ShowRoute, Unread, UnreadRoute,
 };
 use crate::members::{Reach, Staff};
-use crate::messages::record::Sent;
+use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
-use crate::queue::{Item, OpenRoute, Owing};
+use crate::queue::{Item, MergeLinesRoute, OpenRoute, Owing};
 
 /// The answers that read a member's mail, over the daemon's mailroom.
 #[derive(Clone)]
@@ -113,6 +113,18 @@ impl Answer<EndedRoute> for Reading {
         self.room.serve();
         self.deliveries.settle(asking, Seen::Ended, &self.room, self.now());
         Ok(())
+    }
+}
+
+impl Answer<MergeLinesRoute> for Reading {
+    /// The lines in the order asked, for any caller: a line names a pull request and a head, never its author's words.
+    fn answer(&self, _asking: &Asking, ids: Vec<MessageId>) -> Result<Vec<MergeLine>, Refusal> {
+        Ok(self.room.read(|mailroom| {
+            ids.into_iter()
+                .filter_map(|id| mailroom.merge_line(id))
+                .cloned()
+                .collect()
+        }))
     }
 }
 

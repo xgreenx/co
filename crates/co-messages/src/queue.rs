@@ -8,7 +8,7 @@ use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
-use crate::messages::record::{Until, Wake};
+use crate::messages::record::{MergeLine, Until, Wake};
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +164,16 @@ impl Route for OpenRoute {
     const NAME: &'static str = "queue.open";
     type Ask = ();
     type Answer = Vec<Item>;
+    const WRITES: bool = false;
+}
+
+/// `queue.merge_lines`: of the messages asked, each that is a merge line whose pull request's merge is not logged.
+pub struct MergeLinesRoute;
+
+impl Route for MergeLinesRoute {
+    const NAME: &'static str = "queue.merge_lines";
+    type Ask = Vec<MessageId>;
+    type Answer = Vec<MergeLine>;
     const WRITES: bool = false;
 }
 

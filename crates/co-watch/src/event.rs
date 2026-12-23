@@ -2,7 +2,7 @@
 
 use crate::hook::{Delivery, Kind};
 use co_core::daemon::Route;
-use co_core::{MemberName, Refusal, Repo, Sha};
+use co_core::{MemberName, PullRequestRef, Refusal, Repo, Sha};
 use co_messages::envelope::MessageId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -39,12 +39,12 @@ pub enum WatchEvent {
     Message(MessageId),
 }
 
-/// What the webhook listener keeps from a signed delivery: its id, its kind, and the repository, number and commit it
-/// names. The daemon reads every fact from GitHub; nothing here is trusted beyond naming what to read.
+/// News of GitHub: what the webhook listener keeps from a signed delivery, or what a co command that changed a pull
+/// request tells, its kind and the repository, number and commit it names. The daemon reads every fact from GitHub; nothing here is trusted beyond naming what to read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHubEvent {
-    /// `X-GitHub-Delivery`, for dedupe.
-    pub delivery: Delivery,
+    /// `X-GitHub-Delivery`, for dedupe; none from a co command.
+    pub delivery: Option<Delivery>,
     /// `X-GitHub-Event`.
     pub kind: Kind,
     /// The repository.
@@ -53,6 +53,19 @@ pub struct GitHubEvent {
     pub number: Option<u64>,
     /// The head commit, when the event has one.
     pub head: Option<Sha>,
+}
+
+impl GitHubEvent {
+    /// The news that `pr` merged at `head`, from the command that merged it.
+    pub fn merged(pr: &PullRequestRef, head: &Sha) -> GitHubEvent {
+        GitHubEvent {
+            delivery: None,
+            kind: Kind::PullRequest,
+            repo: pr.repo.clone(),
+            number: Some(pr.number),
+            head: Some(head.clone()),
+        }
+    }
 }
 
 /// A deadline the watcher keeps: what nothing announces.
@@ -74,7 +87,7 @@ pub trait Source: Send {
     fn run(self: Box<Self>, events: Sender<WatchEvent>) -> Result<(), Refusal>;
 }
 
-/// `watch.github`: the webhook listener hands the daemon one checked delivery.
+/// `watch.github`: the webhook listener hands the daemon one checked delivery, or `co pr merge` the merge it made.
 pub struct GitHubRoute;
 
 impl Route for GitHubRoute {
