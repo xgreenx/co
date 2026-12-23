@@ -312,8 +312,14 @@ impl Env {
             .get(OsStr::new("PATH"))
             .cloned()
             .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
+        let mut kept = OsString::new();
         let dirs = env::split_paths(&path).filter(|d| !["gh", "git"].iter().any(|t| d.join(t).is_shim()));
-        let kept = env::join_paths(dirs).expect("a folder of a split PATH holds no separator");
+        for (n, dir) in dirs.enumerate() {
+            if n > 0 {
+                kept.push(":");
+            }
+            kept.push(dir);
+        }
         self.0.insert(OsString::from("PATH"), kept);
         self
     }
