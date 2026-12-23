@@ -549,7 +549,7 @@ impl GitHub for Gh {
     fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
         let head = head.to_string();
         let texts = [("owner", repo.owner()), ("name", repo.name()), ("head", head.as_str())];
-        let answer: MergedAnswer = self.api.graphql(MERGED, &texts)?;
+        let answer: MergedAnswer = self.api.of(repo).graphql(MERGED, &texts)?;
         let found = answer
             .repository
             .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })?;
