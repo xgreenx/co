@@ -58,7 +58,7 @@ echo "$PWD $*" > "$SETTINGS.argv"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; exit ;; settings) [ -z "$UNREAD" ] || { echo "$UNREAD" >\&2; exit 1; }; printf "limits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; exit ;; settings) [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "limits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
   "$CO_TREE" > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
@@ -1209,7 +1209,10 @@ fn prunes_staging_files_and_leaves_other_files_alone() {
 
     checkout.update(&[]);
 
-    assert_eq!(checkout.names(".co-"), [".co-update.lock".to_owned()].into());
+    assert_eq!(
+        checkout.names(".co-"),
+        [".co-settings".to_owned(), ".co-update.lock".to_owned()].into()
+    );
     fs::write(checkout.bin.join("co-notes"), "a member's file").expect("a file");
     fs::write(checkout.bin.join("co-cafe"), "a hex name too short for a tree").expect("a file");
     checkout.commit("two");
