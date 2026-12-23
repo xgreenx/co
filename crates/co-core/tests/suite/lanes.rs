@@ -26,7 +26,7 @@ fn lanes() -> Lanes {
 }
 
 fn words(line: &str) -> Vec<String> {
-    line.split(' ').map(str::to_owned).collect()
+    line.split_whitespace().map(str::to_owned).collect()
 }
 
 #[test]
