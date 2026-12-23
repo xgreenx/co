@@ -35,7 +35,7 @@ struct Machine {
 
 impl CommandRunner for Machine {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
-        let (code, stdout) = match command.argv[0].as_str() {
+        let (code, stdout) = match command.argv()[0].as_str() {
             "lsof" => {
                 let go = self.go.lock().expect("one look at a time");
                 go.recv_timeout(Duration::from_secs(30)).expect("the test's go");
@@ -45,7 +45,7 @@ impl CommandRunner for Machine {
             _ => return System::default().run(command),
         };
         Ok(Done {
-            program: command.argv[0].clone(),
+            program: command.argv()[0].clone(),
             code: Some(code),
             signal: None,
             stdout: stdout.into(),
