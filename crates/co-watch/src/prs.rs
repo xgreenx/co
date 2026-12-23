@@ -192,7 +192,7 @@ impl Kept {
         let old = now.duration_since(self.asked).unsigned_abs() >= PERIOD;
         match &self.told {
             // CI may have been heard while the read that found it ended was in flight.
-            Some(told) if told.standing.state != PrState::Open => self.moved.filter(|&moved| moved == Extent::Whole),
+            Some(told) if told.standing.state != PrState::Open => self.moved,
             _ if old => Some(Extent::Whole),
             Some(_) => self.moved,
             None => self.moved.map(|_| Extent::Whole),
