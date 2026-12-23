@@ -1,6 +1,7 @@
 // What a look of the space is made of. The space knows no more of it than this.
 
 /** @import { Group, Object3D, PerspectiveCamera, WebGLRenderer } from 'three' */
+/** @import { Flier } from './members.js' */
 /** @import { Touch } from './touch.js' */
 
 /**
@@ -31,13 +32,42 @@
  * @property {() => void} close
  */
 
+/** @typedef {Flier & { kind?: string }} Drawn kind: the creature the company gives its role, if any */
+
+/**
+ * @typedef {object} Flock the members as they fly
+ * @property {Object3D} object
+ * @property {() => Promise<void>} [paint] what is made once, before the first picture
+ * @property {(fliers: Drawn[], eye: PerspectiveCamera, height: number, seconds: number) => number[]} frame height: of the
+ *   screen in px. It answers how far below its place each flier reaches on the screen, in the space's own length
+ * @property {() => void} close
+ */
+
+/** @typedef {{ at: { x: number, y: number, z: number }, radius: number, since: number, seed: number }} Pod at: the middle
+ *   of its planet; since: when it left, in the seconds of `frame`; seed: 0 to 1, picks its way */
+
+/**
+ * @typedef {object} Pods each leaves a planet, flies round it and falls into it as light
+ * @property {Object3D} object
+ * @property {number} lasts seconds from the start until nothing of it is left
+ * @property {(all: Pod[], size: number, height: number, seconds: number) => void} frame size: half of a pod's length;
+ *   height: of the screen in px
+ * @property {() => void} close
+ */
+
 /**
  * @typedef {object} Look
  * @property {(of: { radius: number, seed: number }) => Planet} planet
  * @property {() => Far} far whole up to `FULL` px of radius, gone at `GONE`
  * @property {(of: { radius: number }) => Sky} sky
+ * @property {() => Flock} flock
+ * @property {() => Pods} pods
  */
 
 /** From this radius on the screen a planet is drawn itself; at `GONE` its light from far has given way to it. */
 export const FULL = 5
 export const GONE = 12
+/** Half of a member's length; a planet's radius is 10. */
+export const MEMBER = 1.2
+/** Half of a pod's length. */
+export const POD = 0.55

@@ -15,12 +15,11 @@ use co_run::{End, Entry, Files, Out, Place, Runs, Seen, State, Stop, Turn, What}
 use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::Store;
 use co_watch::kernel::Kernel;
+use co_watch::runqueue::{Asked, Said};
 use jiff::Timestamp;
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
-/// The queue's folder, among the members' clones.
-const RUNS: &str = "runs";
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
 
@@ -176,7 +175,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     fn of(company: &'c Company<'e>) -> Result<Queue<'c, 'e>, Refusal> {
         Ok(Queue {
             company,
-            runs: Runs::at(company.home()?.work().join(RUNS))?,
+            runs: Runs::home(company.home()?)?,
         })
     }
 
@@ -195,6 +194,33 @@ impl<'c, 'e> Queue<'c, 'e> {
         place.hand_to(command.args(["run", TURN]).arg(entry))
     }
 
+    /// What GitHub's jobs say of the run; none where only this machine answers it, as it does a run that goes alone: its
+    /// result is this machine's time.
+    fn github(&self, what: &What) -> Result<Option<Said>, Refusal> {
+        if what.alone {
+            return Ok(None);
+        }
+        let (Some(repo), None) = (&what.repo, &what.mac) else {
+            return Ok(None);
+        };
+        let lanes = self.company.build().lanes()?;
+        let Some(ci) = lanes.ci(repo, &what.command) else {
+            return Ok(None);
+        };
+        let Some(commit) = what.committed()? else {
+            return Ok(Some(Said::Unseen));
+        };
+        let command = &what.command;
+        let asked = Asked {
+            ci,
+            repo,
+            commit,
+            command,
+        };
+        let said = asked.said(&self.company.github()?);
+        said.map(Some).map_err(|error| Refusal::new(error.to_string()))
+    }
+
     /// The script that starts the runs of `repo`, in the company's main checkout.
     fn script(&self, repo: Option<&Repo>) -> Result<Option<PathBuf>, Refusal> {
         let lanes = self.company.build().lanes()?;
@@ -202,6 +228,32 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(None);
         };
         Ok(Some(self.company.main_checkout()?.join(script)))
+    }
+}
+
+/// The line on GitHub under a run that was added; nothing where only this machine answers it.
+struct Told(Result<Option<Said>, Refusal>);
+
+impl fmt::Display for Told {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Ok(None) => Ok(()),
+            Ok(Some(Said::Answered(answer))) => writeln!(f, "{answer}"),
+            Ok(Some(Said::Going(run))) => {
+                writeln!(
+                    f,
+                    "GitHub tests this commit, merged into its base, now; its answer ends this run if it comes before the turn: {run}"
+                )
+            }
+            Ok(Some(Said::Red { run, jobs })) => writeln!(f, "GitHub's jobs failed: {}: {run}", jobs.join(", ")),
+            Ok(Some(Said::Silent(run))) => writeln!(f, "GitHub's jobs gave no answer to it: {run}"),
+            Ok(Some(Said::Unseen)) => {
+                f.write_str(
+                    "GitHub has not tested these files: commit them and push a draft pull request; its answer ends this run if it comes before the turn\n",
+                )
+            }
+            Err(error) => writeln!(f, "GitHub did not say whether it tested these files: {error}"),
+        }
     }
 }
 
@@ -218,7 +270,7 @@ impl AddArgs {
             Some(_) => files.clone.clone(),
             None => files.clone.join(&files.folder),
         };
-        let id = queue.start(What {
+        let what = What {
             owner: Caller::of(queue.company)?.name,
             task: self.task,
             repo: files.repo,
@@ -232,10 +284,19 @@ impl AddArgs {
             alone: front.is_some_and(|front| front.alone),
             mac: self.mac,
             until: None,
-        })?;
+        };
+        let github = match queue.github(&what) {
+            Ok(Some(Said::Answered(answer))) => {
+                return Ok(format!(
+                    "not queued: {answer}\n`--mac \"<why>\"` runs them here all the same\n"
+                ));
+            }
+            said => Told(said).to_string(),
+        };
+        let id = queue.start(what)?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n",
+            "run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n{github}",
             starts.display(),
             log.display()
         ))
@@ -385,6 +446,14 @@ impl TurnArgs {
         };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
         if turn.wait(&stop, &SystemClock)? {
+            match queue.github(&what) {
+                Ok(Some(Said::Answered(answer))) => {
+                    turn.answered(answer.to_string(), &SystemClock)?;
+                    return Ok(ExitCode::SUCCESS);
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "co run: GitHub's answer did not read, so the command runs"),
+            }
             turn.run(queue.script(what.repo.as_ref())?, &SystemClock)?;
         }
         Ok(ExitCode::SUCCESS)

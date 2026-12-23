@@ -10,8 +10,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Refusal, Replace as _};
+use co_core::{At, Home, Refusal, Replace as _};
 use co_sys::NewSession as _;
+use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Serialize;
@@ -24,6 +25,10 @@ use crate::entry::{Entry, Out, State, VERSION, What};
 const ORDER: &str = "order";
 /// How long a run told to end has before it is killed.
 const GRACE: Duration = Duration::from_secs(10);
+/// How long the files of a run that is over stay.
+const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// The queue's folder, among the members' clones.
+const FOLDER: &str = "runs";
 
 /// Why the queue gave no answer.
 #[derive(Debug, thiserror::Error)]
@@ -115,6 +120,11 @@ impl Order {
 }
 
 impl Runs {
+    /// The machine's queue, under the members' work folder of `home`.
+    pub fn home(home: &Home) -> Result<Runs, RunsError> {
+        Runs::at(home.work().join(FOLDER))
+    }
+
     /// The queue in `folder`, which is made, for its owner alone, where it is missing.
     pub fn at(folder: impl Into<PathBuf>) -> Result<Runs, RunsError> {
         let folder = folder.into();
@@ -124,6 +134,11 @@ impl Runs {
             .create(&folder)
             .map_err(RunsError::io(&folder))?;
         Ok(Runs { folder })
+    }
+
+    /// The folder, where each change of a run's stand but its death changes a file.
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     fn file(&self, id: u64, kind: &str) -> PathBuf {
@@ -166,6 +181,7 @@ impl Runs {
     /// A place at the end of the queue, or ahead of those that wait where the run has a reason for it.
     pub fn add(&self, what: What, added: At) -> Result<Place, RunsError> {
         let mut order = self.order()?;
+        self.prune(added);
         let highest = self.ids()?.last().copied().unwrap_or(0);
         let id = order.next(highest).map_err(RunsError::io(&self.folder.join(ORDER)))?;
         let lock = Runs::locked(&self.file(id, "lock"))?;
@@ -182,6 +198,32 @@ impl Runs {
         };
         self.write(&entry)?;
         Ok(Place { entry, lock, log })
+    }
+
+    /// Removes the files of each run that was over [`KEPT`] before `now`; one that does not go is left for the next add.
+    fn prune(&self, now: At) {
+        for id in self.ids().unwrap_or_default() {
+            if let Err(error) = self.forget(id, now) {
+                tracing::warn!(id, %error, "co_run::runs::Runs::prune: a run's files stay");
+            }
+        }
+    }
+
+    fn forget(&self, id: u64, now: At) -> Result<(), RunsError> {
+        let Seen { entry, state, alive } = self.one(id)?;
+        let last = Timestamp::from(entry.ended.or(entry.started).unwrap_or(entry.added));
+        if state.open() || alive || Timestamp::from(now).duration_since(last) < KEPT {
+            return Ok(());
+        }
+        // Its own file goes last: it is what the folder lists a run by.
+        for kind in ["log", "build", "out", "lock", "json"] {
+            let path = self.file(id, kind);
+            match fs::remove_file(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(RunsError::io(&path)(error)),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn write(&self, entry: &Entry) -> Result<(), RunsError> {

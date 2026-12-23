@@ -246,6 +246,16 @@ pub struct LastRows {
 pub struct Moved {
     /// The orbit it stands on since.
     pub to: Orbit,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
+}
+
+/// The owner took back the task's first move: it stands on no orbit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unplaced {
+    /// The owner's word that says so.
+    pub word: WordId,
 }
 
 /// The owner paused the task: nothing new starts in it.
@@ -270,6 +280,9 @@ pub struct MergesWithoutOwner {
     /// The owner's decision that it was set on, if one was named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<DecisionId>,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
 }
 
 /// A Claude session joined the task.
@@ -857,6 +870,7 @@ bodies! {
     Moved => "moved",
     Paused => "paused",
     Resumed => "resumed",
+    Unplaced => "unplaced",
     MergesWithoutOwner => "merges-without-owner",
 }
 

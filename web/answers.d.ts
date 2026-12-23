@@ -14,6 +14,10 @@ export interface Task {
   /** What it is for: its first sentence. */
   goal: string | null
   step: Step
+  /** Since when the owner has it paused; none while it goes on. */
+  paused: string | null
+  /** Whether its pull requests merge without the owner. */
+  merges_without_owner: boolean
   /** Its priority; none until somebody has placed it. */
   orbit: Orbit | null
   /** Since when it is on that orbit. */
@@ -25,6 +29,8 @@ export interface Task {
   /** The task's own that hold, the newest first. */
   decisions: Decision[]
   blockers: Blocker[]
+  /** When its log last grew. */
+  last: string
 }
 
 /** A priority. */
@@ -288,11 +294,16 @@ export interface Trigger {
 /** `page.day`: what happened in the tasks, oldest first. */
 export interface Day {
   events: Happened[]
+  /** The title of each task they name, an ended one too; one that may not be shown is missing. */
+  titles: Record<string, string>
   /** The `since` that goes on where this answer ends; none when it holds the last event. */
   next: string | null
   /** How many tasks have a log that cannot be read. */
   unread: number
 }
+
+/** The days of one absence as one, read up to `until`. */
+export type Missed = Day & { until: string }
 
 /** One event of a task; `by` is none for a session without a name. */
 export type Happened = { at: string; task: string; by: string | null } & (
@@ -376,8 +387,45 @@ export interface Parts {
   /** The messages, and since when they are counted. */
   traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
+  /** What happened since the visit before this one. */
+  missed?: Missed | null
   notes?: Notes | null
   roles?: Roles | null
+  wishes?: Wishes | null
+  look?: PageLook | null
+}
+
+/** `page.wishes`: what the owner wished for, in the list's order. */
+export interface Wishes {
+  wishes: Wish[]
+  /** How many plans that a wish names can't be read; such a wish keeps its written state. */
+  unread: number
+}
+
+export interface Wish {
+  number: number | null
+  /** An action is something the owner does on the page. */
+  kind: 'action' | 'wish'
+  /** The heading it stands under. */
+  section: string | null
+  wish: string
+  what: string | null
+  /** When the owner said it, in the list's words. */
+  said: string | null
+  /** How far it is, in the list's words; a dropped one says why. */
+  state: string
+  /** The list's own state, where the rows say otherwise; the same as `state` where every row is done. */
+  written: string | null
+  rows: { task: string; row: string; state: 'waiting' | 'held' | 'done' | 'dropped' }[]
+  /** The rows the list names and no plan has. */
+  lost: { task: string; row: string }[]
+  prs: Pick<TaskPr, 'owner' | 'repo' | 'number'>[]
+}
+
+/** `page.look`: how the page draws the company. The page looks each word up in a list of its own. */
+export interface PageLook {
+  /** The kind of creature the members of a role are, by role. */
+  creatures: Record<string, string>
 }
 
 /** `page.roles`: how each role is set up, in the company's order. */
@@ -431,9 +479,17 @@ export interface RoleReview {
   paths: { repo: string; globs: string[] }[]
 }
 
+/** What the members do now: the day goes back a minute, the messages half an hour. */
+export interface Life {
+  day?: Day | null
+  moves?: Moves | null
+}
+
 /** One way to draw the tasks. */
 export interface Shape {
   update(parts: Parts): void
+  /** Where it shows the members, each new answer on what they do. */
+  live?(life: Life): void
   close(): void
 }
 

@@ -3,6 +3,7 @@
 mod day;
 mod decisions;
 mod follow;
+mod look;
 mod members;
 mod notes;
 mod parts;

@@ -48,6 +48,8 @@
 :root[data-theme="light"] { --liquid: 34%; --glow: 14%; }
 
 *, ::before, ::after { box-sizing: border-box; }
+/* A bar that comes only when the page grows would move what the pointer is on. */
+:root { overflow-y: scroll; }
 body {
   margin: 0;
   color: var(--ink);
