@@ -7,7 +7,8 @@ use co_core::daemon::Serves as _;
 use co_core::{Build, Config, Effort, Line, MemberName, Passage};
 use co_fixtures::github::Repo as _;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES};
-use co_page::roles::{ALWAYS, ChangePr, PromptPart, RoleSetup, RoleSetups, Setups};
+use co_page::link::PrLink;
+use co_page::roles::{ALWAYS, PromptPart, RoleSetup, RoleSetups, Setups};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::CURRENT;
 
@@ -252,7 +253,7 @@ fn a_change_says_what_it_does_and_where_it_came_from() {
         (subject, changed.pr)
     };
     let pr = |number| {
-        Some(ChangePr {
+        Some(PrLink {
             owner: "acme".into(),
             repo: "shop".into(),
             number,

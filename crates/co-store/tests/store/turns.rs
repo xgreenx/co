@@ -3,6 +3,7 @@
 //! last verdict reach; and a manager's handover. Each case writes the events the company's commands write.
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -14,7 +15,7 @@ use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_github::{Carry, Known};
 use co_store::roster::{Directory, Roster, Seating, Session};
-use co_store::task::{NoCarry, SinceSize, Task, Turn, Who};
+use co_store::task::{Carries, NoCarry, SinceSize, Task, Turn, Who};
 
 const REPO: &str = "ada/company";
 const URL: &str = "https://github.com/ada/company/pull/9";
@@ -1186,4 +1187,75 @@ fn ballots_fail_while_github_does_not_tell_whether_an_earlier_verdict_counts() {
     let mut carry = Carry::new(&github, Known::new(suite.root()), Carry::monotonic());
     let ballots = case.task().turns(&mut carry).ballots(URL, Some(HEAD), None).map(|_| ());
     ballots.expect_err("GitHub told no base");
+}
+
+/// A carry of a PR whose base branch holds the base of no verdict, or, with `moved`, one whose base moved away
+/// after the verdicts at [`FIRST`].
+struct OtherBase {
+    moved: bool,
+}
+
+impl Carries for OtherBase {
+    type Error = Infallible;
+
+    fn heads(&mut self, _url: &str, _sha: &str) -> Result<Vec<String>, Infallible> {
+        Ok(Vec::new())
+    }
+
+    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(false)
+    }
+
+    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(self.moved)
+    }
+
+    fn reads_on(&mut self, _url: &str, before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+        Ok(!(self.moved && before.sha.as_deref() == Some(FIRST)))
+    }
+
+    fn hold(&mut self, _held: bool) {}
+
+    fn expect(&mut self, _urls: &[&str]) {}
+}
+
+/// An approve counts on the base it was read on; a `changes` stands whatever the base. Break: leave `on_base` out of
+/// `Turns::ballots`, or ask it of each verdict.
+#[test]
+fn an_approve_given_on_another_base_does_not_count_and_a_changes_does() {
+    let mut case = Case::new();
+    case.review("developer", HEAD, Decision::Approve);
+    case.review("security-auditor", HEAD, Decision::Changes);
+    let task = case.task();
+    let roles =
+        |ballots: IndexMap<(&str, &str), &Verdict>| ballots.into_values().map(|v| v.role.clone()).collect::<Vec<_>>();
+    let mut carry = NoCarry;
+    let Ok(all) = task.turns(&mut carry).ballots(URL, Some(HEAD), None);
+    assert_eq!(roles(all), ["developer", "security-auditor"]);
+    let mut carry = OtherBase { moved: false };
+    let Ok(left) = task.turns(&mut carry).ballots(URL, Some(HEAD), None);
+    assert_eq!(roles(left), ["security-auditor"]);
+}
+
+/// A since-read's approve rests on the whole read it goes on from, each step on a base that holds the last one's; a
+/// `changes` stands whatever they were. Break: leave `reads_on` out of `Turns::ballots`, ask it of the last step alone,
+/// or keep the steps past a whole read.
+#[test]
+fn an_approve_since_a_verdict_on_another_base_does_not_count_until_the_whole_is_read() {
+    let standing = |case: &Case| {
+        let mut carry = OtherBase { moved: true };
+        let task = case.task();
+        let Ok(ballots) = task.turns(&mut carry).ballots(URL, Some(SECOND), None);
+        ballots.into_values().map(|v| v.decision).collect::<Vec<_>>()
+    };
+    let mut case = Case::since();
+    case.typed("peer", SECOND, Decision::Approve, Some((FIRST, 1)));
+    assert_eq!(standing(&case), []);
+    case.typed("peer", SECOND, Decision::Approve, Some((SECOND, 1)));
+    assert_eq!(standing(&case), [], "the step before the last one left the base");
+    case.typed("peer", SECOND, Decision::Changes, Some((SECOND, 1)));
+    assert_eq!(standing(&case), [Decision::Changes]);
+    case.typed("peer", SECOND, Decision::Approve, None);
+    case.typed("peer", SECOND, Decision::Approve, Some((SECOND, 1)));
+    assert_eq!(standing(&case), [Decision::Approve]);
 }

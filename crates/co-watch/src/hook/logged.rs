@@ -3,7 +3,7 @@
 
 use crate::hook::notices::{Notify, Untold};
 use co_messages::messages::record::Wake;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Where the watcher's notices go, and the members each text was told to: those its log held when first looked at, and
@@ -38,6 +38,12 @@ impl Logged {
     /// Whether any member was told a text that opens with `opening`. Untold when the log did not read.
     pub(crate) fn opened(&mut self, opening: &str) -> Result<bool, Untold> {
         Ok(self.told()?.keys().any(|text| text.starts_with(opening)))
+    }
+
+    /// The members told a text that opens with `opening`. Untold when the log did not read.
+    pub(crate) fn told_opening(&mut self, opening: &str) -> Result<BTreeSet<String>, Untold> {
+        let told = self.told()?.iter().filter(|(text, _)| text.starts_with(opening));
+        Ok(told.flat_map(|(_, to)| to.iter().cloned()).collect())
     }
 
     /// Tells `member` `text`, which reaches its session as `wake` says, unless it was told. Untold when the log did
