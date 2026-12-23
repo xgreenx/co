@@ -23,10 +23,11 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# tempfile: the folder a run's artifact is unpacked into.
+tempfile.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

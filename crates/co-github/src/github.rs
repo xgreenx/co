@@ -94,6 +94,8 @@ pub trait GitHub {
     fn job_log(&self, repo: &Repo, job: u64) -> Result<String>;
     /// The newest runs of a workflow file that `event` started, on `branch` where named, newest first.
     fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>>;
+    /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.
+    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>>;
     /// A file's text at a ref; None when the ref's commit has no such file.

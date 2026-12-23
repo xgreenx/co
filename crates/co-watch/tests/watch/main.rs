@@ -27,5 +27,6 @@ mod runs;
 mod safeguards;
 mod state;
 mod storelink;
+mod versions;
 mod watcher;
 mod weekly;
