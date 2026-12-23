@@ -100,7 +100,7 @@ impl Desk {
             Some(tasks) => (PathBuf::from(tasks), Session::from_env(env, None).map_err(unnamed)?),
             None => {
                 Company::serves_one()?;
-                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+                let user = Company::user_home()?;
                 let session = Session::of_process(&user).map_err(unnamed)?;
                 let main = build
                     .main_checkout(&System::default())
@@ -114,7 +114,7 @@ impl Desk {
             .map_err(|e| Refusal::new(e.to_string()))?;
         let home = match var("HOME") {
             Some(home) => Home::at(home),
-            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?,
+            None => Company::user_home()?,
         };
         Ok(Desk {
             tasks,

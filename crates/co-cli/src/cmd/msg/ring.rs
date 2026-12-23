@@ -304,7 +304,7 @@ impl Machine {
 
     /// Claude Code's projects folder under `home`, which holds each conversation's transcript.
     fn projects(home: &Home) -> PathBuf {
-        home.claude_sessions().with_file_name("projects")
+        home.claude_projects()
     }
 
     /// The transcript files of `conversation`, one per project folder it is in.

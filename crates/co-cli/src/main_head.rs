@@ -7,7 +7,7 @@ use co_core::{Command, CommandRunner, Env, GitDir, Refusal, System};
 use co_github::github::gh::ORIGIN_MAIN;
 use co_github::{Gh, GitHub};
 
-/// How long the fetch of main's head may take, as Python's.
+/// How long the fetch of main's head may take.
 const FETCH: Duration = Duration::from_secs(60);
 
 /// origin's main in the main checkout, read with the real git and gh.
@@ -58,7 +58,9 @@ impl<'m> MainHead<'m> {
                     "cannot fetch origin main: {e}; fetch it, or pass --pin <commit>"
                 ))
             })?;
-        self.gh.commit(self.main, ORIGIN_MAIN).ok().flatten().ok_or_else(|| {
+        let head = self.gh.commit(self.main, ORIGIN_MAIN);
+        let head = head.inspect_err(|error| tracing::warn!(%error, "origin/main does not read"));
+        head.ok().flatten().ok_or_else(|| {
             Refusal::new("origin/main is unreadable in the main checkout: fetch it, or pass --pin <commit>")
         })
     }

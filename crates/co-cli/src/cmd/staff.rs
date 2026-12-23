@@ -9,8 +9,8 @@ use co_adapters::config::HarnessToml;
 use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, Unanswered};
 use co_core::{
-    Build, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal, SessionRecords,
-    StaffRoute, Unwound,
+    Build, Clock, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal,
+    SessionRecords, StaffRoute, Unwound,
 };
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
 use co_messages::queue::{Item, QueueCheck, Stop};
@@ -270,6 +270,8 @@ struct Words<'w> {
     directory: Directory,
     /// The prompts typed into the manager's current conversation, oldest first.
     typed: Vec<Prompted>,
+    /// What stamps the change.
+    clock: Arc<dyn Clock + Send + Sync>,
     /// The hearing over the store, the session records and the transcripts, which tells a member's stop.
     hearing: StoreHearing,
 }
@@ -309,6 +311,7 @@ impl<'w> Words<'w> {
             store,
             directory,
             typed,
+            clock: company.clock(),
             hearing,
         })
     }
@@ -327,7 +330,7 @@ impl<'w> Words<'w> {
         self.store
             .log(FOLDER, kind, |log| {
                 let roster: Roster = log.parse()?;
-                let change = make(&roster, &self.typed, Timestamp::now())?;
+                let change = make(&roster, &self.typed, self.clock.now())?;
                 let line = Change::from(change.clone()).line()?;
                 made = Some(change);
                 Ok::<_, LedgerError>(vec![line])
