@@ -99,6 +99,7 @@ impl NotChanged {
             NotChanged::Closed(_)
             | NotChanged::Idle(_)
             | NotChanged::Since { .. }
+            | NotChanged::Lift(_)
             | NotChanged::Word(NotSaid::Gone(_)) => false,
             NotChanged::Word(_)
             | NotChanged::Roster(_)

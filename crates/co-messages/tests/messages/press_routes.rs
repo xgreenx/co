@@ -1,5 +1,6 @@
 //! A press as the daemon takes it: whose pass starts something, and what a browser that is taken out leaves behind.
 
+use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
@@ -9,6 +10,8 @@ use co_messages::button::{Sent, Stand};
 use co_messages::door::Pass;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::{Asked, Form, Word, Worded};
+use co_store::roster::{FOLDER as STAFF, Roster};
+use co_store::store::CURRENT;
 
 use crate::door::{BOSS, Desk, asking, label};
 use crate::press_list::{Page, done, pages, runs};
@@ -183,18 +186,38 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     }
 }
 
-/// Break: write it down, and the page says that all work stops while it goes on.
+/// Breaks: say that all work stops before the staff log holds the stop; or take a log that does not read for an answer.
 #[test]
-fn what_the_program_cannot_do_yet_is_refused() {
+fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
     let office = Office::new();
     let (_, press, _) = office.desk.inside("Safari");
-    let word = Word::Stop;
-    let became = office.takes(&press, Sent::Ask { word: word.clone() });
-    assert!(matches!(became, Some(Became::Word(Worded::Refused(_)))), "{became:?}");
-    let asked = office.post.mail.words.ask(word.clone()).expect("a sentence");
-    let became = office.takes(&press, form(&asked, 1, word));
-    assert!(matches!(became, Some(Became::Word(Worded::Refused(_)))), "{became:?}");
-    assert_eq!(office.post.mail.words.all().expect("the words"), []);
+    let words = &office.post.mail.words;
+    let pressed = |number, word: Word| {
+        let asked = words.ask(word.clone()).expect("a sentence");
+        office.takes(&press, form(&asked, number, word))
+    };
+    let log = office.post.tasks.root().join(STAFF).join(CURRENT);
+    let held = || Roster::of(office.post.tasks.store()).map(|roster| roster.hold.is_some());
+
+    fs::create_dir_all(log.parent().expect("a folder")).expect("the staff's folder");
+    fs::write(&log, "{}\n{}\n").expect("a log that does not read");
+    let became = pressed(1, Word::Stop);
+    let Some(Became::Word(Worded::Refused(why))) = &became else {
+        panic!("not refused: {became:?}")
+    };
+    assert!(why.contains("not done yet"), "{why}");
+
+    fs::write(&log, "").expect("a log that reads again");
+    office.presses().tend();
+    assert!(held().expect("the staff log"));
+
+    let became = pressed(2, Word::GoOn);
+    assert!(matches!(became, Some(Became::Word(Worded::Said { .. }))), "{became:?}");
+    assert!(!held().expect("the staff log"));
+
+    let became = pressed(3, Word::Stop);
+    assert!(matches!(became, Some(Became::Word(Worded::Said { .. }))), "{became:?}");
+    assert!(held().expect("the staff log"));
 }
 
 /// Breaks: answer the word without its change, and the page says "paused" of a task that goes on; or tell nobody.

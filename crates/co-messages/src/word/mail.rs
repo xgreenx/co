@@ -41,22 +41,17 @@ struct Letter<'a> {
 impl WordMail {
     /// The sentence of `word`, for the owner to read.
     pub fn ask(&self, word: &Word) -> Worded {
-        WordMail::carried(word)
-            .and_then(|()| self.words.ask(word.clone()).map_err(|e| e.to_string()))
-            .map_or_else(Worded::Refused, Worded::Ask)
+        self.words
+            .ask(word.clone())
+            .map_or_else(|e| Worded::Refused(e.to_string()), Worded::Ask)
     }
 
     /// Writes down the word that the owner sent from `browser`, changes what it says, and sends it to who reads it. One
     /// that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it.
     pub fn say(&self, browser: &str, Form { form, word, mark }: &Form) -> Worded {
-        let said = WordMail::carried(word).and_then(|()| {
-            self.words
-                .say(browser, form.clone(), mark, word.clone())
-                .map_err(|e| e.to_string())
-        });
-        let said = match said {
+        let said = match self.words.say(browser, form.clone(), mark, word.clone()) {
             Ok(said) => said,
-            Err(why) => return Worded::Refused(why),
+            Err(why) => return Worded::Refused(why.to_string()),
         };
         let done = self.changes().apply(&said);
         let answer = match &done {
@@ -86,14 +81,6 @@ impl WordMail {
         }
     }
 
-    /// Refuses a word that the program itself has to carry out: the page would call it done while nothing changes.
-    fn carried(word: &Word) -> Result<(), String> {
-        match word {
-            Word::Stop => Err("co can't do this from the page yet: nothing has changed. Tell the manager.".to_owned()),
-            _ => Ok(()),
-        }
-    }
-
     /// Carries out each word that has no message, such as one written down as the daemon ended, and logs its messages.
     /// One that fails holds up no other, and is tried again with the next call.
     pub fn deliver(&self) -> Result<(), Refusal> {
@@ -112,7 +99,9 @@ impl WordMail {
                 self.pause.tell(said, &task)?;
                 self.send(said, &said.sentence)
             }
-            Ok(Applied::Nothing | Applied::Item(_) | Applied::Builds { .. }) => self.send(said, &said.sentence),
+            Ok(Applied::Nothing | Applied::Item(_) | Applied::Work { .. } | Applied::Builds { .. }) => {
+                self.send(said, &said.sentence)
+            }
             Err(why) if why.passes() => Err(why.into()),
             Err(why) => self.send(said, &format!("{} That changed nothing: {why}.", said.sentence)),
         }
