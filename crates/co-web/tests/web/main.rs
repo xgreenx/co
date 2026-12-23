@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
+use co_messages::button::{Sent, Stand};
 use co_messages::envelope::Seq;
+use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
@@ -603,6 +605,77 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
         assert_eq!(page.send(&request).status, "HTTP/1.1 403 Forbidden", "{from}");
     }
     assert!(company.asked::<KnockRoute>().is_empty());
+}
+
+/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; or answer a press that the daemon
+/// refused as one that is on its way.
+#[test]
+fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
+    let at = "2026-05-04T12:00:00+00:00".parse().expect("a moment");
+    let stand = Stand::Pressed { at, link: None };
+    let took = Reply::Answer(Some(Became::One(stand.clone())));
+    let company = Company::default().replies::<PressRoute>(&took);
+    let page = Page::of(company.clone());
+    let pass = "c".repeat(64);
+    let own = format!("{}Press-Pass: {pass}\r\n", cookie());
+    let mark = "e".repeat(64);
+    let end = r#"{"send":"end","list":3}"#;
+    for body in [&format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#), end] {
+        let answer = page.post("/press", &own, body);
+        assert_eq!(answer.status, "HTTP/1.1 200 OK", "{body}");
+        let became: Stand = serde_json::from_str(&answer.body).expect("where the button stands");
+        assert_eq!(became, stand);
+        let ask = FromBrowser {
+            pass: pass.clone().try_into().expect("a pass"),
+            sent: serde_json::from_str::<Sent>(body).expect("a press"),
+        };
+        assert_eq!(company.asked::<PressRoute>(), [ask]);
+    }
+
+    let twice = format!("{own}Press-Pass: {pass}\r\n");
+    for (headers, body, status) in [
+        (cookie().as_str(), end, "403 Forbidden"),
+        ("Press-Pass: abc\r\n", end, "403 Forbidden"),
+        (twice.as_str(), end, "400 Bad Request"),
+        (own.as_str(), "", "400 Bad Request"),
+        (own.as_str(), r#"{"send":"merge","item":4}"#, "400 Bad Request"),
+        (own.as_str(), r#"{"send":"end","list":3,"browser":"mine"}"#, "400 Bad Request"),
+    ] {
+        let answer = page.post("/press", headers, body);
+        assert_eq!(answer.status, format!("HTTP/1.1 {status}"), "{headers} {body}");
+    }
+    let elsewhere = format!(
+        "POST /press HTTP/1.1\r\n{OWNER}{own}Origin: https://stranger.test\r\nSec-Fetch-Site: cross-site\r\n\
+         Content-Length: {}\r\n\r\n{end}",
+        end.len()
+    );
+    assert_eq!(page.send(&elsewhere).status, "HTTP/1.1 403 Forbidden");
+    assert!(company.asked::<PressRoute>().is_empty());
+
+    for (reply, status) in [
+        (Reply::Answer(None), "403 Forbidden"),
+        (Reply::Refused("item 4 has changed".to_owned()), "502 Bad Gateway"),
+    ] {
+        let page = Page::of(Company::default().replies::<PressRoute>(&reply));
+        let answer = page.post("/press", &own, end);
+        assert_eq!(answer.status, format!("HTTP/1.1 {status}"));
+        assert!(!answer.body.contains("item 4"), "{}", answer.body);
+    }
+}
+
+/// Break: sort the numbers, or drop one that is none, and the owner reads another list than he chose.
+#[test]
+fn the_items_of_a_list_are_asked_about_in_the_order_they_were_chosen() {
+    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
+    let company = Company::default().replies::<ReadListRoute>(&refused);
+    let page = Page::of(company.clone());
+    page.get("/answers/press.ask?items=4%2C2,7");
+    assert_eq!(company.asked::<ReadListRoute>(), [[4, 2, 7]]);
+    for query in ["", "?items=", "?items=4,x", "?items=4,,2", "?items=-1", "?items=4&mark=a"] {
+        let answer = page.get(&format!("/answers/press.ask{query}"));
+        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{query}");
+    }
+    assert!(company.asked::<ReadListRoute>().is_empty());
 }
 
 /// Break: send the headers with the files alone, and a refusal can be framed or cached.

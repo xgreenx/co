@@ -95,7 +95,7 @@ fn a_browser_that_is_taken_out_starts_no_more_of_its_list() {
     assert!(office.has_ended());
     office.desk.inside("Safari");
     office.page.reads(1, done());
-    office.presses().start();
+    office.presses().tend();
     assert_eq!(office.page.started(), pages(&[1]));
 }
 
@@ -112,7 +112,7 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
             door.put_out(&asking(BOSS), &label("Safari")).expect("it is out");
         }
         office.page.reads(1, done());
-        office.presses().start();
+        office.presses().tend();
         let started: &[u32] = if out { &[1] } else { &[1, 2] };
         assert_eq!(office.page.started(), pages(started), "out: {out}");
     }

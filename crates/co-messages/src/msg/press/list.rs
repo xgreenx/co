@@ -132,7 +132,7 @@ impl Pressing {
     }
 
     /// Starts no more of the list where `is` picks the browser that pressed it.
-    pub(super) fn end_list_of(&self, is: impl FnOnce(&Browser) -> bool) {
+    pub(crate) fn end_list_of(&self, is: impl FnOnce(&Browser) -> bool) {
         let Some(kept) = self.list().filter(|kept| !kept.list.is_ended() && is(&kept.browser)) else {
             return;
         };
@@ -187,7 +187,7 @@ impl Pressing {
         Ok(kept.cloned().ok_or(NotNow::Ended)?)
     }
 
-    pub(super) fn list(&self) -> Option<KeptList> {
+    pub(crate) fn list(&self) -> Option<KeptList> {
         self.room.read(|mailroom| mailroom.list().cloned())
     }
 

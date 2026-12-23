@@ -648,6 +648,12 @@ impl Answer<LetInRoute> for Arc<Door> {
     }
 }
 
+impl Answer<PutOutRoute> for Arc<Door> {
+    fn answer(&self, asking: &Asking, ask: BrowserLabel) -> Result<BrowserIn, Refusal> {
+        Ok(self.put_out(asking, &ask)?)
+    }
+}
+
 impl Answer<DoorListRoute> for Arc<Door> {
     fn answer(&self, asking: &Asking, (): ()) -> Result<AtTheDoor, Refusal> {
         Ok(self.list(asking)?)

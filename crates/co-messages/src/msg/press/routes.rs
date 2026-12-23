@@ -75,17 +75,21 @@ pub struct Presses {
 }
 
 impl Presses {
-    /// Goes on with what the last daemon left: it reads what became of each press, and runs the list on unless its
-    /// browser was taken out.
-    pub fn start(&self) {
-        self.pressing
-            .end_list_of(|browser| !self.door.holds(browser).unwrap_or(false));
-        self.tend();
-    }
-
-    /// Reads again what became of the presses that more is to come of, then runs the list as far as that lets it go.
+    /// Goes on with what was pressed: reads again what became of each press that more is to come of, then runs the list as
+    /// far as that lets it go.
     pub fn tend(&self) {
         self.pressing.read_again();
+        self.run_list();
+    }
+
+    /// Runs the list, or ends that of a browser that was taken out since it pressed.
+    fn run_list(&self) {
+        let Some(kept) = self.pressing.list() else { return };
+        match self.door.holds(&kept.browser) {
+            Ok(true) => {}
+            Ok(false) => self.pressing.end_list_of(|browser| *browser == kept.browser),
+            Err(error) => return tracing::error!(%error, "a list waits: nobody can tell whether its browser is let in"),
+        }
         self.pressing.run_list();
     }
 
@@ -122,12 +126,12 @@ impl Presses {
 
     /// Starts `begun`, then runs the list, on a thread of its own.
     fn run(&self, begun: Option<Begun>) {
-        let pressing = self.pressing.clone();
+        let presses = self.clone();
         let run = move || {
             if let Some(begun) = begun {
                 begun.finish();
             }
-            pressing.run_list();
+            presses.run_list();
         };
         if let Err(error) = thread::Builder::new().name("press".to_owned()).spawn(run) {
             // The next look at what became of it says that it did not start.

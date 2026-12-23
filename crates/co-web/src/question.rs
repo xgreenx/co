@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route, Unanswered};
 use co_messages::envelope::Seq;
+use co_messages::msg::press::routes::ReadListRoute;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::follow::{FollowRoute, Marks};
@@ -20,6 +21,9 @@ use crate::follow::Follower;
 
 /// How long the daemon has for one answer.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
+
+/// How long it has where it reads GitHub first, for a list one item after the other.
+pub(crate) const GITHUB_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Why a question has no answer. No reason carries a word of the question or of the daemon's.
 #[derive(Clone, Copy, Debug, thiserror::Error)]
@@ -66,6 +70,8 @@ pub(crate) enum Question {
     Switches,
     /// Which parts of the page changed.
     Follow,
+    /// What to read before one press on several buttons.
+    ReadList,
 }
 
 impl Question {
@@ -78,6 +84,7 @@ impl Question {
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
             FollowRoute::NAME => Some(Question::Follow),
+            ReadListRoute::NAME => Some(Question::ReadList),
             _ => None,
         }
     }
@@ -86,20 +93,21 @@ impl Question {
     pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
         let fields = Fields::read(query)?;
         match self {
-            Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon)),
-            Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon)),
-            Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
-            Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
-            Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
+            Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon, DEADLINE)),
+            Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon, DEADLINE)),
+            Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon, DEADLINE)),
+            Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon, DEADLINE)),
+            Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon, DEADLINE)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
+            Question::ReadList => answer::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }
     }
 }
 
 /// The answer of a route that only reads.
-fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
+fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon, deadline: Duration) -> Result<String, NoAnswer> {
     const { assert!(!R::WRITES, "a page asks no route that writes") };
-    json(&daemon::ask::<R>(daemon, ask, DEADLINE).map_err(|unanswered| NoAnswer::from(&unanswered))?)
+    json(&daemon::ask::<R>(daemon, ask, deadline).map_err(|unanswered| NoAnswer::from(&unanswered))?)
 }
 
 /// What a browser reads.
@@ -151,6 +159,14 @@ impl Fields {
             quiet: self.take("quiet")?,
         };
         self.none().map(|()| Some(marks))
+    }
+
+    /// The numbers of the items a page asks about, parted by commas.
+    fn items(mut self) -> Result<Vec<u32>, NoAnswer> {
+        let items: String = self.take("items")?;
+        self.none()?;
+        let numbers = items.split(',').map(str::parse).collect::<Result<_, _>>();
+        numbers.map_err(|_| NoAnswer::Unfit)
     }
 
     /// Takes out the value of the field `name`, which has to be there.
