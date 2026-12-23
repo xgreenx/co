@@ -90,11 +90,15 @@ export interface Waits {
   blockers: OwnersBlocker[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** How many tasks have a log that cannot be read: more may wait there. */
+  unread: number
 }
 
 /** An item of the owner's list. */
 export interface Item {
   n: number
+  /** Who asks. */
+  by: string | null
   what: string
   recommend: string
   since: string
@@ -149,8 +153,11 @@ export interface Press {
 /** An open blocker to the owner. */
 export interface OwnersBlocker {
   blocker: { task: string; id: string }
+  /** Who asks. */
+  by: string | null
   what: string
-  recommend: string
+  /** None where its asker recommends none. */
+  recommend: string | null
   since: string
   details?: Details
 }
