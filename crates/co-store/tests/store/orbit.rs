@@ -38,7 +38,7 @@ fn step(name: &str) -> Body {
 /// follow, and the closed ones end it. Break: compare the ids before the places, or read a closed task's place.
 #[test]
 fn the_list_goes_by_orbit_and_a_moved_task_goes_last_on_its_own() -> Result<(), Box<dyn Error>> {
-    let mut tasks = vec![
+    let mut tasks = [
         task("T-0001", &[("10:01:00", to(Orbit::Now)), ("10:02:00", step("done"))])?,
         task("T-0002", &[])?,
         task("T-0003", &[("10:01:00", to(Orbit::Now)), ("10:04:00", to(Orbit::Now))])?,
