@@ -202,15 +202,19 @@ impl Desk {
 
     /// The daemon's `msg.held` over this desk, asked by `member` at `at` while `present` runs.
     fn route(&self, member: &'static str, present: Arc<dyn Present>, at: At) -> Served<HeldRoute, HoldNotices> {
-        let notices = HoldNotices {
+        Served::<HeldRoute, _>::of(self.told_by(present, at), Arc::new(As(member)))
+    }
+
+    /// What tells the members at `at` while `present` runs.
+    fn told_by(&self, present: Arc<dyn Present>, at: At) -> HoldNotices {
+        HoldNotices {
             room: Arc::clone(&self.room),
             staff: Arc::new(Fixed),
             store: Arc::new(Store::folder(self.folder.path().join("store"))),
             present,
             clock: Arc::new(Stopped(at)),
             turn: Mutex::new(()),
-        };
-        Served::<HeldRoute, _>::of(notices, Arc::new(As(member)))
+        }
     }
 
     /// One ask of `route`.
@@ -477,4 +481,24 @@ fn nothing_to_tell_posts_nothing() {
         Ok(None)
     );
     assert_eq!(desk.notices(), []);
+}
+
+/// Break: leave out the manager as for its own command, and it goes on working under a hold it never typed.
+#[test]
+fn a_hold_the_manager_did_not_write_reaches_the_manager_too() {
+    let desk = Desk::new();
+    desk.roster(&[HIRED, HOLD]);
+    let running = Running {
+        live: &[MANAGER, DEV],
+        waking: &[],
+    };
+    let notices = desk.told_by(Arc::new(running), now());
+    assert!(notices.tell(None).expect("the notice").is_some());
+    let heard = vec![DEV.to_owned(), MANAGER.to_owned()];
+    let told = desk.notices().into_iter().map(|(text, mut to)| {
+        to.sort();
+        (text, to)
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [(HELD.clone(), heard)]);
+    assert_eq!(notices.tell(None).expect("once"), None);
 }

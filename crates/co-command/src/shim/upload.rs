@@ -45,7 +45,13 @@ impl Upload {
         if !Upload::in_call(call) {
             return Vec::new();
         }
-        let words = call.args().iter().filter(|arg| !arg.starts_with('-'));
+        let args = call.args();
+        // Behind a bare `--` a word with a dash is a file too.
+        let (flagged, files) = args.split_at(args.iter().position(|arg| arg == "--").unwrap_or(args.len()));
+        let words = flagged
+            .iter()
+            .filter(|arg| !arg.starts_with('-'))
+            .chain(files.iter().skip(1));
         words.flat_map(|word| Upload::of(word, cwd)).collect()
     }
 

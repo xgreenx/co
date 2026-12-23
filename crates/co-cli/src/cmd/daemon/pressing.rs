@@ -4,18 +4,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
-use std::{env, fs, io, thread};
+use std::{env, fs, io, slice, thread};
 
 use co_command::ghapp::{App, AppConfig, Mint as _};
-use co_core::{Acts, ActsError, Approvals, Build, Config, Doer, Refusal, Repo, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Approvals, Build, Config, Doer, PullRequestRef, Refusal, Repo, SystemClock, WATCHER};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers, Gh, Known, Programs, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::door::Door;
+use co_messages::members::Staff as _;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
+use co_messages::queue::HeldPr;
+use co_messages::word::WordMail;
 use co_review::company::Company;
+use co_review::holds::Holds;
 use co_store::roster::Session;
 use co_store::store::Store;
 use co_watch::event::GitHubEvent;
@@ -86,6 +90,17 @@ struct LiveLooks {
     build: Build,
     store: Arc<Store>,
     known: Known,
+    room: Arc<Room>,
+}
+
+/// The holds in the daemon's own mailroom.
+struct RoomHolds<'l>(&'l LiveLooks);
+
+impl Holds for RoomHolds<'_> {
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
+        let LiveLooks { room, store, .. } = self.0;
+        Ok(room.held(&store.reach()?.directory, slice::from_ref(pr)))
+    }
 }
 
 impl Looks for LiveLooks {
@@ -99,6 +114,7 @@ impl Looks for LiveLooks {
                 claude: None,
             },
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(RoomHolds(self)),
         };
         let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         Ok(company.look_at(&self.github, Some(carry), &self.build.buttons()?, act)?)
@@ -112,9 +128,9 @@ impl Looks for LiveLooks {
 }
 
 impl Daemon {
-    /// What takes the presses of the browsers that `door` let in, for the company's daemon alone: one over a copy of the
-    /// store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub fn presses(&self, room: &Arc<Room>, github: &Arc<Gh>, door: &Arc<Door>) -> Option<Presses> {
+    /// What takes the presses and the words of the browsers that `door` let in, for the company's daemon alone: one over
+    /// a copy of the store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
+    pub fn presses(&self, room: &Arc<Room>, github: &Arc<Gh>, door: &Arc<Door>, words: WordMail) -> Option<Presses> {
         if !self.company {
             return None;
         }
@@ -126,6 +142,7 @@ impl Daemon {
             door: Arc::clone(door),
             buttons: Arc::new(KeptButtons::of(pressing.clone())),
             pressing,
+            words: Arc::new(words),
         })
     }
 
@@ -147,6 +164,7 @@ impl Daemon {
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: Known::home(&self.home),
+            room: Arc::clone(room),
         };
         Ok(Pressing {
             room: Arc::clone(room),

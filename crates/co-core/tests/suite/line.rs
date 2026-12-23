@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use co_core::{
-    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, Repo, Site, Stored, TaskId,
+    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, ProviderId, Repo, Site, Stored,
+    TaskId,
 };
 use co_fixtures::logs::Warnings;
 
@@ -453,6 +454,7 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
             asked: id(asked),
             login: id(login),
             outside: id(outside),
+            sign_in: None,
         })
     );
     for refused in [
@@ -468,6 +470,63 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
     ] {
         assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
     }
+}
+
+/// Breaks, each in turn: take `known = 0`, and whoever once signed in needs no proof; take a known browser that shows
+/// more than a new one; count the providers alone, and one provider with a passkey is refused; or take an address with a
+/// login in it, whose host is the text after the `@`.
+#[test]
+fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    const SITE: &str = "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
+                        login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n";
+    let sign_in = |new: usize, known: usize, provider: &str| {
+        let text = format!("{SITE}[site.sign_in]\nnew = {new}\nknown = {known}\n{provider}");
+        fs::write(folder.path().join("page.toml"), text).expect("the file");
+        build
+            .site()
+            .map(|site| site.expect("a site").sign_in.expect("a sign-in"))
+    };
+    let provider = |id: &str, token: &str| {
+        format!(
+            "[site.sign_in.providers.{id}]\nname = \"Example\"\nissuer = \"https://id.example\"\n\
+             authorize = \"https://id.example/o/v2/auth\"\ntoken = {token:?}\nclient = \"12-ab.id.example\"\n"
+        )
+    };
+    const TOKEN: &str = "https://id.example/token";
+    let one = provider("example", TOKEN);
+
+    let read = sign_in(2, 1, &one).expect("the settings read");
+    assert_eq!((read.new, read.known), (2, 1));
+    let vouches = &read.providers[&id::<ProviderId>("example")];
+    assert_eq!(&*vouches.token, TOKEN);
+    assert_eq!(sign_in(1, 1, "").expect("a passkey alone").providers.len(), 0);
+
+    for (new, known) in [(0, 0), (1, 0), (1, 2), (3, 1)] {
+        let refused = sign_in(new, known, &one);
+        assert!(
+            matches!(refused, Err(ConfigError::Toml { .. })),
+            "{new} {known}: {refused:?}"
+        );
+    }
+    for token in [
+        "http://id.example/token",
+        "https://",
+        "https:///token",
+        "https://id.example@other.example/token",
+        "https://id.example/token?a=b",
+        "https://id.example/to\"ken",
+        "https://id.example/to\nken",
+    ] {
+        let refused = sign_in(2, 1, &provider("example", token));
+        assert!(
+            matches!(refused, Err(ConfigError::Toml { .. })),
+            "{token:?}: {refused:?}"
+        );
+    }
+    let refused = sign_in(2, 1, &provider("Example", TOKEN));
+    assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
 }
 
 /// Without its list the page shows nothing. Break: read a missing file as an empty list.
