@@ -499,7 +499,8 @@ impl Config {
     }
 
     /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit, and with
-    /// `routing`, the text of that commit's routing.toml, which says what each path needs.
+    /// `routing`, the text of that commit's routing.toml: the paths of an importance, and which reviews a path asks for
+    /// beyond those every PR needs. The reviews a PR needs are those its verdicts recorded.
     pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
         let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
         let (gate, mut merge) = file.gate.merge.split();
