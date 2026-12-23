@@ -63,9 +63,49 @@ const FILES: &[File] = &[
         text: include_str!("../../../web/dom.js"),
     },
     File {
+        path: "/orbits.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/orbits.js"),
+    },
+    File {
+        path: "/priorities.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/priorities.js"),
+    },
+    File {
         path: "/source.js",
         kind: Kind::Js,
         text: include_str!("../../../web/source.js"),
+    },
+    File {
+        path: "/src/ring/ring.css",
+        kind: Kind::Css,
+        text: include_str!("../../../web/src/ring/ring.css"),
+    },
+    File {
+        path: "/src/ring/ring.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/src/ring/ring.js"),
+    },
+    File {
+        path: "/src/ring/lines.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/src/ring/lines.js"),
+    },
+    File {
+        path: "/src/ring/links.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/src/ring/links.js"),
+    },
+    File {
+        path: "/src/ring/seats.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/src/ring/seats.js"),
+    },
+    File {
+        path: "/src/ring/svg.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/src/ring/svg.js"),
     },
     File {
         path: "/waiting.js",
@@ -81,6 +121,11 @@ const FILES: &[File] = &[
         path: "/shapes/bubbles.js",
         kind: Kind::Js,
         text: include_str!("../../../web/shapes/bubbles.js"),
+    },
+    File {
+        path: "/versions.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/versions.js"),
     },
 ];
 
