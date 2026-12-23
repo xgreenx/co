@@ -871,13 +871,12 @@ pub struct ScriptedGh {
     dir: TempDir,
 }
 
-/// The script: numbers the call, keeps its arguments NUL-separated and the body it is given, then answers.
+/// The script: numbers the call, keeps its arguments NUL-separated, then answers.
 const SCRIPT: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 n=$(($(cat "$d/count") + 1))
 echo "$n" > "$d/count"
 for a in "$@"; do printf '%s\0' "$a"; done > "$d/call.$n"
-case " $* " in *" --input - "*) cat > "$d/input.$n" ;; esac
 [ -f "$d/out.$n" ] || n=$(cat "$d/last")
 [ -f "$d/hang.$n" ] && exec sleep "$(cat "$d/hang.$n")"
 cat "$d/out.$n"
@@ -913,11 +912,6 @@ impl ScriptedGh {
     /// The live reads through this `gh`.
     pub fn gh(&self) -> Gh {
         Gh::new(self.path())
-    }
-
-    /// The body call `n` was given, from 1; none where it took none.
-    pub fn body(&self, n: usize) -> Option<String> {
-        fs::read_to_string(self.dir.path().join(format!("input.{n}"))).ok()
     }
 
     /// The arguments of each call, in order.

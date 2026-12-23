@@ -107,7 +107,7 @@ pub trait GitHub {
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText>;
 }
 
-/// A merge, on the login that makes it.
+/// The one write to GitHub: a merge, on the login that makes it.
 pub trait Merger {
     /// Merges `pr` by `method`, which GitHub refuses once its head is no longer `sha`. An error past its deadline
     /// leaves open whether it merged.
