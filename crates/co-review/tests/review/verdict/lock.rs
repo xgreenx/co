@@ -69,6 +69,10 @@ impl Carries for Watched<'_> {
         Ok(true)
     }
 
+    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
+        Ok(true)
+    }
+
     fn hold(&mut self, held: bool) {
         self.carry.hold(held);
     }

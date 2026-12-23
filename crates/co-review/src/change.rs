@@ -97,6 +97,15 @@ pub enum SinceError {
         /// The PR's head.
         head: String,
     },
+    /// The PR's base does not hold what the reviewer's last verdict was given on, so the PR may hold lines that verdict
+    /// took for its base's.
+    #[error("the base of your last {role} verdict is not in the PR's base {base_sha}: read the whole change")]
+    OtherBase {
+        /// The reviewer's role.
+        role: String,
+        /// The PR's base tip.
+        base_sha: String,
+    },
     /// A git that failed or ran past its deadline.
     #[error(transparent)]
     Change(ChangeError),
@@ -108,21 +117,21 @@ impl From<ChangeError> for Refusal {
     }
 }
 
-/// The fetch that brings a since-read's commits into the clone: the reviewer's last head, the PR's head and the
-/// base tip.
+/// The fetch that brings a since-read's commits into the clone: the reviewer's last head, the PR's head, the base tip
+/// and the one the last verdict was given on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetch {
     clone: PathBuf,
-    commits: [String; 3],
+    commits: Vec<String>,
 }
 
 impl fmt::Display for Fetch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [since, head, base_sha] = &self.commits;
         write!(
             f,
-            "`git -C {} fetch origin {since} {head} {base_sha}`",
-            self.clone.display()
+            "`git -C {} fetch origin {}`",
+            self.clone.display(),
+            self.commits.join(" ")
         )
     }
 }
@@ -138,6 +147,8 @@ pub struct SinceRead<'a> {
     pub head: &'a str,
     /// The base branch's tip, as GitHub read it with the head.
     pub base_sha: &'a str,
+    /// The base tip the last typed verdict was given on; none where it names none.
+    pub read_on: Option<&'a str>,
 }
 
 impl SinceRead<'_> {
@@ -148,7 +159,11 @@ impl SinceRead<'_> {
                 why,
                 fetch: Box::new(Fetch {
                     clone: clone.path.clone(),
-                    commits: [self.since, self.head, self.base_sha].map(str::to_owned),
+                    commits: [self.since, self.head, self.base_sha]
+                        .into_iter()
+                        .chain(self.read_on.filter(|read_on| *read_on != self.base_sha))
+                        .map(str::to_owned)
+                        .collect(),
                 }),
             },
             other => SinceError::Change(other),
@@ -384,6 +399,19 @@ impl Checkout {
                 role: read.role.to_owned(),
                 since: read.since.to_owned(),
                 head: read.head.to_owned(),
+            });
+        }
+        let held = match read.read_on {
+            Some(read_on) => {
+                let read_on = self.resolve(read_on).map_err(|why| read.refusal(self, why))?;
+                self.ancestor(&read_on, &tip).map_err(SinceError::Change)?
+            }
+            None => false,
+        };
+        if !held {
+            return Err(SinceError::OtherBase {
+                role: read.role.to_owned(),
+                base_sha: read.base_sha.to_owned(),
             });
         }
         let step = self.step(read.since, &start, read.head).map_err(SinceError::Change)?;

@@ -156,7 +156,7 @@ pub struct SinceBase {
 impl Since<'_> {
     /// The head of the reviewer's own last typed verdict and the change from it to `head`, as `clone`'s
     /// git objects give them; refused where the clone lacks a commit, that head is no ancestor of `head`,
-    /// or the read passes the cap [`Task::since_refusal`] counts.
+    /// the base does not hold the one that verdict was given on, or the read passes the cap [`Task::since_refusal`] counts.
     pub fn measure(&self, task: &Task, clone: &Checkout) -> Result<SinceBase, Unmeasured> {
         let mine = task.verdicts_of(self.url, self.member, self.role);
         let Some(last) = mine.into_iter().rev().find(|v| v.read.is_some()) else {
@@ -171,6 +171,7 @@ impl Since<'_> {
             since: &since,
             head: self.head,
             base_sha: self.base_sha,
+            read_on: last.base_sha.as_deref(),
         };
         let measured = clone.measure(&read)?;
         let size = SinceSize {

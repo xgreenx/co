@@ -297,6 +297,7 @@ fn a_since_read_measures_its_step_and_the_whole_patch_from_where_the_head_left_t
         since: &c.head,
         head: &later,
         base_sha: &tip,
+        read_on: Some(&c.base),
     };
     let measured = c.checkout().measure(&read)?;
     assert_eq!(measured.step.diff, c.checkout().tree_diff(&c.head, &later)?);
@@ -335,6 +336,7 @@ impl Clone {
             since: &self.head,
             head,
             base_sha: tip,
+            read_on: Some(&self.base),
         };
         let step = self.checkout().measure(&read)?.step;
         Ok((step.merged, step.files, String::from_utf8(step.diff)?))
@@ -432,6 +434,7 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
         since: &read,
         head: &head,
         base_sha: &tip,
+        read_on: Some(&c.base),
     };
     assert_eq!(c.checkout().measure(&since)?.step.merged, Some(tip.clone()));
     let blob = path.git(&["rev-parse", &format!("{fork}:e.txt")])?;
@@ -452,6 +455,7 @@ fn a_since_read_of_a_commit_the_clone_lacks_names_the_fetch() -> Outcome {
         since: &missing,
         head: &c.head,
         base_sha: &c.base,
+        read_on: Some(&c.base),
     };
     let said = c
         .checkout()
@@ -483,6 +487,7 @@ fn a_since_read_from_a_head_the_pr_left_is_refused() -> Outcome {
         since: &left,
         head: &c.head,
         base_sha: &c.base,
+        read_on: Some(&c.base),
     };
     let refused = c.checkout().measure(&read);
     assert!(matches!(refused, Err(SinceError::Unrelated { .. })), "{refused:?}");
@@ -494,5 +499,28 @@ fn a_since_read_from_a_head_the_pr_left_is_refused() -> Outcome {
             c.head
         )
     );
+    Ok(())
+}
+
+/// The last verdict was given while the PR stood on another branch, and its base is `trunk` now: what that branch held
+/// is the PR's own by now, and the step would not show it. Break: measure without `read_on`.
+#[test]
+fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
+    let c = Clone::new()?;
+    let tip = c.trunk("d.txt", "on the base\n")?;
+    let head = c.later()?;
+    let since = |read_on| {
+        let read = SinceRead {
+            role: "developer",
+            since: &c.head,
+            head: &head,
+            base_sha: &tip,
+            read_on,
+        };
+        c.checkout().measure(&read)
+    };
+    assert!(since(Some(&c.base)).is_ok());
+    assert!(matches!(since(Some(&c.head)), Err(SinceError::OtherBase { .. })));
+    assert!(matches!(since(None), Err(SinceError::OtherBase { .. })));
     Ok(())
 }

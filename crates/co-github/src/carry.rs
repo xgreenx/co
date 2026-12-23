@@ -386,23 +386,44 @@ impl<'a> Carry<'a> {
     /// Whether the PR's base branch holds the base tip `verdict` was given on; no for one with no recorded base tip. The
     /// failure of a read is kept with the commit the verdict was given at.
     pub fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        let given = verdict.sha.as_deref().unwrap_or_default();
         let (Ok(pr), Some(read_on)) = (url.parse::<PullRequestRef>(), read_on(verdict)) else {
             return Ok(false);
         };
+        self.shown(url, verdict, |carry| {
+            let base = carry.base(&pr)?;
+            carry.holds(&pr.repo, &base.branch, &base.tip, &read_on)
+        })
+    }
+
+    /// Whether the base tip `after` was given on holds the one `before` was given on; no where either names none. The
+    /// failure of a read is kept with the commit `after` was given at.
+    pub fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+        let (Ok(pr), Some(old), Some(new)) = (url.parse::<PullRequestRef>(), read_on(before), read_on(after)) else {
+            return Ok(false);
+        };
+        self.shown(url, after, |carry| {
+            carry.holds(&pr.repo, new.as_str(), new.as_str(), &old)
+        })
+    }
+
+    /// `held` of the base `verdict` was given on; no where GitHub's answer does not show it.
+    fn shown(
+        &mut self,
+        url: &str,
+        verdict: &Verdict,
+        held: impl FnOnce(&mut Self) -> Result<bool>,
+    ) -> Result<bool, CarryError> {
+        let given = verdict.sha.as_deref().unwrap_or_default();
         self.unfailed(url, given)?;
-        let held = self
-            .base(&pr)
-            .and_then(|base| self.holds(&pr.repo, &base.branch, &base.tip, &read_on));
-        match held {
+        match held(self) {
             Ok(held) => Ok(held),
             Err(error) if error.answered() => {
                 tracing::warn!(
                     pr = url,
                     given,
                     %error,
-                    "co_github::Carry::on_base: GitHub does not show the base the verdict was given on in the PR's base \
-                     branch, so the verdict does not count"
+                    "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was given on, \
+                     so the verdict does not count"
                 );
                 Ok(false)
             }
@@ -659,6 +680,9 @@ pub trait Carries {
     /// Whether the base `verdict` was given on is in the base branch the PR at `url` has now. An approve given on
     /// another branch counts at no commit by its head alone.
     fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
+    /// Whether the base `after` was given on holds the one `before` was given on. Where it does not, the PR may hold
+    /// lines `before` took for its base's, and a read since `before` shows none of them.
+    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, Self::Error>;
     /// While `held`, reuses each answer already read whatever its age, so a store write asks GitHub nothing its read
     /// before the lock already answered.
     fn hold(&mut self, held: bool);
@@ -679,6 +703,10 @@ impl Carries for Carry<'_> {
 
     fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         Carry::on_base(self, url, verdict)
+    }
+
+    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+        Carry::reads_on(self, url, before, after)
     }
 
     fn hold(&mut self, held: bool) {
@@ -710,6 +738,10 @@ impl Carries for NoCarry {
         Ok(true)
     }
 
+    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
     /// It keeps no answer to hold.
     fn hold(&mut self, _held: bool) {}
 
@@ -730,6 +762,10 @@ impl<C: Carries + ?Sized> Carries for Box<C> {
 
     fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
         (**self).on_base(url, verdict)
+    }
+
+    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+        (**self).reads_on(url, before, after)
     }
 
     fn hold(&mut self, held: bool) {

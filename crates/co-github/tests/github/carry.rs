@@ -402,6 +402,24 @@ mod on_base {
         assert!(!case.on_base(&verdict(&head, Some(&other))));
         assert!(!case.on_base(&verdict(&head, None)));
     }
+
+    /// Break: `Carry::reads_on` true or false, or the two bases asked the other way round.
+    #[test]
+    fn a_verdict_reads_on_from_one_given_on_a_base_its_own_holds() {
+        let mut case = Case::new("a_verdict_reads_on_from_one_given_on_a_base_its_own_holds");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let tip = case.main_moves("main moved");
+        case.based(&head, &tip);
+        let reads_on = |before: Option<&str>, after: Option<&str>| {
+            Carry::new(&case.github, case.known(), Carry::monotonic())
+                .reads_on(URL, &verdict(&head, before), &verdict(&head, after))
+                .expect("GitHub answers")
+        };
+        assert!(reads_on(Some(&case.fork), Some(&tip)));
+        assert!(reads_on(Some(&tip), Some(&tip)));
+        assert!(!reads_on(Some(&tip), Some(&case.fork)));
+        assert!(!reads_on(None, Some(&tip)));
+    }
 }
 
 mod landed {
