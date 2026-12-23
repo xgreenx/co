@@ -23,6 +23,7 @@ use crate::subject::Repo;
 mod acts;
 mod approvals;
 mod buttons;
+mod disk;
 mod guides;
 mod lanes;
 mod limits;
@@ -38,6 +39,7 @@ pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
+pub use disk::{Cache, DiskRules};
 pub use guides::Guide;
 use guides::RecallFile;
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
@@ -48,8 +50,8 @@ pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
 pub use page::{
-    HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, SignIn, Site, SiteError,
-    SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
+    HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, Shows, SignIn, Site,
+    SiteError, SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
 };
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
@@ -77,6 +79,8 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
+/// What may go from the machine's disk.
+const DISK: &str = "disk.toml";
 /// What the machine's queue of builds and tests may start.
 const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
@@ -354,6 +358,11 @@ impl Build {
             read => read?,
         };
         Ok(listed.read(&self.checkout()))
+    }
+
+    /// What may go from the machine's disk, as `disk.toml` lists it.
+    pub fn disk(&self) -> Result<DiskRules, ConfigError> {
+        self.toml(DISK)
     }
 
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.

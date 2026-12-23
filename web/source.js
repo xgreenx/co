@@ -7,7 +7,7 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { Freeing, ListSent, Marks, Moves, Press, PressedList, Refused, Routes, Sent, Stand } from './answers.js' */
+/** @import { AskedWord, Freeing, ListSent, Marks, Moves, Press, PressedList, Refused, Routes, SaidWord, Sent, Stand, Word, WordSent } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
@@ -81,3 +81,13 @@ export const pressList = (sent) => send(sent)
 
 /** Deletes the kinds with these marks from the disk. @param {string[]} marks @returns {Promise<Freeing | Refused>} */
 export const freeDisk = (marks) => send({ send: 'free_disk', marks })
+
+/**
+ * The sentence of a word. It goes as a body: an address is kept in more places than the owner's words belong in.
+ * @param {Word} word
+ * @returns {Promise<AskedWord>}
+ */
+export const askWord = (word) => send({ send: 'ask', word })
+
+/** The owner's word, with the mark of its sentence. @param {WordSent} sent @returns {Promise<SaidWord>} */
+export const say = (sent) => send({ send: 'word', ...sent })

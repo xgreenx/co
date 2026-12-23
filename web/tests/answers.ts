@@ -7,6 +7,7 @@ import { day } from './answers/page.day.js'
 import { members } from './answers/page.members.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
+import { switches } from './answers/page.switches.js'
 import { tasks } from './answers/page.tasks.js'
 import { versions } from './answers/versions.read.js'
 import { waits } from './answers/page.waits.js'
@@ -24,6 +25,7 @@ export const sample = (): Answers =>
     'page.notes': notes,
     'versions.read': versions,
     'page.roles': roles,
+    'page.switches': switches,
     'page.look': { creatures: { developer: 'dart', reviewer: 'eye' } },
     'msg.traffic': traffic,
     'page.wishes': wishes,

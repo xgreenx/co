@@ -135,6 +135,7 @@ impl Thing {
             Word::Answer { .. }
             | Word::Task { .. }
             | Word::Line { .. }
+            | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Stop
