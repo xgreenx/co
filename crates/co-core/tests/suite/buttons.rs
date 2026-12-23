@@ -13,13 +13,19 @@ fn repo(name: &str) -> Repo {
     name.parse().expect("a repository")
 }
 
-/// What the merge of a deployment request that changes `paths` does.
-fn merge(paths: &[&str]) -> Meaning {
+/// What the merge of a deployment request that changes `paths` does on `branch`.
+fn merged(branch: &str, paths: &[&str]) -> Meaning {
     let paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
     sample().meaning(Doing::Merge {
         repo: &repo("acme/deployment"),
+        branch,
         paths: &paths,
     })
+}
+
+/// [`merged`] into `main`.
+fn merge(paths: &[&str]) -> Meaning {
+    merged("main", paths)
 }
 
 /// What the start of the sample's workflow on `branch` with `inputs` does.
@@ -54,6 +60,12 @@ fn a_merge_with_a_path_nobody_wrote_down_is_unknown() {
     assert_eq!(Meaning::Unknown.again(), Some("I don't know what this does."));
 }
 
+/// Another branch may be released at each push. Break: compare the repository and the paths alone.
+#[test]
+fn a_merge_is_known_for_the_branch_of_its_entry() {
+    assert_eq!(merged("release", &["testnet/shop.yaml"]), Meaning::Unknown);
+}
+
 /// An input left out takes a value nobody read. Break: compare the given inputs alone, or leave the branch out.
 #[test]
 fn a_start_is_known_with_the_very_inputs_and_branch_of_its_entry() {
@@ -76,16 +88,20 @@ fn an_act_that_names_mainnet_is_asked_twice_whatever_its_entry_says() {
     let start = start("main", &[("network", "Mainnet"), ("image", "shop")]);
     assert!(matches!(start, Meaning::Twice(_)), "{start:?}");
     let folder = tempfile::tempdir().expect("a folder");
-    for (site, says) in [("acme/site", "Mainnet gets it."), ("acme/mainnet-site", "It runs.")] {
+    for (site, branch, says) in [
+        ("acme/site", "main", "Mainnet gets it."),
+        ("acme/mainnet-site", "main", "It runs."),
+        ("acme/site", "mainnet", "It runs."),
+    ] {
         let entry = format!(
-            "[[act]]\ndoes = \"rerun\"\nrepository = \"{site}\"\nworkflow = \"roll.yml\"\nbranch = \"main\"\n\
+            "[[act]]\ndoes = \"rerun\"\nrepository = \"{site}\"\nworkflow = \"roll.yml\"\nbranch = \"{branch}\"\n\
              once = true\nsays = \"{says}\"\n"
         );
         fs::write(folder.path().join("buttons.toml"), entry).expect("the file");
         let rerun = Doing::Rerun {
             repo: &repo(site),
             workflow: "roll.yml",
-            branch: "main",
+            branch,
         };
         let meaning = Build::at(folder.path()).buttons().expect("one entry").meaning(rerun);
         assert_eq!(meaning, Meaning::Twice(says.into()));
