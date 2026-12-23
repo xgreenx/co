@@ -215,7 +215,8 @@ fn a_forward_step_runs_over_an_unread_notice() {
         quiet: true,
         landed: None,
     }]);
-    case.run(Step(QueueCheck::Forward)).expect("a queue that holds no step");
+    let (code, _) = case.run(Step(QueueCheck::Forward)).expect("a queue that holds no step");
+    assert_eq!(code, ExitCode::from(3));
     let request = daemon.recv_timeout(ASKED).expect("the daemon was asked");
     assert_eq!(request.route, "queue.open");
 }
