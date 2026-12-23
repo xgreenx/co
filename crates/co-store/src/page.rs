@@ -11,8 +11,8 @@ use crate::roster::{Directory, DirectoryError};
 use crate::store::{Store, StoreError};
 use crate::task::Task;
 
-/// A task's step and title, its members by role, how many of its PRs merged or closed, whose move each other one waits
-/// on, its open blockers, and the open rows of the plan `co plan` last wrote, each with its owner.
+/// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
+/// open blockers, and the open rows of the plan `co plan` last wrote, each with its owner.
 pub struct Page(String);
 
 /// Why a task has no page.
