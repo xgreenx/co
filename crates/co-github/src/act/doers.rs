@@ -38,7 +38,7 @@ pub struct Doers<'a, S, C> {
     pub programs: Programs<'a>,
     /// The folder of the locks: whoever starts an act holds the one of its page, in whatever process.
     pub locks: PathBuf,
-    /// How GitHub is asked again whether a pull request merges.
+    /// How GitHub is asked again whether a pull request merges, or for a run it has just made.
     pub again: AskAgain,
     /// The time.
     pub clock: C,
@@ -90,6 +90,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         };
         match on.send(
             self.github,
+            self.again,
             Sign {
                 token: token.as_deref(),
                 lock,

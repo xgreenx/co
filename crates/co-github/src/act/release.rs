@@ -97,7 +97,7 @@ impl OnGitHub for OnRelease<'_> {
         })
     }
 
-    fn send(&self, github: &Gh, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
+    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
         let published = Published {
             publication: self.publication,
             draft: false,

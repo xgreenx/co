@@ -44,6 +44,8 @@ struct Start<'a> {
     #[serde(rename = "ref")]
     on: String,
     inputs: &'a BTreeMap<String, String>,
+    /// Without it GitHub answers with no body, and nothing names the run.
+    return_run_details: bool,
 }
 
 /// GitHub's answer to a start.
@@ -268,7 +270,7 @@ impl OnGitHub for OnRun<'_> {
         }
     }
 
-    fn send(&self, github: &Gh, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
+    fn send(&self, github: &Gh, again: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
         match *self {
             OnRun::Start {
                 repo,
@@ -281,6 +283,7 @@ impl OnGitHub for OnRun<'_> {
                     // A tag may have the branch's name.
                     on: format!("refs/heads/{branch}"),
                     inputs,
+                    return_run_details: true,
                 };
                 let route = format!("repos/{repo}/actions/workflows/{workflow}/dispatches");
                 let out = github.write("POST", &route, &start, sign)?;
@@ -289,7 +292,15 @@ impl OnGitHub for OnRun<'_> {
                     return Ok(None);
                 };
                 let run = RunRef { repo: repo.clone(), id };
-                if github.triggered(&run).is_ok_and(|run| run.head() != head) {
+                // GitHub may not show a run yet that it has just made.
+                let mut made = github.triggered(&run);
+                if made.is_err() {
+                    again.until(|| {
+                        made = github.triggered(&run);
+                        made.is_ok()
+                    });
+                }
+                if made.is_ok_and(|run| run.head() != head) {
                     // The branch moved on just before the start. How the run ends is read, whatever GitHub answers.
                     drop(github.write(
                         "POST",

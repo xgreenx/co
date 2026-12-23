@@ -149,7 +149,7 @@ impl OnGitHub for OnPull<'_> {
         })
     }
 
-    fn send(&self, github: &Gh, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
+    fn send(&self, github: &Gh, _: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError> {
         let (route, sha) = (format!("repos/{}/pulls/{}", self.pr.repo, self.pr.number), self.head);
         match self.merges {
             Some((how, _)) => {

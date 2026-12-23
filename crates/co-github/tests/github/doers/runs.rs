@@ -66,7 +66,7 @@ fn starts(head: &str, ended: Option<&str>) -> Vec<Answer> {
 }
 
 /// The run that GitHub's answer names is the act's, and its success is the act's. Break: take the newest run of the
-/// list, or start a tag of the branch's name.
+/// list, start a tag of the branch's name, or don't ask for the run's number.
 #[test]
 fn a_start_follows_the_run_github_names() {
     let script = ScriptedGh::new(&starts(HEAD, None));
@@ -79,7 +79,7 @@ fn a_start_follows_the_run_github_names() {
     assert_eq!(seen, runs);
     assert_eq!(
         script.body(3),
-        r#"{"ref":"refs/heads/main","inputs":{"network":"testnet"}}"#
+        r#"{"ref":"refs/heads/main","inputs":{"network":"testnet"},"return_run_details":true}"#
     );
     assert_eq!(writes(&script), 1);
     let ended = ScriptedGh::new(&[Answer::ok(run(41, HEAD, 1, &OWNER_LOGIN, Some("success")))]);
@@ -105,6 +105,20 @@ fn a_run_on_another_commit_is_cancelled() {
             seen => panic!("{seen:?}"),
         }
     }
+}
+
+/// Break: take a run that can't be read yet for one on the right commit.
+#[test]
+fn a_run_github_does_not_show_yet_is_read_again() {
+    let mut answers = starts(OTHER, None);
+    answers.insert(3, Answer::failed("gh: Not Found (HTTP 404)"));
+    answers.push(Answer::ok("{}"));
+    answers.push(Answer::ok(run(41, OTHER, 1, &OWNER_LOGIN, Some("cancelled"))));
+    let script = ScriptedGh::new(&answers);
+    let company = Company::new(script.gh());
+    let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
+    assert_eq!(script.calls()[5][3], "repos/acme/site/actions/runs/41/cancel");
+    assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
 }
 
 /// Break: start whatever the branch ends at.

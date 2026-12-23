@@ -295,7 +295,8 @@ pub(crate) trait OnGitHub {
     fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError>;
 
     /// Asks GitHub to do it, on the account of `sign`, and gives the run it started, where it starts one.
-    fn send(&self, github: &Gh, sign: Sign<'_>) -> Result<Option<String>, GitHubError>;
+    /// A run it has just made is asked for `again`.
+    fn send(&self, github: &Gh, again: AskAgain, sign: Sign<'_>) -> Result<Option<String>, GitHubError>;
 }
 
 /// What GitHub shows of an act on what was there before.
