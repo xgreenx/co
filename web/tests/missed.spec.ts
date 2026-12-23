@@ -71,15 +71,23 @@ test('the owner reads what changed since the last visit', async ({ company, page
   await expect(page.getByRole('dialog')).toBeVisible()
 })
 
-/** Break: begin a new visit at each load. */
-test('a short look away does not end a visit', async ({ company, page }) => {
-  await company.open('/#missed')
-  await back(page, HOUR_MS)
-  const since = page.locator('#missed > p').first()
-  await expect(since).toContainText('your last visit')
-  const from = (await since.textContent())!.split(', your')[0]
-  await back(page, 60_000)
-  await expect(since).toContainText(from)
+/** Breaks: begin a new visit at each load, or end one in which the owner read nothing of what happened. */
+test('what happened stays until it was read, and a short look away ends no visit', async ({ company, page }) => {
+  await company.open()
+  const night = await back(page, 10 * HOUR_MS)
+  await expect(page.locator('#read')).toContainText('Read at')
+  await back(page, HOUR_MS / 4)
+  const asked = async (open: () => Promise<unknown>) => {
+    const [request] = await Promise.all([page.waitForRequest((one) => one.url().includes('/page.day?')), open()])
+    await expect(page.locator('#missed h2')).toBeVisible()
+    return new URL(request.url()).searchParams.get('since')
+  }
+  const from = (left: string) => left.replace(/\.\d+Z$/, '+00:00')
+  expect(await asked(() => page.getByRole('link', { name: 'Missed' }).click())).toBe(from(night))
+  expect(await asked(() => back(page, 60_000))).toBe(from(night))
+  let later = ''
+  const since = await asked(async () => (later = await back(page, HOUR_MS / 4)))
+  expect(since).toBe(from(later))
 })
 
 /** Break: read the first answer alone, or ask on without an end. */

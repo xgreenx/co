@@ -97,7 +97,7 @@ function sum(all) {
 /**
  * @param {HTMLElement} place
  * @param {(task: string) => void} open
- * @param {() => string | undefined} since when the owner was last here
+ * @param {() => string | undefined} since from when on it tells
  * @param {() => void} again reads it anew, up to now
  */
 export function missed(place, open, since, again) {
@@ -149,7 +149,7 @@ export function missed(place, open, since, again) {
       const more = rows.length - SHOWN
       place.replaceChildren(
         el('h2', '', all.length ? sum(all) : 'Nothing changed'),
-        el('p', 'quiet', `From ${moment(from)}, your last visit, to ${moment(missed.next ?? missed.until)}`),
+        el('p', 'quiet', `From ${moment(from)} to ${moment(missed.next ?? missed.until)}`),
         el('ul', '', ...lines.slice(0, SHOWN)),
         ...(more > 0
           ? [el('details', '', el('summary', '', `${some(more, 'more task')}`), el('ul', '', ...lines.slice(SHOWN)))]

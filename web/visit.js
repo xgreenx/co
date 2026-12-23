@@ -1,16 +1,19 @@
-// When the owner was last here. Only this browser keeps it.
+// Since when the owner has not read what happened. Only this browser keeps it.
 
 const KEY = 'visit'
 /** Away for less than this, the visit goes on. */
 const BREAK_MS = 10 * 60_000
 
-/** @typedef {{ since?: string, left?: string }} Visit since: the end of the visit before this one; left: when the page was last left */
+/**
+ * @typedef {{ since?: string, left?: string, read?: boolean }} Visit since: the end of the last visit in which the owner
+ *   read what happened, or of the first one; left: when the page was last left; read: whether this visit is one with that
+ */
 
 /** @returns {Visit} */
 function kept() {
   try {
-    const { since, left } = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-    return { since: real(since), left: real(left) }
+    const { since, left, read } = JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    return { since: real(since), left: real(left), read: read === true }
   } catch {
     return {}
   }
@@ -28,12 +31,19 @@ function keep(visit) {
   }
 }
 
-/** The page is seen again: the end of the visit before this one; none on the first. */
+/** The page is seen again: since when what happened is unread; none on the first visit. */
 export function arrive(now = Date.now()) {
-  const { since, left } = kept()
-  const from = left && now - Date.parse(left) >= BREAK_MS ? left : since
-  keep({ since: from, left })
+  const { since, left, read } = kept()
+  if (!left || now - Date.parse(left) < BREAK_MS) return since
+  // A visit that read nothing of it leaves it all to the next.
+  const from = read || !since ? left : since
+  keep({ since: from, left, read: false })
   return from
+}
+
+/** What happened is on the screen. */
+export function reads() {
+  keep({ ...kept(), read: true })
 }
 
 /** The page is out of sight. */

@@ -6,7 +6,7 @@ import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { question } from './question.js'
 import { askList, follow, lately, press, pressList, read } from './source.js'
-import { arrive, leave } from './visit.js'
+import { arrive, leave, reads } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -209,6 +209,7 @@ function drawView() {
   void load(view)
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
+  if (view === 'missed' && parts.missed) reads()
 }
 
 function drawCard() {
