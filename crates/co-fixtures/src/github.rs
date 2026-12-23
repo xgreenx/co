@@ -12,8 +12,9 @@ use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
-    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merger,
-    Note, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Settlement, WorkflowRun,
+    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merged,
+    Merger, Note, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Settlement,
+    WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -85,6 +86,8 @@ pub struct FakeGitHub {
     pub main: BTreeSet<String>,
     /// Each PR's GitHub reviews by its link.
     pub posted: BTreeMap<String, Vec<GitHubReview>>,
+    /// The merged PRs, each holding the commits `clone` has before its head.
+    pub landed: Vec<Merged>,
     /// Each PR's commits older than its head.
     pub older: BTreeMap<String, Vec<String>>,
     /// The comments on each PR's conversation by its link, oldest first; a test adds one with [`FakeGitHub::say`].
@@ -729,6 +732,14 @@ impl GitHub for FakeGitHub {
         let mut commits = self.older.get(&url).cloned().unwrap_or_default();
         commits.push(head.head_sha.clone());
         commits.iter().map(|sha| Self::sha(sha)).collect()
+    }
+
+    fn merged_with(&self, _repo: &RepoName, sha: &Sha) -> Result<Vec<Merged>> {
+        let holds = |pr: &&Merged| {
+            let clone = self.clone.as_deref();
+            clone.is_some_and(|clone| Self::ancestor(clone, sha.as_str(), pr.head.as_str()))
+        };
+        Ok(self.landed.iter().filter(holds).cloned().collect())
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {

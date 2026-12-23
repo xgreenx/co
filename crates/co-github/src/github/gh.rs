@@ -18,12 +18,12 @@ use crate::github::graphql::{
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState,
+    Merged, Note, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Repository, Review, Runs,
-    Side, Standing, Written,
+    self, Approval, Comment, CommitName, Compared, GitCommit, HoldingPr, ListedIssue, MergeBase, Pull, Repository,
+    Review, Runs, Side, Standing, Written,
 };
 use crate::github::{ByPr, GitHub, Merger, Result};
 
@@ -338,6 +338,28 @@ impl GitHub for Gh {
             .api
             .list(&format!("repos/{}/pulls/{}/commits?per_page=100", pr.repo, pr.number))?;
         Ok(commits.into_iter().map(|commit| commit.sha).collect())
+    }
+
+    fn merged_with(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Merged>> {
+        let holding: Vec<HoldingPr> = self
+            .api
+            .list(&format!("repos/{repo}/commits/{sha}/pulls?per_page=100"))?;
+        Ok(holding
+            .into_iter()
+            .filter(|pr| pr.merged_at.is_some())
+            .filter(|pr| {
+                let of = pr.base.repo.as_ref();
+                of.is_some_and(|of| of.full_name.eq_ignore_ascii_case(repo.as_str()))
+            })
+            .filter_map(|pr| {
+                Some(Merged {
+                    number: pr.number,
+                    head: pr.head.sha,
+                    base: pr.base.name,
+                    landed: pr.merge_commit_sha?,
+                })
+            })
+            .collect())
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {

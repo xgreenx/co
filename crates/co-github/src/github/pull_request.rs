@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PrState, PullRequestRef, company};
+use co_core::{AskedMethod, At, PrState, PullRequestRef, Sha, company};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
@@ -637,6 +637,19 @@ pub struct Base {
     pub branch: String,
     /// Its tip.
     pub tip: String,
+}
+
+/// A PR that was merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merged {
+    /// Its number.
+    pub number: u64,
+    /// The head it was merged at.
+    pub head: Sha,
+    /// The branch it was merged into.
+    pub base: String,
+    /// The commit it was merged as.
+    pub landed: Sha,
 }
 
 /// How a PR settled on GitHub.

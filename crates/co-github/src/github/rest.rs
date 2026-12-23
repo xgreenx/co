@@ -17,6 +17,26 @@ pub(crate) struct CommitName {
     pub(crate) sha: Sha,
 }
 
+/// A PR in the list of those a commit belongs to.
+#[derive(Debug, Deserialize)]
+pub(crate) struct HoldingPr {
+    pub(crate) number: u64,
+    pub(crate) head: CommitName,
+    pub(crate) base: BaseName,
+    /// When it was merged; none for an open or a closed one.
+    pub(crate) merged_at: Option<IgnoredAny>,
+    /// The commit it was merged as; for an open one, GitHub's trial merge.
+    pub(crate) merge_commit_sha: Option<Sha>,
+}
+
+/// The branch a listed PR merges into; no repository where that one is gone.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BaseName {
+    #[serde(rename = "ref")]
+    pub(crate) name: String,
+    pub(crate) repo: Option<RepoName>,
+}
+
 /// A commit as git holds it.
 #[derive(Debug, Deserialize)]
 pub(crate) struct GitCommit {
@@ -185,10 +205,10 @@ pub(crate) struct Runs {
     pub(crate) workflow_runs: Vec<Run>,
 }
 
-/// The repo a run came from.
+/// A repository by its `owner/name`.
 #[derive(Debug, Deserialize)]
-struct RepoName {
-    full_name: String,
+pub(crate) struct RepoName {
+    pub(crate) full_name: String,
 }
 
 /// A workflow run, at its latest attempt.

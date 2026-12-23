@@ -9,8 +9,8 @@ use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Note, PostId,
-    PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
+    Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
+    PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
 };
 
 use crate::{repo, sha};
@@ -509,6 +509,32 @@ fn a_prs_commits_come_whole_from_every_page() {
     let repo = &reference(READABLE).repo;
     assert!(call.contains(&"--paginate".to_owned()));
     assert!(call.contains(&format!("repos/{repo}/pulls/114/commits?per_page=100")));
+}
+
+/// Break: take an open PR, whose `merge_commit_sha` is GitHub's trial merge, or another repository's for one.
+#[test]
+fn a_commit_names_the_merged_prs_that_hold_it() {
+    let when = r#""2026-12-23T18:26:40Z""#;
+    let repo = &reference(READABLE).repo;
+    let pr = |number: u64, of: &str, merged_at: &str| {
+        format!(
+            r#"{{"number": {number}, "head": {{"sha": "{HEAD}"}}, "base": {{"ref": "main", "repo": {{"full_name": "{of}"}}}}, "merged_at": {merged_at}, "merge_commit_sha": "{OLD}"}}"#
+        )
+    };
+    let listed = [
+        pr(8, repo.as_str(), "null"),
+        pr(9, "else/where", when),
+        pr(7, repo.as_str(), when),
+    ];
+    let script = ScriptedGh::new(&[Answer::ok(format!("[{}]", listed.join(", ")))]);
+    let merged = Merged {
+        number: 7,
+        head: sha(HEAD),
+        base: "main".into(),
+        landed: sha(OLD),
+    };
+    assert_eq!(script.gh().merged_with(repo, &sha(OLD)).expect("the PRs"), [merged]);
+    assert!(script.calls()[0].contains(&format!("repos/{repo}/commits/{OLD}/pulls?per_page=100")));
 }
 
 /// GitHub sends a null commit once a force-push dropped it, and a null user for a deleted account. Break: the fields

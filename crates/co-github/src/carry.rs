@@ -207,6 +207,19 @@ struct Read {
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
     failed: HashMap<(String, String), (Duration, CarryError)>,
     compares: LruCache<(Repo, String, String), Compare>,
+    /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
+    below: LruCache<(PullRequestRef, String, String), Vec<Below>>,
+}
+
+/// A merged PR another one stood on.
+#[derive(Debug, Clone)]
+struct Below {
+    /// The head it was merged at.
+    head: Sha,
+    /// The commit it was merged as.
+    landed: Sha,
+    /// The base's tip it was merged on.
+    onto: Sha,
 }
 
 impl Default for Read {
@@ -216,6 +229,7 @@ impl Default for Read {
             heads: HashMap::new(),
             failed: HashMap::new(),
             compares: LruCache::new(KEPT_COMPARES),
+            below: LruCache::new(KEPT_COMPARES),
         }
     }
 }
@@ -400,8 +414,9 @@ impl<'a> Carry<'a> {
         Ok(judged)
     }
 
-    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha` (`same`), against the
-    /// tip its base branch has now. A verdict with no recorded base tip, or an answer without those lines, is no.
+    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the tip its base
+    /// branch has now: against the base it was given on (`same`), or against a PR below that has merged since
+    /// (`landed`). A verdict with no recorded base tip, or an answer without those lines, is no.
     pub fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         if verdict.base_sha.is_none() || verdict.sha.as_deref().is_none_or(str::is_empty) {
             return Ok(false);
@@ -410,10 +425,10 @@ impl<'a> Carry<'a> {
             return Ok(false);
         };
         self.unfailed(url, sha)?;
-        match self
-            .base(&pr)
-            .and_then(|base| self.same(&pr.repo, &base.tip, sha, verdict))
-        {
+        let kept = self.base(&pr).and_then(|base| {
+            Ok(self.same(&pr.repo, &base.tip, sha, verdict)? || self.landed(&pr, &base, sha, verdict)?)
+        });
+        match kept {
             Ok(same) => Ok(same),
             Err(error) if error.answered() => {
                 tracing::warn!(
@@ -447,6 +462,70 @@ impl<'a> Carry<'a> {
         }
         let moved = self.compare(repo, base, tip)?;
         Ok(moved.paths().is_disjoint(&now.paths()))
+    }
+
+    /// Whether the PR stood on another at the commit the verdict was given at, that one has merged since, and the PR's
+    /// patch against the base's tip is now the one it had on top of the other's head, as [`Carry::same`] compares two.
+    /// While the other is open nothing is kept, since its lines would reach the base through this PR unread; nor where
+    /// the base or `head` lacks what it merged as, since the patch then holds its lines too.
+    /// Where two merged ones fit, nothing says which it stood on, so nothing is kept either.
+    fn landed(&mut self, pr: &PullRequestRef, base: &Base, head: &str, verdict: &Verdict) -> Result<bool> {
+        let Some(given) = verdict.sha.as_deref() else {
+            return Ok(false);
+        };
+        let repo = &pr.repo;
+        let mut fits = 0;
+        for below in self.below(pr, base, head)? {
+            let now = self.lines(repo, &base.tip, head, true)?;
+            if now != self.lines(repo, below.head.as_str(), given, true)? {
+                continue;
+            }
+            // It merged as it was read, with nothing edited on the way in.
+            let (onto, merged) = (below.onto.as_str(), below.landed.as_str());
+            if self.lines(repo, onto, merged, false)? != self.lines(repo, onto, below.head.as_str(), false)? {
+                continue;
+            }
+            // What else moved since the verdict: the PR below, the base before it merged, and the base after.
+            let moves = [
+                (given, below.head.as_str()),
+                (below.head.as_str(), onto),
+                (merged, base.tip.as_str()),
+            ];
+            let mut apart = true;
+            for (from, to) in moves {
+                apart &= self.compare(repo, from, to)?.paths().is_disjoint(&now.paths());
+            }
+            fits += usize::from(apart);
+        }
+        Ok(fits == 1)
+    }
+
+    /// The PRs merged into `base` that hold the first commit of `pr`: one that stood on another begins with that one's
+    /// commits.
+    fn below(&mut self, pr: &PullRequestRef, base: &Base, head: &str) -> Result<Vec<Below>> {
+        let key = (pr.clone(), head.to_owned(), base.tip.clone());
+        if let Some(kept) = self.read.below.get(&key) {
+            return Ok(kept.clone());
+        }
+        let commits = self.github.pr_commits(pr)?;
+        let merged = match commits.first() {
+            Some(first) => self.github.merged_with(&pr.repo, first)?,
+            None => Vec::new(),
+        };
+        let mut below = Vec::new();
+        for other in merged.into_iter().filter(|other| other.base == base.branch) {
+            let parents = self.github.parents(&pr.repo, &other.landed)?;
+            let Some(onto) = parents.into_iter().next() else {
+                continue;
+            };
+            below.push(Below {
+                head: other.head,
+                landed: other.landed,
+                onto,
+            });
+        }
+        self.read.below.put(key, below.clone());
+        Ok(below)
     }
 
     /// The PR's base branch and its tip, read once per `FRESH` unless held, so every comparison of a pass uses one tip.

@@ -11,7 +11,7 @@ use co_core::{Decision, Home, Verdict};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Repo, TRUNK};
 use co_fixtures::tasks::URL;
 use co_github::carry::{FRESH, KEPT_COMPARES};
-use co_github::{Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, Known, Lines};
+use co_github::{Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, Known, Lines, Merged};
 use tempfile::TempDir;
 
 use crate::{repo, sha};
@@ -362,6 +362,188 @@ mod restacked {
             pr.case.kept(&b, &pr.given()),
             "the same verdict with its base tip carries"
         );
+    }
+}
+
+/// The PR stands on another one, `below`, whose head the verdict's commit A holds; both have trunk as their base. The
+/// other one is squashed onto trunk, and B merges trunk in.
+mod landed {
+    use super::*;
+
+    const OTHER: &str = "stack.txt";
+
+    struct Pair {
+        case: Case,
+        /// The trunk the verdict was given on.
+        read_on: String,
+        a: String,
+    }
+
+    /// `below` changes line 1 of the shared file and adds one of its own, then the PR changes line 9.
+    fn pair(name: &str) -> Pair {
+        let case = Case::new(name);
+        case.git(&["checkout", "-q", "-b", "below"]);
+        case.change(GATE_PY, 1, "the other PR's line", "the PR below");
+        case.write(OTHER, &lines(&["its file"]));
+        let first = case.commit("its file");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", "below"]);
+        let a = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let mut pair = Pair {
+            read_on: case.fork.clone(),
+            case,
+            a,
+        };
+        pair.head(&pair.a.clone());
+        pair.case.github.older.insert(URL.to_owned(), vec![first]);
+        pair
+    }
+
+    impl Pair {
+        /// The PR's head is `b`, with trunk at its tip now.
+        fn head(&mut self, b: &str) {
+            let tip = self.case.git(&["rev-parse", TRUNK]);
+            let older = self.case.github.older.clone();
+            self.case.based(b, &tip);
+            self.case.github.older = older;
+        }
+
+        /// `below` lands on trunk as one commit, after `edit`.
+        fn lands(&mut self, edit: impl FnOnce(&Case)) {
+            self.case.on(TRUNK);
+            self.case.git(&["merge", "-q", "--squash", "below"]);
+            edit(&self.case);
+            let landed = self.case.commit("the PR below, as one commit");
+            let head = self.case.git(&["rev-parse", "below"]);
+            self.case.github.landed.push(Merged {
+                number: 6,
+                head: sha(&head),
+                base: TRUNK.into(),
+                landed: sha(&landed),
+            });
+        }
+
+        /// Trunk merged into the PR, and whether the verdict at A counts there.
+        fn kept(&mut self) -> bool {
+            assert!(self.case.merges(TRUNK), "a clean merge");
+            let b = self.case.git(&["rev-parse", "HEAD"]);
+            self.head(&b);
+            self.case.kept(&b, &verdict(&self.a, Some(&self.read_on)))
+        }
+    }
+
+    /// Break: `Carry::kept` asking `same` alone.
+    #[test]
+    fn a_verdict_holds_once_the_pr_below_has_landed() {
+        let mut pair = pair("a_verdict_holds_once_the_pr_below_has_landed");
+        pair.case.main_moves("main moved");
+        pair.lands(|_| {});
+        pair.case.main_moves("main moved again");
+        assert!(pair.kept());
+    }
+
+    /// Its new lines would reach trunk through the PR, read by nobody. Break: `Carry::landed` true while no PR below has landed.
+    #[test]
+    fn an_open_pr_below_keeps_nothing_until_it_lands() {
+        let mut pair = pair("an_open_pr_below_keeps_nothing_until_it_lands");
+        pair.case.on("below");
+        pair.case.write("more.txt", &lines(&["not read yet"]));
+        pair.case.commit("the PR below goes on");
+        assert!(pair.case.merges("below"));
+        let b = pair.case.git(&["rev-parse", "HEAD"]);
+        pair.head(&b);
+        assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
+        pair.lands(|_| {});
+        assert!(pair.kept());
+    }
+
+    /// Break: `Carry::landed` true whatever the PR's lines.
+    #[test]
+    fn one_changed_line_of_the_pr_keeps_nothing() {
+        let mut pair = pair("one_changed_line_of_the_pr_keeps_nothing");
+        pair.lands(|_| {});
+        pair.case.on("feature");
+        pair.case.change(GATE_PY, 9, "x = 2", "another line");
+        assert!(!pair.kept());
+    }
+
+    /// Break: leave out the first of the three moves.
+    #[test]
+    fn a_file_of_the_pr_changed_by_the_pr_below_since_keeps_nothing() {
+        let mut pair = pair("a_file_of_the_pr_changed_by_the_pr_below_since_keeps_nothing");
+        pair.case.on("below");
+        pair.case
+            .change(GATE_PY, 3, "later", "the PR below edits the shared file again");
+        pair.lands(|_| {});
+        assert!(!pair.kept());
+    }
+
+    /// Break: leave out the second.
+    #[test]
+    fn a_file_of_the_pr_changed_on_trunk_before_the_landing_keeps_nothing() {
+        let mut pair = pair("a_file_of_the_pr_changed_on_trunk_before_the_landing_keeps_nothing");
+        pair.case.on(TRUNK);
+        pair.case.change(GATE_PY, 4, "main", "main edits the shared file");
+        pair.lands(|_| {});
+        assert!(!pair.kept());
+    }
+
+    /// Break: leave out the third.
+    #[test]
+    fn a_file_of_the_pr_changed_on_trunk_after_the_landing_keeps_nothing() {
+        let mut pair = pair("a_file_of_the_pr_changed_on_trunk_after_the_landing_keeps_nothing");
+        pair.lands(|_| {});
+        pair.case.change(GATE_PY, 4, "main", "main edits the shared file");
+        assert!(!pair.kept());
+    }
+
+    /// Break: skip the compare of what landed with what the PR below held.
+    #[test]
+    fn a_pr_below_edited_as_it_landed_keeps_nothing() {
+        let mut pair = pair("a_pr_below_edited_as_it_landed_keeps_nothing");
+        pair.lands(|case| case.write("slipped.txt", &lines(&["in no PR"])));
+        assert!(!pair.kept());
+    }
+
+    /// The PR's patch then holds the other's lines too. Break: `Carry::landed` true whatever the PR's lines.
+    #[test]
+    fn a_head_without_what_landed_keeps_nothing() {
+        let mut pair = pair("a_head_without_what_landed_keeps_nothing");
+        pair.case.main_moves("main moved");
+        assert!(pair.case.merges(TRUNK));
+        let b = pair.case.git(&["rev-parse", "HEAD"]);
+        pair.lands(|_| {});
+        pair.head(&b);
+        assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
+    }
+
+    /// Break: take the first PR that fits.
+    #[test]
+    fn two_prs_below_that_fit_keep_nothing() {
+        let mut pair = pair("two_prs_below_that_fit_keep_nothing");
+        pair.lands(|_| {});
+        let same = pair.case.github.landed[0].clone();
+        pair.case.github.landed.push(Merged { number: 7, ..same });
+        assert!(!pair.kept());
+    }
+
+    /// Break: leave out the base's name.
+    #[test]
+    fn a_pr_below_merged_into_another_branch_keeps_nothing() {
+        let mut pair = pair("a_pr_below_merged_into_another_branch_keeps_nothing");
+        pair.lands(|_| {});
+        pair.case.github.landed[0].base = "release".into();
+        assert!(!pair.kept());
+    }
+
+    /// Break: count a file with no patch as one that changes nothing.
+    #[test]
+    fn a_file_of_the_pr_with_no_patch_keeps_nothing() {
+        let mut pair = pair("a_file_of_the_pr_with_no_patch_keeps_nothing");
+        fs::write(pair.case.path().join("logo.png"), [0, 159, 146, 150]).expect("a file");
+        pair.a = pair.case.commit("the PR's picture");
+        pair.lands(|_| {});
+        assert!(!pair.kept());
     }
 }
 
