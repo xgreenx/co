@@ -12,6 +12,7 @@ use std::os::unix::fs::{DirBuilderExt, FileExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::messages::WatcherNotice;
 use co_core::{At, PullRequestRef, RunRef, WATCHER};
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
@@ -595,7 +596,7 @@ impl Mailroom {
             if matches!(ending, RunEnding::Approved(_)) {
                 approved.insert(&item.by);
             }
-            told.entry((&item.by, ending)).or_default().push(item);
+            told.entry((item.by.as_str(), ending)).or_default().push(item);
         }
         let mut notices: Vec<WatcherNotice> = told
             .iter()

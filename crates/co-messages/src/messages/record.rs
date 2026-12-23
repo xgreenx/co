@@ -463,7 +463,7 @@ impl AwaitedRun {
 }
 
 /// What took an item that waits on a workflow run off the owner's list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunEnding {
     /// This GitHub login approved the run, and it waits for no other approval.
