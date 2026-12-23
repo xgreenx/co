@@ -7,7 +7,7 @@ use std::fmt::{self, Display, Formatter};
 pub enum Provenance<'a> {
     /// A development build.
     Development {
-        /// The version it comes after, or will be.
+        /// As `Cargo.toml` says it.
         number: &'a str,
     },
     /// A release build.
