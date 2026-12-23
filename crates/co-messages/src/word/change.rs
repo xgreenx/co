@@ -6,7 +6,7 @@ use co_core::{Body, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing
 use co_github::NoCarry;
 use co_store::roster::Session;
 use co_store::store::{Store, StoreError, Writer};
-use co_store::task::{LoadError, Task};
+use co_store::task::{LoadError, Task, Tasks as _};
 use thiserror::Error;
 
 use super::{NotSaid, Said, Word, Words};
