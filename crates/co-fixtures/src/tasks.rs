@@ -51,6 +51,8 @@ macro_rules! pr {
 pub const REPO: &str = concat!(account!(), "/", name!());
 /// The PR the staffed task's author linked.
 pub const URL: &str = pr!(9);
+/// The tip of the base branch that [`verdict_of`] names, and that a fake GitHub gives a PR it is told of.
+pub const BASE_TIP: &str = "babababababababababababababababababababa";
 /// The head [`verdict_of`] names.
 pub const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /// The moment every event here records.
@@ -214,7 +216,7 @@ pub fn step(step: Step, note: &str) -> Body {
     .into()
 }
 
-/// `role`'s `decision` on [`URL`] at [`HEAD`].
+/// `role`'s `decision` on [`URL`] at [`HEAD`], read on [`BASE_TIP`].
 pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
     Verdict {
         subject: URL.into(),
@@ -225,7 +227,7 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         note: String::new(),
         required: Vec::new(),
         name: String::new(),
-        base_sha: None,
+        base_sha: Some(BASE_TIP.into()),
         findings: Vec::new(),
         read: None,
         since_base: None,

@@ -12,6 +12,7 @@ use co_core::{
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
+use co_messages::button::fixed::FixedError;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, Task, TaskFile, Tasks};
@@ -50,6 +51,9 @@ pub enum CompanyError {
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// An act of a run or a release can't be read.
+    #[error(transparent)]
+    Fixed(#[from] FixedError),
     /// GitHub did not tell which earlier verdicts count, and the action rests on one of them.
     #[error(transparent)]
     Carry(#[from] CarryError),

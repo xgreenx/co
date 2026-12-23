@@ -1,7 +1,5 @@
-//! The commands a Bash line runs, each a program and its arguments, for a hook that
-//! looks at what a member ran. It reads
-//! words, not a whole shell: quotes, escapes, comments and heredoc bodies are honoured, and a command inside a quoted
-//! substitution is not seen.
+//! The commands a Bash line runs, each a program and its arguments. It reads words, not a whole shell: quotes, escapes,
+//! comments and heredoc bodies are honoured, and a command inside a quoted substitution is not seen.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -9,9 +7,10 @@ use std::iter;
 use std::mem;
 use std::sync::LazyLock;
 
-use co_core::pattern;
-use co_core::shlex::Lexer;
 use regex::{Captures, Regex};
+
+use crate::pattern;
+use crate::shlex::Lexer;
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.
 const BETWEEN: &str = ";|&()\n";
