@@ -35,7 +35,7 @@ async function play(page: Page) {
   await page.getByRole('button', { name: 'Play it back' }).click()
 }
 
-// Breaks: go on under an open card; or leave the map dim at the end.
+// Breaks: go on under an open card; wait only for a card that the words opened; or leave the map dim at the end.
 test('a playback tells task after task, and waits while a card is open', async ({ company, page }) => {
   await away(page, () => company.open())
   await play(page)
@@ -51,7 +51,14 @@ test('a playback tells task after task, and waits while a card is open', async (
   await expect(page.locator('dialog.card')).toBeHidden()
   await expect(panel).toContainText('2 of 5')
   await expect(page.locator('[data-told]')).toHaveAttribute('data-task', 'T-0002')
-  for (const beat of ['3 of 5', '4 of 5', '5 of 5', 'That was all']) {
+  await page.locator('[data-told]').click()
+  await expect(page.locator('dialog.card')).toBeVisible()
+  await page.clock.fastForward(30_000)
+  await expect(panel).toContainText('2 of 5')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog.card')).toBeHidden()
+  await expect(panel).toContainText('3 of 5')
+  for (const beat of ['4 of 5', '5 of 5', 'That was all']) {
     await page.clock.fastForward(3000)
     await expect(panel).toContainText(beat)
   }
@@ -76,11 +83,29 @@ test('a playback ends with Stop, and with another view', async ({ company, page 
 })
 
 // Break: mark a planet alone.
-test('what happened to an ended task is told at the sun', async ({ company, page }, { project }) => {
-  test.skip(project.name !== 'laptop', 'A phone plays it on the flat map, which has no sun.')
+test('what happened to an ended task is told at the sun', async ({ company, page }) => {
   company.answers['page.day'] = { events: [{ at: at(500), task: 'T-0009', by, kind: 'resolved' }], titles: { 'T-0009': 'Town map' }, next: null, unread: 0 }
   await away(page, () => company.open())
   await play(page)
   await expect(page.locator('.playback')).toContainText('Town map')
-  await expect(page.locator('.space-sun')).toHaveAttribute('data-told')
+  await expect(page.locator('.space-sun, .map-sun').filter({ visible: true })).toHaveAttribute('data-told')
+})
+
+// Break: mark the told planet without moving the view to it.
+test('on a phone each told planet stands inside the map', async ({ company, page }, { project }) => {
+  test.skip(project.name === 'laptop', 'A laptop plays it in the space, which shows every planet.')
+  await away(page, () => company.open())
+  await play(page)
+  for (const beat of ['1 of 5', '2 of 5', '3 of 5', '4 of 5', '5 of 5']) {
+    await expect(page.locator('.playback')).toContainText(beat)
+    await page.clock.runFor(1500)
+    const [planet, sky] = await Promise.all(
+      ['[data-told]', '.map-sky'].map((one) => page.locator(one).evaluate((it) => it.getBoundingClientRect().toJSON())),
+    )
+    expect(planet.left, beat).toBeGreaterThanOrEqual(sky.left)
+    expect(planet.right, beat).toBeLessThanOrEqual(sky.right)
+    expect(planet.top, beat).toBeGreaterThanOrEqual(sky.top)
+    expect(planet.bottom, beat).toBeLessThanOrEqual(sky.bottom)
+    await page.clock.runFor(1500)
+  }
 })

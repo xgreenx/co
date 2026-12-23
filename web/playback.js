@@ -45,10 +45,11 @@ export function schedule(events, whole = WHOLE) {
  * @param {() => Shape} shape the one that stands there now
  * @param {Missed} missed
  * @param {(task: string) => string} called
- * @param {(task: string) => Promise<void> | undefined} look opens a task's card, until it is closed; none for an ended task
+ * @param {(task: string) => void} look opens a task's card; none for an ended task
+ * @param {() => Promise<void>} read ends once no card is open
  * @param {AbortSignal} signal
  */
-export async function playback(place, shape, missed, called, look, signal) {
+export async function playback(place, shape, missed, called, look, read, signal) {
   const { beats, seconds, left } = schedule(missed.events)
   const off = new AbortController()
   const until = AbortSignal.any([off.signal, signal])
@@ -61,11 +62,9 @@ export async function playback(place, shape, missed, called, look, signal) {
   const panel = el('div', 'playback', told, stop, bar)
   /** @type {string | undefined} */
   let task
-  /** Ends as the card closes, which the playback waits for. @type {Promise<void> | undefined} */
-  let held
   stop.addEventListener('click', () => off.abort())
   told.addEventListener('click', () => {
-    held = task === undefined ? undefined : look(task)
+    if (task !== undefined) look(task)
   })
   place.after(panel)
   try {
@@ -77,8 +76,7 @@ export async function playback(place, shape, missed, called, look, signal) {
       bar.style.width = `${((i + 1) / beats.length) * 100}%`
       shape().tell?.(beat)
       await rest(seconds, until)
-      await held
-      held = undefined
+      await read()
     }
     task = undefined
     shape().tell?.()

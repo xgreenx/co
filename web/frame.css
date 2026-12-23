@@ -160,7 +160,7 @@ dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transp
 .playback strong { font-size: var(--t-ask); }
 .playback i { position: absolute; top: 0; left: 0; height: 3px; background: currentColor; transition: width 0.4s; }
 body:has(.playback) .first { display: none; }
-.map-telling [data-task]:not([data-told]) { opacity: 0.4; }
+.map-telling :is([data-task], .map-sun):not([data-told]) { opacity: 0.4; }
 
 /* On a phone the card rises from the thumb's side. */
 @media (max-width: 37.5rem) {

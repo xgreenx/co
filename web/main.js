@@ -417,20 +417,17 @@ async function playBack() {
   if (deep && !shape.live && matchMedia('(pointer: fine)').matches) await choose('space')
   const names = new Map(tasks?.tasks.map((task) => [task.id, called(task)]))
   const name = (/** @type {string} */ task) => missed.titles[task] ?? names.get(task) ?? task
-  await playback(byId('shape'), () => shape, missed, name, cardOf, signal)
+  await playback(byId('shape'), () => shape, missed, name, cardOf, cardClosed, signal)
 }
 
-/**
- * Opens a task's card, and ends as it closes; an ended task has none.
- * @param {string} task
- * @returns {Promise<void> | undefined}
- */
+/** Opens a task's card; an ended task has none. @param {string} task */
 function cardOf(task) {
-  if (!parts.tasks?.tasks.some(({ id }) => id === task)) return
-  const closed = new Promise((done) => card.addEventListener('close', () => done(undefined), { once: true }))
-  open(task)
-  return /** @type {Promise<void>} */ (closed)
+  if (parts.tasks?.tasks.some(({ id }) => id === task)) open(task)
 }
+
+/** Ends once no card is open, however it was opened. @returns {Promise<void>} */
+const cardClosed = () =>
+  new Promise((done) => (card.open ? card.addEventListener('close', () => done(), { once: true }) : done()))
 
 /** @param {AbortSignal} signal */
 async function live(signal) {
