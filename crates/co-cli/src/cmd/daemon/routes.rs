@@ -233,6 +233,7 @@ impl<'d> Routes<'d> {
         let prs = Arc::new(Prs::of(
             staff.clone(),
             self.github.clone(),
+            self.screens.clone(),
             self.clock.clone(),
             self.room.clone(),
         ));
