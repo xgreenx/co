@@ -6,11 +6,22 @@ use std::fmt::{self, Display, Formatter};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provenance<'a> {
     /// A development build.
-    Development { number: &'a str },
-    /// A release build, of a commit where git knew it.
-    Version { number: &'a str, commit: Option<&'a str> },
+    Development {
+        /// The version it comes after, or will be.
+        number: &'a str,
+    },
+    /// A release build.
+    Version {
+        /// As `Cargo.toml` says it.
+        number: &'a str,
+        /// None where git knew no commit.
+        commit: Option<&'a str>,
+    },
     /// The latest state of `main`, between two numbers.
-    Main { commit: &'a str },
+    Main {
+        /// The one it was built at.
+        commit: &'a str,
+    },
 }
 
 impl Provenance<'static> {
