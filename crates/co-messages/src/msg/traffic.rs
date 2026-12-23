@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use co_core::daemon::Serves;
 use co_core::{At, Clock, PageScreen, Refusal, Repo, Screens, TaskId};
 use co_store::roster::Directory;
 
-use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MessageId};
 use crate::members::Staff;
 use crate::messages::mailroom::{Mailroom, MailroomError};
@@ -27,7 +27,7 @@ pub trait Works: Send + Sync {
 pub struct Carried {
     /// The messages.
     pub room: Arc<Room>,
-    /// Who manages, and each member's name.
+    /// Each member's name.
     pub staff: Arc<dyn Staff>,
     /// The tasks' repositories.
     pub works: Arc<dyn Works>,
@@ -160,14 +160,15 @@ impl Open {
     }
 }
 
-impl Answer<TrafficRoute> for Carried {
-    /// Refused for anyone but a manager, and while the judge is not known.
-    fn answer(&self, asking: &Asking, start: Start) -> Result<Moves, Refusal> {
-        let directory = self.staff.reach()?.directory;
-        if !directory.is_manager(asking.member.as_str()) {
-            return Err(Refusal::new("the owner's page is a manager's to read"));
-        }
+impl Serves for Carried {
+    type Route = TrafficRoute;
+    type Error = Refusal;
+
+    /// Any caller of the socket gets the same: what must not show, the judge leaves out for each of them. Refused while
+    /// the judge is not known.
+    fn serve(&self, start: Start) -> Result<Moves, Refusal> {
         let screen = self.screens.screen()?;
+        let directory = self.staff.reach()?.directory;
         let now: At = self.clock.now().into();
         let window = now - TrafficRoute::WINDOW;
         let (open, mut ids) = self.room.read(|mailroom| {

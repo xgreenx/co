@@ -7,8 +7,6 @@ use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{At, Build, Clock, Config, PageScreen, PullRequestRef, Refusal, Repo, Screens, Stored, TaskId};
-use co_fixtures::member_name;
-use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{Kind, MessageId};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -21,7 +19,6 @@ use jiff::Timestamp;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
-const BOSS: &str = "local_boss";
 const DEV: &str = "local_dev";
 const PEER: &str = "local_peer";
 /// The sample list's task, which the page never shows.
@@ -31,10 +28,9 @@ const SHOWN: &str = "T-0001";
 const LINKED: &str = "https://github.com/acme/site/pull/41";
 
 fn directory() -> Directory {
-    let names = [(BOSS, "boss"), (DEV, "dev"), (PEER, "peer")];
+    let names = [(DEV, "dev"), (PEER, "peer")];
     Directory {
         names: names.map(|(id, name)| (id.to_owned(), name.to_owned())).into(),
-        roles: [("manager".to_owned(), [BOSS.to_owned()].into())].into(),
         ..Directory::default()
     }
 }
@@ -97,23 +93,11 @@ fn ago(span: Duration) -> At {
     At::from(Noon.now()) - span
 }
 
-struct As(&'static str);
-
-impl Identify for As {
-    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
-        Ok(Asking {
-            name: member_name(directory().label(self.0)),
-            member: self.0.parse().expect("a session"),
-            session: self.0.parse().expect("a session"),
-        })
-    }
-}
-
 /// A mailroom and the judge of what its route answers.
 struct Desk {
     room: Arc<Room>,
     judges: Arc<Judges>,
-    boss: Served<TrafficRoute, Carried>,
+    carried: Carried,
     _folder: TempDir,
 }
 
@@ -129,23 +113,22 @@ impl Desk {
         let room = Arc::new(Room::of(mailroom));
         let judges = Arc::new(Judges(Mutex::new(Some(Judges::linking(&[])))));
         Desk {
-            boss: Desk::served(&room, &judges, BOSS),
+            carried: Desk::carried(&room, &judges),
             room,
             judges,
             _folder: folder,
         }
     }
 
-    fn served(room: &Arc<Room>, judges: &Arc<Judges>, who: &'static str) -> Served<TrafficRoute, Carried> {
-        let carried = Carried {
+    fn carried(room: &Arc<Room>, judges: &Arc<Judges>) -> Carried {
+        Carried {
             room: Arc::clone(room),
             staff: Arc::new(Fixed),
             works: Arc::new(Fixed),
             screens: judges.clone(),
             clock: Arc::new(Noon),
             judged: Mutex::default(),
-        };
-        Served::of(carried, Arc::new(As(who)))
+        }
     }
 
     fn log(&self, records: impl FnOnce(&Mailroom) -> Vec<Record>) {
@@ -180,20 +163,24 @@ impl Desk {
         id
     }
 
-    fn ask(served: &Served<TrafficRoute, Carried>, start: Start) -> Result<Moves, String> {
+    /// What any caller of the socket gets.
+    fn ask(&self, start: Start) -> Result<Moves, String> {
         let caller = Caller {
             pid: 4242,
             pid_version: 7,
         };
-        match served.handle(&caller, TrafficRoute::NAME, &to_raw_value(&start).expect("an ask")) {
+        match self
+            .carried
+            .handle(&caller, TrafficRoute::NAME, &to_raw_value(&start).expect("an ask"))
+        {
             Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
             Reply::Refused(reason) => Err(reason),
         }
     }
 
-    /// What the manager reads of the whole window.
+    /// The whole window.
     fn moves(&self) -> Moves {
-        Desk::ask(&self.boss, Start::Since(ago(TrafficRoute::WINDOW))).expect("an answer")
+        self.ask(Start::Since(ago(TrafficRoute::WINDOW))).expect("an answer")
     }
 
     fn ids(moves: &Moves) -> Vec<MessageId> {
@@ -325,7 +312,7 @@ fn a_changed_judge_judges_the_messages_again() {
     assert_eq!(Desk::ids(&desk.moves()), [other]);
 
     desk.judges.now(None);
-    assert!(Desk::ask(&desk.boss, Start::Since(ago(MINUTE))).is_err());
+    assert!(desk.ask(Start::Since(ago(MINUTE))).is_err());
 }
 
 /// Break: cut an answer without saying so, or begin the next with the message it ends with.
@@ -352,17 +339,9 @@ fn a_long_window_comes_in_parts() {
     assert!(moves.more && moves.messages.len() == TrafficRoute::MOST);
     let last = moves.messages.last().expect("a message").id;
 
-    let rest = Desk::ask(&desk.boss, Start::After(last)).expect("an answer");
+    let rest = desk.ask(Start::After(last)).expect("an answer");
     assert_eq!(Desk::ids(&rest), [last.next()]);
     assert!(!rest.more);
-    let whole = Desk::ask(&desk.boss, Start::After(first)).expect("an answer");
+    let whole = desk.ask(Start::After(first)).expect("an answer");
     assert_eq!(whole.messages[0].id, moves.messages[0].id);
-}
-
-/// Break: answer any member.
-#[test]
-fn only_a_manager_reads_it() {
-    let desk = Desk::open();
-    let dev = Desk::served(&desk.room, &desk.judges, DEV);
-    assert!(Desk::ask(&dev, Start::Since(ago(MINUTE))).is_err());
 }
