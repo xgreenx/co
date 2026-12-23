@@ -4,7 +4,9 @@ import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { priorities } from './priorities.js'
-import { follow, read } from './source.js'
+import { follow, happened, read } from './source.js'
+import { missed } from './src/life/missed.js'
+import { arrive, leave } from './src/life/visit.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -27,6 +29,7 @@ const shape = map(byId('shape'), open)
 const list = waitsPage(byId('waits'))
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
+const news = missed(byId('missed'), open)
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -34,6 +37,7 @@ const VIEWS = /** @type {const} */ ([
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
   ['versions', 'to-versions'],
+  ['missed', 'to-missed'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -42,6 +46,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** When the visit before this one ended. @type {string | undefined} */
+let since
 
 function draw() {
   const { waits } = parts
@@ -64,6 +70,7 @@ function draw() {
   list.update(parts, named())
   ranks.update(parts)
   pins.update(parts)
+  news.update(parts, since)
   drawView()
   drawCard()
 }
@@ -126,11 +133,12 @@ addEventListener('popstate', () => {
 /**
  * Reads a part and draws it.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {string} from the route, or what else `ask` reads from
  * @param {AbortSignal} signal
+ * @param {(from: string, signal: AbortSignal) => Promise<any>} ask
  */
-async function take(part, route, signal) {
-  const answer = await read(route, signal).catch(() => null)
+async function take(part, from, signal, ask = read) {
+  const answer = await ask(from, signal).catch(() => null)
   signal.throwIfAborted()
   parts = { ...parts, [part]: answer }
   draw()
@@ -150,6 +158,17 @@ function readVersions() {
   take('versions', 'versions.read', AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
+/** The last ask for what the owner missed. @type {AbortController | undefined} */
+let missing
+
+/** Reads what happened between the visits, once for each. */
+function readMissed() {
+  missing?.abort()
+  if (!since || !running) return
+  missing = new AbortController()
+  take('missed', since, AbortSignal.any([missing.signal, running.signal]), happened).catch(() => {})
+}
+
 /** @param {AbortSignal} signal */
 async function live(signal) {
   while (!signal.aborted) {
@@ -159,6 +178,7 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        missing?.abort()
         parts = {}
         marks = undefined
         draw()
@@ -167,6 +187,7 @@ async function live(signal) {
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
       if (view === 'versions') readVersions()
+      if (parts.missed == null) readMissed()
       await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
@@ -183,7 +204,12 @@ let running
 function visible() {
   running?.abort()
   running = undefined
-  if (document.hidden) return
+  if (document.hidden) return leave()
+  const from = arrive()
+  if (from !== since) {
+    since = from
+    parts = { ...parts, missed: undefined }
+  }
   running = new AbortController()
   void live(running.signal)
 }

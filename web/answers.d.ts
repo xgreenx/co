@@ -258,6 +258,8 @@ export interface Parts {
   waits?: Waits | null
   members?: Members | null
   versions?: Versions | null
+  /** What happened since the visit before this one. */
+  missed?: Day | null
 }
 
 /** One way to draw the tasks. */
