@@ -1,7 +1,7 @@
 //! One read at the daemon for all the pages that ask the same at once, as they do when a change wakes them.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use co_page::follow::Marks;
@@ -17,7 +17,7 @@ type Asked = (Question, String);
 /// Where the copy of one ask lies. Whoever reads it at the daemon holds the lock, and the others wait there.
 type Place = Arc<Mutex<Option<Kept>>>;
 
-/// The daemon's latest answers.
+/// The daemon's latest answers. A lock is taken after a panic of its holder too: a copy is only ever set whole.
 #[derive(Default)]
 pub(crate) struct Copies {
     places: Mutex<BTreeMap<Asked, Place>>,
@@ -53,7 +53,7 @@ impl Copies {
             return read();
         }
         let place = self.place(asked);
-        let mut copy = lock(&place);
+        let mut copy = place.lock().unwrap_or_else(PoisonError::into_inner);
         // Another page may have read, and the marks moved, while this one waited for the lock.
         let marks = follower.marks();
         if let Some(kept) = copy.as_ref().filter(|kept| kept.serves(marks)) {
@@ -70,15 +70,15 @@ impl Copies {
 
     /// Where the copy for `asked` lies. The places nobody uses and whose copy is too old go.
     fn place(&self, asked: Asked) -> Place {
-        let mut places = lock(&self.places);
+        let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
         places.retain(|_, place| {
-            Arc::strong_count(place) > 1 || lock(place).as_ref().is_some_and(|copy| copy.ended.elapsed() < AGE)
+            Arc::strong_count(place) > 1
+                || place
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref()
+                    .is_some_and(|copy| copy.ended.elapsed() < AGE)
         });
         Arc::clone(places.entry(asked).or_default())
     }
-}
-
-/// The lock, after a panic of its holder too: a copy is only ever set whole.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
