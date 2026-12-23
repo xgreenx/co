@@ -108,6 +108,7 @@ impl GitHubEvent {
             number: Some(pr.number),
             head: Some(head.clone()),
             outside: None,
+            going: false,
         }
     }
 }
