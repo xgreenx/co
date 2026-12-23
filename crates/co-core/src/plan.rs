@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use jiff::civil::Date;
-use regex::Regex;
+use regex::{Captures, Regex};
 
 use crate::pattern;
 use crate::text::word;
@@ -39,6 +39,26 @@ static DUE: LazyLock<Regex> = pattern!(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{
 /// What a cell on the rows beside a row says of rows it does not wait for: `before C1`, `every row but Core`, `not with
 /// M`.
 static NOT_FIRST: LazyLock<Regex> = pattern!(r"(?i)\b(?:before|but|not)\b[^;]*");
+/// The names of the column on the rows beside a row.
+const BESIDE: [&str; 5] = [
+    "runs in parallel with",
+    "parallel with",
+    WAITED_FOR[0],
+    WAITED_FOR[1],
+    WAITED_FOR[2],
+];
+/// Those under which each row a cell names comes first.
+const WAITED_FOR: [&str; 3] = ["waits for", "after", "starts after"];
+/// The columns whose text says nothing of a row's order, beside its first: the files it owns.
+const FILES: [&str; 2] = ["files it owns", "files"];
+/// What a cell says a row comes after, to the end of the clause: `after Mark and Runs`, `waits on Mark`.
+static AFTER: LazyLock<Regex> = pattern!(r"(?i)\b(?:after|waits? (?:for|on))\b([^;]*)");
+/// The names such a clause starts with, up to the first word that joins no further one: `Mark, Runs and Core merge`.
+static NAMED: LazyLock<Regex> = pattern!(
+    r"^\W*(?:(?:rows?|tasks?|both) )?[\w-]+(?:[*_`]*(?:\s*[,/&+–]\s*(?:and )?|\s+and\s+)(?:rows? )?[*_`]*[\w-]+)*"
+);
+/// A row's name that calls it a release or a report, whose own work starts once the others' is in.
+static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
 /// The state of an open row somebody can work on or has in a pull request: `open`, alone or with the request's link.
 static AT_WORK: LazyLock<Regex> = pattern!(r"(?i)^(?:open(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
@@ -56,6 +76,21 @@ fn whole(text: &str, name: &str, beside: fn(char) -> bool) -> Option<usize> {
     text.match_indices(name)
         .find(|(at, _)| !text[..*at].ends_with(beside) && !text[at + name.len()..].starts_with(beside))
         .map(|(at, _)| at)
+}
+
+/// The names of the rows that the cell under `name` says the row comes after, one text a clause; links and notes in
+/// parentheses name none.
+fn clauses(name: &str, cell: &str) -> Vec<String> {
+    let cell = LINK.replace_all(cell, "");
+    let cell = match WAITED_FOR.contains(&name) {
+        true => format!("after {cell}"),
+        false => cell.into_owned(),
+    };
+    let named = |found: Captures<'_>| {
+        let clause = PARENS.replace_all(found.get(1)?.as_str(), "");
+        NAMED.find(&clause).map(|names| names.as_str().to_owned())
+    };
+    AFTER.captures_iter(&cell).filter_map(named).collect()
 }
 
 /// How many characters of a row's label a list of rows shows.
@@ -76,6 +111,8 @@ pub struct Row {
     pub files: String,
     /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
     pub beside: String,
+    /// The names its cells, but for the first and the files, say it comes after, one text a clause.
+    pub after: Vec<String>,
 }
 
 impl Row {
@@ -135,10 +172,23 @@ impl Row {
         whole(&NOT_FIRST.replace_all(&cell, ""), other.id(), name_char).is_some()
     }
 
-    /// Whether it waits for `other`, a row of its plan: it names that row beside it and is not named back, as two rows
-    /// that run side by side name each other.
+    /// Whether it says that it comes after `other`, another row of its plan.
+    fn comes_after(&self, other: &Row) -> bool {
+        let named = |clause: &String| whole(clause, other.id(), name_char).is_some();
+        self.id() != other.id() && self.after.iter().any(named)
+    }
+
+    /// Whether it waits for `other`, a row of its plan: it says so, or names that row beside it and is not named back,
+    /// as two rows that run side by side name each other.
     fn waits_for(&self, other: &Row) -> bool {
-        self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
+        self.comes_after(other) || self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
+    }
+
+    /// Whether its name, with or without its id, starts with `release` or `report`.
+    fn comes_last(&self) -> bool {
+        let named = self.label.trim_start();
+        let rest = named.split_once(char::is_whitespace).map_or("", |(_, rest)| rest);
+        LAST.is_match(named) || LAST.is_match(rest)
     }
 
     /// Its state where that says the row waits: `parked (…)`, `held`, or `open (…)` with what it waits for.
@@ -377,6 +427,7 @@ impl Plan {
                     .zip(cells.iter().map(String::as_str))
                     .collect();
                 let get = |name: &str| cell.get(name).map(|c| (*c).to_owned());
+                let first = |names: &[&str]| names.iter().find_map(|name| get(name)).unwrap_or_default();
                 found.push(Row {
                     line: line.trim().to_owned(),
                     label: cells.first().cloned().unwrap_or_default(),
@@ -386,8 +437,16 @@ impl Plan {
                         .iter()
                         .any(|h| h == "state")
                         .then(|| get("state").unwrap_or_default()),
-                    files: get("files it owns").or_else(|| get("files")).unwrap_or_default(),
-                    beside: get("runs in parallel with").unwrap_or_default(),
+                    files: first(&FILES),
+                    beside: first(&BESIDE),
+                    after: table
+                        .header
+                        .iter()
+                        .zip(&cells)
+                        .skip(1)
+                        .filter(|(name, _)| !FILES.contains(&name.as_str()))
+                        .flat_map(|(name, cell)| clauses(name, cell))
+                        .collect(),
                 });
             }
         }
@@ -624,26 +683,61 @@ impl Plan {
             .collect()
     }
 
+    /// The open rows here that `before` did not hold open and that come after other open rows here, each with those
+    /// rows' ids; without a release or a report, which has nothing to start with before the others end. A row is
+    /// matched as [`Plan::new_to`] matches one.
+    pub fn waiting_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
+        let (old, rows) = (before.open_rows(), self.open_rows());
+        let key = Key::of(before, self);
+        let held: BTreeSet<&str> = old.iter().map(|row| key.row(row)).collect();
+        let opened = rows
+            .iter()
+            .filter(|row| !held.contains(key.row(row)) && !row.comes_last());
+        opened
+            .map(|row| {
+                let first = rows.iter().filter(|other| row.comes_after(other));
+                (
+                    row.clone(),
+                    first.map(|other| other.id().to_owned()).collect::<BTreeSet<_>>(),
+                )
+            })
+            .filter(|(_, first)| !first.is_empty())
+            .collect()
+    }
+
     /// Whether an open row of `changed`, rows of this plan, names `name` in its owner cell where no open row of
     /// `before` did, or gives it as an owner where none did. A row is matched by its id, and by its label where
     /// either plan holds its id twice; a closed row is new to nobody, and an id a closed row held is new work.
     pub fn new_to(&self, before: &Plan, changed: &[Row], name: &str) -> bool {
-        let old = before.rows();
-        let mut twice = Ids::from(old.as_slice()).twice();
-        twice.extend(Ids::from(self.rows().as_slice()).twice());
-        let key = |r: &Row| {
-            if twice.contains(r.id()) {
-                r.label.clone()
-            } else {
-                r.id().to_owned()
-            }
-        };
-        let named: BTreeSet<String> = old.iter().filter(|r| r.open() && r.names(name)).map(key).collect();
-        let owned: BTreeSet<String> = old.iter().filter(|r| r.open() && r.owned_by(name)).map(key).collect();
+        let old = before.open_rows();
+        let key = Key::of(before, self);
+        let named: BTreeSet<&str> = old.iter().filter(|r| r.names(name)).map(|r| key.row(r)).collect();
+        let owned: BTreeSet<&str> = old.iter().filter(|r| r.owned_by(name)).map(|r| key.row(r)).collect();
         changed
             .iter()
             .filter(|r| r.open() && r.names(name))
-            .any(|r| !named.contains(&key(r)) || r.owned_by(name) && !owned.contains(&key(r)))
+            .any(|r| !named.contains(key.row(r)) || r.owned_by(name) && !owned.contains(key.row(r)))
+    }
+}
+
+/// What tells a row of two plans apart: its id, or its label where either plan holds its id twice.
+struct Key {
+    twice: BTreeSet<String>,
+}
+
+impl Key {
+    fn of(one: &Plan, other: &Plan) -> Key {
+        let twice = |plan: &Plan| Ids::from(plan.rows().as_slice()).twice();
+        Key {
+            twice: twice(one).into_iter().chain(twice(other)).collect(),
+        }
+    }
+
+    fn row<'a>(&self, row: &'a Row) -> &'a str {
+        match self.twice.contains(row.id()) {
+            true => &row.label,
+            false => row.id(),
+        }
     }
 }
 
