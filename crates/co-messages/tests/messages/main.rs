@@ -6,6 +6,7 @@
 mod answer;
 mod button;
 mod due;
+mod fixed;
 mod folds;
 mod held;
 mod import;

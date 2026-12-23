@@ -163,7 +163,9 @@ impl fmt::Display for RunStatus {
 pub enum RunEvent {
     /// `pull_request`: a pull request opened or got a commit.
     PullRequest,
-    /// Any other, such as `push` or `workflow_dispatch`.
+    /// `workflow_dispatch`: started by hand, with inputs that GitHub doesn't tell again.
+    WorkflowDispatch,
+    /// Any other, such as `push`.
     #[serde(other)]
     Other,
 }

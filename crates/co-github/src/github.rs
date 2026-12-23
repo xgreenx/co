@@ -2,6 +2,7 @@
 //! answers `GitHub` live, a test double from maps; a local checkout has its own trait in [`checkout`].
 
 pub mod actions;
+pub mod acts;
 mod api;
 pub mod checkout;
 pub mod error;
@@ -106,7 +107,7 @@ pub trait GitHub {
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText>;
 }
 
-/// The one write to GitHub: a merge, on the login that makes it.
+/// A merge, on the login that makes it.
 pub trait Merger {
     /// Merges `pr` by `method`, which GitHub refuses once its head is no longer `sha`. An error past its deadline
     /// leaves open whether it merged.

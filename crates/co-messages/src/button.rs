@@ -12,6 +12,8 @@ use co_github::MergeMethod;
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod fixed;
+
 /// What a press does. Each names all that decides what runs, so nothing is looked up or filled in at the press.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "does", rename_all = "snake_case", deny_unknown_fields)]
