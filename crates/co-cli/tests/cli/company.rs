@@ -200,7 +200,7 @@ impl Case {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
             .stdin(Stdio::piped())
@@ -1033,7 +1033,7 @@ impl Desk {
         }
         let roles = case.folder.suite().root().join(".claude");
         symlink(shipped.path().join("..").join(".claude"), roles).expect("the shipped roles");
-        fs::write(build.join("reviews.toml"), "seats = []\n").expect("no typed seats");
+        fs::write(build.join("reviews.toml"), "roles = []\n").expect("no typed seats");
         let mut github = FakeGitHub::new();
         github.add(URL, HEAD, &["build/approvals.toml"]);
         let sent = case.post(None, refusal);
@@ -1050,7 +1050,7 @@ impl Desk {
     fn env(&self, key: &str) -> Env {
         Env(BTreeMap::from([
             (
-                OsString::from("COMPANY_TASKS"),
+                OsString::from("CO_STORE"),
                 self.case.folder.root().as_os_str().to_owned(),
             ),
             (OsString::from("HOME"), self.case.home.path().as_os_str().to_owned()),
@@ -1070,7 +1070,7 @@ impl Desk {
         let env = self.env(key);
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
         let mut out = Vec::new();
-        // The store `co verdict` writes through: the folder `COMPANY_TASKS` names, on the system clock.
+        // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
         let store = Store::folder(self.case.folder.root());
         verdict.record(&company, &store, &self.github, &mut out)?;
         Ok(String::from_utf8(out).expect("text"))

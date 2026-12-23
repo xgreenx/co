@@ -1,6 +1,6 @@
 # The smallest approvals table co-core loads: one position, every gate open to it, and the credential patterns
 # a playbook or a lesson may not hold.
-positions = ["developer"]
+roles = ["developer"]
 
 [threads]
 refuse = ["gh[pousr]_[A-Za-z0-9]{36,}", "-----BEGIN [A-Z ]*PRIVATE KEY-----"]

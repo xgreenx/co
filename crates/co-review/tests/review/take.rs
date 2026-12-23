@@ -79,21 +79,17 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
     Ok(())
 }
 
-/// A row naming no repo of a multi repo task is refused unwritten.
+/// A row naming no repo of a multi repo task gives its taker every repo of the task. Break: scope it to the repos its
+/// files cell names, and the taker works in none.
 #[test]
-fn a_row_naming_no_repo_of_a_multi_repo_task_is_refused_unwritten() -> Outcome {
+fn a_row_naming_no_repo_of_a_multi_repo_task_gives_its_taker_all_of_them() -> Outcome {
     let desk = desk()?;
-    assert_eq!(
-        desk.co("dev-9").take(&desk.task, "F").refused(),
-        format!(
-            "row F of {task} names none of its repos ({REPO}, {SECOND_REPO}) in its files cell: ask the team lead to \
-             name the repo there first.\nFree for a developer in {task}:\n- co take {task} A: A. the gate\n- co take \
-             {task} B: B. the docs",
-            task = desk.task
-        )
+    let (task, _) = desk.co("dev-9").take(&desk.task, "F")?;
+    assert_eq!(task.repos_of(&member("dev-9")), [REPO, SECOND_REPO]);
+    assert!(
+        desk.file("plan.md")
+            .contains("| F. the notes | dev-9 (took; was free (developer)) | notes.md | open |")
     );
-    assert_eq!(desk.file("plan.md"), PLAN);
-    assert_eq!(desk.store().load(&desk.task)?.role_of(&member("dev-9")), None);
     Ok(())
 }
 
@@ -121,7 +117,7 @@ fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
 }
 
 /// Names: a take of a row someone took lists the rows a take gives the caller, as the commands that take them, and
-/// says so when none is left: rows of other roles, closed rows and a row naming no repo of the task are left out.
+/// says so when none is left: rows of other roles and closed rows are left out.
 /// Break: the refusal alone.
 #[test]
 fn a_take_of_a_taken_row_lists_the_rows_free_for_the_caller() -> Outcome {
@@ -136,10 +132,14 @@ fn a_take_of_a_taken_row_lists_the_rows_free_for_the_caller() -> Outcome {
     let refused = desk.co("dev-8").take(task, "A").refused();
     assert_eq!(
         refused,
-        format!("{taken}\nFree for a developer in {task}:\n- co take {task} B: B. the docs")
+        format!(
+            "{taken}\nFree for a developer in {task}:\n- co take {task} B: B. the docs\n- co take {task} F: F. the notes"
+        )
     );
 
-    desk.co("dev-9").take(task, "B")?;
+    for row in ["B", "F"] {
+        desk.co("dev-9").take(task, row)?;
+    }
     let refused = desk.co("dev-8").take(task, "A").refused();
     assert_eq!(refused, format!("{taken}\nNo row of {task} is free for a developer."));
     Ok(())
@@ -283,7 +283,7 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
     let not_free = |row: &str, cell: &str| {
         format!(
             "row {row} of {task} is not free for a developer: its owner cell reads '{cell}'.\nFree for a developer in \
-             {task}:\n- co take {task} A: A. the gate\n- co take {task} B: B. the docs"
+             {task}:\n- co take {task} A: A. the gate\n- co take {task} B: B. the docs\n- co take {task} F: F. the notes"
         )
     };
     for (key, row, refusal) in [

@@ -18,13 +18,28 @@ fn refused(args: &[&str]) -> (String, Option<i32>) {
 /// refusal alone.
 #[test]
 fn a_retired_subcommand_names_what_replaced_it() {
-    let (err, code) = refused(&["pr", "check", "https://github.com/o/r/pull/1"]);
-    assert!(err.starts_with("error: unrecognized subcommand 'check'"), "{err}");
+    let (err, code) = refused(&["pr", "seats", "https://github.com/o/r/pull/1"]);
+    assert!(err.starts_with("error: unrecognized subcommand 'seats'"), "{err}");
     assert!(
-        err.ends_with("co: `co pr check` is retired: run `gh pr checks <n> -R <owner/repo>`.\n"),
+        err.ends_with("co: `co pr seats` is retired: run `co queue`.\n"),
         "{err}"
     );
     assert_eq!(code, Some(2));
+}
+
+/// Names: a retired command of one word, whose name another command's subcommand still has. Break: match `check`
+/// anywhere, and `co roles check` is retired too.
+#[test]
+fn a_retired_command_of_one_word_is_not_its_namesake_below_another() {
+    for (args, retired) in [
+        (&["check", "co-core"][..], true),
+        (&["live", "session-browser"], true),
+        (&["roles", "check", "--nothing"], false),
+    ] {
+        let (err, code) = refused(args);
+        assert_eq!(err.contains("is retired"), retired, "{err}");
+        assert_eq!(code, Some(2), "{err}");
+    }
 }
 
 /// Names: an unknown subcommand no table row names gets clap's refusal alone. Break: a replacement named for any

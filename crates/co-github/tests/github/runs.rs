@@ -91,28 +91,23 @@ mod head_runs {
     }
 }
 
-/// The jobs of a run and the steps of a job, whose reader learns why GitHub gave none.
+/// The jobs of a run, whose reader learns why GitHub gave none.
 mod jobs {
     use super::*;
 
     #[test]
     fn a_read_github_refuses_keeps_its_words() {
-        let refused = || Answer {
+        let script = ScriptedGh::new(&[Answer {
             stdout: String::new(),
             stderr: "gh: HTTP 502".into(),
             code: 1,
             hang: None,
-        };
-        let script = ScriptedGh::new(&[refused(), refused()]);
-        let gh = script.gh();
-        let jobs = gh.run_jobs(&repo("o/r"), 5).map(|_| ());
-        let steps = gh.job_steps(&repo("o/r"), 6).map(|_| ());
-        for read in [jobs, steps] {
-            assert!(
-                matches!(&read, Err(GitHubError::Failed { stderr, .. }) if stderr == "gh: HTTP 502"),
-                "{read:?}"
-            );
-        }
+        }]);
+        let jobs = script.gh().run_jobs(&repo("o/r"), 5);
+        assert!(
+            matches!(&jobs, Err(GitHubError::Failed { stderr, .. }) if stderr == "gh: HTTP 502"),
+            "{jobs:?}"
+        );
     }
 
     #[test]
@@ -145,19 +140,10 @@ mod jobs {
     }
 
     #[test]
-    fn a_job_of_another_shape_and_two_steps_of_one_name_fail() {
-        let script = ScriptedGh::new(&[
-            Answer::ok(r#"{"jobs": [{"id": 5, "status": "completed"}]}"#),
-            Answer::ok(
-                r#"{"id": 6, "name": "Tests", "status": "completed", "conclusion": "failure", "run_attempt": 1, "steps": [
-                    {"name": "Build", "conclusion": "success"}, {"name": "Build", "conclusion": "failure"}]}"#,
-            ),
-        ]);
-        let gh = script.gh();
-        let jobs = gh.run_jobs(&repo("o/r"), 5);
+    fn a_job_of_another_shape_fails() {
+        let script = ScriptedGh::new(&[Answer::ok(r#"{"jobs": [{"id": 5, "status": "completed"}]}"#)]);
+        let jobs = script.gh().run_jobs(&repo("o/r"), 5);
         assert!(matches!(jobs, Err(GitHubError::Shape { .. })), "{jobs:?}");
-        let steps = gh.job_steps(&repo("o/r"), 6);
-        assert!(matches!(steps, Err(GitHubError::Shape { .. })), "{steps:?}");
     }
 }
 

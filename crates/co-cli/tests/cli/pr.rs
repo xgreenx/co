@@ -1,4 +1,4 @@
-//! `co pr link`, `merge`, `hold`, `tag`, `untag` and `diff` as `co` takes them on its command line: what each prints and
+//! `co pr link`, `merge`, `hold`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
 use std::fs;
@@ -151,7 +151,7 @@ impl Case {
             .env_clear()
             .env("PATH", std::env::join_paths(paths).expect("a PATH"))
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
             .output()
@@ -411,17 +411,17 @@ fn a_hold_prints_what_the_pr_waits_on() {
 /// Each prints every tag the PR carries after its write, in order. Break: print the importance named rather than the
 /// PR's tags, or print no tags as "".
 #[test]
-fn a_tag_and_an_untag_print_the_tags_the_pr_carries_after() {
+fn a_tag_and_its_taking_back_print_the_tags_the_pr_carries_after() {
     let case = Case::new();
-    for (verb, importance, carried) in [
-        ("tag", "security", "security"),
-        ("tag", "design", "security, design"),
-        ("untag", "security", "design"),
-        ("untag", "design", "none"),
+    for (tag, carried) in [
+        (&["security"][..], "security"),
+        (&["design"], "security, design"),
+        (&["security", "--off"], "design"),
+        (&["design", "--off"], "none"),
     ] {
-        let ran = case.co("team-lead", &["pr", verb, URL, importance], case.home.path());
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{verb} {importance}");
-        assert_eq!(ran.out, format!("{URL} tagged: {carried}\n"), "{verb} {importance}");
+        let ran = case.co("team-lead", &[&["pr", "tag", URL], tag].concat(), case.home.path());
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{tag:?}");
+        assert_eq!(ran.out, format!("{URL} tagged: {carried}\n"), "{tag:?}");
     }
     assert_eq!(case.task().tags.get(URL).map(Vec::len).unwrap_or_default(), 0);
 }
@@ -440,6 +440,23 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     let read = format!("base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\n\n");
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+}
+
+/// `check` is another name of `state`: the same answer from the same calls. Break: drop the alias, and it asks GitHub
+/// nothing.
+#[test]
+fn a_check_answers_as_state_does() {
+    let case = Case::new();
+    case.gh(&"a".repeat(40), &"b".repeat(40));
+    let asked = |verb: &str| {
+        let ran = case.co("developer", &["pr", verb, NEW], case.home.path());
+        (ran.code, ran.out, ran.err)
+    };
+    let state = asked("state");
+    let calls = case.gh_calls();
+    assert!(!calls.is_empty(), "{state:?}");
+    assert_eq!(asked("check"), state);
+    assert_eq!(case.gh_calls(), [calls.clone(), calls].concat());
 }
 
 /// The stand-in `gh` writes each call it gets, and a refused merge makes none.

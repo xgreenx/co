@@ -5,7 +5,6 @@
 
 mod agent;
 mod awaited;
-mod check;
 mod cli;
 mod command;
 mod company;

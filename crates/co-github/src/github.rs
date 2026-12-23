@@ -23,8 +23,8 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -72,6 +72,8 @@ pub trait GitHub {
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>>;
     /// The comments on the PR's conversation, oldest first.
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>>;
+    /// Whether one of the repository's own people or our App wrote `posted` on `pr`, as GitHub tells this account.
+    fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool>;
     /// The texts of the PR by who wrote them: its title, description and change, which are its opener's, and the reviews
     /// and comments, the inline ones too.
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText>;
@@ -101,12 +103,6 @@ pub trait GitHub {
 
     /// What stands in the issue at `issue`, whose number a pull request could have.
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText>;
-
-    /// Each step of a job by name with its conclusion; two steps of one name are an error.
-    fn job_steps(&self, repo: &Repo, job: u64) -> Result<BTreeMap<String, String>>;
-
-    /// The repo's newest 100 PRs in every state, with the first 100 paths each changes.
-    fn newest_prs(&self, repo: &Repo) -> Result<Vec<ListedPr>>;
 }
 
 /// The one write to GitHub: a merge, on the login that makes it.

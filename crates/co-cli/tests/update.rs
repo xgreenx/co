@@ -205,7 +205,7 @@ impl Checkout {
         let builds = folder.path().join("builds");
         let launches = folder.path().join("launches");
         let mut env = Env::current().real();
-        env.0.remove(&OsString::from("COMPANY_TASKS"));
+        env.0.remove(&OsString::from("CO_STORE"));
         let mut path = tools.into_os_string();
         path.push(":");
         path.push(env.0.get(&OsString::from("PATH")).cloned().unwrap_or_default());
@@ -1090,8 +1090,7 @@ fn a_worktree_updates_the_main_checkout_even_with_a_test_store() {
     let worktree = checkout.root.with_file_name("wt");
     checkout.git(&["worktree", "add", "-q", "--detach", &worktree.display().to_string()]);
     let mut env = checkout.env.clone();
-    env.0
-        .insert(OsString::from("COMPANY_TASKS"), OsString::from("/nowhere"));
+    env.0.insert(OsString::from("CO_STORE"), OsString::from("/nowhere"));
     let mut out = Vec::new();
     let mut ctx = Context {
         company: Company::new(&env, Build::at(worktree.join("build")), SystemClock),
@@ -1222,8 +1221,7 @@ fn a_binary_lacking_a_command_it_lists_never_becomes_current() {
 #[test]
 fn commands_lists_every_command_hidden_itself_each_answering_its_help() {
     let mut env = Env::current().real();
-    env.0
-        .insert(OsString::from("COMPANY_TASKS"), OsString::from("/nowhere"));
+    env.0.insert(OsString::from("CO_STORE"), OsString::from("/nowhere"));
     let mut out = Vec::new();
     let mut ctx = Context {
         company: Company::new(&env, Build::compiled(), SystemClock),
@@ -1273,7 +1271,7 @@ fn a_moved_link_restarts_each_loaded_job_the_daemon_last() {
 
     assert_eq!(
         checkout.kicks(),
-        [Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
+        [Job::Webhook, Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
 }
@@ -1291,7 +1289,7 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
-        [Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
+        [Job::Webhook, Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
     assert_eq!(checkout.builds(), 1);
@@ -1314,7 +1312,7 @@ fn settings_that_do_not_read_restart_nothing_until_they_do() {
 
     checkout.limit("good");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), 3);
+    assert_eq!(checkout.kicks().len(), 4);
 }
 
 /// A new binary that cannot read the settings would leave the daemon down after its restart.
@@ -1340,7 +1338,7 @@ fn a_binary_without_the_settings_command_becomes_current() {
     let ran = checkout.update(&[("OLD", "1"), ("UNREAD", "unrecognized subcommand"), ("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(checkout.kicks().len(), 3);
+    assert_eq!(checkout.kicks().len(), 4);
 }
 
 /// A copy of the sample company's `build/`.
@@ -1412,7 +1410,7 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     );
     assert_eq!(
         checkout.kicks(),
-        [Job::HookListen, Job::Daemon].map(Kickstart::kickstart),
+        [Job::Webhook, Job::HookListen, Job::Daemon].map(Kickstart::kickstart),
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());
@@ -1436,20 +1434,20 @@ fn a_failed_listener_restart_keeps_its_marker_and_is_told_before_the_daemon_rest
     let checkout = Checkout::open();
     let tree = checkout.tree();
 
-    let ran = checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::HookListen.to_string())]);
+    let ran = checkout.update(&[("LOADED", "1"), ("KICK_FAILS", &Job::Webhook.to_string())]);
 
     assert_eq!(ran.result, Ok(()), "the binary moved, so the update stands");
-    assert_eq!(checkout.markers(), [".co-restart-hook-listen".to_owned()].into());
+    assert_eq!(checkout.markers(), [".co-restart-webhook".to_owned()].into());
     let [(told, launched)] = ran.heard.as_slice() else {
         panic!("one telling: {:?}", ran.told());
     };
-    assert_eq!(*told, tree.failed(Step::Restart(Job::HookListen)));
+    assert_eq!(*told, tree.failed(Step::Restart(Job::Webhook)));
     assert!(
         !launched.contains(&Job::Daemon.kickstart()),
         "the daemon the update started with hears it: {launched:?}"
     );
     assert!(
-        ran.err.contains(&format!("{} did not restart", Job::HookListen)),
+        ran.err.contains(&format!("{} did not restart", Job::Webhook)),
         "{}",
         ran.err
     );

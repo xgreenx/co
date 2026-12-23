@@ -7,7 +7,7 @@ use serde::de::IgnoredAny;
 
 use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
 use crate::github::graphql::{Author, Post};
-use crate::github::pull_request::{Association, Compare, FileDiff, GitHubReview, MergeMethods, Note};
+use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Note, WrittenBy};
 use crate::github::stamp::Stamp;
 use crate::github::state::ReviewState;
 
@@ -102,18 +102,15 @@ pub(crate) struct Pull {
 /// What an account wrote on a PR: its description, a review or a comment.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Written {
-    /// None for a deleted account.
-    user: Option<Author>,
-    author_association: Option<Association>,
+    #[serde(flatten)]
+    writer: WrittenBy,
     pub(crate) body: Option<String>,
 }
 
 impl Written {
-    /// Whether one of the repository's own people or our App wrote it; not for an author GitHub doesn't name. GitHub
-    /// calls our App, through which the members write, no member of the repository.
+    /// Whether one of the repository's own people or our App wrote it.
     pub(crate) fn ours(&self) -> bool {
-        self.author_association.is_some_and(Association::inside)
-            || self.user.as_ref().is_some_and(|user| user.login.is_app())
+        self.writer.inside()
     }
 }
 
@@ -132,18 +129,15 @@ pub(crate) struct Review {
 
 impl From<Review> for GitHubReview {
     fn from(review: Review) -> Self {
-        let Written {
-            user,
-            author_association,
-            body,
-        } = review.written;
+        let Written { writer, body } = review.written;
+        let bot = writer.bot();
         Self {
             commit: review.commit_id.unwrap_or_default(),
             body: body.unwrap_or_default(),
             state: review.state,
-            bot: user.as_ref().is_some_and(Author::bot),
-            author: user.map(|user| user.login.to_string()).unwrap_or_default(),
-            association: author_association.unwrap_or_default(),
+            bot,
+            association: writer.association(),
+            author: writer.user.map(|user| user.login.to_string()).unwrap_or_default(),
             id: review.id,
             at: review.submitted_at.map(|stamp| stamp.0),
         }
@@ -161,11 +155,12 @@ pub(crate) struct Comment {
 
 impl From<Comment> for Note {
     fn from(comment: Comment) -> Self {
-        let body = comment.written.body.unwrap_or_default();
+        let Written { writer, body } = comment.written;
+        let body = body.unwrap_or_default();
         Note::from(Post {
             says: !body.trim().is_empty(),
-            author: comment.written.user,
-            association: comment.written.author_association.unwrap_or_default(),
+            association: writer.association(),
+            author: writer.user,
             at: comment.created_at,
             url: comment.html_url,
             body,
@@ -327,8 +322,6 @@ pub(crate) struct RunJob {
     run_attempt: u64,
     /// None or 0 until a machine takes it.
     runner_id: Option<u64>,
-    #[serde(default)]
-    pub(crate) steps: Vec<Step>,
 }
 
 impl From<RunJob> for JobAttempt {
@@ -340,12 +333,4 @@ impl From<RunJob> for JobAttempt {
             conclusion: job.conclusion,
         }
     }
-}
-
-/// A step of a job.
-#[derive(Debug, Deserialize)]
-pub(crate) struct Step {
-    pub(crate) name: String,
-    /// None until it ends.
-    pub(crate) conclusion: Option<String>,
 }

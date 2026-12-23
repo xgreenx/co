@@ -113,7 +113,7 @@ impl Case {
             .tempdir_in("/tmp")
             .expect("a short home");
         let env = Env(BTreeMap::from([
-            (OsString::from("COMPANY_TASKS"), folder.root().as_os_str().to_owned()),
+            (OsString::from("CO_STORE"), folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.path().as_os_str().to_owned()),
             (OsString::from("CLAUDE_CODE_HOST_SESSION_ID"), OsString::from(session)),
         ]));
@@ -184,6 +184,7 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
             from: member_name("co-watch"),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
+            quiet: false,
             landed: None,
         },
         Item::Learned {
@@ -201,6 +202,24 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
          - unread M-0002 from co-watch at 2026-12-17T18:01:00+00:00: read it (co msg show M-0002)\n\
          - learned T-0042: say what you learned (co memory learned T-0042 <N-… or nothing>)"
     );
+}
+
+/// An unread notice is shown, never waited on. Break: refuse on every open item, and the step waits for a read.
+#[test]
+fn a_forward_step_runs_over_an_unread_notice() {
+    let case = Case::new("local_developer");
+    let daemon = case.daemon(vec![Item::Unread {
+        id: "M-0001".parse::<MessageId>().expect("an id"),
+        from: member_name("co-watch"),
+        at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
+        wake: Wake::Now,
+        quiet: true,
+        landed: None,
+    }]);
+    let (code, _) = case.run(Step(QueueCheck::Forward)).expect("a queue that holds no step");
+    assert_eq!(code, ExitCode::from(3));
+    let request = daemon.recv_timeout(ASKED).expect("the daemon was asked");
+    assert_eq!(request.route, "queue.open");
 }
 
 /// A forward step that settles the ask `.0`.
@@ -330,6 +349,7 @@ impl Transcript {
             from: member_name("dev-2"),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
+            quiet: false,
             landed: Some(self.0.clone()),
         }
     }
@@ -580,6 +600,7 @@ fn each_command_meets_the_queue_as_it_says() {
             QueueCheck::Read,
             &[
                 "msg inbox",
+                "msg list --with dev-2 word",
                 "msg unread",
                 "msg show M-0001",
                 "msg prompt",
@@ -588,6 +609,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg ring",
                 "wait list --follow",
                 "next",
+                "webhook",
                 "hook-listen",
                 "hook stop",
                 "hook post",
@@ -602,7 +624,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "shims",
                 "cut",
                 "daemon",
-                "check",
                 "update",
                 "commands",
                 "settings",
@@ -630,7 +651,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "roles review https://github.com/ada/company/pull/9 --name peer --pin 0123456789abcdef0123456789abcdef01234567",
                 "knowledge check",
                 "knowledge pairs",
-                "knowledge status",
                 "knowledge load",
                 "fidelity judge",
                 "fidelity misses --since 2026-12-18",
@@ -640,7 +660,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "usage --json",
                 "prs --json",
                 "agent",
-                "live session-browser",
                 "memory flag F1 --reason w",
                 "memory flags",
                 "memory look",
@@ -678,7 +697,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr hold T-0001 https://github.com/ada/company/pull/9 --until https://github.com/ada/company/pull/8",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
                 "pr tag https://github.com/ada/company/pull/9 security",
-                "pr untag https://github.com/ada/company/pull/9 security",
+                "pr tag https://github.com/ada/company/pull/9 security --off",
             ][..],
         ),
         (QueueCheck::Stop(Stop::Gate), &["msg gate on"][..]),

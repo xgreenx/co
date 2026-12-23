@@ -8,8 +8,9 @@ use co_core::{DEVELOPER, Decision, Plan, PushRef, Refusal, Scope, Sha, Subject, 
 use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
+use thiserror::Error;
 
-use crate::change::{Checkout, SinceRead};
+use crate::change::{Checkout, SinceError, SinceRead};
 use crate::company::{Company, CompanyError};
 use crate::findings::Findings;
 use crate::live::{Live, OnPr};
@@ -77,6 +78,38 @@ pub struct Since<'a> {
     pub base_sha: &'a str,
 }
 
+/// Why a reviewer reads no change since its own last verdict.
+#[derive(Debug, Error)]
+pub enum Unmeasured {
+    /// It has no typed verdict on the PR to read on from.
+    #[error("you have no typed {role} verdict on {url}: read the whole change")]
+    NoVerdict {
+        /// Its position.
+        role: String,
+        /// The PR.
+        url: String,
+    },
+    /// The clone gives no change from that verdict's head.
+    #[error(transparent)]
+    Since(#[from] SinceError),
+    /// The read passes the cap [`Task::since_refusal`] counts.
+    #[error("{0}")]
+    Capped(Refusal),
+}
+
+impl Unmeasured {
+    /// Whether the whole change can still be read in its place: all but a git that failed.
+    pub fn leaves_the_whole(&self) -> bool {
+        !matches!(self, Unmeasured::Since(SinceError::Change(_)))
+    }
+}
+
+impl From<Unmeasured> for Refusal {
+    fn from(error: Unmeasured) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 /// Where a since-read starts and how many bytes of tree diff it reads from there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SinceBase {
@@ -90,13 +123,13 @@ impl Since<'_> {
     /// The head of the reviewer's own last typed verdict and the size of the tree diff from it to `head`, as `clone`'s
     /// git objects give them; refused where the clone lacks a commit, that head is no ancestor of `head`,
     /// or the read passes the cap [`Task::since_refusal`] counts.
-    pub fn measure(&self, task: &Task, clone: &Checkout) -> Result<SinceBase, Refusal> {
+    pub fn measure(&self, task: &Task, clone: &Checkout) -> Result<SinceBase, Unmeasured> {
         let mine = task.verdicts_of(self.url, self.member, self.role);
         let Some(last) = mine.into_iter().rev().find(|v| v.read.is_some()) else {
-            return Err(Refusal::new(format!(
-                "you have no typed {} verdict on {}: read the whole change",
-                self.role, self.url
-            )));
+            return Err(Unmeasured::NoVerdict {
+                role: self.role.to_owned(),
+                url: self.url.to_owned(),
+            });
         };
         let since = last.sha.clone().unwrap_or_default();
         let read = SinceRead {
@@ -114,7 +147,7 @@ impl Since<'_> {
             patch_bytes: measured.whole as u64,
         };
         if let Some(why) = task.since_refusal(&size) {
-            return Err(why);
+            return Err(Unmeasured::Capped(why));
         }
         Ok(SinceBase {
             sha: since,
@@ -351,7 +384,7 @@ impl Company<'_> {
                     head: sha,
                     base_sha,
                 };
-                since = Some(at.measure(&task, &Checkout::at(clone))?);
+                since = Some(at.measure(&task, &Checkout::at(clone)).map_err(Refusal::from)?);
             }
             tags = typed.tags();
             read = Some(typed.read());

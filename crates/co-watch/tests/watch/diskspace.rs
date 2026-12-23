@@ -129,6 +129,24 @@ fn a_file_with_several_names_counts_once() {
     assert_eq!(named(&tells), ["dev-2/one", "dev-1/links"]);
 }
 
+/// `fs::copy` clones on macOS's own file system. Break: count a file's plain size, and the clone's folder comes first
+/// there too.
+#[test]
+fn a_clone_counts_only_what_it_shares_with_no_other_file() {
+    let (work, outside) = (Work::new(), Work::new());
+    outside.file("x", 4000, Duration::ZERO);
+    work.file("dev-1/clone/note", 100, Duration::ZERO);
+    fs::copy(outside.0.path().join("x"), work.0.path().join("dev-1/clone/x")).expect("a clone");
+    work.file("dev-2/plain/x", 500, Duration::ZERO);
+    let tells = work.pass(&mut DiskSpaceTold::default(), 49 * GIB);
+    let first = if cfg!(target_os = "macos") {
+        ["dev-2/plain", "dev-1/clone"]
+    } else {
+        ["dev-1/clone", "dev-2/plain"]
+    };
+    assert_eq!(named(&tells), first);
+}
+
 /// Set for the process [`MANY_FOLDERS`] starts of itself, which lowers its own limit.
 const FEW_FILES: &str = "CO_TEST_FEW_FILES";
 const MANY_FOLDERS: &str = "diskspace::more_folders_than_a_process_may_open_files_all_count";

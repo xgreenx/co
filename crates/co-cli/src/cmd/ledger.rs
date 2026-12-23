@@ -48,7 +48,7 @@ pub enum LedgerArgs {
     Decision(DecisionCommand),
     /// What the owner already decided about these terms, word for word, before anyone asks again.
     Recall(RecallArgs),
-    /// What waits on the owner: merges, mainnet issues, reminders, questions, reviews and our stale PRs.
+    /// What waits on the owner: merges, blocking issues, reminders, questions, reviews and our stale PRs.
     Needs(NeedsArgs),
     /// Dated reminders for the owner (manager).
     #[command(subcommand)]
@@ -195,11 +195,7 @@ impl Command for LedgerArgs {
                     .and_then(|live| live.map(|intake| intake.decision(&recorded.decision)).transpose());
                 Intake::said("decision add", sent);
                 let mut printed = recorded.to_string();
-                for member in recorded
-                    .heard
-                    .iter()
-                    .filter(|_| company.var(crate::COMPANY_TASKS).is_none())
-                {
+                for member in recorded.heard.iter().filter(|_| company.copy_folder().is_none()) {
                     printed.push_str(&match recorded.tell(member, company) {
                         Ok(sent) => format!("told {sent}\n"),
                         Err(error) => format!("not told: {member}: {error}\n"),
