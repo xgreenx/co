@@ -26,7 +26,6 @@ use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
-use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::wishes::{Wishes, WishesRoute};
@@ -877,18 +876,13 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         wishes: Vec::new(),
         unread: 5,
     };
-    let switches = Switches {
-        stopped: None,
-        quiet: Some(Quiet { since: None }),
-    };
     let company = Company::default()
         .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
         .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
         .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
         .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
         .replies::<look::LookRoute>(&Reply::Answer(look.clone()))
-        .replies::<WishesRoute>(&Reply::Answer(wishes.clone()))
-        .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()));
+        .replies::<WishesRoute>(&Reply::Answer(wishes.clone()));
     let page = Page::of(company.clone());
 
     let answer = page.get("/answers/page.notes");
@@ -936,13 +930,6 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         wishes
     );
     assert_eq!(company.asked::<WishesRoute>(), [()]);
-
-    let answer = page.get("/answers/page.switches");
-    assert_eq!(
-        serde_json::from_str::<Switches>(&answer.body).expect("the answer"),
-        switches
-    );
-    assert_eq!(company.asked::<SwitchesRoute>(), [()]);
 }
 
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.

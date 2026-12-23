@@ -17,7 +17,6 @@ use co_page::members::MembersRoute;
 use co_page::notes::NotesRoute;
 use co_page::roles::RolesRoute;
 use co_page::switches::SwitchesRoute;
-use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
@@ -96,8 +95,6 @@ pub(crate) enum Question {
     Look,
     /// What the owner wished for.
     Wishes,
-    /// Whether all work stands still, and whether this machine builds quietly.
-    Switches,
     /// Which parts of the page changed.
     Follow,
     /// What to read before one press on several buttons.
@@ -121,7 +118,6 @@ impl Question {
             VersionsRoute::NAME => Some(Question::Versions),
             LookRoute::NAME => Some(Question::Look),
             WishesRoute::NAME => Some(Question::Wishes),
-            SwitchesRoute::NAME => Some(Question::Switches),
             FollowRoute::NAME => Some(Question::Follow),
             ReadListRoute::NAME => Some(Question::ReadList),
             _ => None,
@@ -162,7 +158,6 @@ impl Question {
             Question::Versions => fields.none().and_then(|ask| answer::<VersionsRoute>(&ask, daemon)),
             Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
             Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),
-            Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
             Question::ReadList => within::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }
