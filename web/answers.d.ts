@@ -1,23 +1,30 @@
 // What the daemon's routes answer, field for field.
 
-/** `page.tasks`: the open tasks by orbit, the longest placed first, those on none last. */
-export type Tasks = Task[]
+/** `page.tasks`. What the page may not show is none. */
+export interface Tasks {
+  /** The open tasks by orbit, the longest placed first, those on none last. */
+  tasks: Task[]
+  /** How many tasks are missing or lack a part, since a file can't be read. */
+  unread: number
+}
 
 export interface Task {
   id: string
-  title: string
+  title: string | null
   /** What it is for: its first sentence. */
-  goal?: string
+  goal: string | null
+  step: Step
   /** Its priority; none until somebody has placed it. */
   orbit: Orbit | null
   /** Since when it is on that orbit. */
   placed: string | null
-  step: Step
-  /** How many rows of its plan are done; none without a plan. */
-  filled?: { done: number; all: number }
   rows: Row[]
+  /** How many rows of its plan are done; none for a plan without rows. */
+  filled: { done: number; all: number } | null
   prs: TaskPr[]
+  /** The task's own that hold, the newest first. */
   decisions: Decision[]
+  blockers: Blocker[]
 }
 
 /** A priority. */
@@ -37,25 +44,44 @@ export type Step =
 
 /** An open row of a plan. */
 export interface Row {
-  id: string
+  /** The first word of its label. */
+  id: string | null
+  label: string | null
   owners: string[]
+  /** The role it is free for. */
+  free_for: string | null
+  /** What it waits for. */
+  on_hold: string | null
 }
 
-export interface PrLink {
+/** An open pull request of a task. */
+export interface TaskPr {
   owner: string
   repo: string
   number: number
-}
-
-export interface TaskPr extends PrLink {
+  /** The member who linked it. */
+  registered_by: string | null
   /** Who moves next. */
   move: 'author' | 'reviewers' | 'merge'
+  /** Since when. */
+  since: string
 }
 
 export interface Decision {
   id: string
-  at: string
-  text: string
+  /** The day it was said. */
+  day: string
+  text: string | null
+}
+
+/** An open blocker of a task. */
+export interface Blocker {
+  id: string | null
+  by: string | null
+  what: string | null
+  /** Whom it waits for. */
+  to: string | null
+  since: string
 }
 
 /** `page.waits`: what waits on the owner. */
@@ -130,16 +156,18 @@ export interface Image {
   releases: string[]
 }
 
-/** `page.members` */
-export type Members = Member[]
+/** `page.members`: the standing members, by role then name. */
+export interface Members {
+  members: Member[]
+}
 
 export interface Member {
   name: string
-  role: string
-  working: boolean
-  since: string
-  /** Its last closing sentence and the task it was said for. */
-  said?: { task: string; text: string }
+  role: string | null
+  /** At work; waiting for input; run by wakes alone; without a session; held by its limits. */
+  state: 'working' | 'idle' | 'headless' | 'down' | 'off'
+  /** Since when it works or idles. */
+  since: string | null
 }
 
 /** `page.follow`: a mark for each part, which moves when the part does. */
