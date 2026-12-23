@@ -12,9 +12,9 @@ use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
-    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merged,
-    Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
-    Settlement, WorkflowRun,
+    GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod, MergeMethods, MergeState,
+    Merged, Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit,
+    SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -139,6 +139,8 @@ pub struct FakeGitHub {
     pub jobs: BTreeMap<(String, u64), Vec<u64>>,
     /// Each job's log by repository and job id.
     pub logs: BTreeMap<(String, u64), String>,
+    /// A branch's commits, newest first, by repository.
+    pub merged_in: BTreeMap<String, Vec<Landed>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -831,6 +833,15 @@ impl GitHub for FakeGitHub {
             .get(&(run.id, name.to_owned()))
             .cloned()
             .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
+    }
+
+    fn merged(&self, repo: &RepoName, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+        let commits = self.merged_in.get(&repo.to_string()).cloned().unwrap_or_default();
+        Ok(commits
+            .into_iter()
+            .skip_while(|merged| merged.commit != *head)
+            .take_while(|merged| Some(&merged.commit) != after)
+            .collect())
     }
 
     fn annotations(&self, _repo: &RepoName, _check_run: u64) -> Result<Vec<Annotation>> {
