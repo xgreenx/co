@@ -112,7 +112,11 @@ test('while the list has no answer either, nothing can be pressed again', async 
   await expect(page.locator('#waits')).toContainText('What waits on you has no answer now.', { timeout: 15_000 })
   await expect(button(page)).toHaveCount(0)
   expect(company.sent).toHaveLength(1)
+  merge(company).stand = pressed
   list.resolve()
+  company.move('waits')
+  await expect(page.locator('#waits')).toContainText('It runs.')
+  await expect(button(page)).toHaveCount(0)
 })
 
 test('each stand says itself, and a failed one can be pressed again', async ({ company, page }) => {
