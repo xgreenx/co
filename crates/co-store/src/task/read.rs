@@ -77,15 +77,6 @@ impl Listing {
         }
         Some(holding.find(|task| task.open()).unwrap_or(first))
     }
-
-    /// The open tasks' ids.
-    pub fn open(&self) -> BTreeSet<String> {
-        self.tasks
-            .iter()
-            .filter(|task| task.open())
-            .map(|task| task.id.clone())
-            .collect()
-    }
 }
 
 /// Task folders to read.
