@@ -4,7 +4,7 @@ import type { Marks, Members, Tasks, Versions, Waits } from '../answers.js'
 import { members } from './answers/page.members.js'
 import { tasks } from './answers/page.tasks.js'
 import { versions } from './answers/versions.read.js'
-import waits from './answers/page.waits.json' with { type: 'json' }
+import { waits } from './answers/page.waits.js'
 
 export interface Answers {
   'page.tasks': Tasks

@@ -2,8 +2,10 @@
 
 /** The server ends its wait after 60 s; a longer one hangs on a network that is gone. */
 const LONGEST_WAIT_MS = 75_000
+/** A press is answered before its act ends. */
+const PRESS_MS = 20_000
 
-/** @import { Marks } from './answers.js' */
+/** @import { Marks, Press, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none.
@@ -25,4 +27,20 @@ export async function read(route, signal) {
 export function follow(held, signal) {
   const query = held ? `?${new URLSearchParams(Object.entries(held).map(([k, v]) => [k, `${v}`]))}` : ''
   return read(`page.follow${query}`, AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]))
+}
+
+/**
+ * Presses a button, and says where it stands then; it throws when nobody answers.
+ * @param {Press} sent
+ * @returns {Promise<Stand>}
+ */
+export async function press(sent) {
+  const answer = await fetch('/press', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(sent),
+    signal: AbortSignal.timeout(PRESS_MS),
+  })
+  if (!answer.ok) throw new Error(`press: ${answer.status}`)
+  return answer.json()
 }
