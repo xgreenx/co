@@ -295,7 +295,7 @@ fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
         sent("https://github.com/acme/site/pull/7", by("bo", false, true))?,
         KEPT
     );
-    assert_eq!(sent(link, by(BOT_LOGIN, true, false))?, KEPT);
+    assert_eq!(sent(link, by(&BOT_LOGIN, true, false))?, KEPT);
     let silent = Member::new()?
         .propose(&quoted(link), true)
         .expect_err("no such pull request");

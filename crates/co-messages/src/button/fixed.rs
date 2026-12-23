@@ -94,11 +94,9 @@ impl Fixed<'_> {
         if !stops.is_empty() {
             return Ok(Look::Stopped(stops));
         }
+        more.extend(meaning.says().map(|says| ShownPart::new("What it does", says)));
         let asked = match &meaning {
-            Meaning::Once(says) if doubts.is_empty() => {
-                more.push(ShownPart::new("What it does", says.as_str()));
-                None
-            }
+            Meaning::Once(_) if doubts.is_empty() => None,
             Meaning::Once(says) => Some(says.as_str()),
             Meaning::Unknown | Meaning::Twice(_) => meaning.again(),
         };

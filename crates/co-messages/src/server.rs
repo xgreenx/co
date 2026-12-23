@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::daemon::{BUILD, Caller, Handler, Reply, Request, Stamp};
+use co_core::daemon::{self, Caller, Handler, Reply, Request, Stamp};
 use serde_json::value::RawValue;
 use thiserror::Error;
 
@@ -140,7 +140,7 @@ impl Server {
             Ok(stamp) => stamp,
             Err(error) => return Reply::Refused(format!("no request: {error}")),
         };
-        if let Err(other) = stamp.check(BUILD) {
+        if let Err(other) = stamp.check(daemon::build()) {
             return Reply::Refused(other.to_string());
         }
         let request: Request<Box<RawValue>> = match serde_json::from_slice(line) {
