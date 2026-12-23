@@ -26,8 +26,8 @@ const PRESS_PASS: &str = "press-pass";
 /// How long a browser keeps the cookie: the longest that browsers allow. The daemon says how long it counts.
 const COOKIE_LASTS_S: u32 = 400 * 24 * 60 * 60;
 
-/// The browsers on Chrome's engine that get a code, as they name themselves in `Sec-CH-UA`. Every other one is Chrome,
-/// or one that a program drives.
+/// The browsers on Chrome's engine that get a code, as they name themselves in `Sec-CH-UA`, which no page can write.
+/// Every other one is Chrome, or one that a program drives.
 const ON_CHROMES_ENGINE: [&str; 3] = ["\"Microsoft Edge\"", "\"Brave\"", "\"Opera\""];
 
 /// What a browser calls itself, by a word of its `User-Agent`. The first that stands in it counts, since most name others
@@ -88,7 +88,8 @@ impl Browser for RequestHead {
     fn browser(&self) -> Result<Option<BrowserLabel>, RequestError> {
         let agent = self.one("user-agent")?.unwrap_or_default();
         let brands = self.one("sec-ch-ua")?.unwrap_or_default();
-        if agent.contains("Chrome/") && !ON_CHROMES_ENGINE.iter().any(|brand| brands.contains(brand)) {
+        let chromes = agent.contains("Chrome/") || !brands.is_empty();
+        if chromes && !ON_CHROMES_ENGINE.iter().any(|brand| brands.contains(brand)) {
             return Ok(None);
         }
         let of =

@@ -503,7 +503,8 @@ fn a_wait_ends_with_another_look() {
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
-/// Break: take the browser's name from `User-Agent` alone, and Chrome passes for Brave.
+/// Breaks, each in turn: take the browser's name from `User-Agent` alone, and Chrome passes for Brave; or read the brands
+/// of what calls itself Chrome alone, and a script in Chrome that writes another `User-Agent` gets a code.
 #[test]
 fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
     let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
@@ -530,7 +531,8 @@ fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
     }
     let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     let driven = format!("{CHROME}Sec-CH-UA: \"Chromium\";v=\"143\"\r\n");
-    for headers in [CHROME, &chrome, &driven] {
+    let renamed = format!("{SAFARI}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
+    for headers in [CHROME, &chrome, &driven, &renamed] {
         assert_eq!(
             at_door(&page.post("/door/knock", headers, "")),
             AtDoor::Driven,

@@ -3,7 +3,7 @@
 
 use co_core::company::OWNER;
 use co_core::{Buttons, Critical, Doing, PullRequestRef, Refusal, Ruling, Sha};
-use co_github::{FileDiff, Gh, GitHub, GitHubError, MergeMethod};
+use co_github::{Carry, FileDiff, Gh, GitHub, GitHubError, MergeMethod};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Shown, ShownPart};
 
@@ -28,7 +28,7 @@ impl State {
     }
 }
 
-impl Company<'_> {
+impl<'a> Company<'a> {
     /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
     /// `approves` the owner's approval goes first.
     pub fn merge_of(&mut self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
@@ -74,8 +74,16 @@ impl Company<'_> {
             .map_err(|e| Refusal::new(format!("GitHub names no commit {pr} ends at: {e}")))
     }
 
-    /// Any act as the owner reads it before a press, from what `github` tells now.
-    pub fn look_at(&mut self, github: &Gh, buttons: &Buttons, act: &Act) -> Result<Look, CompanyError> {
+    /// Any act as the owner reads it before a press, from what `github` tells now. `carry` says which approves count
+    /// there; none where the store's pull requests are not GitHub's.
+    pub fn look_at(
+        &mut self,
+        github: &'a Gh,
+        carry: Option<Carry<'a>>,
+        buttons: &Buttons,
+        act: &Act,
+    ) -> Result<Look, CompanyError> {
+        self.carry = Box::new(carry);
         match self.before_press(github, buttons, act)? {
             Some(look) => Ok(look),
             None => Ok(Fixed { github, buttons }.look(act)?),
