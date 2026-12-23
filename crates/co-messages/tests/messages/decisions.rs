@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::company::OWNER;
-use co_core::{At, Build, Clock, Config, HookRoom};
+use co_core::{At, Build, Clock, CompanySession, Config, HookRoom};
 use co_fixtures::tasks::{AT, TaskFolder};
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
 use co_messages::members::KeptStaff;
