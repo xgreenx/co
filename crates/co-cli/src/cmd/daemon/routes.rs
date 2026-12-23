@@ -38,7 +38,6 @@ use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
-use co_staff::profile::HIGH_EFFORT;
 use co_staff::wake::COMPACT_WINDOW;
 use co_store::board::Boards;
 use co_store::publish::LOG;
@@ -283,7 +282,7 @@ impl<'d> Routes<'d> {
         let setups = RoleSetups {
             main: self.daemon.main.clone(),
             routing: self.daemon.config.routing.clone(),
-            high_effort: &HIGH_EFFORT,
+            build: self.daemon.build.clone(),
             skills: home.claude_skills(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),

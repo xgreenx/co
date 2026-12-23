@@ -4,10 +4,10 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Line, MemberName, Passage};
+use co_core::{Build, Config, Effort, Line, MemberName, Passage};
 use co_fixtures::github::Repo as _;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES};
-use co_page::roles::{ALWAYS, ChangePr, Effort, PromptPart, RoleSetup, RoleSetups, Setups};
+use co_page::roles::{ALWAYS, ChangePr, PromptPart, RoleSetup, RoleSetups, Setups};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::CURRENT;
 
@@ -37,7 +37,10 @@ struct Company(Page);
 impl Company {
     fn open() -> Company {
         let company = Company(Page::open());
-        company.write("build/roles.toml", &format!("{ROLES}\n{REVIEWER}"));
+        company.write(
+            "build/roles.toml",
+            &format!("{ROLES}\n{REVIEWER}\neffort = \"xhigh\"\n"),
+        );
         company.write("docs/org.md", ORG);
         company.write(".claude/agents/reviewer.md", "# Reviewer\n");
         company.write("skills/tests-first/SKILL.md", "");
@@ -88,7 +91,7 @@ impl Company {
         let route = RoleSetups {
             main: home.to_owned(),
             routing,
-            high_effort: &["reviewer"],
+            build: Build::at(home.join("build")),
             skills: home.join("skills"),
             staff: Arc::clone(&self.0.days.staff),
             screens: Arc::clone(&self.0.days.screens),
@@ -119,7 +122,7 @@ fn texts(lines: &[Line]) -> Vec<&str> {
     lines.iter().map(Line::as_str).collect()
 }
 
-/// Break: give every role the medium effort, leave out the reads all roles share, or show another importance's paths.
+/// Break: give every role the default effort, leave out the reads all roles share, or show another importance's paths.
 #[test]
 fn a_role_says_how_it_is_set_up() {
     let company = Company::open();
@@ -133,7 +136,7 @@ fn a_role_says_how_it_is_set_up() {
     let description = developer.description.as_ref().map(Line::as_str);
     assert_eq!(description, Some("Writes code: tests first."));
     assert_eq!(developer.model.as_str(), "opus");
-    assert_eq!((developer.effort, reviewer.effort), (Effort::Medium, Effort::High));
+    assert_eq!((developer.effort, reviewer.effort), (Effort::Medium, Effort::Xhigh));
     assert_eq!(texts(&developer.tools), ["Read", "Edit"]);
     assert_eq!(texts(&developer.skills), ["tests-first"]);
     let opens = |role: &RoleSetup| {

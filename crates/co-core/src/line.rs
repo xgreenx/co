@@ -19,7 +19,7 @@ use crate::text::LONGEST_TEXT;
 pub struct Line(String);
 
 /// Why the page doesn't show a text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, thiserror::Error)]
 pub enum Held {
     /// It says nothing a reader sees.
     #[error("an empty text")]
@@ -30,6 +30,18 @@ pub enum Held {
     /// It holds what looks like a credential.
     #[error("a text that holds a credential")]
     Secret,
+    /// It holds a wallet's address or a transaction's hash.
+    #[error("a text that holds a wallet's address or a transaction's hash")]
+    Wallet,
+    /// It holds a mail address.
+    #[error("a text that holds a mail address")]
+    Mail,
+    /// It holds somebody's name on a platform.
+    #[error("a text that holds somebody's name on a platform")]
+    Handle,
+    /// It holds an IP address of the open internet.
+    #[error("a text that holds a public IP address")]
+    Ip,
 }
 
 /// A text off the socket, which is a line only in the shape [`Line::of`] writes.
@@ -43,14 +55,11 @@ struct LineError;
 
 impl Line {
     /// `text` as one line, cut where it is longer; held where the page may not show it. It is judged without the marks
-    /// a reader does not see and before the cut, so neither hides a name or a credential from `screen`. `repos` are
+    /// a reader does not see and before the cut, so neither hides what it holds from `screen`. `repos` are
     /// those of the task whose record holds the text.
     pub fn of(text: &str, screen: &PageScreen, repos: &[Repo]) -> Result<Line, Held> {
-        if screen.names([text], repos) {
-            return Err(Held::Unnamed);
-        }
-        if screen.secret(text) {
-            return Err(Held::Secret);
+        if let Some(held) = screen.held(text, repos) {
+            return Err(held);
         }
         let text = plain(text);
         if text.is_empty() {

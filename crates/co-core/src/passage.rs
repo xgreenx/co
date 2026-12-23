@@ -29,8 +29,8 @@ impl Passage {
         if screen.names(above.iter().copied().chain([text]), repos) {
             return Err(Held::Unnamed);
         }
-        if screen.secret(text) {
-            return Err(Held::Secret);
+        if let Some(held) = screen.held(text, repos) {
+            return Err(held);
         }
         Ok(Passage(shown(text)))
     }

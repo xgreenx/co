@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, GitDir, Line, MemberName, Refusal, Repo, Routing, Screens};
+use co_core::{At, Build, Effort, GitDir, Line, MemberName, Refusal, Repo, RoleSettings, Routing, Screens};
 use co_messages::members::KeptStaff;
 use co_roles::roles::{Catalog, Change, Checkout, Committed, Read, Role, TaskPin};
 use serde::{Deserialize, Serialize};
@@ -51,7 +51,7 @@ pub struct RoleSetup {
     pub description: Option<Line>,
     /// The model it runs on.
     pub model: Line,
-    /// How long its sessions think.
+    /// The effort its members' sessions run at.
     pub effort: Effort,
     /// The tools it may use.
     pub tools: Vec<Line>,
@@ -67,16 +67,6 @@ pub struct RoleSetup {
     pub reviews: Vec<RoleReview>,
     /// The last change of its prompt.
     pub changed: Option<Changed>,
-}
-
-/// How long a session thinks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Effort {
-    /// As long as most work needs.
-    Medium,
-    /// Longer.
-    High,
 }
 
 /// A file a role opens.
@@ -148,8 +138,8 @@ pub struct RoleSetups {
     pub main: PathBuf,
     /// Which roles review what.
     pub routing: Routing,
-    /// The roles whose sessions run at high effort.
-    pub high_effort: &'static [&'static str],
+    /// The settings a wake reads each role's effort in.
+    pub build: Build,
     /// The account's skills, one folder each.
     pub skills: PathBuf,
     /// The members and their roles.
@@ -190,6 +180,8 @@ struct Source {
     /// The company's repository: a bare `#7` in a prompt or a commit is a pull request of it.
     repos: Vec<Repo>,
     catalog: Catalog,
+    /// The settings of each role, by its key.
+    settings: BTreeMap<String, RoleSettings>,
     /// Each prompt, by file name.
     prompts: BTreeMap<String, String>,
     changes: BTreeMap<String, Change>,
@@ -226,6 +218,7 @@ impl RoleSetups {
             reader: Reader::of(&self.staff, &*self.screens)?,
             repos: git.origin().into_iter().collect(),
             catalog: main.catalog().map_err(refused)?,
+            settings: self.build.role_settings()?,
             prompts: main.roles().map_err(refused)?,
             changes: main.changes().map_err(refused)?,
             skills: self.skills(),
@@ -277,13 +270,12 @@ impl RoleSetups {
         let lines = |texts: &[String]| texts.iter().filter_map(|text| line(text)).collect();
         let named = source.skills.iter().filter(|skill| names(prompt, skill));
         let reads = source.catalog.common_read.iter().chain(&role.read);
-        let high = self.high_effort.contains(&role.key.as_str());
         let setup = RoleSetup {
             id: line(&role.key)?,
             title: line(&role.title)?,
             description: line(&role.description),
             model: line(&role.model)?,
-            effort: if high { Effort::High } else { Effort::Medium },
+            effort: source.settings.get(&role.key).copied().unwrap_or_default().effort,
             tools: lines(&role.tools),
             skills: named.filter_map(|skill| line(skill)).collect(),
             opens: reads.filter_map(|read| source.opens(read)).collect(),
