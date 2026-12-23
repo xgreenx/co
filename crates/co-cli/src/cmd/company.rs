@@ -36,7 +36,7 @@ use co_review::verdict::Judgment;
 use co_staff::card::RECENT_ASK;
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
-use co_store::task::{Carries, Entry, NoCarry, Step, Task, Tasks};
+use co_store::task::{Carries, Entry, NoCarry, Step, Task, TaskFile, Tasks};
 use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -381,7 +381,7 @@ impl Command for LessonsArgs {
         let out: &mut dyn Write = &mut *ctx.out;
         let id = &self.id;
         let added = co.lessons(id, &self.body_file.read()?, self.on_behalf.as_deref(), &self.name)?;
-        let file = store.root().join(id).join("lessons.md");
+        let file = store.root().join(id).join(TaskFile::Lessons.name());
         out.print(format_args!(
             "{id}: {} lessons rows written to {}\n",
             added.len(),
@@ -392,7 +392,9 @@ impl Command for LessonsArgs {
             Post::landed(Post { place }.lessons_in(&co, id, out), what);
             let sent = Intake::live(place).and_then(|live| {
                 live.map(|intake| {
-                    let text = store.text(id, "lessons.md").map_err(|e| Refusal::new(e.to_string()))?;
+                    let text = store
+                        .text(id, TaskFile::Lessons)
+                        .map_err(|e| Refusal::new(e.to_string()))?;
                     intake.lessons(id, &text, &added)
                 })
                 .transpose()

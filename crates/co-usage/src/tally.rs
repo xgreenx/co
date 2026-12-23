@@ -15,7 +15,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use co_core::company::USAGE_HISTORY_TASK;
 use co_core::daemon::Serves;
 use co_core::{Build, Home, SessionRecords, Sessions};
-use co_store::store::{API_HISTORY, Store};
+use co_store::store::Store;
+use co_store::task::TaskFile;
 use jiff::Timestamp;
 
 use crate::document::{Ask, Document, UsageRoute};
@@ -58,7 +59,7 @@ impl Places {
             jobs: Jobs::of(state),
             messages,
             build: Build::at(main.join("build")),
-            history: Store::company_file(main, USAGE_HISTORY_TASK, API_HISTORY),
+            history: Store::company_file(main, USAGE_HISTORY_TASK, TaskFile::ApiHistory),
             kept: state.join("usage"),
         }
     }

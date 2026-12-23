@@ -4,12 +4,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{BRANCH, CURRENT, HEADS, Store, StoreError};
-use crate::task::{Task, Tasks};
+use crate::task::{Task, TaskFile, Tasks};
 
 /// git reads the commit's own objects: a replacement anyone can set in the clone would read as another file.
 const OWN: &str = "--no-replace-objects";
-/// The file `co plan` writes.
-const PLAN: &str = "plan.md";
 
 /// The tasks a decision rests on: a git-backed store's branch at its last commit, resolved once and read from the
 /// main checkout by the branch's full name, so no file in the store's own folder has a say; a plain folder, which
@@ -127,14 +125,14 @@ impl Snapshot<'_> {
     /// plan. Empty when `co plan` wrote none; a plain folder has only the file.
     pub fn planned(&self, task_id: &str) -> Result<String, StoreError> {
         let commit = match &self.record {
-            Record::Folder => return self.text(task_id, PLAN),
+            Record::Folder => return self.text(task_id, TaskFile::Plan),
             Record::Empty => return Ok(String::new()),
             Record::Commit(commit) => commit,
         };
         if !Task::is_id(task_id) {
             return Ok(String::new());
         }
-        let path = format!("{task_id}/{PLAN}");
+        let path = format!("{task_id}/{}", TaskFile::Plan);
         let named = format!("--grep=(^|; ){task_id}: plan\\.md(;|$)");
         let main = self.store.checkout();
         let git = self.store.git_in(&main);

@@ -19,7 +19,7 @@ use co_ledger::notes::{self, Move, Notes, Source, State};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_review::company::Company;
 use co_store::store::Write;
-use co_store::task::{NoCarry, Tasks as _};
+use co_store::task::{NoCarry, TaskFile, Tasks as _};
 
 pub use asked::Asked;
 pub use flags::{FlagError, ForRows, ReachFlags, Replaces, Until, Whom};
@@ -323,7 +323,7 @@ impl Office<'_> {
         let Some(Level::Task { task, rows }) = decision.reach.as_ref().map(|reach| reach.level()) else {
             return Ok(Vec::new());
         };
-        let plan = Plan::from(self.store.text(task.as_str(), "plan.md")?.as_str());
+        let plan = Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str());
         let its: Vec<_> = plan
             .rows()
             .into_iter()

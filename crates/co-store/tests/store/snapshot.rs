@@ -12,7 +12,7 @@ use co_fixtures::Suite;
 use co_fixtures::store::{Clones, git};
 use co_store::roster::Session;
 use co_store::store::{Store, StoreError, Writer, Writers};
-use co_store::task::{NoCarry, Tasks};
+use co_store::task::{NoCarry, TaskFile, Tasks};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -60,7 +60,7 @@ impl Branch {
     /// `text` written as the task's `plan.md` by a write of `kind`: `plan.md` is `co plan`'s.
     fn plan(&self, task_id: &str, text: &str, kind: &str) -> Result<(), StoreError> {
         self.store.write(|write| {
-            write.replace(task_id, "plan.md", |_| Ok::<_, StoreError>(text.to_owned()), kind)?;
+            write.replace(task_id, TaskFile::Plan, |_| Ok::<_, StoreError>(text.to_owned()), kind)?;
             Ok(())
         })
     }

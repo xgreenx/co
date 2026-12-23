@@ -10,7 +10,7 @@ use co_github::PrState;
 use co_ledger::lessons::{Lesson, Table};
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};
-use co_store::task::{NoCarry, Step, Task, Tasks};
+use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -183,7 +183,7 @@ impl Company<'_> {
                 let roster: Roster = write.read_log(FOLDER)?.parse()?;
                 if note.starts_with(STOPPED) {
                     let exempt: Vec<&str> = roster.owe_none(&task, self.build)?.into_iter().collect();
-                    let table = Table::from(write.text(task_id, "lessons.md")?.as_str());
+                    let table = Table::from(write.text(task_id, TaskFile::Lessons)?.as_str());
                     let today = Timestamp::now().to_zoned(TimeZone::UTC).date();
                     let rows = table
                         .owing(&task, &exempt)
@@ -194,10 +194,10 @@ impl Company<'_> {
                         })
                         .collect::<Result<String, _>>()?;
                     if !rows.is_empty() {
-                        write.note(task_id, "lessons.md", &rows, "lessons")?;
+                        write.note(task_id, TaskFile::Lessons, &rows, "lessons")?;
                     }
                 }
-                let text = write.text(task_id, "lessons.md")?;
+                let text = write.text(task_id, TaskFile::Lessons)?;
                 if let Some(why) = self.credential(&task, &text) {
                     return Err(Refusal::new(why).into());
                 }
@@ -320,7 +320,7 @@ impl Company<'_> {
             Step::Execution | Step::Knowledge
                 if !merged.is_empty()
                     && prs.iter().all(|url| seen.settles(url))
-                    && Plan::from(write.text(&task.id, "plan.md")?.as_str())
+                    && Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str())
                         .open_rows()
                         .is_empty() =>
             {
@@ -332,7 +332,7 @@ impl Company<'_> {
                 taken(next, &format!("{} merged", merged.join(", ")))
             }
             Step::Learning if task.open_blockers().is_empty() => {
-                let text = write.text(&task.id, "lessons.md")?;
+                let text = write.text(&task.id, TaskFile::Lessons)?;
                 if self.credential(task, &text).is_some() {
                     return Ok(None);
                 }

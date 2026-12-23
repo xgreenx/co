@@ -26,7 +26,7 @@ use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, Sen
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
-use co_store::task::{Step, Tasks};
+use co_store::task::{Step, TaskFile, Tasks};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -283,7 +283,11 @@ impl Case {
 
     /// `text` written as the task's plan by `key`, built from the plan it holds: what `co plan` printed.
     fn plan_as(&self, key: &str, text: &str) -> Ran {
-        let held = self.folder.store().text(&self.task, "plan.md").expect("the held plan");
+        let held = self
+            .folder
+            .store()
+            .text(&self.task, TaskFile::Plan)
+            .expect("the held plan");
         let base = self.saved("base.md", &held);
         self.co(
             key,
@@ -987,7 +991,11 @@ fn a_blocker_names_its_addressee_and_it_and_its_answer_run_with_no_daemon() {
 fn a_plan_write_prints_its_diff_and_refuses_a_base_that_moved() {
     let case = Case::new();
     case.daemon();
-    let held = case.folder.store().text(&case.task, "plan.md").expect("the held plan");
+    let held = case
+        .folder
+        .store()
+        .text(&case.task, TaskFile::Plan)
+        .expect("the held plan");
     let base = case.saved("base.md", &held);
     let write = |base: &str| {
         let args = ["plan", &case.task, "plan.md", "--body-file", "-", "--base-file", base];
@@ -1029,7 +1037,11 @@ fn a_plan_write_prints_its_diff_and_refuses_a_base_that_moved() {
 fn a_plan_write_prints_which_due_days_ring() {
     let case = Case::new();
     case.daemon();
-    let held = case.folder.store().text(&case.task, "plan.md").expect("the held plan");
+    let held = case
+        .folder
+        .store()
+        .text(&case.task, TaskFile::Plan)
+        .expect("the held plan");
     let base = case.saved("base.md", &held);
     let args = ["plan", &case.task, "plan.md", "--body-file", "-", "--base-file", &base];
     let plan = PLAN.replace("A. the docs", "A. the docs, due 2026-12-01, then due 9999-01-01");
@@ -1127,7 +1139,10 @@ fn an_assigned_team_lead_hears_its_brief_and_writes_the_plan() {
     );
     let planned = case.plan_as("lead2", PLAN);
     assert_eq!(planned.code, Some(0), "{}", planned.err);
-    assert_eq!(case.folder.store().text(&case.task, "plan.md").expect("the plan"), PLAN);
+    assert_eq!(
+        case.folder.store().text(&case.task, TaskFile::Plan).expect("the plan"),
+        PLAN
+    );
 }
 
 /// Breaks: print nothing on an unassign, and the manager cannot tell which member left; print nothing on a handover

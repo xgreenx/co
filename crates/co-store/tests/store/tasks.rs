@@ -9,8 +9,8 @@ use co_core::{
 };
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, HEAD, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
-use co_store::store::{CURRENT, STATUS, StoreError, Write, Writer};
-use co_store::task::{Carries, LoadError, NoCarry, Step, Task, Tasks};
+use co_store::store::{CURRENT, StoreError, Write, Writer};
+use co_store::task::{Carries, LoadError, NoCarry, Step, Task, TaskFile, Tasks};
 
 const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// A repo a task takes on while it runs, lowercase as intake keeps it.
@@ -294,13 +294,13 @@ fn each_write_leaves_the_status_the_task_reads() {
     let manager = session("local_m");
     let task = folder.create("One", &manager);
     assert_eq!(
-        folder.file(&task.id, STATUS),
+        folder.file(&task.id, TaskFile::Status.name()),
         task.status(folder.routing(), &mut NoCarry)
     );
     let task = folder
         .append(&task.id, &manager, step(Step::Triage, "a | b"), None)
         .expect("a step");
-    let status = folder.file(&task.id, STATUS);
+    let status = folder.file(&task.id, TaskFile::Status.name());
     assert_eq!(status, task.status(folder.routing(), &mut NoCarry));
     assert!(
         status.contains(&format!("| {AT} | triage | local_m | a \\| b |")),
@@ -362,7 +362,10 @@ fn a_refused_decision_writes_nothing() {
     let folder = TaskFolder::open();
     let manager = session("local_m");
     let task = folder.create("One", &manager);
-    let (log, status) = (folder.file(&task.id, CURRENT), folder.file(&task.id, STATUS));
+    let (log, status) = (
+        folder.file(&task.id, CURRENT),
+        folder.file(&task.id, TaskFile::Status.name()),
+    );
     let writer = Writer {
         session: &manager,
         routing: folder.routing(),
@@ -381,7 +384,10 @@ fn a_refused_decision_writes_nothing() {
     );
     assert!(refused.is_err());
     assert_eq!(
-        (folder.file(&task.id, CURRENT), folder.file(&task.id, STATUS)),
+        (
+            folder.file(&task.id, CURRENT),
+            folder.file(&task.id, TaskFile::Status.name())
+        ),
         (log, status)
     );
 }
@@ -430,7 +436,7 @@ fn advance_decides_from_the_writes_files_and_its_refusal_writes_nothing() {
     fs::write(&plan, "| a row | open |\n").expect("a plan with an open row");
     let decide = |write: &Write<'_>, task: &Task| match task.step() {
         Step::Intake => Ok(Some(step(Step::Triage, ""))),
-        Step::Triage if write.text(&task.id, "plan.md")?.contains("open") => Err(LoadError::NoTask {
+        Step::Triage if write.text(&task.id, TaskFile::Plan)?.contains("open") => Err(LoadError::NoTask {
             task: task.id.clone(),
             place: "a plan with an open row".into(),
         }),
@@ -445,11 +451,17 @@ fn advance_decides_from_the_writes_files_and_its_refusal_writes_nothing() {
         };
         folder.store().advance(&task.id, decide, writer)
     };
-    let (log, status) = (folder.file(&task.id, CURRENT), folder.file(&task.id, STATUS));
+    let (log, status) = (
+        folder.file(&task.id, CURRENT),
+        folder.file(&task.id, TaskFile::Status.name()),
+    );
     let refused = advance();
     assert!(matches!(refused, Err(LoadError::NoTask { .. })), "{refused:?}");
     assert_eq!(
-        (folder.file(&task.id, CURRENT), folder.file(&task.id, STATUS)),
+        (
+            folder.file(&task.id, CURRENT),
+            folder.file(&task.id, TaskFile::Status.name())
+        ),
         (log, status)
     );
     fs::write(&plan, "| a row | done |\n").expect("a plan with no open row");
@@ -483,7 +495,7 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
         |_: &Write<'_>, task: &Task| Ok::<_, LoadError>((task.step() == Step::Intake).then(|| step(Step::Triage, "")));
     let advanced = store
         .write(|write| {
-            write.note(&task.id, "lessons.md", "row\n", "lessons")?;
+            write.note(&task.id, TaskFile::Lessons, "row\n", "lessons")?;
             write.advance(&task.id, triage, writer)
         })
         .expect("one write");
@@ -599,7 +611,7 @@ fn the_status_escapes_table_cells() {
     folder
         .append(&task.id, &session("local_developer"), changes.into(), None)
         .expect("a write");
-    assert!(folder.file(&task.id, STATUS).contains("| a \\| b c |"));
+    assert!(folder.file(&task.id, TaskFile::Status.name()).contains("| a \\| b c |"));
 }
 
 /// Break: write the members' names past `Cell`, and the bar splits the row.
@@ -618,7 +630,7 @@ fn a_members_name_with_a_bar_stays_in_its_cell() {
     folder
         .append(&task.id, &manager, assigned.into(), None)
         .expect("an assignment");
-    let status = folder.file(&task.id, STATUS);
+    let status = folder.file(&task.id, TaskFile::Status.name());
     assert!(status.contains("| developer | local_d | dev \\| 1 |  |"), "{status}");
 }
 
@@ -637,7 +649,7 @@ fn the_status_links_the_thread_and_says_whose_turn() {
     folder
         .append(&task.id, &auditor, message.into(), Some("a finding"))
         .expect("a write");
-    let status = folder.file(&task.id, STATUS);
+    let status = folder.file(&task.id, TaskFile::Status.name());
     assert!(status.contains(&format!("- **Thread**: [threads/{0}](threads/{0})", thread_name())));
     assert!(status.contains("- **Waiting on**: author since"));
 }
@@ -650,7 +662,7 @@ fn the_status_shows_the_route_the_members_and_the_verdicts() {
     folder
         .append(&task.id, &session("local_developer"), approve, None)
         .expect("a write");
-    let status = folder.file(&task.id, STATUS);
+    let status = folder.file(&task.id, TaskFile::Status.name());
     let shown = [
         "- **Step**: execution",
         "direct, agreement from security-auditor",
@@ -678,7 +690,7 @@ fn the_first_pin_counts_for_the_tasks_life_and_its_status_names_it() {
     );
     assert!(
         folder
-            .file(&task.id, STATUS)
+            .file(&task.id, TaskFile::Status.name())
             .contains(&format!("- **Pin**: company `{HEAD}`"))
     );
 }
@@ -697,7 +709,7 @@ fn a_repo_added_to_a_running_task_reaches_its_status_and_leaves_it_when_removed(
     assert_eq!(task.repos, [REPO, ADDED]);
     assert!(
         folder
-            .file(&task.id, STATUS)
+            .file(&task.id, TaskFile::Status.name())
             .contains(&format!("- **Repos**: {REPO}, {ADDED}"))
     );
     let removed = ReposRemoved {
@@ -744,7 +756,7 @@ fn the_store_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
     assert!(!listed(&format!("{}/Intake.md", task.id)), "another spelling");
     assert!(!listed(&format!("./{}/intake.md", task.id)), "a path through `.`");
     assert!(!listed("T-0009/intake.md"), "a file through a linked folder");
-    assert!(!listed(&format!("{}/notes.md", task.id)), "a missing file");
+    assert!(!listed(&format!("{}/threat-model.md", task.id)), "a missing file");
 }
 
 /// A write lists a file the store holds as the store does: a spelling the folder does not list, or a path through a
@@ -773,9 +785,9 @@ fn a_hand_written_file_reads_as_text_lossily_and_empty_when_missing() {
     let folder = TaskFolder::open();
     let task = folder.create("Text", &session("local_m"));
     fs::write(folder.root().join(&task.id).join("intake.md"), b"asked \xff").expect("the intake");
-    let text = |name: &str| folder.store().text(&task.id, name).expect("a read");
+    let text = |file: TaskFile| folder.store().text(&task.id, file).expect("a read");
     assert_eq!(
-        (text("intake.md"), text("notes.md")),
+        (text(TaskFile::Intake), text(TaskFile::ThreatModel)),
         ("asked \u{fffd}".to_owned(), String::new())
     );
 }
@@ -787,13 +799,13 @@ fn a_write_lists_and_reads_the_text_it_added() {
     let task = folder.create("Write", &session("local_m"));
     let seen = folder.store().write(|write| {
         let before = (
-            write.listed(&format!("{}/notes.md", task.id)),
-            write.text(&task.id, "notes.md")?,
+            write.listed(&format!("{}/threat-model.md", task.id)),
+            write.text(&task.id, TaskFile::ThreatModel)?,
         );
-        write.annotate(&task.id, "notes.md", "noted\n")?;
+        write.annotate(&task.id, TaskFile::ThreatModel, "noted\n")?;
         let after = (
-            write.listed(&format!("{}/notes.md", task.id)),
-            write.text(&task.id, "notes.md")?,
+            write.listed(&format!("{}/threat-model.md", task.id)),
+            write.text(&task.id, TaskFile::ThreatModel)?,
         );
         Ok::<_, StoreError>((before, after))
     });

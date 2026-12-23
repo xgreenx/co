@@ -5,7 +5,7 @@ use co_core::company::OWNER_WORD;
 use co_core::{At, PullRequestRef, PyLines, SubjectError, TEAM_LEAD};
 use co_store::roster::Roster;
 use co_store::store::Store;
-use co_store::task::{NoCarry, Task, Tasks, Who};
+use co_store::task::{NoCarry, Task, TaskFile, Tasks, Who};
 use jiff::Timestamp;
 use regex::{Captures, Regex};
 use serde::Serialize;
@@ -13,9 +13,6 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use super::{ANSWERED, NeedsError, OWNERS};
-
-/// The questions file of a task.
-const QUESTIONS: &str = "questions.md";
 
 /// A question's heading, which starts its section.
 static SECTION: LazyLock<Regex> =
@@ -106,7 +103,7 @@ impl Question {
     /// `task`'s open questions to the owner in its questions.md, then its open blockers addressed to the owner.
     fn of(store: &Store, task: &Task) -> Result<Vec<Question>, NeedsError> {
         let project = Project::of(task);
-        let text = store.text(&task.id, QUESTIONS)?;
+        let text = store.text(&task.id, TaskFile::Questions)?;
         let mut questions = Vec::new();
         for section in SECTION.split(&text).skip(1) {
             let Some(situation) = SITUATION.captures(section) else {
@@ -115,7 +112,7 @@ impl Question {
             if !UNANSWERED.is_match(section) || ANSWERED.is_match(section) {
                 continue;
             }
-            let added = store.line_added(&task.id, QUESTIONS, &situation[0])?;
+            let added = store.line_added(&task.id, TaskFile::Questions, &situation[0])?;
             questions.push(Question {
                 project,
                 task: task.id.clone(),

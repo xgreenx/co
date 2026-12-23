@@ -1,5 +1,6 @@
 //! A task: its log of events, its turns and who moves next.
 
+mod file;
 mod judged;
 mod owners;
 mod read;
@@ -20,6 +21,7 @@ use thiserror::Error;
 use crate::roster::Session;
 
 pub use co_github::{Carries, MergeState, NoCarry, PrState};
+pub use file::TaskFile;
 pub(crate) use judged::Judged;
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
 pub use read::{Listing, LoadError, Tasks};

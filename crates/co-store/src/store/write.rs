@@ -9,8 +9,8 @@ use indexmap::IndexMap;
 
 use super::files::OnDisk;
 use super::fold::Fold;
-use super::{CURRENT, MESSAGES, STATUS, Store, StoreError};
-use crate::task::{Task, Tasks};
+use super::{CURRENT, MESSAGES, Store, StoreError};
+use crate::task::{Task, TaskFile, Tasks};
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
 /// outside a write, and reads through it see what it added.
@@ -88,22 +88,22 @@ impl<'s> Write<'s> {
     }
 
     /// Appends `text` to a hand-written file of a task, on a line of its own; `kind` names the part in the commit.
-    pub fn note(&mut self, task_id: &str, name: &str, text: &str, kind: &str) -> Result<(), StoreError> {
-        self.annotate(task_id, name, text)?;
+    pub fn note(&mut self, task_id: &str, file: TaskFile, text: &str, kind: &str) -> Result<(), StoreError> {
+        self.annotate(task_id, file, text)?;
         self.kinds.push(format!("{task_id}: {kind}"));
         Ok(())
     }
 
     /// Appends `text` to a hand-written file of a task, as part of another part of the write.
-    pub fn annotate(&mut self, task_id: &str, name: &str, text: &str) -> Result<(), StoreError> {
+    pub fn annotate(&mut self, task_id: &str, file: TaskFile, text: &str) -> Result<(), StoreError> {
         self.task_exists(task_id)?;
-        let before = self.text(task_id, name)?;
+        let before = self.text(task_id, file)?;
         let parted = if before.is_empty() || before.ends_with('\n') {
             ""
         } else {
             "\n"
         };
-        self.add(&format!("{task_id}/{name}"), &format!("{parted}{text}"))
+        self.add(&format!("{task_id}/{file}"), &format!("{parted}{text}"))
     }
 
     /// Writes a hand-written file of a task whole, as `change` makes it from its text as this write left it; both
@@ -113,7 +113,7 @@ impl<'s> Write<'s> {
     pub fn replace<E: From<StoreError>>(
         &mut self,
         task_id: &str,
-        name: &str,
+        name: TaskFile,
         change: impl FnOnce(&str) -> Result<String, E>,
         kind: &str,
     ) -> Result<(String, String), E> {
@@ -250,7 +250,7 @@ impl<'s> Write<'s> {
                 }
             }
             for (task_id, text) in &self.status {
-                let path = format!("{task_id}/{STATUS}");
+                let path = format!("{task_id}/{}", TaskFile::Status);
                 let old = store.disk(&path)?;
                 if old.as_ref() != Some(text) {
                     before.push((path.clone(), old));

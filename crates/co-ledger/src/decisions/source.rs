@@ -74,7 +74,7 @@ impl Source {
             let refusal = format!("{self}: the store holds no file spelt {}", cited.path);
             return Err(Refusal::new(refusal).into());
         }
-        if !self.quotes(&tasks.text(cited.folder, cited.name)?, words) {
+        if !self.quotes(&tasks.text_at(cited.path)?, words) {
             let refusal = format!("{self} does not hold these words; cite the line that quotes {OWNER}");
             return Err(Refusal::new(refusal).into());
         }

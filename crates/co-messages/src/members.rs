@@ -16,14 +16,11 @@ use co_ledger::lessons::Table;
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Pause, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
-use co_store::task::{Task, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 use co_sys::Process;
 
 use crate::answer::{Asking, Identify};
 use crate::queue::Owing;
-
-/// A task's lessons table, beside its log.
-const LESSONS: &str = "lessons.md";
 
 /// Who a message can reach at one instant: the members the tasks and the roster name, and the paused ones.
 #[derive(Clone, Debug, Default)]
@@ -249,10 +246,10 @@ impl Kept {
             if written.contains(&key) {
                 continue;
             }
-            let path = store.root().join(&task.id).join(LESSONS);
+            let path = store.root().join(&task.id).join(TaskFile::Lessons.name());
             let now = Seen::of(&path).map_err(|e| unread(&format_args!("{}: {e}", path.display())))?;
             if !lessons.get(&task.id).is_some_and(|(seen, _)| *seen == now) {
-                let text = store.text(&task.id, LESSONS).map_err(|e| unread(&e))?;
+                let text = store.text(&task.id, TaskFile::Lessons).map_err(|e| unread(&e))?;
                 lessons.insert(task.id.clone(), (now, Table::from(text.as_str())));
             }
             let owing = lessons.get(&task.id).map(|(_, table)| table.owing(task, &[]));

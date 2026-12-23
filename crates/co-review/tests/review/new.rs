@@ -7,7 +7,7 @@ use co_core::{Assigned, MANAGER};
 use co_fixtures::github::FakeGitHub;
 use co_review::company::{CompanyError, Pin};
 use co_review::plan::{HandFile, Rewrite};
-use co_store::task::{Task, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, member};
 
@@ -58,7 +58,7 @@ fn the_manager_of_an_open_task_opens_one_pinned_and_managing_it() -> Outcome {
     assert_eq!(task.repos, [SECOND_REPO]);
     assert_eq!(task.pin.as_deref(), Some(PIN));
     assert_eq!(task.role_of(&member("manager")), Some(MANAGER));
-    assert!(desk.store().text(&task.id, "intake.md")?.contains("Postcards"));
+    assert!(desk.store().text(&task.id, TaskFile::Intake)?.contains("Postcards"));
     assert_eq!(desk.store().load(&task.id)?.pin.as_deref(), Some(PIN));
     Ok(())
 }
@@ -133,6 +133,6 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
         format!("this belongs to manager; this session is team-lead in {}.", task.id)
     );
     desk.co("manager").plan(&rewrite(intake))?;
-    assert_eq!(desk.store().text(&task.id, "intake.md")?, intake);
+    assert_eq!(desk.store().text(&task.id, TaskFile::Intake)?, intake);
     Ok(())
 }

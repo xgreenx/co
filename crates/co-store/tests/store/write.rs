@@ -19,7 +19,7 @@ use co_fixtures::store::{Clones, GitStore, command, git};
 use co_fixtures::{Program, Suite};
 use co_store::roster::Roster;
 use co_store::store::{CURRENT, Fold, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
-use co_store::task::Tasks;
+use co_store::task::{TaskFile, Tasks};
 use tracing::Level;
 
 const TASK: &str = "T-0001";
@@ -676,7 +676,7 @@ fn a_hand_file_edited_while_co_adds_to_it_keeps_both() {
         call.run()
     }));
     store
-        .write(|write| write.note(TASK, "lessons.md", "late | Audit. | link\n", "lessons"))
+        .write(|write| write.note(TASK, TaskFile::Lessons, "late | Audit. | link\n", "lessons"))
         .expect("the write");
     assert!(
         fixture
@@ -698,7 +698,7 @@ fn a_failed_write_keeps_what_somebody_added_to_a_hand_file() {
         }
         call.run()
     }));
-    let failed = store.write(|write| write.note(TASK, "lessons.md", "late | Audit. | link\n", "lessons"));
+    let failed = store.write(|write| write.note(TASK, TaskFile::Lessons, "late | Audit. | link\n", "lessons"));
     assert!(failed.is_err());
     assert!(fs::read_to_string(&lessons).expect("the lessons").ends_with("theirs\n"));
 }
@@ -710,7 +710,7 @@ fn a_note_lands_on_a_line_of_its_own_and_only_in_a_task() {
     fs::write(&lessons, "no end").expect("a hand edit");
     let store = fixture.store();
     store
-        .write(|write| write.note(TASK, "lessons.md", "row\n", "lessons"))
+        .write(|write| write.note(TASK, TaskFile::Lessons, "row\n", "lessons"))
         .expect("the note");
     assert_eq!(fs::read_to_string(&lessons).expect("the lessons"), "no end\nrow\n");
     // Folders of other spellings, with a log each: a disk that tells case apart stands in for one that does not.
@@ -730,7 +730,7 @@ fn a_note_lands_on_a_line_of_its_own_and_only_in_a_task() {
         .map(|spelt| fs::read_to_string(fixture.root().join(spelt).join("lessons.md")).expect("the lessons"))
         .collect();
     for task in ["T-0002", "../T-0001"].iter().chain(&spellings) {
-        let refused = store.write(|write| write.note(task, "lessons.md", "row\n", "lessons"));
+        let refused = store.write(|write| write.note(task, TaskFile::Lessons, "row\n", "lessons"));
         assert!(matches!(refused, Err(StoreError::NoTask { .. })), "{task}: {refused:?}");
     }
     let after: Vec<String> = spellings
@@ -750,7 +750,7 @@ fn a_plan_is_one_commit_after_the_text_it_replaced() {
         store.write(|write| {
             write.replace(
                 TASK,
-                "plan.md",
+                TaskFile::Plan,
                 |_| Ok::<_, StoreError>("secret plans\n".to_owned()),
                 "plan.md",
             )
@@ -777,10 +777,10 @@ fn a_replace_starts_from_what_this_write_left_the_file() {
     let seen = fixture
         .store()
         .write(|write| {
-            write.note(TASK, "plan.md", "noted\n", "plan.md")?;
-            write.replace(TASK, "plan.md", add("first\n"), "plan.md")?;
-            write.note(TASK, "plan.md", "noted again\n", "plan.md")?;
-            write.replace(TASK, "plan.md", add("second\n"), "plan.md")
+            write.note(TASK, TaskFile::Plan, "noted\n", "plan.md")?;
+            write.replace(TASK, TaskFile::Plan, add("first\n"), "plan.md")?;
+            write.note(TASK, TaskFile::Plan, "noted again\n", "plan.md")?;
+            write.replace(TASK, TaskFile::Plan, add("second\n"), "plan.md")
         })
         .expect("one write of the plan");
     let all = "# plan.md\nnoted\nfirst\nnoted again\nsecond\n";
@@ -802,8 +802,14 @@ fn a_replace_in_no_task_is_refused_and_writes_nothing() {
     fs::create_dir(&unlogged).expect("a folder with no log");
     let store = fixture.store();
     for task in ["T-0002", "T-0003"] {
-        let refused = store
-            .write(|write| write.replace(task, "plan.md", |_| Ok::<_, StoreError>("mine\n".to_owned()), "plan.md"));
+        let refused = store.write(|write| {
+            write.replace(
+                task,
+                TaskFile::Plan,
+                |_| Ok::<_, StoreError>("mine\n".to_owned()),
+                "plan.md",
+            )
+        });
         assert!(matches!(refused, Err(StoreError::NoTask { .. })), "{task}: {refused:?}");
     }
     assert!(!fixture.root().join("T-0002").exists());
@@ -817,8 +823,14 @@ fn a_change_that_refuses_the_held_text_writes_nothing() {
     let plan = fixture.root().join("T-0001/plan.md");
     fs::write(&plan, "by hand\n").expect("a hand edit");
     let store = fixture.store();
-    let refused =
-        store.write(|write| write.replace(TASK, "plan.md", |held| Err(Refused::Held(held.to_owned())), "plan.md"));
+    let refused = store.write(|write| {
+        write.replace(
+            TASK,
+            TaskFile::Plan,
+            |held| Err(Refused::Held(held.to_owned())),
+            "plan.md",
+        )
+    });
     assert!(
         matches!(&refused, Err(Refused::Held(held)) if held == "by hand\n"),
         "{refused:?}"
@@ -838,7 +850,7 @@ fn a_hand_edit_made_while_a_plan_is_decided_stops_it() {
     let stopped = fixture.store().write(|write| {
         write.replace(
             TASK,
-            "plan.md",
+            TaskFile::Plan,
             |before| {
                 fs::write(&plan, format!("{before}theirs\n")).expect("their edit");
                 Ok::<_, StoreError>("mine\n".to_owned())
@@ -866,8 +878,14 @@ fn a_plan_git_refuses_is_taken_back_unless_somebody_edited_it_since() {
             }
             call.run()
         }));
-        let failed = store
-            .write(|write| write.replace(TASK, "plan.md", |_| Ok::<_, StoreError>("mine\n".to_owned()), "plan.md"));
+        let failed = store.write(|write| {
+            write.replace(
+                TASK,
+                TaskFile::Plan,
+                |_| Ok::<_, StoreError>("mine\n".to_owned()),
+                "plan.md",
+            )
+        });
         assert!(failed.is_err());
         assert_eq!(fs::read_to_string(&plan).expect("the plan"), left, "{edit:?}");
     }
@@ -882,14 +900,26 @@ fn a_plan_is_written_only_in_the_tasks_own_folder() {
     fs::remove_file(&plan).expect("the plan goes");
     symlink(&elsewhere, &plan).expect("a link in its place");
     let store = fixture.store();
-    let refused =
-        store.write(|write| write.replace(TASK, "plan.md", |_| Ok::<_, StoreError>("mine\n".to_owned()), "plan.md"));
+    let refused = store.write(|write| {
+        write.replace(
+            TASK,
+            TaskFile::Plan,
+            |_| Ok::<_, StoreError>("mine\n".to_owned()),
+            "plan.md",
+        )
+    });
     assert!(matches!(refused, Err(StoreError::NotOwnFile { .. })), "{refused:?}");
     assert_eq!(fs::read_to_string(&elsewhere).expect("their file"), "theirs\n");
     fs::remove_file(&plan).expect("the link goes");
     fs::write(&plan, [0xff, 0xfe]).expect("no UTF-8");
-    let refused =
-        store.write(|write| write.replace(TASK, "plan.md", |_| Ok::<_, StoreError>("mine\n".to_owned()), "plan.md"));
+    let refused = store.write(|write| {
+        write.replace(
+            TASK,
+            TaskFile::Plan,
+            |_| Ok::<_, StoreError>("mine\n".to_owned()),
+            "plan.md",
+        )
+    });
     assert!(matches!(refused, Err(StoreError::NotUtf8 { .. })), "{refused:?}");
 }
 

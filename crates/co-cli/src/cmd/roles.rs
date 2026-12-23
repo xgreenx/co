@@ -15,7 +15,7 @@ use co_roles::roles::{
     Catalog, Checkout, Compose, EXPORT, FOLDER, Lessons, Member, Members, Pass, Personality, PinStateError, PinStates,
     Pins, Reviewer, Roles, TaskPin, rules,
 };
-use co_store::task::Tasks;
+use co_store::task::{TaskFile, Tasks};
 use jiff::civil::Date;
 
 use crate::cmd::msg::Print;
@@ -358,7 +358,7 @@ impl Run<'_, '_> {
                 let text = self
                     .company
                     .store(self.checked)?
-                    .text(&id, "lessons.md")
+                    .text(&id, TaskFile::Lessons)
                     .map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let owners = self.roles(&states).owner_rules().map_err(Run::refuse)?;

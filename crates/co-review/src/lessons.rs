@@ -7,7 +7,7 @@ use co_core::{MANAGER, PyLines, PythonText, Refusal, TEAM_LEAD};
 use co_ledger::lessons::{Lesson, LessonError, Marks, Table};
 use co_ledger::notes::{LOG, Notes};
 use co_store::roster::{Directory, Roster};
-use co_store::task::{Task, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -98,14 +98,14 @@ impl Company<'_> {
                 )
                 .into());
             }
-            let table = Table::from(write.text(task_id, "lessons.md")?.as_str());
+            let table = Table::from(write.text(task_id, TaskFile::Lessons)?.as_str());
             let added: Vec<Lesson> = said
                 .into_iter()
                 .filter(|lesson| !table.lessons().iter().any(|held| held.repeats(lesson)))
                 .collect();
             if !added.is_empty() {
                 let rows: String = added.iter().map(|lesson| format!("{lesson}\n")).collect();
-                write.note(task_id, "lessons.md", &rows, "lessons")?;
+                write.note(task_id, TaskFile::Lessons, &rows, "lessons")?;
             }
             self.advanced(write, task_id, &Seen::default())?;
             Ok(added)
@@ -141,7 +141,7 @@ impl Company<'_> {
             }
             let (_, after) = write.replace(
                 task_id,
-                "lessons.md",
+                TaskFile::Lessons,
                 |held| Table::from(held).marked(held, &marks).map_err(refused),
                 "curation",
             )?;
@@ -160,7 +160,7 @@ impl Company<'_> {
     /// to mark.
     pub fn to_curate(&self, task_id: &str) -> Result<Option<ToCurate>, CompanyError> {
         let task = self.store.load(task_id)?;
-        let text = self.store.text(task_id, "lessons.md")?;
+        let text = self.store.text(task_id, TaskFile::Lessons)?;
         let waiting = Table::from(text.as_str())
             .lessons()
             .iter()
@@ -183,7 +183,7 @@ impl Company<'_> {
     /// pushed and curated. None when none is.
     pub(crate) fn credential(&self, task: &Task, text: &str) -> Option<String> {
         let found = self.config.approvals.secret(text)?;
-        let path = self.store.root().join(&task.id).join("lessons.md");
+        let path = self.store.root().join(&task.id).join(TaskFile::Lessons.name());
         Some(format!(
             "{} holds a credential ({found}); lessons are pushed and curated, so remove it.",
             path.display()

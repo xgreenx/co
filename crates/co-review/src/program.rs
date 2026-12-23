@@ -195,7 +195,7 @@ impl Company<'_> {
                     None => Ok(text),
                 }
             };
-            let (before, after) = write.replace(task_id, file.name(), with_rows, file.name())?;
+            let (before, after) = write.replace(task_id, file.file(), with_rows, file.name())?;
             Ok(Planned { file, before, after })
         })
     }
