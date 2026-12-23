@@ -1,10 +1,10 @@
 //! A button on the owner's page: the one act it does, all the owner reads before a press, and what became of the press.
 //!
 //! The daemon reads a [`Shown`] from GitHub, the page draws it, and a [`Press`] sends back its [`Mark`] alone: a press on
-//! anything that has changed since carries another mark. No text comes from the page. Several pressed at once are a
-//! [`list`].
+//! anything that has changed since carries another mark. Several pressed at once are a [`list`].
+//! What the owner says in words comes as a [`Word`], and starts no button.
 
-use std::fmt;
+use std::{fmt, slice};
 
 use co_core::At;
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::awaited::Item;
 use crate::button::list::ListPress;
+use crate::word::{Form, Word};
 
 pub mod fixed;
 pub mod list;
@@ -196,6 +197,13 @@ impl Shown {
         }
     }
 
+    /// Each text of it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
+        let rest = self.notes.iter().chain(&self.again).map(String::as_str);
+        [self.words.as_str()].into_iter().chain(facts).chain(rest)
+    }
+
     /// What an owner who read `read` has not read of this: a fact, a note or a second question that was not there. The
     /// parts of the act itself are left out, since a step of an act is told apart from the whole.
     pub fn unread(&self, read: &Shown) -> Vec<String> {
@@ -236,10 +244,18 @@ pub struct Press {
     pub again: bool,
 }
 
-/// All a page can send: one press each. It names the item it is about, so a press on an old page moves no other one.
+/// All a page can send: one press each, or one word. A press names the item it is about, so one on an old page moves no
+/// other item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "send", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Sent {
+    /// The sentence of a word, as the owner reads it before it goes; nothing is written down.
+    Ask {
+        /// The word.
+        word: Word,
+    },
+    /// A word, once its sentence was read.
+    Word(Form),
     /// One button.
     Press(Press),
     /// Several at once.
@@ -263,6 +279,18 @@ pub enum Sent {
         /// The list's number.
         list: u32,
     },
+}
+
+impl Sent {
+    /// The items it is about.
+    pub fn items(&self) -> &[u32] {
+        match self {
+            Sent::Press(press) | Sent::GoOn { press, .. } => slice::from_ref(&press.item),
+            Sent::PressList(press) => &press.items,
+            Sent::Skip { item, .. } => slice::from_ref(item),
+            Sent::Ask { .. } | Sent::Word(_) | Sent::End { .. } => &[],
+        }
+    }
 }
 
 /// What the owner can press now.
@@ -323,4 +351,21 @@ pub enum Stand {
         /// The page on GitHub to look at.
         link: String,
     },
+}
+
+impl Stand {
+    /// Each text of it, the links among them.
+    pub fn texts(&self) -> Vec<&str> {
+        match self {
+            Stand::Ready(ready) => ready.shown.texts().collect(),
+            Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
+            Stand::Listed { .. } => Vec::new(),
+            Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),
+            Stand::Done { link, .. } | Stand::Unanswered { link, .. } => vec![link],
+            Stand::Failed { why, link, next, .. } => {
+                let next = next.iter().flat_map(|next| next.shown.texts());
+                [why.as_str()].into_iter().chain(link.as_deref()).chain(next).collect()
+            }
+        }
+    }
 }

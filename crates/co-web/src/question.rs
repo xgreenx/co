@@ -10,12 +10,18 @@ use co_messages::envelope::Seq;
 use co_messages::msg::press::routes::ReadListRoute;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
+use co_page::decisions::DecisionsRoute;
 use co_page::follow::{FollowRoute, Marks};
+use co_page::look::LookRoute;
 use co_page::members::MembersRoute;
+use co_page::notes::NotesRoute;
+use co_page::roles::RolesRoute;
 use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
+use co_page::wishes::WishesRoute;
 use co_page::words::WordsRoute;
+use co_watch::versions::VersionsRoute;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -77,6 +83,18 @@ pub(crate) enum Question {
     Switches,
     /// What the owner said, and what came back.
     Words,
+    /// What the members learned.
+    Notes,
+    /// What the owner decided.
+    Decisions,
+    /// How each role is set up.
+    Roles,
+    /// Which versions the networks pin.
+    Versions,
+    /// How the page draws and names the company.
+    Look,
+    /// What the owner wished for.
+    Wishes,
     /// Which parts of the page changed.
     Follow,
     /// What to read before one press on several buttons.
@@ -94,6 +112,12 @@ impl Question {
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
             WordsRoute::NAME => Some(Question::Words),
+            NotesRoute::NAME => Some(Question::Notes),
+            DecisionsRoute::NAME => Some(Question::Decisions),
+            RolesRoute::NAME => Some(Question::Roles),
+            VersionsRoute::NAME => Some(Question::Versions),
+            LookRoute::NAME => Some(Question::Look),
+            WishesRoute::NAME => Some(Question::Wishes),
             FollowRoute::NAME => Some(Question::Follow),
             ReadListRoute::NAME => Some(Question::ReadList),
             _ => None,
@@ -128,6 +152,12 @@ impl Question {
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
             Question::Words => fields.none().and_then(|ask| answer::<WordsRoute>(&ask, daemon)),
+            Question::Notes => fields.none().and_then(|ask| answer::<NotesRoute>(&ask, daemon)),
+            Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
+            Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
+            Question::Versions => fields.none().and_then(|ask| answer::<VersionsRoute>(&ask, daemon)),
+            Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
+            Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
             Question::ReadList => within::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }
@@ -139,6 +169,13 @@ impl Question {
 pub(crate) struct Shared {
     follower: Follower,
     copies: Copies,
+}
+
+impl Shared {
+    /// Forgets what the pages read: something was written.
+    pub(crate) fn forget(&self) {
+        self.copies.forget();
+    }
 }
 
 /// The answer of a route that only reads.
