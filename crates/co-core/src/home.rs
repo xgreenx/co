@@ -75,6 +75,11 @@ impl Home {
         self.0.join(".claude").join("sessions")
     }
 
+    /// Where Claude Code keeps each conversation's transcript, in a folder per project.
+    pub fn claude_projects(&self) -> PathBuf {
+        self.0.join(".claude").join("projects")
+    }
+
     /// The harness members' launchers, one folder each, named by the member: its lock and record.
     pub fn launchers(&self) -> PathBuf {
         self.0.join(".cache").join("co-harness")

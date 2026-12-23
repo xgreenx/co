@@ -8,16 +8,19 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use clap::Parser;
+use co_cli::Context;
 use co_cli::cmd::daemon::hearing::StoreHearing;
 use co_cli::cmd::msg::ring::Company;
+use co_cli::cmd::staff::StaffArgs;
 use co_core::company::OWNER;
 use co_core::daemon::{Reply, Request, Route as _, StoreId};
 use co_core::{At, Build, Env, Home, MemberName, StaffLimits, SystemClock};
-use co_fixtures::tasks::TaskFolder;
+use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
 use co_store::roster::{Change, FOLDER, Roster};
@@ -223,6 +226,42 @@ fn a_hold_from_words_typed_in_the_manager_s_session_stands() {
         "the ringer ends the running wakes on it"
     );
     assert_eq!(case.asked(), [HeldRoute::NAME]);
+}
+
+/// `co`'s staff commands alone.
+#[derive(Parser)]
+struct Line {
+    #[command(subcommand)]
+    staff: StaffArgs,
+}
+
+/// Break: stamp the hold with the machine's time.
+#[test]
+fn a_hold_is_stamped_by_the_company_s_clock() {
+    let case = Case::new();
+    case.daemon(None);
+    case.conversation(&[(
+        "0a1b2c3d-0000-4000-8000-000000000002",
+        "2026-12-17T09:59:00.000Z",
+        "stop all work",
+    )]);
+    let words = case.home.path().join("words");
+    fs::write(&words, "stop all work\n").expect("the words");
+    let env = Env(BTreeMap::from([
+        ("HOME".into(), case.home.path().into()),
+        ("COMPANY_TASKS".into(), case.folder.root().into()),
+        ("CLAUDE_CODE_HOST_SESSION_ID".into(), "local_manager".into()),
+        ("CLAUDE_CODE_SESSION_ID".into(), CLAUDE.into()),
+    ]));
+    let mut context = Context {
+        company: co_cli::Company::new(&env, Build::compiled(), Stopped),
+        out: &mut Vec::new(),
+    };
+    let words = words.to_str().expect("a UTF-8 path");
+    let line = Line::try_parse_from(["co", "staff", "hold", "--body-file", words]).expect("the command");
+    assert_eq!(context.run(line.staff), Ok(ExitCode::SUCCESS));
+    let hold = case.roster().hold.expect("the hold stands");
+    assert_eq!(hold.at, AT.parse().expect("a moment"));
 }
 
 /// The hold hears what a person typed into the manager's conversation under the records home: `HOME`'s beside a

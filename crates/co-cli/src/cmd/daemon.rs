@@ -425,7 +425,7 @@ impl Daemon {
         let identify = Arc::new(Walk::of(callers, Arc::clone(&staff), clock.clone()));
         let deliveries = Arc::new(Deliveries::open(
             self.home.state_dir(&self.id).join(Deliveries::FILE),
-            self.home.claude_sessions().with_file_name("projects"),
+            self.home.claude_projects(),
         ));
         let reading = Reading {
             room: Arc::clone(room),

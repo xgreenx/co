@@ -15,8 +15,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Body, CompanySession, Decision, DecisionId, Home, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords,
-    System, SystemClock, TEAM_LEAD, Verdict,
+    Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords, System,
+    TEAM_LEAD, Verdict,
 };
 use co_github::{Carry, Gh, GitHub, GitHubError, Known, Merger};
 use co_ledger::decisions::Ledger;
@@ -264,7 +264,7 @@ impl Command for ForwardArgs {
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
                 // command's choosing.
-                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+                let user = crate::Company::user_home()?;
                 let moved = co.handover(&old, &new, &SessionRecords(user.claude_sessions()))?;
                 match moved.is_empty() {
                     true => out.print(format_args!("{old} manages no open task\n"))?,
@@ -1207,7 +1207,7 @@ impl Post<'_, '_> {
         let task = co.store.load(id).map_err(|e| unread(&e))?;
         let skip: Vec<&str> = [co.session.id.as_str()].into_iter().chain(gone).collect();
         let limits = co.build.limits().map_err(|e| unread(&e))?;
-        let freed = planned.freed(&task, &roster, || Post::asked(co.store), &skip, &limits);
+        let freed = planned.freed(&task, &roster, || self.asked(co.store), &skip, &limits);
         if freed.is_empty() {
             return Ok(());
         }
@@ -1218,9 +1218,9 @@ impl Post<'_, '_> {
         let home = self.place.home()?;
         // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));
-        let machine = Machine::of(home.clone(), kept, Arc::new(SystemClock));
+        let machine = Machine::of(home.clone(), kept, self.place.clock());
         let cuts = machine.cuts();
-        let paused = roster.pauses(Timestamp::now());
+        let paused = roster.pauses(self.place.now());
         let stood = |member: &Member| {
             busy.contains(&member.session)
                 || paused.contains_key(member.session.as_str())
@@ -1269,8 +1269,8 @@ impl Post<'_, '_> {
 
     /// The ids of the decisions the owner took in the last [`ASKED`], with those they replaced. A ledger that does not
     /// read marks no offer and is said, since the offers matter more than their order.
-    fn asked(store: &Store) -> BTreeSet<DecisionId> {
-        let now = Timestamp::now();
+    fn asked(&self, store: &Store) -> BTreeSet<DecisionId> {
+        let now = self.place.now();
         match Ledger::of(store) {
             Ok(ledger) => ledger.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now),
             Err(e) => {

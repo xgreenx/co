@@ -14,6 +14,7 @@ use co_roles::roles::{
     Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
     Roles, TaskPin,
 };
+use co_staff::wake::HOST;
 use co_store::task::Tasks;
 
 use crate::cmd::msg::Print;
@@ -21,8 +22,6 @@ use crate::{Checked, Command, Company, Context};
 
 /// The variable `bin/co` sets to the checkout it runs from, whose role files `co roles` serves.
 pub(crate) const CHECKOUT: &str = "CO_CHECKOUT";
-/// The variable naming the Claude Code session a brief's manager defaults to.
-const HOST_SESSION: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 
 /// `roles`: role cards and their exports.
 #[derive(Debug, Subcommand)]
@@ -428,7 +427,7 @@ impl Run<'_, '_> {
     /// The manager's session: `--manager`, else this Claude Code session's.
     fn manager(&self, given: Option<String>) -> Result<String, Refusal> {
         given
-            .or_else(|| self.company.var(HOST_SESSION).map(|s| s.to_string_lossy().into_owned()))
+            .or_else(|| self.company.var(HOST).map(|s| s.to_string_lossy().into_owned()))
             .ok_or_else(|| Run::refuse("no manager session id: pass --manager local_…"))
     }
 }
