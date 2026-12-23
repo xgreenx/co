@@ -11,7 +11,7 @@ mod store;
 pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER_LOGIN, Setting};
 use co_core::{At, PrState, PullRequestRef, Refusal, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
@@ -33,14 +33,12 @@ use crate::reminders::{Reminder, Reminders};
 /// An answer recorded on a question, below the template's empty answer line: `- **Answer (<owner>, 2026-11-26):** …`.
 pub(crate) static ANSWERED: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
 
-/// The accounts the board searches.
-pub const OWNERS: &[&str] = BOARD_ACCOUNTS;
 /// The search for open PRs that request the owner's review, in person or through a team.
 pub static REVIEW_REQUESTED: LazyLock<String> = LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
 /// Whom the company's PRs open from: one search each.
-const OURS: [&str; 2] = [OWNER_LOGIN, APP_LOGIN];
+static OURS: [&Setting; 2] = [&OWNER_LOGIN, &APP_LOGIN];
 /// A PR with its approvals in waits on its team lead this long after its last verdict or message.
 const LEAD: SignedDuration = SignedDuration::from_mins(30);
 /// Our PR with no activity for this long is stale.
