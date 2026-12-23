@@ -12,7 +12,7 @@ mod listed;
 pub mod login;
 mod process;
 pub mod pull_request;
-mod rest;
+pub(crate) mod rest;
 mod stamp;
 pub mod state;
 
