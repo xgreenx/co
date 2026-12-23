@@ -211,6 +211,23 @@ fn what_ended_before_the_first_look_is_not_told() {
     assert_eq!(desk.told(FIRST), []);
 }
 
+/// Break: keep one record for a workflow, whatever started its runs, and the old ones of another event are told as new.
+#[test]
+fn an_event_a_followed_row_gains_brings_no_old_run() {
+    let mut desk = Desk::with_rows(&[]);
+    desk.duty.rows[0].events = vec!["push".to_owned()];
+    desk.told = DeploysTold::default();
+    desk.look();
+    desk.run(5, "workflow_dispatch", "a", Some(Conclusion::Success));
+    desk.duty.rows[0].events.push("workflow_dispatch".to_owned());
+    desk.look();
+    desk.look();
+    assert_eq!(desk.told(FIRST), []);
+    desk.run(6, "workflow_dispatch", "a", Some(Conclusion::Success));
+    desk.look();
+    assert_eq!(desk.told(FIRST), [(6, 1, Conclusion::Success)]);
+}
+
 /// Break: take the member's first task where it has several, or the commit's where it has one.
 #[test]
 fn a_run_a_member_started_belongs_to_the_task_of_its_rows() {

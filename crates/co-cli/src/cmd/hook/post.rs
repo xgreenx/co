@@ -370,9 +370,9 @@ impl PostHook {
     }
 
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
-    /// since it begins the member's asks about them, and so does one that started a workflow's run. The cursor saves the log's length the daemon read for its answer,
-    /// so a record appended since moves the log past it and the next call asks again; so it does while the answer says
-    /// to, which saves no cursor.
+    /// since it begins the member's asks about them, and so does one that started a workflow's run. The cursor saves the
+    /// log's length the daemon read for its answer, so a record appended since moves the log past it and the next call
+    /// asks again; so it does while the answer says to, which saves no cursor.
     fn post(
         &self,
         ctx: &Context<'_>,
