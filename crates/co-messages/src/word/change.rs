@@ -1,13 +1,21 @@
 //! What a word of the owner's changes: a task's orbit, the switch over its merges, its pause, how this machine's builds
-//! go, and each of them taken back. The line it writes carries the word's number.
+//! go, when an item of the owner's list comes back, and each of them taken back. The line it writes carries the word's
+//! number.
 
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId};
+use co_core::{
+    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId,
+};
 use co_github::NoCarry;
 use co_store::roster::{Change, FOLDER, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, Task, Tasks as _};
 use thiserror::Error;
+
+use crate::awaited::{Item, NotListed};
+use crate::messages::mailroom::{Mailroom, MailroomError};
+use crate::messages::record::{AwaitedLater, Record};
+use crate::messages::room::{Room, Unappended};
 
 use super::{NotSaid, Said, Word, Words};
 
@@ -17,6 +25,8 @@ pub struct Changes<'c> {
     pub store: &'c Store,
     /// The routing, for the triage questions' words.
     pub routing: &'c Routing,
+    /// The mailroom, which holds the owner's list.
+    pub room: &'c Room,
     /// The owner's words, which hold the one an [`Word::Undo`] names.
     pub words: &'c Words,
 }
@@ -28,6 +38,8 @@ pub enum Applied {
     Nothing,
     /// The task, as it stands then.
     Task(Box<Task>),
+    /// The item of the owner's list, as it stands then.
+    Item(Box<Item>),
     /// How this machine's builds go: slowly, or not.
     Builds {
         /// Whether they go slowly.
@@ -64,6 +76,9 @@ pub enum NotChanged {
     /// The task does not read, or its log took no line.
     #[error(transparent)]
     Task(#[from] LoadError),
+    /// The log of the messages took no line.
+    #[error("the item's time did not log: {0}")]
+    Mailroom(#[from] MailroomError),
     /// The store took nothing.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -215,6 +230,13 @@ impl Changes<'_> {
             _ => None,
         };
         let names = undone.as_ref().map_or(Some(word), |undone| undone.word.as_ref());
+        if let Some(Word::Later { item, until }) = names {
+            let item = match &undone {
+                Some(undone) => self.put_off(said, *item, |before| Changes::back(before, undone.id)),
+                None => self.put_off(said, *item, |_| Ok(Some(*until))),
+            };
+            return Ok(Applied::Item(Box::new(item?)));
+        }
         if let Some(Word::Quiet { on }) = names {
             let taken = undone.as_ref().map(|undone| undone.id);
             return self.builds(said, *on, taken).map(|slow| Applied::Builds { slow });
@@ -249,6 +271,65 @@ impl Changes<'_> {
             Ok::<_, NotChanged>(write.append(&task.id, body, writer, None)?)
         })?;
         Ok(Applied::Task(Box::new(task)))
+    }
+
+    /// Writes under the number of `said` when item `n` of the owner's list comes back: at what `until` answers for the
+    /// times it was put off before. Whoever added it is told, with its next wake. The item as it stands then.
+    fn put_off(
+        &self,
+        said: &Said,
+        n: u32,
+        until: impl FnOnce(&[AwaitedLater]) -> Result<Option<At>, NotChanged>,
+    ) -> Result<Item, NotChanged> {
+        let staged = |mailroom: &Mailroom| {
+            let mut items = mailroom.awaited_items();
+            let item = items.find(|item| item.n == n).ok_or(NotSaid::Gone(NotListed(n)))?;
+            let before = mailroom.put_off(n);
+            if before.iter().any(|later| later.word == said.id) {
+                return Ok((Vec::new(), ()));
+            }
+            if let Some(last) = before.last().filter(|last| last.word > said.id) {
+                return Err(Changes::since(said.id, last));
+            }
+            let later = AwaitedLater {
+                n,
+                at: said.at,
+                // One taken back to a time that is over waits on the owner at once.
+                until: until(before)?.filter(|until| *until > said.at),
+                word: said.id,
+            };
+            let notice = item.moved(&later);
+            Ok((
+                vec![
+                    Record::AwaitedLater(later),
+                    Record::Sent(notice.sent(mailroom.next_id())),
+                ],
+                (),
+            ))
+        };
+        let stands = |mailroom: &Mailroom, ()| mailroom.items().find(|item| item.n == n);
+        let item = self.room.append(staged, stands).map_err(|e| match e {
+            Unappended::Refused(refused) => refused,
+            Unappended::Unlogged(error) => NotChanged::Mailroom(error),
+        })?;
+        item.ok_or(NotSaid::Gone(NotListed(n)).into())
+    }
+
+    /// When an item came back before the word `taken` put it off, which has to be the last of `before`.
+    fn back(before: &[AwaitedLater], taken: WordId) -> Result<Option<At>, NotChanged> {
+        match before {
+            [earlier @ .., last] if last.word == taken => Ok(earlier.last().and_then(|later| later.until)),
+            [.., last] if before.iter().any(|later| later.word == taken) => Err(Changes::since(taken, last)),
+            _ => Err(NotChanged::Idle(taken)),
+        }
+    }
+
+    /// The refusal of `word`, after which `last` put the same item off.
+    fn since(word: WordId, last: &AwaitedLater) -> NotChanged {
+        NotChanged::Since {
+            word,
+            by: format!("{OWNER} ({})", last.word),
+        }
     }
 
     /// Writes under the number of `said` that the builds go slowly, where `on` says so, or as they went before the word

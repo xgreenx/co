@@ -2,6 +2,7 @@
 
 use clap::CommandFactory;
 use co_cli::Cli;
+use co_cli::provenance::Provenance;
 use std::error::Error;
 use std::process::{Command, Stdio};
 
@@ -21,6 +22,17 @@ fn the_version_of_a_development_build_names_no_commit() -> Result<(), Box<dyn Er
     let version = concat!("co ", env!("CARGO_PKG_VERSION"), " (dev)\n");
     assert_eq!(String::from_utf8(out.stdout)?, version);
     Ok(())
+}
+
+/// Breaks: leave the commit out of a version; name a build of `main` by the number before it.
+#[test]
+fn a_version_and_a_build_of_main_name_their_commit() {
+    let number = "1.2.3";
+    let of = |commit| Provenance::Version { number, commit }.to_string();
+    assert_eq!(of(Some("6cbde7b5")), "1.2.3 (6cbde7b5)");
+    assert_eq!(of(None), "1.2.3");
+    let main = Provenance::Main { commit: "6cbde7b5" };
+    assert_eq!(main.to_string(), "main at 6cbde7b5");
 }
 
 #[test]

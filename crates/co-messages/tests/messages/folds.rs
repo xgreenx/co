@@ -350,12 +350,15 @@ impl Queues {
                 | Record::Awaited(_)
                 | Record::AwaitedChoice(_)
                 | Record::AwaitedEdited(_)
+                | Record::AwaitedLater(_)
                 | Record::AwaitedDone(_)
                 | Record::AwaitedRunDone(_)
                 | Record::Pressed(_)
                 | Record::PressSeen(_)
                 | Record::PressedList(_)
-                | Record::RunEnded(_) => {}
+                | Record::RunEnded(_)
+                | Record::PrHeld(_)
+                | Record::PrUnheld(_) => {}
             }
         }
         queues

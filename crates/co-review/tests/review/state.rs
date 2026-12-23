@@ -8,7 +8,7 @@ use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{Desk, Outcome, Refused, Told};
 
 /// A PR no task links.
 const STRAY: &str = pr!(11);
@@ -140,6 +140,25 @@ fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
             "{status}: {printed}"
         );
     }
+    Ok(())
+}
+
+/// Break: print no hold, and the block of a held PR reads as one that merges; take no answer for no hold, and so does
+/// one whose holds nobody tells.
+#[test]
+fn a_held_pr_names_who_holds_it_and_says_when_nobody_tells() -> Outcome {
+    let desk = Desk::open()?;
+    let hold = Told::hold()?;
+    let ends = format!("({} or the manager ends it: co pr unhold {URL})", hold.by);
+    let held = format!("\nmergeable: yes (CLEAN)\nheld: {hold} {ends}\nchecks: ");
+    desk.holds.0.replace(Some(vec![hold]));
+    let printed = Answers::passing().state(&desk, URL)?;
+    assert!(printed.contains(&held), "{printed}");
+
+    desk.holds.0.replace(None);
+    let printed = Answers::passing().state(&desk, URL)?;
+    let unknown = format!("\nheld: not known: nobody tells whether {URL} is held\nchecks: ");
+    assert!(printed.contains(&unknown), "{printed}");
     Ok(())
 }
 
