@@ -51,7 +51,7 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
 }
 
 /// The owner reads a blocker whole, each answer with what follows it, and a role reads it as before. Break: record a
-/// blocker to the owner whose details are missing or whose question is too long, or keep the options given in place of
+/// blocker to the owner whose details are missing or whose question is too long or of two lines, or keep the options given in place of
 /// the choices.
 #[test]
 fn a_blocker_to_the_owner_carries_all_it_takes_to_decide() -> Outcome {
@@ -88,12 +88,12 @@ fn a_blocker_to_the_owner_carries_all_it_takes_to_decide() -> Outcome {
     let refusal = desk.co("manager").block(&desk.task, &block(&secret)).refused();
     assert!(refusal.contains("holds a credential"), "{refusal}");
     let long = "a".repeat(LONGEST_TEXT + 1);
-    let unread = Block {
-        what: &long,
-        ..block(&whole)
-    };
-    let refusal = desk.co("manager").block(&desk.task, &unread).refused();
-    assert!(refusal.contains("say it shorter"), "{refusal}");
+    let listed = "Which menu?\n5. Merge the menu. Recommended: yes.";
+    for (what, said) in [(long.as_str(), "say it shorter"), (listed, "one line")] {
+        let unread = Block { what, ..block(&whole) };
+        let refusal = desk.co("manager").block(&desk.task, &unread).refused();
+        assert!(refusal.contains(said), "{refusal}");
+    }
     let refusal = desk.co("developer").block(&desk.task, &block(&whole)).refused();
     assert!(refusal.contains("goes to team-lead"), "{refusal}");
     assert!(desk.store().load(&desk.task)?.blockers.is_empty());
