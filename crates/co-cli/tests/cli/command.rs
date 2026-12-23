@@ -687,6 +687,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run list",
                 "run out 1 --because answered",
                 "run hold --because quiet",
+                "run turn {}",
                 "agent",
                 "memory look",
             ][..],
