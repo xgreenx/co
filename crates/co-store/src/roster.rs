@@ -305,8 +305,8 @@ impl fmt::Display for Left<'_> {
 
 /// Who is on the staff now: each hire, less each fire, in the order hired; the sessions that left it and were not hired
 /// again; the name each session was last hired under; the hold that stands; the prompts that lifted a hold or a stop; by
-/// session, when the owner last said that its stop is lifted; when each hold began, lifted or not; how this machine's
-/// builds go; and each revoke the watcher read in a member's conversation.
+/// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not, and what each
+/// was said with; how this machine's builds go; and each revoke the watcher read in a member's conversation.
 #[derive(Clone, Default, PartialEq)]
 pub struct Roster {
     members: Vec<Member>,
@@ -314,7 +314,7 @@ pub struct Roster {
     names: BTreeMap<String, String>,
     /// The sessions fired, or replaced by the hire of another under their name, that hold no other place on the staff.
     pub fired: BTreeSet<String>,
-    /// The hold that stands.
+    /// The hold that stands, as the owner said it last.
     pub hold: Option<Hold>,
     /// Each word on how this machine's builds go, the last one the one that stands; empty before the first.
     pub quiet: Vec<Quieted>,
@@ -324,8 +324,10 @@ pub struct Roster {
     pub lifted: BTreeMap<String, At>,
     /// The owner's revokes, each prompt once, in the order first read.
     pub revokes: Vec<Prompted>,
-    /// When each of the owner's holds began, lifted or not, by the prompt or the word that says it.
-    holds: BTreeMap<String, At>,
+    /// When the owner's latest hold began, lifted or not.
+    last_held: Option<At>,
+    /// The prompts and the words that said a hold, lifted or not.
+    holds: BTreeSet<String>,
 }
 
 impl FromStr for Roster {
@@ -393,7 +395,10 @@ impl Roster {
                 }
             }
             Change::Held { at, entry, words } => {
-                self.holds.insert(entry.clone(), at);
+                self.holds.insert(entry.clone());
+                if self.hold.is_none() {
+                    self.last_held = Some(at);
+                }
                 self.hold = Some(Hold { at, entry, words });
             }
             Change::Quiet(quieted) => self.quiet.push(quieted),
@@ -535,14 +540,14 @@ impl Roster {
         })
     }
 
-    /// When the owner's latest hold began, lifted or not.
+    /// When the owner's latest hold began, lifted or not, however often it was said again since.
     pub fn last_held(&self) -> Option<At> {
-        self.holds.values().max().copied()
+        self.last_held
     }
 
-    /// Whether the prompt or the word `entry` began a hold, lifted or not.
+    /// Whether the prompt or the word `entry` said a hold, lifted or not.
     pub fn held_by(&self, entry: &str) -> bool {
-        self.holds.contains_key(entry)
+        self.holds.contains(entry)
     }
 
     /// The sessions no work or notice goes to: the fired, and the members `limits` keep off.

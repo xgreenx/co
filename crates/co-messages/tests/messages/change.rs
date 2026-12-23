@@ -519,7 +519,7 @@ fn at(hours: u64) -> At {
 }
 
 /// Break: hold again for a word whose hold was lifted, and a form the browser sends twice stops all work anew; or write
-/// over a hold that stands, and a lift the manager was about to write is refused.
+/// nothing for a word while a hold stands, and what the owner typed before it lifts it.
 #[test]
 fn a_stop_holds_all_work_once_and_no_word_takes_it_back() {
     let desk = Desk::open();
@@ -535,8 +535,12 @@ fn a_stop_holds_all_work_once_and_no_word_takes_it_back() {
     assert!(held(&first));
     let stands = hold().expect("a hold");
     assert_eq!((stands.entry.as_str(), &stands.words), ("W-0001", &first.sentence));
-    assert!(held(&stop(2)));
-    assert_eq!(hold(), Some(stands), "the first one stands");
+    let second = stop(2);
+    for said in [&second, &first] {
+        assert!(held(said));
+        let stands = hold().expect("a hold");
+        assert_eq!((stands.entry.as_str(), &stands.words), ("W-0002", &second.sentence));
+    }
     let refused = desk.press(3, undo("W-0001")).expect_err("a refusal");
     assert!(matches!(refused, NotChanged::Word(NotSaid::Fixed(_))), "{refused}");
 
@@ -549,7 +553,9 @@ fn a_stop_holds_all_work_once_and_no_word_takes_it_back() {
     let line = lifted.line().expect("a line");
     let written = store.log(FOLDER, "lifted", |_| Ok::<_, StoreError>(vec![line]));
     written.expect("the staff log");
-    assert!(!held(&first), "the lifted word again");
+    for said in [&first, &second] {
+        assert!(!held(said), "a lifted word again");
+    }
     assert_eq!(hold(), None);
     assert!(held(&stop(4)), "a new word");
 }

@@ -281,13 +281,14 @@ impl Changes<'_> {
         Ok(Applied::Task(Box::new(task)))
     }
 
-    /// Writes the owner's hold of all work under the number of `said`, unless one stands; whether one stands then. The
-    /// same word again, after the lift, holds nothing: only the manager lifts, and only another word holds again.
+    /// Writes the owner's hold of all work under the number of `said`, also while one stands, so that nothing the owner
+    /// said before lifts it; whether one stands then. The same word again writes nothing: only the manager lifts, and
+    /// only another word holds again.
     fn stop(&self, said: &Said) -> Result<bool, NotChanged> {
         self.store.write(|write| {
             let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
             let entry = said.id.to_string();
-            if roster.hold.is_some() || roster.held_by(&entry) {
+            if roster.held_by(&entry) {
                 return Ok(roster.hold.is_some());
             }
             let hold = Hold {
