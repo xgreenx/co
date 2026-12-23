@@ -297,14 +297,12 @@ impl Around<'_> {
 }
 
 /// What GitHub and the merge table tell the owner watch: the merge state of each PR at its merge turn, read in one
-/// batch; who merges it, by its repo; and whether the PR a hold waits on is still open.
+/// batch, and who merges it, by its repo.
 struct Merging<'r> {
     table: &'r MergeTable,
     states: ByPr<MergeState>,
     /// The PRs at their merge turn whose merge state GitHub did not tell.
     untold: BTreeSet<String>,
-    /// Every PR an open task links and has not settled.
-    open: BTreeSet<String>,
 }
 
 impl<'r> Merging<'r> {
@@ -315,13 +313,11 @@ impl<'r> Merging<'r> {
             table: reads.merge,
             states: ByPr::new(),
             untold: BTreeSet::new(),
-            open: BTreeSet::new(),
         };
         let mut at_merge = Vec::new();
         for task in open {
             let mut turns = task.turns(carry);
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
-                merging.open.insert(url.clone());
                 if turns.complete(url).unwrap_or(false) {
                     at_merge.push(url.clone());
                 }
@@ -394,9 +390,5 @@ impl Merges for Merging<'_> {
 
     fn state(&self, url: &str) -> Option<MergeState> {
         self.states.get(&url.parse::<PullRequestRef>().ok()?).cloned()
-    }
-
-    fn pending(&self, until: &str) -> bool {
-        self.open.contains(until)
     }
 }

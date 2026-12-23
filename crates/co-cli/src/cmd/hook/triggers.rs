@@ -28,6 +28,7 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 
 use crate::Context;
+use crate::cmd::hook::heard::commands;
 use crate::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::shell::{Ran, Then};
 
@@ -380,6 +381,12 @@ pub enum Trigger {
     /// A pattern found in a command a Bash line runs: the program without its folder, then its arguments, with one
     /// blank between them and without their quotes. A heredoc's text is no command.
     Command(Pattern),
+    /// A pattern found in the path of a file the call wrote, with a tool or in a Bash line, by the same test as a note's
+    /// event.
+    Wrote(Pattern),
+    /// A pattern found in the text of a program the call writes, or hands to an interpreter in a heredoc or an argument.
+    /// A program that stands in a file already is not read.
+    Program(Pattern),
     /// A pattern found in a tool's output, a failed call's too.
     Output(Pattern),
     /// A pattern found in a company message: its header line, then its text.
@@ -414,6 +421,10 @@ impl Trigger {
             (Trigger::Call(pattern), Event::Call { call, .. }) => call.names().any(|name| pattern.is_in(&name)),
             (Trigger::Command(pattern), Event::Call { call, .. }) => {
                 call.ran().iter().any(|ran| pattern.is_in(&ran.to_string()))
+            }
+            (Trigger::Wrote(pattern), Event::Call { call, .. }) => call.wrote().iter().any(|path| pattern.is_in(path)),
+            (Trigger::Program(pattern), Event::Call { call, .. }) => {
+                call.tool.programs().iter().any(|text| pattern.is_in(text))
             }
             (Trigger::Output(pattern), Event::Call { call, .. }) => pattern.is_in(call.output()),
             (Trigger::Message(pattern), Event::Message { text, .. })
@@ -673,6 +684,18 @@ impl Call {
             .as_deref()
             .map(Ran::all)
             .unwrap_or_default()
+    }
+
+    /// The path of each file it wrote.
+    fn wrote(&self) -> Vec<String> {
+        let ran = self
+            .tool
+            .tool_input
+            .command
+            .as_deref()
+            .map(commands)
+            .unwrap_or_default();
+        self.tool.files_written(&ran)
     }
 
     /// The longest sleep the turn waited for.
@@ -1087,7 +1110,7 @@ enum Block {
         /// The tool.
         name: String,
         /// What the call gives the tool.
-        input: Input,
+        input: Box<Input>,
     },
     /// A tool's result.
     ToolResult {
@@ -1121,7 +1144,7 @@ struct Used {
     /// The tool.
     name: String,
     /// What the call gives it.
-    input: Input,
+    input: Box<Input>,
 }
 
 impl Used {

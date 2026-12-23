@@ -575,7 +575,6 @@ pub(crate) fn linked(url: &str) -> Pr {
         },
         seats: Vec::new(),
         rounds: Vec::new(),
-        held_until: None,
     }
 }
 

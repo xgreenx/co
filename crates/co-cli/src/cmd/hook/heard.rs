@@ -7,6 +7,7 @@
 //! a command that only reads say nothing.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -24,13 +25,17 @@ use thiserror::Error;
 
 use crate::Company;
 use crate::cmd::hook::rules::ToolCall;
-use crate::cmd::hook::shell::Ran;
+use crate::cmd::hook::shell::{Ran, Script};
 use crate::cmd::hook::triggers::{EXITED, Telling, Tellings, Told};
 
 /// The shells whose `-c` runs a line of commands.
 const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
 /// The programs whose `-c` or `-e` is code of their own.
 const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
+/// The options that hand an interpreter its program as an argument.
+const INLINE: [&str; 4] = ["-c", "-e", "-pe", "-ne"];
+/// The endings of a program's file.
+const PROGRAMS: [&str; 9] = ["py", "sh", "js", "mjs", "ts", "rb", "pl", "rs", "zsh"];
 /// The programs whose arguments are text or patterns, which run nothing.
 const WORDY: [&str; 10] = [
     "echo", "printf", "grep", "egrep", "rg", "ugrep", "awk", "sed", "jq", "tr",
@@ -229,23 +234,13 @@ impl Heard {
                 vec![Plain::of(&words.join(" "))]
             }
         };
-        let by_tool = call.written().map(|path| path.to_string_lossy().into_owned());
-        let written = by_tool
-            .into_iter()
-            .chain(
-                ran.iter()
-                    .flat_map(|Inner { ran, .. }| ran.written().into_iter().chain(ran.edited()))
-                    .filter(|path| !path.starts_with("/dev/"))
-                    .map(str::to_owned),
-            )
-            .chain(given.command.iter().flat_map(|line| scripted(line, &ran)));
         // A refused call showed nothing, so its refusal counts whatever it would have read.
         let refused = call.error.as_deref().is_some_and(|error| !error.starts_with(EXITED));
         let only_reads = given.command.is_some() && ran.iter().all(|inner| inner.ran.reads());
         Heard {
             calls,
             speaking: speaking.into_iter().map(Plain::from).collect(),
-            written: written.map(|path| Plain::of(&path)).collect(),
+            written: call.files_written(&ran).iter().map(|path| Plain::of(path)).collect(),
             answer: call
                 .answered()
                 .filter(|_| refused || !only_reads)
@@ -443,7 +438,44 @@ fn scripted(line: &str, ran: &[Inner]) -> Vec<String> {
         .collect()
 }
 
+/// Whether `path` is a program's file, by its ending.
+fn is_program(path: &Path) -> bool {
+    let ending = path.extension().and_then(OsStr::to_str);
+    ending.is_some_and(|ending| PROGRAMS.contains(&ending))
+}
+
 impl ToolCall {
+    /// The path of each file it wrote, as the call spells it: by its tool, or by the commands `ran` of its Bash line and
+    /// the Python script that line holds.
+    pub(crate) fn files_written(&self, ran: &[Inner]) -> Vec<String> {
+        let by_tool = self.written().map(|path| path.to_string_lossy().into_owned());
+        let by_shell = ran
+            .iter()
+            .flat_map(|Inner { ran, .. }| ran.written().into_iter().chain(ran.edited()))
+            .filter(|path| !path.starts_with("/dev/"))
+            .map(str::to_owned);
+        let by_script = self.tool_input.command.iter().flat_map(|line| scripted(line, ran));
+        by_tool.into_iter().chain(by_shell).chain(by_script).collect()
+    }
+
+    /// The text of each program it writes to a file, or hands to an interpreter in a heredoc or an argument.
+    pub(crate) fn programs(&self) -> Vec<String> {
+        let given = &self.tool_input;
+        let by_tool = [&given.content, &given.new_string]
+            .into_iter()
+            .flatten()
+            .filter(|_| self.written().is_some_and(is_program))
+            .cloned();
+        let line = given.command.as_deref().unwrap_or_default();
+        let by_heredoc = Script::from(line)
+            .heredocs
+            .into_iter()
+            .filter(|heredoc| heredoc.readers().iter().any(Ran::takes_a_program))
+            .map(|heredoc| heredoc.body);
+        let by_argument = commands(line).into_iter().filter_map(|Inner { ran, .. }| ran.inline());
+        by_tool.chain(by_heredoc).chain(by_argument).collect()
+    }
+
     /// What it printed or failed with; none for a tool that ran no command and did not fail, which a hook sees no text of.
     fn answered(&self) -> Option<String> {
         if let Some(error) = &self.error {
@@ -476,6 +508,24 @@ impl Ran {
         self.name() == "co" && self.args.first().is_some_and(|verb| SPEAKS.contains(&verb.as_str()))
     }
 
+    /// Whether it runs programs in a language of their own.
+    fn interprets(&self) -> bool {
+        self.program.starts_with("python") || INTERPRETERS.contains(&self.program.as_str())
+    }
+
+    /// Whether what it reads is a program: it runs one, or writes a program's file.
+    fn takes_a_program(&self) -> bool {
+        let writes = || self.written().into_iter().any(|path| is_program(Path::new(path)));
+        self.interprets() || SHELLS.contains(&self.program.as_str()) || writes()
+    }
+
+    /// The program it gets as an argument.
+    fn inline(self) -> Option<String> {
+        let interprets = self.interprets();
+        let mut args = self.args.into_iter().skip_while(|arg| !INLINE.contains(&arg.as_str()));
+        args.nth(1).filter(|_| interprets)
+    }
+
     /// The words that say what it does: without the text of a message, a pattern, or code in another language.
     fn said(&self) -> String {
         let wordy = WORDY.contains(&self.program.as_str());
@@ -490,7 +540,7 @@ impl Ran {
                     && SAYS
                         .iter()
                         .any(|says| arg.strip_prefix(says).is_some_and(|rest| rest.starts_with('=')))
-                || interprets && matches!(before, "-c" | "-e" | "-pe" | "-ne");
+                || interprets && INLINE.contains(&before);
             if !text {
                 words.push(arg);
             }

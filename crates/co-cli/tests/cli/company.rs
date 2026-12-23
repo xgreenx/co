@@ -570,6 +570,13 @@ fn a_row_closed_as_done_asks_its_owner_and_prints_the_writers() {
         .filter(|(kind, text)| *kind == Kind::Notice && text.starts_with(&asked));
     assert_eq!(asks.count(), 1, "{mail:?}");
     assert_eq!(post.waiting(), 0, "{}", ran.out);
+    let last = format!("{}: dev-ring owns no open row. Free rows that fit: none.", case.task);
+    let said: Vec<&str> = ran
+        .out
+        .lines()
+        .filter(|line| line.contains(" owns no open row"))
+        .collect();
+    assert_eq!(said, [last], "the lead who writes reads of dev-ring, and not of itself");
 }
 
 /// test_a_write_that_frees_a_row_offers_it_to_each_member_who_can_take_it_once and test_editing_a_free_row_s_text

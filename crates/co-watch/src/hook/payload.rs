@@ -5,12 +5,13 @@
 use crate::event::{By, GitHubEvent, OutsidePost};
 use crate::hook::delivery::{Delivery, Kind};
 use co_core::{Repo, Sha};
-use co_github::{PostId, WrittenBy};
+use co_github::{Conclusion, PostId, WrittenBy};
 use serde::Deserialize;
 
 /// The fields of a delivery's JSON body the listener reads.
 #[derive(Deserialize)]
 pub(crate) struct Payload {
+    action: Option<Action>,
     repository: Option<Repository>,
     pull_request: Option<PullRequest>,
     issue: Option<Numbered>,
@@ -21,6 +22,17 @@ pub(crate) struct Payload {
     workflow_run: Option<Suite>,
     /// A push's new head.
     after: Option<Sha>,
+}
+
+/// What happened to what a delivery is of.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    /// A suite, a check or a run ended.
+    Completed,
+    /// Any other, such as `created`.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize)]
@@ -64,13 +76,15 @@ struct Numbered {
     number: u64,
 }
 
-/// A check suite, a check run or a workflow run: the commit it ran on, and the pull requests of the same repository
-/// whose head that commit is.
+/// A check suite, a check run or a workflow run: the commit it ran on, the pull requests of the same repository whose
+/// head that commit is, and how it ended.
 #[derive(Deserialize)]
 struct Suite {
     head_sha: Sha,
     #[serde(default)]
     pull_requests: Vec<Numbered>,
+    /// How it ended; none before.
+    conclusion: Option<Conclusion>,
 }
 
 impl Suite {
@@ -81,6 +95,11 @@ impl Suite {
             _ => None,
         };
         (number, Some(self.head_sha))
+    }
+
+    /// Whether it ended and failed.
+    fn failed(&self) -> bool {
+        self.conclusion.as_ref().is_some_and(Conclusion::failed)
     }
 }
 
@@ -100,6 +119,12 @@ impl Payload {
             Kind::PullRequestReview => self.review?.outside(PostId::Review),
             _ => None,
         };
+        let ended = self.action == Some(Action::Completed);
+        let going = match kind {
+            Kind::CheckSuite | Kind::WorkflowRun => !ended,
+            Kind::CheckRun => !(ended && self.check_run.as_ref().is_some_and(Suite::failed)),
+            _ => false,
+        };
         let (number, head) = match kind {
             Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
                 self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
@@ -111,12 +136,13 @@ impl Payload {
             Kind::Push => (None, Some(self.after?)),
         };
         Some(GitHubEvent {
-            delivery,
+            delivery: Some(delivery),
             kind,
             repo,
             number,
             head,
             outside,
+            going,
         })
     }
 }
