@@ -65,6 +65,10 @@ impl Carries for Watched<'_> {
         self.read(|carry| carry.kept(url, sha, verdict))
     }
 
+    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
+        Ok(true)
+    }
+
     fn hold(&mut self, held: bool) {
         self.carry.hold(held);
     }

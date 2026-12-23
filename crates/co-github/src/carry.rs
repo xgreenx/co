@@ -217,6 +217,8 @@ struct Read {
     compares: LruCache<(Repo, String, String), Compare>,
     /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
     below: LruCache<(PullRequestRef, String, String), Vec<Below>>,
+    /// Each commit found in a branch or below a head, by repository and that branch or head: it stays there.
+    held: LruCache<(Repo, String, Sha), ()>,
 }
 
 /// A merged PR another one stood on.
@@ -238,6 +240,7 @@ impl Default for Read {
             failed: HashMap::new(),
             compares: LruCache::new(KEPT_COMPARES),
             below: LruCache::new(KEPT_COMPARES),
+            held: LruCache::new(KEPT_COMPARES),
         }
     }
 }
@@ -388,6 +391,52 @@ impl<'a> Carry<'a> {
         }
     }
 
+    /// Whether the PR's base branch holds the base tip `verdict` was given on; no for one with no recorded base tip. The
+    /// failure of a read is kept with the commit the verdict was given at.
+    pub fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
+        let given = verdict.sha.as_deref().unwrap_or_default();
+        let (Ok(pr), Some(read_on)) = (url.parse::<PullRequestRef>(), read_on(verdict)) else {
+            return Ok(false);
+        };
+        if off(&["a_verdict_given_before_the_base_moved_on_is_on_it"]) {
+            return Ok(false);
+        }
+        if off(&["a_verdict_given_on_another_branch_is_not_on_the_base"]) {
+            return Ok(true);
+        }
+        self.unfailed(url, given)?;
+        let held = self
+            .base(&pr)
+            .and_then(|base| self.holds(&pr.repo, &base.branch, &base.tip, &read_on));
+        match held {
+            Ok(held) => Ok(held),
+            Err(error) if error.answered() => {
+                tracing::warn!(
+                    pr = url,
+                    given,
+                    %error,
+                    "co_github::Carry::on_base: GitHub does not show the base the verdict was given on in the PR's base \
+                     branch, so the verdict does not count"
+                );
+                Ok(false)
+            }
+            Err(error) => Err(self.fail(url, given, error)),
+        }
+    }
+
+    /// Whether `line`, a branch or a head whose last commit is `tip`, holds `sha`.
+    fn holds(&mut self, repo: &Repo, line: &str, tip: &str, sha: &Sha) -> Result<bool> {
+        let key = (repo.clone(), line.to_owned(), sha.clone());
+        if sha.as_str() == tip || self.read.held.get(&key).is_some() {
+            return Ok(true);
+        }
+        let held = self.github.contains(repo, sha, tip)?;
+        if held {
+            self.read.held.put(key, ());
+        }
+        Ok(held)
+    }
+
     /// The head `merge` carries on `pr`, or None.
     fn carried(&mut self, pr: &PullRequestRef, merge: &Sha) -> Result<Option<Sha>> {
         let repo = &pr.repo;
@@ -471,9 +520,9 @@ impl<'a> Carry<'a> {
     /// patch against the base's tip is now the one it had on top of the other's head, as [`Carry::same`] compares two.
     /// While the other is open nothing is kept, since its lines would reach the base through this PR unread; nor where
     /// the base or `head` lacks what it merged as, since the patch then holds its lines too.
-    /// Where two merged ones fit, nothing says which it stood on, so nothing is kept either.
+    /// The verdict was given on the base branch or on the other PR. Where two merged ones fit, nothing says which it stood on, so nothing is kept either.
     fn landed(&mut self, pr: &PullRequestRef, base: &Base, head: &str, verdict: &Verdict) -> Result<bool> {
-        let Some(given) = verdict.sha.as_deref() else {
+        let (Some(given), Some(read_on)) = (verdict.sha.as_deref(), read_on(verdict)) else {
             return Ok(false);
         };
         if off(&[
@@ -488,6 +537,17 @@ impl<'a> Carry<'a> {
             let now = self.lines(repo, &base.tip, head, true)?;
             let own = off(&["one_changed_line_of_the_pr_keeps_nothing"]);
             if now != self.lines(repo, below.head.as_str(), given, true)? && !own {
+                continue;
+            }
+            let other = below.head.as_str();
+            if off(&["a_verdict_given_on_the_pr_below_holds_once_that_one_has_landed"]) && read_on != below.onto {
+                continue;
+            }
+            let anywhere = off(&["an_open_pr_between_keeps_nothing"]);
+            if !anywhere
+                && !self.holds(repo, other, other, &read_on)?
+                && !self.holds(repo, &base.branch, &base.tip, &read_on)?
+            {
                 continue;
             }
             // It merged as it was read, with nothing edited on the way in.
@@ -604,6 +664,11 @@ impl<'a> Carry<'a> {
     }
 }
 
+/// The base tip `verdict` was given on, where it recorded one.
+fn read_on(verdict: &Verdict) -> Option<Sha> {
+    verdict.base_sha.as_deref()?.parse().ok()
+}
+
 /// GitHub did not answer a read that tells which earlier verdicts count at a PR's commit.
 #[derive(Clone, Debug, Error)]
 #[error("GitHub did not tell which earlier verdicts count on {url} at {sha}: {source}")]
@@ -631,6 +696,9 @@ pub trait Carries {
     fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, Self::Error>;
     /// Whether `verdict`, given at another commit, still counts at `sha` of the PR at `url`.
     fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
+    /// Whether the base `verdict` was given on is in the base branch the PR at `url` has now. An approve given on
+    /// another branch counts at no commit by its head alone.
+    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
     /// While `held`, reuses each answer already read whatever its age, so a store write asks GitHub nothing its read
     /// before the lock already answered.
     fn hold(&mut self, held: bool);
@@ -647,6 +715,10 @@ impl Carries for Carry<'_> {
 
     fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         Carry::kept(self, url, sha, verdict)
+    }
+
+    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
+        Carry::on_base(self, url, verdict)
     }
 
     fn hold(&mut self, held: bool) {
@@ -673,6 +745,11 @@ impl Carries for NoCarry {
         Ok(false)
     }
 
+    /// It knows no base, so a verdict counts at its own commit whatever it was given on.
+    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
     /// It keeps no answer to hold.
     fn hold(&mut self, _held: bool) {}
 
@@ -689,6 +766,10 @@ impl<C: Carries + ?Sized> Carries for Box<C> {
 
     fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
         (**self).kept(url, sha, verdict)
+    }
+
+    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
+        (**self).on_base(url, verdict)
     }
 
     fn hold(&mut self, held: bool) {
@@ -710,6 +791,10 @@ impl<C: Carries> Carries for Option<C> {
 
     fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
         self.as_mut().map_or(Ok(false), |carry| carry.kept(url, sha, verdict))
+    }
+
+    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
+        self.as_mut().map_or(Ok(true), |carry| carry.on_base(url, verdict))
     }
 
     fn hold(&mut self, held: bool) {

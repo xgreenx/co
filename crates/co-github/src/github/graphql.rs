@@ -615,7 +615,7 @@ impl MergedBelowRaw {
         let holders = self.commits.nodes.into_iter().flat_map(|held| held.commit.prs.nodes);
         let ours = holders.filter(|holder| {
             let of = holder.base_repository.as_ref();
-            of.is_some()
+            of.is_some_and(|of| !of.name_with_owner.is_empty())
         });
         let merged = ours.filter(|holder| holder.number != pr.number).filter_map(|holder| {
             let merged = Merged {

@@ -9,10 +9,13 @@ use std::sync::Arc;
 use co_core::{Build, Config, MANAGER, PrLinked, Screens};
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::{Part, Room};
 use co_store::task::Task;
 use co_watch::duty::Duty;
 use co_watch::unnamed::{LostEntries, LostEntriesTold, StoreScreens};
 use jiff::Timestamp;
+
+use crate::moves::room;
 
 /// A company with a list, a staffed task whose developer linked pull request 9, and the judge over both.
 struct Page {
@@ -20,6 +23,7 @@ struct Page {
     task: Task,
     list: PathBuf,
     screens: Arc<StoreScreens>,
+    room: Arc<Room>,
 }
 
 impl Page {
@@ -32,9 +36,17 @@ impl Page {
         let store = Arc::clone(folder.shared());
         let approvals = Config::load(&Build::compiled()).expect("the sample loads").approvals;
         let staff = Arc::new(KeptStaff::of(Arc::clone(&store)));
+        let room = room(&folder.suite().root().join("messages"));
         let page = Page {
             list: build.join("page.toml"),
-            screens: Arc::new(StoreScreens::of(Build::at(build), approvals, staff, store)),
+            screens: Arc::new(StoreScreens::of(
+                Build::at(build),
+                approvals,
+                staff,
+                store,
+                Arc::clone(&room),
+            )),
+            room,
             folder,
             task,
         };
@@ -81,6 +93,33 @@ fn a_pull_request_a_listed_task_links_later_is_hidden_from_then_on() {
     page.link(&later);
 
     assert!(page.hides(&[&later]));
+}
+
+/// A page that read of the pull request before drops it then. Another list counts by its file alone. Break: count no
+/// judge made anew, or every one.
+#[test]
+fn a_judge_over_the_same_list_that_hides_more_counts_once() {
+    let page = Page::hiding("");
+    let later = format!("https://github.com/{REPO}/pull/77");
+    assert!(!page.hides(&[&later]));
+    assert_eq!(
+        page.room.moves(Part::Unnamed),
+        0,
+        "the first judge takes no other's place"
+    );
+
+    page.link(&later);
+    assert!(page.hides(&[&later]));
+    assert!(page.hides(&[&later]));
+    assert_eq!(page.room.moves(Part::Unnamed), 1);
+
+    page.list("/Page");
+    page.hides(&[&later]);
+    assert_eq!(
+        page.room.moves(Part::Unnamed),
+        1,
+        "the file's change is counted by its follower"
+    );
 }
 
 /// Break: judge by the list read at the start, or hand on why it does not read, which quotes the line.
