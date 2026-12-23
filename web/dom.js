@@ -19,14 +19,14 @@ export function el(tag, className, ...children) {
 /**
  * Draws a place anew. The keyboard stays at the button or link with the same words; where that is gone it goes to one
  * that starts nothing by itself, since the next key may fall on it.
- * @param {Element} place @param {() => void} draw @param {() => HTMLElement | null} calm
+ * @param {Element} place @param {() => void} draw @param {(had: Element) => HTMLElement | null} calm
  */
 export function redraw(place, draw, calm) {
   const had = place.contains(document.activeElement) && document.activeElement !== place ? document.activeElement : null
   draw()
   if (!had) return
   const same = [...place.querySelectorAll(had.localName)].find((one) => one.textContent === had.textContent)
-  ;(same instanceof HTMLElement ? same : calm())?.focus({ preventScroll: true })
+  ;(same instanceof HTMLElement ? same : calm(had))?.focus({ preventScroll: true })
 }
 
 const clockTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
