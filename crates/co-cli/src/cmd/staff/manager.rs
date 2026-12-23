@@ -72,7 +72,7 @@ impl<'c> ManagerCard<'c> {
             .into_iter()
             .map(|ask| (ask.since, format!("{} {}", ask.task, ask.what)))
             .collect();
-        for (who, mut waiting) in [("you", blocks), (OWNER, asked)] {
+        for (who, mut waiting) in [("you", blocks), (&*OWNER, asked)] {
             waiting.sort_by_key(|(since, _)| Reverse(*since));
             open.extend(waiting.into_iter().map(|(since, what)| {
                 let day = Day::from(Timestamp::from(since).to_zoned(TimeZone::UTC).date());

@@ -451,7 +451,7 @@ fn a_second_staffed_holder_of_the_position_lets_the_link_through() -> Outcome {
 #[test]
 fn where_only_the_owners_account_moves_a_base_a_stacked_pr_does_not_link() -> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
-    let mut link = Pr::by(SECOND, APP_LOGIN, "t1-base")?;
+    let mut link = Pr::by(SECOND, &APP_LOGIN, "t1-base")?;
     link.pr.bot = true;
     let refusal = desk.co("developer").link(&desk.task, &link).refused();
     let asked = format!(
@@ -471,7 +471,7 @@ fn where_only_the_owners_account_moves_a_base_a_stacked_pr_does_not_link() -> Ou
 #[test]
 fn the_owners_and_an_outside_authors_stacked_prs_link_where_only_the_owners_account_moves_a_base() -> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
-    for (number, author) in [(10, OWNER_LOGIN), (11, "someone")] {
+    for (number, author) in [(10, &*OWNER_LOGIN), (11, "someone")] {
         let url = format!("https://github.com/{SECOND_REPO}/pull/{number}");
         let task = desk
             .co("developer")
