@@ -88,6 +88,16 @@ const FILES: &[File] = &[
         text: include_str!("../../../web/waits.js"),
     },
     File {
+        path: "/src/life/missed.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/src/life/missed.js"),
+    },
+    File {
+        path: "/src/life/visit.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/src/life/visit.js"),
+    },
+    File {
         path: "/versions.js",
         kind: Kind::Js,
         text: include_str!("../../../web/versions.js"),
