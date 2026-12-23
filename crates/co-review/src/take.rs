@@ -18,12 +18,12 @@ pub struct Taker<'a> {
 
 /// A task's answer to a take of one of its plan rows.
 pub trait Takes {
-    /// Why a take refuses `row` to every member taking it as `role`, whoever it is: a code owner's row across more
-    /// than one repo.
+    /// Why a take refuses `row` to every member taking it as `role`, whoever it is: a paused task, or a code owner's row
+    /// across more than one repo.
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal>;
 
-    /// Why a take refuses `taker` every row of the task: no standing Claude Code member, a closed task, another role
-    /// held in it, or a peer bound to review an author.
+    /// Why a take refuses `taker` every row of the task: no standing Claude Code member, a closed or paused task,
+    /// another role held in it, or a peer bound to review an author.
     fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal>;
 
     /// Why a take refuses `taker` the open `row`; none where it gives it.
@@ -36,6 +36,9 @@ pub trait Takes {
 
 impl Takes for Task {
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal> {
+        if let Some(refusal) = self.pause_refusal() {
+            return Some(refusal);
+        }
         let reach = row.repos_in(&self.repos);
         if role == CODE_OWNER && reach.len() != 1 {
             return Some(Refusal::new(format!(
@@ -58,6 +61,9 @@ impl Takes for Task {
         }
         if !self.open() {
             return Some(Refusal::new(format!("{} is closed.", self.id)));
+        }
+        if let Some(refusal) = self.pause_refusal() {
+            return Some(refusal);
         }
         let role = Roster::position_of(&member.role);
         if let Some(held) = self.role_of(session).filter(|held| *held != role) {

@@ -309,6 +309,11 @@ impl Build {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
     }
 
+    /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
+    pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.wishes)
+    }
+
     /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
     /// none, and without `page.toml`.
     pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {
@@ -485,6 +490,22 @@ impl Config {
             groups.extend_from_slice(gate.requires_for(repo.as_str()));
         }
         groups.narrowest()
+    }
+
+    /// The review groups every PR in `repo` needs whatever it changes, without those whose approve also meets a group a
+    /// path of `files` or one of `tags` asks for: what a PR requires names the narrower of the two alone.
+    pub fn whatever_it_changes(&self, repo: &Repo, files: &[String], tags: &[&Group]) -> Vec<&Group> {
+        let gate = self.approvals.gate(GateName::Merge);
+        let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
+        let paths = self.routing.path_groups(repo.as_str(), files);
+        let asked: Vec<&Group> = paths.chain(tags.iter().copied()).collect();
+        let every = self.routing.always.iter().chain(gate);
+        every
+            .filter(|group| {
+                let meets = |by: &&Group| group.iter().all(|role| by.contains(role));
+                !asked.iter().any(meets)
+            })
+            .collect()
     }
 
     fn check(&self) -> Result<(), ConfigError> {
