@@ -474,6 +474,15 @@ pub enum Record {
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.
     Imported(Imported),
+    /// A line of a kind this co does not know, which a later one wrote: read past, and never written.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// The kind of a line, whichever it is.
+#[derive(Deserialize)]
+pub(crate) struct KindOf {
+    pub(crate) kind: String,
 }
 
 /// A record's line: the format's version, the record's kind and fields, then in the daemon's own file its chain, in the

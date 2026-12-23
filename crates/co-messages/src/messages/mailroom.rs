@@ -5,6 +5,7 @@
 //! recomputes it from the edited line on passes, and keeping other writers out of the folder is what stops one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt, FileExt as _};
@@ -19,8 +20,8 @@ use thiserror::Error;
 use super::inbox::Inbox;
 use super::recent::Recent;
 use super::record::{
-    Awaited, AwaitedDone, Ending, Genesis, Imported, Merge, MergeLine, Merged, MessageId, Parked, Read, Record, Sent,
-    Settled, Switch, Until,
+    Awaited, AwaitedDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId, Parked, Read, Record,
+    Sent, Settled, Switch, Until,
 };
 use super::traffic::Traffic;
 use crate::envelope::{Prompting, Seq};
@@ -237,7 +238,8 @@ impl Mailroom {
 
     /// The log in `folder`, its chain checked line by line from the genesis line. A last line without its end, which
     /// the daemon was writing when it stopped and never acknowledged, is moved to a `torn-<length>.txt` file beside the
-    /// log, named in a warning, and cut off.
+    /// log, named in a warning, and cut off. A line of a kind this co does not know keeps its place in the chain and
+    /// folds into nothing; one warning names each such kind and how many lines it has.
     pub fn open(folder: &Path) -> Result<Mailroom, MailroomError> {
         let mut index = Index::default();
         let history = index.history(&LogFile::of(folder, HISTORY))?;
@@ -261,13 +263,20 @@ impl Mailroom {
                 }
             }
             match &record {
-                Record::Imported(imported) => index.add(&own.imported(imported, number)?, at),
+                Record::Unknown => index.unknown.count(own.kind(line, number)?),
+                Record::Imported(imported) => match own.imported(imported, number)? {
+                    Record::Unknown => index.unknown.count(own.kind(imported.line.as_bytes(), number)?),
+                    inner => index.add(&inner, at),
+                },
                 _ => index.add(&record, at),
             }
             Ok(())
         })?;
         if end == 0 {
             return Err(own.no_genesis());
+        }
+        if !index.unknown.kinds.is_empty() {
+            tracing::warn!(folder = %folder.display(), kinds = %index.unknown, "co daemon: the log holds lines this co skips");
         }
         let file = OpenOptions::new().append(true).open(&own.path).map_err(own.error())?;
         Ok(Mailroom {
@@ -306,6 +315,7 @@ impl Mailroom {
                 Record::Imported(_) => return Err(MailroomError::NoAppend { kind: "imported" }),
                 Record::Meeting(_) => return Err(MailroomError::NoAppend { kind: "meeting" }),
                 Record::Decided(_) => return Err(MailroomError::NoAppend { kind: "decided" }),
+                Record::Unknown => return Err(MailroomError::NoAppend { kind: "unknown" }),
                 Record::Sent(sent) if sent.id < MessageId::DAEMON => {
                     return Err(MailroomError::BelowFloor { id: sent.id });
                 }
@@ -888,6 +898,8 @@ struct Index {
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
     traffic: Traffic,
+    /// The lines of no kind this co knows, folded into nothing.
+    unknown: Unknown,
 }
 
 impl Index {
@@ -983,7 +995,7 @@ impl Index {
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
-            Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) => {}
+            Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) | Record::Unknown => {}
         }
     }
 
@@ -1045,7 +1057,10 @@ impl Index {
             let line = whole.strip_suffix(b"\n").unwrap_or(whole);
             if !line.trim_ascii().is_empty() {
                 let record = file.record(line, number)?;
-                self.add(&record, LineAt::of(Part::History, at, number, line));
+                match record {
+                    Record::Unknown => self.unknown.count(file.kind(line, number)?),
+                    record => self.add(&record, LineAt::of(Part::History, at, number, line)),
+                }
             }
             Ok(true)
         })?;
@@ -1151,6 +1166,28 @@ impl Tail {
     }
 }
 
+/// The kinds of line a log holds and this co does not know, each with how many.
+#[derive(Debug, Default)]
+struct Unknown {
+    kinds: BTreeMap<String, usize>,
+}
+
+impl Unknown {
+    fn count(&mut self, kind: String) {
+        *self.kinds.entry(kind).or_default() += 1;
+    }
+}
+
+impl fmt::Display for Unknown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (n, (kind, count)) in self.kinds.iter().enumerate() {
+            let comma = if n == 0 { "" } else { ", " };
+            write!(f, "{comma}{kind} {count}")?;
+        }
+        Ok(())
+    }
+}
+
 /// A file of the log, named by its path in what goes wrong with it.
 #[derive(Clone, Debug)]
 struct LogFile {
@@ -1249,6 +1286,16 @@ impl LogFile {
             line: number,
             source,
         })
+    }
+
+    /// The kind line `number` names, one this co knows or not.
+    fn kind(&self, line: &[u8], number: usize) -> Result<String, MailroomError> {
+        let read: KindOf = serde_json::from_slice(line).map_err(|source| MailroomError::Line {
+            path: self.path.clone(),
+            line: number,
+            source,
+        })?;
+        Ok(read.kind)
     }
 
     /// The record line `number` holds; for an imported line, the one Python's co logged that it keeps.
