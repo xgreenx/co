@@ -141,7 +141,7 @@ impl Daemon {
         if !self.company {
             return None;
         }
-        let pressing = self.pressing(room, github);
+        let pressing = self.pressing(room, github, &words.staff);
         let pressing =
             pressing.inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"));
         let pressing = pressing.ok()?;
@@ -153,7 +153,7 @@ impl Daemon {
         })
     }
 
-    fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>) -> Result<Pressing, ActsError> {
+    fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
         let program = env::current_exe()
             .and_then(fs::canonicalize)
             .map_err(ActsError::Program)?;
@@ -175,7 +175,7 @@ impl Daemon {
         };
         Ok(Pressing {
             room: Arc::clone(room),
-            staff: Arc::clone(&self.store) as Arc<dyn Staff>,
+            staff: Arc::clone(staff),
             store: Arc::clone(&self.store),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),

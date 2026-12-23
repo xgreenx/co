@@ -2,7 +2,9 @@
 //! told of its end.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use co_core::details::Details;
 use co_core::{Acts, Clock, Doer, Refusal};
@@ -423,6 +425,34 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
     page.pressing.press(&press, BROWSER).expect("a press").finish();
     assert_eq!(page.started(), [(merge(false), true)]);
+}
+
+/// Names that read only while another thread can read the log.
+struct Unlocked(Arc<Room>);
+
+impl Staff for Unlocked {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        let (free, is_free) = mpsc::channel();
+        let room = Arc::clone(&self.0);
+        thread::spawn(move || {
+            room.read(|_| ());
+            free.send(())
+        });
+        let waited = is_free.recv_timeout(Duration::from_secs(5));
+        waited.map_err(|_| Refusal::new("the log is locked while the names are read"))?;
+        Crew.reach()
+    }
+}
+
+/// Break: read the names in the write of the press, and every message waits while they come from their files.
+#[test]
+fn the_names_of_those_who_hold_are_read_while_the_log_is_free() {
+    let mut page = Page::with(merge(false), vec![done()]);
+    page.pressing.staff = Arc::new(Unlocked(Arc::clone(&page.pressing.room)));
+    let press = page.read();
+    page.is_held();
+    assert!(matches!(page.stand(), Stand::Stopped { why } if why.len() == 1));
+    assert!(matches!(page.refused(&press), NotPressed::OnHold(1, _)));
 }
 
 /// Break: look for a hold again before a step of the press, and the owner's press is taken back.

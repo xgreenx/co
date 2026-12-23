@@ -17,7 +17,7 @@ use crate::awaited::{Item, NotListed};
 use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
 use crate::button::{Press, Ready, Stand};
-use crate::members::Staff;
+use crate::members::{Reach, Staff};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::presses::PressedAct;
@@ -200,7 +200,8 @@ impl Pressing {
         if let Some(list) = listed {
             return Ok(Some(Stand::Listed { list }));
         }
-        let held = self.room.read(|mailroom| self.held(mailroom, item))?;
+        let names = self.staff.reach();
+        let held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
         Ok(match self.ready_or_not(item)? {
             Some(Stand::Ready(_)) if !held.is_empty() => Some(Stand::Stopped { why: held }),
             Some(Stand::Stopped { why }) => Some(Stand::Stopped {
@@ -224,16 +225,18 @@ impl Pressing {
         })
     }
 
-    /// Why the members' holds keep `item` from being pressed, one line for each hold of what it merges.
-    fn held(&self, mailroom: &Mailroom, item: &Item) -> Result<Vec<String>, NotPressed> {
+    /// Why the members' holds keep `item` from being pressed, one line for each hold of what it merges. `names` were read
+    /// before the log was locked: every message waits for that lock, and the names may come from files. Where they don't
+    /// read, only a held item is refused.
+    fn held(mailroom: &Mailroom, names: &Result<Reach, Refusal>, item: &Item) -> Result<Vec<String>, NotPressed> {
         let Some(Act::Merge { pr, .. }) = &item.button else {
             return Ok(Vec::new());
         };
         if mailroom.pr_holds(pr).is_empty() {
             return Ok(Vec::new());
         }
-        let directory = self.staff.reach().map_err(NotPressed::Unnamed)?.directory;
-        Ok(HeldPr::closes(&mailroom.held(&directory, slice::from_ref(pr))))
+        let Reach { directory } = names.as_ref().map_err(|unread| NotPressed::Unnamed(unread.clone()))?;
+        Ok(HeldPr::closes(&mailroom.held(directory, slice::from_ref(pr))))
     }
 
     /// The same without a look at the holds, and whether or not it waits for its turn in a list.
@@ -300,11 +303,11 @@ impl Pressing {
     }
 
     /// Refused where a press of the owner's on `item` can't be taken: its button is another one, it was pressed since, or
-    /// a member holds what it merges. A hold that comes after the press stops nothing of it.
-    fn takes_a_press(&self, mailroom: &Mailroom, item: &Item) -> Result<(), NotPressed> {
+    /// a member of `names` holds what it merges. A hold that comes after the press stops nothing of it.
+    fn takes_a_press(mailroom: &Mailroom, names: &Result<Reach, Refusal>, item: &Item) -> Result<(), NotPressed> {
         let n = item.n;
         Self::stays(mailroom, item)?;
-        let held = self.held(mailroom, item)?;
+        let held = Self::held(mailroom, names, item)?;
         if !held.is_empty() {
             return Err(NotPressed::OnHold(n, held));
         }
@@ -368,6 +371,7 @@ impl Pressing {
         let before = self.acting.before(&act, &doer)?;
         let n = item.n;
         let at: At = self.clock.now().into();
+        let names = self.staff.reach();
         let staged = |mailroom: &Mailroom| {
             // What was checked still stands under the log's lock: the item's button, and no other press of it.
             let alone = step == 0 && moved.is_none();
@@ -375,7 +379,7 @@ impl Pressing {
             match step {
                 // A list's own turn: the press came before.
                 0 if turn => Self::stays(mailroom, item).and_then(|()| Self::not_pressed(mailroom, n))?,
-                0 => self.takes_a_press(mailroom, item)?,
+                0 => Self::takes_a_press(mailroom, &names, item)?,
                 _ => Self::stays(mailroom, item)?,
             }
             if alone && mailroom.lists().any(|kept| kept.list.holds(n)) {
