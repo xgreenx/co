@@ -52,12 +52,12 @@ pub enum Critical {
     #[error("GitHub does not list every file it changes")]
     Unlisted,
     /// A path of it.
-    #[error("{path}: {why}{}", reason.as_ref().map(|reason| format!(" ({reason})")).unwrap_or_default())]
+    #[error("{path}: {why}{}", .reason.as_ref().map(|reason| format!(" ({reason})")).unwrap_or_default())]
     Path {
         /// The path.
         path: String,
         /// The rule that holds it.
-        why: Held,
+        why: HeldBy,
         /// What `[[gate.merge.reasons]]` says of the path.
         reason: Option<String>,
     },
@@ -65,7 +65,7 @@ pub enum Critical {
 
 /// The rule that leaves a path to the owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Held {
+pub enum HeldBy {
     /// `[gate.merge.never]` names it.
     Never,
     /// The owner merges in the repo, and `[gate.merge.routine]` does not name it.
@@ -83,21 +83,21 @@ pub enum Held {
     Lines,
 }
 
-impl fmt::Display for Held {
+impl fmt::Display for HeldBy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Held::Never => f.write_str("[gate.merge.never] names it"),
-            Held::Unnamed => f.write_str("no row of [gate.merge.routine] names it"),
-            Held::Marked => f.write_str(
+            HeldBy::Never => f.write_str("[gate.merge.never] names it"),
+            HeldBy::Unnamed => f.write_str("no row of [gate.merge.routine] names it"),
+            HeldBy::Marked => f.write_str(
                 "a changed line holds what [[gate.merge.marked]] looks for, or GitHub does not show them all",
             ),
-            Held::Asked { role, check } => {
+            HeldBy::Asked { role, check } => {
                 write!(
                     f,
                     "it is {OWNER}'s until a {role}'s approve at this head carries `--checks {check}`"
                 )
             }
-            Held::Lines => f.write_str(
+            HeldBy::Lines => f.write_str(
                 "it changes more than the lines [[gate.merge.asked]] allows, or GitHub does not show them all",
             ),
         }
@@ -170,15 +170,15 @@ struct AskedRow {
 impl AskedRow {
     /// What still leaves `file` to the owner, when `said` tells whether an approve of a role at the head carries a
     /// check.
-    fn holds(&self, file: &Changed<'_>, said: &impl Fn(&str, &str) -> bool) -> Option<Held> {
+    fn holds(&self, file: &Changed<'_>, said: &impl Fn(&str, &str) -> bool) -> Option<HeldBy> {
         if let Some(allowed) = &self.lines
             && !file
                 .shown()
                 .is_some_and(|lines| lines.iter().all(|line| allowed.0.is_match(line)))
         {
-            return Some(Held::Lines);
+            return Some(HeldBy::Lines);
         }
-        (!said(&self.role, &self.check)).then(|| Held::Asked {
+        (!said(&self.role, &self.check)).then(|| HeldBy::Asked {
             role: self.role.clone(),
             check: self.check.clone(),
         })
@@ -230,7 +230,7 @@ impl MergeTable {
     }
 
     /// The rule that leaves `path` of `file` to the owner; none where the company merges it.
-    fn held(&self, repo: &Repo, file: &Changed<'_>, path: &str, said: &impl Fn(&str, &str) -> bool) -> Option<Held> {
+    fn held(&self, repo: &Repo, file: &Changed<'_>, path: &str, said: &impl Fn(&str, &str) -> bool) -> Option<HeldBy> {
         let Rulings {
             never,
             routine,
@@ -240,7 +240,7 @@ impl MergeTable {
         } = &self.rulings;
         let named = |rows: &BTreeMap<Repo, Paths>| rows.get(repo).is_some_and(|paths| paths.hold(path));
         if named(never) {
-            return Some(Held::Never);
+            return Some(HeldBy::Never);
         }
         let mut marks = marked
             .iter()
@@ -249,7 +249,7 @@ impl MergeTable {
             file.shown()
                 .is_none_or(|lines| lines.iter().any(|line| row.line.0.is_match(line)))
         }) {
-            return Some(Held::Marked);
+            return Some(HeldBy::Marked);
         }
         let mut asks = asked
             .iter()
@@ -258,6 +258,6 @@ impl MergeTable {
         if asks.peek().is_some() {
             return asks.find_map(|row| row.holds(file, said));
         }
-        (self.merger_of(repo) == MergedBy::Owner && !named(routine)).then_some(Held::Unnamed)
+        (self.merger_of(repo) == MergedBy::Owner && !named(routine)).then_some(HeldBy::Unnamed)
     }
 }

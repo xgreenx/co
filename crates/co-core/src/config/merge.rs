@@ -14,7 +14,7 @@ use crate::globs::Globs;
 use crate::subject::{Repo, RepoError};
 
 use ruling::Rulings;
-pub use ruling::{Changed, Critical, Held, Ruling};
+pub use ruling::{Changed, Critical, HeldBy, Ruling};
 
 /// The account that acts on a repo's PRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

@@ -3,7 +3,7 @@
 use std::slice;
 
 use co_core::company::OWNER;
-use co_core::{Build, Changed, Config, Critical, Held, MergeTable, Ruling};
+use co_core::{Build, Changed, Config, Critical, HeldBy, MergeTable, Ruling};
 
 /// Where the owner merges.
 const INFRA: &str = "acme/infra";
@@ -30,7 +30,7 @@ fn edited<'f>(path: &'f str, lines: &[&'f str]) -> Changed<'f> {
 
 /// Why `files` of `repo` are the owner's while the approvals at the head carry `said`, as `path: rule`; none where
 /// they are the company's.
-fn held(repo: &str, files: &[Changed<'_>], said: &[(&str, &str)]) -> Option<(String, Held)> {
+fn held(repo: &str, files: &[Changed<'_>], said: &[(&str, &str)]) -> Option<(String, HeldBy)> {
     let repo = repo.parse().expect("a repo");
     match table().ruling(&repo, files, |role, check| said.contains(&(role, check))) {
         Ruling::Company => None,
@@ -44,7 +44,7 @@ fn held(repo: &str, files: &[Changed<'_>], said: &[(&str, &str)]) -> Option<(Str
 fn where_the_owner_merges_every_path_must_be_routine() {
     let docs = edited("docs/setup.md", &["one"]);
     assert_eq!(held(INFRA, slice::from_ref(&docs), &[]), None);
-    let unnamed = |path: &str| Some((path.to_owned(), Held::Unnamed));
+    let unnamed = |path: &str| Some((path.to_owned(), HeldBy::Unnamed));
     let agents = edited("overlays/live/shop.toml", &["one"]);
     assert_eq!(held(INFRA, &[docs, agents], &[]), unnamed("overlays/live/shop.toml"));
     let moved = Changed {
@@ -82,7 +82,7 @@ fn an_asked_path_is_the_companys_once_its_role_says_its_check() {
     let workflow = [edited(".github/workflows/ci.yml", &["one"])];
     let asked = Some((
         ".github/workflows/ci.yml".to_owned(),
-        Held::Asked {
+        HeldBy::Asked {
             role: "security-auditor".into(),
             check: "not-critical".into(),
         },
@@ -93,7 +93,7 @@ fn an_asked_path_is_the_companys_once_its_role_says_its_check() {
     let said = [("security-auditor", "not-critical")];
     assert_eq!(held(ENGINE, &workflow, &said), None);
     // The row names no repo of the owner's.
-    let unnamed = Some((".github/workflows/ci.yml".to_owned(), Held::Unnamed));
+    let unnamed = Some((".github/workflows/ci.yml".to_owned(), HeldBy::Unnamed));
     assert_eq!(held(INFRA, &workflow, &said), unnamed);
     let (_, why) = asked.expect("held");
     let says =
@@ -106,7 +106,7 @@ fn an_asked_path_is_the_companys_once_its_role_says_its_check() {
 fn a_row_with_lines_lets_a_change_of_those_whole_lines_alone_through() {
     let said = [("release-operator", "on-testnet")];
     assert_eq!(held(INFRA, &[edited(SHOP, &[IMAGE, IMAGE])], &said), None);
-    let lines = Some((SHOP.to_owned(), Held::Lines));
+    let lines = Some((SHOP.to_owned(), HeldBy::Lines));
     let hidden = format!("{IMAGE} # replicas: 9");
     let unshown = Changed {
         path: SHOP,
@@ -149,7 +149,7 @@ fn a_marked_line_is_the_owners_and_so_is_one_github_does_not_show() {
     for file in [edited(page, &["one", &address]), unshown, gone] {
         assert_eq!(
             held(ENGINE, slice::from_ref(&file), &[]),
-            Some((page.to_owned(), Held::Marked))
+            Some((page.to_owned(), HeldBy::Marked))
         );
     }
 }
