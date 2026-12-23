@@ -13,3 +13,5 @@
 
 pub mod day;
 pub mod members;
+mod reader;
+pub mod tasks;

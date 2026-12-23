@@ -46,14 +46,14 @@ impl Screens for Listed {
 }
 
 /// The task logs of a company, its list, and the route over both.
-struct Page {
-    home: TempDir,
-    days: Days,
+pub(crate) struct Page {
+    pub(crate) home: TempDir,
+    pub(crate) days: Days,
 }
 
 impl Page {
     /// A company whose manager opened T-0001 and the listed T-0008, which links [`HIDDEN`].
-    fn open() -> Page {
+    pub(crate) fn open() -> Page {
         let page = Page::unlisted();
         fs::write(page.home.path().join("build/page.toml"), LIST).expect("a list");
         page
@@ -87,7 +87,7 @@ impl Page {
     }
 
     /// `body` in the log of `task`, by `session`, `second` seconds into the day.
-    fn log(&self, task: &str, second: u32, session: &str, body: Body) {
+    pub(crate) fn log(&self, task: &str, second: u32, session: &str, body: Body) {
         let event = Event {
             at: at(second),
             session: session.into(),
@@ -109,7 +109,7 @@ impl Page {
 }
 
 /// The moment `second` seconds into the day.
-fn at(second: u32) -> At {
+pub(crate) fn at(second: u32) -> At {
     let (hour, minute) = (second / 3600, second / 60 % 60);
     let text = format!("2026-12-18T{hour:02}:{minute:02}:{:02}+00:00", second % 60);
     text.parse().expect("a moment")
@@ -122,7 +122,7 @@ fn since(second: u32) -> Ask {
     }
 }
 
-fn created() -> Body {
+pub(crate) fn created() -> Body {
     Created {
         title: "Shop".into(),
         repos: vec!["acme/shop".into()],
@@ -153,7 +153,7 @@ fn settled(url: &str, state: PrState) -> Body {
     PrSettled { url: url.into(), state }.into()
 }
 
-fn step(step: &str, note: &str) -> Body {
+pub(crate) fn step(step: &str, note: &str) -> Body {
     StepTaken {
         step: step.into(),
         note: note.into(),
