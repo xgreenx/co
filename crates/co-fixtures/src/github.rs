@@ -874,17 +874,18 @@ impl Answer {
 }
 
 /// A `gh` program in a folder of its own: call N prints answer N, the last answer repeating, and records its
-/// arguments.
+/// arguments and the body it is handed.
 pub struct ScriptedGh {
     dir: TempDir,
 }
 
-/// The script: numbers the call, keeps its arguments NUL-separated, then answers.
+/// The script: numbers the call, keeps its arguments NUL-separated and its body, then answers.
 const SCRIPT: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 n=$(($(cat "$d/count") + 1))
 echo "$n" > "$d/count"
 for a in "$@"; do printf '%s\0' "$a"; done > "$d/call.$n"
+case "$*" in *"--input -") cat > "$d/body.$n" ;; esac
 [ -f "$d/out.$n" ] || n=$(cat "$d/last")
 [ -f "$d/hang.$n" ] && exec sleep "$(cat "$d/hang.$n")"
 cat "$d/out.$n"
@@ -920,6 +921,11 @@ impl ScriptedGh {
     /// The live reads through this `gh`.
     pub fn gh(&self) -> Gh {
         Gh::new(self.path())
+    }
+
+    /// The body call `n`, counted from 1, was handed.
+    pub fn body(&self, n: usize) -> String {
+        fs::read_to_string(self.dir.path().join(format!("body.{n}"))).expect("a call with a body")
     }
 
     /// The arguments of each call, in order.

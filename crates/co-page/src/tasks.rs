@@ -69,6 +69,8 @@ pub struct OpenTask {
     pub decisions: Vec<Decided>,
     /// Its open blockers, in the order raised.
     pub blockers: Vec<OpenBlocker>,
+    /// When its log last grew.
+    pub last: At,
 }
 
 /// An open row of a plan.
@@ -164,6 +166,7 @@ impl OpenTasks {
             decisions: reader.decided(&head.id, held, &head.repos),
             prs: head.prs,
             blockers: head.blockers,
+            last: head.last,
             id: head.id,
         };
         (task, whole)
@@ -179,6 +182,7 @@ struct Head {
     place: Option<Place>,
     prs: Vec<OpenPr>,
     blockers: Vec<OpenBlocker>,
+    last: At,
 }
 
 impl Head {
@@ -191,6 +195,7 @@ impl Head {
             place: task.place(),
             prs: reader.prs(task, &repos),
             blockers: reader.blockers(task, &repos),
+            last: task.events.last()?.at,
             repos,
         })
     }
