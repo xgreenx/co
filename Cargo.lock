@@ -795,9 +795,16 @@ dependencies = [
 name = "co-web"
 version = "0.1.0"
 dependencies = [
+ "co-core",
+ "co-messages",
+ "co-page",
  "co-watch",
+ "percent-encoding",
  "regex",
+ "serde",
+ "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
