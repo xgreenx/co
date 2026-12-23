@@ -29,7 +29,7 @@ impl Desk {
     }
 
     fn reminder(&self, due: &str, text: &str, link: &str) {
-        self.remind(|open, now| open.add(due.parse().unwrap(), text, link, now.into()).unwrap().1);
+        self.remind(|open, now| open.add(due.parse().unwrap(), text, Some(link), now.into()).unwrap().1);
     }
 
     /// What a turn at `now` told the manager, without the notice's first line.
