@@ -628,10 +628,12 @@ impl VerdictArgs {
             .last()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(&recorded.body))?;
-        if pr.is_none() || !task.prs.contains_key(&subject) {
+        if !task.prs.contains_key(&subject) {
             return Ok(());
         }
-        let thread = Task::thread_path(&subject).unwrap_or_default();
+        let Some(thread) = Task::thread_path(&subject) else {
+            return Ok(());
+        };
         let roster = Roster::of(store)?;
         let written = Written {
             task: &task,

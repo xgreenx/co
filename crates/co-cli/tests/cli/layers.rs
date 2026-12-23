@@ -10,7 +10,25 @@ use std::fs;
 use std::path::Path;
 
 /// A lint table: each tool's lints by name, each with its level, or its level and priority.
-type LintTable = BTreeMap<String, BTreeMap<String, toml::Value>>;
+type LintTable = BTreeMap<String, BTreeMap<String, Lint>>;
+
+/// A lint's level in a `Cargo.toml`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+enum Lint {
+    Level(Level),
+    Ranked { level: Level, priority: i8 },
+}
+
+/// How the compiler takes a lint.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Level {
+    Allow,
+    Warn,
+    Deny,
+    Forbid,
+}
 
 /// A crate's `[lints]`: the workspace's, or a table of its own.
 #[derive(Debug, PartialEq, Deserialize)]
@@ -72,10 +90,10 @@ impl Place {
         let mut own = workspace.clone();
         let rust = own.entry("rust".into()).or_default();
         rust.remove("unsafe_code");
-        rust.insert("unsafe_op_in_unsafe_fn".into(), "forbid".into());
+        rust.insert("unsafe_op_in_unsafe_fn".into(), Lint::Level(Level::Forbid));
         own.entry("clippy".into())
             .or_default()
-            .insert("undocumented_unsafe_blocks".into(), "forbid".into());
+            .insert("undocumented_unsafe_blocks".into(), Lint::Level(Level::Forbid));
         Lints::Own(own)
     }
 }

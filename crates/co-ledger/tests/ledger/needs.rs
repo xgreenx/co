@@ -1015,7 +1015,7 @@ fn a_reminder_shows_on_the_board() -> Outcome {
     let (reminder, line) = Reminders::of(&case.store)?.add(
         "2026-10-07".parse()?,
         "Decide who opens the shop on Monday",
-        "",
+        None,
         at(STOPPED),
     )?;
     fs::write(log.join("events.jsonl"), format!("{line}\n"))?;

@@ -102,8 +102,8 @@ pub struct RemindAdd {
     /// What to do.
     pub text: String,
     /// The issue or PR it is about.
-    #[arg(long, default_value = "")]
-    pub link: String,
+    #[arg(long)]
+    pub link: Option<String>,
 }
 
 /// `co remind move`.
@@ -174,7 +174,7 @@ impl Command for LedgerArgs {
             home: company.home()?,
             config: company.config()?,
             build: company.build(),
-            decisions_md: company.build().path().join("..").join("docs").join("decisions.md"),
+            decisions_md: company.build().decisions_md(),
             now: At::from(company.now()),
         };
         let printed = match self {
@@ -410,7 +410,7 @@ impl RemindCommand {
             let open = write.read_log(reminders::LOG.folder)?.parse::<Reminders>()?;
             let (said, line, kind) = match self {
                 RemindCommand::Add(add) => {
-                    let (r, line) = open.add(add.due, &add.text, &add.link, office.now)?;
+                    let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;
                     (format!("{} due {}: {}\n", r.id, r.due, r.text), line, "reminder")
                 }
                 RemindCommand::Move(moved) => {
