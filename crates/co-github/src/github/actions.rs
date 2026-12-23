@@ -120,7 +120,8 @@ impl Annotation {
 }
 
 /// How a completed run ended, as GitHub's `conclusion` names it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub enum Conclusion {
     /// `success`.
     Success,
@@ -166,6 +167,14 @@ impl FromStr for Conclusion {
             "startup_failure" => Conclusion::StartupFailure,
             other => Conclusion::Other(other.to_owned()),
         })
+    }
+}
+
+impl TryFrom<String> for Conclusion {
+    type Error = Unconcluded;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
     }
 }
 
