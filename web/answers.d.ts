@@ -1,6 +1,6 @@
 // What the daemon's routes answer, field for field.
 
-/** `page.tasks` */
+/** `page.tasks`: the open tasks by orbit, the longest placed first, those on none last. */
 export type Tasks = Task[]
 
 export interface Task {
@@ -8,8 +8,10 @@ export interface Task {
   title: string
   /** What it is for: its first sentence. */
   goal?: string
-  /** Its place in the owner's order. */
-  rank?: number
+  /** Its priority; none until somebody has placed it. */
+  orbit: Orbit | null
+  /** Since when it is on that orbit. */
+  placed: string | null
   step: Step
   /** How many rows of its plan are done; none without a plan. */
   filled?: { done: number; all: number }
@@ -17,6 +19,9 @@ export interface Task {
   prs: TaskPr[]
   decisions: Decision[]
 }
+
+/** A priority. */
+export type Orbit = 'now' | 'next' | 'later'
 
 /** Where a task stands in the company's flow. */
 export type Step =

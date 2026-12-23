@@ -19,6 +19,7 @@ co-github = { path = "crates/co-github" }
 co-ledger = { path = "crates/co-ledger" }
 co-memory = { path = "crates/co-memory" }
 co-messages = { path = "crates/co-messages" }
+co-page = { path = "crates/co-page" }
 co-reader = { path = "crates/co-reader" }
 co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
