@@ -10,7 +10,7 @@ import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { FreeDisk, Life, Marks, Parts } from './answers.js' */
+/** @import { FreeDisk, Life, Marks, Parts, Routes } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -59,7 +59,7 @@ const list = waitsPage(byId('waits'), acts, several)
 /** Has the disk measured anew; its mark tells when that is done. */
 function measure() {
   if (asked?.part === 'disk') asked.stop.abort()
-  readBeside('disk', 'disk.look?again=true')
+  readBeside('disk', 'disk.look', { again: 'true' })
 }
 
 /** Deletes from the disk. A look that began before the press doesn't know of it. @param {FreeDisk['kinds']} kinds */
@@ -289,15 +289,16 @@ addEventListener('popstate', () => {
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  * @param {AbortSignal} signal
+ * @param {Record<string, string>} [fields] of its ask
  */
-async function take(part, route, signal) {
+async function take(part, route, signal, fields) {
   const mine = ++began
-  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
+  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal, fields)).catch(() => null)
   signal.throwIfAborted()
   if (part === 'waits') {
-    if (mine <= old) return take(part, route, signal)
+    if (mine <= old) return take(part, route, signal, fields)
     old = mine
   }
   // An equal answer leaves the long text, and what is marked in it, as it is.
@@ -325,7 +326,7 @@ async function takeDay(signal, moved = true) {
   const own = AbortSignal.any([asking.signal, signal])
   // The server reads a moment in whole seconds, with its offset.
   const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
-  const answer = await read(`page.day?${new URLSearchParams({ since })}`, own).catch(() => null)
+  const answer = await read('page.day', own, { since }).catch(() => null)
   if (own.aborted) return
   day = answer
   play()
@@ -358,9 +359,10 @@ let asked
  * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
  * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
+ * @param {Record<string, string>} [fields] of its ask
  */
-function readBeside(part, route) {
+function readBeside(part, route, fields) {
   if (!running || (asked?.part === part && !asked.signal.aborted)) return
   asked?.stop.abort()
   const stop = new AbortController()
@@ -369,7 +371,7 @@ function readBeside(part, route) {
   asked = mine
   if (part === 'roles') staffAsked = told?.staff
   if (part === 'disk') diskAsked = told?.disk
-  take(part, route, mine.signal)
+  take(part, route, mine.signal, fields)
     .catch(() => {})
     .finally(() => {
       if (asked !== mine) return

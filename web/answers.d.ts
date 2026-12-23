@@ -146,6 +146,8 @@ export interface Shown {
   notes: string[]
   /** What the press means beyond its facts, from a daemon that tells it. */
   again?: string | null
+  /** When its last press failed. */
+  failed?: string | null
 }
 
 /** What the page sends; each names the item it is about. */
@@ -384,6 +386,25 @@ export interface Marks {
   disk: number
 }
 
+/**
+ * Every route the page asks, with its answer. The page's server answers one only where `Question` in
+ * `crates/co-web/src/question.rs` names it too.
+ */
+export interface Routes {
+  'page.tasks': Tasks
+  'page.waits': Waits
+  'page.members': Members
+  'page.notes': Notes
+  'page.roles': Roles
+  'page.wishes': Wishes
+  'page.look': PageLook
+  'versions.read': Versions
+  'msg.traffic': Moves
+  'page.day': Day
+  'page.follow': Marks
+  'disk.look': DiskLook
+}
+
 /** A part of the page: its answer, or none when its route gave none. */
 export interface Parts {
   tasks?: Tasks | null
@@ -547,8 +568,6 @@ export interface Shape {
 
 /** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
 export type AtDoor =
-  /** It gets no code: a member could drive it. */
-  | { is: 'driven' }
   /** The code to show, and the pass that asks whether it was typed. */
   | { is: 'code'; code: string; pass: string; until: string }
   | { is: 'waits'; until: string }

@@ -3,7 +3,7 @@
 /**
  * A point of a body, moved.
  * - `tissue`: what it is made of, its place along its part, how much later it moves, its side
- * - `limb`: a net, how a wing folds, sway, pulse
+ * - `limb`: a net, how a wing folds, sway or pulse, half of how broad a tube is there
  * - `live`: the beat, how far it is folded, how far stretched, its light
  * - `self`: its own mark, whether it asks, a start, how wild its kind is
  */
@@ -83,11 +83,18 @@ void main() {
     p.y += coil * .03 * p.x * p.x / (1. + .5 * abs(p.x)) + twitch * .05 * p.x;
     p.x *= 1. - .06 * coil;
   }
-  vec4 at = instanceMatrix * vec4(p, 1.), e = modelViewMatrix * at;
   float size =
     length(instanceMatrix[0].xyz) * projectionMatrix[1][1] *
     tall / max(-(modelViewMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).z, .001);
   near = smoothstep(3., 9., size);
+  // A tube thinner than 1.3 dots, three-sided at the least, breaks into dots that jump: it is widened, and as much
+  // fainter.
+  float thick = limb.w, least = .87 / max(size, .001);
+  if (thick > 0. && thick < least) {
+    p += n * (least - thick);
+    near *= thick / least;
+  }
+  vec4 at = instanceMatrix * vec4(p, 1.), e = modelViewMatrix * at;
   N = normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * n);
   E = e.xyz;
   what = vec4(tissue.x + (kind == 1 ? .25 * limb.x : 0.), along, position.x, position.y);
@@ -237,7 +244,7 @@ void main() {
       .05,
       1.02 - edge - .30 * smoothstep(.45, .9, noise(vec3(q.y * 5., edge * 2., mark * 5.))) * smoothstep(.5, 1., edge)
     );
-    float rim = pow(1. - max(dot(n, V), 0.), 2.5);
+    float rim = pow(1. - clamp(dot(n, V), 0., 1.), 2.5);
     float wet = pow(max(dot(raised(n, vein + rib, .02), normalize(sun + V)), 0.), 40.);
     c =
       mix(dusk, bark, w) * (.8 + 1.5 * max(dot(n, sun), 0.)) + meat * (vein + rib) * 1.1 +
@@ -273,7 +280,8 @@ void main() {
       high - scales * smoothstep(.004, .014, wide),
       (sheet ? .075 : limb ? .014 : .060) * mix(.30, 1., soft)
     );
-    float face = max(dot(n, V), 0.);
+    // Two vectors a unit long can come out a hair above 1, and the rim's pow takes nothing below 0.
+    float face = clamp(dot(n, V), 0., 1.);
     float rim = pow(1. - face, 3.5);
     float key = max(dot(n, sun), 0.);
     float gleam = max(dot(n, normalize(sun + V)), 0.);

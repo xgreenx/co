@@ -1,7 +1,7 @@
 // Several buttons pressed at once: which ones, what each does, and how far each list came.
 
 import { el, moment, once } from './dom.js'
-import { agreed, next, parts, said, same } from './stands.js'
+import { agreed, next, parts, refusal, said, same } from './stands.js'
 
 /** @import { Item, ListSent, PressedList, Ready, Refused, Stand, Waits } from './answers.js' */
 
@@ -64,7 +64,7 @@ export function together(place, send, look, redraw, sending, standOf) {
     busy = false
     if (answer && sent.send === 'press_list') chosen.clear()
     drop()
-    note = refused ? `Nothing was pressed: ${refused}.` : answer ? '' : 'The press had no answer. What started stands here.'
+    note = refused ? refusal(refused, what) : answer ? '' : 'The press had no answer. What started stands here.'
     redraw()
   }
 
@@ -116,7 +116,7 @@ export function together(place, send, look, redraw, sending, standOf) {
       ...open.map((item) => {
         const { shown } = /** @type {Ready} */ (next(standOf(item.n)))
         const one = box(`choose-${item.n}`, `${item.what} (${shown.words})`, chosen.has(item.n), (on) => choose(item, on))
-        return chosen.has(item.n) ? el('div', 'chosen', one, ...parts(shown)) : one
+        return chosen.has(item.n) ? el('div', 'chosen', one, ...(shown.failed ? [el('p', 'changed', `Its last press failed, ${moment(shown.failed)}.`)] : []), ...parts(shown)) : one
       }),
       ...(many > 1 ? [el('p', 'quiet', 'They run one after the other, in this order; the first that fails stops the rest.')] : []),
       ...(many > MOST ? [el('p', 'quiet', `At most ${MOST} run in one list.`)] : []),

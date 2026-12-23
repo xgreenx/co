@@ -1,6 +1,6 @@
 // The sample company's answers, checked against the types the page reads.
 
-import type { Day, DiskLook, Marks, Members, Moves, Notes, PageLook, Roles, Tasks, Versions, Waits, Wishes } from '../answers.js'
+import type { Marks, Routes } from '../answers.js'
 import { disk } from './answers/disk.look.js'
 import { traffic } from './answers/msg.traffic.js'
 import { day } from './answers/page.day.js'
@@ -12,19 +12,8 @@ import { versions } from './answers/versions.read.js'
 import { waits } from './answers/page.waits.js'
 import { wishes } from './answers/page.wishes.js'
 
-export interface Answers {
-  'page.tasks': Tasks
-  'page.waits': Waits
-  'page.members': Members
-  'page.day': Day
-  'page.notes': Notes
-  'versions.read': Versions
-  'msg.traffic': Moves
-  'page.roles': Roles
-  'page.wishes': Wishes
-  'disk.look': DiskLook
-  'page.look': PageLook
-}
+/** The routes that answer with a sample; the test speaks for the others. */
+export type Answers = Omit<Routes, 'page.follow'>
 
 export const sample = (): Answers =>
   structuredClone({

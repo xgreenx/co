@@ -54,3 +54,11 @@ const link = (address) => (address ? onGitHub(address) : [])
 
 /** @param {string[]} texts */
 const lines = (texts) => el('ul', '', ...texts.map((text) => el('li', '', text)))
+
+/**
+ * Why a press was refused, with an item's words for the number that the daemon knows it by.
+ * @param {string} refused
+ * @param {(n: number) => string} what
+ */
+export const refusal = (refused, what) =>
+  `Nothing was pressed: ${refused.replace(/\.$/, '').replace(/\bitem (\d+)\b/g, (_, n) => `“${what(Number(n))}”`)}.`
