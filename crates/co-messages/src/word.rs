@@ -140,6 +140,27 @@ impl Word {
         }
     }
 
+    /// The task it names; none for a form without one, which may still belong to the task of its item or of the word it
+    /// takes back.
+    pub fn task(&self) -> Option<&TaskId> {
+        match self {
+            Word::About { task, .. }
+            | Word::Assign { task, .. }
+            | Word::Free { task, .. }
+            | Word::Orbit { task, .. }
+            | Word::Pause { task, .. } => Some(task),
+            Word::Answer { .. }
+            | Word::Task { .. }
+            | Word::Line { .. }
+            | Word::Staff { .. }
+            | Word::Stop
+            | Word::GoOn
+            | Word::Later { .. }
+            | Word::Quiet { .. }
+            | Word::Undo { .. } => None,
+        }
+    }
+
     /// Whether the owner can take it back: it changed a record alone, which held something else before.
     pub fn undoable(&self) -> bool {
         match self {

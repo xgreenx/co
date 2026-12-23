@@ -1,14 +1,16 @@
 //! The owner's words as messages: whom each reaches, and the answer that alone goes back to the owner.
 
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
+use co_fixtures::tasks::TaskFolder;
 use co_messages::awaited::Item;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Resolve, Resolved};
-use co_messages::word::{Came, Company, Word, WordMail, Words};
+use co_messages::word::{Came, Company, PauseNotices, Word, WordMail, Words};
+use co_store::task::{Task, Tasks as _};
 use tempfile::TempDir;
 
 use crate::resolve::{BOSS, Desk, ME};
@@ -50,6 +52,8 @@ impl Company for Everybody {
 pub(crate) struct Post {
     desk: Desk,
     pub(crate) mail: Arc<WordMail>,
+    /// The tasks, of which `T-0001` is staffed.
+    pub(crate) tasks: TaskFolder,
     folder: TempDir,
 }
 
@@ -58,16 +62,31 @@ impl Post {
         let folder = tempfile::tempdir().expect("a folder");
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let clock = desk.sending.clock.clone();
+        let tasks = TaskFolder::open();
+        tasks.staffed();
         let words = Words::open(folder.path(), Arc::new(Everybody), approvals, clock.clone());
         let mail = WordMail {
             words: Arc::new(words),
             room: Arc::clone(&desk.room),
             staff: Arc::clone(&desk.sending.staff),
             limits: Arc::clone(&desk.sending.limits),
+            pause: PauseNotices {
+                room: Arc::clone(&desk.room),
+                staff: Arc::clone(&desk.sending.staff),
+                store: Arc::clone(tasks.shared()),
+                clock: clock.clone(),
+                turn: Mutex::default(),
+            },
+            routing: tasks.routing().clone(),
             clock,
         };
         let mail = Arc::new(mail);
-        Post { desk, mail, folder }
+        Post {
+            desk,
+            mail,
+            tasks,
+            folder,
+        }
     }
 
     pub(crate) fn new() -> Post {
@@ -91,8 +110,21 @@ impl Post {
             room: Arc::clone(&self.mail.room),
             staff: Arc::clone(&self.mail.staff),
             limits: Arc::clone(&self.mail.limits),
+            pause: PauseNotices {
+                room: Arc::clone(&self.mail.room),
+                staff: Arc::clone(&self.mail.staff),
+                store: Arc::clone(self.tasks.shared()),
+                clock: self.mail.clock.clone(),
+                turn: Mutex::default(),
+            },
+            routing: self.mail.routing.clone(),
             clock: self.mail.clock.clone(),
         }
+    }
+
+    /// The staffed task as it stands.
+    pub(crate) fn task(&self) -> Task {
+        self.tasks.store().load("T-0001").expect("the task")
     }
 
     /// The messages of the word `word`, in the order logged.

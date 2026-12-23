@@ -53,10 +53,9 @@ impl<'m> MainHead<'m> {
             .map_err(|e| Refusal::new(format!("{e}: fetch it, or pass --pin <commit>")))
     }
 
-    /// The text of the file at `path`, from the checkout's root, in origin/main after a fetch now: what the working
+    /// The text of the file at `path`, from the checkout's root, in `head`, a commit of origin/main: what the working
     /// tree holds of it does not count.
-    pub fn file(&self, path: &str) -> Result<String, Refusal> {
-        let head = self.newest()?;
+    pub fn file(&self, head: &str, path: &str) -> Result<String, Refusal> {
         let argv = ["git", "show", &format!("{head}:{path}")].map(String::from);
         let show = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
         let unread = |why: &dyn Display| Refusal::new(format!("cannot read {path} in origin/main: {why}"));
@@ -68,11 +67,14 @@ impl<'m> MainHead<'m> {
     /// `config` with the merge gate that the newest commit of origin/main holds. Who may merge is what reviewers let
     /// into main: an edit in the main checkout's folder gives no one a merge.
     pub fn gated(&self, config: &Config) -> Result<Config, Refusal> {
-        let approvals = self.file("build/approvals.toml")?;
-        Ok(config.with_merge_gate(&approvals)?)
+        let head = self.newest()?;
+        let approvals = self.file(&head, "build/approvals.toml")?;
+        let routing = self.file(&head, "build/routing.toml")?;
+        Ok(config.with_merge_gate(&approvals, &routing)?)
     }
 
-    fn newest(&self) -> Result<String, Refusal> {
+    /// The commit origin/main names after a fetch now.
+    pub fn newest(&self) -> Result<String, Refusal> {
         let argv = ["git", "fetch", "--quiet", "origin", "refs/heads/main"].map(String::from);
         let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
         System::default()

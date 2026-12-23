@@ -7,7 +7,7 @@ use co_core::{At, Decision, Group, PrState, PullRequestRef, Refusal, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
-use co_store::task::{OwnChecks, Task, Tasks, Turn};
+use co_store::task::{OwnChecks, Said, Task, Tasks, Turn};
 use indexmap::{IndexMap, IndexSet};
 
 use crate::company::{Company, CompanyError};
@@ -63,27 +63,23 @@ pub struct State {
 pub struct Approved {
     /// Who gave one, by name.
     pub by: Vec<String>,
-    /// Each check that a role's last verdict there says, where it approves, by the role.
-    checks: Vec<(String, String)>,
-    /// The review groups the PR needs that none of them meets; none while they do not name what it needs.
+    /// The checks they say.
+    pub said: Said,
+    /// The review groups the PR needs that none of them meets, those a path or a tag asks for first; none while they do
+    /// not name what it needs.
     pub missing: Option<Vec<Group>>,
 }
 
 impl Approved {
-    /// Whether an approve of `role` carries `check`.
-    pub fn say(&self, role: &str, check: &str) -> bool {
-        self.checks.iter().any(|(by, said)| by == role && said == check)
-    }
-
-    /// Why `pr` lacks a review its change needs, if it does.
-    pub fn lacks(&self, pr: &PullRequestRef) -> Option<String> {
+    /// The reviews the change needs and lacks, in words, if any.
+    pub fn lacks(&self) -> Option<String> {
         match self.missing.as_deref() {
             Some([]) => None,
             Some(groups) => {
                 let positions = Turn::positions(groups);
-                Some(format!("{pr} has no approve of {positions} that counts at its head."))
+                Some(format!("no approve of {positions} that counts at its head"))
             }
-            None => Some(format!("{pr} has no approve that counts at its head.")),
+            None => Some("no approve that counts at its head".to_owned()),
         }
     }
 }
@@ -243,12 +239,7 @@ impl Company<'_> {
     }
 
     /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
-    pub(crate) fn approved(
-        &mut self,
-        github: &impl GitHub,
-        pr: &PullRequestRef,
-        head: &str,
-    ) -> Result<Approved, CompanyError> {
+    fn approved(&mut self, github: &impl GitHub, pr: &PullRequestRef, head: &str) -> Result<Approved, CompanyError> {
         let (url, listing) = (pr.to_string(), self.store.tasks()?);
         let Some(task) = listing.task_of(&url) else {
             return Ok(Approved::default());
@@ -261,22 +252,17 @@ impl Company<'_> {
         };
         let mut turns = task.turns(self.carry.as_mut());
         let missing = turns.missing(pr, head, &own)?;
-        let ballots = turns.ballots(&url, Some(head), None)?;
-        let by: IndexSet<&str> = ballots
+        let by: IndexSet<&str> = turns
+            .ballots(&url, Some(head), None)?
             .iter()
             .filter(|(_, verdict)| verdict.decision == Decision::Approve)
             .map(|((member, _), verdict)| task.reviewer(member, verdict))
             .collect();
-        let by = by.into_iter().map(str::to_owned).collect();
-        let last: IndexMap<&str, &Verdict> = ballots
-            .into_iter()
-            .map(|((_, role), verdict)| (role, verdict))
-            .collect();
-        let approves = last.into_iter().filter(|(_, last)| last.decision == Decision::Approve);
-        let checks = approves
-            .flat_map(|(role, last)| last.checks.iter().map(move |check| (role.to_owned(), check.clone())))
-            .collect();
-        Ok(Approved { by, checks, missing })
+        Ok(Approved {
+            by: by.into_iter().map(str::to_owned).collect(),
+            missing: missing.map(|groups| own.asked_first(pr, task, groups)).transpose()?,
+            said: turns.said(&url, Some(head))?,
+        })
     }
 
     /// The review groups `pr` needs with no approve that counts at `head`, its author's own left out; none while no task
@@ -348,6 +334,9 @@ impl fmt::Display for State {
                     }
                 }
             }
+        }
+        if let (Some(_), Some(lacks), PrState::Open) = (&self.reviews, self.approved.lacks(), merge.state) {
+            writeln!(f, "missing: {lacks}")?;
         }
         let said: Vec<&Note> = standing.said().collect();
         if said.is_empty() {

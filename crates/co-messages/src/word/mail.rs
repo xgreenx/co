@@ -1,18 +1,19 @@
-//! The owner's words as messages: each reaches its reader once, from its own number.
+//! What becomes of the owner's words: each changes what it says, then reaches its reader once, from its own number.
 
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Clock, MANAGER, MemberName, Refusal, StaffLimits};
+use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
 
-use super::{Came, Form, Said, Word, Worded, Words};
+use super::{Applied, Came, Changes, Form, NotChanged, PauseNotices, Said, Word, Worded, Words};
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::messages::room::Room;
 
-/// Sends the owner's words to who reads them.
+/// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
+/// for good.
 pub struct WordMail {
     /// The owner's words.
     pub words: Arc<Words>,
@@ -22,6 +23,10 @@ pub struct WordMail {
     pub staff: Arc<dyn Staff>,
     /// Which members are off: a line to one goes to the managers.
     pub limits: Arc<StaffLimits>,
+    /// Who hears that a task is paused, and the tasks.
+    pub pause: PauseNotices,
+    /// The routing, for a task's changes.
+    pub routing: Routing,
     /// The time each message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -36,54 +41,75 @@ struct Letter<'a> {
 impl WordMail {
     /// The sentence of `word`, for the owner to read.
     pub fn ask(&self, word: &Word) -> Worded {
-        WordMail::carried(word)
-            .and_then(|()| self.words.ask(word.clone()).map_err(|e| e.to_string()))
-            .map_or_else(Worded::Refused, Worded::Ask)
+        self.words
+            .ask(word.clone())
+            .map_or_else(|e| Worded::Refused(e.to_string()), Worded::Ask)
     }
 
-    /// Writes down the word that the owner sent, as it `came` in, and sends it to who reads it. One that is
-    /// written and did not go is said all the same: the next call sends it.
+    /// Writes down the word that the owner sent, as it `came` in, changes what it says, and sends it to who reads it.
+    /// One that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it.
     pub fn say(&self, came: Came<'_>, Form { form, word, mark }: &Form) -> Worded {
-        let said = WordMail::carried(word).and_then(|()| {
-            self.words
-                .say(came, form.clone(), mark, word.clone())
-                .map_err(|e| e.to_string())
-        });
-        let said = match said {
+        let said = match self.words.say(came, form.clone(), mark, word.clone()) {
             Ok(said) => said,
-            Err(why) => return Worded::Refused(why),
+            Err(why) => return Worded::Refused(why.to_string()),
         };
-        if let Err(error) = self.deliver() {
-            tracing::error!(word = %said.id, %error, "a word of the owner's is written down and did not go out as a message");
+        let done = self.changes().apply(&said);
+        let answer = match &done {
+            Ok(_) => Worded::Said {
+                id: said.id,
+                sentence: said.sentence.clone(),
+                undoable: word.undoable(),
+            },
+            Err(why) if why.passes() => Worded::Refused(format!(
+                "{} is written down and not done yet: {why}. co tries again within a minute.",
+                said.id
+            )),
+            Err(why) => Worded::Refused(why.to_string()),
+        };
+        if let Err(error) = self.finish(&said, done) {
+            tracing::error!(word = %said.id, %error, "a word of the owner's is written down and waits");
         }
-        Worded::Said {
-            id: said.id,
-            sentence: said.sentence,
-            undoable: word.undoable(),
+        answer
+    }
+
+    fn changes(&self) -> Changes<'_> {
+        Changes {
+            store: &self.pause.store,
+            routing: &self.routing,
+            room: &self.room,
+            words: &self.words,
         }
     }
 
-    /// Refuses a word that the program itself has to carry out: the page would call it done while nothing changes.
-    fn carried(word: &Word) -> Result<(), String> {
-        match word.by_program() {
-            true => Err("co can't do this from the page yet: nothing has changed. Tell the manager.".to_owned()),
-            false => Ok(()),
-        }
-    }
-
-    /// Logs the messages of each word that has none, such as one written down as the daemon ended. A word that does not
-    /// go is tried again with the next call.
+    /// Carries out each word that has no message, such as one written down as the daemon ended, and logs its messages.
+    /// One that fails holds up no other, and is tried again with the next call.
     pub fn deliver(&self) -> Result<(), Refusal> {
         let said = self.words.all().map_err(|e| Refusal::new(e.to_string()))?;
         let unsent: Vec<Said> = self
             .room
             .read(|mailroom| said.into_iter().filter(|said| !mailroom.sent_word(said.id)).collect());
-        unsent.iter().try_for_each(|said| self.send(said))
+        let finished = unsent.iter().map(|said| self.finish(said, self.changes().apply(said)));
+        finished.fold(Ok(()), Result::and)
+    }
+
+    /// Tells of `said` what became of it, `done`; not yet where a later try may still do it.
+    fn finish(&self, said: &Said, done: Result<Applied, NotChanged>) -> Result<(), Refusal> {
+        match done {
+            Ok(Applied::Task(task)) => {
+                self.pause.tell(said, &task)?;
+                self.send(said, &said.sentence)
+            }
+            Ok(Applied::Nothing | Applied::Item(_) | Applied::Work { .. } | Applied::Builds { .. }) => {
+                self.send(said, &said.sentence)
+            }
+            Err(why) if why.passes() => Err(why.into()),
+            Err(why) => self.send(said, &format!("{} That changed nothing: {why}.", said.sentence)),
+        }
     }
 
     /// A line goes to its member and a sentence about a task to the task's team lead, each with a copy to the managers.
     /// One whose reader is off or left since goes to the managers alone, as every other word does.
-    fn send(&self, said: &Said) -> Result<(), Refusal> {
+    fn send(&self, said: &Said, text: &str) -> Result<(), Refusal> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let mut managers = reach.directory.resolve(MANAGER)?;
@@ -124,7 +150,7 @@ impl WordMail {
             let mut records = Vec::new();
             if !mailroom.sent_word(said.id) {
                 for letter in letters.into_iter().filter(|letter| !letter.to.is_empty()) {
-                    records.push(Record::Sent(letter.sent(said, id, at)));
+                    records.push(Record::Sent(letter.sent(said, text, id, at)));
                     id = id.next();
                 }
             }
@@ -138,7 +164,7 @@ impl WordMail {
 
 impl Letter<'_> {
     /// The message it logs as `id`, which prompts whom it goes to.
-    fn sent(self, said: &Said, id: MessageId, at: At) -> Sent {
+    fn sent(self, said: &Said, text: &str, id: MessageId, at: At) -> Sent {
         Sent {
             sender: said.id.to_string(),
             name: OWNER_WORD.to_owned(),
@@ -146,7 +172,7 @@ impl Letter<'_> {
             ..WatcherNotice {
                 address: self.address.to_owned(),
                 to: self.to,
-                text: said.way.tell(&said.sentence),
+                text: said.way.tell(text),
                 at,
                 wake: Wake::Now,
             }

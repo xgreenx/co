@@ -16,7 +16,7 @@ use co_core::{At, PrState, PullRequestRef, Refusal, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
-use co_store::task::{NoCarry, Task, Tasks};
+use co_store::task::{NoCarry, Said, Task, Tasks, Who};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
@@ -186,9 +186,13 @@ impl Needs {
         self
     }
 
-    /// What waits on the owner at `now`. `owner_merges` is the merge table: whether the owner, rather than a team lead,
-    /// merges a PR at its merge turn.
-    pub fn of(reads: &Reads<'_>, now: At, owner_merges: impl Fn(&PullRequestRef) -> bool) -> Result<Needs, NeedsError> {
+    /// What waits on the owner at `now`. `owner_merges` judges whether the owner, rather than the company, merges a PR at
+    /// its merge turn, by the checks its approves say.
+    pub fn of(
+        reads: &Reads<'_>,
+        now: At,
+        owner_merges: impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError>,
+    ) -> Result<Needs, NeedsError> {
         let searches = Searches::of(reads)?;
         let age = |at: &At| Timestamp::from(now).duration_since(Timestamp::from(*at));
         let fixture = |pr: &PullRequestRef| BOARD_FIXTURES.contains(&pr.repo.as_str());
@@ -222,14 +226,22 @@ impl Needs {
             item
         };
 
+        let mut said = BTreeMap::new();
         let at_merge: Prs = links
             .iter()
             .filter(|(_, _, task)| task.open())
             .filter_map(|(pr, url, task)| Some((pr, url, task, ours.get(pr)?)))
             .filter(|(_, _, _, item)| !item.parked())
-            .filter(|(_, url, task, _)| {
-                let Ok(complete) = task.turns(&mut NoCarry).complete(url);
-                complete
+            .filter(|(pr, url, task, _)| {
+                let (mut none, merge) = (NoCarry, Who::Merge);
+                let mut turns = task.turns(&mut none);
+                let Ok(turn) = turns.turn(url);
+                let Some(turn) = turn.filter(|turn| turn.who == merge) else {
+                    return false;
+                };
+                let Ok(checks) = turns.said(url, turn.sha.as_deref());
+                said.insert((*pr).clone(), checks);
+                true
             })
             .map(|(pr, _, _, item)| (pr.clone(), with_task(pr, item.clone())))
             .collect();
@@ -261,10 +273,14 @@ impl Needs {
         let (states, activity) = (states?, activity?);
         let stacked = |pr: &PullRequestRef| states.get(pr).and_then(|state| state.stacked_on.as_ref());
 
-        let gated = at_merge
-            .iter()
-            .filter(|(pr, _)| stacked(pr).is_none() && owner_merges(pr));
+        let mut gated = Vec::new();
+        for one in at_merge.iter().filter(|(pr, _)| stacked(pr).is_none()) {
+            if owner_merges(&one.0, &said.remove(&one.0).unwrap_or_default())? {
+                gated.push(one);
+            }
+        }
         let mut merge: Prs = gated
+            .into_iter()
             .chain(&approved)
             .map(|(pr, item)| {
                 let blocked = Blocked::of(states.get(pr));
