@@ -52,4 +52,4 @@ team-lead = "manager"
 
 [escalation.topic]
 design = "architect"
-product = "ada"
+product = "owner"
