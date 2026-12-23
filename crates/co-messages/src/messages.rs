@@ -258,7 +258,7 @@ impl Sent {
     }
 }
 
-/// What the inbox-push mod prompts a session with: the unread messages it names, by id, and the prompt that names them
+/// What a mod that delivers prompts a session with: the unread messages it names, by id, and the prompt that names them
 /// and their senders; or, with none, how long the recipient's quiet window still runs. No message's text is in it: a
 /// plugin's prompt stands in the user's place, and a body there would read as the user's words.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

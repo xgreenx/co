@@ -1221,7 +1221,7 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
 }
 
 /// A wake of a session that sits idle after its turn's end: the calls its mods go on making, the board's session list
-/// and title-status's rename, take none of dev-1's message, so `co msg prompt` still has a wake for the inbox-push mod, at once or when dev-2's quiet window ends.
+/// and a rename, take none of dev-1's message, so `co msg prompt` still has a wake for the mod that delivers, at once or when dev-2's quiet window ends.
 /// Break: take a mod's call for the model's; the message counts as delivered and the prompt has nothing.
 #[test]
 fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {

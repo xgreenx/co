@@ -1,4 +1,4 @@
-//! `msg.prompt`: whether the inbox-push mod prompts the calling session now, or what a harness launcher hands its
+//! `msg.prompt`: whether a mod that delivers prompts the calling session now, or what a harness launcher hands its
 //! member. `msg.post`: what a hook adds to a session's prompt, to its next tool result or to the block that keeps its
 //! turn going, recorded, so `msg.prompt` leaves it to that turn. Each first settles what went before.
 

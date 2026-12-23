@@ -499,10 +499,7 @@ fn the_daily_line_says_why_a_cluster_has_no_numbers() {
         "{}",
         lines[1]
     );
-    assert_eq!(
-        lines[2],
-        "- mainnet: no site_runs series; the site_telemetry exporter is not reporting"
-    );
+    assert_eq!(lines[2], "- mainnet: no site_runs series in Prometheus");
 }
 
 /// `test_a_platform_outside_the_fixed_set_reads_as_other`
