@@ -95,7 +95,7 @@ impl Page {
         self.line(task, &event.to_json().expect("a line"));
     }
 
-    fn line(&self, task: &str, line: &str) {
+    pub(crate) fn line(&self, task: &str, line: &str) {
         let folder = self.home.path().join("tasks").join(task);
         fs::create_dir_all(&folder).expect("a task's folder");
         let log = OpenOptions::new().create(true).append(true).open(folder.join(CURRENT));

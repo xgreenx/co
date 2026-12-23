@@ -160,10 +160,13 @@ impl Serves for OwnerWaits {
         let awaited: Vec<Awaited> = self.room.read(|mailroom| mailroom.awaited_items().cloned().collect());
         self.staff.read(|index, _| {
             let items = awaited.iter().map(|item| {
-                let task = item.details.as_ref().and_then(|details| details.task.as_ref());
-                // A bare `#7` of an item without a task may be a pull request of any repository.
-                let of = |known: &&Task| task.is_none_or(|task| known.id == task.as_str());
-                let repos: Vec<Repo> = index.tasks().filter(of).flat_map(repos).collect();
+                let named = item.details.as_ref().and_then(|details| details.task.as_ref());
+                let task = named.and_then(|id| index.tasks().find(|task| task.id == id.as_str()));
+                // A bare `#7` may be a pull request of any repository where no task that reads says which.
+                let repos = match task {
+                    Some(task) => repos(task),
+                    None => index.tasks().flat_map(repos).collect(),
+                };
                 reader.awaited(item, repos)
             });
             let (items, hidden_items) = shown(items);

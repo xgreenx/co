@@ -1,6 +1,5 @@
 //! `page.waits`: what it says of each thing that waits on the owner, and what it counts alone.
 
-use std::fs;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
@@ -11,7 +10,6 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Room;
 use co_page::waits::{OnOwner, OwnerWaits, WaitingHold};
-use co_store::store::CURRENT;
 
 use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
 
@@ -178,7 +176,8 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
         link: Some("https://github.com/acme/shop/pull/71".parse().expect("a link")),
         ..item(0, "Pick a name")
     };
-    // A bare number is a pull request of the linked repository, and of any where no task says which.
+    // A bare number is a pull request of the linked repository, and of any where no task that reads says
+    // which.
     let of_other = Created {
         title: "Menu".into(),
         repos: vec!["acme/menu".into()],
@@ -193,6 +192,14 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
         ..item(0, "Merge after #71")
     };
     let bare = item(0, "Merge after #71");
+    let of_unread = |task: &str| Awaited {
+        details: Some(Details {
+            task: Some(task.parse().expect("a task")),
+            ..details("Close it again.")
+        }),
+        ..item(0, "Merge after #71")
+    };
+    page.line("T-0005", "no event");
     let secret = item(0, &format!("Use npm_{}", "a1B2c3D4e5F6".repeat(3)));
     let hidden = [
         held("T-0008/Till"),
@@ -202,6 +209,8 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
         link,
         numbered,
         bare,
+        of_unread("T-0005"),
+        of_unread("T-0999"),
         secret,
     ];
     let items = hidden.into_iter().zip(2..).map(|(item, n)| Awaited { n, ..item });
@@ -216,7 +225,7 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
     assert_eq!(waits.items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
     let told: Vec<&str> = waits.blockers.iter().map(|raised| raised.what.as_str()).collect();
     assert_eq!(told, ["Which till?"]);
-    assert_eq!(waits.hidden, 8 + 3);
+    assert_eq!(waits.hidden, 10 + 3);
 }
 
 /// Break: show the name, which is the listed task's.
@@ -240,9 +249,7 @@ fn a_task_whose_log_does_not_read_is_counted() {
     let page = Page::open();
     page.log("T-0001", 1, "local_dev", linked("https://github.com/acme/shop/pull/9"));
     for task in ["T-0005", "T-0008"] {
-        let folder = page.home.path().join("tasks").join(task);
-        fs::create_dir_all(&folder).expect("a task's folder");
-        fs::write(folder.join(CURRENT), "no event\n").expect("a log");
+        page.line(task, "no event");
     }
     assert_eq!(page.waits(Vec::new()).unread, 1);
 }
