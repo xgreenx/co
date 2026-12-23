@@ -109,6 +109,27 @@ export interface Details {
 
 export type Hold = { member: string } | { row: { task: string; row: string } } | { wait: number }
 
+/** `versions.read`: what testnet and mainnet pin. */
+export interface Versions {
+  /** The newest report read; none before the first. */
+  report: { run: string; at: string; images: Image[] } | null
+  /** Set where the last look brought none. */
+  failed: { why: string | null } | null
+}
+
+/** An image on both networks. */
+export interface Image {
+  name: string
+  state: 'same' | 'testnet_ahead' | 'testnet_only' | 'mainnet_ahead' | 'digest' | 'older' | 'unparsed'
+  /** The newest version pinned; none where no tag is one. */
+  testnet: string | null
+  mainnet: string | null
+  /** The leave of a gap to stand, until its last day. */
+  hold: { reason: string | null; owner: string | null; expires: string; pr: string | null } | null
+  /** The tag of each release between the two. */
+  releases: string[]
+}
+
 /** `page.members` */
 export type Members = Member[]
 
@@ -137,6 +158,7 @@ export interface Parts {
   tasks?: Tasks | null
   waits?: Waits | null
   members?: Members | null
+  versions?: Versions | null
 }
 
 /** One way to draw the tasks. */

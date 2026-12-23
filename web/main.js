@@ -5,6 +5,7 @@ import { clock, el } from './dom.js'
 import { priorities } from './priorities.js'
 import { bubbles } from './shapes/bubbles.js'
 import { follow, read } from './source.js'
+import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
@@ -25,12 +26,14 @@ const card = /** @type {HTMLDialogElement} */ (byId('card'))
 const shape = bubbles(byId('shape'), open)
 const list = waitsPage(byId('waits'))
 const ranks = priorities(byId('priorities'), open)
+const pins = versions(byId('versions'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
+  ['versions', 'to-versions'],
 ])
 /** @type {string} */
 let view = 'shape'
@@ -58,6 +61,7 @@ function draw() {
   shape.update(parts)
   list.update(parts, named())
   ranks.update(parts)
+  pins.update(parts)
   drawView()
   drawCard()
 }
@@ -111,10 +115,24 @@ card.addEventListener('cancel', (event) => {
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
   drawView()
+  if (view === 'versions' && running) void take('versions', 'versions.read', running.signal).catch(() => {})
   drawCard()
   const key = named()
   if (key) list.show(key)
 })
+
+/**
+ * Reads a part and draws it.
+ * @param {keyof Parts} part
+ * @param {string} route
+ * @param {AbortSignal} signal
+ */
+async function take(part, route, signal) {
+  const answer = await read(route, signal).catch(() => null)
+  signal.throwIfAborted()
+  parts = { ...parts, [part]: answer }
+  draw()
+}
 
 /** @param {AbortSignal} signal */
 async function live(signal) {
@@ -131,14 +149,11 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
-      await Promise.all(
-        moved.map(async ([part, route]) => {
-          const answer = await read(route, signal).catch(() => null)
-          signal.throwIfAborted()
-          parts = { ...parts, [part]: answer }
-          draw()
-        }),
-      )
+      await Promise.all([
+        ...moved.map(([part, route]) => take(part, route, signal)),
+        // No mark tells of a new version, so an open view reads along with the others; the daemon keeps the answer.
+        ...(view === 'versions' ? [take('versions', 'versions.read', signal)] : []),
+      ])
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
     } catch {
