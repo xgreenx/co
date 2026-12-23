@@ -85,7 +85,7 @@ fn a_proof_that_joins_is_printed_with_what_its_account_is_called() {
         code: code.parse().expect("a code"),
     });
     let (text, daemon) = printed(add, &enrolled);
-    assert_eq!(daemon.asked::<EnrollRoute>(0).to_string(), code);
+    assert_eq!(daemon.asked::<EnrollRoute>(0).0.to_string(), code);
     assert!(
         text.starts_with(
             "on the list: the account at mail (1), ada@mail.example\non the list: a passkey (2)\nbrought by"
