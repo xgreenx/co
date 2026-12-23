@@ -113,6 +113,7 @@ impl Company<'_> {
         let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
         let meaning = buttons.meaning(Doing::Merge {
             repo: &pr.repo,
+            branch: &state.standing.ci.base,
             paths: &paths,
         });
         let ci = &state.standing.ci;
