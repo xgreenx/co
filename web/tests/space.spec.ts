@@ -130,6 +130,80 @@ test('a planet that went and came back is painted again', async ({ company, page
   expect(painted).toEqual([5, 5, 5, 10])
 })
 
+test('what happened to the tasks is read in 3D alone, and only as it moved', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  expect(company.reads()).not.toContain('page.day')
+  await enter(page)
+  await expect.poll(() => company.reads()).toEqual(['page.day'])
+  // The only form of a moment that the server reads.
+  expect(company.queries['page.day']).toMatch(/^\?since=\d{4}-\d\d-\d\dT\d\d%3A\d\d%3A\d\d%2B00%3A00$/)
+  company.move('mail')
+  await expect.poll(() => company.reads()).toEqual(['msg.traffic'])
+})
+
+test('a member has its name near by, and none from far', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await expect(page.locator('.space-name')).toHaveCount(0)
+  const words = await middle(page, '.space-title[data-task="T-0001"]')
+  await page.mouse.move(words.x, words.y)
+  const name = page.locator('.space-name:not(.space-unseen)', { hasText: 'dev-1' })
+  // Right at the planet a member may fly outside the window.
+  for (let i = 0; i < 60 && !(await name.isVisible()); i++) await page.mouse.wheel(0, -60)
+  await expect(name).toBeVisible()
+})
+
+test('a member flies to the task whose row it takes', async ({ company, page }) => {
+  await company.open()
+  const { 'page.tasks': tasks, 'page.members': members } = company.answers
+  const states = await page.evaluate(async (parts) => {
+    const files = ['/space/space.js', '/space/look/plain.js', '/three/three.js']
+    const [{ space }, { plain }, { Group }] = await Promise.all(files.map((file) => import(file)))
+    const seen = new Set<string>()
+    const frame = (fliers: { name: string, state: string }[]) => {
+      for (const { name, state } of fliers) if (name === 'dev-1') seen.add(state)
+    }
+    const flock = () => ({ object: new Group(), frame, close() {} })
+    const place = document.body.appendChild(document.createElement('div'))
+    place.style.cssText = 'position:fixed;inset:0'
+    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    const moves = { asks: [], messages: [], more: false }
+    const day = (...events: object[]) => ({ day: { events, next: null, unread: 0 }, moves })
+    shape.update(parts)
+    shape.live(day())
+    await new Promise((done) => setTimeout(done, 300))
+    const before = [...seen]
+    shape.live(day({ kind: 'taken', row: 'Scans', at: new Date().toISOString(), task: 'T-0004', by: 'dev-1' }))
+    await new Promise((done) => setTimeout(done, 1000))
+    shape.close()
+    return [before, [...seen]]
+  }, { tasks, members })
+  expect(states).toEqual([['work'], ['work', 'way']])
+})
+
+test('the members start at their tasks also when their answer comes first', async ({ company, page }) => {
+  await company.open()
+  const { 'page.tasks': tasks, 'page.members': members } = company.answers
+  const states = await page.evaluate(async ({ tasks, members }) => {
+    const files = ['/space/space.js', '/space/look/plain.js', '/three/three.js']
+    const [{ space }, { plain }, { Group }] = await Promise.all(files.map((file) => import(file)))
+    const seen = new Set<string>()
+    const flock = () => ({ object: new Group(), frame: (fliers: { state: string }[]) => fliers.forEach(({ state }) => seen.add(state)), close() {} })
+    const place = document.body.appendChild(document.createElement('div'))
+    place.style.cssText = 'position:fixed;inset:0'
+    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    shape.update({ members })
+    await new Promise((done) => setTimeout(done, 300))
+    shape.update({ members, tasks })
+    await new Promise((done) => setTimeout(done, 1000))
+    shape.close()
+    return [...seen]
+  }, { tasks, members })
+  expect(states).toContain('work')
+  expect(states).not.toContain('way')
+})
+
 test('the choice stays, and the flat map is one press away', async ({ company, page }) => {
   await company.open()
   await enter(page)

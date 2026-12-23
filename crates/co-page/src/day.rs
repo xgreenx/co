@@ -299,7 +299,7 @@ impl Reader {
                 },
                 vec![step.as_str(), note.as_str()],
             ),
-            Body::Moved(Moved { to }) => (Did::Moved { to: *to }, Vec::new()),
+            Body::Moved(Moved { to, word: _ }) => (Did::Moved { to: *to }, Vec::new()),
             Body::Blocker(blocker) => (
                 Did::Blocked {
                     to: self.line(&blocker.to, repos),
@@ -312,6 +312,7 @@ impl Reader {
             Body::Unassigned(_)
             | Body::Paused(_)
             | Body::Resumed(_)
+            | Body::Unplaced(_)
             | Body::MergesWithoutOwner(_)
             | Body::Joined(_)
             | Body::Routed(_)

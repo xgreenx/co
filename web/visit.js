@@ -5,15 +5,15 @@ const KEY = 'visit'
 const BREAK_MS = 10 * 60_000
 
 /**
- * @typedef {{ since?: string, left?: string, read?: boolean }} Visit since: the end of the last visit in which the owner
- *   read what happened, or of the first one; left: when the page was last left; read: whether this visit is one with that
+ * @typedef {{ since?: string, left?: string, read?: string }} Visit since: from when on this visit tells what happened;
+ *   left: when the page was last left; read: up to when the owner has read it in this visit
  */
 
 /** @returns {Visit} */
 function kept() {
   try {
     const { since, left, read } = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-    return { since: real(since), left: real(left), read: read === true }
+    return { since: real(since), left: real(left), read: real(read) }
   } catch {
     return {}
   }
@@ -35,15 +35,15 @@ function keep(visit) {
 export function arrive(now = Date.now()) {
   const { since, left, read } = kept()
   if (!left || now - Date.parse(left) < BREAK_MS) return since
-  // A visit that read nothing of it leaves it all to the next.
-  const from = read || !since ? left : since
-  keep({ since: from, left, read: false })
+  // What was not read in a visit is left to the next one.
+  const from = read ?? since ?? left
+  keep({ since: from, left })
   return from
 }
 
-/** What happened is on the screen. */
-export function reads() {
-  keep({ ...kept(), read: true })
+/** What happened up to a moment is on the screen. @param {string} read */
+export function readTo(read) {
+  keep({ ...kept(), read })
 }
 
 /** The page is out of sight. */

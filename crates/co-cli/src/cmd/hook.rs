@@ -9,6 +9,7 @@
 //! them.
 
 pub mod call;
+pub mod closed;
 pub mod failed;
 pub mod heard;
 pub mod lines;
@@ -76,7 +77,8 @@ pub enum Hook {
     Prompt(PostHook),
     /// Claude Code's PreToolUse hook: reads its input on standard input and prints a Bash call whose line zsh would
     /// misread, put right, for the members `build/shell.toml` names. While `build/memory.toml` has `only_way = true`,
-    /// it refuses a call that writes into Claude Code's own memory folders; else nothing.
+    /// it refuses a call that writes into Claude Code's own memory folders; while `build/shell.toml` has `closed = true`,
+    /// a command that names a path `.claude/settings.json` closes. Else nothing.
     Write(WriteHook),
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
     /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.
