@@ -45,7 +45,7 @@ fn locked() -> Form {
         needed: Needed::Event(Event {
             on: On::Answer,
             has: vec![word(&["till is locked", "till was locked"])],
-            lacks: Vec::new(),
+            lacks: vec!["till is open".into()],
             command: vec![word(&["till open"])],
             seen: Shown::Unshown { why: "a test".into() },
         }),
@@ -152,6 +152,8 @@ fn a_note_says_what_brings_it_up_and_how_often_it_did() {
     assert_eq!(event.on, On::Answer);
     let forms: Vec<&str> = event.words.iter().flatten().map(Line::as_str).collect();
     assert_eq!(forms, ["till is locked", "till was locked"]);
+    let lacks: Vec<&str> = event.lacks.iter().map(Line::as_str).collect();
+    assert_eq!(lacks, ["till is open"]);
     let command: Vec<&str> = event.command.iter().flatten().map(Line::as_str).collect();
     assert_eq!(command, ["till open"]);
     assert_eq!(note.program.as_ref().map(Line::as_str), Some("Unlocks the till first."));

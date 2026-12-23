@@ -66,6 +66,8 @@ pub struct Trigger {
     pub on: On,
     /// The words it holds, all of them; of each the forms, any of which does.
     pub words: Vec<Vec<Line>>,
+    /// The words it holds none of.
+    pub lacks: Vec<Line>,
     /// The words the answered command held, in the same way.
     pub command: Vec<Vec<Line>>,
 }
@@ -166,6 +168,7 @@ impl Reader {
             Needed::Event(event) => Some(Trigger {
                 on: event.on,
                 words: words(&event.has)?,
+                lacks: lines(&event.lacks)?,
                 command: words(&event.command)?,
             }),
             Needed::Topic(_) => None,
