@@ -13,7 +13,8 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, PauseNotices, Said, Word, Words};
-use co_store::roster::Roster;
+use co_store::roster::{Change, FOLDER, Roster};
+use co_store::store::StoreError;
 use co_store::task::{Step, Task, Tasks as _};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -452,4 +453,40 @@ fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
 /// `hours` after [`AT`].
 fn at(hours: u64) -> At {
     AT.parse::<At>().expect("a moment") + Duration::from_secs(3600 * hours)
+}
+
+/// Break: hold again for a word whose hold was lifted, and a form the browser sends twice stops all work anew; or write
+/// over a hold that stands, and a lift the manager was about to write is refused.
+#[test]
+fn a_stop_holds_all_work_once_and_no_word_takes_it_back() {
+    let desk = Desk::open();
+    let store = desk.tasks.store();
+    let hold = || Roster::of(store).expect("the staff log").hold;
+    let stop = |form| desk.words.press("this Mac, Safari", form, Word::Stop).expect("a word");
+    let held = |said| match desk.applied(said).expect("a stop") {
+        Applied::Work { held } => held,
+        other => panic!("a stop: {other:?}"),
+    };
+
+    let first = stop(1);
+    assert!(held(&first));
+    let stands = hold().expect("a hold");
+    assert_eq!((stands.entry.as_str(), &stands.words), ("W-0001", &first.sentence));
+    assert!(held(&stop(2)));
+    assert_eq!(hold(), Some(stands), "the first one stands");
+    let refused = desk.press(3, undo("W-0001")).expect_err("a refusal");
+    assert!(matches!(refused, NotChanged::Word(NotSaid::Fixed(_))), "{refused}");
+
+    let lifted = Change::Lifted {
+        at: at(1),
+        entry: "u-1".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    };
+    let line = lifted.line().expect("a line");
+    let written = store.log(FOLDER, "lifted", |_| Ok::<_, StoreError>(vec![line]));
+    written.expect("the staff log");
+    assert!(!held(&first), "the lifted word again");
+    assert_eq!(hold(), None);
+    assert!(held(&stop(4)), "a new word");
 }
