@@ -17,8 +17,8 @@ use co_store::store::{CURRENT, Store};
 use tempfile::TempDir;
 
 /// A pull request the page may show, and one a listed task links.
-const OPEN: &str = "https://github.com/acme/shop/pull/9";
-const HIDDEN: &str = "https://github.com/acme/shop/pull/71";
+pub(crate) const OPEN: &str = "https://github.com/acme/shop/pull/9";
+pub(crate) const HIDDEN: &str = "https://github.com/acme/shop/pull/71";
 /// What the page never shows here: a task, a row of another, a pull request and a decision.
 const LIST: &str = r#"unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0008/P-0012"]"#;
 
@@ -140,7 +140,7 @@ fn assigned(role: &str, member: &str, name: &str) -> Body {
     .into()
 }
 
-fn linked(url: &str) -> Body {
+pub(crate) fn linked(url: &str) -> Body {
     PrLinked {
         url: url.into(),
         author: String::new(),
@@ -148,7 +148,7 @@ fn linked(url: &str) -> Body {
     .into()
 }
 
-fn settled(url: &str, state: PrState) -> Body {
+pub(crate) fn settled(url: &str, state: PrState) -> Body {
     PrSettled { url: url.into(), state }.into()
 }
 
@@ -171,7 +171,7 @@ fn taken(row: &str) -> Body {
     .into()
 }
 
-fn blocker(what: &str, options: &[&str]) -> Blocker {
+pub(crate) fn blocker(what: &str, options: &[&str]) -> Blocker {
     Blocker {
         id: "B1".into(),
         role: "developer".into(),
@@ -183,7 +183,7 @@ fn blocker(what: &str, options: &[&str]) -> Blocker {
     }
 }
 
-fn resolved(decision: &str) -> Body {
+pub(crate) fn resolved(decision: &str) -> Body {
     Resolved {
         blocker: "B1".into(),
         decision: decision.into(),
@@ -191,7 +191,7 @@ fn resolved(decision: &str) -> Body {
     .into()
 }
 
-fn verdict(subject: &str) -> Verdict {
+pub(crate) fn verdict(subject: &str) -> Verdict {
     Verdict {
         subject: subject.into(),
         sha: None,

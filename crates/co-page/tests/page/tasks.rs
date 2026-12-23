@@ -24,7 +24,7 @@ fn moved(to: Orbit) -> Body {
 }
 
 impl Page {
-    fn write(&self, task: &str, file: &str, text: &str) {
+    pub(crate) fn write(&self, task: &str, file: &str, text: &str) {
         fs::write(self.home.path().join("tasks").join(task).join(file), text).expect("a file of the task");
     }
 
@@ -43,22 +43,26 @@ impl Page {
         fs::write(folder.join(CURRENT), format!("{line}\n")).expect("the staff's log");
     }
 
-    fn store(&self) -> Arc<Store> {
+    pub(crate) fn store(&self) -> Arc<Store> {
         Arc::new(Store::folder(self.home.path().join("tasks")))
     }
 
-    fn standing(&self) -> Vec<OpenTask> {
-        let route = OpenTasks {
+    pub(crate) fn standing(&self) -> Vec<OpenTask> {
+        self.tasks().serve(()).expect("an answer").tasks
+    }
+
+    /// The route over this company.
+    pub(crate) fn tasks(&self) -> OpenTasks {
+        OpenTasks {
             store: self.store(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
-        };
-        route.serve(()).expect("an answer").tasks
+        }
     }
 }
 
 /// The text of each of `lines`, or `-` for none.
-fn texts<'l>(lines: impl IntoIterator<Item = &'l Option<Line>>) -> Vec<&'l str> {
+pub(crate) fn texts<'l>(lines: impl IntoIterator<Item = &'l Option<Line>>) -> Vec<&'l str> {
     let text = |line: &'l Option<Line>| line.as_ref().map_or("-", Line::as_str);
     lines.into_iter().map(text).collect()
 }

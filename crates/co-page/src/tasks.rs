@@ -1,14 +1,24 @@
 //! `page.tasks`: the open tasks as they stand now.
 
-use std::collections::HashMap;
+mod blockers;
+mod decisions;
+mod prs;
+
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Line, MemberName, Orbit, Plan, Refusal, Repo, Row, Screens, TaskId};
+use co_ledger::decisions::{Held, Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_store::store::Store;
 use co_store::task::{Place, Step, Task, TaskFile, Tasks as _};
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
+
+pub use blockers::OpenBlocker;
+pub use decisions::Decided;
+pub use prs::{Next, OpenPr};
 
 use crate::reader::{Reader, repos};
 
@@ -27,7 +37,7 @@ impl Route for TasksRoute {
 pub struct Standing {
     /// They, by orbit, those nobody has placed last.
     pub tasks: Vec<OpenTask>,
-    /// How many tasks have a log that cannot be read, open or not.
+    /// How many tasks are missing or lack a part, as a file of theirs or the log of the owner's decisions cannot be read.
     pub unread: usize,
 }
 
@@ -50,6 +60,12 @@ pub struct OpenTask {
     pub rows: Vec<OpenRow>,
     /// How much of its plan is done; none for a plan without rows.
     pub filled: Option<Filled>,
+    /// Its open pull requests, in the order linked.
+    pub prs: Vec<OpenPr>,
+    /// The owner's decisions that hold for it or some of its rows, the last said first.
+    pub decisions: Vec<Decided>,
+    /// Its open blockers, in the order raised.
+    pub blockers: Vec<OpenBlocker>,
 }
 
 /// An open row of a plan.
@@ -96,7 +112,7 @@ impl Serves for OpenTasks {
         let (heads, unread) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));
-            let heads: Vec<Head> = open.into_iter().filter_map(Head::of).collect();
+            let heads: Vec<Head> = open.into_iter().filter_map(|task| Head::of(task, &reader)).collect();
             let broken = index.broken().keys();
             let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
             (heads, unread.count())
@@ -105,47 +121,77 @@ impl Serves for OpenTasks {
         let shown = heads
             .into_iter()
             .filter(|head| !reader.screen.names([head.id.as_str(), &head.title], &head.repos));
-        let tasks: Result<Vec<OpenTask>, Refusal> = shown.map(|head| self.open_task(head, &reader)).collect();
-        Ok(Standing { tasks: tasks?, unread })
+        let ledger = Ledger::of(&*self.store)
+            .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
+            .ok();
+        let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date());
+        let held = ledger.as_ref().map(|ledger| ledger.held_by_task(&moment));
+        let read: Vec<(OpenTask, bool)> = shown.map(|head| self.open_task(head, held.as_ref(), &reader)).collect();
+        let lacking = read.iter().filter(|(_, whole)| !whole).count();
+        Ok(Standing {
+            tasks: read.into_iter().map(|(task, _)| task).collect(),
+            unread: unread + lacking,
+        })
     }
 }
 
+/// The decisions that hold, by task; none when their log cannot be read.
+type HeldByTask<'h, 'l> = Option<&'h BTreeMap<&'l TaskId, Vec<Held<'l>>>>;
+
 impl OpenTasks {
-    /// The task of `head`, with what its files say.
-    fn open_task(&self, head: Head, reader: &Reader) -> Result<OpenTask, Refusal> {
-        let text = |file| self.store.text(head.id.as_str(), file);
-        let (rows, filled) = reader.rows(&head, &Plan::from(text(TaskFile::Plan)?.as_str()));
-        let intake = text(TaskFile::Intake)?;
-        Ok(OpenTask {
+    /// The task of `head` with what its files and the decisions in `held` say, and whether each of them could be read.
+    fn open_task(&self, head: Head, held: HeldByTask<'_, '_>, reader: &Reader) -> (OpenTask, bool) {
+        let text = |file| {
+            let text = self.store.text(head.id.as_str(), file);
+            text.inspect_err(|error| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read"))
+                .ok()
+        };
+        let (plan, intake) = (text(TaskFile::Plan), text(TaskFile::Intake));
+        let whole = plan.is_some() && intake.is_some() && held.is_some();
+        let (rows, filled) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()));
+        let held = held.and_then(|held| held.get(&head.id)).map_or(&[][..], Vec::as_slice);
+        let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
-            goal: goal(&intake).and_then(|goal| reader.line(goal, &head.repos)),
+            goal: intake
+                .as_deref()
+                .and_then(goal)
+                .and_then(|goal| reader.line(goal, &head.repos)),
             step: head.step,
             orbit: head.place.map(|place| place.orbit),
             placed: head.place.map(|place| place.since),
             rows,
             filled,
+            decisions: reader.decided(&head.id, held, &head.repos),
+            prs: head.prs,
+            blockers: head.blockers,
             id: head.id,
-        })
+        };
+        (task, whole)
     }
 }
 
-/// What a task's log says of it.
+/// What a task's log says of it, its pull requests and blockers as the page shows them.
 struct Head {
     id: TaskId,
     title: String,
     repos: Vec<Repo>,
     step: Step,
     place: Option<Place>,
+    prs: Vec<OpenPr>,
+    blockers: Vec<OpenBlocker>,
 }
 
 impl Head {
-    fn of(task: &Task) -> Option<Head> {
+    fn of(task: &Task, reader: &Reader) -> Option<Head> {
+        let repos = repos(task);
         Some(Head {
             id: task.id.parse().ok()?,
             title: task.title.clone(),
-            repos: repos(task),
             step: task.step(),
             place: task.place(),
+            prs: reader.prs(task, &repos),
+            blockers: reader.blockers(task, &repos),
+            repos,
         })
     }
 }
