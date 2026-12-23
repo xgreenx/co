@@ -5,7 +5,7 @@ const LONGEST_WAIT_MS = 75_000
 /** A press is answered before its act ends. */
 const PRESS_MS = 20_000
 
-/** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
+/** @import { DiskLook, FreeDisk, Marks, Moves, Press, ListSent, PressedList, ReadyList, Refused, Sent, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
@@ -67,10 +67,13 @@ export const press = (press) => send({ send: 'press', ...press })
 
 /**
  * Several at once, or how a list that stopped goes on.
- * @param {Exclude<Sent, { send: 'press' }>} sent
+ * @param {ListSent} sent
  * @returns {Promise<PressedList>}
  */
 export const pressList = (sent) => send(sent)
+
+/** Deletes these kinds from the disk, as each was read. @param {FreeDisk['kinds']} kinds @returns {Promise<DiskLook | Refused>} */
+export const freeDisk = (kinds) => send({ send: 'free_disk', kinds })
 
 /** The question for several, in the order they run. @param {number[]} items @returns {Promise<ReadyList>} */
 export const askList = (items) => read(`press.ask?items=${items.join(',')}`, AbortSignal.timeout(PRESS_MS))

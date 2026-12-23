@@ -3,10 +3,13 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AtDoor, PressedList, ReadyList, Sent, Stand } from '../answers.js'
+import type { AtDoor, DiskLook, PressedList, ReadyList, Refused, Sent, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
+
+/** What a press is answered. */
+type Pressed = Stand | PressedList | DiskLook | Refused
 
 export class Company {
   answers: Partial<Answers> = sample()
@@ -20,7 +23,7 @@ export class Company {
   /** What the page sent. */
   sent: Sent[] = []
   /** Answers a press; none where nobody does. */
-  press: (sent: Sent) => Stand | PressedList | undefined | Promise<Stand | PressedList | undefined> = () => undefined
+  press: (sent: Sent) => Pressed | undefined | Promise<Pressed | undefined> = () => undefined
   /** The question for several. */
   ask: (items: number[]) => ReadyList | undefined = () => undefined
   /** Whether this browser is let in: the server shows any other the door, and answers it nothing. */

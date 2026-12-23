@@ -1,6 +1,7 @@
 // The sample company's answers, checked against the types the page reads.
 
-import type { Day, Marks, Members, Moves, Notes, PageLook, Roles, Tasks, Versions, Waits, Wishes } from '../answers.js'
+import type { Day, DiskLook, Marks, Members, Moves, Notes, PageLook, Roles, Tasks, Versions, Waits, Wishes } from '../answers.js'
+import { disk } from './answers/disk.look.js'
 import { traffic } from './answers/msg.traffic.js'
 import { day } from './answers/page.day.js'
 import { members } from './answers/page.members.js'
@@ -21,6 +22,7 @@ export interface Answers {
   'msg.traffic': Moves
   'page.roles': Roles
   'page.wishes': Wishes
+  'disk.look': DiskLook
   'page.look': PageLook
 }
 
@@ -36,9 +38,11 @@ export const sample = (): Answers =>
     'page.look': { creatures: { developer: 'dart', reviewer: 'eye' } },
     'msg.traffic': traffic,
     'page.wishes': wishes,
+    'disk.look': disk,
   })
 
 export const marks: Marks = {
+  disk: 1,
   started: '2026-05-04T08:00:00Z',
   mail: 1,
   store: 1,

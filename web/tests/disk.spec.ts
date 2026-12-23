@@ -1,0 +1,106 @@
+import type { Page } from '@playwright/test'
+import type { DiskRun } from '../answers.js'
+import { type Company, expect, test } from './open.js'
+
+const view = (page: Page) => page.getByRole('region', { name: 'Disk' })
+const button = (page: Page, name: string | RegExp) => view(page).getByRole('button', { name })
+const question = (page: Page) => page.getByRole('dialog', { name: 'Second question' })
+const look = (company: Company) => company.answers['disk.look']!
+const run: DiskRun = { began: '2026-05-04T10:01:00Z', ended: null, free_before: 61_203_283_968, free_after: null, went: [], stays: [] }
+
+test('each kind says what goes and what stays, and Docker’s room is told apart', async ({ company, page }, info) => {
+  await company.open('/#disk')
+  await expect(view(page).getByRole('heading').first()).toHaveText('61 GB free')
+  await expect(button(page, 'Free 56 GB and 850 MB of Docker’s')).toBeEnabled()
+  await expect(view(page).getByRole('checkbox', { name: 'Build cache' })).not.toBeChecked()
+  await view(page).getByText('What goes: 2').click()
+  await expect(view(page)).toContainText('work/site/target 40 GB')
+  await view(page).getByText('What stays: 1').click()
+  await expect(view(page)).toContainText('work/calendar/target 3 GB: a build runs in it')
+  await expect(view(page)).toContainText('Containers and volumes hold data and always stay.')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
+  await page.screenshot({ path: info.outputPath('disk.png'), fullPage: true })
+})
+
+test('only a yes to the second question deletes, and only the kinds that are ticked', async ({ company, page }, info) => {
+  company.press = () => ({ ...look(company), run })
+  await company.open('/#disk')
+  await view(page).getByRole('checkbox', { name: 'Caches' }).uncheck()
+  await view(page).getByRole('checkbox', { name: 'Images' }).uncheck()
+  await button(page, 'Free 52 GB').dblclick()
+  await expect(question(page)).toContainText('Delete 2 things, 52 GB?')
+  expect(company.sent).toEqual([])
+  await page.screenshot({ path: info.outputPath('disk-again.png') })
+  await question(page).getByRole('button', { name: 'Yes: delete' }).click()
+  await expect(view(page)).toContainText('It deletes since')
+  await expect(button(page, 'It runs')).toBeDisabled()
+  look(company).run = { ...run, ended: '2026-05-04T10:04:00Z', free_after: 113_000_000_000 }
+  company.move('disk')
+  await expect(view(page)).toContainText('Done, ')
+  expect(company.sent).toEqual([{ send: 'free_disk', kinds: [{ kind: 'builds', mark: 'builds-1' }] }])
+})
+
+test('a run that ended says what went, what stayed and how much is free', async ({ company, page }) => {
+  look(company).run = {
+    ...run,
+    ended: '2026-05-04T10:04:00Z',
+    free_after: 110_000_000_000,
+    went: [{ kind: 'builds', things: 1, bytes: 40_000_000_000 }],
+    stays: [{ kind: 'builds', name: 'work/timetable/target', why: 'cargo has a file open in it' }],
+  }
+  await company.open('/#disk')
+  await expect(view(page)).toContainText('Gone: Build folders, 40 GB. Free space went from 61 GB to 110 GB.')
+  await view(page).getByText('1 stayed').click()
+  await expect(view(page)).toContainText('work/timetable/target cargo has a file open in it')
+})
+
+test('before the first look the view says so', async ({ company, page }) => {
+  Object.assign(look(company), { looked_at: null, looking: true, free: 0, kinds: [] })
+  await company.open('/#disk')
+  await expect(view(page)).toHaveText('Measuring the disk for the first time. That takes minutes.')
+  company.answers['disk.look']!.looking = false
+  company.move('disk')
+  await expect(view(page)).toContainText('Nobody has measured the disk yet.')
+  await expect(button(page, 'Look again')).toBeEnabled()
+})
+
+test('a refusal and a lost answer are told, and nothing is sent twice', async ({ company, page }) => {
+  company.press = () => ({ refused: 'a folder more than you saw would go. Look again.' })
+  await company.open('/#disk')
+  const press = async () => {
+    await button(page, /^Free 56 GB/).click()
+    await question(page).getByRole('button', { name: 'Yes: delete' }).click()
+  }
+  await press()
+  await expect(view(page)).toContainText('Nothing was deleted: a folder more than you saw would go.')
+  company.press = () => undefined
+  await press()
+  await expect(view(page)).toContainText('It may have begun: look again before you press once more.')
+  expect(company.sent).toHaveLength(2)
+})
+
+test('the disk is measured when its view opens and when it is asked again', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  expect(company.reads()).not.toContain('disk.look')
+  await page.getByRole('link', { name: 'Disk' }).click()
+  await expect(view(page).getByRole('heading').first()).toHaveText('61 GB free')
+  company.reads()
+  company.move('waits')
+  await expect.poll(() => company.reads()).toEqual(['page.waits'])
+  look(company).looking = true
+  await button(page, 'Look again').click()
+  await expect(view(page)).toContainText('a new look is on its way')
+  expect(company.queries['disk.look']).toBe('?again=true')
+  await expect(button(page, 'Look again')).toBeDisabled()
+  Object.assign(look(company), { looking: false, free: 70_000_000_000 })
+  company.move('disk')
+  await expect(view(page).getByRole('heading').first()).toHaveText('70 GB free')
+  look(company).docker_off = true
+  look(company).kinds = look(company).kinds.filter(({ frees }) => frees === 'mac')
+  await button(page, 'Look again').click()
+  await expect(view(page)).toContainText('Docker is off, so nobody can say what lies there.')
+  delete company.answers['disk.look']
+  await button(page, 'Look again').click()
+  await expect(view(page)).toContainText('The disk has no answer now.')
+})

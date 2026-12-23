@@ -5,13 +5,13 @@ import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { question } from './question.js'
-import { askList, follow, lately, press, pressList, read } from './source.js'
+import { askList, follow, freeDisk, lately, press, pressList, read } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Life, Marks, Parts } from './answers.js' */
+/** @import { FreeDisk, Life, Marks, Parts } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -58,6 +58,21 @@ const several = el('div', 'several')
 const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
 const list = waitsPage(byId('waits'), acts, several)
 
+/** Has the disk measured anew; its mark tells when that is done. */
+function measure() {
+  if (asked?.part === 'disk') asked.stop.abort()
+  readBeside('disk', 'disk.look?again=true')
+}
+
+/** Deletes from the disk. A look that began before the press doesn't know of it. @param {FreeDisk['kinds']} kinds */
+async function free(kinds) {
+  if (asked?.part === 'disk') asked.stop.abort()
+  const answer = await freeDisk(kinds)
+  if (!('refused' in answer)) parts = { ...parts, disk: answer }
+  draw()
+  return answer
+}
+
 /** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
@@ -71,6 +86,7 @@ const VIEWS = /** @type {const} */ ([
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
   ['wishes', 'to-wishes'],
+  ['disk', 'to-disk'],
 ])
 /**
  * The views whose scripts load when they are opened. Their styles stand in the page: a sheet that comes later makes
@@ -86,6 +102,7 @@ const LATER = {
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
+  disk: async (place) => (await import('./disk.js')).disk(place, measure, free, second),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
 const opened = new Map()
@@ -320,6 +337,7 @@ function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
+  if (view === 'disk' && (opens || !parts.disk || told?.disk !== diskAsked)) readBeside('disk', 'disk.look')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
   if (view === 'missed' && !parts.missed) void readMissed()
 }
@@ -328,6 +346,8 @@ function readOpened(opens = false) {
 let told
 /** The staff's mark when the roles were last asked. @type {Marks['staff'] | undefined} */
 let staffAsked
+/** The disk's mark when the disk was last asked. @type {Marks['disk'] | undefined} */
+let diskAsked
 /** The ask under way beside the others. @type {{ part: keyof Parts, stop: AbortController, signal: AbortSignal } | undefined} */
 let asked
 
@@ -345,6 +365,7 @@ function readBeside(part, route) {
   const then = told
   asked = mine
   if (part === 'roles') staffAsked = told?.staff
+  if (part === 'disk') diskAsked = told?.disk
   take(part, route, mine.signal)
     .catch(() => {})
     .finally(() => {

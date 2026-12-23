@@ -151,6 +151,10 @@ export interface Shown {
 /** What the page sends; each names the item it is about. */
 export type Sent =
   | ({ send: 'press' } & Press)
+  | ListSent
+  | ({ send: 'free_disk' } & FreeDisk)
+
+export type ListSent =
   /** Several at once, in this order. */
   | { send: 'press_list'; items: number[]; mark: string }
   /** Run the item a list stopped at, as it was read now, then the rest. */
@@ -377,6 +381,8 @@ export interface Marks {
   prs: number
   unnamed: number
   quiet: number
+  /** A look at the disk is ready, or a run that deletes began, got on or ended. */
+  disk: number
 }
 
 /** A part of the page: its answer, or none when its route gave none. */
@@ -392,7 +398,56 @@ export interface Parts {
   notes?: Notes | null
   roles?: Roles | null
   wishes?: Wishes | null
+  disk?: DiskLook | null
   look?: PageLook | null
+}
+
+/** The kinds to delete, each with the mark of the names that were read. */
+export interface FreeDisk {
+  kinds: Pick<DiskKind, 'kind' | 'mark'>[]
+}
+
+/** A press that began nothing. */
+export interface Refused {
+  refused: string
+}
+
+/** `disk.look`: what a press would delete, and what the last one did. */
+export interface DiskLook {
+  /** When the disk was last measured; before the first time nothing else is known. */
+  looked_at: string | null
+  /** A new look is on its way: it counts many files, which takes minutes. */
+  looking: boolean
+  /** The free bytes of the machine's disk. */
+  free: number
+  kinds: DiskKind[]
+  /** Docker doesn't run, so its kinds are missing. */
+  docker_off: boolean
+  run: DiskRun | null
+}
+
+export interface DiskKind {
+  kind: string
+  name: string
+  /** Whose disk gets the room: Docker keeps one of its own. */
+  frees: 'mac' | 'docker'
+  /** Whether it stands chosen before the owner has said anything. */
+  ticked: boolean
+  /** The mark of the names in `goes`. */
+  mark: string
+  bytes: number
+  things: number
+  goes: { name: string; bytes: number }[]
+  stays: { name: string; bytes: number; why: string }[]
+}
+
+export interface DiskRun {
+  began: string
+  ended: string | null
+  free_before: number
+  free_after: number | null
+  went: { kind: string; things: number; bytes: number }[]
+  stays: { kind: string; name: string; why: string }[]
 }
 
 /** `page.wishes`: what the owner wished for, in the list's order. */

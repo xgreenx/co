@@ -3,7 +3,7 @@
 import { el, moment, once } from './dom.js'
 import { next, parts, said, same } from './stands.js'
 
-/** @import { Item, PressedList, Ready, ReadyList, Sent, Stand, Waits } from './answers.js' */
+/** @import { Item, ListSent, PressedList, Ready, ReadyList, Stand, Waits } from './answers.js' */
 /** @import { question } from './question.js' */
 
 /** The most that one list takes. */
@@ -12,7 +12,7 @@ const MOST = 32
 /**
  * @param {HTMLElement} place
  * @param {(items: number[]) => Promise<ReadyList>} read the question for these, in this order
- * @param {(sent: Exclude<Sent, { send: 'press' }>) => Promise<PressedList>} send
+ * @param {(sent: ListSent) => Promise<PressedList>} send
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} redraw draws the items and this again
  * @param {ReturnType<typeof question>} second
@@ -41,7 +41,7 @@ export function together(place, read, send, look, redraw, second, sending, stand
     return gone
   }
 
-  /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' }>} sent */
+  /** Sends one press and shows its answer until the items have one of their own. @param {ListSent} sent */
   async function go(sent) {
     const held = sent.send === 'press_list' ? sent.items : sent.send === 'go_on' ? [sent.press.item] : []
     if (busy || held.some((n) => sending.has(n))) return
