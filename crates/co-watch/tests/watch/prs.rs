@@ -14,6 +14,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::judge::Judge;
+
 /// An open PR beside [`URL`], and a merged and a closed one no task records.
 const OPEN: &str = "https://github.com/acme-labs/engine/pull/33";
 const MERGED: &str = "https://github.com/ada/company/pull/4";
