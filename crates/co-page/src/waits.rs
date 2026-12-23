@@ -297,6 +297,7 @@ impl Reader {
             .chain(read.into_iter().flat_map(Stand::texts));
         self.nameless(texts, &repos)?;
         let details = item.details.as_ref().map(|details| self.details(details, &repos));
+        let button = stand.as_ref().zip(item.button.as_ref());
         Ok(WaitingItem {
             n: item.n,
             by,
@@ -306,7 +307,7 @@ impl Reader {
             since: item.at,
             details: details.transpose()?,
             mark: mark.clone(),
-            stand: stand.as_ref().map(|stand| self.stand(stand, &repos)).transpose()?,
+            stand: button.map(|(stand, act)| self.stand(stand, act, &repos)).transpose()?,
         })
     }
 

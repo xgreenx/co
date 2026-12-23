@@ -149,7 +149,11 @@ impl Serves for Presses {
     type Error = NotTaken;
 
     fn serve(&self, ask: FromBrowser) -> Result<Option<Became>, NotTaken> {
-        self.take(&ask).inspect_err(|_| self.buttons.refused(ask.sent.items()))
+        // The door says nothing of a button.
+        self.take(&ask).inspect_err(|error| match error {
+            NotTaken::Press(_) => self.buttons.refused(ask.sent.items()),
+            NotTaken::Door(_) => {}
+        })
     }
 }
 
