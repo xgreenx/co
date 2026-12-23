@@ -1,9 +1,9 @@
 // Several buttons pressed at once: which ones, the question that names all, and how far each list came.
 
-import { el, moment } from './dom.js'
+import { el, moment, once } from './dom.js'
 import { next, parts, said, same } from './stands.js'
 
-/** @import { Item, PressedList, Ready, ReadyList, Sent, Waits } from './answers.js' */
+/** @import { Item, PressedList, Ready, ReadyList, Sent, Stand, Waits } from './answers.js' */
 /** @import { question } from './question.js' */
 
 /** The most that one list takes. */
@@ -14,9 +14,12 @@ const MOST = 32
  * @param {(items: number[]) => Promise<ReadyList>} read the question for these, in this order
  * @param {(sent: Exclude<Sent, { send: 'press' }>) => Promise<PressedList>} send
  * @param {() => Promise<void>} look reads the items anew
+ * @param {() => void} redraw draws the items and this again
  * @param {ReturnType<typeof question>} second
+ * @param {Set<number>} sending the items with a press on its way
+ * @param {(n: number) => Stand | null | undefined} standOf where an item stands, a press of it alone included
  */
-export function together(place, read, send, look, second) {
+export function together(place, read, send, look, redraw, second, sending, standOf) {
   /** @type {Item[]} */
   let items = []
   /** @type {PressedList[]} */
@@ -28,26 +31,42 @@ export function together(place, read, send, look, second) {
   let busy = false
   let note = ''
 
-  const markOf = (/** @type {number} */ n) => next(items.find((item) => item.n === n)?.stand)?.mark
+  const markOf = (/** @type {number} */ n) => next(standOf(n))?.mark
   const what = (/** @type {number} */ n) => items.find((item) => item.n === n)?.what ?? `Number ${n}`
+
+  /** Chooses no longer what has changed; what a press on its way does to its items is told by its answer. */
+  function drop() {
+    const gone = [...chosen].filter(([n, mark]) => markOf(n) !== mark && !sending.has(n)).map(([n]) => n)
+    for (const n of gone) chosen.delete(n)
+    return gone
+  }
 
   /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' }>} sent */
   async function go(sent) {
+    const held = sent.send === 'press_list' ? sent.items : sent.send === 'go_on' ? [sent.press.item] : []
+    if (busy || held.some((n) => sending.has(n))) return
     busy = true
     note = ''
-    draw()
+    for (const n of held) sending.add(n)
+    const before = lists
+    redraw()
     const answer = await send(sent).catch(() => null)
-    if (answer) answered.set(answer.list, { at: lists.find(({ list }) => list === answer.list), answer })
-    // It may have started all the same, which the items say.
-    else await look()
-    busy = false
-    if (answer && sent.send === 'press_list') {
-      chosen.clear()
-      // A read before the answer may have found the pressed ones changed.
-      note = ''
+    if (answer) {
+      const of = (/** @type {PressedList[]} */ all) => all.find(({ list }) => list === answer.list)
+      const at = of(lists)
+      // Items that know of the press say more than its answer.
+      if (same(at, of(before))) answered.set(answer.list, { at, answer })
+      else answered.delete(answer.list)
+      redraw()
     }
-    if (!answer) note = 'The press had no answer. What started stands here.'
-    draw()
+    // What has started, without an answer too, the items say: until then none of them is pressed again.
+    await look()
+    for (const n of held) sending.delete(n)
+    busy = false
+    if (answer && sent.send === 'press_list') chosen.clear()
+    drop()
+    note = answer ? '' : 'The press had no answer. What started stands here.'
+    redraw()
   }
 
   async function ask() {
@@ -60,7 +79,7 @@ export function together(place, read, send, look, second) {
     busy = false
     if (!list) note = 'The question for these has no answer now.'
     draw()
-    const holds = () => order.every((n) => marks.get(n) === markOf(n))
+    const holds = () => order.every((n) => marks.get(n) === markOf(n) && !sending.has(n))
     if (!list || !holds()) return
     const all = list.shown.items.map(({ item, shown }) =>
       el(
@@ -84,11 +103,12 @@ export function together(place, read, send, look, second) {
     made.id = id
     made.disabled = busy
     made.addEventListener('click', ({ detail }) => detail < 2 && press(made))
+    made.addEventListener('keydown', once)
     return made
   }
 
   function choice() {
-    const open = items.filter(({ stand }) => next(stand))
+    const open = items.filter(({ n }) => next(standOf(n)))
     if (open.length < 2) return []
     /** @param {string} id @param {string} words @param {boolean} on @param {(on: boolean) => void} set */
     const box = (id, words, on, set) => {
@@ -108,12 +128,12 @@ export function together(place, read, send, look, second) {
     const choose = ({ n }, on) => (on ? chosen.set(n, /** @type {string} */ (markOf(n))) : chosen.delete(n))
     const many = chosen.size
     const press = button('press-chosen', many ? `Read ${many} and press once` : 'Choose some first', () => void ask(), true)
-    press.disabled ||= !many || many > MOST
+    press.disabled ||= !many || many > MOST || [...chosen.keys()].some((n) => sending.has(n))
     return [
       el('h2', '', 'Press several at once'),
       box('choose-all', 'All of them', open.every(({ n }) => chosen.has(n)), (on) => open.forEach((item) => choose(item, on))),
       ...open.map((item) => {
-        const words = /** @type {Ready} */ (next(item.stand)).shown.words
+        const words = /** @type {Ready} */ (next(standOf(item.n))).shown.words
         return box(`choose-${item.n}`, `${item.what} (${words})`, chosen.has(item.n), (on) => choose(item, on))
       }),
       ...(many > MOST ? [el('p', 'quiet', `At most ${MOST} run in one list.`)] : []),
@@ -206,8 +226,7 @@ export function together(place, read, send, look, second) {
         const now = lists.find((one) => one.list === list)
         if (now ? !same(now, at) : before.some((one) => one.list === list) || !waits) answered.delete(list)
       }
-      const gone = [...chosen].filter(([n, mark]) => markOf(n) !== mark).map(([n]) => n)
-      for (const n of gone) chosen.delete(n)
+      const gone = drop()
       if (gone.length && waits) note = `${gone.map(what).join(', ')}: changed, and no longer chosen.`
       draw()
     },

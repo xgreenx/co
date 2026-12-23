@@ -34,12 +34,23 @@ const second = question()
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
+    old = began
     parts = { ...parts, waits: null }
     draw()
   })
-const acts = buttons(press, look, draw, second)
+/** How many reads began, and the last of them that is too old to be drawn. */
+let began = 0
+let old = 0
+/** The answer to a press. A read that began before it may not know of the press. @template T @param {Promise<T>} press */
+const answered = (press) =>
+  press.finally(() => {
+    old = began
+  })
+/** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
+const sending = new Set()
+const acts = buttons((sent) => answered(press(sent)), look, draw, second, sending)
 const several = el('div', 'several')
-const lists = together(several, askList, pressList, look, second)
+const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
 const list = waitsPage(byId('waits'), acts, several)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
@@ -156,14 +167,19 @@ addEventListener('popstate', () => {
 })
 
 /**
- * Reads a part and draws it.
+ * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
  * @param {string} route
  * @param {AbortSignal} signal
  */
 async function take(part, route, signal) {
+  const mine = ++began
   const answer = await read(route, signal).catch(() => null)
   signal.throwIfAborted()
+  if (part === 'waits') {
+    if (mine <= old) return take(part, route, signal)
+    old = mine
+  }
   parts = { ...parts, [part]: answer }
   draw()
 }
@@ -202,6 +218,7 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        old = began
         parts = {}
         marks = undefined
         draw()

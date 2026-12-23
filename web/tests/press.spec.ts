@@ -76,6 +76,38 @@ test('what changed while it was open is read before it can be pressed', async ({
   expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
 })
 
+test('a press on its way is the only one, though its item changes meanwhile', async ({ company, page }) => {
+  const answer = Promise.withResolvers<Stand>()
+  company.press = () => answer.promise
+  await company.open('/#waits/2')
+  await button(page).click()
+  await expect(open(page)).toContainText('Sent. Waiting for the answer…')
+  stand(company, changed(company))
+  await expect(open(page)).toContainText('This changed while it was open: Commit.')
+  await expect(open(page)).toContainText('Sent. Waiting for the answer…')
+  await expect(button(page)).toHaveCount(0)
+  answer.resolve(pressed)
+  await expect(open(page)).toContainText('It runs.')
+  await expect(button(page)).toHaveCount(0)
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: false }])
+})
+
+test('a key held down reads what changed and presses nothing', async ({ company, page }) => {
+  company.press = () => pressed
+  await company.open('/#waits/2')
+  await expect(button(page)).toHaveText('Merge')
+  stand(company, changed(company))
+  await expect(button(page)).toHaveText('I have read what changed')
+  await button(page).focus()
+  for (let press = 0; press < 4; press++) await page.keyboard.down('Enter')
+  await expect(button(page)).toHaveText('Merge')
+  expect(company.sent).toEqual([])
+  await page.keyboard.up('Enter')
+  await page.keyboard.press('Enter')
+  await expect(open(page)).toContainText('It runs.')
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
+})
+
 test('the second question goes when what it asks about has changed', async ({ company, page }) => {
   ready(company).shown.again = 'Merge it?'
   await company.open('/#waits/2')
@@ -101,6 +133,44 @@ test('a press without an answer asks the list, and only what did not start is of
   await button(page).click()
   await expect(open(page)).toContainText('It runs.')
   await expect(button(page)).toHaveCount(0)
+})
+
+test('a list from before a press says nothing about it, however late it comes', async ({ company, page }) => {
+  await company.open('/#waits/2')
+  await expect(button(page)).toHaveText('Merge')
+  const before = Promise.withResolvers<void>()
+  company.held['page.waits'] = before.promise
+  company.reads()
+  company.move('waits')
+  await expect.poll(() => company.reads()).toContain('page.waits')
+  delete company.held['page.waits']
+  company.press = () => {
+    merge(company).stand = pressed
+    return undefined
+  }
+  await button(page).click()
+  await expect(open(page)).toContainText('It runs.')
+  company.reads()
+  before.resolve()
+  await expect.poll(() => company.reads()).toContain('page.waits')
+  await expect(open(page)).toContainText('It runs.')
+  await expect(button(page)).toHaveCount(0)
+})
+
+test('what the list says of a press by its answer stands over that answer', async ({ company, page }) => {
+  const answer = Promise.withResolvers<Stand>()
+  company.press = () => answer.promise
+  await company.open('/#waits/2')
+  await button(page).click()
+  await expect(open(page)).toContainText('Sent. Waiting for the answer…')
+  stand(company, { is: 'failed', at: AT, why: 'The branch moved.', link: RUN, next: null })
+  await expect(open(page)).toContainText('The branch moved.')
+  const answered = page.waitForResponse('**/press')
+  answer.resolve(pressed)
+  await (await answered).finished()
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  await expect(open(page)).toContainText('The branch moved.')
+  await expect(open(page)).not.toContainText('It runs.')
 })
 
 test('while the list has no answer either, nothing can be pressed again', async ({ company, page }) => {
