@@ -28,14 +28,14 @@ impl Gate<'_> {
     /// What the `jobs` of a run at its newest `attempt` say, those of its older attempts included.
     pub fn tested(self, attempt: u64, jobs: &[JobAttempt]) -> Tested {
         let newest = || jobs.iter().filter(|job| job.attempt == attempt);
-        if let Some(red) = self.red(newest) {
-            return Tested::Red(red.to_owned());
+        if let Some(red) = self.reds(newest).next() {
+            return Tested::Red(red.name.clone());
         }
         if newest().any(|job| job.name == self.0 && job.conclusion == Some(Conclusion::Success)) {
             return Tested::Passed;
         }
-        if let Some(red) = self.red(|| jobs.iter()) {
-            return Tested::Red(red.to_owned());
+        if let Some(red) = self.reds(|| jobs.iter()).next() {
+            return Tested::Red(red.name.clone());
         }
         let tests = || newest().filter(|job| job.name != self.0);
         let given_up = tests().any(|job| job.conclusion == Some(Conclusion::Cancelled));
@@ -45,16 +45,37 @@ impl Gate<'_> {
         Tested::Open
     }
 
-    /// A job that failed: one whose last ended attempt on a machine neither passed nor was skipped. A later attempt
+    /// The jobs of a run at its newest `attempt` that make it [`Tested::Red`]; none of one that is not.
+    pub fn failed(self, attempt: u64, jobs: &[JobAttempt]) -> Vec<&JobAttempt> {
+        match self.tested(attempt, jobs) {
+            Tested::Red(_) => {
+                let newest: Vec<&JobAttempt> = self.reds(|| jobs.iter().filter(|job| job.attempt == attempt)).collect();
+                if newest.is_empty() {
+                    self.reds(|| jobs.iter()).collect()
+                } else {
+                    newest
+                }
+            }
+            Tested::Passed | Tested::NoMachine | Tested::Open => Vec::new(),
+        }
+    }
+
+    /// The jobs that failed: each whose last ended attempt on a machine neither passed nor was skipped. A later attempt
     /// that got no machine says nothing about the files.
-    fn red<'j, I: Iterator<Item = &'j JobAttempt>>(self, jobs: impl Fn() -> I) -> Option<&'j str> {
-        let ended = || {
-            let ran = jobs().filter(|job| job.machine && job.name != self.0);
+    fn reds<'j, I: Iterator<Item = &'j JobAttempt>>(
+        self,
+        jobs: impl Fn() -> I,
+    ) -> impl Iterator<Item = &'j JobAttempt> {
+        let ended = move || {
+            let ran = jobs().filter(move |job| job.machine && job.name != self.0);
             ran.filter_map(|job| Some((job, job.conclusion.as_ref()?)))
+        };
+        let later = move |job: &JobAttempt, (other, _): (&JobAttempt, &Conclusion)| {
+            other.name == job.name && other.attempt > job.attempt
         };
         ended()
             .filter(|(_, how)| !matches!(how, Conclusion::Success | Conclusion::Skipped))
-            .find(|(job, _)| !ended().any(|(later, _)| later.name == job.name && later.attempt > job.attempt))
-            .map(|(job, _)| job.name.as_str())
+            .filter(move |(job, _)| !ended().any(|other| later(job, other)))
+            .map(|(job, _)| job)
     }
 }

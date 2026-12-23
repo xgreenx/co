@@ -205,6 +205,7 @@ impl Case {
             stacked_on: stacked_on.map(|base| base.parse().expect("a PR link")),
             into_default: stacked_on.is_none(),
             methods: ALL_METHODS,
+            by_itself: false,
         };
         self.github.merge_state.insert(url.to_owned(), state);
     }

@@ -242,6 +242,22 @@ fn a_merge_state_tells_the_methods_its_repo_allows() {
     }
 }
 
+/// Break: take the field's absence for a word, and every pull request seems to merge by itself.
+#[test]
+fn a_merge_state_tells_whether_the_pr_merges_by_itself() {
+    let by_itself = |set: &str| {
+        let raw = format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED", "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "autoMergeRequest": {set}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}}}}}"#
+        );
+        let states = ScriptedGh::new(&[Answer::ok(raw)])
+            .gh()
+            .merge_states(&[reference(READABLE)]);
+        states.expect("the merge states")[&reference(READABLE)].by_itself
+    };
+    assert!(by_itself(r#"{"enabledAt": "2026-12-03T08:00:00Z"}"#));
+    assert!(!by_itself("null"));
+}
+
 /// Break: read a word this build does not list as an error, and one PR's new word fails every PR asked with it.
 #[test]
 fn a_merge_state_reads_github_s_words() {

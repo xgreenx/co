@@ -2,9 +2,9 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Buttons, Decision, Doing, PullRequestRef};
-use co_github::{FileDiff, GitHub, MergeMethod};
-use co_messages::button::fixed::Look;
+use co_core::{Buttons, Critical, Decision, Doing, PullRequestRef, Refusal, Ruling, Sha};
+use co_github::{FileDiff, Gh, GitHub, GitHubError, MergeMethod};
+use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Shown, ShownPart};
 
 use crate::company::{Company, CompanyError};
@@ -37,12 +37,65 @@ impl State {
 }
 
 impl Company<'_> {
+    /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
+    /// `approves` the owner's approval goes first.
+    pub fn merge_of(&mut self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
+        let standing = self.state(github, pr)?.standing;
+        let request = MergeRequest {
+            pr: pr.clone(),
+            sha: Self::head(pr, &standing.ci.head)?,
+            joint: false,
+            read: true,
+        };
+        Ok(Act::Merge {
+            how: self.method(&request, &standing.merge)?,
+            pr: request.pr,
+            head: request.sha,
+            base: standing.ci.base,
+            approves,
+        })
+    }
+
+    /// The approval of `pr` at the commit it ends at now.
+    pub fn approval_of(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<Act, CompanyError> {
+        let standing = self.state(github, pr)?.standing;
+        Ok(Act::Approve {
+            pr: pr.clone(),
+            head: Self::head(pr, &standing.ci.head)?,
+        })
+    }
+
+    /// `why` in the words written for its path, where somebody wrote some.
+    fn plain(why: Critical) -> String {
+        match why {
+            Critical::Path {
+                path,
+                reason: Some(reason),
+                ..
+            } => format!("{path}: {reason}"),
+            other => other.to_string(),
+        }
+    }
+
+    fn head(pr: &PullRequestRef, head: &str) -> Result<Sha, Refusal> {
+        head.parse()
+            .map_err(|e| Refusal::new(format!("GitHub names no commit {pr} ends at: {e}")))
+    }
+
+    /// Any act as the owner reads it before a press, from what `github` tells now.
+    pub fn look_at(&mut self, github: &Gh, buttons: &Buttons, act: &Act) -> Result<Look, CompanyError> {
+        match self.before_press(github, buttons, act)? {
+            Some(look) => Ok(look),
+            None => Ok(Fixed { github, buttons }.look(act)?),
+        }
+    }
+
     /// `act` as its owner reads it before a press, from what `github` tells now; none for an act that is no pull
-    /// request's. A merge has a button once nothing stops it but what the owner reads there, or the approval that the
-    /// press gives first. An approval has one while the pull request is open at the act's head, and what keeps that
-    /// from merging is read with it.
+    /// request's. A merge has a button once nothing stops it but what the owner reads there, a missing review
+    /// included, or the approval that the press gives first. An approval has one while the pull request is open at the
+    /// act's head, and what keeps that from merging is read with it.
     pub fn before_press(
-        &self,
+        &mut self,
         github: &impl GitHub,
         buttons: &Buttons,
         act: &Act,
@@ -79,13 +132,24 @@ impl Company<'_> {
         };
         let (approval, blocks): (Vec<Stop>, Vec<Stop>) =
             stops.into_iter().partition(|stop| stop.kind == StopKind::Approval);
+        let (reviews, blocks): (Vec<Stop>, Vec<Stop>) =
+            blocks.into_iter().partition(|stop| stop.kind == StopKind::Review);
         let blocks = blocks.into_iter().map(|stop| stop.why);
 
-        let files = github.pr_files(pr)?;
+        let files = match github.pr_files(pr) {
+            Err(GitHubError::Capped { .. }) => {
+                let why = format!("GitHub doesn't list every file {pr} changes: read it there.");
+                return Ok(Some(Look::Stopped(vec![why])));
+            }
+            read => read?,
+        };
+        let by_itself = state.standing.merge.by_itself;
         let approvers = state.approvers();
         let mut notes = Vec::new();
         if approvers.is_empty() {
             notes.push("No reviewer approved this commit.".to_owned());
+        } else {
+            notes.extend(reviews.into_iter().map(|stop| stop.why));
         }
         notes.extend(state.unread());
         let mut why = Vec::new();
@@ -100,6 +164,11 @@ impl Company<'_> {
                 why.extend(blocks);
                 why.extend(approval.into_iter().filter(|_| !approves).map(|stop| stop.why));
                 why.extend(state.refuses(pr, how));
+                if approves && by_itself {
+                    why.push(format!(
+                        "GitHub merges {pr} by itself once it is approved: give it an approval's button."
+                    ));
+                }
             }
             None => notes.extend(blocks),
         }
@@ -129,8 +198,14 @@ impl Company<'_> {
         if !approvers.is_empty() {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
+        if let Ruling::Owner(why) = self.ruling(pr, &files, &state) {
+            more.push(ShownPart::new("It needs you for", Self::plain(why)));
+        }
         more.extend(meaning.says().map(|says| ShownPart::new("What it does", says)));
-        let again = meaning.again().map(str::to_owned);
+        let lands = (merges.is_none() && by_itself)
+            .then_some("This approval merges it: GitHub does so by itself once nothing else is missing.");
+        let asked: Vec<&str> = lands.into_iter().chain(meaning.again()).collect();
+        let again = (!asked.is_empty()).then(|| asked.join(" "));
         let shown = Shown::of(act.clone(), more, notes, again);
         Ok(Some(Look::Ready(Box::new(shown))))
     }

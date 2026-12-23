@@ -267,3 +267,46 @@ fn a_merge_is_none_of_the_four() {
     assert!(matches!(fixed.look(&approve), Err(FixedError::PullRequest)));
     assert_eq!(desk.gh.calls().len(), 0);
 }
+
+/// Break: take the first of several environments, and the owner lets a run into one nobody named.
+#[test]
+fn the_act_of_a_run_is_read_as_it_stands_now() {
+    let waiting = |names: &[&str]| {
+        let one =
+            |name| format!(r#"{{"environment": {{"id": 31, "name": "{name}"}}, "current_user_can_approve": true}}"#);
+        let all: Vec<String> = names.iter().map(one).collect();
+        Answer::ok(format!("[{}]", all.join(",")))
+    };
+    let read = |names: &[&str], named: Option<&str>| {
+        let run = run_at(HEAD, "acme/deployment", "workflow_dispatch", 2, "waiting");
+        let desk = Desk::open(&[waiting(names), run]);
+        let github = desk.gh.gh();
+        let fixed = Fixed {
+            github: &github,
+            buttons: &desk.buttons,
+        };
+        fixed.approval_of(&RUN.parse().expect("a run"), named)
+    };
+    let second = |environment: &str| Act::ApproveRun {
+        run: RUN.parse().expect("a run"),
+        attempt: 2,
+        environment: environment.to_owned(),
+        head: HEAD.parse().expect("a sha"),
+    };
+    assert_eq!(read(&["production"], None).expect("one waits"), second("production"));
+    let both = ["staging", "production"];
+    assert_eq!(read(&both, Some("production")).expect("it waits"), second("production"));
+    let several = read(&both, None).expect_err("two wait").to_string();
+    assert!(several.ends_with("name one: staging, production"), "{several}");
+    assert!(matches!(read(&both, Some("moon")), Err(FixedError::NotWaiting(_))));
+    assert!(matches!(read(&[], None), Err(FixedError::NotWaiting(_))));
+
+    let desk = Desk::open(&[run_at(HEAD, "acme/deployment", "workflow_dispatch", 1, "completed")]);
+    let github = desk.gh.gh();
+    let fixed = Fixed {
+        github: &github,
+        buttons: &desk.buttons,
+    };
+    let again = fixed.rerun_of(&RUN.parse().expect("a run")).expect("GitHub answers");
+    assert_eq!(again, rerun());
+}

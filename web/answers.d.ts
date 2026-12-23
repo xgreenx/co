@@ -88,6 +88,8 @@ export interface Blocker {
 export interface Waits {
   items: Item[]
   blockers: OwnersBlocker[]
+  /** What was pressed together, until its items are gone. */
+  lists?: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
   /** How many tasks have a log that cannot be read: more may wait there. */
@@ -140,9 +142,33 @@ export interface Shown {
   again: string | null
 }
 
-/** What the page sends. */
+/** What the page sends; each names the item it is about. */
+export type Sent =
+  | ({ send: 'press' } & Press)
+  /** Several at once, in this order. */
+  | { send: 'press_list'; items: number[]; mark: string }
+  /** Run the item a list stopped at, as it was read now, then the rest. */
+  | { send: 'go_on'; list: number; press: Press }
+  /** Leave the item a list stopped at, and run the rest. */
+  | { send: 'skip'; list: number; item: number }
+  /** Start no more of a list. */
+  | { send: 'end'; list: number }
+
+/** `press.ask`: the question for several, with each of them in full, in the order they run. */
+export interface ReadyList {
+  shown: { again: string; items: { item: number; shown: Shown }[] }
+  mark: string
+}
+
+/** Several that were pressed at once: one runs after the other, and the first that is not done stops them. */
+export interface PressedList {
+  list: number
+  at: string
+  stand: { is: 'runs' } | { is: 'stopped'; at: string; item: number } | { is: 'ended'; at: string }
+  items: { item: number; words: string; stand: Stand }[]
+}
+
 export interface Press {
-  send: 'press'
   item: number
   /** The mark of what was read. */
   mark: string
@@ -218,6 +244,45 @@ export interface Member {
   state: 'working' | 'idle' | 'headless' | 'down' | 'off'
   /** Since when it works or idles. */
   since: string | null
+}
+
+/** `page.notes`: what the members learned. */
+export interface Notes {
+  /** The notes in use, in the order they were written. */
+  notes: LiveNote[]
+  /** How many wait for a second member to read them. */
+  waiting: number
+  /** How many lines of the record can't be read. */
+  unread: number
+}
+
+export interface LiveNote {
+  id: string
+  text: string
+  /** Who wrote it. */
+  by: string | null
+  since: string
+  /** Where it holds; everywhere when empty. */
+  repositories: string[]
+  /** Whom it is for; every role when empty. */
+  roles: string[]
+  /** What brings it up by itself; none for one that only a question finds. */
+  event: Trigger | null
+  question: { topic: string; question: string } | null
+  /** What a program would do in its place. */
+  program: string | null
+  /** How often it was shown by itself. */
+  shown: { times: number; members: number; last: string | null }
+}
+
+export interface Trigger {
+  on: 'answer' | 'written' | 'created' | 'message' | 'call'
+  /** Each word in the forms it may take; it holds one of each. */
+  words: string[][]
+  /** The words it holds none of. */
+  lacks: string[]
+  /** The words of the answered command, as `words`. */
+  command: string[][]
 }
 
 /** `page.day`: what happened in the tasks, oldest first. */
@@ -311,6 +376,7 @@ export interface Parts {
   /** The messages, and since when they are counted. */
   traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
+  notes?: Notes | null
   roles?: Roles | null
 }
 
@@ -370,3 +436,14 @@ export interface Shape {
   update(parts: Parts): void
   close(): void
 }
+
+/** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
+export type AtDoor =
+  /** It gets no code: a member could drive it. */
+  | { is: 'driven' }
+  /** The code to show, and the pass that asks whether it was typed. */
+  | { is: 'code'; code: string; pass: string; until: string }
+  | { is: 'waits'; until: string }
+  /** What goes with each press; a cookie that no script reads goes with the rest. */
+  | { is: 'in'; name: string; press: string }
+  | { is: 'gone' }
