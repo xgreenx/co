@@ -30,6 +30,7 @@ use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::Days;
+use co_page::notes::LiveNotes;
 use co_page::tasks::OpenTasks;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
@@ -279,12 +280,19 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let learned = LiveNotes {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            shown: self.daemon.home.notes_shown(),
+        };
         vec![
             Arc::new(boards),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(days),
             Arc::new(open),
+            Arc::new(learned),
         ]
     }
 }

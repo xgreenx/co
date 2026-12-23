@@ -13,8 +13,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::Refusal;
-use co_memory::{MemoryToml, ToolUseId};
+use co_core::{Refusal, ToolUseId};
+use co_memory::MemoryToml;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 

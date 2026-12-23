@@ -85,6 +85,15 @@ impl Source {
         }
     }
 
+    /// The decision or pull request it is, which [`Source::texts`] leaves out.
+    pub(crate) fn link(&self) -> Option<String> {
+        match self {
+            Source::Decision { id } => Some(id.to_string()),
+            Source::Pull { link, .. } => Some(link.to_string()),
+            Source::Ruling { .. } | Source::Message { .. } | Source::File { .. } | Source::Session(_) => None,
+        }
+    }
+
     /// Its texts, each of which it needs.
     pub(crate) fn texts(&self) -> Vec<&str> {
         match self {

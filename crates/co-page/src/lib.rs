@@ -1,4 +1,4 @@
-//! What the owner's page shows of the company's tasks. Each route answers any caller on the daemon's socket,
+//! What the owner's page shows of the company's tasks and of what its members learned. Each route answers any caller on the daemon's socket,
 //! and leaves out whole every record that names what `page.toml` lists.
 
 #![deny(dead_code)]
@@ -12,5 +12,6 @@
 )]
 
 pub mod day;
+pub mod notes;
 mod reader;
 pub mod tasks;
