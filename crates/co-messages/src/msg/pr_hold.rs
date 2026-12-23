@@ -2,10 +2,12 @@
 //! that member or a manager lets it go.
 
 use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{PrHold, PrUnhold, Record};
+use crate::messages::room::Room;
 use crate::queue::{HeldPr, HoldPr, HoldRoute, HoldsRoute, UnholdRoute};
 use crate::send::Sending;
 
@@ -88,12 +90,18 @@ impl Answer<UnholdRoute> for Sending {
 impl Answer<HoldsRoute> for Sending {
     /// The holds that stand on the pull requests asked, for any caller, in the order asked and then set.
     fn answer(&self, _asking: &Asking, prs: Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal> {
-        let reach = self.staff.reach()?;
-        Ok(self.room.read(|mailroom| {
+        Ok(self.room.held(&self.staff.reach()?.directory, &prs))
+    }
+}
+
+impl Room {
+    /// The holds that stand on `prs`, in their order and then as they were set, each member by its name in `directory`.
+    pub fn held(&self, directory: &Directory, prs: &[PullRequestRef]) -> Vec<HeldPr> {
+        self.read(|mailroom| {
             prs.iter()
                 .flat_map(|pr| mailroom.pr_holds(pr))
-                .map(|hold| HeldPr::of(hold, reach.directory.label(&hold.by)))
+                .map(|hold| HeldPr::of(hold, directory.label(&hold.by)))
                 .collect()
-        }))
+        })
     }
 }

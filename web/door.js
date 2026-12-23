@@ -66,7 +66,8 @@ async function wait({ code, pass, until }) {
     if (at?.is === 'in') {
       localStorage.setItem(PRESS, at.press)
       sessionStorage.removeItem(KNOCK)
-      return location.reload()
+      // Where the page stood at `/`, its place in the address stays.
+      return location.pathname === '/' ? location.reload() : location.replace('/')
     }
     if (at?.is === 'gone') {
       sessionStorage.removeItem(KNOCK)

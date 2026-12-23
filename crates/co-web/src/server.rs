@@ -21,8 +21,8 @@ use crate::site::Admits as _;
 pub const CONNECTIONS: usize = 16;
 /// The largest head read: the request line and every header.
 const HEAD_MAX: usize = 8 * 1024;
-/// The largest body read: a pass as JSON has 66 bytes.
-const BODY_MAX: usize = 256;
+/// The largest body read: a press on the most items a list takes has under 500 bytes.
+const BODY_MAX: usize = 1024;
 /// Where the daemon's routes stand among the paths.
 const ANSWERS: &str = "/answers/";
 /// How long a connection has to send its head.
@@ -161,6 +161,7 @@ impl<D: Daemon + Sync> Server<D> {
         match head.path() {
             "/door/knock" => door.knock(),
             "/door/enter" => Ok(door.enter(&body)),
+            "/press" => door.press(&body),
             _ => Ok(Answer::NotFound),
         }
     }

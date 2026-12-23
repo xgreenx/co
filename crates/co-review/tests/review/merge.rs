@@ -21,7 +21,7 @@ use co_store::task::{Carries, CarryError, Step, Turn};
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
 
 /// A head PR 9 was at before [`HEAD`].
-const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+pub(crate) const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// Before every verdict a desk writes.
 const LONG_AGO: &str = "2020-01-01T00:00:00+00:00";
 /// After every verdict a desk writes, before [`LATER`].
@@ -490,8 +490,11 @@ fn stops(desk: &Desk, carry: Option<MainMerge>, files: &[&str]) -> Outcome<Vec<S
     Ok(stops.into_iter().map(|stop| stop.why).collect())
 }
 
-/// The carry of a merge of main: [`HEAD`] of PR 9 carries [`OLD`].
-struct MainMerge;
+/// The carry of a merge of main: [`HEAD`] of PR 9 carries [`OLD`]. `on_base`: its base holds the one that each verdict was
+/// given on.
+pub(crate) struct MainMerge {
+    pub(crate) on_base: bool,
+}
 
 impl Carries for MainMerge {
     type Error = CarryError;
@@ -506,7 +509,7 @@ impl Carries for MainMerge {
     }
 
     fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
-        Ok(true)
+        Ok(self.on_base)
     }
 
     fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
@@ -578,9 +581,12 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
         desk.write_as(key, approve)?;
     }
     assert_eq!(stops(&desk, None, &["docs/flow.md"])?.len(), 1);
-    assert_eq!(stops(&desk, Some(MainMerge), &["docs/flow.md"])?, [""; 0]);
+    assert_eq!(
+        stops(&desk, Some(MainMerge { on_base: true }), &["docs/flow.md"])?,
+        [""; 0]
+    );
     let mut co = desk.co("manager");
-    co.carry = Box::new(MainMerge);
+    co.carry = Box::new(MainMerge { on_base: true });
     let approved = co.state(&github(), &URL.parse()?)?.approved;
     assert!(approved.say("team-lead", "on-testnet") && !approved.say("architect", "on-testnet"));
     Ok(())
