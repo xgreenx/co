@@ -122,8 +122,10 @@ jobs:
   # GitHub gives a job up when no macOS machine takes it within 15 minutes. Its result is `abandoned`,
   # which GitHub's documentation does not list, or `cancelled`, and it hands on no output: the next one tries again. A job
   # that had a machine is the last, whatever its result.
+  # With Linux red it is skipped, and the next two with it: macOS machines are few.
   macos:
     name: ${{ matrix.name }}
+    needs: [check]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
