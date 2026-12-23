@@ -165,7 +165,7 @@ impl Settles for RoomNotices {
 
     fn listed(&self) -> BTreeSet<PullRequestRef> {
         self.room
-            .read(|mailroom| mailroom.awaited_items().filter_map(|item| item.pr.clone()).collect())
+            .read(|mailroom| mailroom.awaited_items().filter_map(|item| item.link.clone()).collect())
     }
 
     fn listed_since(&self, pr: &PullRequestRef) -> Option<At> {

@@ -3157,7 +3157,7 @@ fn item(n: u32, by: &str, pr: &str) -> Record {
         at: AT.parse().expect("a moment"),
         what: format!("Do {n}."),
         recommend: Recommend::Yes,
-        pr: Some(pr.parse().expect("a PR")),
+        link: Some(pr.parse().expect("a PR")),
     })
 }
 

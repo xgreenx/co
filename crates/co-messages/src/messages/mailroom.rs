@@ -539,7 +539,7 @@ impl Mailroom {
 
     /// The items on the owner's list that wait on `pr`, in the order added.
     pub fn items_on(&self, pr: &PullRequestRef) -> impl Iterator<Item = &Awaited> {
-        self.awaited_items().filter(move |item| item.pr.as_ref() == Some(pr))
+        self.awaited_items().filter(move |item| item.link.as_ref() == Some(pr))
     }
 
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and

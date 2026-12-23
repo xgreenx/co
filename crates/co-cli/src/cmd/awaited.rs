@@ -14,8 +14,7 @@ use co_core::{Build, PullRequestRef, Refusal};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Line, ListRoute, Recommend};
 use co_messages::queue::QueueCheck;
 
-use super::msg::wait::ANSWER_MARGIN;
-use super::msg::{ANSWER, Print as _, Wait};
+use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
 use crate::{Checked, Command, Context};
 
 /// What `--follow` exits with in a session that is no manager's.
@@ -130,7 +129,7 @@ impl WaitAdd {
         let add = Add {
             what: self.what,
             recommend: self.recommend.into(),
-            pr: self.pr,
+            link: self.pr,
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
         let heard = |pr: &PullRequestRef| {

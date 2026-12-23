@@ -184,7 +184,7 @@ impl OwnersList for Desk {
         let add = Add {
             what: what.to_owned(),
             recommend: Recommend::Yes,
-            pr: pr.map(|pr| pr.parse().expect("a PR")),
+            link: pr.map(|pr| pr.parse().expect("a PR")),
         };
         Desk::ask::<AddRoute, _>(self.sending.clone(), who, &add).map(|item| item.n)
     }

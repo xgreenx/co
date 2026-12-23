@@ -59,10 +59,10 @@ impl Answer<AddRoute> for Sending {
                 "an item is one line: say in one sentence what the owner is to do",
             ));
         }
-        if let Some(pr) = &add.pr {
+        if let Some(pr) = &add.link {
             let ended = self.settlements.settled(pr).map_err(|e| {
                 Refusal::new(format!(
-                    "{pr} did not read on GitHub, so nothing might end its item: {e}; add it without --pr, or again later"
+                    "{pr} did not read on GitHub, so nothing might end its item: {e}; add it without its link, or again later"
                 ))
             })?;
             if let Some(ending) = ended {
@@ -76,7 +76,7 @@ impl Answer<AddRoute> for Sending {
                 at: self.clock.now().into(),
                 what: what.to_owned(),
                 recommend: add.recommend,
-                pr: add.pr.clone(),
+                link: add.link.clone(),
             };
             let added = Item::from(&item);
             Ok::<_, Refusal>((vec![Record::Awaited(item)], added))
@@ -85,7 +85,7 @@ impl Answer<AddRoute> for Sending {
             .room
             .append(staged, |_, added| added)
             .map_err(|e| e.or(|e| Refusal::new(format!("the item did not log: {e}"))))?;
-        if let Some(pr) = &add.pr {
+        if let Some(pr) = &add.link {
             self.ended_meanwhile(pr);
         }
         Ok(added)

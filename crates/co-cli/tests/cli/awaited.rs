@@ -65,7 +65,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
         let asked = Add {
             what: add.what.clone(),
             recommend: Recommend::Yes,
-            pr: add.pr.clone(),
+            link: add.pr.clone(),
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
         let said = format!("on the owner's list: 4. Merge the menu. Recommended: yes.{shown} Since {SINCE}.\n{ends}\n");

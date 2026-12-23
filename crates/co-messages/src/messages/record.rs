@@ -400,7 +400,7 @@ pub struct Awaited {
     pub recommend: Recommend,
     /// The pull request that ends the item once it merges, closes or gets the owner's approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pr: Option<PullRequestRef>,
+    pub link: Option<PullRequestRef>,
 }
 
 /// What took an item off the owner's list.

@@ -36,7 +36,7 @@ impl From<&Awaited> for Item {
             n: item.n,
             what: item.what.clone(),
             recommend: item.recommend,
-            link: item.pr.clone(),
+            link: item.link.clone(),
             since: item.at,
         }
     }
@@ -84,7 +84,7 @@ pub struct Add {
     /// What the manager recommends.
     pub recommend: Recommend,
     /// The pull request whose merge, close or approval by the owner ends it.
-    pub pr: Option<PullRequestRef>,
+    pub link: Option<PullRequestRef>,
 }
 
 /// `wait.done`: a manager takes the item with this number off the owner's list, whichever manager added it.
