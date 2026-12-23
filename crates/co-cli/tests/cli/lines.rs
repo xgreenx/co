@@ -102,6 +102,7 @@ fn fired(call: &ToolCall) -> Vec<String> {
     let table = Table::of(&Build::compiled()).expect("the build's table");
     table
         .said_on(call, Path::new("/no/such/disk"))
+        .filter(|said| said.file.is_none())
         .map(|said| said.rule.to_owned())
         .collect()
 }
@@ -323,6 +324,17 @@ fn a_command_that_names_the_file_without_showing_it_is_no_read() {
         assert!(desk.take(&conversation, &shell(command, "")).is_empty(), "{command}");
         assert_eq!(desk.take(&conversation, &cargo).len(), 1, "after {command}");
     }
+    let mut long = shell("cat ~/skills/rust/SKILL.md", "");
+    long.tool_response = Some(ToolResponse {
+        persisted_output_path: Some("/tool-results/b1.txt".to_owned()),
+        ..ToolResponse::default()
+    });
+    assert!(desk.take("b", &long).is_empty());
+    assert_eq!(
+        desk.take("b", &cargo).len(),
+        1,
+        "the conversation holds the output's start alone"
+    );
 }
 
 /// Break: take any path, or a trigger that brings no file; the table reads a file outside the home folder, or holds a

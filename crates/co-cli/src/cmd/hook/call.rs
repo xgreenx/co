@@ -183,12 +183,19 @@ impl ToolCall {
                 let folder = file.parent().and_then(Path::file_name).and_then(OsStr::to_str);
                 given.skill.as_deref().is_some_and(|skill| Some(skill) == folder)
             }
+            _ if self.went_to_a_file() => false,
             _ => given.command.as_deref().map(Ran::all).is_some_and(|ran| {
                 let shown = |ran: &Ran| ran.program == "cat" && ran.into.is_empty() && ran.then != Then::Pipe;
                 ran.iter()
                     .any(|ran| shown(ran) && ran.args.iter().any(|arg| named(arg)))
             }),
         }
+    }
+
+    /// Whether the output was too long for the conversation, which holds its start alone.
+    pub fn went_to_a_file(&self) -> bool {
+        let response = self.tool_response.as_ref();
+        response.is_some_and(|response| response.persisted_output_path.is_some())
     }
 
     /// Whether the call printed a diff that touches a `.rs` file.
