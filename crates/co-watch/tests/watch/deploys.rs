@@ -152,12 +152,13 @@ impl Desk {
 
     /// Has GitHub list `run`, in place of what it listed for `event`.
     fn list(&self, event: &str, run: WorkflowRun) {
+        self.lists(event, vec![run]);
+    }
+
+    /// Has GitHub list `runs`, in place of what it listed for `event`.
+    fn lists(&self, event: &str, runs: Vec<WorkflowRun>) {
         let asked = [REPO, "deploy.yml", event, ""].map(str::to_owned);
-        self.github
-            .workflow_runs
-            .lock()
-            .expect("the runs")
-            .insert(asked, vec![run]);
+        self.github.workflow_runs.lock().expect("the runs").insert(asked, runs);
     }
 
     /// The deployments `task`'s log tells: the run, the attempt and how it ended.
@@ -358,6 +359,39 @@ fn a_run_that_goes_on_shows_the_steps_of_its_latest_attempt_until_it_ends() {
     desk.look();
     assert_eq!(desk.duty.underway.of_task(&first), []);
     assert_eq!(desk.told(FIRST), [(7, 2, Conclusion::Success)]);
+}
+
+/// Break: read them at each look, count one that failed or was tried again, or read fewer than three.
+#[test]
+fn what_a_run_takes_is_read_once_from_the_newest_that_passed() {
+    let mut desk = Desk::with_rows(&[]);
+    let past = [
+        (1, 1, Conclusion::Success),
+        (2, 1, Conclusion::Failure),
+        (3, 2, Conclusion::Success),
+        (4, 1, Conclusion::Success),
+    ];
+    let mut listed = vec![desk.run(7, "push", "a", None)];
+    listed.extend(past.map(|(id, attempt, how)| WorkflowRun {
+        attempt,
+        ..desk.run(id, "push", "b", Some(how))
+    }));
+    desk.lists("push", listed.clone());
+    desk.look();
+    let first = FIRST.parse().expect("a task");
+    assert!(
+        desk.duty.underway.of_task(&first)[0].usual.is_empty(),
+        "two passed at once"
+    );
+    listed.push(desk.run(5, "push", "b", Some(Conclusion::Success)));
+    desk.lists("push", listed.clone());
+    desk.look();
+    let usual = desk.duty.underway.of_task(&first)[0].usual.clone();
+    assert!(!usual.is_empty());
+    listed.push(desk.run(6, "push", "b", Some(Conclusion::Success)));
+    desk.lists("push", listed);
+    desk.look();
+    assert_eq!(desk.duty.underway.of_task(&first)[0].usual, usual);
 }
 
 /// Break: read the listed runs alone, and the end of one that waited long is written nowhere.

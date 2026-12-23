@@ -46,7 +46,12 @@ pub struct Deploy {
     pub started: At,
     /// How it stands.
     pub stands: Stands,
-    /// Its steps while it goes on; none once it ended.
+    /// When it is expected to end: none while it waits for a person, and none until enough runs like it passed. It may
+    /// lie in the past, where this one takes longer.
+    pub ends: Option<At>,
+    /// How many steps it is expected to have, with those whose turn has not come; none until enough runs passed.
+    pub of: Option<usize>,
+    /// Its steps so far while it goes on; none once it ended.
     pub steps: Vec<Step>,
 }
 
@@ -81,6 +86,8 @@ pub struct Step {
     pub started: Option<At>,
     /// When it ended.
     pub ended: Option<At>,
+    /// When it is expected to end, while it goes on; none until enough runs like it passed.
+    pub ends: Option<At>,
 }
 
 /// How a step stands.
@@ -162,11 +169,12 @@ struct Judge<'j> {
 impl Judge<'_> {
     fn running(&self, running: &Running) -> Option<Deploy> {
         let name = self.name(&running.run, &running.name)?;
-        let step = |step: &underway::Step| Step {
+        let step = |(place, step): (usize, &underway::Step)| Step {
             name: self.reader.line(&step.name, self.repos),
             stands: step.stands.clone().into(),
             started: step.started,
             ended: step.ended,
+            ends: running.step_ends(place),
         };
         Some(Deploy {
             run: running.run.clone(),
@@ -175,7 +183,9 @@ impl Judge<'_> {
             stands: running.waits().map_or(Stands::Goes, |step| Stands::Waits {
                 step: self.reader.line(&step.name, self.repos),
             }),
-            steps: running.steps.iter().map(step).collect(),
+            ends: running.ends(),
+            of: running.of(),
+            steps: running.steps.iter().enumerate().map(step).collect(),
         })
     }
 
@@ -188,6 +198,8 @@ impl Judge<'_> {
                 how: ended.how,
                 at: ended.ended,
             },
+            ends: None,
+            of: None,
             steps: Vec::new(),
         })
     }

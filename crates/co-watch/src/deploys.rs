@@ -1,6 +1,7 @@
 //! The deployments of the workflows `build/deploys.toml` names: once a run of one ends, the log of each task it belongs
-//! to gets one line that says how, and until then the page reads its steps. A run started by a member's command belongs to the task of the member's rows, any
-//! other to the tasks that link the pull request its commit came with; a run that belongs to none is written nowhere.
+//! to gets one line that says how, and until then the page reads its steps. A run started by a member's command belongs
+//! to the task of the member's rows, any other to the tasks that link the pull request its commit came with; a run that
+//! belongs to none is written nowhere.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -12,11 +13,11 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER};
+use co_core::{Conclusion, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER};
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::msg::prompt::Starts;
-use co_messages::underway::{Running, Step, Underway};
+use co_messages::underway::{Running, Step, Underway, Usual};
 use co_store::roster::Session;
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, Tasks as _};
@@ -275,7 +276,12 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
             let starter = told.started.get(&link).map(|starter| &starter.member);
             let Some(how) = &run.conclusion else {
                 follow.insert(run.id);
-                running.extend(self.running(row, run, &key, starter));
+                if let Some(mut one) = self.running(row, run, &key, starter) {
+                    if one.usual.is_empty() && !one.tasks.is_empty() {
+                        one.usual = self.usual(row, &runs);
+                    }
+                    running.push(one);
+                }
                 continue;
             };
             let known = before.is_none_or(|before| before.get(&run.id) == Some(&run.attempt));
@@ -318,6 +324,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
                 }
             },
         };
+        let usual = before.as_ref().map(|one| one.usual.clone()).unwrap_or_default();
         // Nothing shows the steps of a run of no task.
         let steps = match tasks.is_empty() {
             true => Vec::new(),
@@ -339,6 +346,27 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
             starter: starter.cloned(),
             tasks,
             steps,
+            usual,
+        })
+    }
+
+    /// What a run of `row` takes, from the newest of `runs` that passed at once; nothing where GitHub does not answer.
+    fn usual(&self, row: &DeployRow, runs: &[WorkflowRun]) -> Usual {
+        let passed = runs
+            .iter()
+            .filter(|run| run.attempt == 1 && run.conclusion == Some(Conclusion::Success));
+        let passed: Vec<u64> = passed.take(Usual::MOST).map(|run| run.id).collect();
+        if passed.len() < Usual::LEAST {
+            return Usual::default();
+        }
+        let steps = |id: u64| {
+            let jobs = self.github.job_attempts(&row.repo, id)?;
+            Ok(jobs.into_iter().map(Step::from).collect())
+        };
+        let read: Result<_, GitHubError> = passed.into_iter().map(steps).collect();
+        read.map(Usual::of).unwrap_or_else(|error| {
+            tracing::warn!(%error, workflow = %row.workflow, "co daemon: what a deployment takes did not read");
+            Usual::default()
         })
     }
 

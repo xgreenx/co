@@ -7,7 +7,7 @@ use co_core::daemon::Serves as _;
 use co_core::{Body, Conclusion, Deployed, RunRef};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
-use co_messages::underway::{self, Running, Underway};
+use co_messages::underway::{self, Running, Underway, Usual};
 use co_page::deploys::{Ask, Deploy, Stands, StepStands, TaskDeploys};
 
 use crate::day::{Page, at};
@@ -42,6 +42,16 @@ fn running(id: u64, name: &str, started: u32, steps: Vec<underway::Step>) -> Run
         starter: None,
         tasks: BTreeSet::from(["T-0001".to_owned()]),
         steps,
+        usual: Usual::default(),
+    }
+}
+
+/// A step that went on from the second `from` to the second `to` and passed.
+fn passed(name: &str, from: u32, to: u32) -> underway::Step {
+    underway::Step {
+        started: Some(at(from)),
+        ended: Some(at(to)),
+        ..step(name, underway::StepStands::Ended(Conclusion::Success))
     }
 }
 
@@ -122,4 +132,57 @@ fn what_the_page_never_shows_stays_out() {
     let refused = |task: &str| desk.of(task).map_err(|why| why.replace(task, "it"));
     assert!(refused("T-0008").is_err());
     assert_eq!(refused("T-0008"), refused("T-0099"));
+}
+
+/// Two steps take 60 and 100, 120, 200 seconds, with 1,000 of a wait for a person between them in one run.
+/// Break: count that wait, take the mean, or estimate from two runs.
+#[test]
+fn the_time_left_comes_from_the_middle_of_at_least_three_runs_that_passed() {
+    let desk = Desk::open();
+    let run_of = |wait: u32, apply: u32| vec![passed("Plan", 0, 60), passed("Apply", 60 + wait, 60 + wait + apply)];
+    let past = vec![run_of(1_000, 200), run_of(0, 100), run_of(5, 120)];
+    let show = |steps: Vec<underway::Step>, past: &[Vec<underway::Step>]| {
+        let usual = Usual::of(past.to_vec());
+        let one = Running {
+            usual,
+            ..running(3, "The till", 5_000, steps)
+        };
+        desk.route.underway.replace("till push", vec![one]);
+        desk.of("T-0001").expect("the deployments").remove(0)
+    };
+    let goes = |name: &str, from: u32| underway::Step {
+        started: Some(at(from)),
+        ..step(name, underway::StepStands::Goes)
+    };
+    let first = show(vec![goes("Plan", 5_010)], &past);
+    assert_eq!(first.steps[0].ends, Some(at(5_070)));
+    assert_eq!((first.ends, first.of), (Some(at(5_190)), Some(2)));
+    let waits = vec![passed("Plan", 5_010, 5_060), step("Apply", underway::StepStands::Waits)];
+    let waiting = show(waits, &past);
+    assert_eq!((waiting.ends, waiting.steps[1].ends), (None, None));
+    // The first step took 50 seconds here, so 130 of the usual 180 are left when the second begins.
+    let last = show(vec![passed("Plan", 5_010, 5_060), goes("Apply", 9_000)], &past);
+    assert_eq!((last.ends, last.steps[1].ends), (Some(at(9_130)), Some(at(9_120))));
+    let new = show(vec![goes("Plan", 5_010)], &past[..2]);
+    assert_eq!((new.ends, new.of, new.steps[0].ends), (None, None, None));
+}
+
+/// Break: add up steps that went on at the same time, or end the whole before its longest step.
+#[test]
+fn steps_side_by_side_count_once() {
+    let desk = Desk::open();
+    let past = vec![vec![passed("A", 0, 100), passed("B", 50, 160)]; 3];
+    let goes = |name: &str, from: u32| underway::Step {
+        started: Some(at(from)),
+        ..step(name, underway::StepStands::Goes)
+    };
+    let one = Running {
+        usual: Usual::of(past),
+        ..running(3, "The till", 1_000, vec![goes("A", 1_000), goes("B", 1_090)])
+    };
+    desk.route.underway.replace("till push", vec![one]);
+    let found = desk.of("T-0001").expect("the deployments").remove(0);
+    let steps: Vec<_> = found.steps.iter().map(|step| step.ends).collect();
+    assert_eq!(steps, [Some(at(1_100)), Some(at(1_200))]);
+    assert_eq!(found.ends, Some(at(1_200)));
 }

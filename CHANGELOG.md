@@ -33,6 +33,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `wake.toml`: the MCP servers a woken session starts with.
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
 - `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
+- `page.deploys`: a task's deployments that go on, each with its steps, how long each took and when it is expected to end, and the last one that ended.
 - `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
