@@ -7,7 +7,7 @@ use co_core::{Assigned, Blocker, Decision, Learned, Resolved, RouteName, Routed,
 use co_fixtures::tasks::verdict_of;
 use co_store::task::Step;
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{Desk, HOLDS_TOKEN, Outcome, Refused, token};
 
 /// The keys of the triage questions answered yes.
 fn yes(keys: &[&str]) -> BTreeSet<String> {
@@ -24,6 +24,18 @@ impl Desk {
         };
         self.write_to(task_id, role, route)
     }
+}
+
+/// A step whose note holds a credential is not taken. Break: drop the check of the note.
+#[test]
+fn a_note_that_holds_a_credential_takes_no_step() -> Outcome {
+    let desk = Desk::open()?;
+    let fresh = desk.open_task("Steps")?;
+    let note = format!("read with {}", token());
+    let taken = desk.co("manager").step(&fresh, Step::Triage, &note);
+    assert_eq!(taken.refused(), HOLDS_TOKEN);
+    assert_eq!(desk.store().load(&fresh)?.step(), Step::Intake);
+    Ok(())
 }
 
 /// Triage needs route.
