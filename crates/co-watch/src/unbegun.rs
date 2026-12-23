@@ -195,14 +195,6 @@ impl fmt::Display for Doing {
     }
 }
 
-/// Whether the one pull request `ask` links merged or closed.
-fn settled(index: &Index, ask: &Sent) -> bool {
-    PullRequestRef::sole_link(&ask.text).is_some_and(|pr| {
-        let url = pr.to_string();
-        index.tasks().any(|task| task.settled.contains_key(&url))
-    })
-}
-
 /// Whether `text` names a decision of the owner's, `P-` and its number: an ask that does is its reader's alone.
 fn decided(text: &str) -> bool {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
@@ -215,6 +207,16 @@ struct Over {
     ask: Sent,
     /// Whether the member parked it before: it said when it comes back to it.
     kept: bool,
+}
+
+impl Over {
+    /// Whether the one pull request it links merged or closed.
+    fn settled(&self, index: &Index) -> bool {
+        PullRequestRef::sole_link(&self.ask.text).is_some_and(|pr| {
+            let url = pr.to_string();
+            index.tasks().any(|task| task.settled.contains_key(&url))
+        })
+    }
 }
 
 /// The two members of an ask.
@@ -352,7 +354,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
             let (Some(reader), Some(asker)) = (row(&held.0), row(&over.ask.sender)) else {
                 continue;
             };
-            let read = |index: &Index| (settled(index, &over.ask), Review::of(index, &over.ask, &reader.role));
+            let read = |index: &Index| (over.settled(index), Review::of(index, &over.ask, &reader.role));
             let (settled, review) = self.staff.read(|index, _| read(index))?;
             match review.as_ref().and_then(|review| review.turn.as_ref()) {
                 Some(Turn::Ahead) => continue,
