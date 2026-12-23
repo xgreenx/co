@@ -1,6 +1,7 @@
 //! A member's queue: the messages it has not read, the asks it owes an answer and the closed tasks it owes its
 //! answer on what it learned, which it resolves before a forward step, and how it resolves an ask.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use co_core::daemon::Route;
@@ -8,7 +9,7 @@ use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
-use crate::messages::record::{MergeLine, Until, Wake};
+use crate::messages::record::{MergeLine, PrHold, Until, Wake};
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,7 +137,7 @@ pub enum Resolved {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stop {
-    /// `co hold`.
+    /// `co staff hold`, and `co pr hold` of one pull request.
     Hold,
     /// A `changes` verdict.
     Changes,
@@ -180,6 +181,75 @@ impl Route for MergeLinesRoute {
     type Ask = Vec<MessageId>;
     type Answer = Vec<MergeLine>;
     const WRITES: bool = false;
+}
+
+/// `pr.hold`: the caller keeps one pull request from merging, whatever head it is at.
+pub struct HoldRoute;
+
+impl Route for HoldRoute {
+    const NAME: &'static str = "pr.hold";
+    type Ask = HoldPr;
+    type Answer = ();
+}
+
+/// A hold as its member asks it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldPr {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Why it must not merge.
+    pub reason: String,
+}
+
+/// `pr.unhold`: the caller lets a pull request go, a manager for everyone who holds it; answers the holds ended.
+pub struct UnholdRoute;
+
+impl Route for UnholdRoute {
+    const NAME: &'static str = "pr.unhold";
+    type Ask = PullRequestRef;
+    type Answer = Vec<HeldPr>;
+}
+
+/// `pr.holds`: the holds that stand on the pull requests asked.
+pub struct HoldsRoute;
+
+impl Route for HoldsRoute {
+    const NAME: &'static str = "pr.holds";
+    type Ask = Vec<PullRequestRef>;
+    type Answer = Vec<HeldPr>;
+    const WRITES: bool = false;
+}
+
+/// A hold that stands on a pull request, its member by name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPr {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Who holds it.
+    pub by: String,
+    /// Since when.
+    pub at: At,
+    /// Why.
+    pub reason: String,
+}
+
+impl HeldPr {
+    /// `hold`, whose member goes by the name `by`.
+    pub(crate) fn of(hold: &PrHold, by: &str) -> HeldPr {
+        HeldPr {
+            pr: hold.pr.clone(),
+            by: by.to_owned(),
+            at: hold.at,
+            reason: hold.reason.clone(),
+        }
+    }
+}
+
+impl fmt::Display for HeldPr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let HeldPr { pr, by, at, reason } = self;
+        write!(f, "{by} holds {pr} since {at}: {reason}")
+    }
 }
 
 /// `queue.resolve`: resolve one of the caller's asks.

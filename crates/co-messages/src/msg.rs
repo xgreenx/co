@@ -6,6 +6,7 @@ pub mod due;
 pub mod gate;
 pub mod held;
 pub mod notices;
+pub mod pr_hold;
 pub mod prompt;
 pub mod reads;
 pub mod resolve;

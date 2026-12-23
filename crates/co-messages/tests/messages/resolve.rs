@@ -1,4 +1,4 @@
-//! `queue.resolve` and `queue.gate` through their served routes: while a manager's gate stands, each ask
+//! `queue.resolve`, `queue.gate`, `pr.hold` and `pr.unhold` through their served routes: while a manager's gate stands, each ask
 //! logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a park
 //! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask.
 
@@ -29,7 +29,8 @@ use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::queue::{
-    Gate, GateRoute, Gating, Item, Listed, OpenRoute, Owing, Resolve, ResolveRoute, Resolved, ReviewAsk,
+    Gate, GateRoute, Gating, HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, Listed, OpenRoute, Owing, Resolve,
+    ResolveRoute, Resolved, ReviewAsk, UnholdRoute,
 };
 use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::roster::Directory;
@@ -952,6 +953,31 @@ impl Desk {
         Desk::ask::<GateRoute, _>(self.sending.clone(), who, &gate)
     }
 
+    fn hold(&self, who: &'static str, reason: &str) -> Result<(), String> {
+        let hold = HoldPr {
+            pr: PR.parse().expect("a pull request"),
+            reason: reason.to_owned(),
+        };
+        Desk::ask::<HoldRoute, _>(self.sending.clone(), who, &hold)
+    }
+
+    /// Who `who`'s word lets the pull request go for, or why it does not.
+    fn unhold(&self, who: &'static str) -> Result<Vec<String>, String> {
+        let pr = PR.parse().expect("a pull request");
+        let ended = Desk::ask::<UnholdRoute, _>(self.sending.clone(), who, &pr)?;
+        Ok(ended.into_iter().map(|hold| hold.by).collect())
+    }
+
+    /// The holds on the pull request, each by its member and its reason.
+    fn holds(&self) -> Vec<(String, String)> {
+        let prs = vec![PR.parse().expect("a pull request")];
+        let holds = Desk::ask::<HoldsRoute, _>(self.sending.clone(), ME, &prs).expect("the holds");
+        holds
+            .into_iter()
+            .map(|HeldPr { by, reason, .. }| (by, reason))
+            .collect()
+    }
+
     /// `who`'s open items once it read every message to it.
     fn open(&self, who: &'static str) -> Vec<Item> {
         let unread: Vec<MessageId> = self
@@ -1734,4 +1760,58 @@ fn to_lead(item: MessageId, both: bool) -> Resolve {
         notice: both,
         ask: both,
     }
+}
+
+/// `by`'s hold for `reason`, as `pr.holds` names it.
+fn held(by: &str, reason: &str) -> (String, String) {
+    (by.to_owned(), reason.to_owned())
+}
+
+/// Break: let any member end every hold, and a colleague lifts the stop of a finding they never saw; keep the last hold
+/// alone, and the second member's word drops the first one's.
+#[test]
+fn a_pull_request_is_held_until_each_who_holds_it_or_the_manager_lets_it_go() {
+    let desk = Desk::new();
+    desk.hold(ME, "it loses a verdict").expect("a hold");
+    desk.hold(OTHER, "it reads the wrong file").expect("a second member's");
+    desk.hold(ME, "it loses two verdicts").expect("the first one's again");
+    let both = [
+        held("other", "it reads the wrong file"),
+        held("me", "it loses two verdicts"),
+    ];
+    assert_eq!(desk.holds(), both);
+
+    let refused = desk.unhold(LEAD).expect_err("the lead holds nothing");
+    assert!(
+        refused.contains("other holds") && refused.contains("it loses two verdicts"),
+        "{refused}"
+    );
+    assert_eq!(desk.holds(), both);
+
+    assert_eq!(desk.unhold(ME), Ok(vec!["me".to_owned()]));
+    assert_eq!(desk.holds(), [held("other", "it reads the wrong file")]);
+    assert_eq!(desk.unhold(BOSS), Ok(vec!["other".to_owned()]));
+    assert_eq!(desk.holds(), []);
+    let refused = desk.unhold(BOSS).expect_err("nothing is held");
+    assert!(refused.contains("nobody holds"), "{refused}");
+}
+
+/// Break: fold no hold as the log is opened, and a daemon's restart lets every pull request go.
+#[test]
+fn a_hold_outlasts_a_restart() {
+    let desk = Desk::new();
+    desk.hold(ME, "it loses a verdict").expect("a hold");
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
+    let again = Mailroom::open(&desk.folder.path().join("messages")).expect("a reopen");
+    let reasons: Vec<&str> = again.holds(&pr).iter().map(|hold| hold.reason.as_str()).collect();
+    assert_eq!(reasons, ["it loses a verdict"]);
+}
+
+/// Break: take a hold without its reason, and whoever is refused the merge learns nothing.
+#[test]
+fn a_hold_without_a_reason_is_refused() {
+    let desk = Desk::new();
+    let refused = desk.hold(ME, " ").expect_err("no reason");
+    assert!(refused.contains("says why"), "{refused}");
+    assert_eq!(desk.holds(), []);
 }

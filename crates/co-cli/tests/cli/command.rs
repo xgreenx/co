@@ -717,6 +717,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr merge --re M-0001 M-0002",
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",
+                "pr unhold https://github.com/ada/company/pull/9",
             ][..],
         ),
         (QueueCheck::Stop(Stop::Gate), &["msg gate on"][..]),
@@ -727,7 +728,11 @@ fn each_command_meets_the_queue_as_it_says() {
         ),
         (
             QueueCheck::Stop(Stop::Hold),
-            &["staff hold --body-file -", "staff lift --body-file -"][..],
+            &[
+                "staff hold --body-file -",
+                "staff lift --body-file -",
+                "pr hold https://github.com/ada/company/pull/9 --reason r",
+            ][..],
         ),
     ];
     for (check, lines) in table {
