@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Exited, HOST_SESSION, Home, WakeServers};
+use co_core::{Build, Exited, HOST_SESSION, Home, WakeServers};
 use co_session::summon::Summon;
 use co_store::store::Store;
 use co_sys::NewSession;
