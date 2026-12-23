@@ -29,6 +29,7 @@ co-ledger.workspace = true
 # co-memory: the search of `co recall`, and the settings of a member's note.
 co-memory.workspace = true
 co-messages.workspace = true
+co-page.workspace = true
 co-reader.workspace = true
 co-review.workspace = true
 co-roles.workspace = true
