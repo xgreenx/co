@@ -1,6 +1,6 @@
 [package]
 name = "co-store"
-description = "The task store, with one writer per file: the logs, the tasks, roster and ranks folded from them, the board and the review queue over those, the index the daemon looks tasks up in, and the publisher of its commits to origin."
+description = "The task store, with one writer per file: the logs, the tasks and roster folded from them, the board and the review queue over those, the index the daemon looks tasks up in, and the publisher of its commits to origin."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

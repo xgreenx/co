@@ -30,6 +30,7 @@ pub mod power;
 pub mod prs;
 pub mod quote;
 pub mod reminders;
+pub mod request;
 pub mod ring;
 pub mod ringing;
 pub mod runwatch;
