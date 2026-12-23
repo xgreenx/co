@@ -533,12 +533,15 @@ fn a_platform_with_a_trailing_newline_reads_as_other() {
     assert_eq!(lines.len(), 3);
 }
 
-/// A company without a cluster keeps the file and leaves the rows out. Break: ask for `cluster`.
+/// A company without a cluster says so; a file that names none, as one with a misspelt row does, is refused. Break: give
+/// `cluster` a default.
 #[test]
 fn a_source_without_a_cluster_reads() {
     let rows = ALERTS.find("[[cluster]]").expect("the clusters");
-    let before = ALERTS[..rows].parse::<AlertSource>();
-    assert!(before.is_ok(), "{before:?}");
+    let before = &ALERTS[..rows];
+    let none = format!("{before}cluster = []\n").parse::<AlertSource>();
+    assert!(none.is_ok(), "{none:?}");
+    assert!(before.parse::<AlertSource>().is_err());
 }
 
 /// `build/alerts.toml`'s names are matched in Alertmanager's filter as written, so a name is a plain identifier.
