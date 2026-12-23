@@ -760,10 +760,10 @@ pub struct MergeArgs {
     #[arg(long, requires = "url")]
     at: Option<Sha>,
     /// With a link: it is a joint request, which merges by a merge commit. A merge line says so itself.
-    #[arg(long, requires = "url")]
+    #[arg(long)]
     joint: bool,
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
-    #[arg(long, num_args = 1.., conflicts_with_all = ["url", "at", "joint"])]
+    #[arg(long, num_args = 1.., conflicts_with_all = ["url", "at"])]
     re: Vec<MessageId>,
     /// You read what a call without it stopped on: for one PR a call.
     #[arg(long)]
@@ -780,6 +780,14 @@ impl MergeArgs {
             re,
             read,
         } = self;
+        if *joint && !re.is_empty() {
+            let refusal = Refusal::new(
+                "--joint goes with a PR link: a merge line carries the mark itself, sent as `co msg send <manager> \
+                 --merge <PR link> --sha <head> --joint`. For a line sent without it: `co pr merge <PR link> --at <head> \
+                 --joint`.",
+            );
+            return (Vec::new(), vec![refusal]);
+        }
         let named = url.clone().zip(at.clone()).map(|(pr, sha)| MergeRequest {
             pr,
             sha,
