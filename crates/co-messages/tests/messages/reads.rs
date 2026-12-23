@@ -139,6 +139,8 @@ fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     }

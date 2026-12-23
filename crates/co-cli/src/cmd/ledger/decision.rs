@@ -1,4 +1,5 @@
-//! `co decision`: the owner's words on record, for whom each holds and what ends it, and the notes and members a new one
+//! `co decision`: the owner's words on record, for whom each holds and what ends it,
+//! and the notes and members a new one
 //! touches.
 
 mod asked;
@@ -59,17 +60,18 @@ pub enum DecisionCommand {
     Show(DecisionShow),
 }
 
-/// `co decision add`. While one of `--for`, `--rows`, `--ends` and `--replaces` is missing it records nothing, and prints
+/// `co decision add`. While one of `--for`, `--rows`, `--ends` and `--replaces` is
+/// missing it records nothing, and prints
 /// what each asks and the decisions nearest to it.
 #[derive(Debug, Args)]
 #[command(group(ArgGroup::new("words_from").required(true).args(["words", "words_file"])))]
 pub struct DecisionAdd {
     /// When the owner said it: 2026-11-26 or 2026-11-26T23:40Z.
     #[arg(long)]
-    pub said: String,
+    pub said: Said,
     /// file:line; a .tasks/ line must quote the words.
     #[arg(long)]
-    pub source: String,
+    pub source: decisions::Source,
     /// What was decided, in one line, in the words a re-ask would use.
     #[arg(long)]
     pub settles: String,
@@ -174,11 +176,11 @@ impl DecisionAdd {
             }
             let answered = reach.is_some() && self.replaces.is_some();
             let draft = Draft {
-                said: self.said.parse()?,
+                said: self.said,
                 words: words.clone(),
                 settles: self.settles.clone(),
                 task: self.task.as_ref().map(ToString::to_string),
-                source: self.source.parse()?,
+                source: self.source.clone(),
                 supersedes: self.replaces.and_then(Replaces::decision),
                 reach,
             };

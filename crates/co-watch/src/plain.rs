@@ -41,7 +41,8 @@ pub(crate) enum Refused {
 }
 
 impl Plain {
-    /// Opens `path` for reading, adding `flags` to the open. An open that fails on a link, a socket or a pipe is refused
+    /// Opens `path` for reading, adding `flags` to the open. An open that fails on a
+    /// link, a socket or a pipe is refused
     /// for what the path is, not for how the open failed.
     #[cfg(target_os = "macos")]
     pub(crate) fn open(path: &Path, flags: i32) -> Result<Plain, Refused> {

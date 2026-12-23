@@ -127,8 +127,8 @@ impl Hall {
     /// A decision of the task that the owner took on `said`, as the manager gives it.
     fn decision(&self, said: &str, words: &str) -> DecisionAdd {
         DecisionAdd {
-            said: said.to_owned(),
-            source: format!("chat:{}", said.replace('-', "")),
+            said: said.parse().expect("a day"),
+            source: format!("chat:{}", said.replace('-', "")).parse().expect("a place"),
             settles: format!("{said} settles it"),
             task: self.task.parse().ok(),
             reach: ReachFlags {

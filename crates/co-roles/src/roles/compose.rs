@@ -36,8 +36,8 @@ pub struct Member<'m> {
     pub reports: &'m str,
     /// How many runs it may start.
     pub runs: u32,
-    /// What it works on; the task's intake when empty.
-    pub about: &'m str,
+    /// What it works on, else the task's intake.
+    pub about: Option<&'m str>,
     /// The task's pin.
     pub pin: &'m str,
 }
@@ -257,9 +257,9 @@ impl Compose<'_> {
                 role.key, role.brief
             )));
         }
-        let about = match member.about.is_empty() {
-            true => format!("see `.tasks/{}/intake.md`", member.task),
-            false => member.about.to_owned(),
+        let about = match member.about {
+            Some(about) => about.to_owned(),
+            None => format!("see `.tasks/{}/intake.md`", member.task),
         };
         let runs = member.runs.to_string();
         let templates = self.templates();

@@ -121,7 +121,8 @@ impl<'l> Holding<'l> {
         counts
     }
 
-    /// The text of [`PAGE`] for `task`: what holds with the owner's words, the wider ones a line each, and what is over.
+    /// The text of [`PAGE`] for `task`: what holds with the owner's words, the wider
+    /// ones a line each, and what is over.
     pub fn page(&self, task: &Task) -> String {
         let mut page = vec![
             format!("# {OWNER}'s decisions for {} {}", task.id, task.title),

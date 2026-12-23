@@ -87,6 +87,9 @@ pub(crate) struct Resolves {
     /// The session the answer to it goes to, which returns asks parked until its answer; none for a hand, which goes to
     /// the member its address names.
     pub(crate) answers: Option<String>,
+    /// Whether it is the recipient's own message to the sender: an answer to it asks nothing back even where it is no
+    /// open ask.
+    pub(crate) own: bool,
 }
 
 /// A message as it was logged.
@@ -118,9 +121,14 @@ impl Sending {
             Kind::Prompt => Some(Wake::Now),
             // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.
             Kind::Notice if answer => Some(Wake::Ride),
-            Kind::Ask | Kind::Notice | Kind::Offer => None,
+            Kind::Ask | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
         let merge = ask.merge;
+        let asks_back = answer && matches!(ask.kind, Kind::Ask);
+        let follows = resolves
+            .as_ref()
+            .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))
+            .map(|resolves| resolves.id);
         let sent = self.room.append(
             |mailroom| {
                 let holds = resolves
@@ -140,12 +148,14 @@ impl Sending {
                     no_deadline: ask.no_deadline,
                     answer,
                     reply: resolves.map(|resolves| resolves.id),
+                    asks_back,
+                    follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
-                    Some(false) if earlier.is_none() => linked.unlinked(),
+                    Some(false) if earlier.is_none() => linked.unlinked(follows),
                     _ => linked,
                 };
                 match earlier.or_else(|| mailroom.repeated(&draft)) {

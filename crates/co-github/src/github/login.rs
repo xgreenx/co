@@ -21,13 +21,18 @@ static AGENT_LINE: LazyLock<Regex> = pattern!(concat!(
     r"|Approved at [0-9a-f]{7,40} by the [a-z][a-z, -]* agents?\.)$"
 ));
 
-/// A GitHub login in any of its spellings: `app/acme`, `acme[bot]` and the GraphQL `acme` are
-/// one account, and equal. It prints and stores as GitHub spelled it.
+/// A GitHub login. `app/acme` and `acme[bot]` are one app's, and equal; `acme` is a person's, whose name holds neither
+/// a slash nor a bracket. It prints and stores as it was spelled.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Login(String);
 
 impl Login {
+    /// How `gh` starts an app's login.
+    const APP: &str = "app/";
+    /// How the REST API ends it.
+    const BOT: &str = "[bot]";
+
     /// The login of a deleted account.
     pub fn ghost() -> Self {
         Self("ghost".into())
@@ -38,16 +43,24 @@ impl Login {
         Self(APP_LOGIN.into())
     }
 
-    /// The login without case, `app/` or `[bot]`.
-    fn bare(login: &str) -> String {
+    /// Its spelling as an app's, for an answer that names an app `acme` and says beside it that it is one.
+    pub(crate) fn of_app(self) -> Self {
+        match Self::account(&self.0) {
+            (_, true) => self,
+            (_, false) => Self(self.0 + Self::BOT),
+        }
+    }
+
+    /// The name without case, and whether the spelling is an app's.
+    fn account(login: &str) -> (String, bool) {
         let lower = login.to_lowercase();
-        let lower = lower.strip_prefix("app/").unwrap_or(&lower);
-        lower.strip_suffix("[bot]").unwrap_or(lower).to_owned()
+        let name = lower.strip_prefix(Self::APP).or_else(|| lower.strip_suffix(Self::BOT));
+        (name.unwrap_or(&lower).to_owned(), name.is_some())
     }
 
     /// Whether `other` names the same account.
     pub fn same(&self, other: &str) -> bool {
-        Self::bare(&self.0) == Self::bare(other)
+        Self::account(&self.0) == Self::account(other)
     }
 
     /// Whether GitHub named no account.
@@ -86,7 +99,7 @@ impl Eq for Login {}
 
 impl Hash for Login {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        Self::bare(&self.0).hash(state);
+        Self::account(&self.0).hash(state);
     }
 }
 

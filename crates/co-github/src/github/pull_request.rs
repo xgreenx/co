@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use co_core::{AskedMethod, At, PrState, PullRequestRef, Sha, company};
+use indexmap::IndexSet;
 use serde::Deserialize;
 
 use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
@@ -370,6 +371,12 @@ pub struct Ci {
     /// When the first of the failing checks that ran ended: later once a rerun of them fails, the same while more fail
     /// beside it. None when none failed or GitHub gives no time.
     pub failed: Option<At>,
+    /// The name of each check that was cancelled and never failed otherwise: some of `failing`.
+    pub cancelled: Vec<String>,
+    /// The name of each check that has not ended.
+    pub running: Vec<String>,
+    /// The name of each check the base branch's rules require, whether the head runs it or not.
+    pub required: Vec<String>,
     /// Who opened the PR.
     pub opener: Login,
     /// Its head branch.
@@ -383,7 +390,68 @@ pub struct Ci {
     pub passed: Vec<String>,
 }
 
+/// How the checks a head must pass to merge stand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequiredChecks {
+    /// Each passed.
+    Passed,
+    /// These failed.
+    Failed(Vec<String>),
+    /// None failed; these run or have yet to start.
+    Running(Vec<String>),
+    /// The head runs no check at all, and the base branch's rules require these.
+    Absent(Vec<String>),
+}
+
+impl fmt::Display for RequiredChecks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Passed => f.write_str("passed"),
+            Self::Failed(names) => write!(f, "FAILED: {}", names.join(", ")),
+            Self::Running(names) => write!(f, "still running: {}", names.join(", ")),
+            Self::Absent(_) => f.write_str("none at this head"),
+        }
+    }
+}
+
 impl Ci {
+    /// The check a head must pass where its base branch's rules require none.
+    const USUAL: &'static str = "ci";
+
+    /// How the checks the head must pass stand: those the base branch's rules require; where they require none, `ci`,
+    /// or every check of a head that runs no `ci`.
+    pub fn required_checks(&self) -> RequiredChecks {
+        if self.state.is_none() {
+            return RequiredChecks::Absent(self.required.clone());
+        }
+        let run: IndexSet<&String> = [&self.failing, &self.running, &self.passed]
+            .into_iter()
+            .flatten()
+            .collect();
+        let must: Vec<&String> = if self.required.is_empty() {
+            let usual = run.iter().copied().find(|name| *name == Self::USUAL);
+            usual.map_or_else(|| run.into_iter().collect(), |usual| vec![usual])
+        } else {
+            self.required.iter().collect()
+        };
+        let failed = |name: &String| {
+            let ran_again = self.cancelled.contains(name) && self.passed.contains(name);
+            self.failing.contains(name) && !ran_again
+        };
+        let open = |name: &String| self.running.contains(name) || !self.passed.contains(name);
+        let named = |stands: &dyn Fn(&String) -> bool| -> Vec<String> {
+            must.iter()
+                .filter(|name| stands(name))
+                .map(ToString::to_string)
+                .collect()
+        };
+        match (named(&failed), named(&open)) {
+            (failed, _) if !failed.is_empty() => RequiredChecks::Failed(failed),
+            (_, open) if !open.is_empty() => RequiredChecks::Running(open),
+            _ => RequiredChecks::Passed,
+        }
+    }
+
     /// Whether the company opened the PR.
     pub fn ours(&self) -> bool {
         self.opener.opened_by_us()
@@ -511,6 +579,8 @@ pub struct SearchHit {
     pub title: String,
     /// Who opened it.
     pub author: Account,
+    /// The opener's tie to the repository.
+    pub author_association: Association,
     /// When it was opened.
     #[serde(deserialize_with = "Stamp::at")]
     pub created_at: At,
@@ -525,6 +595,13 @@ pub struct SearchHit {
     /// Whether a PR is a draft; false for an issue.
     #[serde(default)]
     pub is_draft: bool,
+}
+
+impl SearchHit {
+    /// Whether one of the repository's own people, the App or the owner opened it.
+    pub fn opened_inside(&self) -> bool {
+        self.author_association.inside() || self.author.login.opened_by_us()
+    }
 }
 
 /// An account as gh's JSON names it.

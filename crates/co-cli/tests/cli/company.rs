@@ -375,7 +375,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
 #[test]
 fn a_take_reads_the_row_s_name_from_every_word_after_the_task() {
     let case = Case::new();
-    let _post = case.daemon();
+    case.daemon();
     case.hire("dev-9", "developer");
     let plan = concat!(
         "| row | owner | files | state |\n|---|---|---|---|\n| **alert: the fee page** | free (developer) | ",
@@ -1645,6 +1645,7 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             to: "local_developer".to_owned(),
             text: format!("{}: recorded: developer {decision} on {URL} at {HEAD}", desk.case.task),
             notice: true,
+            ask: false,
         };
         assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
         assert_eq!(settled(&printed), [SETTLED], "{decision}");

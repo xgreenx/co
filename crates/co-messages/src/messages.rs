@@ -61,6 +61,8 @@ impl WatcherNotice {
             no_deadline: false,
             answer: false,
             reply: None,
+            asks_back: false,
+            follows: None,
             offer: false,
             wake: Some(self.wake),
         }
@@ -124,23 +126,28 @@ impl Sent {
             || directory.holds(MANAGER, &self.sender)
     }
 
-    /// Whether it starts a harness member's turn: an answer never does, so two launchers never forward to each other
-    /// with no person between.
+    /// Whether it starts a harness member's turn: an answer that asks none back never does, so two launchers never
+    /// forward to each other with no person between.
     pub fn summons(&self) -> bool {
-        self.prompts() && !self.answer
+        self.prompts() && !self.closes()
     }
 
-    /// Whether the turn it summons owes its sender a private answer: a notice, a meeting's message, the watcher's and
-    /// the panel's ask none.
+    /// Whether it answers a message of its recipient's and asks nothing back: it closes as it is read.
+    pub fn closes(&self) -> bool {
+        self.follows.is_some() || self.answer && !self.asks_back
+    }
+
+    /// Whether the turn it summons owes its sender a private answer: a notice, an answer that closes, a meeting's
+    /// message, the watcher's and the panel's ask none.
     pub fn asks_answer(&self) -> bool {
-        !self.notice && self.meeting.is_none() && self.sender != WATCHER && self.sender != PANEL
+        !self.notice && !self.closes() && self.meeting.is_none() && self.sender != WATCHER && self.sender != PANEL
     }
 
     /// Whether it is an ask of `member`'s: a message to it from another member that owes a private answer,
-    /// and neither an offer nor an answer. It stays in the member's queue until the member answers it, hands it on or
+    /// and no offer. It stays in the member's queue until the member answers it, hands it on or
     /// parks it.
     pub fn asks(&self, member: &str) -> bool {
-        self.reaches(member) && self.sender != member && self.asks_answer() && !self.offer && !self.answer
+        self.reaches(member) && self.sender != member && self.asks_answer() && !self.offer
     }
 
     /// The message as `co msg inbox` and `co msg show` print it: its head line, its text, and for a meeting's message
@@ -191,11 +198,13 @@ impl Sent {
         self.to.iter().any(|to| to == member)
     }
 
-    /// The draft with no ask to resolve: a message of its own.
-    pub(crate) fn unlinked(self) -> Sent {
+    /// The draft with no ask to resolve: an answer to `follows`, or with none a message of its own.
+    pub(crate) fn unlinked(self, follows: Option<MessageId>) -> Sent {
         Sent {
             answer: false,
             reply: None,
+            asks_back: false,
+            follows,
             ..self
         }
     }
@@ -211,15 +220,10 @@ impl Sent {
             if m.sender == self.sender && m.address == self.address {
                 // `reply` too, unlike Python's: an answer resolves the ask it names, so the same text answering
                 // another ask is no repeat.
-                let same = (&m.text, m.notice, m.no_deadline, m.answer, &m.reply, m.offer)
-                    == (
-                        &self.text,
-                        self.notice,
-                        self.no_deadline,
-                        self.answer,
-                        &self.reply,
-                        self.offer,
-                    );
+                let flags = |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
+                let same = m.text == self.text
+                    && flags(m) == flags(self)
+                    && (m.reply, m.follows) == (self.reply, self.follows);
                 return (same && m.to.iter().all(|to| !answering.contains(to.as_str()))).then_some(m);
             }
             if m.reaches(&self.sender) {

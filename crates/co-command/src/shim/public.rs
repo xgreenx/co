@@ -128,7 +128,8 @@ impl Public {
 
 impl Shim<'_> {
     /// Refuses `call`, a write to the repository `public`, when the search finds something in what it sends or cannot
-    /// run. `input` is the standard input already read, else it is read from `stdin` where the call takes it; either way
+    /// run. `input` is the standard input already read, else it is read from `stdin`
+    /// where the call takes it; either way
     /// gh reads it from its start.
     pub(super) fn screen(
         &self,

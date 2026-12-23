@@ -112,8 +112,8 @@ impl Written {
     /// Whether one of the repository's own people or our App wrote it; not for an author GitHub doesn't name. GitHub
     /// calls our App, through which the members write, no member of the repository.
     pub(crate) fn ours(&self) -> bool {
-        let app = |user: &Author| user.bot() && user.login.is_app();
-        self.author_association.is_some_and(Association::inside) || self.user.as_ref().is_some_and(app)
+        self.author_association.is_some_and(Association::inside)
+            || self.user.as_ref().is_some_and(|user| user.login.is_app())
     }
 }
 

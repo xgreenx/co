@@ -18,7 +18,7 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Login, SearchHit, SearchKind};
+use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
 use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
 use co_ledger::{Day, Signature};
@@ -230,8 +230,8 @@ fn reach(whom: &str, rows: Option<&str>, ends: &str) -> ReachFlags {
 
 fn decision(words: &str) -> DecisionAdd {
     DecisionAdd {
-        said: "2026-11-26".into(),
-        source: "chat:1".into(),
+        said: "2026-11-26".parse().expect("a day"),
+        source: "chat:1".parse().expect("a place"),
         settles: "s".into(),
         task: None,
         reach: reach("company", None, "replaced"),
@@ -278,6 +278,7 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
         author: Account {
             login: Login::from(APP_LOGIN),
         },
+        author_association: Association::Outside,
         created_at: at,
         updated_at: at,
         labels: labels.iter().map(|name| Label { name: (*name).into() }).collect(),
@@ -404,7 +405,7 @@ fn only_the_manager_writes_reminders() -> Outcome {
         RemindCommand::Add(RemindAdd {
             due: day("2026-11-05"),
             text: text.into(),
-            link: String::new(),
+            link: None,
         })
     };
     assert_eq!(
@@ -621,7 +622,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     let reminder = RemindCommand::Add(RemindAdd {
         due: day("2026-10-07"),
         text: "Decide who opens the shop on Monday".into(),
-        link: String::new(),
+        link: None,
     });
     desk.remind("manager", reminder)?;
 
@@ -808,9 +809,9 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     Ok(())
 }
 
-/// A live note answers whoever asks, nearest first, with its roles and its source, before the owner's decisions; its topic
-/// stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at the asker's roles, or
-/// print the decisions first.
+/// A live note answers whoever asks, with its roles and its source: the nearest before the owner's decisions, the others
+/// after them. Its topic stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at
+/// the asker's roles, or print every note first.
 #[test]
 fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
@@ -885,15 +886,11 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         })
         .map_err(Refusal::from)?;
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
-    let notes = printed.strip_prefix("notes of members, nearest first; one that does not answer is no answer:\n");
-    let (answer, decisions) = notes.and_then(|notes| notes.split_once("\n\n")).ok_or("no notes")?;
-    assert!(!decisions.is_empty(), "{printed}");
     let source = "  source: D-004, docs/decisions.md";
-    assert_eq!(
-        answer,
-        format!("N-0001 (manager) {disk}\n{source}\nN-0002 A full disk stops every build.\n{source}"),
-        "the parser's note shares `disk` alone"
-    );
+    let nearest = format!("the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n");
+    let more = format!("\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n");
+    let decisions = printed.strip_prefix(&nearest).and_then(|rest| rest.strip_suffix(&more));
+    assert!(decisions.is_some_and(|text| !text.is_empty()), "{printed}");
     assert!(
         desk.topics("manager")?
             .ends_with("They are about:\n\nbuilds, disk, parser\n")
@@ -907,22 +904,22 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         repo: Some("acme-labs/parser".parse()?),
     };
     let printed = desk.by("manager", |office| about.run(office, &desk.mail))?;
-    let kept = "is no answer:\nN-0005 (manager) [acme-labs/parser] The parser's disk holds its database.\n";
+    let kept = "may not answer:\nN-0005 (manager) [acme-labs/parser] The parser's disk holds its database.\n";
     assert!(printed.contains(kept), "{printed}");
     let resting = desk.recall(&["D-004"], false)?;
     assert!(
-        resting.contains(&format!("is no answer:\nN-0001 (manager) {disk}\n")),
+        resting.contains(&format!("may not answer:\nN-0001 (manager) {disk}\n")),
         "{resting}"
     );
     let lock = desk.recall(&["where does the lock of the lane live"], false)?;
     assert!(
-        lock.contains("is no answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"),
+        lock.contains("may not answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"),
         "{lock}"
     );
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";
     for (unknown, said) in [("kubernetes", again), ("P-0002", "No note names it.")] {
         let printed = desk.recall(&[unknown], false)?;
-        assert!(printed.starts_with(&format!("{said}\n\n")), "{printed}");
+        assert!(printed.ends_with(&format!("\n\n{said}\n")), "{printed}");
     }
     Ok(())
 }
@@ -985,8 +982,8 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
     let desk = Desk::open();
     for settles in [
         "the board ships on Friday?",
-        "which text does the tab show",
-        "May a member merge",
+        "which train stops at the lake",
+        "May a passenger bring a bicycle",
     ] {
         let add = DecisionAdd {
             settles: settles.into(),

@@ -241,6 +241,7 @@ fn a_written_file_is_heard_by_its_path() {
         "sed -i '' s/a/b/ migrations/a.sql",
         "make | tee migrations/a.sql",
         "cp /tmp/a.sql migrations/a.sql",
+        "cp /tmp/a.sql migrations/a.sql > out.txt",
         "python3 - <<'E'\np = 'migrations/a.sql'\nopen(p, 'w').write(open(p).read())\nE",
         "python3 -c \"Path('migrations/a.sql').write_text('x')\"",
     ] {

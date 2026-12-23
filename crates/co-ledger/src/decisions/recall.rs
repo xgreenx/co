@@ -413,8 +413,10 @@ impl Hits {
         self.hits.is_empty()
     }
 
-    /// The best `limit` hits as `co recall` prints them, the decisions first and of those the most local ones, each head
-    /// line ending in its strength, or that none matches; above them, once, that the owner's words decide, when one is a
+    /// The best `limit` hits as `co recall` prints them, the decisions first and of
+    /// those the most local ones, each head
+    /// line ending in its strength, or that none matches; above them, once, that the
+    /// owner's words decide, when one is a
     /// decision that holds. Then the ids of up to `limit` decisions that are over and left out, though they answer the
     /// search as well as the last of the best.
     pub fn text(&self, limit: usize) -> String {
@@ -501,7 +503,8 @@ impl Named {
 }
 
 impl Ledger {
-    /// Decision `id` as its bare id prints it for `asker`: its line and how it stands; all of the owner's words when they run past their first line;
+    /// Decision `id` as its bare id prints it for `asker`: its line and how it stands; all of the owner's words
+    /// when they run past their first line;
     /// the decisions it superseded; then those that superseded it, nearest first, down to the current one. None when
     /// the ledger records no decision `id`.
     fn whole(&self, id: DecisionId, asker: &Asker<'_, impl Tasks + ?Sized>) -> Option<Hit> {
@@ -685,11 +688,13 @@ impl Recall {
     }
 
     /// The records the bare ids name, each whole, then every record that holds a term or a word of one and carries the
-    /// owner's words, best first: the decisions that are over last, then terms as phrases, then words by how few records
+    /// owner's words, best first: the decisions that are over last, then terms as
+    /// phrases, then words by how few records
     /// hold them and how long the record is, then the tier, then the decision nearest to `asker`'s work, then newest.
     /// `units` come in the order ties keep: `docs/decisions.md`, the task files, meetings, then messages and threads. A
     /// quote the ledger records prints as its current decision, at the best rank of any record that holds it, `title`
-    /// naming each decision's task; any other quote prints once, under the best-ranked record that holds it, and a named
+    /// naming each decision's task; any other quote prints once, under the best-ranked
+    /// record that holds it, and a named
     /// record prints once, first.
     pub fn search(
         &self,

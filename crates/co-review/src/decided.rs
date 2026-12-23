@@ -35,7 +35,8 @@ pub fn holding_counts(store: &Store, projects: &Projects) -> Result<BTreeMap<Str
 
 impl Company<'_> {
     /// Prints the page of `task_id`'s decisions as `write` leaves its plan, its log and the ledger, in that write. A
-    /// task no decision touches gets none, and a decision log that does not read leaves the page as it stands: the write
+    /// task no decision touches gets none, and a decision log that does not read leaves
+    /// the page as it stands: the write
     /// matters more.
     pub fn print_decisions(&self, write: &mut Write<'_>, task_id: &str) -> Result<(), CompanyError> {
         let ledger: Ledger = match write.read_log(LOG.folder)?.parse() {
@@ -58,7 +59,8 @@ impl Company<'_> {
     }
 
     /// The decisions a member with the plan rows `lines` follows, a line each: the rows' own and, where the text `fits`
-    /// with them, the whole task's; and how many more there are, with the commands that print them. Empty when there are
+    /// with them, the whole task's; and how many more there are, with the commands that
+    /// print them. Empty when there are
     /// none; a log that does not read is said in their place.
     pub(crate) fn decisions_for(
         &self,

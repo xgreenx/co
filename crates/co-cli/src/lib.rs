@@ -399,7 +399,8 @@ impl<'a> Company<'a> {
         Ok(self.main.get_or_init(|| main).clone())
     }
 
-    /// Whether this binary may open a company's own store. One of the sample's settings is refused: its owner is no word
+    /// Whether this binary may open a company's own store. One of the sample's settings
+    /// is refused: its owner is no word
     /// of that store, so it would read the company's rows wrongly and write wrong ones.
     pub fn serves_one() -> Result<(), Refusal> {
         match SAMPLE {
@@ -624,7 +625,8 @@ pub enum Area {
     /// `next` and `hook-listen`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
-    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`, `thread`, `verdict`, `block`, `resolve` and `run`: task actions.
+    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`,
+    /// `thread`, `verdict`, `block`, `resolve` and `run`: task actions.
     #[command(flatten)]
     Company(CompanyArgs),
     /// The server that answers co's requests on the company store's socket.
@@ -634,7 +636,8 @@ pub enum Area {
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
     Commands(CommandsArgs),
-    /// The settings the services read at their start, each read as they read it, which `co update` asks before a restart.
+    /// The settings the services read at their start, each read as they read it, which
+    /// `co update` asks before a restart.
     #[command(hide = true)]
     Settings(SettingsArgs),
     /// `staff`, `harness` and `join`: members and their sessions.

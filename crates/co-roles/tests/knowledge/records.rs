@@ -4,14 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+use co_fixtures::knowledge::LIB;
 use co_roles::knowledge::{
     Check, Checkout, CheckoutError, Checkouts, Finding, KnowledgeError, Level, Outside, OutsideError, Playbooks,
     PrVerdicts, Scope, Sentence, State, Verdict,
 };
 
 use crate::fixture::{
-    Cite, Findings, LIB, LISTENS, OTHER, Opts, Outcome, PAGES, READS, READS_AGAIN, REPO, Repo, RuleLine, World,
-    outside, record,
+    Cite, Findings, LISTENS, OTHER, Opts, Outcome, PAGES, READS, READS_AGAIN, REPO, Repo, RuleLine, World, outside,
+    record,
 };
 
 #[test]

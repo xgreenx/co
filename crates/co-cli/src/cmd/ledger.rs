@@ -102,8 +102,8 @@ pub struct RemindAdd {
     /// What to do.
     pub text: String,
     /// The issue or PR it is about.
-    #[arg(long, default_value = "")]
-    pub link: String,
+    #[arg(long)]
+    pub link: Option<String>,
 }
 
 /// `co remind move`.
@@ -174,7 +174,7 @@ impl Command for LedgerArgs {
             home: company.home()?,
             config: company.config()?,
             build: company.build(),
-            decisions_md: company.build().path().join("..").join("docs").join("decisions.md"),
+            decisions_md: company.build().decisions_md(),
             now: At::from(company.now()),
         };
         let printed = match self {
@@ -360,8 +360,9 @@ impl Office<'_> {
 }
 
 impl RecallArgs {
-    /// The members' live notes nearest to these terms. Then the records that carry the owner's words on them, best
-    /// first, `limit` of them; with `all`, the caller's mail too, every message to or from it that `daemon` holds.
+    /// The member's live note nearest to these terms. Then the records that carry the owner's words on them, best first,
+    /// `limit` of them; with `all`, the caller's mail too, every message to or from it that `daemon` holds. Then the
+    /// other notes near them.
     pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, LedgerError> {
         let known = Known::of(office.store, office.session, office.home)?;
         if self.topics {
@@ -377,11 +378,12 @@ impl RecallArgs {
         let ledger = Ledger::of(office.store)?;
         let title = |task: &str| titles.get(task).cloned().unwrap_or_default();
         let hits = recall.search(&ledger, &units, title, &office.asker()?);
-        let mut printed = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
-        printed.push_str(&hits.text(self.limit));
+        let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
+        let mut printed = notes.nearest + &hits.text(self.limit);
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);
         }
+        printed.push_str(&notes.rest);
         Ok(printed)
     }
 }
@@ -410,7 +412,7 @@ impl RemindCommand {
             let open = write.read_log(reminders::LOG.folder)?.parse::<Reminders>()?;
             let (said, line, kind) = match self {
                 RemindCommand::Add(add) => {
-                    let (r, line) = open.add(add.due, &add.text, &add.link, office.now)?;
+                    let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;
                     (format!("{} due {}: {}\n", r.id, r.due, r.text), line, "reminder")
                 }
                 RemindCommand::Move(moved) => {

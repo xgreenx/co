@@ -33,7 +33,8 @@ impl Refusals {
     }
 
     /// The calls refused since the last read, oldest first, each with its answer as its error. The first read finds
-    /// none and keeps the transcript's length, and so does one of a transcript that is shorter than what was read. A new
+    /// none and keeps the transcript's length, and so does one of a transcript that is
+    /// shorter than what was read. A new
     /// conversation's first prompt comes before its transcript: nothing is read of it yet.
     pub fn take(&self) -> io::Result<Vec<ToolCall>> {
         let mut file = match File::open(&self.transcript) {
