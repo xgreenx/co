@@ -492,6 +492,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         word: Some(Spoken {
             id: typed,
             sentence: "To dev-1: Yes, red.".into(),
+            way: Way::Inside,
         }),
         ..cart()
     }]);
