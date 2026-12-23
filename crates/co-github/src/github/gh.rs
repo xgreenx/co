@@ -18,7 +18,7 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MERGED, MergeStateRaw, MergedAnswer, MergedBelowRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw,
     SettledRaw, StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
@@ -548,11 +548,7 @@ impl GitHub for Gh {
 
     fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
         let head = head.to_string();
-        let texts = [("owner", repo.owner()), ("name", repo.name()), ("head", head.as_str())];
-        let answer: MergedAnswer = self.api.of(repo).graphql(MERGED, &texts)?;
-        let found = answer
-            .repository
-            .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })?;
+        let found: HistoryAt = self.api.repository(repo, MERGED, &[("head", &head)])?;
         let commits = found.object.ok_or_else(|| GitHubError::NoRef {
             repo: repo.to_owned(),
             refs: head.clone(),
@@ -610,19 +606,7 @@ impl GitHub for Gh {
     /// too.
     fn file_text(&self, repo: &Repo, path: &str, git_ref: &str) -> Result<Option<String>> {
         let at = format!("{git_ref}:{path}");
-        let texts = [
-            ("owner", repo.owner()),
-            ("name", repo.name()),
-            ("ref", git_ref),
-            ("at", &at),
-        ];
-        let mut answer: FileAnswer = self.api.of(repo).graphql(FILE, &texts)?;
-        if answer.repository.is_none() && self.api.app(repo.owner()).is_some() {
-            answer = self.api.holder().graphql(FILE, &texts)?;
-        }
-        let found = answer
-            .repository
-            .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })?;
+        let found: FileAt = self.api.repository(repo, FILE, &[("ref", git_ref), ("at", &at)])?;
         if found.commit.is_none() {
             return Err(GitHubError::NoRef {
                 repo: repo.to_owned(),
