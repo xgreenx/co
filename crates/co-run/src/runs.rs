@@ -212,7 +212,7 @@ impl Runs {
     fn forget(&self, id: u64, now: At) -> Result<(), RunsError> {
         let Seen { entry, state, alive } = self.one(id)?;
         let last = Timestamp::from(entry.ended.or(entry.started).unwrap_or(entry.added));
-        if state.open() || alive || Timestamp::from(now).duration_since(last) < KEPT {
+        if Timestamp::from(now).duration_since(last) < KEPT && (state.open() || alive) {
             return Ok(());
         }
         // Its own file goes last: it is what the folder lists a run by.

@@ -41,7 +41,7 @@ impl RunEnds {
     fn told(&self, seen: &Seen) -> Option<String> {
         let entry = &seen.entry;
         match &seen.state {
-            State::Out { out, .. } if out.by == entry.what.owner => return None,
+            State::Out { out, .. } if out.by.is_empty() => return None,
             State::Ended(End::Released) => return None,
             _ => {}
         }
@@ -73,7 +73,7 @@ impl Duty for RunEnds {
         let (open, over): (Vec<_>, Vec<_>) = self.runs.all()?.into_iter().partition(|seen| seen.state.open());
         let news = |seen: &&Seen| {
             let id = seen.entry.id;
-            told.open.contains(&id) || told.last.is_some_and(|last| id > last)
+            told.last.is_some_and(|last| id > last)
         };
         // Whoever is no member has no address.
         let tells = self.staff.read(|_, roster| {
