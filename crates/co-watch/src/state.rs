@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Home, Replace as _};
+use co_core::{Home, Refusal, Replace as _};
 use co_session::session::SessionId;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,12 @@ pub enum StateError {
         /// Why.
         error: io::Error,
     },
+}
+
+impl From<StateError> for Refusal {
+    fn from(error: StateError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// A state kept in the JSON file at `path`, and the state last saved there.
