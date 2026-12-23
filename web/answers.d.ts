@@ -1,23 +1,30 @@
 // What the daemon's routes answer, field for field.
 
-/** `page.tasks`: the open tasks by orbit, the longest placed first, those on none last. */
-export type Tasks = Task[]
+/** `page.tasks`. What the page may not show is none. */
+export interface Tasks {
+  /** The open tasks by orbit, the longest placed first, those on none last. */
+  tasks: Task[]
+  /** How many tasks are missing or lack a part, since a file can't be read. */
+  unread: number
+}
 
 export interface Task {
   id: string
-  title: string
+  title: string | null
   /** What it is for: its first sentence. */
-  goal?: string
+  goal: string | null
+  step: Step
   /** Its priority; none until somebody has placed it. */
   orbit: Orbit | null
   /** Since when it is on that orbit. */
   placed: string | null
-  step: Step
-  /** How many rows of its plan are done; none without a plan. */
-  filled?: { done: number; all: number }
   rows: Row[]
+  /** How many rows of its plan are done; none for a plan without rows. */
+  filled: { done: number; all: number } | null
   prs: TaskPr[]
+  /** The task's own that hold, the newest first. */
   decisions: Decision[]
+  blockers: Blocker[]
 }
 
 /** A priority. */
@@ -37,25 +44,44 @@ export type Step =
 
 /** An open row of a plan. */
 export interface Row {
-  id: string
+  /** The first word of its label. */
+  id: string | null
+  label: string | null
   owners: string[]
+  /** The role it is free for. */
+  free_for: string | null
+  /** What it waits for. */
+  on_hold: string | null
 }
 
-export interface PrLink {
+/** An open pull request of a task. */
+export interface TaskPr {
   owner: string
   repo: string
   number: number
-}
-
-export interface TaskPr extends PrLink {
+  /** The member who linked it. */
+  registered_by: string | null
   /** Who moves next. */
   move: 'author' | 'reviewers' | 'merge'
+  /** Since when. */
+  since: string
 }
 
 export interface Decision {
   id: string
-  at: string
-  text: string
+  /** The day it was said. */
+  day: string
+  text: string | null
+}
+
+/** An open blocker of a task. */
+export interface Blocker {
+  id: string | null
+  by: string | null
+  what: string | null
+  /** Whom it waits for. */
+  to: string | null
+  since: string
 }
 
 /** `page.waits`: what waits on the owner. */
@@ -64,24 +90,74 @@ export interface Waits {
   blockers: OwnersBlocker[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** How many tasks have a log that cannot be read: more may wait there. */
+  unread: number
 }
 
 /** An item of the owner's list. */
 export interface Item {
   n: number
+  /** Who asks. */
+  by: string | null
   what: string
   recommend: string
   since: string
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** Where its button stands; none for an item that no press ends. */
+  stand?: Stand | null
+}
+
+/** Where a button stands. */
+export type Stand =
+  | ({ is: 'ready' } & Ready)
+  /** Pressed in a list, where it waits for its turn. */
+  | { is: 'listed'; list: number }
+  | { is: 'stopped'; why: string[] }
+  | { is: 'pressed'; at: string; link: string | null }
+  | { is: 'done'; at: string; link: string }
+  | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }
+  /** Pressed, and nothing says what became of it. */
+  | { is: 'unanswered'; at: string; link: string }
+
+/** What can be pressed now. */
+export interface Ready {
+  shown: Shown
+  /** The digest of `shown`: a press on anything that has changed since carries another one. */
+  mark: string
+}
+
+/** All that is read before a press. */
+export interface Shown {
+  /** The button's words. */
+  words: string
+  /** Every part of what the press does. */
+  facts: { name: string; text: string }[]
+  /** What still has to be read, as a red check. */
+  notes: string[]
+  /** The second question, where one press isn't enough. */
+  again: string | null
+}
+
+/** What the page sends. */
+export interface Press {
+  send: 'press'
+  item: number
+  /** The mark of what was read. */
+  mark: string
+  /** Whether the second question had a yes. */
+  again: boolean
 }
 
 /** An open blocker to the owner. */
 export interface OwnersBlocker {
   blocker: { task: string; id: string }
+  /** Who asks. */
+  by: string | null
   what: string
-  recommend: string
+  /** None where its asker recommends none. */
+  recommend: string | null
   since: string
   details?: Details
 }
@@ -130,17 +206,90 @@ export interface Image {
   releases: string[]
 }
 
-/** `page.members` */
-export type Members = Member[]
+/** `page.members`: the standing members, by role then name. */
+export interface Members {
+  members: Member[]
+}
 
 export interface Member {
   name: string
-  role: string
-  working: boolean
-  since: string
-  /** Its last closing sentence and the task it was said for. */
-  said?: { task: string; text: string }
+  role: string | null
+  /** At work; waiting for input; run by wakes alone; without a session; held by its limits. */
+  state: 'working' | 'idle' | 'headless' | 'down' | 'off'
+  /** Since when it works or idles. */
+  since: string | null
 }
+
+/** `page.day`: what happened in the tasks, oldest first. */
+export interface Day {
+  events: Happened[]
+  /** The `since` that goes on where this answer ends; none when it holds the last event. */
+  next: string | null
+  /** How many tasks have a log that cannot be read. */
+  unread: number
+}
+
+/** One event of a task; `by` is none for a session without a name. */
+export type Happened = { at: string; task: string; by: string | null } & (
+  | { kind: 'created' | 'resolved' }
+  | { kind: 'assigned'; to: string | null }
+  | { kind: 'linked'; pr: string }
+  | { kind: 'settled'; pr: string; state: 'open' | 'merged' | 'closed' }
+  | { kind: 'judged'; pr: string | null; decision: 'approve' | 'changes' }
+  | { kind: 'taken'; row: string | null }
+  | { kind: 'stepped'; step: string | null }
+  | { kind: 'moved'; to: Orbit }
+  | { kind: 'blocked'; to: string | null }
+)
+
+/** `msg.traffic`: who waits for whom, and who wrote to whom. */
+export interface Moves {
+  asks: OpenAsk[]
+  messages: Moved[]
+  more: boolean
+}
+
+export interface OpenAsk {
+  id: string
+  since: string
+  from: string
+  to: string
+  read: string | null
+  review: boolean
+  state: 'waiting' | 'parked' | 'old'
+  task: string | null
+}
+
+export interface Moved {
+  id: string
+  at: string
+  from: string
+  to: string[]
+  kind: 'ask' | 'answer' | 'offer'
+  re: string | null
+  task: string | null
+}
+
+/** How a member stands: at work, waiting for `to`, or at rest; `task` is where. */
+export interface Standing {
+  name: string
+  role: string | null
+  state: 'work' | 'wait' | 'rest'
+  task: string | null
+  to: string | null
+}
+
+/**
+ * What happened once: a member flies to a task, one speaks to others or to the owner (null), a task or one of its pull
+ * requests changes. The same event has the same `id` in every answer.
+ */
+export type Act = { id: string; at: string } & (
+  | { act: 'fly'; who: string; task: string }
+  | { act: 'say'; from: string; to: (string | null)[]; what: Moved['kind']; task: string | null }
+  | { act: 'planet'; task: string; what: 'born' | 'stepped' | 'blocked' | 'freed' }
+  | { act: 'planet'; task: string; what: 'moved'; orbit: Orbit }
+  | { act: 'moon'; task: string; pr: string; what: 'linked' | 'approved' | 'returned' | 'open' | 'merged' | 'closed' }
+)
 
 /** `page.follow`: a mark for each part, which moves when the part does. */
 export interface Marks {
@@ -159,6 +308,58 @@ export interface Parts {
   waits?: Waits | null
   members?: Members | null
   versions?: Versions | null
+  roles?: Roles | null
+}
+
+/** `page.roles`: how each role is set up, in the company's order. */
+export interface Roles {
+  roles: RoleSetup[]
+  /** How many could not be read. */
+  unread: number
+}
+
+export interface RoleSetup {
+  id: string
+  title: string
+  description: string | null
+  model: string
+  effort: 'medium' | 'high'
+  tools: string[]
+  /** The skills its prompt names. */
+  skills: string[]
+  /** What it opens, and when. */
+  opens: { when: string; what: string }[]
+  /** The whole prompt, one part for each heading, in order. */
+  prompt: PromptPart[]
+  /** Who holds it now. */
+  members: RoleHolder[]
+  /** The reviews it gives. */
+  reviews: RoleReview[]
+  /** The last change of its prompt. */
+  changed: { at: string; subject: string | null; pr: Pick<TaskPr, 'owner' | 'repo' | 'number'> | null } | null
+}
+
+export interface PromptPart {
+  /** The heading's depth, 1 to 6; 0 for text before the first. */
+  depth: number
+  title: string | null
+  /** Markdown without its heading; none, as the title, for a part that is not shown. */
+  text: string | null
+}
+
+export interface RoleHolder {
+  name: string
+  /** Whether its session runs this very prompt; none when nobody recorded which it runs. */
+  current: boolean | null
+}
+
+export interface RoleReview {
+  /** What asks for it: `always`, or an importance. */
+  asked: string
+  /** Any one of these roles gives it. */
+  any_of: string[]
+  /** The paths that ask for it by themselves. */
+  paths: { repo: string; globs: string[] }[]
 }
 
 /** One way to draw the tasks. */

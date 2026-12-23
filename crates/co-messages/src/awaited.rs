@@ -11,6 +11,7 @@ use co_core::details::{Details, Draft, Say};
 use co_core::{At, PullRequestRef, Refusal, RunRef, TaskId};
 use serde::{Deserialize, Serialize};
 
+use crate::button::{Act, Mark};
 use crate::messages::record::Awaited;
 
 /// The version of the list's JSON line.
@@ -33,6 +34,9 @@ pub struct Item {
     /// What the owner needs to decide on it; none on an old item until a manager fills them in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Details>,
+    /// What its button does; none without a button.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
 }
 
 /// Which blocker: its number counts within its task alone.
@@ -107,6 +111,52 @@ impl fmt::Display for Link {
     }
 }
 
+impl Item {
+    /// Its mark: another one as soon as any part of it is written anew.
+    pub fn mark(&self) -> Result<Mark, serde_json::Error> {
+        Mark::of(self)
+    }
+}
+
+/// A button about something else than what ends its item.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the button is about {button}, and the item ends with {}", .item.as_ref().map_or("nothing".to_owned(), Link::to_string))]
+pub struct OtherLink {
+    /// What the button is about.
+    pub button: Link,
+    /// What ends the item.
+    pub item: Option<Link>,
+}
+
+impl From<OtherLink> for Refusal {
+    fn from(error: OtherLink) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
+impl Link {
+    /// What ends an item once `button`'s act is done: the pull request it merges or approves, or the run it lets go on.
+    /// An act that starts or publishes something ends no item by itself.
+    pub(crate) fn of(button: &Act) -> Option<Link> {
+        match button {
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } => Some(Link::PullRequest(pr.clone())),
+            Act::ApproveRun { run, .. } => Some(Link::Run(run.clone())),
+            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::PublishRelease { .. } => None,
+        }
+    }
+
+    /// Refused when `button` is about something else than `item`, which ends its item.
+    pub(crate) fn fits(item: Option<&Link>, button: &Act) -> Result<(), OtherLink> {
+        match Link::of(button) {
+            Some(button) if Some(&button) != item => Err(OtherLink {
+                button,
+                item: item.cloned(),
+            }),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl From<&Awaited> for Item {
     fn from(item: &Awaited) -> Item {
         Item {
@@ -120,6 +170,7 @@ impl From<&Awaited> for Item {
             },
             since: item.at,
             details: item.details.clone(),
+            button: item.button.clone(),
         }
     }
 }
@@ -177,6 +228,9 @@ pub struct Add {
     /// missing.
     #[serde(default)]
     pub details: Draft,
+    /// What its button does; none for an item without one. A daemon older than buttons refuses an item with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
 }
 
 /// `wait.edit`: a manager writes an item on the owner's list anew, whichever manager added it.
@@ -200,6 +254,9 @@ pub struct Edit {
     pub recommend: Option<Say>,
     /// What the owner needs to decide on it.
     pub details: Draft,
+    /// What its button does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
 }
 
 /// `wait.done`: a manager takes the item with this number off the owner's list, whichever manager added it.

@@ -43,6 +43,13 @@ impl<T> Lenient<T> {
     }
 }
 
+impl<'de, T: Deserialize<'de>> Lenient<T> {
+    /// For `deserialize_with` on an `Option`: the value, none when the field is null or of another shape.
+    pub(crate) fn option<D: Deserializer<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+        Lenient::deserialize(deserializer).map(Lenient::into_option)
+    }
+}
+
 /// A value read only from a JSON object; a list or any other value is refused, where a struct would take a list.
 #[derive(Debug)]
 pub struct Object<T>(pub T);

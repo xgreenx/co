@@ -292,7 +292,7 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(APP_LOGIN),
+            login: Login::from(&*APP_LOGIN),
         },
         author_association: Association::Outside,
         created_at: at,
@@ -694,7 +694,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     );
     desk.github.found.insert(
         (SearchKind::Issues, format!("--label={BLOCKING_LABEL}")),
-        vec![hit(BLOCKING_P0, &[BLOCKING_LABEL, "P0"])?],
+        vec![hit(BLOCKING_P0, &[&BLOCKING_LABEL, "P0"])?],
     );
     let reminder = RemindCommand::Add(RemindAdd {
         due: day("2026-10-07"),
@@ -710,7 +710,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
         board.merge.iter().map(|row| row.url.as_str()).collect::<Vec<_>>(),
         [INFRA]
     );
-    assert_eq!(board.blocking[0].labels, [BLOCKING_LABEL, "P0"]);
+    assert_eq!(board.blocking[0].labels, [&*BLOCKING_LABEL, "P0"]);
     assert_eq!(board.blocking[0].url, BLOCKING_P0);
     assert_eq!(board.reminders[0].text, "Decide who opens the shop on Monday");
 
@@ -741,6 +741,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         link: Some(Link::PullRequest(URL.parse()?)),
         since: NOW.parse()?,
         details: None,
+        button: None,
     };
     desk.mail.listed = Some(vec![item.clone()]);
 

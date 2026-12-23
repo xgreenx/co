@@ -59,7 +59,7 @@ impl Places {
             jobs: Jobs::of(state),
             messages,
             build: Build::at(main.join("build")),
-            history: Store::company_file(main, USAGE_HISTORY_TASK, TaskFile::ApiHistory),
+            history: Store::company_file(main, &USAGE_HISTORY_TASK, TaskFile::ApiHistory),
             kept: state.join("usage"),
         }
     }

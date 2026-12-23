@@ -393,7 +393,7 @@ fn the_roster_of_a_store_is_its_staff_log() {
 fn no_mark_is_read_before_the_first_pass_or_from_a_file_that_is_none() {
     let suite = Suite::open().expect("a folder");
     let mark = RevokesMark::of(&Home::at(suite.root()));
-    assert_eq!(mark.path(), suite.root().join(WORK).join("watcher/revokes-read"));
+    assert_eq!(mark.path(), suite.root().join(&*WORK).join("watcher/revokes-read"));
     assert!(mark.load().is_none());
     fs::create_dir_all(mark.path().parent().expect("its folder")).expect("the watcher's folder");
     for text in [
@@ -534,7 +534,7 @@ fn a_hire_takes_a_free_name_and_a_known_role() {
             "{refused}"
         );
     }
-    for name in ["developer", "manager", OWNER_WORD, OWNER_LOGIN, PANEL, WATCHER] {
+    for name in ["developer", "manager", OWNER_WORD, &*OWNER_LOGIN, &*PANEL, WATCHER] {
         assert_eq!(
             refused("local_a1", name, "developer"),
             format!("{name} is the name of a role, of the owner or of co itself: give the member another")

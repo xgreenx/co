@@ -12,8 +12,11 @@
 )]
 
 pub mod day;
+pub mod follow;
 pub mod link;
+pub mod members;
 mod reader;
 pub mod roles;
 pub mod tasks;
+pub mod waits;
 pub mod wishes;

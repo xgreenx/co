@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, Refusal, pattern};
+use co_core::{Build, ConfigError, Effort, Refusal, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -184,8 +184,9 @@ struct RawCommon {
     read: Vec<Vec<String>>,
 }
 
-/// One role as written.
+/// One role as written. A key it does not name is refused: a misspelt setting would leave the role at its default.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawRole {
     title: Option<String>,
     card: Option<String>,
@@ -199,6 +200,15 @@ struct RawRole {
     layer: String,
     #[serde(default)]
     text: String,
+    // Read here for their types alone; `co_core::Build` gives them to those who use them.
+    #[serde(rename = "every")]
+    _every: Option<String>,
+    #[serde(rename = "effort")]
+    _effort: Option<Effort>,
+    #[serde(rename = "user_servers")]
+    _user_servers: Option<bool>,
+    #[serde(rename = "records")]
+    _records: Option<bool>,
 }
 
 impl RawRole {

@@ -17,7 +17,7 @@ mod words;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use co_core::{Approvals, Refusal};
+use co_core::{Approvals, Refusal, RoleSettings};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use thiserror::Error;
@@ -152,8 +152,8 @@ pub struct Knowledge {
 }
 
 impl Knowledge {
-    /// The records and playbooks under `root`, each file that is none a finding.
-    pub fn load(root: &Path) -> Result<Knowledge, KnowledgeError> {
+    /// The records and playbooks under `root`, each file that is none a finding. `roles` say who may write a record.
+    pub fn load(root: &Path, roles: &BTreeMap<String, RoleSettings>) -> Result<Knowledge, KnowledgeError> {
         let source = Checkout::on_disk(root);
         let Playbooks { books, mut findings } = Playbooks::read(&source)?;
         // A link's text can change in a commit that touches no file here.
@@ -180,10 +180,11 @@ impl Knowledge {
                 }
                 continue;
             }
-            match Record::of(FileText {
+            let file = FileText {
                 path: &rel,
                 text: &text,
-            }) {
+            };
+            match Record::of(file, roles) {
                 Ok(record) => {
                     records.insert(record.id.clone(), record);
                 }

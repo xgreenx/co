@@ -11,7 +11,7 @@ use toml::de::Error as TomlError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::company::OWNER_WORD;
+use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
@@ -19,27 +19,36 @@ use crate::refusal::Refusal;
 use crate::role::MANAGER;
 use crate::subject::Repo;
 
+mod acts;
 mod approvals;
+mod buttons;
 mod guides;
 mod limits;
 mod merge;
 mod notes;
 mod page;
 mod projects;
+mod roles;
 mod routing;
 mod wake;
 
+pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
+pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
+pub use merge::{
+    Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
+};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
 pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError};
 pub use projects::{ProjectName, ProjectNameError, Projects};
+use roles::Roles;
+pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use wake::WakeServers;
@@ -71,6 +80,8 @@ const LIMITS: &str = "limits.toml";
 const RECALL: &str = "recall.toml";
 /// The tool servers of a woken member.
 const WAKE: &str = "wake.toml";
+/// What the acts behind the buttons of the owner's page do.
+const BUTTONS: &str = "buttons.toml";
 /// The issues somebody is told of.
 const ISSUES: &str = "issues.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
@@ -173,7 +184,7 @@ impl Build {
 
     /// The build folder this crate was compiled for: the main checkout's in the binary `co update` installs.
     pub fn compiled() -> Build {
-        Build::at(env!("CO_BUILD"))
+        Build::at(company::tables())
     }
 
     /// The folder itself.
@@ -278,7 +289,7 @@ impl Build {
     /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer
     /// goes out unjudged.
     pub fn unnamed(&self) -> Result<PageList, ConfigError> {
-        Ok(PageList::of(self.toml::<PageFile>(PAGE)?.unnamed))
+        Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
     }
 
     /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
@@ -315,6 +326,21 @@ impl Build {
         }
     }
 
+    /// What the acts behind the buttons of the owner's page do, as `buttons.toml` says; without the file, nothing is
+    /// known of any.
+    pub fn buttons(&self) -> Result<Buttons, ConfigError> {
+        let buttons: Buttons = match self.toml(BUTTONS) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Buttons::default(),
+            read => read?,
+        };
+        match buttons.silent() {
+            true => Err(ConfigError::Empty {
+                place: format!("{BUTTONS}: says"),
+            }),
+            false => Ok(buttons),
+        }
+    }
+
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
         let mut roles: BTreeSet<String> = self.toml::<Roles>("roles.toml")?.role.into_keys().collect();
@@ -330,6 +356,15 @@ impl Build {
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
+            .collect())
+    }
+
+    /// The settings of each role, the manager's too, by role.
+    pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
+        let roles = self.toml::<Roles>("roles.toml")?.role;
+        Ok(roles
+            .into_iter()
+            .map(|(role, prompt)| (role, prompt.settings))
             .collect())
     }
 
@@ -508,19 +543,4 @@ pub struct FieldList {
 struct Issues {
     #[serde(default)]
     watch: Vec<IssueWatch>,
-}
-
-/// `roles.toml`'s role prompts, by role.
-#[derive(Deserialize)]
-struct Roles {
-    role: BTreeMap<String, RolePrompt>,
-}
-
-/// A role prompt: the owner's card, or a company brief, and when the role's weekly run falls due if it has one.
-#[derive(Deserialize)]
-struct RolePrompt {
-    #[serde(default)]
-    brief: Option<String>,
-    #[serde(default)]
-    every: Option<String>,
 }

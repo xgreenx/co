@@ -1,0 +1,329 @@
+//! An act on GitHub that somebody asks for: a merge, an approval, a workflow's start, another attempt of a run, a
+//! release's publication. It is started once, by the account or the program the company names, and what became of it is
+//! read from GitHub, whatever the doer said.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::{GitHubError, MergeMethod};
+
+pub(crate) mod doers;
+pub(crate) mod program;
+mod pull_request;
+
+/// What is done. Each names all that decides what runs, so nothing is looked up or filled in at its start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "does", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Act {
+    /// Merges a pull request.
+    Merge {
+        /// The pull request.
+        pr: PullRequestRef,
+        /// The commit it ends at.
+        head: Sha,
+        /// The branch it goes into, which whoever opened the pull request can change.
+        base: String,
+        /// How its commits land there.
+        how: MergeMethod,
+        /// Whether the owner's approval at `head` goes first.
+        approves: bool,
+    },
+    /// Approves a pull request.
+    Approve {
+        /// The pull request.
+        pr: PullRequestRef,
+        /// The commit it ends at.
+        head: Sha,
+    },
+    /// Starts a workflow on a branch. GitHub starts it on whatever the branch ends at by then.
+    StartWorkflow {
+        /// The repository.
+        repo: Repo,
+        /// The workflow.
+        workflow: WorkflowFile,
+        /// The branch.
+        branch: String,
+        /// The commit the branch ends at.
+        head: Sha,
+        /// The workflow's inputs, by name.
+        inputs: BTreeMap<String, String>,
+    },
+    /// Runs a workflow run once more.
+    Rerun {
+        /// The run.
+        run: RunRef,
+        /// The attempt that ended: a run keeps its number at each.
+        attempt: u32,
+        /// The commit it runs on.
+        head: Sha,
+    },
+    /// Lets a run go on that waits for an approval.
+    ApproveRun {
+        /// The run.
+        run: RunRef,
+        /// The attempt that waits.
+        attempt: u32,
+        /// The environment it waits for.
+        environment: String,
+        /// The commit it runs on.
+        head: Sha,
+    },
+    /// Publishes the draft of a release.
+    PublishRelease {
+        /// The repository.
+        repo: Repo,
+        /// GitHub's number of the draft.
+        release: u64,
+        /// The tag it gets.
+        tag: String,
+        /// The commit the tag names.
+        head: Sha,
+        /// Whether it is marked as not ready for production.
+        prerelease: bool,
+        /// What it says of itself.
+        text: String,
+        /// The digest GitHub gives of each of its files, by name.
+        files: BTreeMap<String, String>,
+    },
+}
+
+/// The file of a workflow in `.github/workflows`: a bare name, so it stays one part of an address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct WorkflowFile(String);
+
+/// A text that is no workflow's file name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("not a workflow's file: letters, digits, `-`, `_` and `.`, ending in `.yml` or `.yaml`")]
+pub struct NotAWorkflowFile;
+
+impl FromStr for WorkflowFile {
+    type Err = NotAWorkflowFile;
+
+    fn from_str(name: &str) -> Result<WorkflowFile, NotAWorkflowFile> {
+        let stem = name.strip_suffix(".yml").or_else(|| name.strip_suffix(".yaml"));
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        match stem {
+            Some(stem) if stem.starts_with(|c: char| c.is_ascii_alphanumeric()) && stem.chars().all(plain) => {
+                Ok(WorkflowFile(name.to_owned()))
+            }
+            _ => Err(NotAWorkflowFile),
+        }
+    }
+}
+
+impl fmt::Display for WorkflowFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for WorkflowFile {
+    type Error = NotAWorkflowFile;
+
+    fn try_from(name: String) -> Result<WorkflowFile, NotAWorkflowFile> {
+        name.parse()
+    }
+}
+
+impl From<WorkflowFile> for String {
+    fn from(file: WorkflowFile) -> String {
+        file.0
+    }
+}
+
+impl Act {
+    /// The act a stored field holds; none for one of another shape, as a newer `co` may write, so that its item still
+    /// reads and has no button. It is for `deserialize_with`.
+    pub fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Act>, D::Error> {
+        Lenient::deserialize(deserializer).map(Lenient::into_option)
+    }
+
+    /// Its kind, which says who does it.
+    pub fn kind(&self) -> Kind {
+        match self {
+            Act::Merge { .. } => Kind::Merge,
+            Act::Approve { .. } | Act::ApproveRun { .. } => Kind::Approve,
+            Act::StartWorkflow { .. } | Act::Rerun { .. } => Kind::Apply,
+            Act::PublishRelease { .. } => Kind::Release,
+        }
+    }
+
+    /// The repository it is done in.
+    pub fn repo(&self) -> &Repo {
+        match self {
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } => &pr.repo,
+            Act::StartWorkflow { repo, .. } | Act::PublishRelease { repo, .. } => repo,
+            Act::Rerun { run, .. } | Act::ApproveRun { run, .. } => &run.repo,
+        }
+    }
+
+    /// The page on GitHub to look at where nothing gave a link to what became of it: the pull request, the run, the
+    /// workflow's runs, the repository's releases.
+    pub fn page(&self) -> String {
+        match self {
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } => pr.to_string(),
+            Act::Rerun { run, .. } | Act::ApproveRun { run, .. } => run.to_string(),
+            Act::StartWorkflow { repo, workflow, .. } => {
+                format!("https://github.com/{repo}/actions/workflows/{workflow}")
+            }
+            Act::PublishRelease { repo, .. } => format!("https://github.com/{repo}/releases"),
+        }
+    }
+
+    /// What is started for it, one after the other: a merge with an approval is two acts, each with a doer of its own.
+    pub fn steps(&self) -> Vec<Act> {
+        match self {
+            Act::Merge {
+                pr,
+                head,
+                base,
+                how,
+                approves: true,
+            } => vec![
+                Act::Approve {
+                    pr: pr.clone(),
+                    head: head.clone(),
+                },
+                Act::Merge {
+                    pr: pr.clone(),
+                    head: head.clone(),
+                    base: base.clone(),
+                    how: *how,
+                    approves: false,
+                },
+            ],
+            act => vec![act.clone()],
+        }
+    }
+}
+
+/// What stood on GitHub before an act's start, which tells its trace from an older one. It is stored with the start, and
+/// a part that an older `co` did not write reads as none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Before {
+    /// When it was read.
+    pub at: At,
+    /// The login GitHub shows for what the doer does; none for a program whose login the company doesn't name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// GitHub's number of the newest one there of what the act makes: a run of the workflow, a review of the pull
+    /// request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<u64>,
+    /// The approvals the run has that waits for one more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<RunApproval>,
+    /// The branch the pull request is merged into.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+/// An answer to a run that waited for an approval.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunApproval {
+    /// The environment it let the run into, or kept it out of.
+    pub environment: String,
+    /// Whose login gave it.
+    pub by: String,
+    /// Whether it was a yes.
+    pub approved: bool,
+}
+
+/// What GitHub shows of an act after its start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Seen {
+    /// It is done.
+    Done {
+        /// The page that shows it.
+        link: Option<String>,
+        /// Whose login GitHub shows for it.
+        by: Option<String>,
+    },
+    /// It started a run, which hasn't ended.
+    Runs {
+        /// The run's page.
+        link: String,
+        /// Whether the run waits for somebody's approval.
+        waits: bool,
+    },
+    /// It is not done.
+    NotDone {
+        /// What stands there instead.
+        why: String,
+    },
+    /// Nobody can tell. It is not started again by itself: a second start may be a second act.
+    Unknown {
+        /// Why.
+        why: String,
+        /// How long it is worth another read; none where none will tell.
+        until: Option<At>,
+    },
+}
+
+/// What GitHub shows of an act on what was there before.
+pub(crate) enum Stood {
+    /// It is done.
+    Done {
+        /// The page that shows it.
+        link: String,
+        /// Whose login GitHub shows for it.
+        by: String,
+    },
+    /// It isn't done and can't be any more, and why.
+    Never(String),
+    /// It isn't done yet; with why it can't be started now, where something stops it.
+    Waits(Option<String>),
+}
+
+/// How a doer ended.
+pub(crate) enum Ended {
+    /// Nothing was started, or GitHub said no, and why.
+    Refused(String),
+    /// Nobody can tell from its end alone, and why.
+    Open(String),
+}
+
+/// Why an act can't be started. Nothing was.
+#[derive(Debug, thiserror::Error)]
+pub enum ActError {
+    /// GitHub shows something else than the act names.
+    #[error("{0}")]
+    Stands(String),
+    /// The account that does it can't sign in.
+    #[error("no sign-in for it: {0}")]
+    SignIn(String),
+    /// No doer can start it, or it is several acts, each with a doer of its own.
+    #[error("no single start does it")]
+    NoStart,
+    /// The company's program for it is not there, or is no plain file of its own account.
+    #[error("{} can't be run: {why}", .file.display())]
+    Program {
+        /// Where it should stand.
+        file: PathBuf,
+        /// What is wrong with it.
+        why: String,
+    },
+    /// GitHub did not say what stands there.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
+}
+
+/// Starts acts and tells what became of them. The caller stores what [`Acting::before`] gives, and only then calls
+/// [`Acting::start`]; after a stop in between it calls [`Acting::seen`], never `start` again.
+pub trait Acting {
+    /// Reads what stands there, and that `doer` can start `act`. It changes nothing.
+    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError>;
+
+    /// Has `doer` start `act` once, then reads what became of it.
+    fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen;
+
+    /// Reads what became of `act`. `link` is the run its start gave, where that was stored.
+    fn seen(&self, act: &Act, before: &Before, link: Option<&str>) -> Seen;
+}
