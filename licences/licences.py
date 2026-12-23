@@ -21,6 +21,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LICENCE = re.compile(r"licen[cs]e|copying|copyright|notice", re.I)
+# Words of the grants themselves: a notice, a list or a licence's bare name holds none of them.
+GRANT = re.compile(
+    r"permission is hereby granted|terms and conditions for use, reproduction|this is free and unencumbered software"
+    r"|boost software license|redistribution and use in source and binary forms|unicode license|cc0 1\.0 universal"
+    r"|freely, subject to the following restrictions",
+    re.I,
+)
 SOURCES = {".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".metal", ".rs", ".s", ".S"}
 NOT_BUILT = {"benches", "examples", "tests"}
 COPYRIGHT = re.compile(r"copyright\s*(?:\(c\)|©|\d{4})|\(c\)\s*\d{4}", re.I)
@@ -141,24 +148,25 @@ def texts(found: list[Crate]) -> dict[Crate, list[str]]:
     errors = [f"{crate} ({crate.repository}): crates.toml accepts no licence '{crate.license}'" for crate in strange]
     for crate in found:
         own, key = crate.texts(), str(crate)
+        covered = any(GRANT.search(re.sub(r"\s+", " ", text)) for text in own)
         listed = key in same_as or key in mit
         same_as_name = same_as.pop(key, None)
         by_mit = key in mit
         mit.discard(key)
-        if own and listed:
+        if covered and listed:
             errors.append(f"{crate}: its package holds a licence text, so its line in crates.toml goes")
-        elif own:
+        elif covered:
             result[crate] = own
         elif by_mit:
-            result[crate] = [crate.mit()]
+            result[crate] = [*own, crate.mit()]
         elif same_as_name:
             other = by_name.get(same_as_name)
             if other and other.repository == crate.repository and other.texts():
-                result[crate] = other.texts()
+                result[crate] = [*own, *other.texts()]
             else:
                 errors.append(f"{crate}: {same_as_name} is no crate of its repository with a licence text")
         else:
-            errors.append(f"{crate} ({crate.license}, {crate.repository}): no licence text in its package")
+            errors.append(f"{crate} ({crate.license}, {crate.repository}): no text of a licence in its package")
     unused = {*same_as, *mit, *(accepted - {crate.license for crate in found})}
     errors += [f"{key}: in crates.toml, but not in the program" for key in sorted(unused)]
     if errors:
