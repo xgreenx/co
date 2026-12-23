@@ -157,7 +157,8 @@ pub enum StoreError {
         /// This store's checkout.
         here: PathBuf,
     },
-    /// The store's work tree is gone from its checkout while git still has its branch or its entry, and a read of a file
+    /// The store's work tree is gone from its checkout while git still has its branch
+    /// or its entry, and a read of a file
     /// never makes it again.
     #[error(
         "the task store {root} is gone, and git still has it. Unless `git worktree list` shows its branch elsewhere, bring it back: \
@@ -839,7 +840,8 @@ impl Store {
         self.root.parent().map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
     }
 
-    /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none. The work tree is made
+    /// Makes the store writable: a plain folder, the branch, or a new branch when
+    /// origin has none. The work tree is made
     /// under the checkout's start lock, so two writers of a new clone make it once.
     fn start(&self) -> Result<(), StoreError> {
         if !self.git {
@@ -1363,7 +1365,8 @@ impl Store {
         }
     }
 
-    /// `task_id` when it is spelt as task folders are (`T-` and at least four digits); else no task. A disk that ignores
+    /// `task_id` when it is spelt as task folders are (`T-` and at least four digits);
+    /// else no task. A disk that ignores
     /// case, the Mac's, opens `t-0001` as T-0001's folder, so a lookup under another spelling would read or write
     /// T-0001 under a name it never had.
     fn spelt<'a>(&self, task_id: &'a str) -> Result<&'a str, StoreError> {

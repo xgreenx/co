@@ -160,7 +160,8 @@ impl Lines {
         None
     }
 
-    /// Counts a failure of the command `call` ran, up to two in a row. The first one that works after two is asked for a
+    /// Counts a failure of the command `call` ran, up to two in a row. The first one
+    /// that works after two is asked for a
     /// note, once per conversation. A command that `table` names as one tried until it works does not count.
     pub fn tried(
         &self,

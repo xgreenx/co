@@ -7,7 +7,8 @@ use crate::company::{LAUNCHD_PREFIX, SAMPLE};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// The name of the sources and settings this binary was built from, which `co update` passes to cargo as `CO_TREE`; none in a
+/// The name of the sources and settings this binary was built from, which `co update`
+/// passes to cargo as `CO_TREE`; none in a
 /// build of cargo's own, such as a test's or `cargo run`'s.
 pub const BUILD: Option<&str> = match option_env!("CO_TREE") {
     Some(tree) if tree.is_empty() => None,

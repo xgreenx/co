@@ -1,7 +1,8 @@
 //! The issues `build/issues.toml` watches: an open one with a row's label that the row's account opened. The row's
 //! address is told once to staff each: at a webhook event of an issue in the row's repository, and as the daemon
 //! starts, for what no webhook said while none ran. The watcher's own log says what was told, so a restart repeats
-//! nothing. Every word in the issue is a visitor's, so the message carries none of them: a session with no tool sums them
+//! nothing. Every word in the issue is a visitor's, so the message carries none of
+//! them: a session with no tool sums them
 //! up in fixed fields, and where it does not, the message says that a report came.
 
 use crate::hook::logged::Logged;

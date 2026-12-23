@@ -86,7 +86,8 @@ impl Note {
 }
 
 impl Notes {
-    /// The live notes that share words with `text`, best first: a word few notes hold counts more than one many hold, and
+    /// The live notes that share words with `text`, best first: a word few notes hold
+    /// counts more than one many hold, and
     /// of two that hold as much the newer stands first.
     pub fn near(&self, text: &str) -> Vec<Near<'_>> {
         let asked = Terms::of(text);
@@ -103,7 +104,8 @@ impl Notes {
     }
 
     /// The live notes that may answer `question`, those nearest by words first: each holds two of its words, since one
-    /// alone, such as `check` or `run`, names no subject, or its only word. Where the question is only ids, each note is
+    /// alone, such as `check` or `run`, names no subject, or its only word. Where the
+    /// question is only ids, each note is
     /// one of them, rests on one or speaks of one.
     pub fn answering(&self, question: &str) -> Vec<&Standing> {
         match Ids::of(question) {
@@ -146,7 +148,8 @@ impl Topics {
         self.0.is_empty()
     }
 
-    /// The topics in the alphabet's order, in at most `room`: where they do not all fit, those with the fewest notes are
+    /// The topics in the alphabet's order, in at most `room`: where they do not all
+    /// fit, those with the fewest notes are
     /// left out and counted at the end.
     pub fn within(&self, mut room: HookRoom) -> String {
         let more = |left: usize| format!(", and {left} more");

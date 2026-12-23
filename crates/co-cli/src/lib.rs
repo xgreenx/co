@@ -373,7 +373,8 @@ impl<'a> Company<'a> {
         Ok(self.main.get_or_init(|| main).clone())
     }
 
-    /// Whether this binary may open a company's own store. One of the sample's settings is refused: its owner is no word
+    /// Whether this binary may open a company's own store. One of the sample's settings
+    /// is refused: its owner is no word
     /// of that store, so it would read the company's rows wrongly and write wrong ones.
     pub fn serves_one() -> Result<(), Refusal> {
         match SAMPLE {
@@ -441,7 +442,8 @@ impl<'a> Company<'a> {
     }
 
     /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation, as
-    /// Python's `process.RECORDS` reads them: `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a
+    /// Python's `process.RECORDS` reads them: `HOME`'s beside a `COMPANY_TASKS` folder,
+    /// else the user database's, which a
     /// command cannot redirect by setting `HOME`.
     pub fn records_home(&self) -> Result<Home, Refusal> {
         match self.copy()? {
@@ -599,7 +601,8 @@ pub enum Area {
     /// `next` and `hook-listen`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
-    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`, `thread`, `verdict`, `block`, `resolve` and `run`: task actions.
+    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`,
+    /// `thread`, `verdict`, `block`, `resolve` and `run`: task actions.
     #[command(flatten)]
     Company(CompanyArgs),
     /// The server that answers co's requests on the company store's socket.

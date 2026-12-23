@@ -156,7 +156,8 @@ pub struct CardRead {
 }
 
 impl CardRead {
-    /// The card read a Read or Bash call makes, if any; a path in a grep or a diff reads no card. A read of a line range
+    /// The card read a Read or Bash call makes, if any; a path in a grep or a diff
+    /// reads no card. A read of a line range
     /// is whole when the range starts at the first line and reaches the card's last, which `cards` counts.
     pub fn of_tool(name: &str, input: &Input, cards: &dyn CardLines) -> Option<CardRead> {
         // A bound past i64 reads as the largest.

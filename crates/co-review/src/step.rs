@@ -208,7 +208,7 @@ impl Company<'_> {
 
     /// `advance` inside `write`, so a command's own writes and the steps they decide land in one commit.
     pub(crate) fn advanced(&self, write: &mut Write<'_>, task_id: &str, seen: &Seen) -> Result<Task, CompanyError> {
-        // An advance writes no verdict, so the status each step leaves asks the carry about no PR (T1's rule).
+        // An advance writes no verdict, so the status each step leaves asks the carry about no PR.
         let writer = Writer {
             session: &self.session,
             routing: &self.config.routing,
@@ -226,7 +226,8 @@ impl Company<'_> {
     /// direct route when none was written, once the route's agreements are in; a PR linked at knowledge or learning
     /// moves the task back to execution. Every linked PR merged or closed, one of them merged, with no row of
     /// `plan.md` open, moves execution through knowledge, whose updates the merged PRs carry, to learning; at learning,
-    /// with no open blocker, the task records who has not said yet what they learned and closes. A standing task stays at execution.
+    /// with no open blocker, the task records who has not said yet what they learned
+    /// and closes. A standing task stays at execution.
     fn decided(&self, write: &Write<'_>, task: &Task, seen: &Seen) -> Result<Option<Body>, CompanyError> {
         let prs: Vec<&str> = task.prs.keys().map(String::as_str).collect();
         for url in &prs {

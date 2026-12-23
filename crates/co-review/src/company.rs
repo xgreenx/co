@@ -291,8 +291,10 @@ impl Company<'_> {
         })
     }
 
-    /// Ends `old`'s place on each open task it manages once `new` manages it too, as when the owner moves the manager to
-    /// another session, and on each closed task whose close left `old` owing its answer on what it learned, whose record then names
+    /// Ends `old`'s place on each open task it manages once `new` manages it too, as
+    /// when the owner moves the manager to
+    /// another session, and on each closed task whose close left `old` owing its answer
+    /// on what it learned, whose record then names
     /// `new` in its place; a line per task. The caller manages every such task, and all of it is checked before the
     /// first write. `old`'s verdicts, threads and PRs stay its own, and the conversations `records` holds for it stay
     /// the task's aliases of it, so the owner's word to it is still read once its process is gone.

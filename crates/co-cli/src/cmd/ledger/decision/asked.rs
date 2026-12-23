@@ -1,4 +1,5 @@
-//! What `co decision add` prints while an answer is missing: the questions, the decisions nearest to the new one, and the
+//! What `co decision add` prints while an answer is missing: the questions, the
+//! decisions nearest to the new one, and the
 //! line to send again.
 
 use std::fmt;

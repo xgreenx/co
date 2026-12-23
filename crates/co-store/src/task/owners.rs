@@ -145,7 +145,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// Whose move the task waits on, from its events alone. An open blocker to the owner holds it; another open blocker
     /// is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
     /// agreement is missing; discovery, planning and knowledge the team leads'; execution each open PR's turn, else
-    /// with no open PR the team leads', naming each open plan row; learning the managers'. Clarification rests but for its open PRs' turns, done rests, and so does a PR only the owner merges,
+    /// with no open PR the team leads', naming each open plan row; learning the managers'. Clarification rests but
+    /// for its open PRs' turns, done rests, and so does a PR only the owner merges,
     /// except a covered one whose manager approve naming the covers is missing, which is the managers' move. A PR rests
     /// too while it is held until a time that has not settled, while it is the open PR whose head is its base, or, once
     /// reviewed or approved, on an outside author. A PR whose GitHub merge state conflicts, is behind or asks for
@@ -331,7 +332,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
 
     /// What keeps GitHub's merge button from working on an approved PR, when its author or nobody can act on it; none
     /// for the merge owner's move, or for [`Merges::owner`] to judge an approval GitHub still needs. A draft is its
-    /// author's to mark ready, whoever merges it; a held one rests before this is asked. A PR whose base is another open
+    /// author's to mark ready, whoever merges it; a held one rests before this is
+    /// asked. A PR whose base is another open
     /// PR's head waits on that PR: merged now, it would land in that PR's branch. GitHub reports BEHIND only where a
     /// branch rule requires an up-to-date branch, the one case a PR merges main. `rebaseable` is false only
     /// for a PR GitHub cannot rebase in a repo that merges by rebase alone, and counts once GitHub has computed the

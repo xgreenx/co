@@ -353,7 +353,8 @@ impl Checkout {
         Ok(pins)
     }
 
-    /// Records that `task` reads `commit` here from now: its lines for earlier pins go, so an earlier pin's export stays
+    /// Records that `task` reads `commit` here from now: its lines for earlier pins go,
+    /// so an earlier pin's export stays
     /// only while another task or member keeps it, and the export of `commit` until the task is released.
     pub fn keep(&self, commit: &str, task: &str) -> Result<(), PersonalityError> {
         if self.keeps_only(commit, task)? {

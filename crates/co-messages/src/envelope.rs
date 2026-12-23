@@ -230,7 +230,8 @@ pub struct Recipient {
     pub session: CompanySession,
     /// Whether its session had a `co msg wait` parked in the daemon as the send was answered. That wait looks at the
     /// message then and ends once it is due, a quiet window later. Only a message that prompts now counts, not one that
-    /// rides with the session's next wake, and from `msg.send` none that the owner's hold, a person's stop or a watcher's
+    /// rides with the session's next wake, and from `msg.send` none that the owner's
+    /// hold, a person's stop or a watcher's
     /// wake keeps from the wait; `co msg send` prints these as `rang the session of …`.
     pub rang: bool,
     /// What the sender reads for a recipient that hears nothing yet, printed as `<name> was <this>`: co-session's

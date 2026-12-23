@@ -549,7 +549,8 @@ impl Daemon {
     }
 
     /// The `watch.github` route: GitHub's events the webhook listener hands on, told as the watcher's notices in
-    /// `room` after a read of GitHub through `gh`, and each linked PR's merge, close or reopening recorded in its tasks.
+    /// `room` after a read of GitHub through `gh`, and each linked PR's merge, close or
+    /// reopening recorded in its tasks.
     /// It reads the tasks and the roster through `staff`, the copy every other route reads.
     fn notices(
         &self,

@@ -55,7 +55,8 @@ pub struct Unread {
     pub unknown: Unknown,
 }
 
-/// A member's next moves, the asks waiting on it, the answers it owes on what it learned, its move PRs red at their head, and the PRs
+/// A member's next moves, the asks waiting on it, the answers it owes on what it
+/// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Next {

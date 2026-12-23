@@ -1187,7 +1187,8 @@ impl Post<'_, '_> {
     /// writer, `gone` an unassign removed, a member busy with an open PR or a taken open row ([`Company::busy`]), and
     /// a member a person stopped or its usage limit paused, naming the row and its take line; a row citing a
     /// decision the owner took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A
-    /// row that reaches nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a
+    /// row that reaches nobody is said in a line. Every idle taker hears each row it
+    /// may take. The plan has landed, so a
     /// failure is only said.
     fn offer_freed(&self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>, out: &mut dyn Write) {
         let offered = self.offers(co, id, planned, gone, out);

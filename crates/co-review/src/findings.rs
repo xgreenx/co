@@ -9,7 +9,8 @@
 //! ```json
 //! {"decision": "changes",
 //!  "read": "whole",
-//!  "findings": [{"where": "build/co/cli.py:120", "text": "…", "trigger": "realistic", "fix": "small", "rule": "RC-21"}],
+//!  "findings": [{"where": "build/co/cli.py:120", "text": "…", "trigger": "realistic",
+//! "fix": "small", "rule": "RC-21"}],
 //!  "components": [{"name": "co verdict's callers", "held": true, "why": "…"}],
 //!  "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": false, "again": 1}]}
 //! ```

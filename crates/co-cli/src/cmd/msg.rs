@@ -133,7 +133,8 @@ impl Desk {
         Ok(Socket::of(&StoreId::of(&self.tasks)?, kind)?)
     }
 
-    /// Runs `msg` against the store's daemon, with the GitHub `github` opens and the merge table `merges` reads where it
+    /// Runs `msg` against the store's daemon, with the GitHub `github` opens and the
+    /// merge table `merges` reads where it
     /// needs them, printing to `out`. `filtered` as [`Mail::filtered`] says.
     pub fn run(
         &self,

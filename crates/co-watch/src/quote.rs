@@ -1,4 +1,5 @@
-//! Text someone else wrote, as a message quotes it: its first lines, cut short, each marked `> `, so nothing in it reads
+//! Text someone else wrote, as a message quotes it: its first lines, cut short, each
+//! marked `> `, so nothing in it reads
 //! as the message's own words.
 
 use std::fmt;

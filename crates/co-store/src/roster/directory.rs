@@ -20,7 +20,8 @@ const QUIET: [(&str, Duration); 1] = [(MANAGER, Duration::from_secs(300))];
 const QUIET_DEFAULT: Duration = Duration::from_secs(60);
 
 /// The company's members, as the tasks and the roster name them. A session that left the staff is no member, whatever
-/// task still names it. That stops a mistake, not a forger: a caller's session is read from Claude Code's records, which
+/// task still names it. That stops a mistake, not a forger: a caller's session is read
+/// from Claude Code's records, which
 /// any process of the same user can write.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
@@ -163,7 +164,8 @@ impl Directory {
     }
 
     /// The members an address names: a standing member's name, a session id, a session name, a role or `manager`;
-    /// refused when none, and for a session that left the staff. The staff's names come first, since an old task row may
+    /// refused when none, and for a session that left the staff. The staff's names come
+    /// first, since an old task row may
     /// hold a name as its session id.
     pub fn resolve(&self, address: &str) -> Result<Vec<String>, Refusal> {
         if let Some(member) = self.standing(address) {

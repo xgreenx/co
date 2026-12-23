@@ -363,7 +363,8 @@ impl Waiting {
 #[derive(Debug)]
 pub(crate) struct Untold;
 
-/// The worker: the staff it reads tasks and the roster through, what its members never take, the GitHub it re-reads, the
+/// The worker: the staff it reads tasks and the roster through, what its members never
+/// take, the GitHub it re-reads, the
 /// parents every `co` process keeps, the `co` a notice names, the log it tells through, the review requests and
 /// the issues it looks for, the member and thing of each notice it told, and the news a failed read or notice left
 /// untold, oldest first.

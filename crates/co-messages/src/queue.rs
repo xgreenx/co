@@ -48,7 +48,8 @@ pub enum Item {
 }
 
 impl Item {
-    /// Whether it keeps the member's turn from ending: an ask or an answer on what it learned that it owes, or an unread message that
+    /// Whether it keeps the member's turn from ending: an ask or an answer on what it
+    /// learned that it owes, or an unread message that
     /// prompts. A line that rides waits for the session's next wake.
     pub fn holds_a_turn(&self) -> bool {
         match self {
@@ -69,7 +70,8 @@ pub struct ReviewAsk {
 
 /// Where the daemon reads which closed tasks a member owes its answer on what it learned.
 pub trait Owing: Send + Sync {
-    /// The closed tasks whose close left the member with session `member` owing its answer on what it learned, not given since.
+    /// The closed tasks whose close left the member with session `member` owing its
+    /// answer on what it learned, not given since.
     fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
 }
 

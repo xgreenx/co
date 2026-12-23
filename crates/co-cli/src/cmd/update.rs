@@ -448,7 +448,8 @@ pub struct Update<'a> {
 
 impl Update<'_> {
     /// Waits for the update before it, then builds the main checkout's tree when no binary names it, turns
-    /// `bin/co-current` to that binary once it serves every command it lists, restarts each job whose marker stands, and removes staging
+    /// `bin/co-current` to that binary once it serves every command it lists, restarts
+    /// each job whose marker stands, and removes staging
     /// copies and, when the link moved, binaries other than the current and the one before. What it did goes to
     /// `out`. What stopped it goes to `err`, then to the managers, and is answered; a job that did not restart is
     /// told of too, while the update stands.

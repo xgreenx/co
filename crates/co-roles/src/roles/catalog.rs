@@ -153,7 +153,8 @@ pub struct Role {
     pub layer: String,
     /// The company's own text of the role, in place of the owner's core and card: `card` then only names his file.
     pub text: String,
-    /// A company brief in place of a personality card: the role is no copy of the owner, and `card` is the brief's name.
+    /// A company brief in place of a personality card: the role is no copy of the
+    /// owner, and `card` is the brief's name.
     pub brief: String,
 }
 

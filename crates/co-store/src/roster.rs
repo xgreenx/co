@@ -332,7 +332,8 @@ impl fmt::Display for Left<'_> {
 }
 
 /// Who is on the staff now: each hire, less each fire, in the order hired; the sessions that left it and were not hired
-/// again; the name each session was last hired under; the hold that stands; the prompts that lifted a hold or a stop; by
+/// again; the name each session was last hired under; the hold that stands; the prompts
+/// that lifted a hold or a stop; by
 /// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not; by name, each
 /// member's pause that stands, and when its last pause ended; and each revoke the watcher read in a member's
 /// conversation.

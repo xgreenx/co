@@ -315,7 +315,8 @@ impl Notes {
     }
 
     /// The note `id` once `by` moved it `to` at `now` because of `because`, and the line that records it.
-    /// Refused when the reason or a reader's topic is empty or holds a credential `approvals` names, or when its text put
+    /// Refused when the reason or a reader's topic is empty or holds a credential
+    /// `approvals` names, or when its text put
     /// right is none a note may have.
     pub fn move_to(
         &self,

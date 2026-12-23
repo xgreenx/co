@@ -1,6 +1,7 @@
 //! The ringer's notices through the daemon. Once a wake ended: the hand-over to its member's session that ran beside
 //! it, and the managers' word of a wake that read more context than a compacted one does. For a live session that sits
-//! idle: the word to go on after a turn its plan's limit ended, and the word to the senders of messages it did not read.
+//! idle: the word to go on after a turn its plan's limit ended, and the word to the
+//! senders of messages it did not read.
 
 use std::time::Duration;
 

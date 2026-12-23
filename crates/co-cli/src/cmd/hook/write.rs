@@ -1,5 +1,7 @@
-//! `hook write`: Claude Code's PreToolUse hook. While `build/memory.toml`'s `[intake]` has `only_way = true`, a call that
-//! writes into the memory folder of a Claude project, `~/.claude/projects/<project>/memory`, is refused with the command
+//! `hook write`: Claude Code's PreToolUse hook. While `build/memory.toml`'s `[intake]`
+//! has `only_way = true`, a call that
+//! writes into the memory folder of a Claude project,
+//! `~/.claude/projects/<project>/memory`, is refused with the command
 //! that takes a note. Reading there stays free. It holds the sessions whose settings run it: the ones started in the
 //! company's checkout and its worktrees.
 //!
