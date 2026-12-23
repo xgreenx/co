@@ -6,6 +6,9 @@ import { clock, el } from './dom.js'
 
 /** Nothing tells a browser outside that its code was typed, so it asks this often while the code lasts. */
 const AGAIN_MS = 3_000
+/** What a passkey signs is good for two minutes: the page asks for another after one. */
+const RENEW_MS = 60_000
+const LASTS_MS = 100_000
 /** The daemon asks a provider before it answers. */
 const ANSWER_MS = 20_000
 /** The address for new proofs. */
@@ -55,8 +58,27 @@ async function send(step, body) {
 }
 
 const joins = () => location.pathname === NEW
-/** @returns {Promise<SignInStart | null>} */
-const start = () => send('start', joins() ? 'join' : 'sign_in')
+
+/** @type {SignInStart | null} */
+let begun = null
+let begunAt = 0
+
+/** What the page needs to ask for proofs, asked for now. @returns {Promise<SignInStart | null>} */
+async function start() {
+  begun = /** @type {SignInStart | null} */ (await send('start', joins() ? 'join' : 'sign_in'))
+  begunAt = Date.now()
+  return begun
+}
+
+/** The same for a click: Safari offers a passkey for the click alone, and no more once the page asked its server. */
+const ready = async () => (begun && Date.now() - begunAt < LASTS_MS ? begun : start())
+
+/** Keeps it young enough for the next click. */
+const renew = () => {
+  if (begun && !document.hidden) void start()
+}
+setInterval(renew, RENEW_MS)
+document.addEventListener('visibilitychange', renew)
 
 /** @param {ProofKind} a @param {ProofKind} b */
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
@@ -119,7 +141,7 @@ async function leave(provider) {
 
 /** Shows a passkey. The browser offers those of this page by itself. @returns {Promise<void>} */
 async function show() {
-  const from = await start()
+  const from = await ready()
   /** @type {CredentialRequestOptions} */
   const options = from ? { publicKey: { challenge: bytes(from.challenge), rpId: location.hostname, userVerification: 'required' } } : {}
   const used = from && /** @type {PublicKeyCredential | null} */ (await navigator.credentials.get(options).catch(() => null))
@@ -135,7 +157,7 @@ async function show() {
  * @returns {Promise<void>}
  */
 async function make() {
-  const from = await start()
+  const from = await ready()
   const user = { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Tasks', displayName: 'Tasks' }
   /** @type {CredentialCreationOptions} */
   const options = from

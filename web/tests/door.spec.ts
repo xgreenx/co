@@ -73,6 +73,20 @@ test('two kinds of proofs sign a new browser in, and the page opens by itself', 
   expect(await page.evaluate(() => [localStorage.getItem('press'), sessionStorage.length])).toEqual([PASS, 0])
 })
 
+// Break: ask the server for what a passkey signs once the button is clicked, and Safari offers none: the click is over.
+test('a passkey is offered with the click, without another question', async ({ company, page }) => {
+  await device(page)
+  company.inside = false
+  let open = true
+  company.door = (step) => (step === 'start' ? (open ? START : undefined) : { is: 'one_more', shown: ['passkey'], until: UNTIL })
+  await company.open()
+  await expect(shows(page, 'Passkey')).toBeVisible()
+  open = false
+  const sent = page.waitForRequest('**/door/passkey')
+  await shows(page, 'Passkey').click()
+  await sent
+})
+
 // Break: send the code on first, and it stands in the address, and in the browser's history, while the answer is out.
 test('the code of a provider leaves the address before anybody is asked', async ({ company, page }) => {
   company.inside = false
