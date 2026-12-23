@@ -1,5 +1,5 @@
 //! The lines of the messages log: a message sent, a read mark, a meeting called and decided, an ask parked, a pull
-//! request an ask waits on settled, the ask gate switched, an item put on the owner's list and taken off it, and the
+//! request an ask waits on settled, the ask gate switched, an item put on the owner's list, written anew and taken off it, and the
 //! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
@@ -8,6 +8,7 @@ use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
 
+use co_core::details::{Details, Say};
 use co_core::{At, PullRequestRef, RunRef, StoreJson};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -374,25 +375,6 @@ pub struct Switch {
     pub at: At,
 }
 
-/// What a manager recommends the owner to answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Recommend {
-    /// Do it.
-    Yes,
-    /// Leave it.
-    No,
-}
-
-impl fmt::Display for Recommend {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Recommend::Yes => "yes",
-            Recommend::No => "no",
-        })
-    }
-}
-
 /// An item a manager put on the owner's list: what waits on the owner now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Awaited {
@@ -405,13 +387,52 @@ pub struct Awaited {
     /// What the owner is asked to do.
     pub what: String,
     /// What the manager recommends.
-    pub recommend: Recommend,
+    pub recommend: Say,
     /// The pull request that ends the item once it merges, closes or gets the owner's approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<PullRequestRef>,
     /// The workflow run that ends the item, for one of no pull request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<AwaitedRun>,
+    /// What the owner needs to decide on it; none on an item added before a new one had to give them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+/// An item of the owner's list as a manager wrote it anew: its number, its adder, its moment and what ends it stay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedEdited {
+    /// The item.
+    pub n: u32,
+    /// The manager's session.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// What the owner is asked to do.
+    pub what: String,
+    /// What the manager recommends.
+    pub recommend: Say,
+    /// What the owner needs to decide on it.
+    pub details: Details,
+}
+
+impl From<Awaited> for Record {
+    /// The kind every `co` that reads the log can take `item` in.
+    fn from(item: Awaited) -> Record {
+        match item.recommend.is_yes_or_no() {
+            true => Record::Awaited(item),
+            false => Record::AwaitedChoice(item),
+        }
+    }
+}
+
+impl AwaitedEdited {
+    /// Writes `item` anew.
+    pub(crate) fn write_on(&self, item: &mut Awaited) {
+        item.what.clone_from(&self.what);
+        item.recommend.clone_from(&self.recommend);
+        item.details = Some(self.details.clone());
+    }
 }
 
 /// A workflow run an item waits on.
@@ -590,6 +611,13 @@ pub enum Record {
     Ungated(Switch),
     /// An item put on the owner's list.
     Awaited(Awaited),
+    /// One whose recommended answer is neither `yes` nor `no`: a `co` that reads only those two in an `awaited` line
+    /// passes over this kind, and its daemon starts.
+    #[serde(rename = "awaited_choice")]
+    AwaitedChoice(Awaited),
+    /// An item on it written anew.
+    #[serde(rename = "awaited_edited")]
+    AwaitedEdited(AwaitedEdited),
     /// An item taken off it.
     #[serde(rename = "awaited_done")]
     AwaitedDone(AwaitedDone),
