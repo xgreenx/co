@@ -214,9 +214,11 @@ impl Ran {
     }
 
     /// `line` with each `$NAME` and `${NAME}` it sets itself, and `home` for `$HOME`, in place; a name set twice reads
-    /// as its last value from there on.
+    /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
+    /// again opens none.
     pub fn with_variables(line: &str, home: &str) -> String {
         let script = Ran::without_heredocs(line);
+        let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
         let mut values = HashMap::from([("HOME".to_owned(), home.to_owned())]);
         let mut whole = String::new();
         let mut from = 0;
@@ -296,6 +298,8 @@ pub struct Script {
     pub commands: String,
     /// Its heredocs, in order.
     pub heredocs: Vec<Heredoc>,
+    /// Whether the end word of one never comes: its operator can be a sign in a text, as in `"1 << n"`.
+    pub unended: bool,
 }
 
 impl From<&str> for Script {
@@ -326,6 +330,7 @@ impl From<&str> for Script {
             script.commands.push_str(text);
             script.commands.push('\n');
         }
+        script.unended = !open.is_empty();
         script.heredocs.extend(open.into_iter().map(|(_, heredoc)| heredoc));
         script
     }

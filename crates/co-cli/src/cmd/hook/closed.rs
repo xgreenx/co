@@ -195,10 +195,13 @@ impl Look<'_> {
         let started = self.folder.clone();
         let named = Ran::all(filled).into_iter().find_map(|ran| self.command(ran));
         let named = named.or_else(|| self.inner(&Text::Line.inner(filled), &started));
-        let named = named.or_else(|| {
-            let heredocs = Script::from(line).heredocs;
-            heredocs.iter().find_map(|heredoc| self.heredoc(heredoc))
-        });
+        let script = Script::from(line);
+        let named = named.or_else(|| script.heredocs.iter().find_map(|heredoc| self.heredoc(heredoc)));
+        if named.is_none() && script.unended {
+            // What stands after the operator may be commands as well as text.
+            let whole = Ran::with_variables(&line.replace("<<", " "), &self.home.to_string_lossy());
+            return self.words(&whole);
+        }
         if named.is_some() || Ran::reads_whole(line) {
             return named;
         }

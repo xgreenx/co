@@ -119,7 +119,7 @@ struct Given {
     command: String,
 }
 
-/// Break: take one way of naming a path out of `Look`.
+/// Breaks: take one way of naming a path out of `Look`, or keep a heredoc's operator in the line that is read again.
 #[test]
 fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
@@ -205,6 +205,8 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "python3 - <<E\nimport os\nopen(os.path.join(os.environ[\"HOME\"], \".vault/a\"))\nE",
         "node -e \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
         "gh pr comment 5 --body-file - <<E\nhi\nE\ncat ~/.vault/a",
+        "cat <<-'E'\nhi\nE\ncat ~/.vault/a",
+        "echo \"1 << n\"\ncat $HOME/.vault/a",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
