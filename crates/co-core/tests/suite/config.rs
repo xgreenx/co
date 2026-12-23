@@ -239,7 +239,8 @@ fn a_change_of_named_paths_asks_for_its_run() {
 }
 
 /// A merge table that leaves a repo without an answer, names an answer or a repo there is none of, or holds a pattern
-/// that matches more than it says, is refused. Break: anchor a pattern before it is read alone.
+/// that matches more than it says, is refused. Break: anchor a pattern before it is read alone, or take an empty
+/// one.
 #[test]
 fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     let folder = TempDir::new().expect("a folder");

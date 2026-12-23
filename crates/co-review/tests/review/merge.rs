@@ -422,45 +422,6 @@ fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
     Ok(())
 }
 
-/// A CI change waits for the owner only when it affects production, a change of who reviews always. Break: drop
-/// `Guarded` from `mergeable`, and a PR that rewrites CI merges without a word.
-#[test]
-fn a_change_of_what_ci_runs_or_who_reviews_stops_the_merge_until_read() -> Outcome {
-    let owner = format!("it waits for {OWNER}'s yes");
-    let (ci, reviewers) = (format!("{owner} if it affects production"), format!("{owner}: "));
-    let desk = Desk::open()?;
-    let (moved, was) = ("docs/ci.yml".to_owned(), ".github/workflows/ci.yml".to_owned());
-    for (files, stops) in [
-        (vec![".github/workflows/ci.yml".to_owned()], Some(&ci)),
-        (vec!["docs/CODEOWNERS".to_owned()], Some(&reviewers)),
-        (vec![".github/CODEOWNERS".to_owned()], Some(&reviewers)),
-        (vec![moved.clone()], Some(&ci)),
-        (vec!["docs/github/CODEOWNERS.md".to_owned()], None),
-    ] {
-        let mut github = github();
-        github.renamed.insert(moved.clone(), was.clone());
-        github.files.insert(URL.to_owned(), files.clone());
-        let merge = |read| {
-            Merge {
-                desk: &desk,
-                github: &github,
-                read,
-            }
-            .by("manager")
-        };
-        if let Some(stop) = stops {
-            let why = merge(false)?.unwrap_err();
-            let told: Vec<&str> = why.lines().filter(|line| line.contains(&owner)).collect();
-            assert!(
-                matches!(told[..], [line] if line.starts_with(stop.as_str())),
-                "{files:?}: {why}"
-            );
-        }
-        assert!(merge(stops.is_some())?.is_ok(), "{files:?}");
-    }
-    Ok(())
-}
-
 #[test]
 fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_read() -> Outcome {
     for (role, sha, read, says) in [

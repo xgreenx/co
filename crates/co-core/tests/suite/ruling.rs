@@ -14,6 +14,37 @@ const SHOP: &str = "overlays/live/shop-api.yaml";
 /// A line of [`SHOP`] that names a version.
 const IMAGE: &str = "  image: registry.example/acme/shop:1.2.3";
 
+/// A table with a path in `never` and `routine`, one in `marked` and `asked`, and one in two rows of `asked`.
+const TWICE: &str = r#"
+opener = { "*" = "app" }
+merger = { "*" = "company", "acme/infra" = "owner" }
+method = { "*" = "rebase" }
+retargeter = { "*" = "app" }
+
+[never]
+"acme/infra" = ["docs/live/**"]
+
+[routine]
+"acme/infra" = ["docs/**"]
+
+[[marked]]
+repos = ["acme-labs/engine"]
+globs = ["docs/**"]
+line = "0x"
+
+[[asked]]
+repos = ["acme-labs/engine"]
+globs = ["docs/**"]
+role = "security-auditor"
+check = "not-critical"
+
+[[asked]]
+repos = ["acme-labs/engine"]
+globs = ["docs/*.md"]
+role = "architect"
+check = "fits"
+"#;
+
 fn table() -> MergeTable {
     let sample = Config::load(&Build::compiled()).expect("the sample loads");
     sample.approvals.merge
@@ -31,11 +62,16 @@ fn edited<'f>(path: &'f str, lines: &[&'f str]) -> Changed<'f> {
 /// Why `files` of `repo` are the owner's while the approvals at the head carry `said`, as `path: rule`; none where
 /// they are the company's.
 fn held(repo: &str, files: &[Changed<'_>], said: &[(&str, &str)]) -> Option<(String, HeldBy)> {
+    held_in(&table(), repo, files, said)
+}
+
+/// [`held`], by `table`.
+fn held_in(table: &MergeTable, repo: &str, files: &[Changed<'_>], said: &[(&str, &str)]) -> Option<(String, HeldBy)> {
     let repo = repo.parse().expect("a repo");
-    match table().ruling(&repo, files, |role, check| said.contains(&(role, check))) {
+    match table.ruling(&repo, files, |role, check| said.contains(&(role, check))) {
         Ruling::Company => None,
         Ruling::Owner(Critical::Path { path, why, .. }) => Some((path, why)),
-        Ruling::Owner(Critical::Unlisted) => panic!("no file is listed"),
+        Ruling::Owner(why) => panic!("no path: {why}"),
     }
 }
 
@@ -59,7 +95,7 @@ fn where_the_owner_merges_every_path_must_be_routine() {
     assert_eq!(held("acme/site", &[till], &[]), unnamed("src/till/pay.ts"));
 }
 
-/// Break: read `never` after `routine`, or pass over an empty list.
+/// Break: pass over `never`, or over an empty list.
 #[test]
 fn a_never_path_and_an_empty_list_are_the_owners_and_the_refusal_says_why() {
     let infra = INFRA.parse().expect("a repo");
@@ -69,6 +105,12 @@ fn a_never_path_and_an_empty_list_are_the_owners_and_the_refusal_says_why() {
     };
     let says = "terraform/README.md: [gate.merge.never] names it (it goes live with the next run)";
     assert_eq!(why.to_string(), says);
+    // Where the company merges too, and beside a row that asks a reviewer.
+    let said = [("security-auditor", "not-critical")];
+    for reviewers in ["CODEOWNERS", ".github/CODEOWNERS"] {
+        let why = held(ENGINE, &[edited(reviewers, &["one"])], &said);
+        assert_eq!(why, Some((reviewers.to_owned(), HeldBy::Never)));
+    }
     for repo in [INFRA, ENGINE] {
         let repo = repo.parse().expect("a repo");
         let ruling = table().ruling(&repo, &[], |_, _| true);
@@ -147,6 +189,47 @@ fn a_marked_line_is_the_owners_and_so_is_one_github_does_not_show() {
         assert_eq!(
             held(ENGINE, slice::from_ref(&file), &[]),
             Some((page.to_owned(), HeldBy::Marked))
+        );
+    }
+}
+
+/// Break: read `routine` before `never` or `asked` before `marked`, or stop at the first `asked` row that lets go.
+#[test]
+fn a_path_two_rows_hold_is_the_owners_until_both_let_it_go() {
+    let table: MergeTable = toml::from_str(TWICE).expect("a merge table");
+    let (audited, fits) = (("security-auditor", "not-critical"), ("architect", "fits"));
+    let both = [audited, fits];
+    let live = "docs/live/shop.md";
+    let why = held_in(&table, INFRA, &[edited(live, &["one"])], &both);
+    assert_eq!(why, Some((live.to_owned(), HeldBy::Never)));
+    let page = "docs/page.md";
+    let why = held_in(&table, ENGINE, &[edited(page, &["to 0x1"])], &both);
+    assert_eq!(why, Some((page.to_owned(), HeldBy::Marked)));
+    let plain = [edited(page, &["one"])];
+    for (said, (role, check)) in [(audited, fits), (fits, audited)] {
+        let asked = HeldBy::Asked {
+            role: role.into(),
+            check: check.into(),
+        };
+        assert_eq!(held_in(&table, ENGINE, &plain, &[said]), Some((page.to_owned(), asked)));
+    }
+    assert_eq!(held_in(&table, ENGINE, &plain, &both), None);
+}
+
+/// Break: pass over a key no rule has, and a misspelt `never` leaves its paths to the company.
+#[test]
+fn every_change_is_the_owners_while_the_table_has_a_key_co_does_not_know() {
+    let table: MergeTable =
+        toml::from_str(&TWICE.replace("[never]", "[nevr]")).expect("the rest of the table still loads");
+    let docs = [edited("docs/live/shop.md", &["one"])];
+    for repo in [INFRA, ENGINE] {
+        let repo = repo.parse().expect("a repo");
+        let Ruling::Owner(why) = table.ruling(&repo, &docs, |_, _| true) else {
+            panic!("the company merges in {repo}");
+        };
+        assert_eq!(
+            why.to_string(),
+            r#"[gate.merge] has a key "nevr" that `co` does not know"#
         );
     }
 }

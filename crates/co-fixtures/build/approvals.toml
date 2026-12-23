@@ -57,6 +57,7 @@ run = "cargo test -p company"
 
 [gate.merge.never]
 "acme/infra" = ["terraform/**"]
+"acme-labs/engine" = ["**/CODEOWNERS"]
 "ada/personality" = ["**"]
 
 # A change of a line that holds `line`, or one whose lines GitHub does not show, is the owner's on these paths.

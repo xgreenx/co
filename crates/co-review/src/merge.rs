@@ -157,49 +157,6 @@ pub struct Attempt<'a> {
     pub merged: Result<MergeMethod, Refusal>,
 }
 
-/// The files a change to which the owner may have to allow first.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Guarded {
-    /// Who reviews: every change waits for the owner's yes.
-    Reviewers,
-    /// What the repo's CI runs: one that affects production does.
-    Ci,
-}
-
-impl Guarded {
-    /// What `path` is of; none for every other file.
-    fn of(path: &str) -> Option<Guarded> {
-        match path.rsplit('/').next() {
-            Some("CODEOWNERS") => Some(Guarded::Reviewers),
-            _ => path.starts_with(".github/").then_some(Guarded::Ci),
-        }
-    }
-
-    /// Why a PR's `files`, by their new and old paths, stop its merge until read: a line for each kind it changes.
-    fn stops(files: &[FileDiff]) -> impl Iterator<Item = String> {
-        [Guarded::Reviewers, Guarded::Ci].into_iter().filter_map(|kind| {
-            let paths: Vec<&str> = files
-                .iter()
-                .flat_map(FileDiff::paths)
-                .filter(|path| Guarded::of(path) == Some(kind))
-                .collect();
-            (!paths.is_empty()).then(|| format!("{kind}: {}", paths.join(", ")))
-        })
-    }
-}
-
-impl Display for Guarded {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "it waits for {OWNER}'s yes")?;
-        match self {
-            Guarded::Reviewers => Ok(()),
-            Guarded::Ci => {
-                f.write_str(" if it affects production: deploys, releases, production credentials or environments")
-            }
-        }
-    }
-}
-
 impl State {
     /// The points of the repo's people a merger answers or reads first: each newer than the last approval, and every
     /// one where no reviewer approved.
@@ -247,8 +204,8 @@ impl State {
         })
     }
 
-    /// What whoever merges reads first, the PR changing `files`.
-    fn unread(&self, files: &[FileDiff]) -> impl Iterator<Item = String> {
+    /// What whoever merges reads first.
+    fn unread(&self) -> impl Iterator<Item = String> {
         let points: String = self
             .open_points()
             .into_iter()
@@ -258,7 +215,7 @@ impl State {
         let objections = self.objections();
         let objections = objections.map(|reviewers| format!("changes asked, with no verdict since: {reviewers}"));
         let owed = [points, objections, self.owed_checks()];
-        owed.into_iter().flatten().chain(Guarded::stops(files))
+        owed.into_iter().flatten()
     }
 
     /// What the checks still owe: the failed ones by name, those billing kept from starting aside, that they failed
@@ -371,11 +328,10 @@ impl Company<'_> {
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
-    /// reviews and files. For good: it is not open or at another head than `state`'s, and then nothing else is told;
+    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told;
     /// it is held back, stacked, or goes into a branch that is not the repo's default; GitHub blocks it; a person's
     /// changes request or the manager's changes at its head stand. To be read, and left out once `request` says it
-    /// was: open points, a reviewer's standing changes, checks that failed or still run, and files whose change the
-    /// owner allows. An error while GitHub has not worked out whether it merges and nothing else stops it for good.
+    /// was: open points, a reviewer's standing changes, and checks that failed or still run. An error while GitHub has not worked out whether it merges and nothing else stops it for good.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -431,8 +387,7 @@ impl Company<'_> {
             )));
         }
         if !read {
-            let files = github.pr_files(pr)?;
-            stops.extend(state.unread(&files).map(|why| Stop::new(StopKind::ToRead, why)));
+            stops.extend(state.unread().map(|why| Stop::new(StopKind::ToRead, why)));
         }
         Ok(stops)
     }

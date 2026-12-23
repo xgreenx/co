@@ -6,6 +6,7 @@ use std::fmt;
 
 use regex::Regex;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use super::{MergeTable, MergedBy};
@@ -51,6 +52,9 @@ pub enum Critical {
     /// Nothing tells what it changes.
     #[error("GitHub does not list every file it changes")]
     Unlisted,
+    /// `[gate.merge]` holds a key none of its rules has, such as a misspelt `never`.
+    #[error("[gate.merge] has a key {0:?} that `co` does not know")]
+    UnknownKey(String),
     /// A path of it.
     #[error("{path}: {why}{}", .reason.as_ref().map(|reason| format!(" ({reason})")).unwrap_or_default())]
     Path {
@@ -194,6 +198,9 @@ struct ReasonRow {
     why: String,
 }
 
+/// The table of `[gate.merge]` that a person reads and `co` does not.
+const BY_HAND: &str = "admin_code";
+
 /// The paths of each repo the owner merges, or leaves to the company.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -203,12 +210,19 @@ pub(super) struct Rulings {
     marked: Vec<MarkedRow>,
     asked: Vec<AskedRow>,
     reasons: Vec<ReasonRow>,
+    /// Every key of `[gate.merge]` that no field takes.
+    #[serde(flatten)]
+    others: BTreeMap<String, IgnoredAny>,
 }
 
 impl MergeTable {
     /// Whose merge a change of `files` in `repo` is, when `said` tells whether an approve of a role at its head carries
-    /// a check. `never` wins over every other row, and a path two rows hold is the owner's until both let it go.
+    /// a check. `never` wins over every other row, and a path two rows hold is the owner's until both let it go. While
+    /// the table has a key `co` does not know, every change is the owner's.
     pub fn ruling(&self, repo: &Repo, files: &[Changed<'_>], said: impl Fn(&str, &str) -> bool) -> Ruling {
+        if let Some(key) = self.rulings.others.keys().find(|key| *key != BY_HAND) {
+            return Ruling::Owner(Critical::UnknownKey(key.clone()));
+        }
         if files.is_empty() {
             return Ruling::Owner(Critical::Unlisted);
         }
