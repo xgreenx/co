@@ -15,6 +15,7 @@ use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MergeLine, MessageId, Record, Sent, Wake};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
+use crate::msg::window::Window;
 
 /// What reads whether a pull request merged or closed: an ask parked until one that has would wait for nothing.
 pub trait Settlements: Send + Sync {
@@ -180,25 +181,37 @@ impl Sending {
             sent.map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))?;
         // Judged with no lock held, and only for a parked wait: a stop is read from the members' transcripts.
         let company = parked.contains(&true).then(|| self.hearing.look());
-        let hears = |member: &CompanySession| {
-            company
+        // When `member`'s parked wait has the message due; none where something but a quiet window keeps it back.
+        let opens = |member: &CompanySession| {
+            let company = company
                 .as_ref()
-                .is_some_and(|company| company.heard(&sent) && !company.kept(member))
+                .filter(|company| company.heard(&sent) && !company.kept(member))?;
+            let window = Window {
+                quiet: company.quiet(member),
+                rushes: |sent: &Sent| company.rushes(sent),
+            };
+            self.room
+                .read(|mailroom| window.due(mailroom.inbox(member.as_str()).unread()))
+                .or(Some(at))
         };
         let unopened = self.unopened(&sent);
         let to = sessions
             .into_iter()
             .zip(parked)
-            .map(|(session, parked)| Recipient {
-                name: MemberName(reach.directory.label(session.as_str()).to_owned()),
-                rang: parked && hears(&session),
-                // A stop is judged only for a parked wait, so none is named here.
-                deaf: reach
-                    .directory
-                    .former
-                    .contains_key(session.as_str())
-                    .then(|| "off the staff: no member reads it".to_owned()),
-                session,
+            .map(|(session, parked)| {
+                let opens = if parked { opens(&session) } else { None };
+                Recipient {
+                    name: MemberName(reach.directory.label(session.as_str()).to_owned()),
+                    rang: opens.is_some_and(|opens| opens <= at),
+                    due: opens.filter(|opens| *opens > at),
+                    // A stop is judged only for a parked wait, so none is named here.
+                    deaf: reach
+                        .directory
+                        .former
+                        .contains_key(session.as_str())
+                        .then(|| "off the staff: no member reads it".to_owned()),
+                    session,
+                }
             })
             .collect();
         Ok(Logged {
