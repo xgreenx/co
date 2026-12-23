@@ -2,6 +2,7 @@
 
 pub mod hearing;
 pub mod managers;
+pub mod routes;
 pub mod staffed;
 
 use std::collections::BTreeMap;
@@ -14,50 +15,30 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked};
-use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
+use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, LauncherRoots, Refusal, SessionRecords, StaffLimits,
-    System, SystemClock, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, Refusal, StaffLimits, System, SystemClock, Unwound,
+    WATCHER,
 };
 use co_github::{Carry, Gh, Known, PrState};
-use co_messages::answer::Served;
-use co_messages::envelope::{
-    EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
-    UnreadRoute, WaitRoute, WhoamiRoute,
-};
-use co_messages::members::{KeptStaff, Staff, Walk};
+use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
-use co_messages::msg::delivered::Deliveries;
-use co_messages::msg::due::Ringing;
-use co_messages::msg::held::HoldNotices;
-use co_messages::msg::notices::{WakeNotices, WatcherSends};
-use co_messages::msg::prompt::Prompting;
-use co_messages::msg::reads::Reading;
-use co_messages::msg::stands::Standing;
-use co_messages::msg::wait::Wait;
-use co_messages::msg::whoami::Whoami;
-use co_messages::queue::{GateRoute, OpenRoute, QueueCheck, ResolveRoute};
-use co_messages::send::Sending;
-use co_messages::server::{Limits, Server};
+use co_messages::msg::notices::WatcherSends;
+use co_messages::queue::QueueCheck;
+use co_messages::server::Server;
 use co_reader::{ReaderToml, ReportReader};
-use co_review::company::{Company, CompanyError};
-use co_review::decided::holding_counts;
+use co_review::company::Company;
 use co_review::step::Seen;
 use co_session::conversation::Reads;
-use co_staff::harness::Launchers;
-use co_staff::staff::Standings;
-use co_staff::wake::COMPACT_WINDOW;
-use co_store::board::Boards;
 use co_store::publish::{LOG, Spawn};
-use co_store::queue::Queues;
 use co_store::roster::Session;
 use co_store::store::{Store, Writers};
 use co_store::task::Task;
@@ -70,13 +51,9 @@ use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
-use co_watch::hook::{
-    Arrivals, GitHubPorts, GitHubSettlements, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked,
-    Wakeable,
-};
+use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
 use co_watch::notesources::NoteSources;
 use co_watch::power::{Pmset, Power};
-use co_watch::prs::Prs;
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
 use co_watch::runwatch::{Runs, Watched};
@@ -86,7 +63,7 @@ use co_watch::weekly::WeeklyRuns;
 
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
-use managers::Managers;
+use routes::Routes;
 use staffed::StoreStaffed;
 
 use crate::{Checked, Command as CliCommand, Context};
@@ -357,7 +334,8 @@ impl Daemon {
         )));
         let kept = Arc::new(KeptStaff::of(self.store.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
-        let (server, hearing) = self.server(&room, &tally, &kept, arriving)?;
+        let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept))?;
+        let server = routes.server(Arc::clone(&tally), arriving)?;
         let duties = self.duties(&room, kept)?;
         let listener = self.listener()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
@@ -372,7 +350,7 @@ impl Daemon {
             socket: self.socket(),
             writer,
             duties,
-            hearing,
+            hearing: routes.hearing(),
             reads: self.reads(),
             tally,
             missed: self.missed(arrived),
@@ -404,148 +382,6 @@ impl Daemon {
             );
             Reads::default()
         })
-    }
-
-    /// Every route's handler over one room, and the judgements of members' stops among them.
-    fn server(
-        &self,
-        room: &Arc<Room>,
-        tally: &Arc<Tally>,
-        kept: &Arc<KeptStaff>,
-        arrived: SyncSender<()>,
-    ) -> Result<(Server, Arc<StoreHearing>), Refusal> {
-        let clock = Arc::new(SystemClock);
-        let github = self.github();
-        let kept = Arc::clone(kept);
-        let notices = self.notices(room, Arc::clone(&kept), Arc::clone(&github), clock.clone())?;
-        let prs = Arc::new(Prs::of(Arc::clone(&kept), Arc::clone(&github), clock.clone()));
-        let staff: Arc<dyn Staff> = kept.clone();
-        let callers = SessionRecords(self.home.claude_sessions())
-            .with_launchers(LauncherRoots::of(&self.home, Arc::new(System::default())));
-        let identify = Arc::new(Walk::of(callers, Arc::clone(&staff), clock.clone()));
-        let deliveries = Arc::new(Deliveries::open(
-            self.home.state_dir(&self.id).join(Deliveries::FILE),
-            self.home.claude_sessions().with_file_name("projects"),
-        ));
-        let reading = Reading {
-            room: Arc::clone(room),
-            staff: Arc::clone(&staff),
-            owing: kept.clone(),
-            deliveries: Arc::clone(&deliveries),
-            clock: clock.clone(),
-        };
-        let ringing = Ringing {
-            room: Arc::clone(room),
-            staff: Arc::clone(&staff),
-            clock: clock.clone(),
-        };
-        let wake_notices = WakeNotices {
-            room: Arc::clone(room),
-            staff: Arc::clone(&staff),
-            clock: clock.clone(),
-            compact: COMPACT_WINDOW,
-            store: self.store.clone(),
-            publish_log: self.home.state_dir(&self.id).join(LOG),
-            told: Arc::default(),
-        };
-        let hearing = Arc::new(StoreHearing::of(&self.home, kept, clock.clone()).keeping(self.saved_reads()));
-        let wait = Wait::new(
-            Arc::clone(room),
-            hearing.clone(),
-            Arc::clone(&deliveries),
-            clock.clone(),
-        );
-        let prompting = Prompting {
-            room: Arc::clone(room),
-            staff: Arc::clone(&staff),
-            hearing: hearing.clone(),
-            deliveries,
-            clock: clock.clone(),
-        };
-        let standing = Standing {
-            store: self.store.clone(),
-            stops: hearing.clone(),
-        };
-        let held = HoldNotices {
-            room: Arc::clone(room),
-            staff: Arc::clone(&staff),
-            store: self.store.clone(),
-            present: hearing.clone(),
-            clock: clock.clone(),
-            turn: Mutex::new(()),
-        };
-        let limits = Arc::new(self.limits()?);
-        let build = self.build.clone();
-        let boards = Boards {
-            store: self.store.clone(),
-            github: github.clone(),
-            publish_log: self.home.state_dir(&self.id).join(LOG),
-            limits: StaffLimits::clone(&limits),
-            decisions: Box::new(move |store| {
-                let counts = build.projects().map_err(CompanyError::from);
-                let counts = counts.and_then(|projects| holding_counts(store, &projects));
-                counts.unwrap_or_else(|error| {
-                    tracing::warn!(%error, "co daemon: the board shows no count of decisions");
-                    BTreeMap::new()
-                })
-            }),
-        };
-        let queues = Queues {
-            store: self.store.clone(),
-            github: github.clone(),
-            known: Known::home(&self.home),
-            limits: StaffLimits::clone(&limits),
-        };
-        let standings = Standings {
-            store: self.store.clone(),
-            room: Arc::clone(room),
-            records: SessionRecords(self.home.claude_sessions()),
-            wakes: Wakes::of(&self.home),
-            launchers: Launchers::of(&self.home),
-            limits: StaffLimits::clone(&limits),
-        };
-        let sending = Sending {
-            room: Arc::clone(room),
-            staff,
-            secrets: Arc::new(self.config.approvals.clone()),
-            settlements: Arc::new(GitHubSettlements(github)),
-            hearing: hearing.clone(),
-            clock,
-            limits,
-        };
-        let managers = Managers::of(&sending, &self.home, &self.home.state_dir(&self.id));
-        let handlers: [Arc<dyn Handler>; 24] = [
-            Arc::new(Served::<WhoamiRoute, _>::of(Whoami, identify.clone())),
-            Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
-            Arc::new(Served::<PromptRoute, _>::of(prompting.clone(), identify.clone())),
-            Arc::new(Served::<PostRoute, _>::of(prompting, identify.clone())),
-            Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),
-            Arc::new(Served::<HeldRoute, _>::of(held, identify.clone())),
-            Arc::new(Served::<SendRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<GateRoute, _>::of(sending, identify.clone())),
-            Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<UnreadRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<OpenRoute, _>::of(reading, identify)),
-            Arc::new(ringing),
-            Arc::new(Arrivals {
-                route: notices,
-                prs: prs.clone(),
-                arrived,
-            }),
-            prs,
-            Arc::new(wake_notices),
-            Arc::new(boards),
-            Arc::new(queues),
-            Arc::new(standings),
-            Arc::new(managers),
-            tally.clone(),
-        ];
-        let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        Ok((server, hearing))
     }
 
     /// The `watch.github` route: GitHub's events the webhook listener hands on, told as the watcher's notices in
