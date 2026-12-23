@@ -453,9 +453,10 @@ impl<'a> Carry<'a> {
         self.read
             .bases
             .extend(read.into_iter().map(|(pr, base)| (pr, (at, base))));
-        base.ok_or_else(|| GitHubError::NoRef {
-            repo: pr.repo.clone(),
-            refs: format!("pull request {}", pr.number),
+        // GitHub also names none to a login that does not see the repository, and in a part of an answer.
+        base.ok_or_else(|| GitHubError::Failed {
+            command: "gh api graphql".to_owned(),
+            stderr: format!("GitHub names no base of {pr}"),
         })
     }
 
