@@ -248,11 +248,21 @@ impl WriteHook {
             (None, Ok(_)) => changed,
             (None, Err(why)) => {
                 goes_on(&why);
-                changed.or_else(|| {
-                    Some(Decision::Told {
+                let told = format!("No command is checked for closed paths: {why}. Tell your lead.");
+                Some(match changed {
+                    Some(Decision::Changed {
+                        hook_event_name,
+                        updated_input,
+                        additional_context,
+                    }) => Decision::Changed {
+                        hook_event_name,
+                        updated_input,
+                        additional_context: format!("{additional_context} {told}"),
+                    },
+                    _ => Decision::Told {
                         hook_event_name: Event::PreToolUse,
-                        additional_context: format!("No command is checked for closed paths: {why}. Tell your lead."),
-                    })
+                        additional_context: told,
+                    },
                 })
             }
         };

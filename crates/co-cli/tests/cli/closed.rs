@@ -36,6 +36,7 @@ impl Desk {
         for folder in [".git", ".claude", "build", "ledger"] {
             fs::create_dir(desk.main.path().join(folder))?;
         }
+        fs::write(desk.main.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
         fs::write(desk.main.path().join(".claude/settings.json"), settings)?;
         desk.switch("closed = true\n")?;
         let hired = Change::Hired {
@@ -260,5 +261,20 @@ fn settings_that_do_not_read_are_told() -> Outcome {
     assert_eq!(answer.permission_decision, None);
     let told = answer.additional_context.ok_or("no word to the member")?;
     assert!(told.starts_with("No command is checked for closed paths: "), "{told}");
+    assert!(told.contains("/.claude/settings.json: "), "{told}");
+
+    desk.switch("closed = true\non = true\nmembers = [\"dry-developer\"]\n")?;
+    let answer = desk.answer("git show $REV:crates/a.rs")?.ok_or("nothing said")?;
+    assert!(answer.updated_input.is_some());
+    let told = answer.additional_context.ok_or("no word to the member")?;
+    assert!(
+        told.contains("zsh would have misread") && told.contains("No command is checked"),
+        "{told}"
+    );
+
+    desk.switch("closed = maybe")?;
+    let answer = desk.answer("ls")?.ok_or("nothing said")?;
+    let told = answer.additional_context.ok_or("no word to the member")?;
+    assert!(told.contains("shell.toml"), "{told}");
     Ok(())
 }
