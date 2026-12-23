@@ -11,7 +11,7 @@ use toml::de::Error as TomlError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::company::OWNER_WORD;
+use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
@@ -185,7 +185,7 @@ impl Build {
 
     /// The build folder this crate was compiled for: the main checkout's in the binary `co update` installs.
     pub fn compiled() -> Build {
-        Build::at(env!("CO_BUILD"))
+        Build::at(company::tables())
     }
 
     /// The folder itself.

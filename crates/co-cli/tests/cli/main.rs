@@ -30,6 +30,7 @@ mod resumer;
 mod ring;
 mod roles;
 mod run;
+mod settings;
 mod shims;
 mod staff;
 mod stand_in;
