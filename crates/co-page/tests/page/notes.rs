@@ -13,7 +13,7 @@ use co_ledger::notes::{
 use co_page::notes::{Learned, LiveNotes};
 use co_store::store::{CURRENT, Store};
 
-use crate::day::{Page, at};
+use crate::day::{OPEN, Page, at};
 
 /// A note without an event, on the question where the price list stands.
 fn asked(text: &str) -> Form {
@@ -204,6 +204,38 @@ fn a_note_that_names_a_held_thing_in_any_field_is_missing_whole() {
     let learned = page.learned();
 
     assert_eq!((learned.notes.len(), learned.waiting, learned.unread), (0, 0, 0));
+}
+
+/// Break: read a bare number by the repositories a note is for alone, or leave out one of the places it comes from.
+#[test]
+fn a_bare_number_is_read_by_where_a_note_comes_from() {
+    let page = Page::open();
+    let second = || asked("The price list got a second page in #71.");
+    page.lives(Form {
+        source: Source::File {
+            repository: "acme/shop".parse().expect("a repository"),
+            path: "prices.md".into(),
+            quote: "a second page".into(),
+        },
+        ..second()
+    });
+    page.lives(Form {
+        source: Source::Pull {
+            link: OPEN.parse().expect("a link"),
+            quote: "a second page".into(),
+        },
+        ..second()
+    });
+    page.lives(Form {
+        learned_in: Some("acme/shop".into()),
+        ..second()
+    });
+    page.lives(Form {
+        learned_in: Some("acme/app".into()),
+        ..second()
+    });
+
+    assert_eq!(page.learned().notes.len(), 1);
 }
 
 /// Break: refuse the whole answer for one damaged line, or say nothing of it.
