@@ -7,7 +7,7 @@ use co_core::{Command, CommandRunner, Env, GitDir, Refusal, System};
 use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Git, GitReads};
 
-/// How long the fetch of main's head may take.
+/// How long a fetch of main's head, or a read of it, may take.
 const FETCH: Duration = Duration::from_secs(60);
 
 /// origin's main in the main checkout, read with the real git and gh.
@@ -48,20 +48,33 @@ impl<'m> MainHead<'m> {
 
     /// The commit origin/main names after a fetch now: a new task's pin.
     pub(crate) fn fetched(&self) -> Result<String, Refusal> {
+        self.newest()
+            .map_err(|e| Refusal::new(format!("{e}: fetch it, or pass --pin <commit>")))
+    }
+
+    /// The text of the file at `path`, from the checkout's root, in origin/main after a fetch now: what the working
+    /// tree holds of it does not count.
+    pub fn file(&self, path: &str) -> Result<String, Refusal> {
+        let head = self.newest()?;
+        let argv = ["git", "show", &format!("{head}:{path}")].map(String::from);
+        let show = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
+        let done = System::default().run(&show).and_then(|done| done.checked());
+        done.map(|done| done.stdout)
+            .map_err(|e| Refusal::new(format!("cannot read {path} in origin/main: {e}")))
+    }
+
+    fn newest(&self) -> Result<String, Refusal> {
         let argv = ["git", "fetch", "--quiet", "origin", "refs/heads/main"].map(String::from);
         let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
         System::default()
             .run(&fetch)
             .and_then(|done| done.checked())
-            .map_err(|e| {
-                Refusal::new(format!(
-                    "cannot fetch origin main: {e}; fetch it, or pass --pin <commit>"
-                ))
-            })?;
+            .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))?;
         let head = self.git.commit(self.main, ORIGIN_MAIN);
         let head = head.inspect_err(|error| tracing::warn!(%error, "origin/main does not read"));
-        head.ok().flatten().map(String::from).ok_or_else(|| {
-            Refusal::new("origin/main is unreadable in the main checkout: fetch it, or pass --pin <commit>")
-        })
+        head.ok()
+            .flatten()
+            .map(String::from)
+            .ok_or_else(|| Refusal::new("origin/main is unreadable in the main checkout"))
     }
 }

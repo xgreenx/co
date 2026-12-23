@@ -472,6 +472,28 @@ fn a_cards_pin_is_read_from_the_ref_files_without_a_process() -> Outcome {
     Ok(())
 }
 
+/// A file of origin's main is read from the newest commit there: an edit the main checkout's folder holds does not
+/// count, nor a commit on a branch, and a file main does not hold is refused by its name. Break: read the folder in
+/// `MainHead::file`, or leave out its fetch.
+#[test]
+fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let head = MainHead::of(&env, root);
+    let absent = head.file(path).map_err(|refused| refused.to_string());
+    assert!(absent.as_ref().is_err_and(|why| why.contains(path)), "{absent:?}");
+    write(&root.join(path), "one\n")?;
+    root.run(&["add", path]);
+    root.run(&["commit", "-qm", "approvals"]);
+    root.run(&["switch", "-qc", "topic"]);
+    write(&root.join(path), "two\n")?;
+    root.run(&["commit", "-qam", "another"]);
+    write(&root.join(path), "three\n")?;
+    assert_eq!(head.file(path)?, "one\n");
+    Ok(())
+}
+
 /// Y-h: a member moved to a new pin drops its old one when nobody else names it, and keeps it while another member
 /// does. Break: keep every pin a member synced, or drop a pin another member still names.
 #[test]

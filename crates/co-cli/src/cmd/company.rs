@@ -44,6 +44,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
+use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
 
 /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
@@ -672,10 +673,11 @@ pub enum PrArgs {
         url: PullRequestRef,
     },
     /// Merge a PR of a task at the head you name (an owner of the merge gate), by its repo's method in
-    /// build/approvals.toml. It stops until --read on what the repo's people wrote since the last approval, a
-    /// reviewer's changes, a failed or running check and a change of .github/ or CODEOWNERS; and always at a moved
-    /// head, on a hold, a conflict, a person's changes request, a base that is not the default branch, or in a repo
-    /// the owner merges.
+    /// build/approvals.toml as origin/main has it now. It stops until --read on what the repo's people wrote since
+    /// the last approval, a reviewer's changes, a failed or running check and a change of .github/ or CODEOWNERS; and
+    /// always at a moved head, on a hold, a conflict, a person's changes request, a base that is not the default
+    /// branch, in a repo the owner merges, or while that file does not read there or its merge gate holds a field this
+    /// `co` does not know.
     Merge {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
@@ -769,7 +771,21 @@ impl Command for PrArgs {
         }
         let github = place.github()?;
         let cwd = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        // Who may merge is what reviewers let into main: an edit in the main checkout's folder gives no one a merge.
+        let merged = match self {
+            PrArgs::Merge { .. } => {
+                let main = place.main_checkout()?;
+                let approvals = MainHead::of(place.env(), &main).file("build/approvals.toml")?;
+                Some(place.config()?.with_merge_gate(&approvals)?)
+            }
+            _ => None,
+        };
+        let config = match &merged {
+            Some(config) => config,
+            None => place.config()?,
+        };
         let mut co = Company {
+            config,
             carry: Box::new(place.carry(&github)?),
             ..place.acting(place.store(&checked)?)?
         };

@@ -108,6 +108,50 @@ fn a_change_of_named_paths_asks_for_its_run() {
     assert!(sample.asks_runs(&company));
 }
 
+/// The merge gate of another commit's approvals.toml takes the place of the loaded one, owners, needed verdicts and
+/// table alike, and every other gate stays. Break: leave the loaded owners in `with_merge_gate`.
+#[test]
+fn the_merge_gate_of_another_commit_takes_the_loaded_ones_place() {
+    let loaded = config();
+    let approvals = build().text("approvals.toml").expect("the approvals");
+    let merge = "[gate.merge]\nowners = [\"team-lead\"]";
+    assert!(approvals.contains(merge));
+    let elsewhere = approvals
+        .replace(merge, "[gate.merge]\nowners = [\"manager\"]")
+        .replace("owners = [\"release-operator\"]", "owners = [\"developer\"]")
+        .replace(r#""acme/site" = "squash""#, r#""acme/site" = "rebase""#);
+    let taken = loaded.with_merge_gate(&elsewhere).expect("a gate").approvals;
+    let owners = |gate: GateName| taken.gate(gate).map(|gate| gate.owners.clone());
+    assert_eq!(owners(GateName::Merge), Some(vec!["manager".to_owned()]));
+    assert_eq!(owners(GateName::Release), Some(vec!["release-operator".to_owned()]));
+    let site = "acme/site".parse().expect("a repo");
+    assert_eq!(taken.merge.method_of(&site), AskedMethod::Rebase);
+}
+
+/// A merge gate with a field this program does not know is refused by that field's name, in a tested row too; the
+/// tables a merger judges by hand are known. Break: drop `deny_unknown_fields` from either type.
+#[test]
+fn a_merge_gate_with_an_unknown_field_is_refused() {
+    let sample = Build::compiled();
+    let loaded = Config::load(&sample).expect("the sample loads");
+    let approvals = sample.text("approvals.toml").expect("the approvals");
+    assert!(approvals.contains("[gate.merge.never]"));
+    assert!(loaded.with_merge_gate(&approvals).is_ok());
+    for (row, with) in [
+        ("[gate.merge]\n", "[gate.merge]\nfrozen = true\n"),
+        ("[[gate.merge.tested]]\n", "[[gate.merge.tested]]\nfrozen = true\n"),
+    ] {
+        assert!(approvals.contains(row), "{row}");
+        let refused = loaded
+            .with_merge_gate(&approvals.replace(row, with))
+            .expect_err(row)
+            .to_string();
+        assert!(refused.contains("frozen"), "{refused}");
+    }
+    let nobody = approvals.replacen("[gate.merge]\nowners = [", "[gate.merge]\nowners = [\"nobody\", ", 1);
+    assert!(loaded.with_merge_gate(&nobody).is_err());
+}
+
 /// A merge table that leaves a repo without an answer, or names an answer or a repo there is none of, is refused.
 #[test]
 fn a_merge_table_with_no_answer_for_a_repo_is_refused() {

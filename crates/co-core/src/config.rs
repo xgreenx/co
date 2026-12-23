@@ -30,6 +30,7 @@ use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
+use merge::{MergeFieldsFile, MergeFile};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 pub use projects::{ProjectName, ProjectNameError, Projects};
@@ -42,7 +43,7 @@ pub type Group = Vec<String>;
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
 const LAUNCHER_FILES: [&str; 7] = [
     "app.toml",
-    "approvals.toml",
+    APPROVALS,
     "harness.toml",
     REVIEWS,
     "roles.toml",
@@ -57,6 +58,8 @@ const NOTES: &str = "notes.toml";
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
 const LIMITS: &str = "limits.toml";
+/// Positions and gates.
+const APPROVALS: &str = "approvals.toml";
 /// The issues somebody is told of.
 const ISSUES: &str = "issues.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
@@ -352,8 +355,21 @@ impl Config {
     /// Loads and checks both tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
         let routing = Routing::try_from(build.toml::<RoutingFile>("routing.toml")?)?;
-        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>("approvals.toml")?)?;
+        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>(APPROVALS)?)?;
         let config = Config { routing, approvals };
+        config.check()?;
+        Ok(config)
+    }
+
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit. Refused where
+    /// that gate holds a field this program does not know.
+    pub fn with_merge_gate(&self, approvals: &str) -> Result<Config, ConfigError> {
+        Build::parse::<MergeFieldsFile>(APPROVALS, approvals)?;
+        let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
+        let (gate, merge) = file.gate.merge.split();
+        let mut config = self.clone();
+        config.approvals.gates.insert(GateName::Merge, gate);
+        config.approvals.merge = merge;
         config.check()?;
         Ok(config)
     }

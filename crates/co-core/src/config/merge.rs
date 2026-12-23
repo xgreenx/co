@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use super::approvals::{Gate, GateName, GateRow};
@@ -208,6 +209,62 @@ impl MergeTable {
             .map(|rule| rule.run.clone())
             .collect()
     }
+}
+
+/// approvals.toml read for its merge gate alone.
+#[derive(Deserialize)]
+pub(crate) struct MergeFile {
+    pub(crate) gate: MergeGate,
+}
+
+/// The merge gate's place in [`MergeFile`].
+#[derive(Deserialize)]
+pub(crate) struct MergeGate {
+    pub(crate) merge: MergeRow,
+}
+
+/// approvals.toml read for the names of its merge gate's fields alone.
+#[derive(Deserialize)]
+pub(crate) struct MergeFieldsFile {
+    #[expect(dead_code, reason = "reading it refuses a field no one here knows")]
+    gate: MergeFieldsGate,
+}
+
+/// The merge gate's place in [`MergeFieldsFile`].
+#[derive(Deserialize)]
+struct MergeFieldsGate {
+    #[expect(dead_code, reason = "reading it refuses a field no one here knows")]
+    merge: MergeFields,
+}
+
+/// Every field a `[gate.merge]` may hold. [`MergeRow`] reads past one it does not know, which may be the one that
+/// forbids a merge.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "reading it refuses a field no one here knows")]
+struct MergeFields {
+    owners: IgnoredAny,
+    requires: IgnoredAny,
+    opener: IgnoredAny,
+    merger: IgnoredAny,
+    method: IgnoredAny,
+    retargeter: IgnoredAny,
+    #[serde(default)]
+    tested: Vec<TestedFields>,
+    /// The paths a merger judges by hand, as are the two below.
+    admin_code: Option<IgnoredAny>,
+    routine: Option<IgnoredAny>,
+    never: Option<IgnoredAny>,
+}
+
+/// Every field a `[[gate.merge.tested]]` may hold.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "reading it refuses a field no one here knows")]
+struct TestedFields {
+    repo: IgnoredAny,
+    globs: IgnoredAny,
+    run: IgnoredAny,
 }
 
 #[derive(Deserialize)]
