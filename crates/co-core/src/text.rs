@@ -24,6 +24,9 @@ impl EveryLine for str {
     }
 }
 
+/// The most characters of a text the owner reads whole.
+pub const LONGEST_TEXT: usize = 400;
+
 /// A letter, digit or `_`, as a regex's `\w` reads one.
 pub(crate) fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

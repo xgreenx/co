@@ -14,6 +14,7 @@ mod ids;
 mod json;
 mod launchd;
 mod launcher;
+mod line;
 mod plan;
 mod pr_state;
 mod realpath;

@@ -24,6 +24,7 @@ mod guides;
 mod limits;
 mod merge;
 mod notes;
+mod page;
 mod projects;
 mod routing;
 mod wake;
@@ -36,6 +37,8 @@ pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
+use page::PageFile;
+pub use page::{PageList, PageScreen, Stored, Unnamed, UnnamedError};
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
@@ -58,6 +61,8 @@ const LAUNCHER_FILES: [&str; 7] = [
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
+/// What the owner's page never shows.
+const PAGE: &str = "page.toml";
 /// The repositories that make each project.
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
@@ -263,6 +268,12 @@ impl Build {
             place: format!("{NOTES}: closed"),
             source,
         })
+    }
+
+    /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer
+    /// goes out unjudged.
+    pub fn unnamed(&self) -> Result<PageList, ConfigError> {
+        Ok(PageList::of(self.toml::<PageFile>(PAGE)?.unnamed))
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
