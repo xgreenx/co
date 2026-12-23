@@ -490,7 +490,7 @@ fn places_told(
         re: None,
         ask: false,
         merge: Some(part(7)),
-        sha: Some(head),
+        sha: Some(head[..12].to_owned()),
         joint,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
@@ -507,7 +507,8 @@ fn part(number: u64) -> PullRequestRef {
         .expect("a PR")
 }
 
-/// Break: leave out the read of the places, or refuse the line where one is empty or doesn't read.
+/// Break: leave out the read of the places, refuse the line where one is empty or doesn't read, or ask with the
+/// shortened head as it was typed.
 #[test]
 fn a_merge_line_goes_out_and_tells_its_author_alone_which_reviews_are_missing() {
     type Read = fn() -> Result<Option<Vec<Group>>, Refusal>;
@@ -530,8 +531,9 @@ fn a_merge_line_goes_out_and_tells_its_author_alone_which_reviews_are_missing() 
         ),
     ];
     for (name, read, told) in cases {
-        let (manager, author) = places_told(name, "Reviewed.\n", false, move |pr, _| {
+        let (manager, author) = places_told(name, "Reviewed.\n", false, move |pr, head| {
             assert_eq!(*pr, part(7));
+            assert_eq!(head.len(), 40, "{head}");
             read()
         });
         assert_eq!(author, told, "{name}");
@@ -545,6 +547,15 @@ fn a_joint_line_names_what_each_request_it_holds_lacks() {
     let text = format!("Joins {}, {} and {0}; {} waits.\n", part(3), part(7), part(4));
     let (_, author) = places_told("places-joint", &text, true, |_, _| Ok(Some(groups(&["developer"]))));
     assert_eq!(author, format!("still empty on {}: developer; ask one\n", part(3)));
+}
+
+/// Break: print nothing for no part, which reads as each place taken.
+#[test]
+fn a_joint_line_that_links_no_request_it_holds_says_so() {
+    let text = format!("Joins {} and {}.\n", part(7), part(4));
+    let (_, author) = places_told("places-unlinked", &text, true, |_, _| Ok(Some(Vec::new())));
+    let told = "cannot tell which reviews are missing: the text links no request this head holds\n";
+    assert_eq!(author, told);
 }
 
 /// What the manager and the author read after the checks, which passed, with GitHub listing `files` as what the pull

@@ -140,7 +140,10 @@ impl Send {
             }
             None => None,
         };
-        let places = merge.clone().map(|merge| Places::asked(merge, &text));
+        let places = merge.as_ref().zip(landing.as_ref()).map(|(merge, landing)| {
+            let head = landing.checks.head().unwrap_or(&merge.sha);
+            Places::asked(merge, head, &text)
+        });
         let mut told = None;
         let sent = match self.re {
             Some(item) => {
@@ -257,8 +260,8 @@ impl fmt::Display for Landing {
 
 /// How the required checks of a merge line's head stand.
 enum HeadChecks {
-    /// As GitHub has them.
-    Read(RequiredChecks),
+    /// As GitHub has them, at the pull request's whole head.
+    Read { head: String, checks: RequiredChecks },
     /// The pull request is at this other head.
     Moved(String),
     /// GitHub did not show the pull request.
@@ -272,7 +275,10 @@ impl HeadChecks {
     fn of(github: &Opener<'_>, merge: &MergeAsk) -> Result<HeadChecks, Refusal> {
         Ok(match github()?.checks(slice::from_ref(&merge.pr)) {
             Ok(mut read) => match read.remove(&merge.pr) {
-                Some(ci) if ci.head.starts_with(&merge.sha) => HeadChecks::Read(ci.required_checks()),
+                Some(ci) if ci.head.starts_with(&merge.sha) => HeadChecks::Read {
+                    checks: ci.required_checks(),
+                    head: ci.head,
+                },
                 Some(ci) => HeadChecks::Moved(ci.head),
                 None => HeadChecks::Unshown,
             },
@@ -280,15 +286,23 @@ impl HeadChecks {
         })
     }
 
+    /// The pull request's whole head, where it is the one the merge line names.
+    fn head(&self) -> Option<&str> {
+        match self {
+            HeadChecks::Read { head, .. } => Some(head),
+            HeadChecks::Moved(_) | HeadChecks::Unshown | HeadChecks::Unread(_) => None,
+        }
+    }
+
     /// Whether they keep the pull request from merging now; a head without checks merges where no rule requires one.
     fn hold(&self) -> bool {
         match self {
-            HeadChecks::Read(RequiredChecks::Passed) => false,
-            HeadChecks::Read(RequiredChecks::Absent(required)) => !required.is_empty(),
-            HeadChecks::Read(RequiredChecks::Failed(_) | RequiredChecks::Running(_))
-            | HeadChecks::Moved(_)
-            | HeadChecks::Unshown
-            | HeadChecks::Unread(_) => true,
+            HeadChecks::Read { checks, .. } => match checks {
+                RequiredChecks::Passed => false,
+                RequiredChecks::Absent(required) => !required.is_empty(),
+                RequiredChecks::Failed(_) | RequiredChecks::Running(_) => true,
+            },
+            HeadChecks::Moved(_) | HeadChecks::Unshown | HeadChecks::Unread(_) => true,
         }
     }
 }
@@ -296,7 +310,7 @@ impl HeadChecks {
 impl fmt::Display for HeadChecks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            HeadChecks::Read(checks) => write!(f, "{checks}"),
+            HeadChecks::Read { checks, .. } => write!(f, "{checks}"),
             HeadChecks::Moved(head) => write!(f, "not read: the pull request is at {head}"),
             HeadChecks::Unshown => f.write_str("not read: GitHub shows no such pull request"),
             HeadChecks::Unread(e) => write!(f, "not read: {e}"),
@@ -350,26 +364,30 @@ impl fmt::Display for Unnamed {
 
 /// The pull requests a merge line is about: the one it names, or for a joint request those its text links.
 struct Places {
-    merge: MergeAsk,
+    pr: PullRequestRef,
+    /// Its head, whole wherever GitHub showed it.
+    head: String,
+    joint: bool,
     parts: Vec<PullRequestRef>,
 }
 
 impl Places {
-    fn asked(merge: MergeAsk, text: &str) -> Places {
+    fn asked(merge: &MergeAsk, head: &str, text: &str) -> Places {
         let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(text).filter(|_| merge.joint).collect();
         Places {
+            pr: merge.pr.clone(),
+            head: head.to_owned(),
+            joint: merge.joint,
             parts: linked.into_iter().filter(|part| *part != merge.pr).collect(),
-            merge,
         }
     }
 
     /// The reviews they lack. The line is sent by now, so a failed read is told and refuses nothing.
     fn read(self, github: &Opener<'_>, places: &EmptyPlaces<'_>) -> Lacking {
-        let Places { merge, parts } = self;
-        if !merge.joint {
-            return Lacking(vec![(None, Vacant::of(places(&merge.pr, &merge.sha)))]);
+        if !self.joint {
+            return Lacking(vec![(None, Vacant::of(places(&self.pr, &self.head)))]);
         }
-        let heads = match Places::heads(&merge, &parts, github) {
+        let heads = match self.heads(github) {
             Ok(heads) => heads,
             Err(why) => return Lacking(vec![(None, Vacant::Unread(why))]),
         };
@@ -380,21 +398,17 @@ impl Places {
         Lacking(lacks.collect())
     }
 
-    /// Those of `parts` that the joint head holds, each with its head.
-    fn heads(
-        merge: &MergeAsk,
-        parts: &[PullRequestRef],
-        github: &Opener<'_>,
-    ) -> Result<Vec<(PullRequestRef, Sha)>, Refusal> {
+    /// Its parts that the joint head holds, each with its head.
+    fn heads(&self, github: &Opener<'_>) -> Result<Vec<(PullRequestRef, Sha)>, Refusal> {
         let github = github()?;
         let unread = |e: GitHubError| Refusal::new(e.to_string());
-        let mut read = github.checks(parts).map_err(unread)?;
+        let mut read = github.checks(&self.parts).map_err(unread)?;
         let mut held = Vec::new();
-        for part in parts.iter().filter(|part| part.repo == merge.pr.repo) {
+        for part in self.parts.iter().filter(|part| part.repo == self.pr.repo) {
             let Some(head) = read.remove(part).and_then(|ci| ci.head.parse::<Sha>().ok()) else {
                 continue;
             };
-            if github.contains(&part.repo, &head, &merge.sha).map_err(unread)? {
+            if github.contains(&part.repo, &head, &self.head).map_err(unread)? {
                 held.push((part.clone(), head));
             }
         }
@@ -422,11 +436,18 @@ impl Vacant {
     }
 }
 
-/// What the author reads of each: a line for one that lacks a review, with its link in a joint request.
+/// What the author reads of each: a line for one that lacks a review, with its link in a joint request. It is empty for
+/// a joint request that holds none its text links.
 struct Lacking(Vec<(Option<PullRequestRef>, Vacant)>);
 
 impl fmt::Display for Lacking {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            writeln!(
+                f,
+                "cannot tell which reviews are missing: the text links no request this head holds"
+            )?;
+        }
         for (part, vacant) in &self.0 {
             let on = part.as_ref().map(|part| format!(" on {part}")).unwrap_or_default();
             match vacant {
