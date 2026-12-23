@@ -6,14 +6,13 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{At, Home, Refusal, TaskId, daemon};
+use co_core::{Home, Orbit, Refusal, TaskId, daemon};
 use co_github::Carry;
 use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
 use co_review::company::{Company as Review, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
-use co_store::orbit::{Move, Orbit};
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
@@ -223,17 +222,14 @@ pub struct MoveArgs {
 impl MoveArgs {
     /// Writes the move through `store` as the caller's, refused unless it runs as a manager.
     fn write(&self, company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
-        let directory = Directory::load(store)?;
-        let member = directory.member(company.session()?);
-        let Some(manager) = member.filter(|member| directory.is_manager(member)) else {
-            return Err(Refusal::new("the manager places the tasks"));
+        let mut co = Review {
+            config: company.config()?,
+            build: company.build(),
+            store,
+            session: company.session()?.clone(),
+            carry: Box::new(None::<Carry<'_>>),
         };
-        store.move_to_orbit(Move {
-            at: At::from(company.now()),
-            session: manager.to_owned(),
-            task: self.id.clone(),
-            to: self.to,
-        })?;
+        co.place(self.id.as_str(), self.to)?;
         Ok(())
     }
 }

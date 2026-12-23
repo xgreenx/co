@@ -4,12 +4,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{At, Line, MemberName, Plan, Refusal, Repo, Row, Screens, TaskId};
+use co_core::{At, Line, MemberName, Orbit, Plan, Refusal, Repo, Row, Screens, TaskId};
 use co_messages::answer::{Answer, Asking};
 use co_messages::members::KeptStaff;
-use co_store::orbit::{Orbit, Orbits, Place};
 use co_store::store::Store;
-use co_store::task::{Step, Task, TaskFile, Tasks as _};
+use co_store::task::{Place, Step, Task, TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
 
 use crate::reader::{Reader, repos};
@@ -92,14 +91,10 @@ impl Answer<TasksRoute> for OpenTasks {
     /// The open tasks. One the list holds, or whose title names what it holds, is missing.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Standing, Refusal> {
         let reader = Reader::of(asking, &self.staff, &*self.screens)?;
-        let orbits = Orbits::of(&self.store)?;
         let (heads, unread) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
-            orbits.sort(&mut open);
-            let heads: Vec<Head> = open
-                .into_iter()
-                .filter_map(|task| Head::of(task, orbits.place(task)))
-                .collect();
+            open.sort_by(|a, b| a.by_orbit(b));
+            let heads: Vec<Head> = open.into_iter().filter_map(Head::of).collect();
             let broken = index.broken().keys();
             let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
             (heads, unread.count())
@@ -142,13 +137,13 @@ struct Head {
 }
 
 impl Head {
-    fn of(task: &Task, place: Option<Place>) -> Option<Head> {
+    fn of(task: &Task) -> Option<Head> {
         Some(Head {
             id: task.id.parse().ok()?,
             title: task.title.clone(),
             repos: repos(task),
             step: task.step(),
-            place,
+            place: task.place(),
         })
     }
 }

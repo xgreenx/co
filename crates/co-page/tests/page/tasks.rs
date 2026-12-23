@@ -3,10 +3,9 @@
 use std::fs;
 use std::sync::Arc;
 
-use co_core::Line;
+use co_core::{Body, Line, Moved, Orbit};
 use co_messages::answer::{Answer, Asking};
 use co_page::tasks::{Filled, OpenTask, OpenTasks, Standing, TasksRoute};
-use co_store::orbit::{Move, Orbit};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_store::task::Step;
@@ -18,6 +17,10 @@ fn plan(rows: &[&str]) -> String {
     let head = "| task | owner | state |\n|---|---|---|\n";
     let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
     format!("# Plan\n\n{head}{rows}")
+}
+
+fn moved(to: Orbit) -> Body {
+    Moved { to }.into()
 }
 
 impl Page {
@@ -38,16 +41,6 @@ impl Page {
         fs::create_dir_all(&folder).expect("a folder");
         let line = hired.line().expect("a line");
         fs::write(folder.join(CURRENT), format!("{line}\n")).expect("the staff's log");
-    }
-
-    fn place(&self, task: &str, to: Orbit) {
-        let moved = Move {
-            at: at(9),
-            session: "local_manager".into(),
-            task: task.parse().expect("a task"),
-            to,
-        };
-        self.store().move_to_orbit(moved).expect("a move");
     }
 
     fn store(&self) -> Arc<Store> {
@@ -98,7 +91,7 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
         "Attic | dev-1 | dropped",
     ];
     page.write("T-0001", "plan.md", &plan(&rows));
-    page.place("T-0001", Orbit::Next);
+    page.log("T-0001", 9, "local_manager", moved(Orbit::Next));
 
     let tasks = page.standing();
     let [task] = tasks.as_slice() else {
@@ -133,7 +126,7 @@ fn the_open_tasks_come_by_orbit() {
         page.log(task, 0, "local_manager", created());
     }
     page.log("T-0002", 1, "local_manager", step("done", "stopped: test"));
-    page.place("T-0003", Orbit::Later);
+    page.log("T-0003", 1, "local_manager", moved(Orbit::Later));
 
     let tasks = page.standing();
 

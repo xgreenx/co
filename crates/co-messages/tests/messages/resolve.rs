@@ -215,7 +215,7 @@ trait OwnersList {
 struct Raised(Vec<OwnersBlocker>);
 
 impl Blockers for Raised {
-    fn to_owner(&self) -> Result<Vec<OwnersBlocker>, Refusal> {
+    fn to_owner(&self, _: &Asking) -> Result<Vec<OwnersBlocker>, Refusal> {
         Ok(self.0.clone())
     }
 }
@@ -676,7 +676,7 @@ fn a_blocker_raised_or_resolved_is_a_change_for_a_caller_that_reads_blockers() {
             task: "T-0001".parse().expect("a task"),
             id: "B1".to_owned(),
         },
-        what: "Which menu?".to_owned(),
+        what: Some("Which menu?".to_owned()),
         recommend: "the first".to_owned(),
         since: desk.at(),
         details: None,
