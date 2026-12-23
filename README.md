@@ -182,6 +182,6 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 cd web
 npm ci
 npm run check
-npx playwright install chromium webkit
+npx playwright install chromium
 npm test
 ```
