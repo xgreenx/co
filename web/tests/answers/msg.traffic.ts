@@ -1,8 +1,8 @@
 // What a made-up company's members ask and answer each other.
 
-import type { Traffic } from '../../answers.js'
+import type { Moves } from '../../answers.js'
 
-export const traffic: Traffic = {
+export const traffic: Moves = {
   asks: [
     { id: 'M-000012', since: '2026-05-04T10:12:00Z', from: 'dev-1', to: 'rev-1', read: null, review: true, state: 'waiting', task: 'T-0001' },
     { id: 'M-000014', since: '2026-05-04T10:15:00Z', from: 'dev-2', to: 'dev-1', read: '2026-05-04T10:16:00Z', review: false, state: 'waiting', task: 'T-0004' },

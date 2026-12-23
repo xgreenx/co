@@ -5,7 +5,7 @@ const LONGEST_WAIT_MS = 75_000
 /** A press is answered before its act ends. */
 const PRESS_MS = 20_000
 
-/** @import { Marks, Press, Stand, Traffic } from './answers.js' */
+/** @import { Marks, Moves, Press, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none.
@@ -24,7 +24,7 @@ const LATELY_MS = 30 * 60_000
 /**
  * The open asks and the messages of the last half hour, with the moment it began.
  * @param {AbortSignal} signal
- * @returns {Promise<Traffic & { since: string }>}
+ * @returns {Promise<Moves & { since: string }>}
  */
 export async function lately(signal) {
   // The daemon reads a moment to the second and with its offset, never with a Z.
