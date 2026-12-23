@@ -15,9 +15,7 @@
 pub mod config;
 pub mod rank;
 pub mod search;
-pub mod tool_use;
 
 pub use config::MemoryToml;
 pub use rank::{Ranked, Scored, SearchError, Searcher};
 pub use search::{Backend, Passage, Search, SearchFiles};
-pub use tool_use::ToolUseId;

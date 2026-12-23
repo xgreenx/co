@@ -24,6 +24,7 @@ mod acts;
 mod approvals;
 mod buttons;
 mod guides;
+mod lanes;
 mod limits;
 mod merge;
 mod notes;
@@ -39,6 +40,7 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
+pub use lanes::{Front, Lane, Lanes};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{
     Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
@@ -73,6 +75,8 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows.
 const PAGE: &str = "page.toml";
+/// What the machine's queue of builds and tests may start.
+const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
@@ -305,6 +309,11 @@ impl Build {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
     }
 
+    /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
+    pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.wishes)
+    }
+
     /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
     /// none, and without `page.toml`.
     pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {
@@ -327,6 +336,11 @@ impl Build {
             read => read?,
         };
         Ok(listed.read(&self.checkout()))
+    }
+
+    /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
+    pub fn lanes(&self) -> Result<Lanes, ConfigError> {
+        self.toml(LANES)
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.
