@@ -1,5 +1,5 @@
-//! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, the page's look, and the
-//! file that keeps the builds quiet.
+//! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, the page's look, the file
+//! that keeps the builds quiet, and the address the page is served at.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -21,8 +21,10 @@ use crate::row_id::DecisionId;
 use crate::subject::{PullRequestRef, Repo};
 
 mod shapes;
+mod site;
 
 use shapes::Shapes;
+pub use site::{HeaderName, Site, SiteError, SiteName};
 
 /// No letter or digit before what follows.
 const START: &str = "(?:^|[^A-Za-z0-9])";
@@ -63,6 +65,8 @@ pub(crate) struct PageFile {
     pub(crate) quiet: Option<String>,
     /// Where the report of the pinned versions is; none for a company without one.
     pub(crate) versions: Option<VersionsReport>,
+    /// Where the page stands and who opens it; none for a company that serves none.
+    pub(crate) site: Option<Site>,
 }
 
 /// How the owner's page draws and names the company, as `page.toml` says; what it leaves out, the page draws and names

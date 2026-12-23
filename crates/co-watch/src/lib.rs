@@ -35,6 +35,7 @@ pub mod reminders;
 pub mod request;
 pub mod ring;
 pub mod ringing;
+pub mod runqueue;
 pub mod runwatch;
 pub mod safeguards;
 pub mod slots;

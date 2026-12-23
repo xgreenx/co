@@ -2,6 +2,7 @@
 //! was started is never started again.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fs;
 use std::sync::{Arc, Mutex};
 
 use co_core::{Acts, Clock, Doer, Refusal};
@@ -15,6 +16,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_store::store::Store;
 use tempfile::TempDir;
 
 use crate::press::{Noon, Password, warned};
@@ -22,6 +24,10 @@ use crate::press::{Noon, Password, warned};
 const BROWSER: &str = "the laptop";
 const BOSS: &str = "local_boss";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
+
+const HOLD: &str =
+    r#"{"v": 1, "kind": "held", "at": "2026-05-04T11:00:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+const LIFT: &str = r#"{"v": 1, "kind": "lifted", "at": "2026-05-04T11:30:00+00:00", "entry": "u-2", "words": "go on"}"#;
 
 /// The page of the pull request that the button of `item` merges.
 fn page(item: u32) -> String {
@@ -163,6 +169,7 @@ impl Page {
         let acts = Acts::read(&folder.path().join("none"), false).expect("the owner does each");
         Pressing {
             room: Arc::new(room),
+            store: Arc::new(Store::folder(folder.path().join("store"))),
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),
@@ -220,6 +227,14 @@ impl Page {
     fn list(&self) -> PressedList {
         let kept = self.pressing.room.read(|mailroom| mailroom.list().cloned());
         kept.expect("a pressed list").list
+    }
+
+    /// The roster's log holds `lines`.
+    fn roster(&self, lines: &[&str]) {
+        let staff = self.folder.path().join("store").join("staff");
+        fs::create_dir_all(&staff).expect("a folder");
+        let log: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        fs::write(staff.join("events.jsonl"), log).expect("the roster");
     }
 
     /// Where the item stands in the list.
@@ -518,6 +533,39 @@ fn a_step_on_an_older_list_leaves_the_one_that_runs() {
     assert!(ended(list.pressing.skip(1, 2)));
     assert!(ended(list.pressing.go_on(1, &press, BROWSER).map(drop)));
     assert!(list.is_stopped_at(2));
+}
+
+/// Break: read the stop only when the list is pressed, and the rest of the list runs while all work stands still.
+#[test]
+fn no_item_starts_while_the_owner_has_stopped_all_work() {
+    let list = Page::new();
+    list.starts(1, runs(true));
+    list.pressed(&[1, 2]);
+    list.roster(&[HOLD]);
+    list.reads(1, done());
+    list.pressing.read_again();
+    list.pressing.run_list();
+    assert_eq!(list.started(), pages(&[1]));
+    assert!(list.is_stopped_at(2));
+    assert!(matches!(list.in_list(2), Stand::Stopped { why } if why == ["all work is stopped"]));
+
+    list.roster(&[HOLD, LIFT]);
+    list.pressing
+        .go_on(1, &list.alone(2), BROWSER)
+        .expect("a press")
+        .finish();
+    list.pressing.run_list();
+    assert_eq!(list.started(), pages(&[1, 2]));
+}
+
+/// Break: take a stop that can't be read for none, and the list runs on whatever the owner has said.
+#[test]
+fn no_item_starts_when_the_stop_of_all_work_cannot_be_read() {
+    let list = Page::new();
+    list.roster(&["not a line of the roster"]);
+    list.pressed(&[1, 2]);
+    assert!(list.started().is_empty());
+    assert!(list.is_stopped_at(1));
 }
 
 /// Break: refuse the line, and a daemon one release back can't open its own log.

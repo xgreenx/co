@@ -23,7 +23,7 @@ fn a_member_who_is_no_manager_places_nothing() -> Outcome {
     let desk = Desk::open()?;
     let refused = desk.co("developer").place(&desk.task, Orbit::Now).refused();
     assert_eq!(refused, "the manager places the tasks");
-    assert_eq!(desk.store().load(&desk.task)?.place(), None);
+    assert_eq!(desk.store().load(&desk.task)?.moved, None);
     Ok(())
 }
 

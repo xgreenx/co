@@ -186,7 +186,7 @@ fn id(word: &str) -> WordId {
 }
 
 fn placed(task: &Task) -> Option<Orbit> {
-    task.place().map(|place| place.orbit)
+    task.moved.map(|place| place.orbit)
 }
 
 fn last(task: &Task) -> (&str, &Body) {
