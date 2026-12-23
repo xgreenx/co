@@ -30,6 +30,7 @@ test('all that waits stands on one page, and the first is open in full', async (
 })
 
 test('one opens at a time, and its steps link to GitHub alone', async ({ company, page }) => {
+  company.answers['page.waits']!.items[1].stand = null
   company.answers['page.waits']!.items[1].details!.act.push('Not https://github.com.evil.example/acme')
   await company.open('/#waits')
   await page.getByText('Merge the calendar').click()
