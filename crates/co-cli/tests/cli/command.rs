@@ -183,6 +183,7 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
             from: MemberName("co-watch".to_owned()),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
+            quiet: false,
             landed: None,
         },
         Item::Learned {
@@ -200,6 +201,23 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
          - unread M-0002 from co-watch at 2026-12-17T18:01:00+00:00: read it (co msg show M-0002)\n\
          - learned T-0042: say what you learned (co memory learned T-0042 <N-… or nothing>)"
     );
+}
+
+/// An unread notice is shown, never waited on. Break: refuse on every open item, and the step waits for a read.
+#[test]
+fn a_forward_step_runs_over_an_unread_notice() {
+    let case = Case::new("local_developer");
+    let daemon = case.daemon(vec![Item::Unread {
+        id: "M-0001".parse::<MessageId>().expect("an id"),
+        from: MemberName("co-watch".to_owned()),
+        at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
+        wake: Wake::Now,
+        quiet: true,
+        landed: None,
+    }]);
+    case.run(Step(QueueCheck::Forward)).expect("a queue that holds no step");
+    let request = daemon.recv_timeout(ASKED).expect("the daemon was asked");
+    assert_eq!(request.route, "queue.open");
 }
 
 /// A forward step that settles the ask `.0`.
@@ -329,6 +347,7 @@ impl Transcript {
             from: MemberName("dev-2".to_owned()),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
+            quiet: false,
             landed: Some(self.0.clone()),
         }
     }

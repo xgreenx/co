@@ -144,6 +144,7 @@ impl Answer<OpenRoute> for Reading {
             from: MemberName(sent.sender_name().to_owned()),
             at: sent.at,
             wake: sent.wakes(),
+            quiet: sent.quiet(),
             landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
         });
         let learned = self.owing.learned(asking.member.as_str())?;
