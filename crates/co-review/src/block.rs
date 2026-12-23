@@ -52,7 +52,8 @@ impl Company<'_> {
                     if !what.is_one_line() {
                         return Err(Refusal::new(
                             "a blocker to the owner is one line: say in one sentence what blocks, and the rest in `--why`",
-                        ));
+                        )
+                        .into());
                     }
                     Some(self.decidable(task_id, given, recommend)?)
                 }
