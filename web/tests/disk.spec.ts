@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { DiskRun } from '../answers.js'
+import { disk } from './answers/disk.look.js'
 import { type Company, expect, test } from './open.js'
 
 const view = (page: Page) => page.getByRole('region', { name: 'Disk' })
@@ -23,7 +24,7 @@ test('each kind says what goes and what stays, and Docker’s room is told apart
 })
 
 test('only a yes to the second question deletes, and only the kinds that are ticked', async ({ company, page }, info) => {
-  company.press = () => ({ ...look(company), run })
+  company.press = () => Object.assign(look(company), { run })
   await company.open('/#disk')
   await view(page).getByRole('checkbox', { name: 'Caches' }).uncheck()
   await view(page).getByRole('checkbox', { name: 'Images' }).uncheck()
@@ -52,6 +53,21 @@ test('a run that ended says what went, what stayed and how much is free', async 
   await expect(view(page)).toContainText('Gone: Build folders, 40 GB. Free space went from 61 GB to 110 GB.')
   await view(page).getByText('1 stayed').click()
   await expect(view(page)).toContainText('work/timetable/target cargo has a file open in it')
+})
+
+test('a run that ends before its press is answered is shown as ended', async ({ company, page }) => {
+  let answer = () => {}
+  company.press = () => new Promise((resolve) => (answer = () => resolve({ ...disk, run })))
+  await company.open('/#disk')
+  await button(page, /^Free 56 GB/).click()
+  await question(page).getByRole('button', { name: 'Yes: delete' }).click()
+  await expect.poll(() => company.sent).toHaveLength(1)
+  look(company).run = { ...run, ended: '2026-05-04T10:04:00Z', free_after: 113_000_000_000 }
+  company.move('disk')
+  await expect(view(page)).toContainText('Done, ')
+  answer()
+  await expect(button(page, 'It runs')).toHaveCount(0)
+  await expect(view(page)).toContainText('Done, ')
 })
 
 test('before the first look the view says so', async ({ company, page }) => {

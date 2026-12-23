@@ -67,10 +67,16 @@ function measure() {
 /** Deletes from the disk. A look that began before the press doesn't know of it. @param {FreeDisk['kinds']} kinds */
 async function free(kinds) {
   if (asked?.part === 'disk') asked.stop.abort()
-  const answer = await freeDisk(kinds)
-  if (!('refused' in answer)) parts = { ...parts, disk: answer }
-  draw()
-  return answer
+  try {
+    const answer = await freeDisk(kinds)
+    if (!('refused' in answer)) parts = { ...parts, disk: answer }
+    draw()
+    return answer
+  } finally {
+    // The run may be further than its answer, or have begun without one.
+    diskAsked = undefined
+    readOpened()
+  }
 }
 
 /** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
