@@ -18,10 +18,10 @@ use co_page::members::MembersRoute;
 use co_page::notes::NotesRoute;
 use co_page::roles::RolesRoute;
 use co_page::switches::SwitchesRoute;
+use co_page::talk::TalkRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
-use co_page::words::WordsRoute;
 use co_watch::versions::VersionsRoute;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
@@ -84,8 +84,8 @@ pub(crate) enum Question {
     Switches,
     /// What could go from the machine's disk.
     Disk,
-    /// What the owner said, and what came back.
-    Words,
+    /// What was said about a task.
+    Talk,
     /// What the members learned.
     Notes,
     /// What the owner decided.
@@ -115,7 +115,7 @@ impl Question {
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
             DiskRoute::NAME => Some(Question::Disk),
-            WordsRoute::NAME => Some(Question::Words),
+            TalkRoute::NAME => Some(Question::Talk),
             NotesRoute::NAME => Some(Question::Notes),
             DecisionsRoute::NAME => Some(Question::Decisions),
             RolesRoute::NAME => Some(Question::Roles),
@@ -157,7 +157,7 @@ impl Question {
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
             Question::Disk => answer::<DiskRoute>(&fields.disk()?, daemon),
-            Question::Words => fields.none().and_then(|ask| answer::<WordsRoute>(&ask, daemon)),
+            Question::Talk => fields.ask().and_then(|ask| answer::<TalkRoute>(&ask, daemon)),
             Question::Notes => fields.none().and_then(|ask| answer::<NotesRoute>(&ask, daemon)),
             Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
             Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
