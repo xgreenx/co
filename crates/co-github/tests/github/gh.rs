@@ -294,7 +294,7 @@ mod times {
     #[test]
     fn a_merged_prs_settlement_holds_githubs_merge_time() {
         let answer = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "title": "Keep a deal", "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "NONE", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
+            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "title": "Keep a deal", "author": {{"login": "passer-by", "__typename": "User"}}, "authorAssociation": "NONE", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
         );
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
         let prs: [PullRequestRef; 1] = [URL.parse().expect("a PR link")];
