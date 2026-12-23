@@ -39,7 +39,7 @@ impl Desk {
     /// What the owner reads of `act`, which nothing stops.
     fn shown(&self, act: &Act) -> Shown {
         match self.look(act) {
-            Look::Ready(shown) => shown,
+            Look::Ready(shown) => *shown,
             Look::Stopped(why) => panic!("stopped: {why:?}"),
         }
     }

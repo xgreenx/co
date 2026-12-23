@@ -26,7 +26,7 @@ pub struct Fixed<'a, G> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Look {
     /// It can be done.
-    Ready(Shown),
+    Ready(Box<Shown>),
     /// It can't, one reason each.
     Stopped(Vec<String>),
 }
@@ -145,7 +145,8 @@ impl<G: Runner> Fixed<'_, G> {
         if let Meaning::Once(says) = meaning {
             more.push(ShownPart::new("What it does", says));
         }
-        Ok(Look::Ready(Shown::of(act.clone(), more, Vec::new(), again)))
+        let shown = Shown::of(act.clone(), more, Vec::new(), again);
+        Ok(Look::Ready(Box::new(shown)))
     }
 
     /// Does `act` once, and gives the page on GitHub that shows it. A workflow that starts on another commit than the
