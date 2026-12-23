@@ -255,7 +255,7 @@ mod gate {
                 return Ok(store);
             }
             let store = self.open()?;
-            store.make().map_err(|e| Refusal::new(e.to_string()))?;
+            store.start().map_err(|e| Refusal::new(e.to_string()))?;
             let publish = match self.copy()? {
                 Some(_) => None,
                 None => self.publish(store.root()),

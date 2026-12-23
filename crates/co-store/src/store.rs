@@ -470,14 +470,6 @@ impl Store {
         &self.root
     }
 
-    /// Makes the store when its folder is missing: from origin's `tasks` branch, or as a new one.
-    pub fn make(&self) -> Result<(), StoreError> {
-        match self.root.exists() {
-            true => Ok(()),
-            false => self.start(),
-        }
-    }
-
     /// Whether the store holds nothing yet: no task, no message and no other log.
     pub fn is_new(&self) -> Result<bool, StoreError> {
         for entry in fs::read_dir(&self.root).map_err(|e| self.io("", e))? {
@@ -860,7 +852,7 @@ impl Store {
 
     /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none. The work tree is made
     /// under the checkout's start lock, so two writers of a new clone make it once.
-    fn start(&self) -> Result<(), StoreError> {
+    pub fn start(&self) -> Result<(), StoreError> {
         if !self.git {
             return fs::create_dir_all(&self.root).map_err(|e| self.io("", e));
         }
