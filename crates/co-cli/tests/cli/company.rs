@@ -27,7 +27,7 @@ use co_messages::envelope::{
     StandsRoute,
 };
 use co_messages::messages::record::Wake;
-use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute, Which};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -223,7 +223,7 @@ impl Case {
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
-                (DecisionsRoute::NAME, Some(Written::Decisions(_)), _) => {
+                (DecisionsRoute::NAME, Some(Written::Decisions(asked)), _) if asked.which == Which::New => {
                     Answer::of(&taken.1.lock().expect("the queue").decided.take())
                 }
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
