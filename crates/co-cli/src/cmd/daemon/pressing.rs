@@ -12,6 +12,7 @@ use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers
 use co_messages::button::fixed::Look;
 use co_messages::door::Door;
 use co_messages::messages::room::Room;
+use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_review::company::Company;
@@ -195,16 +196,25 @@ pub struct Tended {
     pub presses: Presses,
     /// What [`PressNews`] tells.
     pub heard: Receiver<()>,
+    /// Where each button stands between two presses.
+    pub buttons: Arc<KeptButtons>,
 }
 
 impl Tended {
     /// How long an open press waits without an event before GitHub is asked: one may be lost, and a late act sends none.
     const PERIOD: Duration = Duration::from_secs(60);
 
-    /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own. The log has to be
-    /// open.
+    /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads
+    /// where the buttons stand. The log has to be open.
     pub fn follow(self) -> io::Result<()> {
-        let Tended { presses, heard } = self;
+        let Tended {
+            presses,
+            heard,
+            buttons,
+        } = self;
+        thread::Builder::new()
+            .name("co buttons".to_owned())
+            .spawn(move || buttons.follow())?;
         let follow = move || {
             loop {
                 presses.tend();

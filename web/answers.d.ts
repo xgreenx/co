@@ -88,8 +88,8 @@ export interface Blocker {
 export interface Waits {
   items: Item[]
   blockers: OwnersBlocker[]
-  /** What was pressed together, until its items are gone. */
-  lists?: PressedList[]
+  /** What was pressed together last, until one of its items is pressed alone. */
+  lists: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
   /** How many tasks have a log that cannot be read: more may wait there. */

@@ -21,10 +21,8 @@ use crate::waits::item;
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 
 /// What GitHub tells of each button: what a merge shows beside its own parts, or why it can't be pressed.
-#[derive(Default)]
 pub(crate) enum Told {
     /// It gives no answer.
-    #[default]
     Nothing,
     Ready {
         more: Vec<ShownPart>,
@@ -99,7 +97,7 @@ impl Secrets for Nobody {
 }
 
 /// Item 1, whose button gives an approval.
-fn button() -> Awaited {
+pub(crate) fn button() -> Awaited {
     let act = Act::Approve {
         pr: "https://github.com/acme/shop/pull/9".parse().expect("a pull request"),
         head: HEAD.parse().expect("a commit"),
@@ -112,7 +110,7 @@ fn button() -> Awaited {
 
 /// What the page says where GitHub tells `told` of the button.
 fn waits(told: Told) -> OnOwner {
-    Page::open().waits_with(vec![button()], told)
+    Page::open().waits_with(vec![button().into()], Some(told))
 }
 
 /// Where the button of the one item stands.
@@ -125,7 +123,7 @@ fn stand(told: Told) -> WaitingStand {
 }
 
 /// A merge that shows `more`, `notes` and `again`.
-fn ready(more: &[(&str, &str)], notes: &[&str], again: Option<&str>) -> Told {
+pub(crate) fn ready(more: &[(&str, &str)], notes: &[&str], again: Option<&str>) -> Told {
     Told::Ready {
         more: more.iter().map(|(name, text)| ShownPart::new(*name, text)).collect(),
         notes: notes.iter().map(|note| (*note).to_owned()).collect(),
@@ -205,7 +203,10 @@ fn a_button_that_names_what_stays_out_takes_its_item_out() {
 /// Break: leave the field out without an answer, and the page draws an item with a button like one without.
 #[test]
 fn a_button_nobody_has_read_yet_says_so_and_an_item_without_one_has_none() {
-    let waits = Page::open().waits_with(vec![button(), item(2, "Pick a name")], Told::Nothing);
+    let waits = Page::open().waits_with(
+        vec![button().into(), item(2, "Pick a name").into()],
+        Some(Told::Nothing),
+    );
     let stands: Vec<Option<WaitingStand>> = waits.items.into_iter().map(|item| item.stand).collect();
     assert_eq!(stands, [Some(WaitingStand::Unread), None]);
 

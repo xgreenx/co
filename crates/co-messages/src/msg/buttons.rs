@@ -34,11 +34,14 @@ pub enum LastStand {
     Read(Stand),
 }
 
-/// What a stand was read for: another word of the item or another press of it, and the stand says nothing any more.
+/// What a stand was read for: another word of the item, another press of it or its turn in a pressed list, and the
+/// stand says nothing any more.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Subject {
     item: Item,
     press: Option<PressedAct>,
+    /// The pressed list it waits for its turn in.
+    list: Option<u32>,
 }
 
 impl Subject {
@@ -46,11 +49,15 @@ impl Subject {
     fn of(mailroom: &Mailroom, item: Item) -> Option<Subject> {
         item.button.as_ref()?;
         let press = mailroom.press(item.n).cloned();
-        Some(Subject { item, press })
+        let list = mailroom.list().and_then(|kept| kept.list.waiting(item.n));
+        Some(Subject { item, press, list })
     }
 
     /// Where the button stands by the log alone; none where GitHub says it.
     fn logged(&self) -> Option<Stand> {
+        if let Some(list) = self.list {
+            return Some(Stand::Listed { list });
+        }
         let press = self.press.as_ref().filter(|press| !press.is_failed())?;
         Some(press.stand(None))
     }

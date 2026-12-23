@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use co_core::Clock;
 use co_core::details::Details;
 use co_messages::awaited::Item;
+use co_messages::button::list::ListPress;
 use co_messages::button::{Act, Stand};
+use co_messages::door::Browser;
 use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
 use co_messages::messages::room::Part;
 use co_messages::msg::buttons::{KeptButtons, LastStand};
@@ -131,6 +133,33 @@ fn the_list_is_shown_from_the_last_read_and_only_another_stand_moves_it() {
     let why = vec!["A check is red.".to_owned()];
     assert_eq!(list.stand(1), LastStand::Read(Stand::Stopped { why }));
     assert_eq!((list.looked(), list.moves()), (3, 2));
+}
+
+/// Break: keep the stand of an item whose turn in a pressed list is still to come, and the page offers a second press on it.
+#[test]
+fn an_item_that_waits_in_a_pressed_list_says_so_at_once() {
+    let list = List::open();
+    list.after(Duration::ZERO);
+    assert!(list.is_ready(1));
+    let pressing = &list.page.pressing;
+    let read = pressing.read_list(&[1]).expect("it can be pressed");
+    let press = ListPress {
+        items: vec![1],
+        mark: read.mark,
+    };
+    let laptop = Browser {
+        name: "the laptop".parse().expect("a name"),
+        since: list.clock.now().into(),
+    };
+    let looked = list.looked();
+    pressing.press_list(&press, &laptop).expect("a press");
+    assert_eq!(list.stand(1), LastStand::Read(Stand::Listed { list: 1 }));
+    list.after(KeptButtons::PERIOD);
+    assert_eq!(
+        list.looked() - looked,
+        1,
+        "the press reads GitHub once, the wait in the list never"
+    );
 }
 
 /// Break: keep a stand by the item's number alone, and new words stand beside the button read with the old ones. Read

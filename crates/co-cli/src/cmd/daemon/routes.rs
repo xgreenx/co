@@ -17,6 +17,7 @@ use co_messages::envelope::{
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::Following;
+use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
@@ -53,7 +54,7 @@ use co_store::queue::Queues;
 use co_usage::Tally;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
-use co_watch::prs::Prs;
+use co_watch::prs::{Hears, Prs};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
@@ -156,13 +157,21 @@ impl<'d> Routes<'d> {
             self.clock.clone(),
         ));
         let presses = self.daemon.presses(&self.room, &self.github, &door);
-        let mut handlers = self.events(arrived, Arc::new(news))?;
+        let buttons = presses
+            .as_ref()
+            .map(|presses| Arc::new(KeptButtons::of(presses.pressing.clone())));
+        let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(door, presses.clone()));
-        handlers.extend(self.views());
+        handlers.extend(self.views(buttons.clone()));
         handlers.push(tally);
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        Ok((server, presses.map(|presses| Tended { presses, heard })))
+        let tended = presses.zip(buttons).map(|(presses, buttons)| Tended {
+            presses,
+            heard,
+            buttons,
+        });
+        Ok((server, tended))
     }
 
     /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of `door` with the `presses`
@@ -292,9 +301,14 @@ impl<'d> Routes<'d> {
         handlers
     }
 
-    /// The handlers of GitHub's events, which tell `arrived` and `presses` of each, of the PRs they change, of a wake's
+    /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change, of a wake's
     /// end, and of the pinned versions.
-    fn events(&self, arrived: SyncSender<()>, presses: Arc<PressNews>) -> Result<Handlers, Refusal> {
+    fn events(
+        &self,
+        arrived: SyncSender<()>,
+        presses: Arc<PressNews>,
+        buttons: Option<Arc<KeptButtons>>,
+    ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
         let route = self
@@ -322,16 +336,15 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
-        let arrivals = Arrivals {
-            route,
-            hears: vec![prs.clone(), presses],
-            arrived,
-        };
+        let mut hears: Vec<Arc<dyn Hears>> = vec![prs.clone(), presses];
+        hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
+        let arrivals = Arrivals { route, hears, arrived };
         Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
     }
 
-    /// The handlers of the company's views: the board, the queue, the staff list and the owner's page.
-    fn views(&self) -> Handlers {
+    /// The handlers of the company's views: the board, the queue, the staff list and the owner's page, which says where
+    /// its `buttons` stand.
+    fn views(&self, buttons: Option<Arc<KeptButtons>>) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
         let setups = RoleSetups {
             main: self.daemon.main.clone(),
@@ -390,6 +403,7 @@ impl<'d> Routes<'d> {
         };
         let waits = OwnerWaits {
             room: self.room.clone(),
+            buttons,
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };

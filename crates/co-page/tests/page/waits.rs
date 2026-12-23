@@ -66,25 +66,28 @@ fn asked(id: &str, what: &str) -> Blocker {
 impl Page {
     /// What waits on the owner, with `items` on the list.
     fn waits(&self, items: Vec<Awaited>) -> OnOwner {
-        self.waits_with(items, Told::default())
+        let items = items.into_iter().map(Record::from).collect();
+        self.waits_with(items, Some(Told::Nothing))
     }
 
-    /// The same, with what GitHub tells of the buttons.
-    pub(crate) fn waits_with(&self, items: Vec<Awaited>, told: Told) -> OnOwner {
+    /// The same after `records`, with what GitHub tells of the buttons; none where the daemon takes no press.
+    pub(crate) fn waits_with(&self, records: Vec<Record>, told: Option<Told>) -> OnOwner {
         let history = History {
             tasks: "0f1e2d".into(),
             log: Vec::new(),
         };
         let folder = self.home.path().join("messages");
         let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
-        let records: Vec<Record> = items.into_iter().map(Record::from).collect();
-        room.add(records).expect("the items on the list");
+        room.add(records).expect("the list");
         let room = Arc::new(room);
-        let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
-        buttons.read_due();
+        let buttons = told.map(|told| {
+            let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
+            buttons.read_due();
+            Arc::new(buttons)
+        });
         let route = OwnerWaits {
             room,
-            buttons: Arc::new(buttons),
+            buttons,
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         };

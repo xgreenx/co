@@ -9,6 +9,7 @@ use co_core::{At, Blocker, Held, Line, MemberName, Refusal, Repo, Screens, TaskI
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Stand;
 use co_messages::members::KeptStaff;
+use co_messages::messages::lists::KeptList;
 use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, LastStand};
@@ -18,8 +19,10 @@ use serde::{Deserialize, Serialize};
 use crate::reader::{Reader, repos};
 
 pub mod button;
+pub mod list;
 
 use button::WaitingStand;
+use list::WaitingList;
 
 /// `page.waits`: the items of the owner's list and the open blockers to the owner.
 pub struct WaitsRoute;
@@ -38,7 +41,9 @@ pub struct OnOwner {
     pub items: Vec<WaitingItem>,
     /// The open blockers to the owner, task by task.
     pub blockers: Vec<WaitingBlocker>,
-    /// How many more items and blockers wait.
+    /// The list of buttons pressed last; empty where none was, or once one of its items was pressed alone after it ended.
+    pub lists: Vec<WaitingList>,
+    /// How many more items, blockers and lists there are.
     pub hidden: usize,
     /// How many tasks have a log that cannot be read, whose blockers are in none of these.
     pub unread: usize,
@@ -152,8 +157,8 @@ pub enum WaitingHold {
 pub struct OwnerWaits {
     /// The mailroom that holds the owner's list.
     pub room: Arc<Room>,
-    /// Where the items' buttons stand.
-    pub buttons: Arc<KeptButtons>,
+    /// Where the items' buttons stand; none where this daemon takes no press.
+    pub buttons: Option<Arc<KeptButtons>>,
     /// The tasks and the members.
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
@@ -167,12 +172,19 @@ impl Serves for OwnerWaits {
     /// The items and the blockers. One that names what the list holds is in `hidden` alone.
     fn serve(&self, (): ()) -> Result<OnOwner, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let awaited: Vec<Awaited> = self.room.read(|mailroom| mailroom.awaited_items().cloned().collect());
+        let (awaited, pressed): (Vec<Awaited>, Option<KeptList>) = self.room.read(|mailroom| {
+            let items = mailroom.awaited_items().cloned().collect();
+            (items, mailroom.list().cloned())
+        });
+        let pressed = pressed.filter(|_| self.buttons.is_some());
         // Outside a read of the staff, as each looks into the mailroom.
         let awaited: Vec<(Awaited, Option<LastStand>)> = awaited
             .into_iter()
             .map(|item| {
-                let stand = self.buttons.stand(&Item::from(&item));
+                let stand = self
+                    .buttons
+                    .as_ref()
+                    .and_then(|buttons| buttons.stand(&Item::from(&item)));
                 (item, stand)
             })
             .collect();
@@ -189,12 +201,23 @@ impl Serves for OwnerWaits {
             });
             let (items, hidden_items) = shown(items);
             let (blockers, hidden_blockers) = shown(index.open().flat_map(|task| reader.to_owner(task)));
+            let lists = pressed.iter().map(|kept| {
+                let now = |n: u32| {
+                    awaited
+                        .iter()
+                        .find(|(item, _)| item.n == n)
+                        .and_then(|(_, stand)| stand.as_ref())
+                };
+                reader.pressed(kept, now)
+            });
+            let (lists, hidden_lists) = shown(lists);
             let broken = index.broken().keys();
             let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
             OnOwner {
                 items,
                 blockers,
-                hidden: hidden_items + hidden_blockers,
+                lists,
+                hidden: hidden_items + hidden_blockers + hidden_lists,
                 unread: unread.count(),
             }
         })
