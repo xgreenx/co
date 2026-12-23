@@ -477,7 +477,7 @@ impl JobLog<'_> {
     /// How the tests that `named` picks ended; none where a crate, a suite or a name of it has no test here, since the
     /// job never ran what it means.
     pub fn results(&self, named: &NamedTests) -> Option<Results> {
-        let ends = self.0.every_line().filter_map(|raw| {
+        let ends = self.0.every_line().into_iter().filter_map(|raw| {
             let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
             TestEnd::of(&line).filter(|end| end.is_of(named))
         });
