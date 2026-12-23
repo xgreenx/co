@@ -402,7 +402,10 @@ fn committed_reads_every_pin_in_one_batch_and_fails_only_the_pin_without_its_fil
         };
         assert_eq!(read.as_ref().map_err(ToString::to_string)?, &want);
     }
-    let missing = format!(".claude/agents is missing at {}", &unknown[..7]);
+    let missing = format!(
+        ".claude/agents is missing at {}: `co roles gen` writes it, and it belongs in a commit on main",
+        &unknown[..7]
+    );
     assert!(
         matches!(&committed[1], Err(PersonalityError::Pin(why)) if *why == missing),
         "{:?}",
