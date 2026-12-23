@@ -55,6 +55,10 @@ const PRINTERS: [&str; 2] = ["echo", "printf"];
 const DEEPEST: usize = 6;
 /// The most words that one word's lists are read as.
 const MOST: usize = 256;
+/// And the most text they are together, in bytes. A list in a longer word is data, such as JSON.
+const LISTED: usize = 32 << 10;
+/// The longest path that is judged, in bytes: a Mac opens no longer one. Of a longer word this much counts.
+const LONGEST: usize = 1024;
 /// A path in quotes, in code.
 static QUOTED: LazyLock<Regex> = pattern!(r#"["']([^"'\s]*/[^"'\s]*)["']"#);
 /// How a program asks for the home folder.
@@ -85,6 +89,8 @@ struct Rule {
     reads: bool,
     /// In small letters: the disk of a Mac takes both for the same name.
     paths: Globs,
+    /// What each of the paths starts with, up to the first wildcard: most words fail here, before the slow match.
+    stem: String,
 }
 
 /// The closed paths.
@@ -156,11 +162,18 @@ impl Rule {
             _ => main.join(path.trim_start_matches('/')),
         };
         let path = path.to_string_lossy().to_lowercase();
+        let stem = path.split(['*', '?', '[', '{']).next().unwrap_or_default();
+        let stem = stem.trim_end_matches('/').to_owned();
         // A folder closed whole is closed under its own name too.
         let folder = path.strip_suffix("/**").map(str::to_owned);
         let paths = folder.into_iter().chain([path]).collect::<Vec<_>>();
         let paths = Globs::try_from(paths).map_err(|e| format!("{spelled}: {e}"))?;
-        Ok(Some(Rule { spelled, reads, paths }))
+        Ok(Some(Rule {
+            spelled,
+            reads,
+            paths,
+            stem,
+        }))
     }
 }
 
@@ -285,7 +298,10 @@ impl Look<'_> {
         }
         if ran.program == "cd" && !ran.args.iter().any(|arg| arg == "-") {
             let to = ran.args.iter().find(|arg| !arg.starts_with('-'));
-            self.folder = at(self.home, &self.folder, to.map_or("~", |to| to));
+            let folder = at(self.home, &self.folder, start(to.map_or("~", |to| to)));
+            if folder.as_os_str().len() <= LONGEST {
+                self.folder = folder;
+            }
         }
         ran.inline().and_then(|code| self.code(&code))
     }
@@ -338,15 +354,21 @@ impl Look<'_> {
         if path.is_empty() {
             return None;
         }
+        let path = start(path);
         let whole = at(self.home, &self.folder, path);
-        let whole = whole.to_string_lossy();
+        let whole = whole.to_string_lossy().to_lowercase();
         let mut rules = self.closed.0.iter().filter(|rule| rule.reads || changes);
-        let rule = rules.find(|rule| rule.paths.holds(&whole.to_lowercase()))?;
+        let rule = rules.find(|rule| whole.starts_with(&rule.stem) && rule.paths.holds(&whole))?;
         Some(Named {
             path: path.to_owned(),
             rule: rule.spelled.clone(),
         })
     }
+}
+
+/// The first [`LONGEST`] bytes of `path`, or a little less where a character stands across the end.
+fn start(path: &str) -> &str {
+    &path[..path.floor_char_boundary(LONGEST)]
 }
 
 /// The arguments of a searcher that name a file: all but its pattern. `valued` are its short options that take a value.
@@ -404,13 +426,18 @@ fn handed_on(ran: &Ran) -> Option<Ran> {
     all.find(|ran| ran.interprets() || SHELLS.contains(&ran.program.as_str()))
 }
 
-/// The words that the lists of `word` make, as `a/b` and `a/c` of `a/{b,c}`: [`MOST`] at most.
+/// The words that the lists of `word` make, as `a/b` and `a/c` of `a/{b,c}`: [`MOST`] at most, and no more than
+/// [`LISTED`] together.
 fn braced(word: &str) -> Vec<String> {
+    let most = MOST.min(LISTED / word.len().max(1));
+    if most < 2 {
+        return vec![word.to_owned()];
+    }
     let mut open = vec![word.to_owned()];
     let mut whole = Vec::new();
     while let Some(word) = open.pop() {
         match List::of(&word) {
-            Some(List { before, items, after }) if open.len() + whole.len() + items.len() <= MOST => {
+            Some(List { before, items, after }) if open.len() + whole.len() + items.len() <= most => {
                 open.extend(items.iter().map(|item| format!("{before}{item}{after}")));
             }
             _ => whole.push(word),

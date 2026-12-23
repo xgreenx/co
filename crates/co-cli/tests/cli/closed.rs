@@ -291,14 +291,26 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
     Ok(())
 }
 
-/// Break: read the commands inside a line however deep they stand, or none below a depth.
+/// Breaks: read the commands inside a line however deep they stand, or none below a depth; fill in a value however long
+/// it is; keep each folder a line goes into; or judge a path, or a list in braces, of any length.
 #[test]
-fn a_line_of_many_lines_inside_each_other_is_judged_in_time() -> Outcome {
+fn a_long_line_is_judged_in_time() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
     let deep = |inner: &str| (0..30).fold(inner.to_owned(), |inner, n| format!("cd d{n}; echo $({inner})"));
     let started = Instant::now();
     assert!(desk.refuses(&deep("cat ~/.vault/a"))?);
     assert!(!desk.refuses(&deep("cat ~/notes"))?);
+    let cells = |n: usize| r#"{"a/b":[1,2,{"c":3}]},"#.repeat(n);
+    for line in [
+        format!("A=aaaaaaaaaa; {}echo $A > notes", "A=$A$A; ".repeat(25)),
+        format!("cat {}a", "a/".repeat(20_000)),
+        "cd a; ".repeat(1_000),
+        format!("ls {}", "{a,b}".repeat(1_000)),
+        format!("curl -d '{}' localhost", cells(500)),
+    ] {
+        assert!(!desk.refuses(&line)?, "refused: {line:.80}");
+        assert!(desk.refuses(&format!("{line}; cat ~/.vault/a"))?, "runs: {line:.80}");
+    }
     let took = started.elapsed();
     assert!(took < Duration::from_secs(5), "{took:?}");
     Ok(())

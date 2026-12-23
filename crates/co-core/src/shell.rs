@@ -38,6 +38,9 @@ static ASSIGNED: LazyLock<Regex> = pattern!(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*
 /// A variable read, as `$NAME` or `${NAME}`.
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
+/// The most text that a line's variables are filled in with, in bytes: `A=$A$A` doubles a value each time.
+const FILLED: usize = 1 << 20;
+
 /// One command of a line.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ran {
@@ -215,27 +218,35 @@ impl Ran {
 
     /// `line` with each `$NAME` and `${NAME}` it sets itself, and `home` for `$HOME`, in place; a name set twice reads
     /// as its last value from there on. It holds no heredoc's text and no heredoc's operator, so what is read from it
-    /// again opens none.
+    /// again opens none. A name past [`FILLED`] stays as it is spelled.
     pub fn with_variables(line: &str, home: &str) -> String {
         let script = Ran::without_heredocs(line);
         let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
         let mut values = HashMap::from([("HOME".to_owned(), home.to_owned())]);
         let mut whole = String::new();
+        let mut left = FILLED;
         let mut from = 0;
         for set in ASSIGNED.captures_iter(&script) {
             let (name, value) = (&set[1], set.get(2).map_or("", |value| value.as_str()));
             let end = set.get_match().end();
-            whole.push_str(&Ran::filled(&script[from..end], &values));
-            values.insert(name.to_owned(), Ran::filled(value.trim_matches(['"', '\'']), &values));
+            whole.push_str(&Ran::filled(&script[from..end], &values, &mut left));
+            values.insert(
+                name.to_owned(),
+                Ran::filled(value.trim_matches(['"', '\'']), &values, &mut left),
+            );
             from = end;
         }
-        whole.push_str(&Ran::filled(&script[from..], &values));
+        whole.push_str(&Ran::filled(&script[from..], &values, &mut left));
         whole
     }
 
-    /// `text` with each variable `values` holds in place.
-    fn filled(text: &str, values: &HashMap<String, String>) -> String {
-        let value = |name: &Captures<'_>| values.get(&name[1]).cloned().unwrap_or_else(|| name[0].to_owned());
+    /// `text` with each variable `values` holds in place, as long as `left` has room for its value.
+    fn filled(text: &str, values: &HashMap<String, String>, left: &mut usize) -> String {
+        let value = |name: &Captures<'_>| {
+            let value = values.get(&name[1]).filter(|value| value.len() <= *left);
+            *left -= value.map_or(0, String::len);
+            value.map_or_else(|| name[0].to_owned(), String::clone)
+        };
         VARIABLE.replace_all(text, value).into_owned()
     }
 
