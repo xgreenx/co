@@ -79,7 +79,7 @@ impl List {
 
     /// Where the button of item `n` stands.
     fn stand(&self, n: u32) -> Stand {
-        self.buttons.stand(&self.item(n)).expect("it has a button")
+        self.buttons.stand(&self.item(n)).expect("it has a button").stand
     }
 
     /// What a press on item `n` does now.

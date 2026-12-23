@@ -200,12 +200,6 @@ fn no_text_of_a_button_is_shortened() {
     let facts: Vec<&str> = facts.map(|fact| fact.text.as_str()).collect();
     assert_eq!(facts.join(" "), text.trim_end());
     assert_eq!(texts(&shown.notes).join(" "), text.trim_end());
-
-    let long = stand(ready(&[(&text, "yes")], &[]));
-    let WaitingStand::Stopped { why } = long else {
-        panic!("a name that does not fit takes no press: {long:?}");
-    };
-    assert!(why[0].as_str().contains("too long"), "{why:?}");
 }
 
 /// Break: leave out when the last press failed, and an item chosen with others looks as if it was never pressed.

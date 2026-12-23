@@ -74,6 +74,15 @@ impl Subject {
     }
 }
 
+/// Where a button stands now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// Where it stands.
+    pub stand: Stand,
+    /// Whether the log or GitHub has told so of the item as it is now; before, it stands as its act and the holds have it.
+    pub told: bool,
+}
+
 /// What GitHub last told of a button.
 struct Kept {
     subject: Subject,
@@ -117,20 +126,24 @@ impl KeptButtons {
 
     /// Where the button of `item` stands; none for an item without one. It asks GitHub nothing: until that has told of
     /// the item as it is now, the button stands as its act and the log have it.
-    pub fn stand(&self, item: &Item) -> Option<Stand> {
+    pub fn stand(&self, item: &Item) -> Option<Standing> {
         let subject = self
             .pressing
             .room
             .read(|mailroom| Subject::of(mailroom, item.clone()))?;
         if let Some(stand) = subject.logged() {
-            return Some(stand);
+            return Some(Standing { stand, told: true });
         }
         let now = self.pressing.clock.now();
         let kept = self.kept();
         let told = kept.get(&item.n).filter(|kept| kept.subject == subject);
         let told = told.and_then(|kept| kept.last(now));
         drop(kept);
-        told.or_else(|| self.unread(item))
+        let (stand, told) = match told {
+            Some(stand) => (stand, true),
+            None => (self.unread(item)?, false),
+        };
+        Some(Standing { stand, told })
     }
 
     /// Where the button of `item` stands without a word from GitHub.
