@@ -19,6 +19,7 @@ use co_page::follow::{Follow, FollowRoute, Followed, Marks};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
+use co_page::words::{Heard, WordsRoute};
 use co_web::{AtDoor, PAGES, Proxy, Server, Site};
 use regex::Regex;
 use serde_json::value::RawValue;
@@ -652,7 +653,12 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         stopped: day.next,
         quiet: Some(Quiet { since: None }),
     };
+    let heard = Heard {
+        words: Vec::new(),
+        hidden: 5,
+    };
     let company = Company::default()
+        .replies::<WordsRoute>(&Reply::Answer(heard.clone()))
         .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
         .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
@@ -698,6 +704,9 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let answer = page.get("/answers/page.switches");
     let read: Switches = serde_json::from_str(&answer.body).expect("the answer");
     assert_eq!(read, switches);
+
+    let answer = page.get("/answers/page.words");
+    assert_eq!(serde_json::from_str::<Heard>(&answer.body).expect("the answer"), heard);
 }
 
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.
