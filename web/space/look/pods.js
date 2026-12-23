@@ -39,7 +39,7 @@ vec3 way(float s) {
   vec3 u = vec3(cos(lean), 0., sin(lean));
   vec3 v = normalize(cross(u, vec3(0., cos(tilt), 0.) + cross(u, vec3(0., 1., 0.)) * sin(tilt)));
   float turn = s * 5.6 + .5 * s * s;
-  // At 1 the sine may fall just below 0, and `pow` knows no such number.
+  // At 1 the sine may fall just below 0, which pow does not take.
   float high = .97 + .95 * pow(max(sin(3.14159265 * min(s, 1.)), 0.), .7);
   return (u * cos(turn) + v * sin(turn)) * high;
 }
@@ -132,7 +132,8 @@ void main() {
   float r = length(gl_PointCoord - .5) * 2.;
   if (r > 1.) discard;
   float soft = exp(-4.5 * r * r) - .011;
-  if (ring >= 0.) soft = soft * (1. - ring) + .5 * exp(-pow((r - .15 - .75 * ring) * 9., 2.)) * (1. - smoothstep(.85, 1., r));
+  float off = (r - .15 - .75 * ring) * 9.;
+  if (ring >= 0.) soft = soft * (1. - ring) + .5 * exp(-off * off) * (1. - smoothstep(.85, 1., r));
   gl_FragColor = c * soft;
 }`
 
