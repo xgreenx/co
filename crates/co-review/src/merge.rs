@@ -274,7 +274,6 @@ impl Company<'_> {
     fn unstopped(&self, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
         let look = request.look(At::from(self.store.now()));
-        self.may_merge(pr)?;
         if let Some(hold) = self.holds.on(pr)?.first() {
             return Err(Refusal::new(format!("Held while the merges ran: {}", Held(hold))).into());
         }
