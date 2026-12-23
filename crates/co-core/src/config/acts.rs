@@ -1,0 +1,409 @@
+//! acts.toml: who does each kind of act on GitHub, for the members and for the buttons of the owner's page. It stands in
+//! one folder with the company's own programs that do some.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+use std::str::FromStr;
+use std::{env, fmt, fs, io};
+
+use serde::Deserialize;
+use thiserror::Error;
+use toml::de::Error as TomlError;
+
+use super::Build;
+use super::merge::{Account, ByRepo, ByRepoError, UnknownWord};
+use crate::company::OWNER_WORD;
+use crate::subject::Repo;
+
+/// The tables, in the folder of the programs.
+const ACTS: &str = "acts.toml";
+/// The App's settings.
+const APP: &str = "app.toml";
+/// What the folder's name adds to that of the installed `co` it belongs to.
+const FOLDER: &str = ".acts";
+/// How a doer that is a program begins.
+const PROGRAM: &str = "program:";
+/// What stands between a program and the login it works as.
+const LOGIN: &str = " as ";
+/// How long GitHub lets a login be.
+const LONGEST_LOGIN: usize = 39;
+
+/// A kind of act that somebody asks for and `co` reads back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// The merge of a pull request.
+    Merge,
+    /// The approval of a pull request, or of a run that waits for one.
+    Approve,
+    /// A workflow's start, or another attempt of a run.
+    Apply,
+    /// A release's publication.
+    Release,
+}
+
+/// The name of a file in the folder it is looked for in, and never a way out of it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ProgramFile(String);
+
+impl ProgramFile {
+    /// Where it stands in `folder`.
+    pub fn within(&self, folder: &Path) -> PathBuf {
+        folder.join(&self.0)
+    }
+}
+
+/// Text that is no program's file name.
+#[derive(Debug, Error)]
+#[error("{0:?} is no name of a program's file: a bare name, with no dot or dash at its start")]
+pub struct NoProgramFile(String);
+
+impl TryFrom<String> for ProgramFile {
+    type Error = NoProgramFile;
+
+    fn try_from(name: String) -> Result<ProgramFile, NoProgramFile> {
+        let mut parts = Path::new(&name).components();
+        match (parts.next(), parts.next()) {
+            (Some(Component::Normal(only)), None)
+                if only == name.as_str() && !name.starts_with(['.', '-']) && !name.contains(char::is_control) =>
+            {
+                Ok(ProgramFile(name))
+            }
+            _ => Err(NoProgramFile(name)),
+        }
+    }
+}
+
+/// Who does an act.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Doer {
+    /// `co` itself, on an account.
+    Account(Account),
+    /// A program of the company's own.
+    Program {
+        /// Its file.
+        file: ProgramFile,
+        /// The login GitHub shows for what it did, where the company names one.
+        login: Option<String>,
+    },
+}
+
+/// Text that names no doer.
+#[derive(Debug, Error)]
+pub enum NoDoer {
+    /// It is neither an account nor a program.
+    #[error("{0}, nor {PROGRAM:?} with a file's name")]
+    Word(#[from] UnknownWord),
+    /// The program's name is none.
+    #[error(transparent)]
+    File(#[from] NoProgramFile),
+    /// What follows ` as ` is no login.
+    #[error("{0:?} is no login of GitHub")]
+    Login(String),
+    /// The App is named where the company has none.
+    #[error("\"app\", and the company has no App")]
+    NoApp,
+    /// Members would approve on the account they merge on, and no person would be left in it.
+    #[error("beside the company's App no member approves as {OWNER_WORD:?}")]
+    OwnApproval,
+}
+
+impl FromStr for Doer {
+    type Err = NoDoer;
+
+    fn from_str(text: &str) -> Result<Doer, NoDoer> {
+        let Some(program) = text.strip_prefix(PROGRAM) else {
+            return Ok(Doer::Account(text.to_owned().try_into()?));
+        };
+        let (file, login) = match program.split_once(LOGIN) {
+            Some((file, login)) => (file, Some(login)),
+            None => (program, None),
+        };
+        let of_github = |login: &str| {
+            let name = login.strip_suffix("[bot]").unwrap_or(login);
+            (1..=LONGEST_LOGIN).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        };
+        if let Some(login) = login.filter(|login| !of_github(login)) {
+            return Err(NoDoer::Login(login.to_owned()));
+        }
+        Ok(Doer::Program {
+            file: file.to_owned().try_into()?,
+            login: login.map(str::to_owned),
+        })
+    }
+}
+
+impl fmt::Display for Doer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Doer::Account(Account::App) => f.write_str("app"),
+            Doer::Account(Account::Owner) => f.write_str(OWNER_WORD),
+            Doer::Program { file, login } => {
+                write!(f, "{PROGRAM}{}", file.0)?;
+                login.iter().try_for_each(|login| write!(f, "{LOGIN}{login}"))
+            }
+        }
+    }
+}
+
+/// Why acts.toml names nobody. An act waits then: none falls back to who does it without the file.
+#[derive(Debug, Error)]
+pub enum ActsError {
+    /// Where the running program stands is not known.
+    #[error("this program's own path: {0}")]
+    Program(io::Error),
+    /// The file, or the App's settings, can't be read.
+    #[error("{path}: {source}")]
+    Unread {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// The file is none, or holds a key that is none.
+    #[error("{path}: {source}")]
+    Unparsed {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: Box<TomlError>,
+    },
+    /// A doer is none, or can't stand at its place.
+    #[error("{ACTS}, {place}: {source}")]
+    Doer {
+        /// The table and the kind.
+        place: &'static str,
+        /// Why.
+        source: NoDoer,
+    },
+    /// A table by repository is none.
+    #[error("{ACTS}, {place}: {source}")]
+    Repos {
+        /// The table and the kind.
+        place: &'static str,
+        /// Why.
+        source: ByRepoError,
+    },
+}
+
+/// A doer for each repository, or a table by repository with a `*`.
+#[derive(Default, Deserialize)]
+#[serde(untagged)]
+enum Named {
+    #[default]
+    #[serde(skip)]
+    Nobody,
+    Every(String),
+    ByRepo(BTreeMap<String, String>),
+}
+
+impl Named {
+    /// The doers it names at `place`, each read by `read`; `without` where it names none.
+    fn doers<T>(
+        self,
+        place: &'static str,
+        without: T,
+        read: impl Fn(String) -> Result<T, NoDoer>,
+    ) -> Result<ByRepo<T>, ActsError> {
+        let rows = match self {
+            Named::Nobody => return Ok(ByRepo::every(without)),
+            Named::Every(doer) => BTreeMap::from([("*".to_owned(), doer)]),
+            Named::ByRepo(rows) => rows,
+        };
+        let rows = rows
+            .into_iter()
+            .map(|(repo, doer)| Ok((repo, read(doer)?)))
+            .collect::<Result<BTreeMap<_, _>, NoDoer>>()
+            .map_err(|source| ActsError::Doer { place, source })?;
+        rows.try_into().map_err(|source| ActsError::Repos { place, source })
+    }
+}
+
+/// `[act]`.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Act {
+    merge: Named,
+    approve: Named,
+    apply: Named,
+    release: Named,
+    comment: Named,
+    push: Named,
+}
+
+/// `[press]`.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Press {
+    merge: Named,
+    approve: Named,
+    apply: Named,
+    release: Named,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ActsFile {
+    act: Act,
+    press: Press,
+}
+
+/// The accounts a company has: the owner's, and its App's where it has one.
+#[derive(Clone, Copy)]
+struct Accounts {
+    app: bool,
+}
+
+impl Accounts {
+    fn account(self, word: String) -> Result<Account, NoDoer> {
+        match Account::try_from(word)? {
+            Account::App if !self.app => Err(NoDoer::NoApp),
+            account => Ok(account),
+        }
+    }
+
+    /// The account a member approves on.
+    fn approver(self, word: String) -> Result<Account, NoDoer> {
+        match self.account(word)? {
+            Account::Owner if self.app => Err(NoDoer::OwnApproval),
+            account => Ok(account),
+        }
+    }
+
+    fn doer(self, word: String) -> Result<Doer, NoDoer> {
+        match word.parse::<Doer>()? {
+            Doer::Account(Account::App) if !self.app => Err(NoDoer::NoApp),
+            doer => Ok(doer),
+        }
+    }
+
+    /// The account of a member's calls where the file names none.
+    fn of_members(self) -> Account {
+        match self.app {
+            true => Account::App,
+            false => Account::Owner,
+        }
+    }
+}
+
+/// Who does the four kinds of act.
+#[derive(Clone, Debug)]
+struct Doers {
+    merge: ByRepo<Doer>,
+    approve: ByRepo<Doer>,
+    apply: ByRepo<Doer>,
+    release: ByRepo<Doer>,
+}
+
+impl Doers {
+    fn of(&self, kind: Kind, repo: &Repo) -> &Doer {
+        match kind {
+            Kind::Merge => &self.merge,
+            Kind::Approve => &self.approve,
+            Kind::Apply => &self.apply,
+            Kind::Release => &self.release,
+        }
+        .of(repo)
+    }
+}
+
+/// Who does each kind of act.
+#[derive(Clone, Debug)]
+pub struct Acts {
+    members: Doers,
+    press: Doers,
+    comment: ByRepo<Account>,
+    push: ByRepo<Account>,
+}
+
+impl Acts {
+    /// The tables of the installed `co` that runs, from the folder beside it that carries its name; without the folder
+    /// or the file, who does each act where nobody says otherwise.
+    pub fn installed(build: &Build) -> Result<Acts, ActsError> {
+        let program = env::current_exe()
+            .and_then(fs::canonicalize)
+            .map_err(ActsError::Program)?;
+        let folder = Acts::beside(&program);
+        Acts::read(&folder, Acts::has_app(&folder, build.path())?)
+    }
+
+    /// Whether the company has an App: its settings stand in `folder`, beside the tables, or in `build`. Where one of
+    /// them alone has the file, an App counts as there, so that no removal in a checkout moves an act to the owner's
+    /// account.
+    pub fn has_app(folder: &Path, build: &Path) -> Result<bool, ActsError> {
+        for path in [folder.join(APP), build.join(APP)] {
+            match path.try_exists() {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(source) => return Err(ActsError::Unread { path, source }),
+            }
+        }
+        Ok(false)
+    }
+
+    /// The folder of the tables and the programs of the installed `program`.
+    pub fn beside(program: &Path) -> PathBuf {
+        let mut name: OsString = program.into();
+        name.push(FOLDER);
+        name.into()
+    }
+
+    /// The tables in `folder`, for a company that has an App or none.
+    pub fn read(folder: &Path, app: bool) -> Result<Acts, ActsError> {
+        let path = folder.join(ACTS);
+        let file: ActsFile = match fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).map_err(|source| ActsError::Unparsed {
+                path,
+                source: Box::new(source),
+            })?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => ActsFile::default(),
+            Err(source) => return Err(ActsError::Unread { path, source }),
+        };
+        let accounts = Accounts { app };
+        let members = accounts.of_members();
+        let owner = Doer::Account(Account::Owner);
+        let account = |word| accounts.account(word);
+        let login = |word| accounts.account(word).map(Doer::Account);
+        let doer = |word| accounts.doer(word);
+        let ActsFile { act, press } = file;
+        Ok(Acts {
+            members: Doers {
+                merge: act.merge.doers("[act] merge", owner.clone(), doer)?,
+                approve: act.approve.doers("[act] approve", Doer::Account(members), |word| {
+                    accounts.approver(word).map(Doer::Account)
+                })?,
+                apply: act.apply.doers("[act] apply", Doer::Account(members), login)?,
+                release: act.release.doers("[act] release", Doer::Account(members), login)?,
+            },
+            press: Doers {
+                merge: press.merge.doers("[press] merge", owner.clone(), doer)?,
+                approve: press.approve.doers("[press] approve", owner.clone(), doer)?,
+                apply: press.apply.doers("[press] apply", owner.clone(), doer)?,
+                release: press.release.doers("[press] release", owner, doer)?,
+            },
+            comment: act.comment.doers("[act] comment", members, account)?,
+            push: act.push.doers("[act] push", members, account)?,
+        })
+    }
+
+    /// Who does an act of `kind` in `repo` that a member starts: a program for a merge alone.
+    pub fn of_member(&self, kind: Kind, repo: &Repo) -> &Doer {
+        self.members.of(kind, repo)
+    }
+
+    /// Who does an act of `kind` in `repo` that a button of the owner's page starts.
+    pub fn of_press(&self, kind: Kind, repo: &Repo) -> &Doer {
+        self.press.of(kind, repo)
+    }
+
+    /// The account a member comments on in `repo`.
+    pub fn comment(&self, repo: &Repo) -> Account {
+        *self.comment.of(repo)
+    }
+
+    /// The account a member pushes on to `repo`.
+    pub fn push(&self, repo: &Repo) -> Account {
+        *self.push.of(repo)
+    }
+}
