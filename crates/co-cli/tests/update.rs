@@ -572,7 +572,7 @@ fn a_new_pin_serves_its_own_commit() {
     assert_eq!(checkout.serves(), format!("built {}", checkout.pinned(&second)));
 }
 
-/// Break: leave out a condition of `Checks::among` or of `Pin::passed`, and its case builds.
+/// Break: leave out a condition of `Checks::among` or of `Pin::prove`, and its case builds.
 #[test]
 fn a_commit_without_main_s_passed_checks_is_not_built() {
     let checkout = Checkout::open();
@@ -800,46 +800,50 @@ fn a_red_job_or_an_open_gate_on_main_stops_the_update() {
     }
 }
 
-/// The run on macOS decides as the one on Linux does. Break: ask Linux alone, and each of the refused is built.
+/// Break: ask macOS as Linux is asked, and none of these is built; ask nothing of it, and none is said.
 #[test]
-fn a_commit_needs_its_passed_run_on_macos_too() {
+fn a_commit_that_has_not_passed_on_macos_is_built_and_said() {
     const MAC: &str = "Lints and tests on macOS";
-    let waits = "macos.yml on main that ended in success, the newest: queued";
-    let newer = "take a newer commit that has one";
     type Change = fn(&mut Pushed);
-    let refused: [(&str, &str, Change); 6] = [
-        ("red", "the job \"Lints and tests on macOS\" failed", |s| {
-            s.tries(MACOS, &[(1, MAC, true, "failure"), (1, "macos", true, "failure")]);
-        }),
-        ("waiting", waits, |s| {
-            s.tries(MACOS, &[(1, MAC, false, "")]);
-            s.run(MACOS).status = "queued".to_owned();
-            s.run(MACOS).conclusion = None;
-        }),
-        ("no machine", newer, |s| {
-            s.tries(MACOS, &[(1, MAC, false, "cancelled"), (1, "macos", true, "failure")]);
-            s.run(MACOS).conclusion = Some(Conclusion::Failure);
-        }),
-        ("dropped for a newer push", newer, |s| {
-            s.tries(MACOS, &[]);
+    let cases: [(&str, Option<&str>, Change); 6] = [
+        ("passed", None, |_| {}),
+        (
+            "red",
+            Some("is red on macOS: the job \"Lints and tests on macOS\" failed"),
+            |s| {
+                s.tries(MACOS, &[(1, MAC, true, "failure"), (1, "macos", true, "failure")]);
+            },
+        ),
+        (
+            "waiting",
+            Some("has not passed on macOS, the newest run: queued"),
+            |s| {
+                s.tries(MACOS, &[(1, MAC, false, "")]);
+                s.run(MACOS).status = "queued".to_owned();
+                s.run(MACOS).conclusion = None;
+            },
+        ),
+        ("no machine", Some("the newest run: cancelled"), |s| {
+            s.tries(MACOS, &[(1, MAC, false, "cancelled"), (1, "macos", false, "skipped")]);
             s.run(MACOS).conclusion = Some(Conclusion::Cancelled);
         }),
-        ("none", newer, |s| {
+        ("none", Some("the newest run: none"), |s| {
             s.runs().retain(|run| run.id != MACOS);
         }),
-        ("by hand on another branch", newer, |s| {
-            s.run(MACOS).event = "workflow_dispatch".to_owned();
-            s.run(MACOS).head_branch = "side".to_owned();
+        ("on another branch", Some("the newest run: none"), |s| {
+            s.run(MACOS).head_branch = "macos/side".to_owned();
         }),
     ];
-    for (case, why, change) in refused {
+    for (case, said, change) in cases {
         let mut scene = Pushed::open();
         change(&mut scene);
         let ran = scene.update();
-        let stopped = scene.checkout.pinned(&scene.rev).failed(Step::Unproven);
-        assert_eq!(ran.told(), [stopped], "{case}: {}", ran.err);
-        assert!(ran.err.contains(why), "{case}: {}", ran.err);
-        assert_eq!(scene.checkout.builds(), 0, "{case}");
+        assert_eq!(ran.result, Ok(()), "{case}: {}", ran.err);
+        assert_eq!(scene.checkout.builds(), 1, "{case}");
+        match said {
+            Some(said) => assert!(ran.err.contains(said), "{case}: {}", ran.err),
+            None => assert!(!ran.err.contains("macOS"), "{case}: {}", ran.err),
+        }
     }
 }
 
