@@ -106,6 +106,7 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
         workflow: workflow.into(),
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
+        changed: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
         conclusion: conclusion.parse().ok(),
         attempt: 1,
     }
@@ -376,6 +377,7 @@ mod live {
             "live.yml".into(),
             vec![WorkflowRun {
                 started: at("2026-11-30T15:00:00Z"),
+                changed: at("2026-11-30T15:00:00Z"),
                 attempt: 2,
                 ..live_run(30, "failure", "live.yml")
             }],
@@ -519,6 +521,7 @@ mod held {
                 workflow,
                 url: format!("https://github.com/{SITE}/actions/runs/{i}"),
                 started: at(&format!("2026-12-04T{i:02}:21:00Z")),
+                changed: at(&format!("2026-12-04T{i:02}:21:00Z")),
                 conclusion: conclusion.parse().ok(),
                 attempt: 1,
             });
@@ -717,6 +720,7 @@ mod held {
                 workflow: "uptime.yml".into(),
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),
+                changed: at("2026-12-04T20:21:00Z"),
                 conclusion: Some(Conclusion::Failure),
                 attempt: 1,
             },
@@ -1029,6 +1033,7 @@ mod held {
             .cloned();
         let rerun = WorkflowRun {
             started: at("2026-12-04T20:50:00Z"),
+            changed: at("2026-12-04T20:50:00Z"),
             conclusion: Some(Conclusion::Success),
             attempt: 2,
             ..first.expect("run 20")
@@ -1167,7 +1172,7 @@ mod reads {
         let sha = "a".repeat(40);
         let run = |id: u64, started: &str, status: &str, conclusion: &str, attempt: u64| {
             format!(
-                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}"}}"#
+                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}", "updated_at": "{started}"}}"#
             )
         };
         let failed = run(46000000101, "2026-11-30T13:58:27Z", "completed", r#""failure""#, 2);

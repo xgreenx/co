@@ -165,6 +165,25 @@ fn a_command_names_the_requests_it_works_on() {
     }
 }
 
+/// Break: take a link that any command prints, or one a command only speaks of, for a run it started.
+#[test]
+fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
+    let link = "https://github.com/acme/site/actions/runs/7";
+    let started = BTreeSet::from([link.parse().expect("a run's link")]);
+    let start = "gh workflow run deploy.yml -R acme/site -f stage=test";
+    assert_eq!(shell(start, &format!("{link}\n")).started(), started);
+    let after = format!("cd site && {start}; echo done");
+    assert_eq!(shell(&after, &format!("Started: {link}\ndone\n")).started(), started);
+    for command in [
+        "gh run list -R acme/site",
+        "gh workflow view deploy.yml",
+        "echo 'gh workflow run deploy.yml'",
+    ] {
+        assert_eq!(shell(command, link).started(), BTreeSet::new(), "{command}");
+    }
+    assert_eq!(shell(start, "").started(), BTreeSet::new());
+}
+
 /// Each way a call touches Rust counts, and none of the others does. Break: leave Bash's output unread, and
 /// `co pr diff` of a `.rs` file counts as none.
 #[test]

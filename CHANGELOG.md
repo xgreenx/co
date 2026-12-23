@@ -31,6 +31,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `[gate.merge.own_checks]` in `approvals.toml`: the tasks in which an author's own approve is enough where no path and no tag asks for more.
 - `wake.toml`: the MCP servers a woken session starts with.
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
+- `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
 - `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.

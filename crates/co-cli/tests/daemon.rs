@@ -592,6 +592,7 @@ impl Asker {
                     conversation: Some(conversation.unwrap_or_else(|e| panic!("{e}"))),
                     room: HookRoom::hook(),
                     requests: BTreeSet::new(),
+                    runs: BTreeSet::new(),
                 };
                 let posted = ask::<PostRoute>(&socket, &asked, DEADLINE).unwrap_or_else(|e| panic!("msg.post: {e}"));
                 let ids: Vec<MessageId> = posted.shown.ids().collect();

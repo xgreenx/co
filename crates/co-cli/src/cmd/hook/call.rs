@@ -8,7 +8,7 @@ use std::iter;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::pattern;
+use co_core::{RunRef, pattern};
 use co_messages::envelope::MessageId;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -143,6 +143,27 @@ impl ToolCall {
             requests.extend(words().filter_map(|word| word.parse::<u64>().ok()));
         }
         requests
+    }
+
+    /// The workflow runs a `gh workflow run` in Bash's command line started, by the links it printed.
+    pub fn started(&self) -> BTreeSet<RunRef> {
+        let line = self
+            .tool_input
+            .command
+            .as_deref()
+            .filter(|line| line.contains("workflow run"));
+        let printed = self.tool_response.as_ref().and_then(|answer| answer.stdout.as_deref());
+        let (Some(line), Some(printed)) = (line, printed) else {
+            return BTreeSet::new();
+        };
+        let starts = |ran: &Ran| ran.program == "gh" && ran.args.iter().take(2).eq(["workflow", "run"]);
+        if !Ran::all(&Ran::with_variables(line, "")).iter().any(starts) {
+            return BTreeSet::new();
+        }
+        printed
+            .split_whitespace()
+            .filter_map(|word| word.parse().ok())
+            .collect()
     }
 
     /// The line that names each message in the file the call's output went to, when the call marked messages read:

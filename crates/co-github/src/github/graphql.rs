@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use co_core::{At, PrState, PullRequestRef, Sha};
+use co_core::{At, Conclusion, PrState, PullRequestRef, Sha};
 use indexmap::IndexSet;
-use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Deserializer};
 
-use crate::github::actions::{Annotation, Conclusion};
+use crate::github::actions::Annotation;
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
     Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Merged, Note, Settlement, Title,
@@ -361,6 +361,12 @@ struct Rollup {
     contexts: Option<Nodes<Context>>,
 }
 
+/// A check's conclusion in GraphQL's spelling, uppercase; none for a check that runs.
+fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Conclusion>, D::Error> {
+    let text = Option::<String>::deserialize(found)?;
+    Ok(text.and_then(|text| text.to_lowercase().parse().ok()))
+}
+
 /// One check of a rollup: a check run with its conclusion and its end, or a commit status with its state and when it was
 /// set.
 #[derive(Debug, Deserialize)]
@@ -369,7 +375,7 @@ enum Context {
     CheckRun {
         id: String,
         name: String,
-        #[serde(default, deserialize_with = "Conclusion::uppercase")]
+        #[serde(default, deserialize_with = "uppercase")]
         conclusion: Option<Conclusion>,
         started_at: Option<Stamp>,
         completed_at: Option<Stamp>,

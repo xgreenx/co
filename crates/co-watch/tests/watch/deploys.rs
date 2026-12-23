@@ -1,0 +1,271 @@
+//! The ends of deployments: which task's log tells of one, and that it tells each attempt once.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use co_core::{At, Body, Conclusion, Deployed, PrLinked, RunRef};
+use co_fixtures::github::FakeGitHub;
+use co_fixtures::tasks::{TaskFolder, URL, session};
+use co_github::{Landed, WorkflowRun};
+use co_messages::members::KeptStaff;
+use co_messages::msg::prompt::Starts as _;
+use co_session::transcript::Transcript;
+use co_store::task::Tasks as _;
+use co_watch::deploys::{DeployRow, Deploys, DeploysTold, RunNews};
+use co_watch::duty::Duty as _;
+use co_watch::event::GitHubEvent;
+use co_watch::hook::Kind;
+use co_watch::prs::Hears as _;
+use co_watch::safeguards::{Row, Staffed};
+
+const NOW: &str = "2026-12-20T10:00:00Z";
+const REPO: &str = "acme/site";
+const ADA: &str = "ada";
+/// The staffed task, which links [`URL`], and a second one.
+const FIRST: &str = "T-0001";
+const SECOND: &str = "T-0002";
+
+/// The members' rows: the tasks each has one in.
+#[derive(Clone, Default)]
+struct Rows(BTreeMap<String, Vec<&'static str>>);
+
+impl Staffed for Rows {
+    fn transcripts(&self) -> Vec<(String, Transcript)> {
+        Vec::new()
+    }
+
+    fn rows(&self, member: &str) -> Vec<Row> {
+        let row = |task: &&str| Row {
+            task: (*task).to_owned(),
+            row: "A".to_owned(),
+            lead: "dry-team-lead".to_owned(),
+        };
+        self.0.get(member).into_iter().flatten().map(row).collect()
+    }
+}
+
+/// Two open tasks, a workflow that deploys the site, and the duty over them.
+struct Desk {
+    tasks: TaskFolder,
+    github: Arc<FakeGitHub>,
+    news: RunNews,
+    duty: Deploys<FakeGitHub, Rows>,
+    told: DeploysTold,
+}
+
+impl Desk {
+    /// The desk after a first look, with [`ADA`]'s rows in `tasks`.
+    fn with_rows(rows: &[&'static str]) -> Desk {
+        let tasks = TaskFolder::open();
+        tasks.staffed();
+        tasks.create("The second", &session("local_manager"));
+        let mut github = FakeGitHub::new();
+        github.merged_in = BTreeMap::from([(
+            REPO.to_owned(),
+            vec![Landed {
+                commit: "a".repeat(40).parse().expect("a commit"),
+                pr: Some(URL.parse().expect("a link")),
+            }],
+        )]);
+        let row = DeployRow {
+            repo: REPO.parse().expect("a repository"),
+            workflow: "deploy.yml".to_owned(),
+            name: "The site".to_owned(),
+            events: vec!["push".to_owned(), "workflow_dispatch".to_owned()],
+        };
+        let (news, heard) = RunNews::of(std::slice::from_ref(&row));
+        let github = Arc::new(github);
+        let duty = Deploys {
+            rows: vec![row],
+            github: Arc::clone(&github),
+            staffed: Rows(BTreeMap::from([(ADA.to_owned(), rows.to_vec())])),
+            staff: Arc::new(KeptStaff::of(Arc::clone(tasks.shared()))),
+            store: Arc::clone(tasks.shared()),
+            routing: tasks.routing().clone(),
+            heard,
+        };
+        let mut desk = Desk {
+            tasks,
+            github,
+            news,
+            duty,
+            told: DeploysTold::default(),
+        };
+        desk.look();
+        desk
+    }
+
+    fn look(&mut self) {
+        let now = NOW.parse().expect("a moment");
+        let told = self.duty.pass(&mut self.told, now).unwrap_or_else(|e| match e {});
+        assert_eq!(told, []);
+    }
+
+    /// Run `id` of the workflow, started by `event`, of the commit `head` repeats.
+    fn run(&self, id: u64, event: &str, head: &str, conclusion: Option<Conclusion>) -> WorkflowRun {
+        let run = WorkflowRun {
+            id,
+            workflow: "deploy.yml".to_owned(),
+            head: head.repeat(40).parse().expect("a commit"),
+            url: link(id).to_string(),
+            started: at("2026-12-20T09:50:00+00:00"),
+            changed: at("2026-12-20T09:58:00+00:00"),
+            conclusion,
+            attempt: 1,
+        };
+        self.list(event, run.clone());
+        run
+    }
+
+    /// Has GitHub list `run`, in place of what it listed for `event`.
+    fn list(&self, event: &str, run: WorkflowRun) {
+        let asked = [REPO, "deploy.yml", event, ""].map(str::to_owned);
+        self.github
+            .workflow_runs
+            .lock()
+            .expect("the runs")
+            .insert(asked, vec![run]);
+    }
+
+    /// The deployments `task`'s log tells: the run, the attempt and how it ended.
+    fn told(&self, task: &str) -> Vec<(u64, u64, Conclusion)> {
+        let task = self.tasks.store().load(task).expect("the task");
+        let told = task.events.into_iter().filter_map(|event| match event.body {
+            Body::Deployed(told) => Some((told.run.id, told.attempt, told.how)),
+            _ => None,
+        });
+        told.collect()
+    }
+}
+
+fn at(text: &str) -> At {
+    text.parse().expect("a moment")
+}
+
+fn link(id: u64) -> RunRef {
+    format!("https://github.com/{REPO}/actions/runs/{id}")
+        .parse()
+        .expect("a link")
+}
+
+/// Break: write at the first look, or write without a look at the log, and an attempt stands there twice.
+#[test]
+fn the_end_of_each_attempt_is_told_once() {
+    let mut desk = Desk::with_rows(&[]);
+    let going = desk.run(7, "push", "a", None);
+    desk.look();
+    assert_eq!(desk.told(FIRST), []);
+    let before = desk.told.clone();
+    let failed = WorkflowRun {
+        conclusion: Some(Conclusion::Failure),
+        ..going
+    };
+    desk.list("push", failed.clone());
+    desk.look();
+    desk.look();
+    assert_eq!(desk.told(FIRST), [(7, 1, Conclusion::Failure)]);
+    // A daemon that stopped between the log's line and its own record looks again with the old one.
+    desk.told = before;
+    desk.look();
+    assert_eq!(desk.told(FIRST), [(7, 1, Conclusion::Failure)]);
+    let again = WorkflowRun {
+        conclusion: Some(Conclusion::Success),
+        attempt: 2,
+        ..failed
+    };
+    desk.list("push", again);
+    desk.look();
+    assert_eq!(
+        desk.told(FIRST),
+        [(7, 1, Conclusion::Failure), (7, 2, Conclusion::Success)]
+    );
+    assert_eq!(desk.told(SECOND), []);
+}
+
+/// Break: leave a time or the row's words out of the line.
+#[test]
+fn the_line_holds_the_row_s_words_and_github_s_times() {
+    let mut desk = Desk::with_rows(&[]);
+    desk.run(7, "push", "a", Some(Conclusion::Success));
+    desk.look();
+    let task = desk.tasks.store().load(FIRST).expect("the task");
+    let line = Deployed {
+        run: link(7),
+        attempt: 1,
+        name: "The site".to_owned(),
+        how: Conclusion::Success,
+        started: at("2026-12-20T09:50:00+00:00"),
+        ended: at("2026-12-20T09:58:00+00:00"),
+    };
+    assert_eq!(task.events.last().map(|event| &event.body), Some(&line.into()));
+}
+
+/// Break: write what had ended before the workflow was followed.
+#[test]
+fn what_ended_before_the_first_look_is_not_told() {
+    let mut desk = Desk::with_rows(&[]);
+    desk.told = DeploysTold::default();
+    desk.run(7, "push", "a", Some(Conclusion::Success));
+    desk.look();
+    desk.look();
+    assert_eq!(desk.told(FIRST), []);
+}
+
+/// Break: take the member's first task where it has several, or the commit's where it has one.
+#[test]
+fn a_run_a_member_started_belongs_to_the_task_of_its_rows() {
+    let of = |rows: &[&'static str], head: &str| {
+        let mut desk = Desk::with_rows(rows);
+        let runs = BTreeSet::from([link(8)]);
+        desk.news.started(&ADA.parse().expect("a name"), &runs);
+        desk.run(8, "workflow_dispatch", head, None);
+        desk.look();
+        desk.run(8, "workflow_dispatch", head, Some(Conclusion::Success));
+        desk.look();
+        [FIRST, SECOND].map(|task| desk.told(task).len())
+    };
+    assert_eq!(of(&[SECOND], "a"), [0, 1]);
+    assert_eq!(of(&[FIRST, SECOND], "a"), [1, 0]);
+    assert_eq!(of(&[FIRST, SECOND], "b"), [0, 0]);
+    assert_eq!(of(&[], "a"), [1, 0]);
+}
+
+/// Break: write into one of two tasks that link the pull request, or into a closed one.
+#[test]
+fn a_merged_pull_request_s_run_is_told_in_each_open_task_that_links_it() {
+    let mut desk = Desk::with_rows(&[]);
+    let linked = PrLinked {
+        url: URL.to_owned(),
+        author: String::new(),
+    };
+    desk.tasks
+        .append(SECOND, &session("local_manager"), linked.into(), None)
+        .expect("a link");
+    desk.run(9, "push", "a", Some(Conclusion::Success));
+    desk.look();
+    assert_eq!(desk.told(FIRST).len(), 1);
+    assert_eq!(desk.told(SECOND).len(), 1);
+}
+
+/// Break: ring for a run that goes on, or for another repository's.
+#[test]
+fn only_the_end_of_a_run_of_a_followed_repository_brings_a_look() {
+    let desk = Desk::with_rows(&[]);
+    let mut news = desk.duty.news().expect("the news").expect("a bell");
+    let event = |repo: &str, going: bool| GitHubEvent {
+        delivery: None,
+        kind: Kind::WorkflowRun,
+        repo: repo.parse().expect("a repository"),
+        number: None,
+        head: None,
+        outside: None,
+        going,
+        change: None,
+    };
+    desk.news.hear(&event(REPO, false));
+    news.wait().expect("a ring");
+    desk.news.hear(&event(REPO, true));
+    desk.news.hear(&event("acme/other", false));
+    drop(desk);
+    assert!(news.wait().is_err(), "nothing rang");
+}
