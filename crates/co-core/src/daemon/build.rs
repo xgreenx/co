@@ -3,19 +3,15 @@
 //! long its caller waits for the answer, so the daemon names an answer that came after it.
 
 use super::Request;
-use crate::company::{LAUNCHD_PREFIX, SAMPLE};
+use crate::company::{self, LAUNCHD_PREFIX};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// The name of the sources and settings this binary was built from, which `co update`
-/// passes to cargo as `CO_TREE`; none in a
-/// build of cargo's own, such as a test's or `cargo run`'s.
-pub const BUILD: Option<&str> = match option_env!("CO_TREE") {
-    Some(tree) if tree.is_empty() => None,
-    tree => tree,
-};
-/// `co update` installs no binary of the sample's settings, which would refuse the company's store to every member.
-const _: () = assert!(!SAMPLE || BUILD.is_none(), "CO_SETTINGS names the sample");
+/// The name of the sources and settings of this program, which `co update` installed as `co-<name>`; none for a build of
+/// cargo's own, such as a test's or `cargo run`'s.
+pub fn build() -> Option<&'static str> {
+    company::build()
+}
 
 /// A request line as a client sends it: the request, the build of the binary that sent it and how long it waits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,7 +19,7 @@ pub struct Stamped<Q> {
     /// The request.
     #[serde(flatten)]
     pub request: Request<Q>,
-    /// The sender's [`BUILD`], left out when it has none.
+    /// The sender's [`build`], left out when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<String>,
     /// How long the sender waits for the answer from when it connected.
@@ -32,11 +28,11 @@ pub struct Stamped<Q> {
 }
 
 impl<Q> Stamped<Q> {
-    /// `request`, stamped with this binary's [`BUILD`] and the `deadline` its sender waits.
+    /// `request`, stamped with this binary's [`build`] and the `deadline` its sender waits.
     pub fn of(request: Request<Q>, deadline: Duration) -> Self {
         Stamped {
             request,
-            build: BUILD.map(str::to_owned),
+            build: build().map(str::to_owned),
             deadline: Some(deadline),
         }
     }

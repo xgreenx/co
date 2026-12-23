@@ -6,3 +6,4 @@ mod look;
 mod members;
 mod parts;
 mod tasks;
+mod waits;
