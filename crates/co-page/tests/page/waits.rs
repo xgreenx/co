@@ -20,7 +20,7 @@ const TURNED: &str = "Open <b>the\u{202e} shop</b>\u{200b}";
 const PLAIN: &str = "Open <b>the shop</b>";
 
 /// Whole details on T-0001, with `undo`.
-fn details(undo: &str) -> Details {
+pub(crate) fn details(undo: &str) -> Details {
     Details {
         task: Some("T-0001".parse().expect("a task")),
         step: "The menu is written.".into(),
@@ -72,6 +72,11 @@ impl Page {
 
     /// The same after `records`, with what GitHub tells of the buttons; none where the daemon takes no press.
     pub(crate) fn waits_with(&self, records: Vec<Record>, told: Option<Told>) -> OnOwner {
+        self.owner_waits(records, told).serve(()).expect("an answer")
+    }
+
+    /// The route over a list that holds `records`.
+    pub(crate) fn owner_waits(&self, records: Vec<Record>, told: Option<Told>) -> OwnerWaits {
         let history = History {
             tasks: "0f1e2d".into(),
             log: Vec::new(),
@@ -85,13 +90,12 @@ impl Page {
             buttons.read_due();
             Arc::new(buttons)
         });
-        let route = OwnerWaits {
+        OwnerWaits {
             room,
             buttons,
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
-        };
-        route.serve(()).expect("an answer")
+        }
     }
 }
 

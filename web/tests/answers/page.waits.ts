@@ -43,6 +43,7 @@ export const waits: Waits = {
           },
         ],
       },
+      mark: '1111111111111111111111111111111111111111111111111111111111111111',
       stand: null,
     },
     {
@@ -73,6 +74,7 @@ export const waits: Waits = {
         takes: 'two presses',
         undo: 'Merge the change that takes it out again.',
       },
+      mark: '2222222222222222222222222222222222222222222222222222222222222222',
       stand: {
         is: 'ready',
         mark: '5f1c',
@@ -111,6 +113,7 @@ export const waits: Waits = {
       what: 'Order new paper',
       recommend: 'yes',
       since: '2026-05-03T10:00:00Z',
+      mark: '3333333333333333333333333333333333333333333333333333333333333333',
       stand: null,
     },
   ],

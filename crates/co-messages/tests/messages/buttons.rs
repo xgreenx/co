@@ -5,17 +5,20 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::Clock;
+use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_messages::awaited::Item;
 use co_messages::button::list::ListPress;
-use co_messages::button::{Act, Stand};
+use co_messages::button::{Act, Press, Sent, Stand};
 use co_messages::door::Browser;
 use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
 use co_messages::messages::room::Part;
 use co_messages::msg::buttons::{KeptButtons, LastStand};
 use co_messages::msg::press::Pressing;
+use co_messages::msg::press::routes::{FromBrowser, Presses};
 use jiff::Timestamp;
 
+use crate::door::Desk;
 use crate::press::{HEAD, Page, merge, runs};
 
 /// A pull request no button is about.
@@ -244,6 +247,36 @@ fn an_event_has_its_own_buttons_read_once_a_gap() {
         .hear(act.repo(), None, Some(&HEAD.parse().expect("a commit")));
     list.after(KeptButtons::GAP);
     assert_eq!(list.looked(), 4);
+}
+
+/// Break: tell the kept buttons nothing of a refused press, and the page offers the same press for minutes, refused each
+/// time.
+#[test]
+fn a_refused_press_has_its_button_read_again_soon() {
+    let list = List::open();
+    let desk = Desk::new();
+    let (_, pass, _) = desk.inside("Safari");
+    let presses = Presses {
+        door: desk.door.clone(),
+        pressing: list.page.pressing.clone(),
+        buttons: list.buttons.clone(),
+    };
+    list.after(Duration::ZERO);
+    let LastStand::Read(Stand::Ready(ready)) = list.stand(1) else {
+        panic!("it can be pressed");
+    };
+    list.stops("A check is red.");
+    let sent = Sent::Press(Press {
+        item: 1,
+        mark: ready.mark,
+        again: false,
+    });
+    let answer = presses.serve(FromBrowser { pass, sent });
+    assert!(answer.is_err(), "{answer:?}");
+    assert!(list.is_ready(1));
+    list.after(KeptButtons::GAP);
+    let why = vec!["A check is red.".to_owned()];
+    assert_eq!(list.stand(1), LastStand::Read(Stand::Stopped { why }));
 }
 
 /// Break: put the next read a whole period after this one whatever came meanwhile, and what the event told of waits for

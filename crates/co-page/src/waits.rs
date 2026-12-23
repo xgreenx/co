@@ -7,7 +7,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, Hold};
 use co_core::{At, Blocker, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
 use co_messages::awaited::{Item, Link};
-use co_messages::button::Stand;
+use co_messages::button::{Mark, Stand};
 use co_messages::members::KeptStaff;
 use co_messages::messages::lists::KeptList;
 use co_messages::messages::record::Awaited;
@@ -68,6 +68,8 @@ pub struct WaitingItem {
     /// What the owner needs to decide on it; none on an item older than the details.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<WaitingDetails>,
+    /// The mark of the item as it is now: an answer in words to one that was written anew carries another.
+    pub mark: Mark,
     /// Where its button stands; none for an item without one.
     pub stand: Option<WaitingStand>,
 }
@@ -178,35 +180,32 @@ impl Serves for OwnerWaits {
         });
         let pressed = pressed.filter(|_| self.buttons.is_some());
         // Outside a read of the staff, as each looks into the mailroom.
-        let awaited: Vec<(Awaited, Option<LastStand>)> = awaited
+        let awaited: Vec<Marked> = awaited
             .into_iter()
-            .map(|item| {
-                let stand = self
-                    .buttons
-                    .as_ref()
-                    .and_then(|buttons| buttons.stand(&Item::from(&item)));
-                (item, stand)
-            })
-            .collect();
+            .map(|awaited| Marked::of(awaited, self.buttons.as_deref()))
+            .collect::<Result<_, _>>()
+            .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
         self.staff.read(|index, _| {
-            let items = awaited.iter().map(|(item, stand)| {
-                let named = item.details.as_ref().and_then(|details| details.task.as_ref());
+            let items = awaited.iter().map(|marked| {
+                let named = marked
+                    .awaited
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.task.as_ref());
                 let task = named.and_then(|id| index.tasks().find(|task| task.id == id.as_str()));
                 // A bare `#7` may be a pull request of any repository where no task that reads says which.
                 let repos = match task {
                     Some(task) => repos(task),
                     None => index.tasks().flat_map(repos).collect(),
                 };
-                reader.awaited(item, stand.as_ref(), repos)
+                reader.awaited(marked, repos)
             });
             let (items, hidden_items) = shown(items);
             let (blockers, hidden_blockers) = shown(index.open().flat_map(|task| reader.to_owner(task)));
             let lists = pressed.iter().map(|kept| {
                 let now = |n: u32| {
-                    awaited
-                        .iter()
-                        .find(|(item, _)| item.n == n)
-                        .and_then(|(_, stand)| stand.as_ref())
+                    let marked = awaited.iter().find(|marked| marked.awaited.n == n);
+                    marked.and_then(|marked| marked.stand.as_ref())
                 };
                 reader.pressed(kept, now)
             });
@@ -220,6 +219,25 @@ impl Serves for OwnerWaits {
                 hidden: hidden_items + hidden_blockers + hidden_lists,
                 unread: unread.count(),
             }
+        })
+    }
+}
+
+/// An item of the owner's list with what an answer or a press needs.
+struct Marked {
+    awaited: Awaited,
+    mark: Mark,
+    /// Where its button stands; none without one.
+    stand: Option<LastStand>,
+}
+
+impl Marked {
+    fn of(awaited: Awaited, buttons: Option<&KeptButtons>) -> Result<Marked, serde_json::Error> {
+        let item = Item::from(&awaited);
+        Ok(Marked {
+            mark: item.mark()?,
+            stand: buttons.and_then(|buttons| buttons.stand(&item)),
+            awaited,
         })
     }
 }
@@ -251,9 +269,14 @@ impl Reader {
         }
     }
 
-    /// `item`, whose button stands at `stand`. A bare `#7` is a pull request of one of `repos`, of what it links or of
-    /// what its button is about.
-    fn awaited(&self, item: &Awaited, stand: Option<&LastStand>, mut repos: Vec<Repo>) -> Result<WaitingItem, Held> {
+    /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
+    /// its button is about.
+    fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>) -> Result<WaitingItem, Held> {
+        let Marked {
+            awaited: item,
+            mark,
+            stand,
+        } = marked;
         let by = self.member(&item.by);
         let link = Item::from(item).link;
         let linked = link.as_ref().map(Link::to_string);
@@ -262,7 +285,7 @@ impl Reader {
             Link::Run(run) => run.repo.clone(),
         }));
         repos.extend(item.button.as_ref().map(|act| act.repo().clone()));
-        let read = stand.and_then(|stand| match stand {
+        let read = stand.as_ref().and_then(|stand| match stand {
             LastStand::Read(stand) => Some(stand),
             LastStand::Unread => None,
         });
@@ -282,7 +305,8 @@ impl Reader {
             link,
             since: item.at,
             details: details.transpose()?,
-            stand: stand.map(|stand| self.stand(stand, &repos)).transpose()?,
+            mark: mark.clone(),
+            stand: stand.as_ref().map(|stand| self.stand(stand, &repos)).transpose()?,
         })
     }
 

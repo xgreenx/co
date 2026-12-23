@@ -113,6 +113,8 @@ export interface Item {
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** The digest of the item as it is now: an answer in words to one that was written anew carries another. */
+  mark: string
   /** Where its button stands; none for an item that no press ends. */
   stand: Stand | null
 }

@@ -1,10 +1,13 @@
 //! A press as the daemon takes it: whose pass starts something, and what a browser that is taken out leaves behind.
 
+use std::sync::Arc;
+
 use co_core::daemon::Serves as _;
 use co_messages::answer::Answer as _;
 use co_messages::button::list::ListStand;
 use co_messages::button::{Sent, Stand};
 use co_messages::door::Pass;
+use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 
 use crate::door::{BOSS, Desk, asking, label};
@@ -28,6 +31,7 @@ impl Office {
         Presses {
             door: self.desk.door.clone(),
             pressing: self.page.pressing.clone(),
+            buttons: Arc::new(KeptButtons::of(self.page.pressing.clone())),
         }
     }
 

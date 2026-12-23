@@ -3,20 +3,23 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use co_core::daemon::Serves as _;
 use co_core::{Acts, Clock, Doer, Line, Refusal};
 use co_github::{ActError, Acting, Before, Seen};
+use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Shown, ShownPart};
-use co_messages::messages::record::Awaited;
+use co_messages::button::{Act, Press, Shown, ShownPart};
+use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
 use co_messages::messages::room::Room;
-use co_messages::msg::press::{Busy, Looks, Pressing};
+use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
-use co_page::waits::OnOwner;
 use co_page::waits::button::{WaitingPress, WaitingStand};
+use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
+use co_store::store::Store;
 use jiff::Timestamp;
 
-use crate::day::Page;
-use crate::waits::item;
+use crate::day::{Page, at};
+use crate::waits::{details, item};
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 
@@ -33,10 +36,11 @@ pub(crate) enum Told {
 }
 
 impl Told {
-    /// The buttons of the list in `room`, which nobody presses; `none` is no file.
+    /// The buttons of the list in `room`, none of whose acts starts; `none` is no file.
     pub(crate) fn pressing(self, room: &Arc<Room>, none: PathBuf) -> Pressing {
         Pressing {
             room: Arc::clone(room),
+            store: Arc::new(Store::folder(&none)),
             clock: Arc::new(Noon),
             acts: Arc::new(Acts::read(&none, false).expect("the owner does each")),
             looks: Arc::new(self),
@@ -78,7 +82,14 @@ struct Nobody;
 
 impl Acting for Nobody {
     fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
-        panic!("nobody presses")
+        Ok(Before {
+            at: Noon.now().into(),
+            by: None,
+            program: false,
+            newest: None,
+            approvals: Vec::new(),
+            base: None,
+        })
     }
 
     fn start(&self, _: &Act, _: &Doer, _: &Before) -> Seen {
@@ -111,6 +122,14 @@ pub(crate) fn button() -> Awaited {
 /// What the page says where GitHub tells `told` of the button.
 fn waits(told: Told) -> OnOwner {
     Page::open().waits_with(vec![button().into()], Some(told))
+}
+
+/// Item 1 as the page gets it once GitHub was read.
+fn read(route: &OwnerWaits) -> WaitingItem {
+    route.buttons.as_ref().expect("buttons").read_due();
+    let mut waits = route.serve(()).expect("an answer");
+    assert_eq!(waits.items.len(), 1, "{waits:?}");
+    waits.items.remove(0)
 }
 
 /// Where the button of the one item stands.
@@ -216,4 +235,45 @@ fn a_button_nobody_has_read_yet_says_so_and_an_item_without_one_has_none() {
     };
     let told = Told::Stopped(vec!["A check is red.".to_owned(), "A review is owed.".to_owned()]);
     assert_eq!(why(stand(told)), "A check is red. A review is owed.");
+}
+
+/// Break: send another mark than a press or an answer is checked against, or keep the one of the words before.
+#[test]
+fn the_marks_the_page_gets_are_those_an_answer_and_a_press_need() {
+    let page = Page::open();
+    let route = page.owner_waits(vec![button().into()], Some(ready(&[], &[], None)));
+    let pressing = ready(&[], &[], None).pressing(&route.room, page.home.path().join("none"));
+    let press = |item: &WaitingItem| match &item.stand {
+        Some(WaitingStand::Ready(WaitingPress { mark, .. })) => Press {
+            item: item.n,
+            mark: mark.clone(),
+            again: false,
+        },
+        stand => panic!("it can be pressed: {stand:?}"),
+    };
+    let listed = || {
+        let item = route.room.read(|room| room.awaited_items().next().map(Item::from));
+        item.expect("the item").mark().expect("a mark")
+    };
+    let first = read(&route);
+    assert_eq!(first.mark, listed());
+
+    let edited = AwaitedEdited {
+        n: 1,
+        by: "local_manager".to_owned(),
+        at: at(2),
+        what: "Approve the shop and its till".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        details: details("Close it again."),
+        button: button().button,
+    };
+    route.room.add(vec![Record::AwaitedEdited(edited)]).expect("the edit");
+    let old = pressing.press(&press(&first), "the laptop");
+    assert!(matches!(old, Err(NotPressed::Changed(1))), "{:?}", old.err());
+
+    let anew = read(&route);
+    assert_ne!(anew.mark, first.mark);
+    assert_eq!(anew.mark, listed());
+    let taken = pressing.press(&press(&anew), "the laptop");
+    assert!(taken.is_ok(), "{:?}", taken.err());
 }

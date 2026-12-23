@@ -167,21 +167,14 @@ impl<'d> Routes<'d> {
             self.clock.clone(),
         ));
         let presses = self.daemon.presses(&self.room, &self.github, &door);
-        let buttons = presses
-            .as_ref()
-            .map(|presses| Arc::new(KeptButtons::of(presses.pressing.clone())));
+        let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(door, presses.clone()));
-        handlers.extend(self.views(buttons.clone()));
+        handlers.extend(self.views(buttons));
         handlers.push(tally);
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let tended = presses.zip(buttons).map(|(presses, buttons)| Tended {
-            presses,
-            heard,
-            buttons,
-        });
-        Ok((server, tended))
+        Ok((server, presses.map(|presses| Tended { presses, heard })))
     }
 
     /// The handlers of `co msg`, the ringer, the managers' notice of a failed update, and of `door` with the `presses`

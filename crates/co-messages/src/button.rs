@@ -4,7 +4,7 @@
 //! anything that has changed since carries another mark. No text comes from the page. Several pressed at once are a
 //! [`list`].
 
-use std::fmt;
+use std::{fmt, slice};
 
 use co_core::At;
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
@@ -270,6 +270,18 @@ pub enum Sent {
         /// The list's number.
         list: u32,
     },
+}
+
+impl Sent {
+    /// The items it is about.
+    pub fn items(&self) -> &[u32] {
+        match self {
+            Sent::Press(press) | Sent::GoOn { press, .. } => slice::from_ref(&press.item),
+            Sent::PressList(press) => &press.items,
+            Sent::Skip { item, .. } => slice::from_ref(item),
+            Sent::End { .. } => &[],
+        }
+    }
 }
 
 /// What the owner can press now.

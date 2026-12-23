@@ -121,9 +121,11 @@ impl Daemon {
         let pressing = self.pressing(room, github);
         let pressing =
             pressing.inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"));
+        let pressing = pressing.ok()?;
         Some(Presses {
             door: Arc::clone(door),
-            pressing: pressing.ok()?,
+            buttons: Arc::new(KeptButtons::of(pressing.clone())),
+            pressing,
         })
     }
 
@@ -197,8 +199,6 @@ pub struct Tended {
     pub presses: Presses,
     /// What [`PressNews`] tells.
     pub heard: Receiver<()>,
-    /// Where each button stands between two presses.
-    pub buttons: Arc<KeptButtons>,
 }
 
 impl Tended {
@@ -208,11 +208,8 @@ impl Tended {
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads
     /// where the buttons stand. The log has to be open.
     pub fn follow(self) -> io::Result<()> {
-        let Tended {
-            presses,
-            heard,
-            buttons,
-        } = self;
+        let Tended { presses, heard } = self;
+        let buttons = Arc::clone(&presses.buttons);
         thread::Builder::new()
             .name("co buttons".to_owned())
             .spawn(move || buttons.follow())?;

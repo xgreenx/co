@@ -16,12 +16,12 @@ use crate::messages::presses::PressedAct;
 use crate::messages::room::Part;
 use crate::msg::press::{NotPressed, Pressing};
 
-/// The buttons of the owner's list, each read from GitHub when it is new, when an event names it and every
-/// [`KeptButtons::PERIOD`]. A press never relies on it: it reads GitHub itself.
+/// The buttons of the owner's list, each read from GitHub when it is new, when an event names it, when a press
+/// on it was refused and every [`KeptButtons::PERIOD`]. A press never relies on it: it reads GitHub itself.
 pub struct KeptButtons {
     pressing: Pressing,
     kept: Mutex<BTreeMap<u32, Kept>>,
-    /// How many events named a button's act.
+    /// How many events named a button's act, and how many presses were refused.
     news: AtomicU64,
 }
 
@@ -134,14 +134,23 @@ impl KeptButtons {
 
     /// Takes in an event on `repo`, its pull request `number` or its commit `head`: a button it may move is read soon.
     pub fn hear(&self, repo: &Repo, number: Option<u64>, head: Option<&Sha>) {
+        self.read_soon(|subject| subject.named(repo, number, head));
+    }
+
+    /// Reads the buttons of `items` soon: a press on them was refused, so they may stand otherwise than the owner read.
+    pub fn refused(&self, items: &[u32]) {
+        self.read_soon(|subject| items.contains(&subject.item.n));
+    }
+
+    fn read_soon(&self, about: impl Fn(&Subject) -> bool) {
         let mut kept = self.kept();
-        let mut named = false;
-        for one in kept.values_mut().filter(|one| one.subject.named(repo, number, head)) {
+        let mut found = false;
+        for one in kept.values_mut().filter(|one| about(&one.subject)) {
             one.due = one.due.min(one.asked + KeptButtons::GAP);
-            named = true;
+            found = true;
         }
         drop(kept);
-        if named {
+        if found {
             self.news.fetch_add(1, Ordering::SeqCst);
             self.pressing.room.wake();
         }
