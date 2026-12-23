@@ -21,6 +21,7 @@ use crate::subject::Repo;
 
 mod acts;
 mod approvals;
+mod buttons;
 mod guides;
 mod lanes;
 mod limits;
@@ -34,11 +35,14 @@ mod wake;
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
+pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
 pub use lanes::{Front, Lane, Lanes};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{Account, AskedMethod, ByRepoError, MergeTable, MergedBy, UnknownWord};
+pub use merge::{
+    Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
+};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
@@ -77,6 +81,8 @@ const LIMITS: &str = "limits.toml";
 const RECALL: &str = "recall.toml";
 /// The tool servers of a woken member.
 const WAKE: &str = "wake.toml";
+/// What the acts behind the buttons of the owner's page do.
+const BUTTONS: &str = "buttons.toml";
 /// The issues somebody is told of.
 const ISSUES: &str = "issues.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
@@ -318,6 +324,21 @@ impl Build {
                 Ok(WakeServers::default())
             }
             read => read,
+        }
+    }
+
+    /// What the acts behind the buttons of the owner's page do, as `buttons.toml` says; without the file, nothing is
+    /// known of any.
+    pub fn buttons(&self) -> Result<Buttons, ConfigError> {
+        let buttons: Buttons = match self.toml(BUTTONS) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Buttons::default(),
+            read => read?,
+        };
+        match buttons.silent() {
+            true => Err(ConfigError::Empty {
+                place: format!("{BUTTONS}: says"),
+            }),
+            false => Ok(buttons),
         }
     }
 
