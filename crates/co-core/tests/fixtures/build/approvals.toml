@@ -17,7 +17,7 @@ requires = []
 owners = ["team-lead"]
 requires = { "*" = [["team-lead"]], "acme/site" = [["code-owner"]] }
 opener = { "*" = "app" }
-merger = { "*" = "company", "acme/infra" = "ada" }
+merger = { "*" = "company", "acme/infra" = "owner" }
 retargeter = { "*" = "app" }
 method = { "*" = "rebase", "acme/site" = "squash" }
 

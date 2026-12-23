@@ -5,9 +5,10 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use co_core::company::OWNER_WORD;
+use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    AskedMethod, Build, Config, GateName, Group, Groups, MergedBy, ProjectName, PushRef, Repo, RouteName, System,
+    Account, AskedMethod, Build, Config, GateName, Group, Groups, MergedBy, ProjectName, PushRef, Repo, RouteName,
+    System,
 };
 
 /// The small company's checkout: `build/` and `docs/`.
@@ -122,13 +123,13 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     for (row, wrong, why) in [
         (r#""*" = "company", "#, "", r#"no "*" row"#),
         (
-            r#""acme/infra" = "ada""#,
+            r#""acme/infra" = "owner""#,
             r#""acme/infra" = "nobody""#,
             r#""nobody" is neither "company" nor"#,
         ),
         (
-            r#""acme/infra" = "ada""#,
-            r#""infra" = "ada""#,
+            r#""acme/infra" = "owner""#,
+            r#""infra" = "owner""#,
             r#"not a repo: "infra""#,
         ),
         (
@@ -141,6 +142,42 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         let refused = Config::load(&build).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
     }
+}
+
+/// The owner's name in lower case reads as `owner` in the merge and the escalation tables.
+#[test]
+fn tables_that_name_the_owner_read_as_owner() {
+    let folder = tempfile::tempdir().expect("a folder");
+    for file in fs::read_dir(build().path()).expect("the fixture's build") {
+        let file = file.expect("a file");
+        let text = fs::read_to_string(file.path()).expect("it reads");
+        let text = text
+            .replace(
+                r#"retargeter = { "*" = "app""#,
+                r#"retargeter = { "*" = "app", "acme/infra" = "owner""#,
+            )
+            .replace(
+                r#"opener = { "*" = "app""#,
+                r#"opener = { "*" = "app", "acme/infra" = "owner""#,
+            )
+            .replace("[escalation.topic]", "manager = \"owner\"\n\n[escalation.topic]")
+            .replace(r#"= "owner""#, &format!("= {OWNER_NAME_WORD:?}"));
+        fs::write(folder.path().join(file.file_name()), text).expect("it writes");
+    }
+
+    let config = Config::load(&Build::at(folder.path())).expect("the tables load");
+
+    let infra: Repo = "acme/infra".parse().expect("a repo");
+    let merge = &config.approvals.merge;
+    assert_eq!(merge.merger_of(&infra), MergedBy::Owner);
+    assert_eq!(merge.opener_of(&infra), Account::Owner);
+    assert_eq!(merge.retargeter_of(&infra), Account::Owner);
+    let routing = &config.routing;
+    assert_eq!(routing.escalate("manager", None).expect("a role"), OWNER_WORD);
+    assert_eq!(
+        routing.escalate("developer", Some("product")).expect("a topic"),
+        OWNER_WORD
+    );
 }
 
 /// A route answers every question, in the table's order; an unknown answer is refused.

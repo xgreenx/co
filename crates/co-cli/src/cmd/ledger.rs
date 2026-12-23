@@ -43,7 +43,7 @@ pub enum LedgerArgs {
     Decision(DecisionCommand),
     /// What the owner already decided about these terms, word for word, before anyone asks again.
     Recall(RecallArgs),
-    /// What waits on the owner: merges, mainnet issues, reminders, questions, reviews and our stale PRs.
+    /// What waits on the owner: merges, blocking issues, reminders, questions, reviews and our stale PRs.
     Needs(NeedsArgs),
     /// Dated reminders for the owner (manager).
     #[command(subcommand)]

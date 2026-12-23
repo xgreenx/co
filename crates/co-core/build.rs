@@ -106,6 +106,7 @@ struct Launchd {
 struct Board {
     accounts: Vec<Text>,
     fixtures: Vec<Text>,
+    blocking: Text,
 }
 
 #[derive(Deserialize)]
@@ -143,8 +144,8 @@ impl Settings {
             ),
             ("OWNER", "The owner, as co prints it.", self.owner.name.0.clone()),
             (
-                "OWNER_WORD",
-                "The owner in stored rows, in approvals.toml and in arguments.",
+                "OWNER_NAME_WORD",
+                "The owner's name in lower case, which older rows and tables hold for [`OWNER_WORD`].",
                 self.owner.name.0.to_lowercase(),
             ),
             (
@@ -187,6 +188,11 @@ impl Settings {
                 "LAUNCHD_PREFIX",
                 "What the label of each launchd job starts with.",
                 self.launchd.prefix.0.clone(),
+            ),
+            (
+                "BLOCKING_LABEL",
+                "The label of the issues the board lists as blocking.",
+                self.board.blocking.0.clone(),
             ),
             (
                 "DAILY_ALERT",
