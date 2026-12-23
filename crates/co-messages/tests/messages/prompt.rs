@@ -1089,7 +1089,15 @@ fn a_call_that_names_a_request_begins_each_ask_that_links_it() {
         (200_002, link(8)),
         (200_003, "Which base for 7?".to_owned()),
     ];
-    let desk = Desk::new(&asks.map(|(n, text)| sent(n, LEAD, Duration::from_secs(60), &text)));
+    let gate = Switch {
+        at: At::exact(now() - SignedDuration::from_mins(2)),
+        by: MANAGER.to_owned(),
+    };
+    let asks = asks.map(|(n, text)| Record::Sent(sent(n, LEAD, Duration::from_secs(60), &text)));
+    let desk = Desk::new(&[]);
+    desk.room
+        .add([vec![Record::Gated(gate)], asks.to_vec()].concat())
+        .unwrap_or_else(|e| panic!("{e}"));
     let ask = PostAsk {
         requests: BTreeSet::from([7]),
         ..post_ask(CONVERSATION, HookRoom::hook())
