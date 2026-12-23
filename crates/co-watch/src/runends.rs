@@ -37,6 +37,10 @@ pub struct RunEndsTold {
 }
 
 impl RunEnds {
+    fn output(&self, id: u64) -> String {
+        format!("its output: {}", self.runs.log(id).display())
+    }
+
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.
     fn told(&self, seen: &Seen) -> Option<String> {
         let entry = &seen.entry;
@@ -45,13 +49,14 @@ impl RunEnds {
             State::Ended(End::Released) => return None,
             _ => {}
         }
-        Some(format!(
-            "**Run {} {}:** `{}`; its output: {}",
-            entry.id,
-            seen.state,
-            entry.what.command.join(" "),
-            self.runs.log(entry.id).display()
-        ))
+        let ended = format!("**Run {} {}", entry.id, seen.state);
+        let command = entry.what.command.join(" ");
+        Some(match command.split_once('\n') {
+            _ if command.is_empty() => format!("{ended}.** It was your hold of the queue."),
+            // A script stands in the run's file; a message has room for its first line.
+            Some((first, _)) => format!("{ended}:** `{first} …`; {}", self.output(entry.id)),
+            None => format!("{ended}:** `{command}`; {}", self.output(entry.id)),
+        })
     }
 }
 

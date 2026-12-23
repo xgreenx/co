@@ -34,6 +34,10 @@ impl Case {
     }
 
     fn add(&self, owner: &str) -> Place {
+        self.add_command(owner, &["cargo", "test"])
+    }
+
+    fn add_command(&self, owner: &str, command: &[&str]) -> Place {
         let what = What {
             owner: owner.to_owned(),
             task: None,
@@ -42,7 +46,7 @@ impl Case {
             folder: PathBuf::new(),
             commit: None,
             tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
+            command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Main,
             front: None,
             alone: false,
@@ -129,6 +133,37 @@ fn a_run_taken_out_is_told_unless_its_owner_did_it() {
         drop(place);
     }
     assert_eq!(case.told(), case.notice(2, "taken out by dry-manager: answered"));
+}
+
+/// Break: write the command and the log for each run, and a hold's owner reads two empty marks and an empty log's path.
+#[test]
+fn a_hold_somebody_else_ended_is_told_without_a_command() {
+    let case = Case::new();
+    let hold = case.add_command(ADA, &[]);
+    assert_eq!(case.told(), []);
+    let out = Out {
+        by: "dry-manager".to_owned(),
+        why: "enough".to_owned(),
+        at: now(),
+    };
+    case.runs.take_out(hold.id(), &out).expect("it is out");
+    drop(hold);
+    let text = "**Run 1 taken out by dry-manager: enough.** It was your hold of the queue.";
+    assert_eq!(case.told(), [("local_ada".to_owned(), text.to_owned())]);
+}
+
+/// Break: write the whole command, and a script fills the message.
+#[test]
+fn a_script_is_told_by_its_first_line() {
+    let case = Case::new();
+    let run = case.add_command(ADA, &["sh", "-c", "cd engine\ncargo test"]);
+    assert_eq!(case.told(), []);
+    case.end(run, End::Passed);
+    let [(_, text)] = case.told().try_into().expect("one notice");
+    assert!(
+        text.starts_with("**Run 1 passed:** `sh -c cd engine …`; its output: "),
+        "{text}"
+    );
 }
 
 #[test]
