@@ -231,7 +231,7 @@ impl Codex {
                 why: format!(
                     "is missing: {} needs `codex login --device-auth` under its CODEX_HOME, {}, {OWNER}'s step in \
                      SETUP.md",
-                    card.name.0,
+                    card.name,
                     self.home.display()
                 ),
             });

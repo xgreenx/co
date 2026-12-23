@@ -26,7 +26,8 @@ pub const GRACE: Duration = Duration::from_secs(60);
 /// ended. A message logged, or a moment the clock makes one due, ends the wait sooner.
 pub const LOOK: Duration = Duration::from_secs(5);
 
-/// What a wait or a prompt reads beyond the mailroom: the owner's hold, quiet windows, stops and wakes. The answer asks it
+/// What a wait or a prompt reads beyond the mailroom: the owner's hold, quiet windows,
+/// stops and wakes. The answer asks it
 /// only with the mailroom's lock let go.
 pub trait Hearing: Send + Sync {
     /// The company as it stands now, read once for one look at a member's messages.
@@ -112,8 +113,7 @@ impl Wait {
         }
         let mut senders: Vec<MemberName> = Vec::new();
         for sent in &heard {
-            let from = MemberName(sent.sender_name().to_owned());
-            if !senders.contains(&from) {
+            if let Some(from) = sent.member().filter(|from| !senders.contains(from)) {
                 senders.push(from);
             }
         }

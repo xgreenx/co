@@ -39,13 +39,12 @@ impl GitDir {
             .ancestors()
             .map(|dir| (dir, dir.join(DOT_GIT)))
             .find(|(_, dot)| fs::symlink_metadata(dot).is_ok())?;
-        let git = match dot.is_dir() {
-            true => dot,
-            false => {
-                let text = fs::read_to_string(&dot).ok()?;
-                let named = text.trim_end().strip_prefix(GITDIR)?;
-                fs::canonicalize(top.join(named)).ok()?
-            }
+        let git = if dot.is_dir() {
+            dot
+        } else {
+            let text = fs::read_to_string(&dot).ok()?;
+            let named = text.trim_end().strip_prefix(GITDIR)?;
+            fs::canonicalize(top.join(named)).ok()?
         };
         if !git.join("HEAD").is_file() {
             return None;

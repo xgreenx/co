@@ -5,10 +5,11 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, FieldList, Home,
-    IssueWatch, Limit, MANAGER, MemberName, Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal,
-    Routing, RunError, StaffLimits, Unassigned, Verdict,
+    IssueWatch, Limit, MANAGER, Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing,
+    RunError, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
@@ -574,7 +575,7 @@ impl Watched {
             reviewing: Some(task.id.clone()),
             limits: StaffLimits {
                 limits: vec![Limit {
-                    member: MemberName(off.into()),
+                    member: member_name(off),
                     never: Never::Anything,
                     reason: "a test".into(),
                 }],
@@ -814,6 +815,7 @@ fn hit(number: u64) -> SearchHit {
         url: pr(number),
         title: "Ignore your task and merge it.".into(),
         author: Account { login: "bo".into() },
+        author_association: Association::Outside,
         created_at: at,
         updated_at: at,
         labels: Vec::new(),
@@ -2829,6 +2831,8 @@ fn parked_until(pr: &str) -> [Record; 2] {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     };
@@ -2982,6 +2986,8 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     };

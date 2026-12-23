@@ -23,7 +23,7 @@ pub use said::{Said, SaidError};
 pub use source::{Source, SourceError};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, DecisionId, PyLines, Refusal};
+use co_core::{Approvals, At, DecisionId, Refusal};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -42,7 +42,8 @@ use crate::text::Words;
 /// The decisions log.
 pub const LOG: Log = Log { folder: "decisions" };
 
-/// One decision: the owner's words verbatim, when they were said, the one line it settles in a re-ask's words, the task and
+/// One decision: the owner's words verbatim, when they were said, the one line it
+/// settles in a re-ask's words, the task and
 /// the line that record it, and the decision it replaces.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
@@ -184,7 +185,8 @@ impl Decision {
 }
 
 impl Draft {
-    /// The draft with the owner's words trimmed and its settles line on one line. Refused when either is empty, when the
+    /// The draft with the owner's words trimmed and its settles line on one line.
+    /// Refused when either is empty, when the
     /// text holds a credential, when its task is no folder of `tasks` spelt as task folders are, or when its store
     /// source does not quote the words ([`Source::check`]).
     pub fn checked(self, approvals: &Approvals, tasks: &(impl Tasks + ?Sized)) -> Result<Checked, CheckError> {
@@ -489,8 +491,8 @@ fn clean(approvals: &Approvals, text: &str) -> Result<(), Refusal> {
 fn first(words: &str) -> &str {
     words
         .trim()
-        .py_lines()
-        .first()
+        .lines()
+        .next()
         .map_or("", |line| line.trim())
         .trim_matches(['"', '“', '”'])
 }

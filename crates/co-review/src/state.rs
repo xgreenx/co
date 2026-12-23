@@ -4,7 +4,7 @@
 use std::fmt;
 
 use co_core::{At, Decision, PrState, PullRequestRef, Refusal};
-use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RollupState};
+use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::{Task, Tasks};
 use indexmap::IndexMap;
@@ -86,10 +86,16 @@ impl Standing {
         }
     }
 
-    /// The head's checks: the ones that failed by name, the ones billing kept from starting apart.
+    /// The head's checks: the ones that failed by name, the ones billing kept from starting apart. Once the required
+    /// ones passed, a cancelled one is named as that and fails nothing.
     fn checks(&self) -> String {
-        let (refused, failed): (Vec<_>, Vec<_>) =
-            self.ci.failing.iter().partition(|name| self.ci.refused.contains(name));
+        let through = self.ci.required_checks() == RequiredChecks::Passed;
+        let (cancelled, failing): (Vec<_>, Vec<_>) = self
+            .ci
+            .failing
+            .iter()
+            .partition(|name| through && self.ci.cancelled.contains(name));
+        let (refused, failed): (Vec<_>, Vec<_>) = failing.into_iter().partition(|name| self.ci.refused.contains(name));
         let named = |what: &str, names: Vec<&String>| {
             let names: Vec<&str> = names.into_iter().map(String::as_str).collect();
             (!names.is_empty()).then(|| format!("{what}: {}", names.join(", ")))
@@ -99,6 +105,10 @@ impl Standing {
             .flatten()
             .collect();
         match (parts.is_empty(), self.ci.state) {
+            (true, Some(_)) if !cancelled.is_empty() => {
+                let cancelled = named("cancelled", cancelled).unwrap_or_default();
+                format!("{} passed; {cancelled}", self.ci.passed.len())
+            }
             (false, _) => parts.join("; "),
             (true, None) => "none".to_owned(),
             (true, Some(RollupState::Success)) => format!("{} passed", self.ci.passed.len()),

@@ -91,7 +91,7 @@ impl Kimi {
         let path = home.join(CONFIG);
         let step = format!(
             "{} needs `kimi login` with HOME={}, {OWNER}'s step in SETUP.md 5j",
-            card.name.0,
+            card.name,
             home.display()
         );
         let text = match fs::read_to_string(&path) {

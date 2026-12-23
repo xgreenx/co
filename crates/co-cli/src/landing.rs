@@ -1,4 +1,5 @@
-//! A forward step's wait for the line of the model's answer that runs it. Claude Code writes that line after the call it
+//! A forward step's wait for the line of the model's answer that runs it. Claude Code
+//! writes that line after the call it
 //! holds has started, so messages the model answered may still stand as unread when the step looks at its queue.
 
 use std::path::Path;
@@ -32,7 +33,8 @@ impl<'a> Landing<'a> {
     }
 
     /// The caller's open items as `look` names them, looked at again at each write to the transcript until they wait on
-    /// no landing or the deadline passes. The first look follows the subscription, so no line between the two is missed.
+    /// no landing or the deadline passes. The first look follows the subscription, so
+    /// no line between the two is missed.
     pub(crate) fn wait(&self, look: impl Fn() -> Result<Vec<Item>, Refusal>) -> Result<Vec<Item>, Refusal> {
         let until = Instant::now() + Self::DEADLINE;
         let (inputs, heard) = mpsc::channel();

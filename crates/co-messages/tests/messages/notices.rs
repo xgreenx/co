@@ -8,7 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, Limit, MemberName, Never, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanySession, Limit, Never, Refusal, StaffLimits};
+use co_fixtures::member_name;
 use co_fixtures::store::{command, repository};
 use co_messages::envelope::{
     CONTEXT_NOTICE, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Recipient, SentTo,
@@ -117,6 +118,8 @@ fn sent(n: u32, sender: &str, to: &str, at: At) -> Sent {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     }
@@ -265,7 +268,7 @@ impl Desk {
 
 fn recipient(key: &str, name: &str) -> Recipient {
     Recipient {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         session: session(key),
         rang: false,
         due: None,
@@ -744,7 +747,7 @@ fn a_watcher_s_message_to_a_member_that_is_off_goes_to_the_managers() {
     let sends = WatcherSends {
         limits: Arc::new(StaffLimits {
             limits: vec![Limit {
-                member: MemberName(name.clone()),
+                member: member_name(&name),
                 never: Never::Anything,
                 reason: "a test".into(),
             }],

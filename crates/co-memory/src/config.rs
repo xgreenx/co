@@ -60,7 +60,9 @@ impl MemoryToml {
             return Ok(None);
         }
         if queue.as_os_str().is_empty() {
-            return Err(ConfigError::Invalid(format!("{FILE}'s live [intake] names no queue")));
+            return Err(ConfigError::Empty {
+                place: format!("{FILE}'s live [intake] queue"),
+            });
         }
         if let Some(project) = projects.iter().find(|project| {
             !matches!(
@@ -68,9 +70,10 @@ impl MemoryToml {
                 [Component::Normal(_)]
             )
         }) {
-            return Err(ConfigError::Invalid(format!(
-                "{FILE}'s [intake] project {project:?} is no folder name"
-            )));
+            return Err(ConfigError::NoFolder {
+                place: format!("{FILE}'s [intake] project"),
+                named: project.clone(),
+            });
         }
         Ok(Some(CuratorIntake {
             queue: MemoryQueue::at(home.join(queue)),

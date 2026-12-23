@@ -8,7 +8,7 @@ use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
 
-use co_core::{At, PullRequestRef, PythonJson};
+use co_core::{At, PullRequestRef, StoreJson};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -144,12 +144,18 @@ pub struct Sent {
     /// A review for a busy reviewer that may go to a free performance engineer.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub no_deadline: bool,
-    /// An answer to the recipient's own message: it summons no harness turn.
+    /// An answer to the recipient's own ask: unless it asks one back, it summons no harness turn.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub answer: bool,
     /// The ask it resolves for its sender: the one an answer answers, or a hand passes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<MessageId>,
+    /// An answer whose sender asks for one back: it waits in the recipient's queue as any ask.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub asks_back: bool,
+    /// The recipient's own message it answers, which was no open ask of the sender's: it asks nothing back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<MessageId>,
     /// An offer of a free plan row to one free member of its role: it prompts, and asks no answer.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub offer: bool,
@@ -495,7 +501,7 @@ impl Record {
 
     fn write(&self, chain: Option<&str>) -> Result<String, serde_json::Error> {
         let ascii = matches!(self, Record::Read(_));
-        PythonJson { ascii }.write(&Versioned {
+        StoreJson { ascii }.write(&Versioned {
             v: VERSION,
             record: self,
             chain,

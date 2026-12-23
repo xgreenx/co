@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Created, Decision, Event, Joined, PrLinked, Resolved, StepTaken, Verdict,
+    Assigned, At, Blocker, Body, Build, CompanySession, Created, Decision, Event, Joined, PrLinked, Resolved,
+    StepTaken, Verdict,
 };
 use co_store::roster::{CLAUDE, Change, Directory, Roster, Session};
 use co_store::task::Task;
@@ -381,6 +382,19 @@ fn a_session_that_left_the_staff_is_no_member_and_the_one_with_its_name_is() {
     );
     assert_eq!(directory.label(DEV), "dev-3", "its old messages keep its name");
     assert_eq!(directory.heir(DEV), "local_new");
+}
+
+/// Break: trust the recorded text, and a name with a separator in it leaves its folder.
+#[test]
+fn a_member_recorded_under_no_name_goes_by_its_session() {
+    let member: CompanySession = "local_x-1".parse().expect("a session");
+    let known = |name: &str| Directory {
+        names: BTreeMap::from([(member.to_string(), name.to_owned())]),
+        ..Directory::default()
+    };
+    assert_eq!(known("dev-3").name_of(&member).as_str(), "dev-3");
+    assert_eq!(known("../dev-3").name_of(&member).as_str(), "local_x-1");
+    assert_eq!(known("").name_of(&member).as_str(), "local_x-1");
 }
 
 /// A session that left the staff speaks for no one, also from a conversation that joined a task as a standing member.

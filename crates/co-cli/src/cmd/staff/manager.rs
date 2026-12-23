@@ -168,8 +168,8 @@ struct Queued<'i>(&'i Item);
 impl fmt::Display for Queued<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Item::Ask { id, from, at, .. } => write!(f, "{id} from {} at {at} waits on your answer", from.0),
-            Item::Unread { id, from, at, .. } => write!(f, "{id} from {} at {at} is unread", from.0),
+            Item::Ask { id, from, at, .. } => write!(f, "{id} from {from} at {at} waits on your answer"),
+            Item::Unread { id, from, at, .. } => write!(f, "{id} from {from} at {at} is unread"),
             Item::Learned { task } => write!(f, "{task} waits on what you learned"),
         }
     }

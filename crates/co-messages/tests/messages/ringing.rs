@@ -8,7 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, MemberName, Refusal, SystemClock};
+use co_core::{At, Clock, Refusal, SystemClock};
+use co_fixtures::member_name;
 use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, MessageId, Prompting, Seq};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -98,6 +99,8 @@ fn sent(n: u32, sender: &str, to: &str) -> Sent {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     }
@@ -200,7 +203,7 @@ impl Desk {
 /// The messages kept under `session` that a ring is due for, the session labelled `name`.
 fn due(session: &str, name: &str, ids: Vec<Prompting>) -> Due {
     Due {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         session: session.parse().unwrap_or_else(|e| panic!("{e}")),
         ids,
     }

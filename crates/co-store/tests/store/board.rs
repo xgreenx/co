@@ -10,12 +10,12 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{
-    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, MemberName, Never, PrHeld, PrLinked,
-    PrSettled, PrState, PythonJson, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, Verdict,
+    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Never, PrHeld, PrLinked, PrSettled,
+    PrState, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
 };
-use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
+use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::publish::LOG;
 use co_store::rank::{Kind, Rank};
@@ -360,7 +360,7 @@ fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
     case.at("10:03").verdict("developer", Decision::Approve, HEAD, GROUPS);
     case.at("10:05").block("developer", 1, "Which lock?");
     let listed = Listed::of(&case.task(), &Seating::default(), Some(Rank::Tooling(2)));
-    let json = PythonJson { ascii: false }.write(&listed)?;
+    let json = StoreJson { ascii: false }.write(&listed)?;
     assert_eq!(json, WRITTEN);
     assert_eq!(serde_json::from_str::<Listed>(&json)?, listed);
     Ok(())
@@ -703,7 +703,7 @@ fn a_standing_member_holds_no_seat_its_limits_keep_it_from() -> Outcome {
     folder.append(&task, "author", verdict, Some("self-review"))?;
     let limits = StaffLimits {
         limits: vec![Limit {
-            member: MemberName("rev-1".into()),
+            member: member_name("rev-1"),
             never: Never::Reviews,
             reason: "a test".into(),
         }],

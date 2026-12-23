@@ -10,7 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, CompanySession, MemberName, Refusal, SystemClock};
+use co_core::{At, CompanySession, Refusal, SystemClock};
+use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{Arrived, Received, WaitAsk, WaitRoute};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -90,7 +91,7 @@ impl Message {
     fn arrived(messages: &[&Message], senders: &[&str]) -> Option<Arrived> {
         Some(Arrived {
             ids: messages.iter().map(|message| message.id()).collect(),
-            senders: senders.iter().map(|name| MemberName((*name).into())).collect(),
+            senders: senders.iter().map(|name| member_name(name)).collect(),
             unread: u32::try_from(messages.len()).unwrap_or_else(|e| panic!("{e}")),
         })
     }
@@ -114,6 +115,8 @@ impl Message {
             no_deadline: false,
             answer: false,
             reply: None,
+            asks_back: false,
+            follows: None,
             offer: false,
             wake: None,
         }
@@ -205,7 +208,7 @@ impl Poller {
 /// The joined session, asking as the developer.
 fn joined() -> Asking {
     Asking {
-        name: MemberName("dev".into()),
+        name: member_name("dev"),
         member: DEV.parse().unwrap_or_else(|e| panic!("{e}")),
         session: JOINED.parse().unwrap_or_else(|e| panic!("{e}")),
     }
@@ -317,7 +320,7 @@ fn a_joined_session_waits_on_its_member_s_inbox() {
     let first = Message::due(1);
     let desk = Desk::new(Ear::default(), &[Message::due(1)]);
     let joined = Asking {
-        name: MemberName("dev".into()),
+        name: member_name("dev"),
         member: DEV.parse().unwrap_or_else(|e| panic!("{e}")),
         session: "local_joined".parse().unwrap_or_else(|e| panic!("{e}")),
     };

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::{At, PythonJson, Refusal, json_lines};
+use co_core::{At, Refusal, StoreJson, json_lines};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -200,7 +200,7 @@ impl Order {
 
     /// The order as its line, without the line end, in the ranks log's layout.
     pub fn line(&self) -> Result<String, serde_json::Error> {
-        PythonJson { ascii: true }.write(self)
+        StoreJson { ascii: true }.write(self)
     }
 }
 

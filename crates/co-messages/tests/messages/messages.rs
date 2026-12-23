@@ -34,6 +34,8 @@ fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     }
@@ -76,6 +78,8 @@ fn a_sent_line_keeps_python_spacing_and_its_characters_past_ascii() {
             no_deadline: false,
             answer: false,
             reply: None,
+            asks_back: false,
+            follows: None,
             offer: false,
             wake: Some(Wake::Ride),
         })

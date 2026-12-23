@@ -23,7 +23,7 @@ fn a_session_brief_has_its_roles_part_and_the_shared_ones() -> Outcome {
         manager: "local_abc",
         reports: "lead-9",
         runs: 10,
-        about: "",
+        about: None,
         pin: PIN,
     };
     let text = company.compose(&catalog).brief(catalog.role("developer")?, &member)?;

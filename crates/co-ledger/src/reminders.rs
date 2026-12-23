@@ -152,7 +152,7 @@ impl Reminders {
 
     /// A new reminder due on `due` about `link`, added `now`, and the line that records it; its id counts every
     /// reminder ever added, so a done one's id is never given again.
-    pub fn add(&self, due: Day, text: &str, link: &str, now: At) -> Result<(Reminder, String), Refusal> {
+    pub fn add(&self, due: Day, text: &str, link: Option<&str>, now: At) -> Result<(Reminder, String), Refusal> {
         let text = text.trim();
         if text.is_empty() {
             return Err(Refusal::new("a reminder needs its text"));
@@ -165,7 +165,7 @@ impl Reminders {
                 id,
                 due,
                 text: text.to_owned(),
-                link: Some(link.to_owned()),
+                link: Some(link.unwrap_or_default().to_owned()),
             }),
         });
         let reminder = Reminder {
@@ -173,7 +173,7 @@ impl Reminders {
             due,
             text: text.to_owned(),
             at: now,
-            link: Some(link.to_owned()).filter(|link| !link.is_empty()),
+            link: link.filter(|link| !link.is_empty()).map(str::to_owned),
             postponed: 0,
         };
         Ok((reminder, line))

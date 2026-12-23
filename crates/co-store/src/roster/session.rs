@@ -3,12 +3,10 @@
 use std::ffi::OsStr;
 use std::sync::Arc;
 
-use co_core::{Env, Home, LauncherRoots, Pid, Refusal, SessionRecords, System};
+use co_core::{Env, HOST_SESSION, Home, LauncherRoots, Pid, Refusal, SessionRecords, System};
 use co_session::session::SessionId;
 use thiserror::Error;
 
-/// The variable the desktop app starts a claude with: the member id of its session.
-const HOST: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 /// The variable Claude Code gives its commands: the conversation's id.
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
 /// The prefix of a desktop session's id.
@@ -69,7 +67,9 @@ impl Session {
                 .map(str::to_owned)
         };
         let claude = named(CLAUDE).or_else(|| claude.filter(|claude| !claude.is_empty()).map(str::to_owned));
-        let id = named(HOST).or_else(|| claude.clone()).ok_or(SessionError::Unnamed)?;
+        let id = named(HOST_SESSION)
+            .or_else(|| claude.clone())
+            .ok_or(SessionError::Unnamed)?;
         Ok(Session { id, claude })
     }
 

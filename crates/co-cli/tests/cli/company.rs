@@ -15,8 +15,9 @@ use co_cli::Command as _;
 use co_cli::cmd::company::CompanyArgs;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Body, Build, Env, MemberName, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
+use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_fixtures::transcript::StopMark;
@@ -108,7 +109,7 @@ impl Post {
         let mut taken = self.0.lock().expect("the notices");
         taken.push(outgoing.clone());
         let recipient = Recipient {
-            name: MemberName(outgoing.address.replace("local_", "dry-")),
+            name: member_name(&outgoing.address.replace("local_", "dry-")),
             session: outgoing.address.parse().expect("a session"),
             rang: true,
             due: None,
@@ -374,7 +375,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
 #[test]
 fn a_take_reads_the_row_s_name_from_every_word_after_the_task() {
     let case = Case::new();
-    let _post = case.daemon();
+    case.daemon();
     case.hire("dev-9", "developer");
     let plan = concat!(
         "| row | owner | files | state |\n|---|---|---|---|\n| **alert: the fee page** | free (developer) | ",
@@ -1618,7 +1619,7 @@ fn a_misspelt_task_or_link_is_no_command() {
 fn review_ask(id: &str, key: &str, pr: &str) -> Item {
     Item::Ask {
         id: id.parse::<MessageId>().expect("an id"),
-        from: MemberName(format!("dry-{key}")),
+        from: member_name(&format!("dry-{key}")),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review: Some(ReviewAsk {
             pr: pr.parse().expect("a pull request"),
@@ -1644,6 +1645,7 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             to: "local_developer".to_owned(),
             text: format!("{}: recorded: developer {decision} on {URL} at {HEAD}", desk.case.task),
             notice: true,
+            ask: false,
         };
         assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
         assert_eq!(settled(&printed), [SETTLED], "{decision}");

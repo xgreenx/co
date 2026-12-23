@@ -7,7 +7,8 @@
                 "baseRefName": "main",
                 "isCrossRepository": false,
                 "author": {
-                    "login": "acme-agent"
+                    "login": "acme-agent",
+                    "__typename": "Bot"
                 },
                 "isDraft": false,
                 "head": {

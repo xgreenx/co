@@ -1,12 +1,13 @@
 //! What the session records say of the members: which Claude conversations are a member's, which one a wake
 //! continues, and whether a member's session works, idles or runs only in the watcher's wakes.
 
+use std::fmt;
 use std::fs;
 use std::iter;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Pid, SessionRecord, SessionRecords, lstart};
 use crate::{At, Home};
@@ -15,8 +16,10 @@ use crate::{At, Home};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sessions(pub Vec<SessionRecord>);
 
-/// A Claude Code member's state by its session records and the watcher's wakes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A standing member's state: by its session records and the watcher's wakes in Claude Code, by its launcher in another
+/// harness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Presence {
     /// A live session of the member runs a turn.
     Working,
@@ -26,6 +29,8 @@ pub enum Presence {
     Headless,
     /// No live session and no wake.
     Down,
+    /// Its limits let nothing start it.
+    Off,
 }
 
 /// The result file a wake's claude prints, read for whether it failed.
@@ -139,15 +144,16 @@ impl Sessions {
     }
 }
 
-impl Presence {
-    /// The state as `co staff list` writes it.
-    pub fn as_str(self) -> &'static str {
-        match self {
+/// The state as `co staff list` writes it.
+impl fmt::Display for Presence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
             Presence::Working => "working",
             Presence::Idle => "idle",
             Presence::Headless => "headless",
             Presence::Down => "down",
-        }
+            Presence::Off => "off",
+        })
     }
 }
 

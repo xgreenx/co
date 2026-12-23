@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::{PythonJson, pattern};
+use co_core::{StoreJson, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 
@@ -36,8 +36,8 @@ pub struct Member<'m> {
     pub reports: &'m str,
     /// How many runs it may start.
     pub runs: u32,
-    /// What it works on; the task's intake when empty.
-    pub about: &'m str,
+    /// What it works on, else the task's intake.
+    pub about: Option<&'m str>,
     /// The task's pin.
     pub pin: &'m str,
 }
@@ -257,9 +257,9 @@ impl Compose<'_> {
                 role.key, role.brief
             )));
         }
-        let about = match member.about.is_empty() {
-            true => format!("see `.tasks/{}/intake.md`", member.task),
-            false => member.about.to_owned(),
+        let about = match member.about {
+            Some(about) => about.to_owned(),
+            None => format!("see `.tasks/{}/intake.md`", member.task),
         };
         let runs = member.runs.to_string();
         let templates = self.templates();
@@ -387,7 +387,7 @@ impl Compose<'_> {
 
     /// `text` as Python's `json.dumps(text, ensure_ascii=False)` writes it.
     fn json(text: &str) -> Result<String, PersonalityError> {
-        PythonJson { ascii: false }
+        StoreJson { ascii: false }
             .write(text)
             .map_err(|e| PersonalityError::Pin(format!("a description: {e}")))
     }

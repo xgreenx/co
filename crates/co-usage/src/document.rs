@@ -64,7 +64,8 @@ pub struct Document {
     /// The folders and logs the last listing could not read: the logs under them count as last read.
     #[serde(default)]
     pub unlisted: usize,
-    /// When `tasks`, `untied`, `jobs` and `days` were answered, when they are the last answer that had read every log: a new
+    /// When `tasks`, `untied`, `jobs` and `days` were answered, when they are the last
+    /// answer that had read every log: a new
     /// build serves them while it reads every log again. None when they are read now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<Timestamp>,

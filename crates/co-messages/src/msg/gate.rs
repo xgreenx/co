@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{At, MemberName, Refusal};
+use co_core::{At, Refusal};
 
 use crate::answer::{Answer, Asking};
 use crate::messages::WatcherNotice;
@@ -37,7 +37,7 @@ impl Answer<GateRoute> for Sending {
                             .collect(),
                     };
                     told.push(Listed {
-                        member: MemberName(directory.label(to).to_owned()),
+                        member: directory.label(to).to_owned(),
                         asks: asks.len(),
                     });
                     notices.push(older.notice(to, id));

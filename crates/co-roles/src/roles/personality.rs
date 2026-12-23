@@ -16,7 +16,7 @@ use std::process;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PyLines, PythonJson, Replace as _, RunError, System, pattern};
+use co_core::{Command, CommandRunner, Env, Replace as _, RunError, StoreJson, System, pattern};
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -343,7 +343,7 @@ impl Checkout {
             Err(e) => return Err(PersonalityError::io(&path)(e)),
         };
         let mut pins: IndexMap<String, Vec<String>> = IndexMap::new();
-        for line in text.py_lines() {
+        for line in text.lines() {
             let (commit, task) = line.split_once(' ').unwrap_or((line, ""));
             if SHA.is_match(commit) {
                 pins.entry(commit.to_owned()).or_default().push(task.to_owned());
@@ -352,7 +352,8 @@ impl Checkout {
         Ok(pins)
     }
 
-    /// Records that `task` reads `commit` here from now: its lines for earlier pins go, so an earlier pin's export stays
+    /// Records that `task` reads `commit` here from now: its lines for earlier pins go,
+    /// so an earlier pin's export stays
     /// only while another task or member keeps it, and the export of `commit` until the task is released.
     pub fn keep(&self, commit: &str, task: &str) -> Result<(), PersonalityError> {
         if self.keeps_only(commit, task)? {
@@ -616,7 +617,7 @@ impl Personality {
     /// The heading's text up to the next heading of the same or a higher level, or a `---` rule.
     pub fn section(&self, section: &Section) -> Result<String, PersonalityError> {
         let text = self.read(&section.file)?;
-        let lines = text.py_lines();
+        let lines: Vec<&str> = text.lines().collect();
         let Some(start) = lines.iter().position(|line| *line == section.heading) else {
             return Err(PersonalityError::NoHeading {
                 file: section.file.clone(),
@@ -664,7 +665,7 @@ impl Personality {
             commit: &self.pin.commit,
             paths: &self.pin.paths,
         };
-        PythonJson { ascii: true }
+        StoreJson { ascii: true }
             .write(&stamp)
             .map(|json| json + "\n")
             .map_err(|e| PersonalityError::Pin(format!("the stamp of {}: {e}", self.pin.short())))

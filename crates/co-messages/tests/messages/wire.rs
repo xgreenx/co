@@ -1,7 +1,7 @@
 //! What a wait carries and how a request and a refusal read on the daemon's socket.
 
-use co_core::MemberName;
 use co_core::daemon::{Reply, Request, Route};
+use co_fixtures::member_name;
 use co_messages::envelope::{Arrived, Kind, MessageId, Outgoing, ReadRoute};
 use co_messages::messages::record::MeetingId;
 use serde_json::Value;
@@ -10,7 +10,7 @@ use serde_json::Value;
 fn what_a_wait_receives_has_no_body() {
     let arrived = Arrived {
         ids: vec![id("M-0001")],
-        senders: vec![MemberName("lead-2".into())],
+        senders: vec![member_name("lead-2")],
         unread: 1,
     };
     let written = serde_json::to_value(&arrived).unwrap_or_else(|e| panic!("{e}"));

@@ -1,4 +1,5 @@
-//! What `co decision add` prints while an answer is missing: the questions, the decisions nearest to the new one, and the
+//! What `co decision add` prints while an answer is missing: the questions, the
+//! decisions nearest to the new one, and the
 //! line to send again.
 
 use std::fmt;
@@ -65,8 +66,8 @@ impl DecisionAdd {
         let reach = &self.reach;
         let of_task = !matches!(reach.whom, Some(Whom::Wider(_)));
         let flags = [
-            ("said", Some(self.said.clone())),
-            ("source", Some(self.source.clone())),
+            ("said", Some(self.said.to_string())),
+            ("source", Some(self.source.to_string())),
             ("settles", Some(self.settles.clone())),
             ("task", self.task.as_ref().map(ToString::to_string)),
             ("words", Some(words.to_owned())),
