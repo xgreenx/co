@@ -12,3 +12,4 @@ mod switches;
 mod tasks;
 mod waits;
 mod wishes;
+mod words;
