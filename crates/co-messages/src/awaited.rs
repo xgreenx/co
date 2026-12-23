@@ -1,14 +1,14 @@
-//! The owner's list on the wire: what waits on the owner now. A manager adds an item, writes it
-//! anew and takes it off; a pull request's
-//! merge, close or approval by the owner takes off the item that names it, and so does a workflow run's approval or
-//! end. Every member reads the list, and a manager follows it.
+//! The owner's list on the wire: what waits on the owner now. A manager adds an item, writes it anew and takes it off; a
+//! pull request's merge, close or approval by the owner takes off the item that names it, and so does a workflow run's
+//! approval or end. Beside the items stand the open blockers to the owner, which `co resolve` ends. Every member reads
+//! the list, and a manager follows it.
 
 use std::fmt;
 use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
-use co_core::{At, PullRequestRef, Refusal, RunRef};
+use co_core::{At, PullRequestRef, Refusal, RunRef, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::messages::record::Awaited;
@@ -33,6 +33,48 @@ pub struct Item {
     /// What the owner needs to decide on it; none on an old item until a manager fills them in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Details>,
+}
+
+/// Which blocker: its number counts within its task alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockerRef {
+    /// The task it blocks.
+    pub task: TaskId,
+    /// Its id there, `B1`.
+    pub id: String,
+}
+
+impl fmt::Display for BlockerRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.task, self.id)
+    }
+}
+
+/// An open blocker to the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnersBlocker {
+    /// Which it is.
+    pub blocker: BlockerRef,
+    /// What blocks; none for a reader the task's texts do not reach, who gets no recommendation and no details either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+    /// The answer its asker recommends.
+    pub recommend: String,
+    /// When it was raised.
+    pub since: At,
+    /// What the owner needs to decide on it; none on one raised before it had to give them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+/// `wait.blockers`: the open blockers to the owner, task by task.
+pub struct BlockersRoute;
+
+impl Route for BlockersRoute {
+    const NAME: &'static str = "wait.blockers";
+    type Ask = ();
+    type Answer = Vec<OwnersBlocker>;
+    const WRITES: bool = false;
 }
 
 /// A number that names no item on the owner's list.
@@ -89,15 +131,21 @@ pub struct Line {
     pub v: u8,
     /// The items.
     pub items: Vec<Item>,
-}
-
-impl From<Vec<Item>> for Line {
-    fn from(items: Vec<Item>) -> Line {
-        Line { v: VERSION, items }
-    }
+    /// The open blockers to the owner.
+    #[serde(default)]
+    pub blockers: Vec<OwnersBlocker>,
 }
 
 impl Line {
+    /// The line of `items` and `blockers`.
+    pub fn of(items: Vec<Item>, blockers: Vec<OwnersBlocker>) -> Line {
+        Line {
+            v: VERSION,
+            items,
+            blockers,
+        }
+    }
+
     /// The line, its newline included.
     pub fn to_json(&self) -> Result<String, Refusal> {
         let line =
@@ -189,11 +237,14 @@ impl Route for FollowRoute {
 }
 
 /// One `wait.follow` poll.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Follow {
     /// The [`Followed::List`] the caller holds, by its `changes`; none before its first.
     pub known: Option<u64>,
+    /// The blockers the caller holds; none from a caller that reads the items alone.
+    #[serde(default)]
+    pub blockers: Option<Vec<BlockerRef>>,
     /// How long it may wait, at most [`FollowRoute::POLL`].
     pub poll: Duration,
 }
@@ -208,6 +259,10 @@ pub enum Followed {
         changes: u64,
         /// Its items, in the order added.
         items: Vec<Item>,
+        /// The open blockers to the owner. One raised or resolved while a poll waits is in the answer at its end: the
+        /// member that writes it does so without the daemon.
+        #[serde(default)]
+        blockers: Vec<OwnersBlocker>,
     },
     /// The poll ended with no change.
     Unchanged,

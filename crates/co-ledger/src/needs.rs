@@ -178,6 +178,16 @@ impl<T> Joined<T> for ScopedJoinHandle<'_, T> {
 }
 
 impl Needs {
+    /// It with the task and number alone of each question and blocker of a task `shows` refuses.
+    pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Needs {
+        let told = |question: Question| match shows(&question.task) {
+            true => question,
+            false => question.untold(),
+        };
+        self.questions = self.questions.into_iter().map(told).collect();
+        self
+    }
+
     /// What waits on the owner at `now`. `owner_merges` is the merge table: whether the owner, rather than a team lead,
     /// merges a PR at its merge turn.
     pub fn of(reads: &Reads<'_>, now: At, owner_merges: impl Fn(&PullRequestRef) -> bool) -> Result<Needs, NeedsError> {

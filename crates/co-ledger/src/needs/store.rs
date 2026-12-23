@@ -83,6 +83,19 @@ pub struct Question {
 }
 
 impl Question {
+    /// It for a reader its task's texts do not reach: its task and number alone.
+    pub(super) fn untold(self) -> Question {
+        let number = self.what.split([' ', ':']).next().unwrap_or_default();
+        let numbered = number.ends_with(|c: char| c.is_ascii_digit());
+        Question {
+            what: if numbered { number } else { "a question" }.to_owned(),
+            situation: String::new(),
+            choice: String::new(),
+            example: String::new(),
+            ..self
+        }
+    }
+
     /// What waits on the owner across the open `tasks`, by project and task.
     pub fn open(store: &Store, tasks: &[&Task]) -> Result<Vec<Question>, NeedsError> {
         let mut questions = Vec::new();
