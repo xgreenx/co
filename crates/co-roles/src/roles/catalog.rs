@@ -265,7 +265,7 @@ impl Catalog {
     }
 
     /// The catalog of `roles`, a `roles.toml`, and `org`, a `docs/org.md`, or why they disagree.
-    pub(super) fn of(roles: &str, org: &str) -> Result<Catalog, CatalogError> {
+    pub(crate) fn of(roles: &str, org: &str) -> Result<Catalog, CatalogError> {
         let raw: RawCatalog = toml::from_str(roles).map_err(|e| ConfigError::Toml {
             name: ROLES.to_owned(),
             source: Box::new(e),

@@ -74,7 +74,7 @@ fn fence(line: &str) -> Option<&str> {
 impl PromptPart {
     /// The parts of `prompt`, each judged whole with its heading and those above it. One that names what the page never
     /// shows, or holds a credential, keeps its place alone.
-    pub(super) fn all(prompt: &str, screen: &PageScreen, repos: &[Repo]) -> Vec<PromptPart> {
+    pub(crate) fn all(prompt: &str, screen: &PageScreen, repos: &[Repo]) -> Vec<PromptPart> {
         let mut above: Vec<(usize, &str)> = Vec::new();
         let part = |Written { depth, title, text }| {
             above.retain(|(upper, _)| *upper < depth);
@@ -94,7 +94,7 @@ impl PromptPart {
     }
 
     /// This part, held back.
-    pub(super) fn held(self) -> PromptPart {
+    pub(crate) fn held(self) -> PromptPart {
         PromptPart {
             title: None,
             text: None,
@@ -103,7 +103,7 @@ impl PromptPart {
     }
 
     /// What a reader sees of it.
-    pub(super) fn texts(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
         let title = self.title.as_ref().map(Line::as_str);
         title.into_iter().chain(self.text.as_ref().map(Passage::as_str))
     }
