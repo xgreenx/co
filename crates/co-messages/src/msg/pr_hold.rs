@@ -1,7 +1,7 @@
 //! `pr.hold`, `pr.unhold` and `pr.holds`: any member keeps one pull request from merging, whatever head it is at, until
 //! that member or a manager lets it go.
 
-use co_core::{At, PullRequestRef, Refusal};
+use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
 
 use crate::answer::{Answer, Asking};
 use crate::messages::mailroom::Mailroom;
@@ -11,11 +11,23 @@ use crate::send::Sending;
 
 impl Answer<HoldRoute> for Sending {
     /// Holds it for the caller, whoever else holds it; a second hold of the caller's takes the first one's place.
-    /// Refused without a reason, which is all that the stopped merge can tell.
+    /// Refused without a reason, which is all that the stopped merge can tell, and with one that is long, takes more
+    /// than one line or holds a credential.
     fn answer(&self, asking: &Asking, HoldPr { pr, reason }: HoldPr) -> Result<(), Refusal> {
         let reason = reason.trim();
         if reason.is_empty() {
             return Err(Refusal::new(format!("a hold of {pr} says why: --reason \"…\"")));
+        }
+        if !reason.is_one_line() {
+            return Err(Refusal::new(
+                "the reason of a hold is one line: a refused merge prints it.",
+            ));
+        }
+        TooLong::check(reason).map_err(|e| Refusal::new(e.to_string()))?;
+        if let Some(found) = self.secrets.secret(reason) {
+            return Err(Refusal::new(format!(
+                "the reason holds a credential ({found}); the log keeps every reason."
+            )));
         }
         let hold = PrHold {
             pr,

@@ -1808,11 +1808,22 @@ fn a_hold_outlasts_a_restart() {
     assert_eq!(reasons, ["it loses a verdict"]);
 }
 
-/// Break: take a hold without its reason, and whoever is refused the merge learns nothing.
+/// Break: take a hold without its reason, and whoever is refused the merge learns nothing; drop one of the other checks,
+/// and its text goes into the log for good.
 #[test]
-fn a_hold_without_a_reason_is_refused() {
-    let desk = Desk::new();
-    let refused = desk.hold(ME, " ").expect_err("no reason");
-    assert!(refused.contains("says why"), "{refused}");
+fn a_hold_says_why_in_one_short_line_without_a_credential() {
+    let mut desk = Desk::new();
+    desk.sending.secrets = Arc::new(Password);
+    let long = "a".repeat(LONGEST_TEXT + 1);
+    for (reason, why) in [
+        (" ", "says why"),
+        ("it loses rows\nsee the log", "one line"),
+        (long.as_str(), "characters"),
+        ("the login hunter2 is in it", "a credential (a password)"),
+    ] {
+        let refused = desk.hold(ME, reason).expect_err("a reason the log must not keep");
+        assert!(refused.contains(why), "{refused}");
+    }
     assert_eq!(desk.holds(), []);
+    desk.hold(ME, &long[1..]).expect("the longest reason");
 }
