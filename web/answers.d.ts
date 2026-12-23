@@ -90,24 +90,74 @@ export interface Waits {
   blockers: OwnersBlocker[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** How many tasks have a log that cannot be read: more may wait there. */
+  unread: number
 }
 
 /** An item of the owner's list. */
 export interface Item {
   n: number
+  /** Who asks. */
+  by: string | null
   what: string
   recommend: string
   since: string
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** Where its button stands; none for an item that no press ends. */
+  stand?: Stand | null
+}
+
+/** Where a button stands. */
+export type Stand =
+  | ({ is: 'ready' } & Ready)
+  /** Pressed in a list, where it waits for its turn. */
+  | { is: 'listed'; list: number }
+  | { is: 'stopped'; why: string[] }
+  | { is: 'pressed'; at: string; link: string | null }
+  | { is: 'done'; at: string; link: string }
+  | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }
+  /** Pressed, and nothing says what became of it. */
+  | { is: 'unanswered'; at: string; link: string }
+
+/** What can be pressed now. */
+export interface Ready {
+  shown: Shown
+  /** The digest of `shown`: a press on anything that has changed since carries another one. */
+  mark: string
+}
+
+/** All that is read before a press. */
+export interface Shown {
+  /** The button's words. */
+  words: string
+  /** Every part of what the press does. */
+  facts: { name: string; text: string }[]
+  /** What still has to be read, as a red check. */
+  notes: string[]
+  /** The second question, where one press isn't enough. */
+  again: string | null
+}
+
+/** What the page sends. */
+export interface Press {
+  send: 'press'
+  item: number
+  /** The mark of what was read. */
+  mark: string
+  /** Whether the second question had a yes. */
+  again: boolean
 }
 
 /** An open blocker to the owner. */
 export interface OwnersBlocker {
   blocker: { task: string; id: string }
+  /** Who asks. */
+  by: string | null
   what: string
-  recommend: string
+  /** None where its asker recommends none. */
+  recommend: string | null
   since: string
   details?: Details
 }
@@ -169,6 +219,77 @@ export interface Member {
   /** Since when it works or idles. */
   since: string | null
 }
+
+/** `page.day`: what happened in the tasks, oldest first. */
+export interface Day {
+  events: Happened[]
+  /** The `since` that goes on where this answer ends; none when it holds the last event. */
+  next: string | null
+  /** How many tasks have a log that cannot be read. */
+  unread: number
+}
+
+/** One event of a task; `by` is none for a session without a name. */
+export type Happened = { at: string; task: string; by: string | null } & (
+  | { kind: 'created' | 'resolved' }
+  | { kind: 'assigned'; to: string | null }
+  | { kind: 'linked'; pr: string }
+  | { kind: 'settled'; pr: string; state: 'open' | 'merged' | 'closed' }
+  | { kind: 'judged'; pr: string | null; decision: 'approve' | 'changes' }
+  | { kind: 'taken'; row: string | null }
+  | { kind: 'stepped'; step: string | null }
+  | { kind: 'moved'; to: Orbit }
+  | { kind: 'blocked'; to: string | null }
+)
+
+/** `msg.traffic`: who waits for whom, and who wrote to whom. */
+export interface Moves {
+  asks: OpenAsk[]
+  messages: Moved[]
+  more: boolean
+}
+
+export interface OpenAsk {
+  id: string
+  since: string
+  from: string
+  to: string
+  read: string | null
+  review: boolean
+  state: 'waiting' | 'parked' | 'old'
+  task: string | null
+}
+
+export interface Moved {
+  id: string
+  at: string
+  from: string
+  to: string[]
+  kind: 'ask' | 'answer' | 'offer'
+  re: string | null
+  task: string | null
+}
+
+/** How a member stands: at work, waiting for `to`, or at rest; `task` is where. */
+export interface Standing {
+  name: string
+  role: string | null
+  state: 'work' | 'wait' | 'rest'
+  task: string | null
+  to: string | null
+}
+
+/**
+ * What happened once: a member flies to a task, one speaks to others or to the owner (null), a task or one of its pull
+ * requests changes. The same event has the same `id` in every answer.
+ */
+export type Act = { id: string; at: string } & (
+  | { act: 'fly'; who: string; task: string }
+  | { act: 'say'; from: string; to: (string | null)[]; what: Moved['kind']; task: string | null }
+  | { act: 'planet'; task: string; what: 'born' | 'stepped' | 'blocked' | 'freed' }
+  | { act: 'planet'; task: string; what: 'moved'; orbit: Orbit }
+  | { act: 'moon'; task: string; pr: string; what: 'linked' | 'approved' | 'returned' | 'open' | 'merged' | 'closed' }
+)
 
 /** `page.follow`: a mark for each part, which moves when the part does. */
 export interface Marks {
