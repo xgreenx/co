@@ -14,6 +14,8 @@ use crate::shlex::Lexer;
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.
 const BETWEEN: &str = ";|&()\n";
+/// Stands for a `>` in quotes while a line is read: it is text, and sends nothing to a file.
+const QUOTED: char = '\u{F8FF}';
 /// The words that can stand before a command's program.
 const BEFORE: [&str; 13] = [
     "{", "!", "if", "then", "else", "elif", "while", "until", "do", "time", "nohup", "command", "exec",
@@ -82,7 +84,7 @@ impl Then {
 impl Ran {
     /// Each command `line` runs, in order. A line whose quotes do not close reads up to there.
     pub fn all(line: &str) -> Vec<Ran> {
-        let script = Ran::without_heredocs(line).replace("\\\n", " ");
+        let script = Ran::with_quoted(&Ran::without_heredocs(line).replace("\\\n", " "));
         let script = REDIRECT.replace_all(&script, " ");
         let script = WHOLE.replace_all(&script, ">");
         let mut words = Lexer::punctuated(&script, BETWEEN, " \t\r")
@@ -98,6 +100,24 @@ impl Ran {
         all
     }
 
+    /// `line` with [`QUOTED`] for each `>` in quotes or after a backslash.
+    fn with_quoted(line: &str) -> String {
+        let mut quote = None;
+        let mut escaped = false;
+        let mark = |c| {
+            let text = escaped || quote.is_some();
+            match c {
+                _ if escaped => escaped = false,
+                '\\' if quote != Some('\'') => escaped = true,
+                '\'' | '"' if quote.is_none() => quote = Some(c),
+                _ if quote == Some(c) => quote = None,
+                _ => {}
+            }
+            if text && c == '>' { QUOTED } else { c }
+        };
+        line.chars().map(mark).collect()
+    }
+
     /// Whether `line` reads to its end: each quote closes.
     pub fn reads_whole(line: &str) -> bool {
         let script = Ran::without_heredocs(line).replace("\\\n", " ");
@@ -107,6 +127,7 @@ impl Ran {
     /// The command `words` spell, past what can stand before a program; none when nothing is left.
     fn of(words: &[String], then: Then) -> Option<Ran> {
         let into = Ran::redirected(words);
+        let words: Vec<String> = words.iter().map(|word| word.replace(QUOTED, ">")).collect();
         let mut run_by_another = false;
         let mut set = Vec::new();
         let mut words = words.iter().skip_while(|word| {
@@ -139,7 +160,8 @@ impl Ran {
                 Some(file.to_owned())
             }
         };
-        words.iter().enumerate().filter_map(after).collect()
+        let files = words.iter().enumerate().filter_map(after);
+        files.map(|file| file.replace(QUOTED, ">")).collect()
     }
 
     /// The files and folders the command writes to: where its output goes, each file of `tee`, and the target of `cp`

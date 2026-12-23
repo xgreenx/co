@@ -191,6 +191,8 @@ fn a_path_closed_to_a_change_is_read_freely() -> Outcome {
         "grep -n x ledger/a.toml",
         "cp ledger/a.toml /tmp/a.toml",
         "touch ledger/a.md",
+        "cd ledger && awk '$1>300.toml' notes",
+        "cd ledger && grep -o \"[a-z<>-]*.toml\" notes",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
