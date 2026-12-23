@@ -7,7 +7,7 @@ export default defineConfig({
   reporter: 'list',
   projects: [
     { name: 'laptop', use: { ...devices['Desktop Chrome'] } },
+    { name: 'safari', use: { ...devices['Desktop Safari'] } },
     { name: 'android', use: { ...devices['Pixel 7'], colorScheme: 'dark' } },
-    { name: 'iphone', use: { ...devices['iPhone 15'] } },
   ],
 })
