@@ -107,7 +107,7 @@ test('a view loads its files when it is opened, its style first', async ({ compa
   const legend = page.locator('#ring aside')
   await legend.waitFor()
   expect(company.bytes).toBeGreaterThan(before)
-  expect(await legend.evaluate((one) => getComputedStyle(one).position)).not.toBe('static')
+  expect(await legend.evaluate((one) => getComputedStyle(one).overflowWrap)).toBe('anywhere')
 })
 
 for (const [name, file] of [['ring', 'ring/ring.css'], ['notes', 'notes.js']])
