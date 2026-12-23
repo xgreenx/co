@@ -229,8 +229,8 @@ fn reach(whom: &str, rows: Option<&str>, ends: &str) -> ReachFlags {
 
 fn decision(words: &str) -> DecisionAdd {
     DecisionAdd {
-        said: "2026-11-26".into(),
-        source: "chat:1".into(),
+        said: "2026-11-26".parse().expect("a day"),
+        source: "chat:1".parse().expect("a place"),
         settles: "s".into(),
         task: None,
         reach: reach("company", None, "replaced"),
@@ -403,7 +403,7 @@ fn only_the_manager_writes_reminders() -> Outcome {
         RemindCommand::Add(RemindAdd {
             due: day("2026-11-05"),
             text: text.into(),
-            link: String::new(),
+            link: None,
         })
     };
     assert_eq!(
@@ -620,7 +620,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     let reminder = RemindCommand::Add(RemindAdd {
         due: day("2026-10-07"),
         text: "Decide who opens the shop on Monday".into(),
-        link: String::new(),
+        link: None,
     });
     desk.remind("manager", reminder)?;
 

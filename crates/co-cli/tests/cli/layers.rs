@@ -12,12 +12,20 @@ use std::path::Path;
 /// A lint table: each tool's lints by name, each with its level, or its level and priority.
 type LintTable = BTreeMap<String, BTreeMap<String, Lint>>;
 
-/// A lint's level in a `Cargo.toml`.
+/// A lint in a `Cargo.toml`: its level, alone or with a priority.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged)]
 enum Lint {
     Level(Level),
     Ranked { level: Level, priority: i8 },
+}
+
+impl Lint {
+    fn level(&self) -> Level {
+        match self {
+            Lint::Level(level) | Lint::Ranked { level, .. } => *level,
+        }
+    }
 }
 
 /// How the compiler takes a lint.
@@ -280,9 +288,7 @@ fn a_crate_s_dev_dependency_on_itself_is_no_upward_edge() -> Result<(), Box<dyn 
 fn the_workspace_forbids_unsafe_code() -> Result<(), Box<dyn Error>> {
     let lints = Workspace::read()?.lints()?;
     let unsafe_code = lints.get("rust").and_then(|rust| rust.get("unsafe_code"));
-    // Cargo takes a level, or a table with the level and a priority.
-    let level = unsafe_code.map(|value| value.get("level").unwrap_or(value));
-    assert_eq!(level.and_then(toml::Value::as_str), Some("forbid"));
+    assert_eq!(unsafe_code.map(Lint::level), Some(Level::Forbid));
     Ok(())
 }
 
