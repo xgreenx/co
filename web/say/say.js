@@ -1,6 +1,6 @@
 // The forms the owner speaks with, each beside what it is about.
 
-import { called, el, moment } from '../dom.js'
+import { called, el, moment, once } from '../dom.js'
 
 /** @import { Orbit, Parts, RoleSetup, Task, Word } from '../answers.js' */
 /** @import { fields } from './fields.js' */
@@ -19,8 +19,9 @@ export function forms(...way) {
   function button(words, press) {
     const it = el('button', 'button', words)
     it.type = 'button'
+    it.addEventListener('keydown', once)
     it.addEventListener('click', async ({ detail }) => {
-      // The click acts, so the second of two quick ones, or a key held down, must not act once more.
+      // The click acts, so the second of two quick ones must not act once more.
       if (detail > 1 || opening) return
       opening = true
       made ??= import('./fields.js').then(({ fields }) => fields(...way))

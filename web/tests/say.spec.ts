@@ -44,6 +44,20 @@ test('two quick clicks stop all work once', async ({ company, page }) => {
   expect(words(company).map(({ word }) => word)).toEqual([{ says: 'stop' }])
 })
 
+test('a key held down sends one word and leaves what was written in sight', async ({ company, page }) => {
+  writes(company, 'One more developer.')
+  await company.open('/#roles/developer')
+  await page.locator('#roles').getByRole('button', { name: 'One more' }).focus()
+  await page.keyboard.down('Enter')
+  const written = dialog(page).getByText('Written down as W-0001.')
+  await expect(written).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'Close' })).toBeFocused()
+  for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(written).toBeVisible()
+  expect(words(company)).toHaveLength(1)
+})
+
 test('a click that is refused says why, and can be tried again', async ({ company, page }) => {
   company.press = () => ({ refused: 'Nothing can be written down now.' })
   await company.open()

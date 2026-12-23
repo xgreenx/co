@@ -1,6 +1,6 @@
 // The one dialog of all forms: its fields, where it has some, then the sentence that was written down.
 
-import { el } from '../dom.js'
+import { el, once } from '../dom.js'
 import { inSight } from './words.js'
 
 /** @import { AskedWord, SaidWord, WordSent, Word } from '../answers.js' */
@@ -32,10 +32,11 @@ export function form(ask, send) {
   dialog.addEventListener('close', () => dialog.replaceChildren())
   document.body.append(dialog)
 
-  /** The second of two quick presses would fall on what stands here by then. @param {string} words @param {() => void} press */
+  /** The second of two quick presses, or a key held down, would fall on what stands here by then. @param {string} words @param {() => void} press */
   function button(words, press, advise = false) {
     const made = el('button', advise ? 'button advise' : 'button', words)
     made.type = 'button'
+    made.addEventListener('keydown', once)
     made.addEventListener('click', ({ detail }) => detail < 2 && press())
     return made
   }
