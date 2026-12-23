@@ -418,6 +418,7 @@ impl Company<'_> {
             let files = github.pr_files(pr)?;
             stops.extend(state.unread(&files).map(|why| Stop::new(StopKind::ToRead, why)));
         }
+        stops.truncate(1);
         Ok(stops)
     }
 
