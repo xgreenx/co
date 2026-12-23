@@ -34,6 +34,7 @@ mod ring;
 mod roles;
 mod shims;
 mod staff;
+mod stand_in;
 mod triggers;
 mod watch;
 mod write;
