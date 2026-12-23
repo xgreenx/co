@@ -9,6 +9,7 @@ use co_core::daemon::Route;
 use co_core::{MergeTable, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
 use co_github::{ByPr, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
+use co_messages::msg::taken::{ByMember, TakenBy, Takers};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
@@ -44,6 +45,8 @@ pub struct Nexts {
     pub holds: Arc<dyn Answer<HoldsRoute>>,
     /// The caller's open items.
     pub items: Arc<dyn Answer<OpenRoute>>,
+    /// Who has the caller's messages.
+    pub taken: Arc<dyn Takers>,
 }
 
 impl Answer<NextRoute> for Nexts {
@@ -56,9 +59,14 @@ impl Answer<NextRoute> for Nexts {
             files: &self.files,
             holds: &|prs| self.holds.answer(asking, prs),
         };
-        self.carry
+        let next = self
+            .carry
             .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
-            .map_err(|error| Refusal::new(error.to_string()))
+            .map_err(|error| Refusal::new(error.to_string()))?;
+        Ok(Next {
+            taken: self.taken.taken(asking.member.as_str())?,
+            ..next
+        })
     }
 }
 
@@ -130,6 +138,9 @@ pub struct Next {
     pub red: Vec<String>,
     /// The PRs whose move or CI GitHub did not tell.
     pub unread: Vec<Unread>,
+    /// Who has a message of its own and says no more to it, of the last while.
+    #[serde(default)]
+    pub taken: Vec<TakenBy>,
 }
 
 /// A PR at its merge turn that a member holds back.
@@ -280,12 +291,13 @@ impl Next {
     }
 }
 
-/// `co next`: one line a move, ask, owed answer, hold, red PR or unread PR; a line saying so when there is none.
+/// `co next`: one line a move, ask, owed answer, hold, red PR or unread PR, or a line saying so when there is none; then one
+/// line of who has which message of its own.
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
         if none && self.held.is_empty() && self.red.is_empty() && self.unread.is_empty() {
-            return writeln!(f, "nothing waits on you; the watcher wakes you when something does");
+            writeln!(f, "nothing waits on you; the watcher wakes you when something does")?;
         }
         for m in &self.moves {
             let on = if m.pr.is_empty() {
@@ -320,6 +332,9 @@ impl fmt::Display for Next {
         }
         for unread in &self.unread {
             writeln!(f, "unread: {} {}: {}", unread.task, unread.pr, unread.unknown)?;
+        }
+        if !self.taken.is_empty() {
+            writeln!(f, "taken: {}", ByMember(&self.taken))?;
         }
         Ok(())
     }

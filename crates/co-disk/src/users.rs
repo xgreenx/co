@@ -1,0 +1,125 @@
+//! Who uses a folder now: a process with a file open in it, or a container that mounts it.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use co_core::{Command, CommandRunner, Env, RunError};
+use serde::Deserialize;
+
+/// How long each program has to answer.
+const DEADLINE: Duration = Duration::from_secs(60);
+
+/// A file a process has open, runs from or works in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+    /// The process.
+    pub pid: u32,
+    /// Its program's name.
+    pub program: String,
+    /// The file.
+    pub path: PathBuf,
+}
+
+/// Who uses what on the machine at one moment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Users {
+    /// The files that are open.
+    pub open: Vec<Open>,
+    /// The folders that containers mount, those of stopped ones too.
+    pub mounted: Vec<PathBuf>,
+}
+
+/// Why nobody knows who uses what.
+#[derive(Debug, thiserror::Error)]
+pub enum UsersError {
+    /// A program did not answer.
+    #[error(transparent)]
+    Run(#[from] RunError),
+    /// The list of open files was empty.
+    #[error("lsof named no open file")]
+    NoFiles,
+    /// Docker's answer does not read.
+    #[error("Docker's list of mounts: {0}")]
+    Mounts(#[from] serde_json::Error),
+}
+
+/// A mount of a container, as `docker inspect` prints it.
+#[derive(Deserialize)]
+struct Mount {
+    #[serde(rename = "Source", default)]
+    source: PathBuf,
+}
+
+impl Users {
+    /// Who uses what now, as `lsof` and Docker say through `runner`.
+    pub fn now(runner: &dyn CommandRunner) -> Result<Users, UsersError> {
+        let run = |argv: &[&str]| {
+            let argv = argv.iter().map(|word| (*word).to_owned());
+            runner.run(&Command::new(argv, DEADLINE).env(Env::current().real()))
+        };
+        // It exits with 1 where one process of many could not be read.
+        let files = run(&["lsof", "-nP", "-w", "-Fpcn"])?;
+        let open = Users::files(&String::from_utf8_lossy(&files.stdout));
+        if open.is_empty() {
+            return Err(UsersError::NoFiles);
+        }
+        let ids = run(&["docker", "ps", "--all", "--quiet", "--no-trunc"])?.checked()?;
+        let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
+        let ids: Vec<&str> = ids.split_whitespace().collect();
+        let mounted = match ids.is_empty() {
+            true => Vec::new(),
+            false => {
+                let asked = [&["docker", "inspect", "--format", "{{json .Mounts}}"], ids.as_slice()].concat();
+                Users::mounts(&String::from_utf8_lossy(&run(&asked)?.checked()?.stdout))?
+            }
+        };
+        Ok(Users { open, mounted })
+    }
+
+    /// The open files of `lsof -Fpcn`: a line per field, its first letter naming it.
+    fn files(printed: &str) -> Vec<Open> {
+        let (mut pid, mut program) = (None, "");
+        let mut open = Vec::new();
+        for line in printed.lines() {
+            if let Some(id) = line.strip_prefix('p') {
+                pid = id.parse().ok();
+            } else if let Some(name) = line.strip_prefix('c') {
+                program = name;
+            } else if let (Some(path), Some(pid)) = (line.strip_prefix('n'), pid)
+                && path.starts_with('/')
+            {
+                open.push(Open {
+                    pid,
+                    program: program.to_owned(),
+                    path: PathBuf::from(path),
+                });
+            }
+        }
+        open
+    }
+
+    fn mounts(printed: &str) -> Result<Vec<PathBuf>, serde_json::Error> {
+        let mut mounted = Vec::new();
+        for line in printed.lines().filter(|line| !line.is_empty()) {
+            let mounts: Vec<Mount> = serde_json::from_str(line)?;
+            mounted.extend(
+                mounts
+                    .into_iter()
+                    .map(|mount| mount.source)
+                    .filter(|path| path.is_absolute()),
+            );
+        }
+        Ok(mounted)
+    }
+
+    /// The first process that uses something in `folder`.
+    pub(crate) fn process_in(&self, folder: &Path) -> Option<&Open> {
+        self.open.iter().find(|open| open.path.starts_with(folder))
+    }
+
+    /// Whether a container mounts `folder`, something in it, or a folder above it.
+    pub(crate) fn mounts_near(&self, folder: &Path) -> bool {
+        let near = |mount: &PathBuf| mount.starts_with(folder) || folder.starts_with(mount);
+        self.mounted.iter().any(near)
+    }
+}

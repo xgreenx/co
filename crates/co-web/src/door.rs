@@ -26,8 +26,9 @@ const PRESS_PASS: &str = "press-pass";
 /// How long a browser keeps the cookie: the longest that browsers allow. The daemon says how long it counts.
 const COOKIE_LASTS_S: u32 = 400 * 24 * 60 * 60;
 
-/// How Brave names itself in `Sec-CH-UA`; its `User-Agent` is Chrome's.
-const BRAVE: &str = "\"Brave\"";
+/// How a browser names itself in `Sec-CH-UA`, by a brand of its own. It counts before the `User-Agent`: Brave sends
+/// Chrome's there, and Chrome sends any other that a tool sets.
+const BRANDS: [(&str, &str); 2] = [("\"Brave\"", "Brave"), ("\"Google Chrome\"", "Chrome")];
 
 /// What a browser calls itself, by a word of its `User-Agent`. The first that stands in it counts, since most name others
 /// too.
@@ -85,13 +86,11 @@ impl Browser for RequestHead {
     fn browser(&self) -> Result<Option<BrowserLabel>, RequestError> {
         let agent = self.one("user-agent")?.unwrap_or_default();
         let brands = self.one("sec-ch-ua")?.unwrap_or_default();
-        let of =
-            |words: &[(&str, &'static str)]| words.iter().find(|(word, _)| agent.contains(word)).map(|(_, is)| *is);
-        let name = match brands.contains(BRAVE) {
-            true => "Brave",
-            false => of(&NAMES).unwrap_or("A browser"),
+        let of = |text: &str, words: &[(&str, &'static str)]| {
+            words.iter().find(|(word, _)| text.contains(word)).map(|(_, is)| *is)
         };
-        let label = format!("{name}, {}", of(&SYSTEMS).unwrap_or("unknown system"));
+        let name = of(brands, &BRANDS).or_else(|| of(agent, &NAMES)).unwrap_or("A browser");
+        let label = format!("{name}, {}", of(agent, &SYSTEMS).unwrap_or("unknown system"));
         Ok(label.parse().ok())
     }
 
