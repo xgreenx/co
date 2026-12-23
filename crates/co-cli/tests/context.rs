@@ -9,6 +9,9 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use co_cli::cmd::daemon::Daemon;
+use co_cli::cmd::hook::HookArgs;
+use co_cli::cmd::hook::settings::SettingsHook;
+use co_cli::cmd::shims::ShimsArgs;
 use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
 use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
@@ -179,6 +182,39 @@ fn a_copy_s_write_through_a_link_into_the_company_store_is_refused() {
         "{refused}"
     );
     assert_eq!(fs::read_to_string(&staff).expect("the company's staff log"), held);
+}
+
+/// A company without `app.toml` has no App: `co hook settings` prints no git settings, and `co shims` asks for none
+/// and for no gh shim. With the file both do. Break: leave the file out of either command.
+#[test]
+fn a_company_without_an_app_is_asked_for_none_of_its_settings() {
+    let suite = Suite::open().expect("a folder");
+    let build = suite.root().join("build");
+    fs::create_dir_all(&build).expect("a build folder");
+    let vars = env(&[("HOME", suite.root())]);
+    let said = |args: Option<HookArgs>| {
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&vars, Build::at(&build), SystemClock),
+            out: &mut out,
+        };
+        let code = match args {
+            Some(hook) => ctx.run(hook),
+            None => ctx.run(ShimsArgs::Shims),
+        };
+        assert_eq!(code.expect("an answer"), ExitCode::SUCCESS);
+        String::from_utf8(out).expect("text")
+    };
+    let settings = || said(Some(HookArgs::Settings(SettingsHook {})));
+    assert_eq!(said(None), "");
+    assert!(!settings().contains("GIT_CONFIG_COUNT"), "{}", settings());
+
+    fs::write(build.join("app.toml"), "no = [toml").expect("a file that does not read");
+
+    let shims = said(None);
+    assert!(shims.contains("differ from co's at GIT_CONFIG_COUNT"), "{shims}");
+    assert!(shims.contains("so PATH stays as it is"), "{shims}");
+    assert!(settings().contains("GIT_CONFIG_COUNT"), "{}", settings());
 }
 
 #[test]

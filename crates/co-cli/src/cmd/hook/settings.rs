@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Args;
+use co_command::ghapp::AppConfig;
 use co_command::git::GitSettings;
 use co_core::Refusal;
 use co_core::company::CHECKOUT;
@@ -72,7 +73,9 @@ impl Line {
 #[derive(Serialize)]
 struct Settings {
     hooks: BTreeMap<Event, Vec<Group>>,
-    env: BTreeMap<String, String>,
+    /// Git's settings, which take the App's tokens: none in a company without an App.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    env: Option<BTreeMap<String, String>>,
 }
 
 /// The hooks of one event that share a matcher.
@@ -113,7 +116,7 @@ impl SettingsHook {
         }
         let settings = Settings {
             hooks,
-            env: GitSettings::SESSION.env(),
+            env: AppConfig::named(ctx.company.build()).then(|| GitSettings::SESSION.env()),
         };
         let text = serde_json::to_string_pretty(&settings).map_err(|e| Refusal::new(format!("the settings: {e}")))?;
         ctx.out.print(text + "\n")?;
