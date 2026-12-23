@@ -216,6 +216,25 @@ impl Rewrite<'_> {
         None
     }
 
+    /// Why the plan is not written over `held` while `task` is paused: an open row names a member, of the task or of the
+    /// staff in `roster`, that the same row did not name before.
+    pub(crate) fn pause_refusal(&self, held: &str, task: &Task, roster: &Roster) -> Option<Refusal> {
+        let refusal = task.pause_refusal().filter(|_| self.file == HandFile::Plan)?;
+        let before = Plan::from(held).open_rows();
+        let staff = roster.members().iter().map(|member| &member.name);
+        let names: BTreeSet<&String> = task.names.values().chain(staff).collect();
+        let given: Vec<String> = Plan::from(self.text)
+            .open_rows()
+            .iter()
+            .flat_map(|row| {
+                let had = |name: &str| before.iter().any(|old| old.id() == row.id() && old.owned_by(name));
+                let anew = names.iter().filter(move |name| row.owned_by(name) && !had(name));
+                anew.map(|name| format!("{} to {name}", row.id())).collect::<Vec<_>>()
+            })
+            .collect();
+        (!given.is_empty()).then(|| Refusal::new(format!("{} The plan gives {}.", refusal.reason(), given.join(", "))))
+    }
+
     /// The text to write over `held`, ending in one line end: refused where the plan adds or changes a row whose
     /// `free (` owner cell holds notes, or where `held` moved since the base, naming the lines that moved.
     pub fn over(&self, held: &str) -> Result<String, Refusal> {

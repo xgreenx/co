@@ -94,6 +94,8 @@ export interface Blocker {
 export interface Waits {
   items: Item[]
   blockers: OwnersBlocker[]
+  /** What was pressed together, until its items are gone. */
+  lists?: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
   /** How many tasks have a log that cannot be read: more may wait there. */
@@ -146,9 +148,33 @@ export interface Shown {
   again: string | null
 }
 
-/** What the page sends. */
+/** What the page sends; each names the item it is about. */
+export type Sent =
+  | ({ send: 'press' } & Press)
+  /** Several at once, in this order. */
+  | { send: 'press_list'; items: number[]; mark: string }
+  /** Run the item a list stopped at, as it was read now, then the rest. */
+  | { send: 'go_on'; list: number; press: Press }
+  /** Leave the item a list stopped at, and run the rest. */
+  | { send: 'skip'; list: number; item: number }
+  /** Start no more of a list. */
+  | { send: 'end'; list: number }
+
+/** `press.ask`: the question for several, with each of them in full, in the order they run. */
+export interface ReadyList {
+  shown: { again: string; items: { item: number; shown: Shown }[] }
+  mark: string
+}
+
+/** Several that were pressed at once: one runs after the other, and the first that is not done stops them. */
+export interface PressedList {
+  list: number
+  at: string
+  stand: { is: 'runs' } | { is: 'stopped'; at: string; item: number } | { is: 'ended'; at: string }
+  items: { item: number; words: string; stand: Stand }[]
+}
+
 export interface Press {
-  send: 'press'
   item: number
   /** The mark of what was read. */
   mark: string
@@ -416,3 +442,14 @@ export interface Shape {
   update(parts: Parts): void
   close(): void
 }
+
+/** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
+export type AtDoor =
+  /** It gets no code: a member could drive it. */
+  | { is: 'driven' }
+  /** The code to show, and the pass that asks whether it was typed. */
+  | { is: 'code'; code: string; pass: string; until: string }
+  | { is: 'waits'; until: string }
+  /** What goes with each press; a cookie that no script reads goes with the rest. */
+  | { is: 'in'; name: string; press: string }
+  | { is: 'gone' }
