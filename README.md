@@ -25,6 +25,8 @@ Each member is a [Claude Code](https://code.claude.com/docs) session with a name
 
 `co timeout` passes on the code of the program it runs.
 
+A member hears of a message from `co msg wait`, which its card has it run in the background. A Claude Code mod can deliver the messages instead: `co msg prompt` gives it what to say, and `co msg read` marks them read.
+
 ## Build
 
 You need macOS or Linux, git and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`.

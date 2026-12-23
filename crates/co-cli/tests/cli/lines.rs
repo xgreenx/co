@@ -847,7 +847,7 @@ fn a_command_that_works_after_two_failures_asks_for_a_note_once() -> Result<(), 
     Ok(())
 }
 
-/// Claude Code drops what a hook adds to a mod's own call, so a call of the board's or of title-status's takes nothing
+/// Claude Code drops what a hook adds to a mod's own call, so a call of the board's or of a rename's takes nothing
 /// that the model's next result owes. Break: take a mod's call for the model's; the line goes to it and is lost.
 #[test]
 fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {

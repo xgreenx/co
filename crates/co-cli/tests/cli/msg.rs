@@ -873,7 +873,7 @@ fn a_prompt_names_the_messages_and_carries_none_of_their_words() {
     assert_eq!(member.daemon.requests(), 1, "it marks nothing read");
 }
 
-/// What a session on inbox-push 0.2 runs in the background: the messages alone, every line of their text quoted.
+/// `co msg prompt --text` prints the messages alone, every line of their text quoted.
 #[test]
 fn the_text_prints_the_messages_alone() {
     let member = Member::with(Scripted::new().then(&Delivery::Carries(carried())));

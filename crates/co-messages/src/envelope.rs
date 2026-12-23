@@ -408,7 +408,7 @@ pub struct WaitAsk {
     pub first: bool,
 }
 
-/// `msg.prompt`: whether the inbox-push mod prompts the caller's session now and with which messages, or what a harness
+/// `msg.prompt`: whether a mod that delivers prompts the caller's session now and with which messages, or what a harness
 /// launcher hands its member. It writes nothing: the prompt's own hook posts the messages, [`PostRoute`].
 pub struct PromptRoute;
 

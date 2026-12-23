@@ -333,10 +333,7 @@ impl AlertSource {
             Err(error) => return format!("{}: Prometheus did not answer: {error}", cluster.deployment),
         };
         if day.counts.is_empty() && week.counts.is_empty() {
-            return format!(
-                "{}: no {} series; the site_telemetry exporter is not reporting",
-                cluster.deployment, self.series
-            );
+            return format!("{}: no {} series in Prometheus", cluster.deployment, self.series);
         }
         let decided = day.decided(None);
         let failures: Vec<String> = day
