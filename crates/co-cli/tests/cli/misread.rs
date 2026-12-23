@@ -30,7 +30,7 @@ fn a_path_after_a_variable_keeps_its_first_letter() {
             "echo \"$(git show \"$H:app/x\" | wc -l)\"",
             "echo \"$(git show \"${H}:app/x\" | wc -l)\"",
         ),
-        ("case $x in a) cat $H:a/b;; esac", "case $x in a) cat ${H}:a/b;; esac"),
+        ("case $x in a) cat $H:app/b;; esac", "case $x in a) cat ${H}:app/b;; esac"),
     ] {
         assert_eq!(ran(line), runs);
     }
