@@ -171,7 +171,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 
    Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
 
-   **A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request, which its author cannot give, so `co` links no request of a company's only developer. A reviewer counts as a developer there. Start a third session the same way and hire it:
+   **A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request, which its author cannot give, so `co` links no request of a company's only developer. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
    ```sh
    bin/co staff hire <its session id> reviewer --name rev-1
    ```
@@ -189,27 +189,30 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
       ```
       ```json
       {
-        "decision": "changes",
+        "decision": "approve",
         "read": "whole",
-        "findings": [
-          {
-            "where": "src/page.rs:12",
-            "text": "An empty name opens the page of the first user.",
-            "trigger": "realistic",
-            "fix": "small",
-            "rule": "none"
-          }
-        ],
+        "findings": [],
         "components": [
-          { "name": "the sign-in page", "held": false, "why": "1" },
+          { "name": "the sign-in page", "held": true, "why": "an empty name is refused" },
           { "name": "the callers of `open`", "held": true, "why": "each passes a name" }
         ]
       }
       ```
-      - **`where`** names a file of the change. **`trigger`** is `realistic` or `crafted`, **`fix`** is `small` or `costly`.
-      - **`components`** lists what the change can affect, at least one, and why each held, or the number of the finding.
-      - **To approve,** write `"decision": "approve"` and leave `findings` empty.
-      - **The next review after `changes`** also judges each finding of the last one: `"prior": [{ "finding": 1, "fixed": true }]`.
+      `components` lists what the change can affect, at least one, and why each held.
+
+      **To ask for changes,** write `"decision": "changes"` and name what is wrong. A component that did not hold has `"held": false` and the number of its finding as `why`:
+      ```json
+      "findings": [
+        {
+          "where": "src/page.rs:12",
+          "text": "An empty name opens the page of the first user.",
+          "trigger": "realistic",
+          "fix": "small",
+          "rule": "none"
+        }
+      ]
+      ```
+      `where` names a file of the change, `trigger` is `realistic` or `crafted`, and `fix` is `small` or `costly`. The same reviewer's next review also judges each finding of this one: `"prior": [{ "finding": 1, "fixed": true }]`.
    3. **The first session,** the task's manager, reads where the request stands and merges it at the head that was approved:
       ```sh
       bin/co pr state <link>
