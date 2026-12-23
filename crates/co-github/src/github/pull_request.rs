@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PrState, PullRequestRef, Sha, company};
+use co_core::{AskedMethod, At, PrState, PullRequestRef, company};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
@@ -161,25 +161,6 @@ impl PullRequest {
     pub fn outside(&self) -> bool {
         self.author.opened_outside(self.bot)
     }
-}
-
-/// A PR of a repo's list, with the paths it changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedPr {
-    /// The PR's repo and number.
-    pub reference: PullRequestRef,
-    /// Who opened it.
-    pub author: Login,
-    /// Its head commit.
-    pub head_sha: Sha,
-    /// The paths it changes.
-    pub files: Vec<String>,
-    /// Open, merged or closed.
-    pub state: PrState,
-    /// When GitHub opened it.
-    pub opened: At,
-    /// When it merged; None unless it did.
-    pub merged: Option<At>,
 }
 
 /// Whether a PR's merge button works now.

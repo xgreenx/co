@@ -12,8 +12,8 @@ use co_core::{PrState, PullRequestRef, Repo as RepoName, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
-    Head, Issue, IssueText, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merger,
-    Note, PinState, PostId, PrText, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
+    Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merger, Note,
+    PinState, PostId, PrText, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -147,8 +147,6 @@ pub struct FakeGitHub {
     pub batched: Mutex<BTreeMap<Batch, Vec<String>>>,
     /// Reads that answer only once asked together.
     pub together: Vec<Together>,
-    /// Each job's steps by repository and job id.
-    pub steps: BTreeMap<(String, u64), BTreeMap<String, String>>,
     /// Each file's text by repository, path and ref.
     pub texts: BTreeMap<(String, String, String), String>,
     /// Each watched list of open issues, by repository, label and who opened them.
@@ -157,8 +155,6 @@ pub struct FakeGitHub {
     pub issues_first: Mutex<Option<Vec<Issue>>>,
     /// What stands in each issue, by its number's PR link; an unnamed one does not answer.
     pub issue_texts: BTreeMap<String, IssueText>,
-    /// Each repository's newest PRs; an unnamed one does not answer.
-    pub newest: BTreeMap<String, Vec<ListedPr>>,
 }
 
 /// How long a read a [`Together`] holds waits for the others before it fails.
@@ -798,20 +794,6 @@ impl GitHub for FakeGitHub {
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText> {
         let text = self.issue_texts.get(&issue.to_string()).cloned();
         text.ok_or_else(|| Self::none(format!("no issue {issue}")))
-    }
-
-    fn job_steps(&self, repo: &RepoName, job: u64) -> Result<BTreeMap<String, String>> {
-        self.steps
-            .get(&(repo.to_string(), job))
-            .cloned()
-            .ok_or_else(|| Self::none(format!("no steps of job {job} in {repo}")))
-    }
-
-    fn newest_prs(&self, repo: &RepoName) -> Result<Vec<ListedPr>> {
-        self.newest
-            .get(repo.as_str())
-            .cloned()
-            .ok_or_else(|| Self::none(format!("no PR list of {repo}")))
     }
 }
 

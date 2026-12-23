@@ -79,7 +79,6 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | File | What it decides |
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders |
-| `company.words` | the names `co check` refuses in the code of `co`, a regular expression a line |
 | `roles.toml`, `templates`, `briefs` | the roles, and the texts their prompts are made from |
 | `routing.toml` | the triage questions, and which reviews a change needs |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
@@ -91,7 +90,6 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `harness.toml` | the members that run another vendor's program |
-| `live.toml` | the running systems that `co live` checks |
 
 1. **Settings:** in `company.toml`, set `sample = false` and your own values. In `approvals.toml`, `[store] writer` names the one checkout that writes the tasks. `roles.toml` names a second repository, which holds the role cards. A role with a `text` uses that file of yours instead of its card. `co` knows nine roles by name, so keep them in `roles.toml`: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name.
 2. **Program:** build it with your settings. It reads the other files from the folder `CO_BUILD` at run time, so keep that folder in place.
