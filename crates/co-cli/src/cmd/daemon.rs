@@ -61,6 +61,7 @@ use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
+use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
 use co_watch::runwatch::{MainRow, Runs, Watched};
@@ -749,6 +750,10 @@ impl Daemon {
         let work = self.home.work();
         let disk = DiskOf(work.clone());
         running.start(&duties, DiskSpace { disk, work }).map_err(started)?;
+        if let Some(file) = self.quiet_file() {
+            let store = self.store.clone();
+            running.start(&duties, SlowBuilds { store, file }).map_err(started)?;
+        }
         if cfg!(target_os = "macos") {
             let supply = Pmset {
                 runner: System::default(),
