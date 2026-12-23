@@ -12,7 +12,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobAttempt, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, Answer, Batch, ChecksRaw, CommentRaw, FILE, FileAnswer, Fragment, HeadRaw, MergeStateRaw, SettledRaw,
@@ -22,7 +22,7 @@ use crate::github::login::{BOT_LOGIN, Login};
 use crate::github::process::Run;
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Merged, Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::stamp::Stamp;
 use crate::github::{ByPr, GitHub, Merger, Result};
@@ -569,6 +569,26 @@ impl GitHub for Gh {
             .collect())
     }
 
+    fn tree(&self, repo: &str, sha: &str) -> Result<String> {
+        let route = format!("repos/{repo}/git/commits/{sha}");
+        Ok(self.api(&["api", &route, "--jq", ".tree.sha"])?.trim().to_owned())
+    }
+
+    fn merged_with(&self, repo: &str, sha: &str) -> Result<Vec<Merged>> {
+        let route = format!("repos/{repo}/commits/{sha}/pulls?per_page=100");
+        let jq = ".[] | select(.merged_at) | [.merge_commit_sha, .head.sha, .base.ref] | @tsv";
+        let out = self.api(&["api", "--paginate", &route, "--jq", jq])?;
+        let rows = rows(&out, 3, || format!("the PRs of {sha} in {repo}"), |_| true)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| Merged {
+                commit: r[0].into(),
+                head_sha: r[1].into(),
+                base: r[2].into(),
+            })
+            .collect())
+    }
+
     fn compare(&self, repo: &str, base: &str, head_ref: &str) -> Result<Compare> {
         let (base, head) = (utf8_percent_encode(base, PATH), utf8_percent_encode(head_ref, PATH));
         let route = format!("repos/{repo}/compare/{base}...{head}");
@@ -787,6 +807,28 @@ impl GitHub for Gh {
                     what: format!("the jobs of run {run} in {repo}"),
                     answer: head(line),
                 }),
+            })
+            .collect()
+    }
+
+    fn job_attempts(&self, repo: &str, run: u64) -> Result<Vec<JobAttempt>> {
+        let route = format!("repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100");
+        let jq = r#".jobs[] | [.run_attempt, .runner_id // 0, .conclusion // "", .name] | @tsv"#;
+        let out = self.api(&["api", "--paginate", &route, "--jq", jq])?;
+        let rows = rows(
+            &out,
+            4,
+            || format!("the attempts at the jobs of run {run} in {repo}"),
+            |r| digits(r[0]) && digits(r[1]),
+        )?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(JobAttempt {
+                    name: r[3].into(),
+                    attempt: number(r[0], "a job's attempt")?,
+                    machine: r[1] != "0",
+                    conclusion: r[2].parse().ok(),
+                })
             })
             .collect()
     }

@@ -12,8 +12,8 @@ use co_core::{Command, CommandRunner, Env, PullRequestRef, System};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, GitHub, GitHubError, GitHubReview, Head, Issue,
-    IssueText, Job, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merger, Note, PinState, PrFile,
-    PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
+    IssueText, Job, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged, Merger,
+    Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -72,6 +72,10 @@ pub struct FakeGitHub {
     pub merge_state: BTreeMap<String, MergeState>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
+    /// The merged PRs of a commit.
+    pub merged_as: BTreeMap<String, Vec<Merged>>,
+    /// Every attempt at a run's jobs, by repository and run id.
+    pub attempts: BTreeMap<(String, u64), Vec<JobAttempt>>,
     /// Each run's jobs by repository and run id.
     pub jobs: BTreeMap<(String, u64), Vec<Job>>,
     /// Each job's log by repository and job id.
@@ -580,6 +584,17 @@ impl GitHub for FakeGitHub {
         }
     }
 
+    fn tree(&self, repo: &str, sha: &str) -> Result<String> {
+        match &self.clone {
+            Some(local) => Self::rev(local, &format!("{sha}^{{tree}}")),
+            None => Err(Self::none(format!("no tree of {sha} in {repo}"))),
+        }
+    }
+
+    fn merged_with(&self, _repo: &str, sha: &str) -> Result<Vec<Merged>> {
+        Ok(self.merged_as.get(sha).cloned().unwrap_or_default())
+    }
+
     fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compare> {
         let local = self.read(Asked::Compare(repo.to_owned(), base.to_owned(), head.to_owned()))?;
         if let Some(compare) = self
@@ -697,6 +712,10 @@ impl GitHub for FakeGitHub {
             .get(&(repo.to_owned(), run))
             .cloned()
             .ok_or_else(|| Self::none(format!("no jobs of run {run} in {repo}")))
+    }
+
+    fn job_attempts(&self, repo: &str, run: u64) -> Result<Vec<JobAttempt>> {
+        Ok(self.attempts.get(&(repo.to_owned(), run)).cloned().unwrap_or_default())
     }
 
     fn job_log(&self, repo: &str, job: u64) -> Result<String> {
