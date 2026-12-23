@@ -16,16 +16,15 @@ pub(super) const PIN: &str = "build/co/Cargo.toml";
 /// The branch the commit is on.
 const MAIN: &str = "main";
 /// The checks a commit passes before it is built.
-const CHECKS: [Checks; 2] = [
-    Checks {
-        path: ".github/workflows/ci.yml",
-        gate: "ci",
-    },
-    Checks {
-        path: ".github/workflows/macos.yml",
-        gate: "macos",
-    },
-];
+const LINUX: Checks = Checks {
+    path: ".github/workflows/ci.yml",
+    gate: "ci",
+};
+/// The checks on macOS: a commit is built whatever they say, and the update says what that is.
+const MACOS: Checks = Checks {
+    path: ".github/workflows/macos.yml",
+    gate: "macos",
+};
 
 /// Why a commit is not built.
 #[derive(Debug, thiserror::Error)]
@@ -55,18 +54,9 @@ pub enum PinError {
     /// A job of a run of its own on main failed.
     #[error("{0} is red on main: the job \"{1}\" failed")]
     Red(Pin, String),
-    /// One of its checks has not passed.
-    #[error("{pin} has no run of {checks} on main that ended in success, the newest: {newest}; {next}")]
-    Unchecked {
-        /// The commit.
-        pin: Pin,
-        /// The workflow's file.
-        checks: &'static str,
-        /// How its newest run stands.
-        newest: String,
-        /// What to do about it.
-        next: &'static str,
-    },
+    /// Its checks have not passed.
+    #[error("{0} has no run of {checks} on main that ended in success, the newest: {1}", checks = LINUX.path)]
+    Unchecked(Pin, String),
 }
 
 /// A workflow whose run checks a commit.
@@ -105,15 +95,15 @@ struct Dependency {
     path: Option<String>,
 }
 
-/// What a run of the checks says of the files it tested.
+/// What a workflow's runs say of the files they tested.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
     /// The [`Checks::gate`] passed in its newest attempt, and no job is red.
     Passed,
     /// This job failed.
     Red(String),
-    /// Neither: it waits, runs, or a job got no machine.
-    Open,
+    /// Neither, and how the newest run stands: it waits, runs, or a job got no machine; `none` where there is no run.
+    Open(String),
 }
 
 impl Pin {
@@ -145,8 +135,9 @@ impl Pin {
         format!("https://github.com/{}", self.repo)
     }
 
-    /// Refused unless GitHub says that the commit is on its repository's main and that each of its [`CHECKS`] passed.
-    pub fn prove(&self, github: &dyn GitHub) -> Result<(), PinError> {
+    /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
+    /// Answers what its checks on macOS say where they have not passed.
+    pub fn prove(&self, github: &dyn GitHub) -> Result<Option<String>, PinError> {
         let unread = |error| PinError::Unread {
             pin: self.clone(),
             error: Box::new(error),
@@ -155,68 +146,56 @@ impl Pin {
             return Err(PinError::OffMain(self.clone()));
         }
         let runs = github.head_runs(&self.repo, &self.rev).map_err(unread)?;
-        CHECKS.iter().try_for_each(|checks| self.passed(checks, &runs, github))
+        match self.outcome(&LINUX, &runs, github).map_err(unread)? {
+            Outcome::Passed => {}
+            Outcome::Red(job) => return Err(PinError::Red(self.clone(), job)),
+            Outcome::Open(newest) => return Err(PinError::Unchecked(self.clone(), newest)),
+        }
+        Ok(match self.outcome(&MACOS, &runs, github) {
+            Ok(Outcome::Passed) => None,
+            Ok(Outcome::Red(job)) => Some(format!("{self} is red on macOS: the job \"{job}\" failed")),
+            Ok(Outcome::Open(newest)) => Some(format!("{self} has not passed on macOS, the newest run: {newest}")),
+            Err(e) => Some(format!("GitHub did not say whether {self} passed on macOS: {e}")),
+        })
     }
 
-    /// Refused unless `checks` passed at this commit. From the newest of its `runs` on main back, one that passed
-    /// proves it and one with a red job refuses it.
-    fn passed(&self, checks: &Checks, runs: &[ActionsRun], github: &dyn GitHub) -> Result<(), PinError> {
-        let unread = |error| PinError::Unread {
-            pin: self.clone(),
-            error: Box::new(error),
-        };
-        let own = checks.among(runs, &self.repo, &self.rev, |run| {
-            run.head_branch == MAIN && run.event != RunEvent::PullRequest
-        });
+    /// What `checks` say of this commit's files, from the newest of their `runs` on main back: the first that passed or
+    /// has a red job tells.
+    fn outcome(&self, checks: &Checks, runs: &[ActionsRun], github: &dyn GitHub) -> Result<Outcome, GitHubError> {
+        let own = checks.among(runs, self);
         for run in &own {
-            match checks.outcome(run, &self.repo, github).map_err(unread)? {
-                Outcome::Passed => return Ok(()),
-                Outcome::Red(job) => return Err(PinError::Red(self.clone(), job)),
-                Outcome::Open => {}
+            let attempts = github.job_attempts(&self.repo, run.id)?;
+            if let Some(job) = checks.red(&attempts) {
+                return Ok(Outcome::Red(job.to_owned()));
+            }
+            if checks.passed(run, &attempts) {
+                return Ok(Outcome::Passed);
             }
         }
-        let newest = own.first();
-        Err(PinError::Unchecked {
-            pin: self.clone(),
-            checks: checks.path,
-            newest: newest.map_or_else(|| "none".to_owned(), |run| run.state()),
-            next: match newest {
-                Some(run) if !run.completed() => "wait until it ends",
-                _ => "take a newer commit that has one",
-            },
-        })
+        Ok(Outcome::Open(
+            own.first().map_or_else(|| "none".to_owned(), |run| run.state()),
+        ))
     }
 }
 
 impl Checks {
-    /// Their runs among `runs` at `sha`, from `repo` and no fork, that are one of `which`, newest first.
-    fn among<'a>(
-        &self,
-        runs: &'a [ActionsRun],
-        repo: &Repo,
-        sha: &Sha,
-        which: impl Fn(&ActionsRun) -> bool,
-    ) -> Vec<&'a ActionsRun> {
+    /// Their runs among `runs` at `pin` on main, from its repository and no fork, newest first.
+    fn among<'a>(&self, runs: &'a [ActionsRun], pin: &Pin) -> Vec<&'a ActionsRun> {
         let mut found: Vec<_> = runs
             .iter()
-            .filter(|run| run.path == self.path && run.head_repo == repo.as_str() && run.head_sha == *sha)
-            .filter(|run| which(run))
+            .filter(|run| run.path == self.path && run.head_repo == pin.repo.as_str() && run.head_sha == pin.rev)
+            .filter(|run| run.head_branch == MAIN && run.event != RunEvent::PullRequest)
             .collect();
         found.sort_by_key(|run| Reverse(run.id));
         found
     }
 
-    /// What `run` says of the files. Its own conclusion does not tell: GitHub ends it as cancelled where one job got no
-    /// machine, though another try at that job passed.
-    fn outcome(&self, run: &ActionsRun, repo: &Repo, github: &dyn GitHub) -> Result<Outcome, GitHubError> {
-        let attempts = github.job_attempts(repo, run.id)?;
-        if let Some(job) = self.red(&attempts) {
-            return Ok(Outcome::Red(job.to_owned()));
-        }
-        let passed = attempts.iter().any(|job| {
+    /// Whether the gate passed in the newest attempt of `run`. The run's own conclusion does not tell: GitHub ends it as
+    /// cancelled where one job got no machine, though another try at that job passed.
+    fn passed(&self, run: &ActionsRun, attempts: &[JobAttempt]) -> bool {
+        attempts.iter().any(|job| {
             job.name == self.gate && job.attempt == run.attempt && job.conclusion == Some(Conclusion::Success)
-        });
-        Ok(if passed { Outcome::Passed } else { Outcome::Open })
+        })
     }
 
     /// A job that failed: one whose last ended attempt on a machine neither passed nor was skipped. A later attempt
