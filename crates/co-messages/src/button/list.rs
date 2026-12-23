@@ -29,7 +29,8 @@ pub struct Chosen {
 }
 
 /// All the owner reads before a list is pressed: the second question that names every item.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListShown {
     /// The question.
     again: String,
@@ -74,7 +75,8 @@ impl ListShown {
 }
 
 /// A list the owner can press now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReadyList {
     /// What the owner reads.
     pub shown: ListShown,

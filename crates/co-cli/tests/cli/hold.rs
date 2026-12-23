@@ -585,6 +585,25 @@ fn only_a_manager_hires_and_never_itself() {
     assert_eq!(case.roster().members(), []);
 }
 
+/// Break: let every member say it, or write a line that the roster doesn't read.
+#[test]
+fn only_a_manager_says_how_the_builds_go() {
+    let case = Case::new();
+    case.daemon(None);
+    let ran = case.co("developer", &["staff", "quiet", "off"], "");
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (Some(1), "co: how the builds go belongs to the manager\n")
+    );
+    let ran = case.co("manager", &["staff", "quiet", "on"], "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(ran.out, "this machine builds one thing at a time, slowly\n");
+    let ran = case.co("manager", &["staff", "quiet", "off"], "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let said: Vec<bool> = case.roster().quiet.iter().map(|quieted| quieted.on).collect();
+    assert_eq!(said, [true, false]);
+}
+
 /// A name that another session has in an open task is not given away: its messages would go to the member. The session
 /// itself keeps its name at its hire. Break: hire without a look at the tasks.
 #[test]

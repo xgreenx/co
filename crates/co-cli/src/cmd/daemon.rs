@@ -4,19 +4,19 @@ pub mod hearing;
 pub mod managers;
 pub mod now;
 pub mod present;
+pub mod pressing;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
 
 use std::env;
 use std::fmt;
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixListener;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::process::{self, ExitCode};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
@@ -62,6 +62,7 @@ use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
+use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
 use co_watch::runwatch::{MainRow, Runs, Watched};
@@ -71,9 +72,11 @@ use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
+use super::listening::Listening;
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
 use present::Present;
+use pressing::Tended;
 use routes::Routes;
 use spent::TallySpending;
 use staffed::StoreStaffed;
@@ -189,6 +192,8 @@ pub struct Started {
     tally: Arc<Tally>,
     /// GitHub's events whose delivery failed, asked for once the log is open; the company's daemon's alone.
     missed: Option<Missed>,
+    /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
+    tended: Option<Tended>,
     /// What sends the owner's words that no message carries yet, once the log is open.
     word_mail: WordMail,
 }
@@ -211,6 +216,7 @@ impl Started {
             reads,
             tally,
             missed,
+            tended,
             word_mail,
         } = self;
         let (ended, end) = mpsc::channel();
@@ -224,6 +230,11 @@ impl Started {
                     let opening = Instant::now();
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
+                    if let Some(tended) = tended {
+                        tended
+                            .follow()
+                            .map_err(|e| Refusal::new(format!("co daemon: the presses' thread: {e}")))?;
+                    }
                     if let Err(error) = word_mail.deliver() {
                         tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
                     }
@@ -384,7 +395,7 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
-        let server = routes.server(Arc::clone(&tally), arriving, missing)?;
+        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
         let shared = Shared {
             kept,
             screens,
@@ -394,7 +405,12 @@ impl Daemon {
         let duties = self.duties(&room, shared)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
             .map_err(|e| Refusal::new(format!("co daemon: what follows the company's changes: {e}")))?;
-        let listener = self.listener()?;
+        let listener = Listening {
+            command: "co daemon",
+            another: "another daemon",
+            socket: self.socket(),
+        }
+        .bind()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
@@ -412,6 +428,7 @@ impl Daemon {
             reads: self.reads(),
             tally,
             missed: self.missed(Signals { arrived, missed }),
+            tended,
             word_mail: routes.word_mail(),
         })
     }
@@ -744,6 +761,10 @@ impl Daemon {
         let work = self.home.work();
         let disk = DiskOf(work.clone());
         running.start(&duties, DiskSpace { disk, work }).map_err(started)?;
+        if let Some(file) = self.quiet_file() {
+            let store = self.store.clone();
+            running.start(&duties, SlowBuilds { store, file }).map_err(started)?;
+        }
         if cfg!(target_os = "macos") {
             let supply = Pmset {
                 runner: System::default(),
@@ -772,40 +793,6 @@ impl Daemon {
     /// as a folder inside another repository, is refused: its commit would be that repository's.
     pub fn commit(&self) -> Result<String, Refusal> {
         Log::commit(&self.store)
-    }
-
-    /// The socket, bound in a folder only this user reads under a name of this process's, then renamed over the
-    /// socket's name: a client the folder's change wakes finds it listening, never bound and not yet listening. A file
-    /// a stopped daemon left is replaced; one a live daemon answers on refuses this one.
-    fn listener(&self) -> Result<UnixListener, Refusal> {
-        let socket = self.socket();
-        let refused = |e: io::Error| Refusal::new(format!("co daemon: {}: {e}", socket.display()));
-        if let Some(folder) = socket.parent() {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder)
-                .map_err(refused)?;
-        }
-        if UnixStream::connect(&socket).is_ok() {
-            return Err(Refusal::new(format!(
-                "co daemon: another daemon answers on {}",
-                socket.display()
-            )));
-        }
-        let staged = socket.with_extension(format!("sock.{}", process::id()));
-        match fs::remove_file(&staged) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(refused(e)),
-            _ => {}
-        }
-        let listener = UnixListener::bind(&staged).map_err(refused)?;
-        if let Err(e) = fs::rename(&staged, &socket) {
-            if let Err(left) = fs::remove_file(&staged) {
-                tracing::warn!(path = %staged.display(), error = %left, "co daemon: the staged socket stays");
-            }
-            return Err(refused(e));
-        }
-        Ok(listener)
     }
 }
 

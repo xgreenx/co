@@ -10,9 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::Site;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_messages::button::{Sent, Stand};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
+use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
@@ -21,7 +24,8 @@ use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::words::{Heard, WordsRoute};
-use co_web::{AtDoor, PAGES, Proxy, Server, Site};
+use co_web::{AtDoor, PAGES, Server};
+use flate2::read::GzDecoder;
 use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -185,8 +189,9 @@ fn follows(moves: u64) -> String {
     )
 }
 
-/// The headers of a request that the proxy brings from the owner's device to the page's host.
-const OWNER: &str = "Host: page.test\r\nProxy-Login: owner@page.test\r\nX-Forwarded-For: 192.0.2.7\r\n";
+/// The headers of a request that the proxy brings from the owner's device: for a socket file it writes `Host` anew.
+const OWNER: &str =
+    "Host: localhost\r\nProxy-Host: page.test\r\nProxy-Login: owner@page.test\r\nX-Forwarded-For: 192.0.2.7\r\n";
 
 /// The cookie of the browser that is let in.
 fn cookie() -> String {
@@ -217,12 +222,11 @@ impl Page {
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
         let site = Site {
-            host: "page.test".to_owned(),
-            owner: "Owner@page.test".to_owned(),
-            proxy: Proxy {
-                login: "Proxy-Login".to_owned(),
-                outside: "Proxy-Outside".to_owned(),
-            },
+            host: "page.test".parse().expect("a host"),
+            owner: "Owner@page.test".parse().expect("a login"),
+            asked: "Proxy-Host".parse().expect("a header"),
+            login: "Proxy-Login".parse().expect("a header"),
+            outside: "Proxy-Outside".parse().expect("a header"),
         };
         thread::spawn(move || Server::new(site, company).serve(&listener));
         Page {
@@ -247,12 +251,17 @@ impl Page {
         }
     }
 
-    /// What the server wrote until it closed the connection.
+    /// What the server wrote until it closed the connection, as text.
     fn exchange(&self, request: &str) -> String {
+        String::from_utf8(self.bytes(request)).expect("the answer is text")
+    }
+
+    /// What the server wrote until it closed the connection.
+    fn bytes(&self, request: &str) -> Vec<u8> {
         let mut stream = UnixStream::connect(&self.socket).expect("a connection");
         stream.write_all(request.as_bytes()).expect("the request is sent");
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).expect("the answer is text");
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).expect("the whole answer");
         answer
     }
 
@@ -381,16 +390,18 @@ fn a_request_with_a_body_is_refused() {
     }
 }
 
-/// Break: answer any `Host`, and a stranger's name that is led to this machine reads the page as its own.
+/// Breaks, each in turn: answer any host, and a stranger's name that is led to this machine reads the page as its own; or
+/// read `Host`, which the proxy writes anew, and the owner gets nothing.
 #[test]
 fn a_request_to_another_host_gets_nothing() {
     let page = Page::open();
     for host in [
         "",
-        "Host: stranger.test\r\n",
-        "Host: page.test.stranger.test\r\n",
-        "Host: page.test:8443\r\n",
-        "X-Forwarded-Host: page.test\r\n",
+        "Host: localhost\r\n",
+        "Host: page.test\r\n",
+        "Host: page.test\r\nProxy-Host: stranger.test\r\n",
+        "Host: localhost\r\nProxy-Host: page.test.stranger.test\r\n",
+        "Host: localhost\r\nProxy-Host: page.test:8443\r\n",
     ] {
         for path in ["/", "/answers/page.tasks", "/none"] {
             let owner = "Proxy-Login: owner@page.test\r\n";
@@ -402,9 +413,10 @@ fn a_request_to_another_host_gets_nothing() {
             );
         }
     }
-    let twice = page.send("GET / HTTP/1.1\r\nHost: page.test\r\nHost: stranger.test\r\n\r\n");
+    let twice = page.send("GET / HTTP/1.1\r\nProxy-Host: page.test\r\nProxy-Host: stranger.test\r\n\r\n");
     assert_eq!(twice.status, "HTTP/1.1 400 Bad Request");
-    let capitals = page.send("GET / HTTP/1.1\r\nHost: Page.Test\r\nproxy-login: owner@page.test\r\n\r\n");
+    let capitals =
+        page.send("GET / HTTP/1.1\r\nHost: localhost\r\nproxy-host: Page.Test\r\nproxy-login: owner@page.test\r\n\r\n");
     assert_eq!(capitals.status, "HTTP/1.1 200 OK");
 }
 
@@ -445,7 +457,10 @@ fn a_request_that_the_proxy_does_not_bring_from_the_owner_gets_nothing() {
         "Proxy-Login: owner@page.test\r\nProxy-Outside: ?1\r\n",
     ] {
         for start in ["GET / HTTP/1.1", "GET /look.css HTTP/1.1", "POST /door/knock HTTP/1.1"] {
-            let answer = page.send(&format!("{start}\r\nHost: page.test\r\n{headers}{}\r\n", cookie()));
+            let answer = page.send(&format!(
+                "{start}\r\nHost: localhost\r\nProxy-Host: page.test\r\n{headers}{}\r\n",
+                cookie()
+            ));
             assert_eq!(
                 (answer.status.as_str(), answer.body.as_str()),
                 ("HTTP/1.1 403 Forbidden", ""),
@@ -530,7 +545,8 @@ fn a_wait_ends_with_another_look() {
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
-/// Break: take the browser's name from `User-Agent` alone, and Chrome passes for Brave.
+/// Breaks, each in turn: take the browser's name from `User-Agent` alone, and Chrome passes for Brave; or read the brands
+/// of what calls itself Chrome alone, and a script in Chrome that writes another `User-Agent` gets a code.
 #[test]
 fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
     let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
@@ -557,7 +573,8 @@ fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
     }
     let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     let driven = format!("{CHROME}Sec-CH-UA: \"Chromium\";v=\"143\"\r\n");
-    for headers in [CHROME, &chrome, &driven] {
+    let renamed = format!("{SAFARI}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
+    for headers in [CHROME, &chrome, &driven, &renamed] {
         assert_eq!(
             at_door(&page.post("/door/knock", headers, "")),
             AtDoor::Driven,
@@ -596,7 +613,7 @@ fn a_browser_that_is_let_in_gets_a_cookie_and_the_pass_for_presses() {
     assert_eq!(at_door(&answer), AtDoor::In { name, press });
     assert_eq!(company.asked::<EnterRoute>(), [Door::pass()]);
 
-    for body in ["", "\"x\"", "{}", &format!("{pass}{}", " ".repeat(300))] {
+    for body in ["", "\"x\"", "{}", &format!("{pass}{}", " ".repeat(1024))] {
         let answer = page.post("/door/enter", SAFARI, body);
         assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{body}");
     }
@@ -635,6 +652,91 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
     assert!(company.asked::<KnockRoute>().is_empty());
 }
 
+/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; or answer a press that the daemon
+/// refused as one that is on its way.
+#[test]
+fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
+    let at = "2026-05-04T12:00:00+00:00".parse().expect("a moment");
+    let stand = Stand::Pressed { at, link: None };
+    let took = Reply::Answer(Some(Became::One(stand.clone())));
+    let company = Company::default().replies::<PressRoute>(&took);
+    let page = Page::of(company.clone());
+    let pass = "c".repeat(64);
+    let own = format!("{}Press-Pass: {pass}\r\n", cookie());
+    let mark = "e".repeat(64);
+    let end = r#"{"send":"end","list":3}"#;
+    for body in [
+        &format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#),
+        end,
+    ] {
+        let answer = page.post("/press", &own, body);
+        assert_eq!(answer.status, "HTTP/1.1 200 OK", "{body}");
+        let became: Stand = serde_json::from_str(&answer.body).expect("where the button stands");
+        assert_eq!(became, stand);
+        let ask = FromBrowser {
+            pass: pass.clone().try_into().expect("a pass"),
+            sent: serde_json::from_str::<Sent>(body).expect("a press"),
+        };
+        assert_eq!(company.asked::<PressRoute>(), [ask]);
+    }
+
+    let twice = format!("{own}Press-Pass: {pass}\r\n");
+    for (headers, body, status) in [
+        (cookie().as_str(), end, "403 Forbidden"),
+        ("Press-Pass: abc\r\n", end, "403 Forbidden"),
+        (twice.as_str(), end, "400 Bad Request"),
+        (own.as_str(), "", "400 Bad Request"),
+        (own.as_str(), r#"{"send":"merge","item":4}"#, "400 Bad Request"),
+        (
+            own.as_str(),
+            r#"{"send":"end","list":3,"browser":"mine"}"#,
+            "400 Bad Request",
+        ),
+    ] {
+        let answer = page.post("/press", headers, body);
+        assert_eq!(answer.status, format!("HTTP/1.1 {status}"), "{headers} {body}");
+    }
+    let elsewhere = format!(
+        "POST /press HTTP/1.1\r\n{OWNER}{own}Origin: https://stranger.test\r\nSec-Fetch-Site: cross-site\r\n\
+         Content-Length: {}\r\n\r\n{end}",
+        end.len()
+    );
+    assert_eq!(page.send(&elsewhere).status, "HTTP/1.1 403 Forbidden");
+    assert!(company.asked::<PressRoute>().is_empty());
+
+    for (reply, status) in [
+        (Reply::Answer(None), "403 Forbidden"),
+        (Reply::Refused("item 4 has changed".to_owned()), "502 Bad Gateway"),
+    ] {
+        let page = Page::of(Company::default().replies::<PressRoute>(&reply));
+        let answer = page.post("/press", &own, end);
+        assert_eq!(answer.status, format!("HTTP/1.1 {status}"));
+        assert!(!answer.body.contains("item 4"), "{}", answer.body);
+    }
+}
+
+/// Break: sort the numbers, or drop one that is none, and the owner reads another list than he chose.
+#[test]
+fn the_items_of_a_list_are_asked_about_in_the_order_they_were_chosen() {
+    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
+    let company = Company::default().replies::<ReadListRoute>(&refused);
+    let page = Page::of(company.clone());
+    page.get("/answers/press.ask?items=4%2C2,7");
+    assert_eq!(company.asked::<ReadListRoute>(), [[4, 2, 7]]);
+    for query in [
+        "",
+        "?items=",
+        "?items=4,x",
+        "?items=4,,2",
+        "?items=-1",
+        "?items=4&mark=a",
+    ] {
+        let answer = page.get(&format!("/answers/press.ask{query}"));
+        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{query}");
+    }
+    assert!(company.asked::<ReadListRoute>().is_empty());
+}
+
 /// Break: send the headers with the files alone, and a refusal can be framed or cached.
 #[test]
 fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
@@ -660,6 +762,7 @@ fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
 fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let day = Day {
         events: Vec::new(),
+        titles: BTreeMap::new(),
         next: Some("2026-05-04T10:00:00+00:00".parse().expect("a moment")),
         unread: 1,
     };
@@ -855,14 +958,18 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
     });
 }
 
-/// Break: keep the copies when the marks move, and a page that a change woke draws what stood before it.
+/// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
+/// or copy what is read before a press, and one that was refused as changed is offered the same mark again.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
     let standing = Standing {
         tasks: Vec::new(),
         unread: 0,
     };
-    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
+    let company = Company::default()
+        .replies::<TasksRoute>(&Reply::Answer(standing))
+        .replies::<ReadListRoute>(&refused);
     let (daemon, asks, reply) = Waits::new(company.clone());
     let page = Page::of(daemon);
     let reads = || {
@@ -883,10 +990,58 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         let woken = scope.spawn(|| page.get(&follows(1)));
         asks.recv().expect("the next ask");
         assert_eq!(reads(), 1);
+        page.get("/answers/press.ask?items=4");
+        page.get("/answers/press.ask?items=4");
+        assert_eq!(company.asked::<ReadListRoute>().len(), 2);
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
         woken.join().expect("a page");
         assert_eq!(reads(), 1, "read again after the change");
     });
+}
+
+/// Break: pack without asking what the browser takes, or let every question pack.
+#[test]
+fn the_tasks_are_packed_for_a_browser_that_takes_it_and_nothing_else_is() {
+    let standing = Standing {
+        tasks: Vec::new(),
+        unread: 3,
+    };
+    let page = Page::of(
+        Company::default()
+            .replies::<TasksRoute>(&Reply::Answer(standing))
+            .replies::<MembersRoute>(&Reply::Answer(Crew { members: Vec::new() })),
+    );
+    let takes = |path: &str, encodings: &str| {
+        let answer = page.bytes(&format!(
+            "GET {path} HTTP/1.1\r\n{OWNER}{}Accept-Encoding: {encodings}\r\n\r\n",
+            cookie()
+        ));
+        let end = answer
+            .windows(4)
+            .position(|end| end == b"\r\n\r\n")
+            .expect("a whole head")
+            + 4;
+        let (head, body) = answer.split_at(end);
+        let head = String::from_utf8(head.to_vec()).expect("a head is text");
+        assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())), "{head}");
+        (head.contains("Content-Encoding: gzip\r\n"), body.to_vec())
+    };
+    let plain = page.get("/answers/page.tasks").body;
+    let (packed, body) = takes("/answers/page.tasks", "gzip, deflate, br, zstd");
+    assert!(packed);
+    let mut read = String::new();
+    GzDecoder::new(&body[..]).read_to_string(&mut read).expect("gzip");
+    assert_eq!(read, plain);
+
+    for encodings in ["br", "gzip;q=0"] {
+        assert_eq!(
+            takes("/answers/page.tasks", encodings),
+            (false, plain.clone().into_bytes()),
+            "{encodings}"
+        );
+    }
+    let members = page.get("/answers/page.members").body;
+    assert_eq!(takes("/answers/page.members", "gzip"), (false, members.into_bytes()));
 }
 
 /// Break: free a page's place only after its ask came back, and each panic takes one place for good.

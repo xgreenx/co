@@ -1,80 +1,295 @@
-// A made-up company's tasks.
+// `cargo run -p co-page --example samples` writes this file.
 
 import type { Tasks } from '../../answers.js'
 
 export const tasks: Tasks = {
-  unread: 1,
-  tasks: [
+  "tasks": [
     {
-      id: 'T-0001',
-      title: 'Garden shop',
-      goal: 'Customers can order seeds for a day they choose.',
-      orbit: 'now',
-      placed: '2026-05-01T08:00:00Z',
-      step: 'execution',
-      filled: { done: 18, all: 25 },
-      rows: [
-        { id: 'Calendar', label: 'Calendar: days without delivery', owners: ['dev-1'], free_for: null, on_hold: null },
-        { id: 'Basket', label: 'Basket: seeds by weight', owners: ['dev-2', 'rev-1'], free_for: null, on_hold: null },
+      "id": "T-0001",
+      "title": "Garden shop",
+      "goal": "Customers can order seeds for a day they choose.",
+      "step": "execution",
+      "orbit": "now",
+      "placed": "2026-05-01T08:00:00+00:00",
+      "paused": null,
+      "merges_without_owner": true,
+      "rows": [
+        {
+          "id": "Calendar",
+          "label": "Calendar: days without delivery",
+          "owners": [
+            "dev-1"
+          ],
+          "free_for": null,
+          "on_hold": null
+        },
+        {
+          "id": "Basket",
+          "label": "Basket: seeds by weight",
+          "owners": [
+            "dev-2",
+            "rev-1"
+          ],
+          "free_for": null,
+          "on_hold": null
+        },
+        {
+          "id": "Receipt",
+          "label": "Receipt",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Search",
+          "label": "Search",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Labels",
+          "label": "Labels",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Opening",
+          "label": "Opening",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Stock",
+          "label": "Stock",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        }
       ],
-      prs: [{ owner: 'acme', repo: 'site', number: 12, registered_by: 'dev-1', move: 'merge', since: '2026-05-04T09:40:00Z' }],
-      decisions: [
-        { id: 'P-0002', day: '2026-05-04', text: 'Seeds are sold by weight.' },
-        { id: 'P-0001', day: '2026-05-02', text: 'The shop opens in one country first.' },
+      "filled": {
+        "done": 18,
+        "all": 25
+      },
+      "prs": [
+        {
+          "owner": "acme",
+          "repo": "site",
+          "number": 12,
+          "registered_by": "dev-1",
+          "move": "merge",
+          "since": "2026-05-04T09:40:00+00:00"
+        }
       ],
-      blockers: [],
+      "decisions": [
+        {
+          "id": "P-0002",
+          "day": "2026-05-04",
+          "text": "Seeds are sold by weight."
+        },
+        {
+          "id": "P-0001",
+          "day": "2026-05-02",
+          "text": "The shop opens in one country first."
+        }
+      ],
+      "blockers": [],
+      "last": "2026-05-04T09:40:00+00:00"
     },
     {
-      id: 'T-0002',
-      title: 'Bus times',
-      goal: 'Each stop shows the next three buses.',
-      orbit: 'now',
-      placed: '2026-05-02T08:00:00Z',
-      step: 'execution',
-      filled: { done: 9, all: 20 },
-      rows: [{ id: 'Stops', label: 'Stops: the next three buses', owners: ['rev-1'], free_for: null, on_hold: null }],
-      prs: [{ owner: 'acme', repo: 'app', number: 7, registered_by: 'dev-1', move: 'reviewers', since: '2026-05-04T09:40:00Z' }],
-      decisions: [],
-      blockers: [{ id: 'B1', by: 'dev-2', what: 'Which town comes second?', to: 'owner', since: '2026-05-04T10:30:00Z' }],
+      "id": "T-0002",
+      "title": "Bus times",
+      "goal": "Each stop shows the next three buses.",
+      "step": "execution",
+      "orbit": "now",
+      "placed": "2026-05-02T08:00:00+00:00",
+      "paused": null,
+      "merges_without_owner": true,
+      "rows": [
+        {
+          "id": "Stops",
+          "label": "Stops: the next three buses",
+          "owners": [
+            "rev-1"
+          ],
+          "free_for": null,
+          "on_hold": null
+        },
+        {
+          "id": "Routes",
+          "label": "Routes",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Delays",
+          "label": "Delays",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Holidays",
+          "label": "Holidays",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Night",
+          "label": "Night",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Map",
+          "label": "Map",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Screen",
+          "label": "Screen",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Sound",
+          "label": "Sound",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Tickets",
+          "label": "Tickets",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Colours",
+          "label": "Colours",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Print",
+          "label": "Print",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        }
+      ],
+      "filled": {
+        "done": 9,
+        "all": 20
+      },
+      "prs": [
+        {
+          "owner": "acme",
+          "repo": "app",
+          "number": 7,
+          "registered_by": "dev-1",
+          "move": "reviewers",
+          "since": "2026-05-04T09:30:00+00:00"
+        }
+      ],
+      "decisions": [],
+      "blockers": [
+        {
+          "id": "B1",
+          "by": "dev-2",
+          "what": "Which town comes second?",
+          "to": "owner",
+          "since": "2026-05-04T10:30:00+00:00"
+        }
+      ],
+      "last": "2026-05-04T10:30:00+00:00"
     },
     {
-      id: 'T-0003',
-      title: 'Recipe book',
-      goal: 'Families keep their recipes in one place.',
-      orbit: 'next',
-      placed: '2026-05-03T08:00:00Z',
-      step: 'execution',
-      filled: { done: 8, all: 8 },
-      rows: [],
-      prs: [],
-      decisions: [],
-      blockers: [],
+      "id": "T-0003",
+      "title": "Recipe book",
+      "goal": "Families keep their recipes in one place.",
+      "step": "execution",
+      "orbit": "next",
+      "placed": "2026-05-03T08:00:00+00:00",
+      "paused": null,
+      "merges_without_owner": true,
+      "rows": [],
+      "filled": {
+        "done": 8,
+        "all": 8
+      },
+      "prs": [],
+      "decisions": [],
+      "blockers": [],
+      "last": "2026-05-03T08:00:00+00:00"
     },
     {
-      id: 'T-0004',
-      title: 'Old maps',
-      goal: "The town's old maps can be seen online.",
-      orbit: 'later',
-      placed: '2026-05-04T08:00:00Z',
-      step: 'execution',
-      filled: { done: 3, all: 6 },
-      rows: [{ id: 'Scans', label: 'Scans: sorted by year', owners: [], free_for: 'developer', on_hold: null }],
-      prs: [],
-      decisions: [],
-      blockers: [],
+      "id": "T-0004",
+      "title": "Old maps",
+      "goal": "The town's old maps can be seen online.",
+      "step": "execution",
+      "orbit": "later",
+      "placed": "2026-05-04T08:00:00+00:00",
+      "paused": null,
+      "merges_without_owner": true,
+      "rows": [
+        {
+          "id": "Scans",
+          "label": "Scans: sorted by year",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Names",
+          "label": "Names",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        },
+        {
+          "id": "Paper",
+          "label": "Paper",
+          "owners": [],
+          "free_for": "developer",
+          "on_hold": null
+        }
+      ],
+      "filled": {
+        "done": 3,
+        "all": 6
+      },
+      "prs": [],
+      "decisions": [],
+      "blockers": [],
+      "last": "2026-05-04T08:00:00+00:00"
     },
     {
-      id: 'T-0005',
-      title: 'Choir plan',
-      goal: null,
-      orbit: null,
-      placed: null,
-      step: 'discovery',
-      filled: null,
-      rows: [],
-      prs: [],
-      decisions: [],
-      blockers: [],
-    },
+      "id": "T-0005",
+      "title": "Choir plan",
+      "goal": null,
+      "step": "discovery",
+      "orbit": null,
+      "placed": null,
+      "paused": null,
+      "merges_without_owner": true,
+      "rows": [],
+      "filled": null,
+      "prs": [],
+      "decisions": [],
+      "blockers": [],
+      "last": "2026-05-01T07:00:00+00:00"
+    }
   ],
+  "unread": 1
 }
