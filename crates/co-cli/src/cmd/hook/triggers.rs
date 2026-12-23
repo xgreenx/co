@@ -1110,7 +1110,7 @@ enum Block {
         /// The tool.
         name: String,
         /// What the call gives the tool.
-        input: Input,
+        input: Box<Input>,
     },
     /// A tool's result.
     ToolResult {
@@ -1144,7 +1144,7 @@ struct Used {
     /// The tool.
     name: String,
     /// What the call gives it.
-    input: Input,
+    input: Box<Input>,
 }
 
 impl Used {
