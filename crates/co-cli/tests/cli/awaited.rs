@@ -33,7 +33,7 @@ fn item(n: u32, link: Option<&str>) -> Item {
 }
 
 /// The options that give every detail.
-const WHOLE: [&str; 22] = [
+const WHOLE: [&str; 24] = [
     "--task",
     "T-0001",
     "--step",
@@ -52,6 +52,8 @@ const WHOLE: [&str; 22] = [
     "no: it waits",
     "--takes",
     "one press",
+    "--by",
+    "no hurry",
     "--undo",
     "Until it prints.",
     "--holds",
@@ -154,7 +156,7 @@ fn an_item_is_shown_whole_as_its_options_gave_it() {
     let line = format!("4. Merge the menu. Recommended: yes. Since {SINCE}.\n");
     let whole = "Task: T-0001\nStep: Drawn.\nSituation: The printer waits.\nWhat to do, one press:\n  1. Open it.\n  \
                  2. Press it.\nWhy it is advised: It is cheaper.\nWhat follows:\n  yes: it goes live\n  no: it \
-                 waits\nTo take it back: Until it prints.\nStands still until then: T-0001/Menu\n";
+                 waits\nBy when: no hurry\nTo take it back: Until it prints.\nStands still until then: T-0001/Menu\n";
     assert_eq!(show(Some(details)), format!("{line}{whole}"));
     let none = "No details yet: a manager gives them with `co wait edit 4`.\n";
     assert_eq!(show(None), format!("{line}{none}"));
@@ -162,6 +164,36 @@ fn an_item_is_shown_whole_as_its_options_gave_it() {
     let gone = Scripted::new().then(&Vec::<Item>::new());
     let refused = gone.printed(WaitCommand::Show(WaitShow { n: 4 })).expect_err("no item");
     assert!(refused.reason().contains("no item 4"), "{refused}");
+}
+
+/// Break: print the item alone, and its writer doesn't learn that the owner may ask back.
+#[test]
+fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
+    let whole = |act: &str| {
+        let options = WHOLE.map(|option| if option == "Open it." { act } else { option });
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(&options)).expect("an edit");
+        let WaitCommand::Edit(edit) = typed.command else {
+            panic!("no edit: {act}");
+        };
+        let details = edit
+            .details
+            .draft(edit.task)
+            .over(None, &"yes".parse().expect("an answer"));
+        let item = Item {
+            details: Some(details.expect("whole details")),
+            ..item(4, None)
+        };
+        let typed = Typed::try_parse_from(["wait", "edit", "4"]).expect("an edit");
+        let printed = Scripted::new().then(&item).printed(typed.command);
+        printed.expect("an answer").1
+    };
+    let hinted = whole("Approve it.");
+    assert!(
+        hinted.contains("\nhint: step 1 says to read, open or approve"),
+        "{hinted}"
+    );
+    let plain = whole("Say yes.");
+    assert!(!plain.contains("hint:"), "{plain}");
 }
 
 /// Break: send an option left out as an empty one, and an edit of one detail blanks the others.

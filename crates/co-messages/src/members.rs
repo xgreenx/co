@@ -1,7 +1,7 @@
 //! Who the daemon's callers and recipients are: the store's tasks and roster, read with no mailroom lock held, the
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
 use co_core::daemon::Caller;
-use co_core::{Callers, CompanySession, Pid, Refusal, TaskId};
+use co_core::{Callers, CompanySession, Pid, Refusal, Repo, TaskId};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
@@ -19,6 +19,7 @@ use co_store::task::{Task, Tasks};
 use co_sys::Process;
 
 use crate::answer::{Asking, Identify};
+use crate::msg::traffic::Works;
 use crate::queue::Owing;
 
 /// Who a message can reach at one instant: the members the tasks and the roster name.
@@ -220,6 +221,19 @@ impl Owing for KeptStaff {
             task.id.parse().map_err(unread)
         })
         .collect()
+    }
+}
+
+impl Works for KeptStaff {
+    /// A task whose id is none, or a repository that is no `owner/name`, is left out.
+    fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
+        self.read(|index, _| {
+            let of = |task: &Task| {
+                let repos = task.repos.iter().filter_map(|repo| repo.parse().ok());
+                Some((task.id.parse().ok()?, repos.collect()))
+            };
+            index.tasks().filter_map(of).collect()
+        })
     }
 }
 

@@ -1,7 +1,8 @@
 //! What the owner's page never shows over a store on disk: when the judge is made anew, when it refuses, and what the
 //! manager is told of an entry the store holds nothing for.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -82,14 +83,15 @@ fn a_pull_request_a_listed_task_links_later_is_hidden_from_then_on() {
     assert!(page.hides(&[&later]));
 }
 
-/// Break: judge by the list read at the start.
+/// Break: judge by the list read at the start, or hand on why it does not read, which quotes the line.
 #[test]
 fn a_list_that_breaks_while_the_daemon_runs_refuses() {
     let page = Page::hiding("");
     assert!(page.hides(&[&page.task.id]));
 
-    fs::write(&page.list, "unnamed = [").expect("the list");
-    assert!(page.screens.screen().is_err());
+    fs::write(&page.list, format!("unnamed = [\"{}\"", page.task.id)).expect("the list");
+    let refused = page.screens.screen().expect_err("a refusal").to_string();
+    assert!(!refused.contains(&page.task.id), "{refused}");
 
     fs::remove_file(&page.list).expect("the list goes");
     assert!(page.screens.screen().is_err());
@@ -101,7 +103,18 @@ fn a_listed_task_whose_log_does_not_read_refuses() {
     let page = Page::hiding("");
     let log = page.folder.root().join(&page.task.id).join("events.jsonl");
     fs::write(log, "{\"v\": 1, \"kind\": 3}\n").expect("the log");
-    assert!(page.screens.screen().is_err());
+    let refused = page.screens.screen().expect_err("a refusal").to_string();
+    assert!(!refused.contains(&page.task.id), "{refused}");
+}
+
+/// Break: hand on the store's own error, which holds the path of the log.
+#[test]
+fn a_listed_task_whose_log_does_not_open_refuses() {
+    let page = Page::hiding("");
+    let log = page.folder.root().join(&page.task.id).join("events.jsonl");
+    fs::set_permissions(&log, Permissions::from_mode(0o000)).expect("nobody may read it");
+    let refused = page.screens.screen().expect_err("a refusal").to_string();
+    assert!(!refused.contains(&page.task.id), "{refused}");
 }
 
 /// Break: drop the check of the task that records a decision, and any task's entry hides it alone.
@@ -125,6 +138,25 @@ fn a_decision_stands_in_the_task_that_records_it() {
     fs::write(&ledger, row("")).expect("the ledger");
     assert!(page.hides(&["as P-0001 says"]));
     assert!(page.hides(&[&page.task.id]));
+}
+
+/// A list written after the duty started is heard of. Break: look for a judge with no list there.
+#[test]
+fn the_manager_hears_of_a_list_that_comes_later() {
+    let page = Page::hiding("/D1");
+    fs::remove_file(&page.list).expect("no list yet");
+    let mut duty = LostEntries {
+        screens: page.screens.clone(),
+        list: page.list.clone(),
+    };
+    assert_eq!(duty.follows(), [page.list.parent().expect("a folder")]);
+    let mut told = LostEntriesTold::default();
+    let mut pass = || duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass").len();
+    assert_eq!(pass(), 0);
+
+    page.list("/D1");
+
+    assert_eq!(pass(), 1);
 }
 
 /// Break: tell each lost entry at each pass, or keep it as told once it is found again.

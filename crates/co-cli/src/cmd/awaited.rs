@@ -127,6 +127,9 @@ pub struct DetailsArgs {
     /// What it takes of the owner, such as `one press`.
     #[arg(long)]
     pub takes: Option<String>,
+    /// Until when an answer helps, or `no hurry`.
+    #[arg(long)]
+    pub by: Option<String>,
     /// How it is taken back, or that it can't be.
     #[arg(long)]
     pub undo: Option<String>,
@@ -147,6 +150,7 @@ impl DetailsArgs {
             because: self.because,
             choices: (!self.choices.is_empty()).then_some(self.choices),
             takes: self.takes,
+            by: self.by,
             undo: self.undo,
             holds: (!self.holds.is_empty()).then_some(self.holds),
         }
@@ -176,7 +180,8 @@ impl WaitCommand {
             }
             WaitCommand::Edit(edit) => {
                 let item = ask::<EditRoute>(daemon, &edit.into(), ANSWER)?;
-                out.print(format_args!("on the owner's list now: {}\n", Whole(&item)))?;
+                let hinted = Hinted(item.details.as_ref());
+                out.print(format_args!("on the owner's list now: {}\n{hinted}", Whole(&item)))?;
             }
             WaitCommand::Show(WaitShow { n }) => {
                 let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
@@ -233,7 +238,11 @@ impl WaitAdd {
             }
             _ => "nothing tells when it is done: take it off with `co wait done`",
         };
-        Ok(format!("on the owner's list: {}\n{ends}\n", Shown(&item)))
+        Ok(format!(
+            "on the owner's list: {}\n{ends}\n{}",
+            Shown(&item),
+            Hinted(item.details.as_ref())
+        ))
     }
 }
 
@@ -316,6 +325,16 @@ impl fmt::Display for Shown<'_> {
     }
 }
 
+/// A line for each thing that may make the owner ask back.
+pub(crate) struct Hinted<'a>(pub(crate) Option<&'a Details>);
+
+impl fmt::Display for Hinted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hints = self.0.map(Details::hints).unwrap_or_default();
+        hints.iter().try_for_each(|hint| writeln!(f, "hint: {hint}"))
+    }
+}
+
 /// An item with all the owner needs to decide on it, no newline at its end.
 struct Whole<'a>(&'a Item);
 
@@ -338,6 +357,7 @@ impl fmt::Display for Whole<'_> {
             because,
             choices,
             takes,
+            by,
             undo,
             holds,
         } = details;
@@ -351,6 +371,9 @@ impl fmt::Display for Whole<'_> {
         write!(f, "\nWhy it is advised: {because}\nWhat follows:")?;
         for choice in choices {
             write!(f, "\n  {choice}")?;
+        }
+        if let Some(by) = by {
+            write!(f, "\nBy when: {by}")?;
         }
         write!(f, "\nTo take it back: {undo}")?;
         for (nth, hold) in holds.iter().enumerate() {

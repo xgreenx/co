@@ -212,21 +212,28 @@ impl Reader {
         })
     }
 
-    /// What `body`, of a task in `repos`, says was done, with every text it holds.
+    /// What `body`, of a task in `repos`, says was done, with every text it holds. Each kind names all its fields, so a
+    /// new one does not build before somebody says whether it holds a text.
     fn did<'e>(&self, body: &'e Body, repos: &[Repo]) -> Option<(Did, Vec<&'e str>)> {
         Some(match body {
             Body::Created(Created { title, repos: named }) => {
                 let texts = named.iter().map(String::as_str).chain([title.as_str()]);
                 (Did::Created, texts.collect())
             }
-            Body::Assigned(Assigned { member, name, repo, .. }) => {
+            Body::Assigned(Assigned {
+                role: _,
+                member,
+                name,
+                repo,
+                reviews: _,
+            }) => {
                 let to = self.member(member).or_else(|| name.parse().ok());
                 (
                     Did::Assigned { to },
                     repo.as_deref().into_iter().chain([name.as_str()]).collect(),
                 )
             }
-            Body::PrLinked(PrLinked { url, .. }) => (Did::Linked { pr: url.parse().ok()? }, vec![url.as_str()]),
+            Body::PrLinked(PrLinked { url, author: _ }) => (Did::Linked { pr: url.parse().ok()? }, vec![url.as_str()]),
             Body::PrSettled(PrSettled { url, state }) => {
                 let pr = url.parse().ok()?;
                 (Did::Settled { pr, state: *state }, vec![url.as_str()])
@@ -238,7 +245,15 @@ impl Reader {
                     note,
                     checks,
                     findings,
-                    ..
+                    sha: _,
+                    role: _,
+                    required: _,
+                    name: _,
+                    base_sha: _,
+                    read: _,
+                    since_base: _,
+                    since: _,
+                    since_bytes: _,
                 } = verdict;
                 let did = Did::Judged {
                     pr: subject.parse().ok(),
@@ -248,7 +263,13 @@ impl Reader {
                 let texts = [subject, note].into_iter().chain(checks).chain(found);
                 (did, texts.map(String::as_str).collect())
             }
-            Body::Taken(Taken { row, repos: named, .. }) => {
+            Body::Taken(Taken {
+                role: _,
+                member: _,
+                name: _,
+                row,
+                repos: named,
+            }) => {
                 let texts = [row].into_iter().chain(named).map(String::as_str).collect();
                 (
                     Did::Taken {
@@ -271,7 +292,7 @@ impl Reader {
                     options,
                     recommend,
                     details,
-                    ..
+                    role: _,
                 } = blocker;
                 let texts = [id, what, to, recommend].into_iter().chain(options).map(String::as_str);
                 let details = details.iter().flat_map(|details| details.texts());
