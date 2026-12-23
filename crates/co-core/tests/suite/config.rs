@@ -238,7 +238,9 @@ fn a_change_of_named_paths_asks_for_its_run() {
     assert!(sample.asks_runs(&company));
 }
 
-/// A merge table that leaves a repo without an answer, or names an answer or a repo there is none of, is refused.
+/// A merge table that leaves a repo without an answer, names an answer or a repo there is none of, or holds a pattern
+/// that matches more than it says, is refused. Break: anchor a pattern before it is read alone, or take an empty
+/// one.
 #[test]
 fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     let folder = TempDir::new().expect("a folder");
@@ -265,6 +267,17 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
             "[gate.release]",
             "[[gate.merge.tested]]\nrepo = \"acme/app\"\nglobs = [\"src/**\"]\nrun = \" \"\n\n[gate.release]",
             "a tested row of acme/app names no run",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.marked]]\nrepos = [\"acme/app\"]\nglobs = [\"docs/**\"]\nline = \"\"\n\n[gate.release]",
+            "an empty pattern matches every line",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.asked]]\nrepos = [\"acme/app\"]\nglobs = [\"docs/**\"]\nrole = \"reviewer\"\ncheck = \"read\"\n\
+             lines = \"a)|(?:.*\"\n\n[gate.release]",
+            "unopened group",
         ),
     ] {
         fs::write(folder.path().join("approvals.toml"), approvals.replace(row, wrong)).expect("an edit");
