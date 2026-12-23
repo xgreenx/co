@@ -1,7 +1,7 @@
 // Several buttons pressed at once: which ones, what each does, and how far each list came.
 
 import { el, moment, once } from './dom.js'
-import { agreed, next, parts, refusal, said, same } from './stands.js'
+import { next, parts, refusal, said, same } from './stands.js'
 
 /** @import { Item, ListSent, PressedList, Ready, Refused, Stand, Waits } from './answers.js' */
 
@@ -160,8 +160,8 @@ export function together(place, send, look, redraw, sending, standOf) {
         `go-on-${list}-${item}-${now.mark}`,
         'Go on with it',
         () => {
-          const { shown, mark } = now
-          void go({ send: 'go_on', list, press: { item, mark, ...agreed(shown) } })
+          const { mark } = now
+          void go({ send: 'go_on', list, press: { item, mark } })
         },
         true,
       )

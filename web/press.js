@@ -1,7 +1,7 @@
 // The buttons of what waits on the owner: all that one does, and what became of a press.
 
 import { el, onGitHub, once } from './dom.js'
-import { agreed, next, parts, refusal, said, same } from './stands.js'
+import { next, parts, refusal, said, same } from './stands.js'
 
 /** @import { Item, Press, Ready, Refused, Shown, Stand } from './answers.js' */
 
@@ -31,12 +31,12 @@ export function buttons(send, look, draw, sending) {
   }
 
   /** @param {number} n @param {Ready} ready */
-  async function go(n, { shown, mark }) {
+  async function go(n, { mark }) {
     if (sending.has(n)) return
     sending.add(n)
     const before = items.get(n)?.stand
     draw()
-    const told = await send({ item: n, mark, ...agreed(shown) }).catch(() => null)
+    const told = await send({ item: n, mark }).catch(() => null)
     const refused = told && 'refused' in told ? told.refused : ''
     const answer = told && 'is' in told ? told : null
     // It may have started all the same, which the list says.
@@ -103,11 +103,10 @@ export function buttons(send, look, draw, sending) {
  */
 function differences(before, now) {
   /** @param {Shown} shown */
-  const texts = ({ words, facts, notes, again }) => [
+  const texts = ({ words, facts, notes }) => [
     ['the button', words],
     ...facts.map(({ name, text }) => [name, text]),
     ...notes.map((note) => ['a note', note]),
-    ['what it means', again ?? ''],
   ]
   /** @param {string[][]} some @param {string[][]} others */
   const missing = (some, others) =>

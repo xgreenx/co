@@ -163,8 +163,8 @@ impl AtMerge {
 }
 
 impl Merges for AtMerge {
-    fn owner(&self, url: &str, state: Option<&MergeState>) -> Merger {
-        (self.owner)(url, state)
+    fn owner(&self, url: &str, state: Option<&MergeState>) -> Option<Merger> {
+        Some((self.owner)(url, state))
     }
 
     fn state(&self, _: &str) -> Option<MergeState> {
