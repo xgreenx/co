@@ -14,7 +14,7 @@ use std::process::{Command, Output};
 
 use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
-use co_core::{At, Build, Env};
+use co_core::{AskedMethod, At, Build, Config, Env};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, session};
@@ -487,6 +487,54 @@ fn a_cards_pin_is_read_from_the_ref_files_without_a_process() -> Outcome {
     assert_eq!(MainHead::of(&env, &world.root).pin()?, world.pin);
     let gits = world.gits()?;
     assert!(gits.iter().any(|line| line.starts_with("git fetch")), "{gits:?}");
+    Ok(())
+}
+
+/// A file of origin's main is read from the newest commit there: an edit the main checkout's folder holds does not
+/// count, nor a commit on a branch, and a file main does not hold is refused by its name. Break: read the folder in
+/// `MainHead::file`, or leave out its fetch.
+#[test]
+fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let head = MainHead::of(&env, root);
+    let absent = head.file(path).map_err(|refused| refused.to_string());
+    assert!(absent.as_ref().is_err_and(|why| why.contains(path)), "{absent:?}");
+    write(&root.join(path), "one\n")?;
+    root.run(&["add", path]);
+    root.run(&["commit", "-qm", "approvals"]);
+    root.run(&["switch", "-qc", "topic"]);
+    write(&root.join(path), "two\n")?;
+    root.run(&["commit", "-qam", "another"]);
+    write(&root.join(path), "three\n")?;
+    assert_eq!(head.file(path)?, "one\n");
+    Ok(())
+}
+
+/// What decides a merge, a pressed one too, is the gate main holds: neither the loaded one nor an edit in the main
+/// checkout's folder. Break: answer the loaded config in `MainHead::gated`.
+#[test]
+fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let sample = Build::compiled();
+    let (loaded, approvals) = (Config::load(&sample)?, sample.text("approvals.toml")?);
+    let method = |asked: &str| {
+        let row = r#""ada/company" = "squash""#;
+        assert!(approvals.contains(row), "{row}");
+        approvals.replace(row, &format!(r#""ada/company" = "{asked}""#))
+    };
+    write(&root.join(path), &method("merge"))?;
+    root.run(&["add", path]);
+    root.run(&["commit", "-qm", "approvals"]);
+    write(&root.join(path), &method("rebase"))?;
+    let gated = MainHead::of(&env, root).gated(&loaded)?;
+    assert_eq!(
+        gated.approvals.merge.method_of(&"ada/company".parse()?),
+        AskedMethod::Merge
+    );
     Ok(())
 }
 

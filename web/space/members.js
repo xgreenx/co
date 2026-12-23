@@ -111,18 +111,19 @@ export function members(spot) {
       }
     },
 
-    /** Plays each act once; those of the first answer have happened already. @param {Act[]} acts @param {number} now ms */
+    /** Plays each act once and answers the new ones; those of the first answer have happened already. @param {Act[]} acts @param {number} now ms */
     play(acts, now) {
       const before = known
       known = new Set(acts.map(({ id }) => id))
-      if (!before) return
-      for (const act of acts) {
-        if (before.has(act.id) || now - Date.parse(act.at) > LATE_MS) continue
+      if (!before) return []
+      const fresh = acts.filter((act) => !before.has(act.id) && now - Date.parse(act.at) <= LATE_MS)
+      for (const act of fresh) {
         const one = act.act === 'fly' ? all.get(act.who) : act.act === 'say' ? all.get(act.from) : undefined
         if (!one) continue
         if (act.act === 'say') one.speech = { whom: act.to[0] ?? null, until: clock + SPEECH }
         if (act.act === 'fly') one.visit = act.task
       }
+      return fresh
     },
 
     /** @param {number} dt seconds @param {boolean} [still] each is where it belongs at once @returns {Flier[]} */
