@@ -30,30 +30,20 @@ pub struct Source {
 #[error("--source {0:?} is no file:line")]
 pub struct SourceError(String);
 
-/// A file of the task store a source cites.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cited<'s> {
-    /// Its path in the store, `T-0001/intake.md`.
-    pub path: &'s str,
-    /// Its folder, `T-0001`.
-    pub folder: &'s str,
-    /// Its name in the folder, `intake.md` or `threads/x.md`.
-    pub name: &'s str,
-}
-
 impl Source {
-    /// The file of the task store it cites; none for a place outside the store. The gate reads the source in a git
-    /// tree, so a task folder is cited as task folders are spelt: `t-0001` is refused.
-    pub fn cited(&self) -> Result<Option<Cited<'_>>, Refusal> {
+    /// The path in the task store of the file it cites, `T-0001/intake.md`; none for a place outside the
+    /// store. The gate reads the source in a git tree, so a task folder is cited as task folders are spelt: `t-0001` is
+    /// refused.
+    pub fn cited(&self) -> Result<Option<&str>, Refusal> {
         let Some(path) = self.path.strip_prefix(STORE) else {
             return Ok(None);
         };
-        let (folder, name) = path.split_once('/').unwrap_or((path, ""));
+        let folder = path.split_once('/').map_or(path, |(folder, _)| folder);
         let upper = folder.to_uppercase();
         if Task::is_id(&upper) && upper != folder {
             return Err(Refusal::new(format!("{folder} is no task")));
         }
-        Ok(Some(Cited { path, folder, name }))
+        Ok(Some(path))
     }
 
     /// Whether the line it cites in `text`, the cited file's whole text, holds the first line of `words`, compared
@@ -70,11 +60,11 @@ impl Source {
         let Some(cited) = self.cited()? else {
             return Ok(());
         };
-        if !tasks.listed(cited.path) {
-            let refusal = format!("{self}: the store holds no file spelt {}", cited.path);
+        if !tasks.listed(cited) {
+            let refusal = format!("{self}: the store holds no file spelt {}", cited);
             return Err(Refusal::new(refusal).into());
         }
-        if !self.quotes(&tasks.text_at(cited.path)?, words) {
+        if !self.quotes(&tasks.text_at(cited)?, words) {
             let refusal = format!("{self} does not hold these words; cite the line that quotes {OWNER}");
             return Err(Refusal::new(refusal).into());
         }
