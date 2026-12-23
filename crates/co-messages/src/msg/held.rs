@@ -45,11 +45,8 @@ pub struct HoldNotices {
 }
 
 impl Answer<HeldRoute> for HoldNotices {
-    /// Under a hold, tells it to every live member and each member a wake runs for; after the lift, tells it to every
-    /// live member and each one told of the hold; never the asking manager. None when this word went out already or
-    /// reaches no one.
+    /// Tells the members for a manager, who knows it already.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<Told>, Refusal> {
-        let now: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let me = asking.member.as_str();
         if !reach
@@ -62,6 +59,17 @@ impl Answer<HeldRoute> for HoldNotices {
                 "the word of {OWNER}'s hold belongs to the manager"
             )));
         }
+        self.tell(Some(me))
+    }
+}
+
+impl HoldNotices {
+    /// Under a hold, tells it to every live member and each member a wake runs for; after the lift, tells it to every
+    /// live member and each one told of the hold; never the member with session `knows`. None when this word went out
+    /// already or reaches no one.
+    pub fn tell(&self, knows: Option<&str>) -> Result<Option<Told>, Refusal> {
+        let now: At = self.clock.now().into();
+        let reach = self.staff.reach()?;
         let roster =
             Roster::of(&self.store).map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
         let held_at = roster
@@ -91,7 +99,7 @@ impl Answer<HeldRoute> for HoldNotices {
         };
         let hear: Vec<String> = members
             .iter()
-            .filter(|member| (live.contains(*member) || more.contains(*member)) && member.as_str() != me)
+            .filter(|member| (live.contains(*member) || more.contains(*member)) && Some(member.as_str()) != knows)
             .cloned()
             .collect();
         let address = match hear.as_slice() {

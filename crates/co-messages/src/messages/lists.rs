@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::button::Stand;
 use crate::button::list::{ListStand, PressedList};
+use crate::door::Browser;
 use crate::messages::presses::PressedAct;
 
 /// A pressed list, with what its later turns need.
@@ -13,8 +14,8 @@ use crate::messages::presses::PressedAct;
 pub struct KeptList {
     /// How far it came.
     pub list: PressedList,
-    /// The browser that sent the press, by the name it was let in under.
-    pub browser: String,
+    /// The browser that sent the press, or the last one that let it go on.
+    pub browser: Browser,
     /// The managers who added its items, by their addresses.
     pub by: Vec<String>,
     /// What each item's button does, in the list's order: an item somebody else did is off the owner's list by its turn.
