@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{Clock as _, Identity, SignIn};
 use co_messages::door::{
-    Brought, Company, DoorError, EntryCode, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass, Passkeys,
-    ProofKind, Purpose, SignInError, SignIns, Stood,
+    Company, DoorError, EntryCode, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass, Passkeys, ProofKind, Proven,
+    Purpose, SignInError, SignIns, Stood, Vouched,
 };
 use jiff::SignedDuration;
 use tempfile::TempDir;
@@ -32,6 +32,14 @@ fn account(provider: &str, number: &str) -> Identity {
 
 fn kind(provider: &str) -> ProofKind {
     ProofKind::Account(provider.parse().expect("a provider's name"))
+}
+
+/// The owner's account, new here.
+fn mail() -> NewProof {
+    NewProof::Account(Vouched {
+        account: account("mail", "ada-1"),
+        called: Some("ada@example.com".parse().expect("a line")),
+    })
 }
 
 fn safari() -> Knock {
@@ -73,7 +81,7 @@ impl Desk {
     fn with_two() -> (Desk, Let) {
         let desk = Desk::new();
         desk.page.take_new(&asking(BOSS)).expect("open");
-        let first = desk.brings(None, NewProof::Account(account("mail", "ada-1")));
+        let first = desk.brings(None, mail());
         let both = desk.brings(Some(&first.pass), desk.made());
         desk.types(&both.code);
         desk.page.enroll(&asking(BOSS), &both.code).expect("on the list");
@@ -115,16 +123,16 @@ impl Desk {
         })
     }
 
-    fn shows(&self, holds: &Holds, brought: Brought) -> Stood {
-        self.page.sign_in(safari(), holds, brought).expect("it is on the list")
+    fn shows(&self, holds: &Holds, shown: Proven) -> Stood {
+        self.page.sign_in(safari(), holds, shown).expect("it is on the list")
     }
 
-    fn mail(&self) -> Brought {
-        Brought::Account(account("mail", "ada-1"))
+    fn mail(&self) -> Proven {
+        Proven::Account(account("mail", "ada-1"))
     }
 
-    fn passkey(&self) -> Brought {
-        Brought::Passkey(Phone::new().signs(&self.page.challenge(&Purpose::SignIn).expect("a challenge")))
+    fn passkey(&self) -> Proven {
+        Proven::Passkey(Phone::new().signs(&self.page.challenge(&Purpose::SignIn).expect("a challenge")))
     }
 
     fn looks(&self, pass: &Pass, uses: bool) -> bool {
@@ -159,12 +167,12 @@ fn a_new_browser_shows_two_kinds_and_a_known_one_shows_one() {
         assert_eq!(shown, BTreeSet::from([kind("mail")]));
         holds.halfway = Some(halfway);
     }
-    let Stood::In { passes } = desk.shows(&holds, desk.passkey()) else {
+    let Stood::In { passes, .. } = desk.shows(&holds, desk.passkey()) else {
         panic!("two kinds are enough");
     };
     assert!(desk.looks(&passes.look, true) && desk.looks(&first.look, true));
 
-    let Stood::In { passes: again } = desk.shows(&knows(&passes.known), desk.mail()) else {
+    let Stood::In { passes: again, .. } = desk.shows(&knows(&passes.known), desk.mail()) else {
         panic!("a known one shows one");
     };
     assert!(desk.looks(&again.look, true));
@@ -180,15 +188,15 @@ fn a_new_browser_shows_two_kinds_and_a_known_one_shows_one() {
 fn a_proof_on_no_list_gets_no_further() {
     let (desk, _) = Desk::with_two();
     for (provider, number) in [("mail", "eve-1"), ("chat", "ada-1")] {
-        let brought = Brought::Account(account(provider, number));
+        let brought = Proven::Account(account(provider, number));
         let refused = desk.page.sign_in(safari(), &Holds::default(), brought);
         assert!(matches!(refused, Err(SignInError::Unlisted)), "{refused:?}");
     }
-    let Brought::Passkey(mut signed) = desk.passkey() else {
+    let Proven::Passkey(mut signed) = desk.passkey() else {
         panic!("a passkey");
     };
     signed.told = Phone::new().told(&desk.page.challenge(&Purpose::SignIn).expect("a challenge"));
-    let refused = desk.page.sign_in(safari(), &Holds::default(), Brought::Passkey(signed));
+    let refused = desk.page.sign_in(safari(), &Holds::default(), Proven::Passkey(signed));
     assert!(matches!(refused, Err(SignInError::Passkey(_))), "{refused:?}");
 }
 
@@ -197,7 +205,6 @@ fn a_proof_on_no_list_gets_no_further() {
 #[test]
 fn a_proof_joins_on_the_code_the_owner_typed_for_exactly_it() {
     let desk = Desk::new();
-    let mail = || NewProof::Account(account("mail", "ada-1"));
     let early = desk.page.join(safari(), None, mail());
     assert!(matches!(early, Err(SignInError::NotJoining)), "{early:?}");
     let member = desk.page.take_new(&asking(DEV));
@@ -209,7 +216,12 @@ fn a_proof_joins_on_the_code_the_owner_typed_for_exactly_it() {
     desk.page.take_new(&asking(BOSS)).expect("open");
     let first = desk.brings(None, mail());
     let both = desk.brings(Some(&first.pass), desk.made());
-    assert_eq!(both.kinds, BTreeSet::from([kind("mail"), ProofKind::Passkey]));
+    let brought: Vec<_> = both
+        .brought
+        .iter()
+        .map(|brought| (&brought.kind, brought.called.is_some()))
+        .collect();
+    assert_eq!(brought, [(&kind("mail"), true), (&ProofKind::Passkey, false)]);
     desk.types(&first.code);
     let old = desk.page.enroll(&asking(BOSS), &first.code);
     assert!(matches!(old, Err(SignInError::Door(DoorError::NoCode(_)))), "{old:?}");
@@ -230,7 +242,10 @@ fn a_proof_joins_on_the_code_the_owner_typed_for_exactly_it() {
         "{member:?}"
     );
     let enrolled = desk.page.enroll(&asking(BOSS), &both.code).expect("on the list");
-    assert_eq!(enrolled.added.iter().map(|listed| listed.n).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(
+        enrolled.added.iter().map(|(listed, _)| listed.n).collect::<Vec<_>>(),
+        [1, 2]
+    );
     assert!(matches!(
         desk.page.joins(&both.pass).expect("an answer"),
         Joins::In { .. }
@@ -268,7 +283,7 @@ fn a_sign_in_ends_a_day_after_its_last_use_and_after_seven_days() {
     desk.wind(SignedDuration::from_hours(1));
     assert!(!desk.looks(&first.look, true), "a day without a use");
 
-    let Stood::In { passes } = desk.shows(&knows(&first.known), desk.mail()) else {
+    let Stood::In { passes, .. } = desk.shows(&knows(&first.known), desk.mail()) else {
         panic!("it is still a known one");
     };
     for _ in 0..7 {
@@ -299,7 +314,7 @@ fn an_ended_browser_and_one_whose_proof_is_off_the_list_are_known_no_more() {
         halfway: Some(halfway),
         known: None,
     };
-    let Stood::In { passes } = desk.shows(&holds, desk.mail()) else {
+    let Stood::In { passes, .. } = desk.shows(&holds, desk.mail()) else {
         panic!("two kinds are enough");
     };
     assert_eq!(desk.page.take_off(&asking(BOSS), 1).expect("off").kind, kind("mail"));

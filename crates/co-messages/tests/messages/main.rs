@@ -35,6 +35,7 @@ mod send;
 mod sender;
 mod server;
 mod session;
+mod sign_in_desk;
 mod signed_in;
 mod stands;
 mod traffic;
