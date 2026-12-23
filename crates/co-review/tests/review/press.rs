@@ -263,3 +263,44 @@ fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
     assert_eq!(co.approval_of(&github, &pr)?, approval()?);
     Ok(())
 }
+
+/// Break: read the approval alone, and the owner merges with a button that says "Approve".
+#[test]
+fn an_approval_that_merges_says_so_and_asks_once_more() -> Outcome {
+    let desk = Desk::open()?;
+    let set = with(|_, merge, _| merge.by_itself = true)?;
+    let again = desk.ready(&set, &approval()?)?.again.unwrap_or_default();
+    assert!(again.starts_with("This approval merges it: "), "{again}");
+    let again = desk.ready(&github(), &approval()?)?.again.unwrap_or_default();
+    assert!(!again.contains("merges it"), "{again}");
+
+    let why = desk.stopped(&set, &merge(MergeMethod::Squash, true)?)?;
+    assert_eq!(
+        why,
+        format!("GitHub merges {URL} by itself once it is approved: give it an approval's button.")
+    );
+    desk.ready(&set, &merge(MergeMethod::Squash, false)?)?;
+    Ok(())
+}
+
+/// Break: leave out the ruling, and nobody reads why
+/// the owner is asked at all.
+#[test]
+fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
+    let desk = Desk::open()?;
+    let act = merge(MergeMethod::Squash, false)?;
+    assert_eq!(fact(&desk.ready(&github(), &act)?, "It needs you for"), None);
+
+    let mut guarded = github();
+    let workflow = ".github/workflows/ci.yml".to_owned();
+    guarded.files.insert(URL.to_owned(), vec![workflow.clone()]);
+    let shown = desk.ready(&guarded, &act)?;
+    let why = fact(&shown, "It needs you for").unwrap_or_default();
+    assert!(why.starts_with(&workflow), "{shown:?}");
+
+    let many = (0..3000).map(|n| format!("docs/{n}.md")).collect();
+    guarded.files.insert(URL.to_owned(), many);
+    let why = desk.stopped(&guarded, &act)?;
+    assert!(why.contains("doesn't list every file"), "{why}");
+    Ok(())
+}
