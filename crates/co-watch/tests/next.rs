@@ -13,6 +13,7 @@ use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, Merg
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
+use co_messages::question::{Waiting, Waits};
 use co_messages::queue::{Item, OpenRoute};
 use co_store::queue::Queues;
 use co_store::task::{Carries, NoCarry};
@@ -120,6 +121,15 @@ fn ci(head: &str, state: RollupState, failing: &[&str]) -> Ci {
     }
 }
 
+/// One question waits, whoever asks.
+struct OneQuestion;
+
+impl Waits for OneQuestion {
+    fn waiting(&self, _: &str) -> Vec<Waiting> {
+        vec![question("Q-0001", "M-0008", true, false)]
+    }
+}
+
 /// A carry that counts the verdicts at HEAD at MERGED, a merge of main on top of it.
 struct MainMerged;
 
@@ -179,9 +189,24 @@ fn task(id: &str) -> TaskId {
     id.parse().expect("a task id")
 }
 
+/// Question `id`, carried by the ask `ask`: the member's to answer, or its own.
+fn question(id: &str, ask: &str, mine: bool, late: bool) -> Waiting {
+    Waiting {
+        id: id.parse().expect("a question"),
+        about: "T-0071/Menu".parse().expect("a row"),
+        what: "Does it go live?".to_owned(),
+        to: "team-lead".to_owned(),
+        since: "2026-12-18T10:00:00+00:00".parse().expect("a moment"),
+        ask: ask.parse().expect("an id"),
+        mine,
+        late,
+    }
+}
+
 fn every() -> Next {
     let pr = "https://github.com/o/r/pull/5";
     Next {
+        questions: Vec::new(),
         moves: vec![
             Move {
                 task: "T-0071".to_owned(),
@@ -231,6 +256,30 @@ fn the_report_prints_a_line_each() {
     assert_eq!(
         Next::default().to_string(),
         "nothing waits on you; the watcher wakes you when something does\n"
+    );
+}
+
+/// Break: print a question that waits too long under the moves; or print the ask that carries one as a second line.
+#[test]
+fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once() {
+    let next = Next {
+        learned: Vec::new(),
+        red: Vec::new(),
+        unread: Vec::new(),
+        ..every()
+    };
+    let next = next.asked(vec![
+        question("Q-0001", "M-0001", true, false),
+        question("Q-0002", "M-0009", false, true),
+    ]);
+    assert_eq!(
+        next.to_string(),
+        "question: Q-0002 of T-0071/Menu, yours, with the team-lead since 2026-12-18T10:00:00+00:00: Does it go live?\n\
+         move: T-0071 https://github.com/o/r/pull/5: review it; merge it; plain\n\
+         move: T-0001: answer the question; other\n\
+         question: Q-0001 of T-0071/Menu, with you since 2026-12-18T10:00:00+00:00: Does it go live? (co answer \
+         Q-0001 <answer>, or --up \"<advice>\")\n\
+         ask: M-0002 from dev-4, unanswered\n"
     );
 }
 
@@ -411,6 +460,7 @@ fn a_second_ask_makes_no_compare() {
         github: github.clone(),
         carry: carry.clone(),
         items: Arc::new(Items(vec![item("M-0008", true)])),
+        questions: Arc::new(OneQuestion),
     };
     let queues = Queues {
         store: desk.folder.shared().clone(),
@@ -425,7 +475,10 @@ fn a_second_ask_makes_no_compare() {
     let next = || Answer::<NextRoute>::answer(&nexts, &manager, ()).expect("the moves");
     let before = compares();
     let first = next();
-    assert_eq!((&first.moves, first.asks.len()), (&alone.moves, 1));
+    assert_eq!(
+        (&first.moves, first.questions.len(), first.asks.len()),
+        (&alone.moves, 1, 0)
+    );
     let after = compares();
     assert!(after > before, "the first ask compares");
     assert_eq!(next(), first);

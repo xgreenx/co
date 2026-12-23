@@ -43,3 +43,4 @@ The first version with a number of its own. "Before" means a program built from 
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
 - `buttons.toml`: what each button of that page does, in a sentence.
 - No file, but a command: `co browser let-in` lets the owner's browser onto that page, by the code it shows.
+- Two more commands: `co ask` puts a question of a task to whom the asker's role escalates to, and `co answer` ends it or passes it on. A task with an open question does not close.

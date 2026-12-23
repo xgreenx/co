@@ -8,7 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, Verdict};
+use co_core::{
+    At, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, QuestionId, Refusal, ReposAdded, TaskId,
+    Verdict,
+};
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
 use co_github::Carry;
@@ -17,6 +20,7 @@ use co_review::block::Block;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
+use co_review::questions::Questions;
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
 use co_store::task::{LoadError, NoCarry, Tasks};
@@ -80,6 +84,16 @@ impl Holds for &Told {
     }
 }
 
+/// The open questions a test sets; none, and nobody tells them.
+pub(crate) struct AskedOf(pub(crate) RefCell<Option<Vec<QuestionId>>>);
+
+impl Questions for &AskedOf {
+    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
+        let told = self.0.borrow().clone();
+        told.ok_or_else(|| Refusal::new(format!("nobody tells whether {task} has an open question")))
+    }
+}
+
 /// A task, the config the company reads, and the build new tasks take their templates from.
 pub(crate) struct Desk {
     place: Place,
@@ -87,6 +101,8 @@ pub(crate) struct Desk {
     config: Config,
     /// The holds on every pull request.
     pub(crate) holds: Told,
+    /// The open questions of every task.
+    pub(crate) questions: AskedOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
     /// The task's id.
@@ -125,6 +141,7 @@ impl Desk {
             build,
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
+            questions: AskedOf(RefCell::new(Some(Vec::new()))),
             later: None,
             task,
         })
@@ -238,6 +255,7 @@ impl Desk {
             session: member(key),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(&self.holds),
+            questions: Box::new(&self.questions),
         }
     }
 

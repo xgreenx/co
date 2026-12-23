@@ -5,6 +5,7 @@ mod lately;
 pub mod lists;
 pub mod mailroom;
 pub mod presses;
+pub mod questions;
 pub(crate) mod recent;
 pub mod record;
 pub mod room;

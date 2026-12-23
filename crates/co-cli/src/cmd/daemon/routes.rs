@@ -24,11 +24,13 @@ use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
 use co_messages::msg::press::routes::{Presses, ReadsList};
 use co_messages::msg::prompt::Prompting;
+use co_messages::msg::question::Questioning;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
+use co_messages::question;
 use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -254,12 +256,18 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             clock: self.clock.clone(),
         };
+        let questioning = Questioning {
+            sending: sending.clone(),
+            store: store.clone(),
+            routing: self.daemon.config.routing.clone(),
+        };
         let nexts = Nexts {
             store: store.clone(),
             merge: self.daemon.config.approvals.merge.clone(),
             github: self.github.clone(),
             carry: self.carry.clone(),
             items: Arc::new(reading.clone()),
+            questions: Arc::new(questioning.clone()),
         };
         let mut handlers: Handlers = vec![
             Arc::new(Managers::of(&sending, home, &state)),
@@ -300,6 +308,15 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<question::AskRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<question::AnswerRoute, _>::of(
+                questioning.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<question::OpenRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify)),
         ];
         handlers.extend(through);

@@ -1,0 +1,787 @@
+//! `question.ask`, `question.answer` and `question.open`: the daemon's answers on the questions of a task. A question,
+//! what becomes of it and the messages that say so are one write. Who asks, who may answer and whom an answer goes to
+//! are read from the task and the staff at that moment, never taken from the caller.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
+
+use co_core::company::OWNER_WORD;
+use co_core::details::{Choice, Say};
+use co_core::{At, MANAGER, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId, TooLong};
+use co_ledger::decisions::Settles as _;
+use co_store::roster::Directory;
+use co_store::store::Store;
+use co_store::task::{Task, TaskFile, Tasks as _};
+use jiff::{SignedDuration, Timestamp};
+use thiserror::Error;
+
+use crate::answer::{self, Answer};
+use crate::members::Reach;
+use crate::messages::mailroom::Mailroom;
+use crate::messages::questions::{Asked, Ended, How, Open, Passed, Question};
+use crate::messages::record::{MessageId, Record, Sent, Wake};
+use crate::question::{
+    About, AnswerRoute, Answered, Answering, AskRoute, Asking, OpenRoute, Placed, Reply, Waiting, Waits, Whom,
+};
+use crate::send::{Dispatched, Sending};
+
+/// How long a team lead or the manager has a question before it stands on top of its holder's and its asker's moves.
+const LATE: SignedDuration = SignedDuration::from_mins(30);
+
+/// The answers on a task's questions.
+#[derive(Clone)]
+pub struct Questioning {
+    /// The log, the staff and the check of each text.
+    pub sending: Sending,
+    /// The tasks.
+    pub store: Arc<Store>,
+    /// Whom each role and topic escalates to.
+    pub routing: Routing,
+}
+
+/// Why nothing becomes of a question.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum QuestionError {
+    /// No question has the id.
+    #[error("no question {0} was asked")]
+    Unknown(QuestionId),
+    /// It ended before.
+    #[error("{id} has ended: {by} {how} at {at}")]
+    Ended {
+        /// The question.
+        id: QuestionId,
+        /// Who ended it.
+        by: String,
+        /// What that member did.
+        how: &'static str,
+        /// When.
+        at: At,
+    },
+    /// Another role answers it.
+    #[error("{id} is with the {to}: only that role or a manager answers it")]
+    Elsewhere {
+        /// The question.
+        id: QuestionId,
+        /// The role.
+        to: String,
+    },
+    /// Somebody else asked it.
+    #[error("{0} is another member's question: only its asker takes it back")]
+    NotYours(QuestionId),
+    /// It was passed on while the caller answered it.
+    #[error("{id} went to the {to} a moment ago: read it again")]
+    Moved {
+        /// The question.
+        id: QuestionId,
+        /// The role that has it now.
+        to: String,
+    },
+    /// The manager is the last who answers one.
+    #[error(
+        "the manager is the last in line for {0}: `co wait add` puts it to the owner, and `co answer` ends it after"
+    )]
+    Last(QuestionId),
+    /// A manager asks nobody but the owner.
+    #[error("a manager's question goes to the owner: `co wait add`")]
+    Managers,
+    /// Nobody is there to answer.
+    #[error("nobody is there to answer it: no member is a manager")]
+    Nobody,
+    /// Its asker did not name who is to be left out.
+    #[error("{id} does not name {whom}, so there is nobody to strike")]
+    NotNamed {
+        /// The question.
+        id: QuestionId,
+        /// Who is to be left out.
+        whom: Whom,
+    },
+    /// The task is over.
+    #[error("{0} is closed: it takes no question")]
+    Closed(TaskId),
+    /// The plan has no such row.
+    #[error("the plan of {task} has no row {row}")]
+    NoRow {
+        /// The task.
+        task: TaskId,
+        /// The row.
+        row: String,
+    },
+    /// Who should get the answer is nobody.
+    #[error("{0} is nobody now")]
+    Reaches(Whom),
+}
+
+impl From<QuestionError> for Refusal {
+    fn from(error: QuestionError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
+/// A task as the daemon finds it, with the members it can reach.
+struct Scene {
+    task: Task,
+    plan: Plan,
+    reach: Reach,
+}
+
+impl Scene {
+    fn directory(&self) -> &Directory {
+        &self.reach.directory
+    }
+
+    /// The members who have `role` in the task, or on the staff where nobody has it there.
+    fn holding(&self, role: &str) -> Vec<String> {
+        let directory = self.directory();
+        let here = self.task.members.iter();
+        let here: Vec<String> = here
+            .filter(|(member, held)| *held == role && !directory.former.contains_key(*member))
+            .map(|(member, _)| member.clone())
+            .collect();
+        if !here.is_empty() {
+            return here;
+        }
+        let everywhere = directory.roles.get(role).into_iter().flatten();
+        everywhere
+            .filter(|member| directory.staff.contains(*member))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether `member` answers what `role` has.
+    fn answers(&self, role: &str, member: &str) -> bool {
+        self.directory().is_manager(member) || self.holding(role).iter().any(|holder| holder == member)
+    }
+
+    /// The members `whom` is now.
+    fn members(&self, whom: &Whom) -> Vec<String> {
+        match whom {
+            Whom::Member(name) => self.directory().resolve(name.as_str()).unwrap_or_default(),
+            Whom::Role(role) => self.holding(role),
+            Whom::Row(name) => {
+                let rows = self.plan.rows();
+                let row = rows.iter().find(|row| name.names(row));
+                let names = self.directory().names.iter();
+                names
+                    .filter(|(member, owner)| {
+                        !self.directory().former.contains_key(*member) && row.is_some_and(|row| row.owned_by(owner))
+                    })
+                    .map(|(member, _)| member.clone())
+                    .collect()
+            }
+        }
+    }
+
+    /// Whoever answers `role`'s question next: its chain's next role, or the owner of `topic`, passing each role nobody
+    /// has and `asker` itself, up to the manager.
+    fn next(
+        &self,
+        routing: &Routing,
+        role: &str,
+        topic: Option<&str>,
+        asker: &str,
+    ) -> Result<(String, Vec<String>), Refusal> {
+        let escalated = |role: &str, topic| {
+            routing
+                .escalate(role, topic)
+                .map(|to| if to == OWNER_WORD { MANAGER.to_owned() } else { to })
+                .map_err(|e| Refusal::new(e.to_string()))
+        };
+        let mut to = escalated(role, topic)?;
+        // A chain that runs in a circle ends at the manager too.
+        for _ in 0..=routing.next.len() {
+            let mut members = self.holding(&to);
+            members.retain(|member| member != asker);
+            if !members.is_empty() {
+                return Ok((to, members));
+            }
+            if to == MANAGER {
+                break;
+            }
+            to = escalated(&to, None)?;
+        }
+        let mut members = self.holding(MANAGER);
+        members.retain(|member| member != asker);
+        match members.is_empty() {
+            true => Err(QuestionError::Nobody.into()),
+            false => Ok((MANAGER.to_owned(), members)),
+        }
+    }
+
+    /// The names of `members`.
+    fn names(&self, members: &[String]) -> Result<Vec<co_core::MemberName>, Refusal> {
+        let sessions = Reach::sessions(members)?;
+        Ok(sessions
+            .iter()
+            .map(|session| self.directory().name_of(session))
+            .collect())
+    }
+}
+
+/// A question as the message that carries it to `to` shows it.
+struct Put<'q> {
+    question: &'q Question,
+    to: &'q str,
+    /// The advice of who passed it on, each with its member's name.
+    advice: &'q [(String, String)],
+}
+
+impl fmt::Display for Put<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Question {
+            id,
+            about,
+            what,
+            why,
+            choices,
+            recommend,
+            because,
+            needs,
+            told,
+            ..
+        } = self.question;
+        writeln!(f, "**{id}, a question of {about}:** {what}\n\n{why}\n")?;
+        for choice in choices {
+            writeln!(f, "- {choice}")?;
+        }
+        if let Some(say) = recommend {
+            writeln!(f, "- Recommended: {say}. {because}")?;
+        }
+        for (by, words) in self.advice {
+            writeln!(f, "- {by} advises: {words}")?;
+        }
+        for (others, of) in [("Waits for the answer too", needs), ("Hears the answer too", told)] {
+            if !of.is_empty() {
+                let of: Vec<String> = of.iter().map(Whom::to_string).collect();
+                writeln!(f, "- {others}: {} (`--strike` leaves one out)", of.join(", "))?;
+            }
+        }
+        let example = choices.first().map_or("\"<answer>\"".to_owned(), |choice| {
+            format!("\"{}\", or your own words", choice.say)
+        });
+        write!(f, "\nAnswer it: `co answer {id}` and {example}. ")?;
+        match self.to {
+            MANAGER => write!(
+                f,
+                "Is it the owner's to decide: `co wait add`, and `co answer` once he said."
+            ),
+            _ => write!(f, "Not sure: `co answer {id} --up \"<your advice>\"` passes it on."),
+        }
+    }
+}
+
+/// What an answer settles: its words, and what follows the choice they name.
+struct Settled<'q> {
+    words: &'q str,
+    then: Option<&'q str>,
+}
+
+impl<'q> Settled<'q> {
+    fn of(question: &'q Question, words: &'q str) -> Settled<'q> {
+        let chosen = question.choices.iter().find(|choice| choice.say.as_str() == words);
+        Settled {
+            words,
+            then: chosen.map(|choice| choice.then.as_str()),
+        }
+    }
+}
+
+impl fmt::Display for Settled<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.then {
+            Some(then) => write!(f, "{}: {then}", self.words),
+            None => f.write_str(self.words),
+        }
+    }
+}
+
+impl Asking {
+    /// Refused unless it is one a role can answer from its text alone, its choices fit each other and what follows each
+    /// settles something, as a decision's sentence does.
+    fn whole(&self) -> Result<(), Refusal> {
+        TooLong::check(&self.what).map_err(|e| Refusal::new(e.to_string()))?;
+        if self.what.trim().is_empty() || !self.what.trim().is_one_line() {
+            return Err(Refusal::new("a question is one line: the situation goes in `--why`"));
+        }
+        if self.why.trim().is_empty() {
+            return Err(Refusal::new("a question needs its situation: `--why`"));
+        }
+        let because = self
+            .because
+            .as_deref()
+            .is_some_and(|because| !because.trim().is_empty());
+        if self.recommend.is_some() != because {
+            return Err(Refusal::new(
+                "an answer you recommend comes with why: give `--recommend` and `--because` together",
+            ));
+        }
+        if self.choices.is_empty() {
+            return Ok(());
+        }
+        let first = self.choices.first().map(|choice| &choice.say);
+        if let Some(say) = self.recommend.as_ref().or(first) {
+            Choice::offered(&self.choices, say)?;
+        }
+        for Choice { say, then } in &self.choices {
+            then.as_str()
+                .decided()
+                .map_err(|error| Refusal::new(format!("what follows {say:?}: {error}", say = say.as_str())))?;
+        }
+        Ok(())
+    }
+
+    /// Every text it holds, a line each.
+    fn texts(&self) -> String {
+        let recommend = self.recommend.iter().map(Say::as_str);
+        let choices = self
+            .choices
+            .iter()
+            .flat_map(|choice| [choice.say.as_str(), &choice.then]);
+        let named: Vec<String> = self.needs.iter().chain(&self.told).map(Whom::to_string).collect();
+        let texts = [self.what.as_str(), self.why.as_str()].into_iter();
+        let texts = texts.chain(self.because.as_deref()).chain(recommend).chain(choices);
+        texts
+            .chain(named.iter().map(String::as_str))
+            .collect::<Vec<&str>>()
+            .join("\n")
+    }
+}
+
+impl Questioning {
+    fn now(&self) -> At {
+        self.sending.clock.now().into()
+    }
+
+    /// The task as it stands now.
+    fn scene(&self, task: &TaskId) -> Result<Scene, Refusal> {
+        let unread = |error: String| Refusal::new(format!("{task} did not read: {error}"));
+        let text = self.store.text(task.as_str(), TaskFile::Plan);
+        Ok(Scene {
+            task: self.store.load(task.as_str()).map_err(|e| unread(e.to_string()))?,
+            plan: Plan::from(text.map_err(|e| unread(e.to_string()))?.as_str()),
+            reach: self.sending.staff.reach()?,
+        })
+    }
+
+    /// The question `id` while it is open, as the log has it now.
+    fn open(&self, id: QuestionId, directory: &Directory) -> Result<Open, QuestionError> {
+        self.sending.room.read(|mailroom| {
+            let questions = mailroom.questions();
+            questions
+                .get(id)
+                .cloned()
+                .ok_or_else(|| QuestionError::over(mailroom, id, directory))
+        })
+    }
+
+    /// Logs what `stage` makes of the question `read`, which the caller read, refused where somebody ended it or passed
+    /// it on since.
+    fn log<T>(
+        &self,
+        read: &Open,
+        directory: &Directory,
+        stage: impl FnOnce(&Mailroom) -> Result<(Vec<Record>, T), Refusal>,
+    ) -> Result<T, Refusal> {
+        let id = read.question.id;
+        self.append(|mailroom| match mailroom.questions().get(id) {
+            None => Err(QuestionError::over(mailroom, id, directory).into()),
+            Some(open) if open.ask != read.ask => Err(QuestionError::Moved {
+                id,
+                to: open.to.clone(),
+            }
+            .into()),
+            Some(_) => stage(mailroom),
+        })
+    }
+
+    fn append<T>(&self, stage: impl FnOnce(&Mailroom) -> Result<(Vec<Record>, T), Refusal>) -> Result<T, Refusal> {
+        let logged = self.sending.room.append(stage, |_, staged| staged);
+        logged.map_err(|e| e.or(|e| Refusal::new(format!("the question did not log: {e}"))))
+    }
+
+    /// A message of `by` to `to`, whose id the append gives it.
+    fn message(&self, by: &answer::Asking, address: &str, text: String, at: At) -> Sent {
+        Sent {
+            id: MessageId::DAEMON,
+            at,
+            sender: by.member.to_string(),
+            name: by.name.to_string(),
+            to: Vec::new(),
+            address: address.to_owned(),
+            text,
+            meeting: None,
+            notice: false,
+            no_deadline: false,
+            answer: false,
+            reply: None,
+            asks_back: false,
+            moved_from: None,
+            follows: None,
+            offer: false,
+            wake: None,
+        }
+    }
+
+    /// Passes `open` to the next role up the chain, with the caller's `advice`.
+    fn up(&self, by: &answer::Asking, scene: &Scene, open: &Open, advice: String) -> Result<Answered, Refusal> {
+        self.sending.check(&advice)?;
+        let id = open.question.id;
+        if open.to == MANAGER {
+            return Err(QuestionError::Last(id).into());
+        }
+        let (to, members) = scene.next(&self.routing, &open.to, None, &open.question.asker)?;
+        let named = |by: &str| scene.directory().label(by).to_owned();
+        let mut advised: Vec<(String, String)> = open
+            .advice
+            .iter()
+            .map(|advice| (named(&advice.by), advice.words.clone()))
+            .collect();
+        advised.push((by.name.to_string(), advice.clone()));
+        let put = Put {
+            question: &open.question,
+            to: &to,
+            advice: &advised,
+        };
+        let at = self.now();
+        let carrying = Sent {
+            reply: Some(open.ask),
+            ..self.message(by, &to, put.to_string(), at)
+        };
+        let placed = self.log(open, scene.directory(), |mailroom| {
+            let ask = mailroom.next_id();
+            let Dispatched { to: members, .. } =
+                scene
+                    .reach
+                    .recipients(&carrying, members, mailroom, &self.sending.limits)?;
+            let passed = Passed {
+                id,
+                by: by.member.to_string(),
+                at,
+                to: to.clone(),
+                ask,
+                advice,
+            };
+            let placed = Placed {
+                id,
+                to: to.clone(),
+                members: scene.names(&members)?,
+            };
+            let carrying = Sent {
+                id: ask,
+                to: members,
+                ..carrying
+            };
+            Ok((vec![Record::QuestionPassed(passed), Record::Sent(carrying)], placed))
+        })?;
+        Ok(Answered::Passed(placed))
+    }
+
+    /// Ends `open` with the caller's answer: its asker and who needs it are woken with the whole text, and the task's
+    /// lead and who is told read one line at their next turn.
+    fn settle(
+        &self,
+        by: &answer::Asking,
+        scene: &Scene,
+        open: &Open,
+        words: String,
+        struck: Vec<Whom>,
+    ) -> Result<Answered, Refusal> {
+        let words = words.trim().to_owned();
+        self.sending.check(&words)?;
+        let question = &open.question;
+        let id = question.id;
+        let named = || question.needs.iter().chain(&question.told);
+        if let Some(whom) = struck.iter().find(|whom| !named().any(|named| named == *whom)) {
+            let whom = whom.clone();
+            return Err(QuestionError::NotNamed { id, whom }.into());
+        }
+        let kept = |whom: &&Whom| !struck.contains(whom);
+        let nobody: Vec<Whom> = named()
+            .filter(kept)
+            .filter(|whom| scene.members(whom).is_empty())
+            .cloned()
+            .collect();
+        let mut heard = BTreeSet::from([by.member.to_string()]);
+        let mut new = |members: Vec<String>| -> Vec<String> {
+            members
+                .into_iter()
+                .filter(|member| heard.insert(member.clone()))
+                .collect()
+        };
+        let asker = scene.directory().heir(&question.asker).to_owned();
+        let needing = question.needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
+        let woken = new([asker].into_iter().chain(needing).collect());
+        let hearing = question.told.iter().filter(kept).flat_map(|whom| scene.members(whom));
+        let told = new(scene.holding(TEAM_LEAD).into_iter().chain(hearing).collect());
+
+        let settled = Settled::of(question, &words);
+        let Question { about, what, why, .. } = question;
+        let whole = format!("**{id}, your question of {about}, is answered:** {settled}\n\n{what}\n\n{why}");
+        let line = format!("{id}, a question of {about}, is answered. {what} {settled}");
+        let at = self.now();
+        let messages = [
+            Sent {
+                to: self.reachable(scene, woken),
+                answer: true,
+                reply: Some(open.first),
+                ..self.message(by, scene.directory().label(&question.asker), whole, at)
+            },
+            Sent {
+                to: self.reachable(scene, told),
+                notice: true,
+                wake: Some(Wake::Ride),
+                ..self.message(by, TEAM_LEAD, line, at)
+            },
+        ];
+        let ended = Ended {
+            id,
+            by: by.member.to_string(),
+            at,
+            how: How::Answered {
+                words: words.clone(),
+                struck: struck.clone(),
+            },
+        };
+        self.end(scene, open, ended, messages, nobody)
+    }
+
+    /// Those of `members` whose limits let a message through.
+    fn reachable(&self, scene: &Scene, members: Vec<String>) -> Vec<String> {
+        scene.reach.but_off(members, &self.sending.limits).unwrap_or_default()
+    }
+
+    /// Logs the end of `open` with those of `messages` that reach anybody.
+    fn end(
+        &self,
+        scene: &Scene,
+        open: &Open,
+        ended: Ended,
+        messages: impl IntoIterator<Item = Sent>,
+        nobody: Vec<Whom>,
+    ) -> Result<Answered, Refusal> {
+        let messages: Vec<Sent> = messages.into_iter().filter(|sent| !sent.to.is_empty()).collect();
+        let heard = messages
+            .iter()
+            .flat_map(|sent| sent.to.clone())
+            .collect::<Vec<String>>();
+        let heard = scene.names(&heard)?;
+        self.log(open, scene.directory(), |mailroom| {
+            let mut records = vec![Record::QuestionEnded(ended)];
+            let mut id = mailroom.next_id();
+            for sent in messages {
+                records.push(Record::Sent(Sent { id, ..sent }));
+                id = id.next();
+            }
+            Ok((records, ()))
+        })?;
+        Ok(Answered::Ended { heard, nobody })
+    }
+
+    /// Takes `open` back for its asker; who had it reads so at its next turn.
+    fn take_back(&self, by: &answer::Asking, scene: &Scene, open: &Open) -> Result<Answered, Refusal> {
+        let Question { id, about, what, .. } = &open.question;
+        let at = self.now();
+        let told = Sent {
+            to: self.reachable(scene, scene.holding(&open.to)),
+            notice: true,
+            wake: Some(Wake::Ride),
+            ..self.message(
+                by,
+                &open.to,
+                format!("{id}, a question of {about}, is taken back: it needs no answer. {what}"),
+                at,
+            )
+        };
+        let ended = Ended {
+            id: *id,
+            by: by.member.to_string(),
+            at,
+            how: How::TakenBack,
+        };
+        self.end(scene, open, ended, [told], Vec::new())
+    }
+}
+
+impl Waits for Questioning {
+    fn waiting(&self, member: &str) -> Vec<Waiting> {
+        let open: Vec<Open> = self
+            .sending
+            .room
+            .read(|mailroom| mailroom.questions().open().cloned().collect());
+        let now = self.sending.clock.now();
+        let mut waiting = Vec::new();
+        for open in open {
+            let scene = match self.scene(&open.question.about.task) {
+                Ok(scene) => scene,
+                Err(error) => {
+                    tracing::warn!(%error, id = %open.question.id, "a question is left out of a member's next moves");
+                    continue;
+                }
+            };
+            let late = open.late(now);
+            let mine = scene.holding(&open.to).iter().any(|holder| holder == member);
+            let own = scene.directory().heir(&open.question.asker) == member;
+            if scene.task.open() && (mine || own && late) {
+                waiting.push(Waiting {
+                    id: open.question.id,
+                    about: open.question.about,
+                    what: open.question.what,
+                    to: open.to,
+                    since: open.since,
+                    ask: open.ask,
+                    mine,
+                    late,
+                });
+            }
+        }
+        waiting.sort_by_key(|question| !question.late);
+        waiting
+    }
+}
+
+impl QuestionError {
+    /// Why `id` is not open.
+    fn over(mailroom: &Mailroom, id: QuestionId, directory: &Directory) -> QuestionError {
+        match mailroom.questions().ended(id) {
+            None => QuestionError::Unknown(id),
+            Some(Ended { by, at, how, .. }) => QuestionError::Ended {
+                id,
+                by: directory.label(by).to_owned(),
+                how: match how {
+                    How::Answered { .. } => "answered it",
+                    How::TakenBack => "took it back",
+                    How::Unknown => "ended it",
+                },
+                at: *at,
+            },
+        }
+    }
+}
+
+impl Open {
+    /// Whether a team lead or the manager has it for too long at `now`.
+    fn late(&self, now: Timestamp) -> bool {
+        matches!(self.to.as_str(), TEAM_LEAD | MANAGER) && now.duration_since(self.since.into()) >= LATE
+    }
+}
+
+impl Answer<AskRoute> for Questioning {
+    /// Asks a question of an open task as the caller, whom the task or the staff gives its role.
+    fn answer(&self, by: &answer::Asking, ask: Asking) -> Result<Placed, Refusal> {
+        self.sending.check(&ask.texts())?;
+        ask.whole()?;
+        let About { task, row } = &ask.about;
+        let scene = self.scene(task)?;
+        if !scene.task.open() {
+            return Err(QuestionError::Closed(task.clone()).into());
+        }
+        let rows = [&ask.needs, &ask.told]
+            .into_iter()
+            .flatten()
+            .filter_map(|whom| match whom {
+                Whom::Row(row) => Some(row),
+                Whom::Member(_) | Whom::Role(_) => None,
+            });
+        let plan = scene.plan.rows();
+        if let Some(row) = row
+            .iter()
+            .chain(rows)
+            .find(|name| !plan.iter().any(|row| name.names(row)))
+        {
+            return Err(QuestionError::NoRow {
+                task: task.clone(),
+                row: row.to_string(),
+            }
+            .into());
+        }
+        let named = ask.needs.iter().chain(&ask.told);
+        if let Some(whom) = named
+            .filter(|whom| !matches!(whom, Whom::Row(_)))
+            .find(|whom| scene.members(whom).is_empty())
+        {
+            return Err(QuestionError::Reaches(whom.clone()).into());
+        }
+        let asker = by.member.as_str();
+        if scene.directory().is_manager(asker) {
+            return Err(QuestionError::Managers.into());
+        }
+        let in_task = scene.task.members.get(asker).map(String::as_str);
+        let role = in_task
+            .or_else(|| scene.directory().held_by(asker).next())
+            .ok_or_else(|| Refusal::new("a question comes from a member of the task or of the staff"))?;
+        let (to, members) = scene.next(&self.routing, role, ask.topic.as_deref(), asker)?;
+        let at = self.now();
+        let trimmed = |text: String| text.trim().to_owned();
+        let asked = |id| Question {
+            id,
+            at,
+            asker: asker.to_owned(),
+            about: ask.about,
+            what: trimmed(ask.what),
+            why: trimmed(ask.why),
+            choices: ask.choices,
+            recommend: ask.recommend,
+            because: ask.because.map(trimmed).unwrap_or_default(),
+            needs: ask.needs,
+            told: ask.told,
+        };
+        self.append(|mailroom| {
+            let question = asked(mailroom.questions().next());
+            let put = Put {
+                question: &question,
+                to: &to,
+                advice: &[],
+            };
+            let carrying = Sent {
+                id: mailroom.next_id(),
+                ..self.message(by, &to, put.to_string(), at)
+            };
+            let Dispatched { to: members, .. } =
+                scene
+                    .reach
+                    .recipients(&carrying, members, mailroom, &self.sending.limits)?;
+            let placed = Placed {
+                id: question.id,
+                to: to.clone(),
+                members: scene.names(&members)?,
+            };
+            let asked = Asked {
+                question,
+                to: to.clone(),
+                ask: carrying.id,
+            };
+            let carrying = Sent {
+                to: members,
+                ..carrying
+            };
+            Ok((vec![Record::QuestionAsked(asked), Record::Sent(carrying)], placed))
+        })
+    }
+}
+
+impl Answer<AnswerRoute> for Questioning {
+    /// Ends the question or passes it on, for the role that has it or a manager; its asker alone takes it back.
+    fn answer(&self, by: &answer::Asking, ask: Answering) -> Result<Answered, Refusal> {
+        let Answering { id, act } = ask;
+        let reach = self.sending.staff.reach()?;
+        let open = self.open(id, &reach.directory)?;
+        let scene = self.scene(&open.question.about.task)?;
+        let me = by.member.as_str();
+        let own = scene.directory().heir(&open.question.asker) == me;
+        match act {
+            Reply::TakeBack if !own => Err(QuestionError::NotYours(id).into()),
+            Reply::Answer { .. } | Reply::Up { .. } if !scene.answers(&open.to, me) => {
+                Err(QuestionError::Elsewhere { id, to: open.to }.into())
+            }
+            Reply::Answer { words, strike } => self.settle(by, &scene, &open, words, strike),
+            Reply::Up { advice } => self.up(by, &scene, &open, advice),
+            Reply::TakeBack => self.take_back(by, &scene, &open),
+        }
+    }
+}
+
+impl Answer<OpenRoute> for Questioning {
+    fn answer(&self, _: &answer::Asking, task: TaskId) -> Result<Vec<QuestionId>, Refusal> {
+        Ok(self.sending.room.read(|mailroom| mailroom.questions().of(&task)))
+    }
+}

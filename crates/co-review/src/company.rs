@@ -20,6 +20,7 @@ use thiserror::Error;
 
 use crate::holds::Holds;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
+use crate::questions::Questions;
 use crate::take::{Taker, Takes};
 
 /// Why a task action wrote nothing.
@@ -142,6 +143,8 @@ pub struct Company<'a> {
     pub carry: Box<dyn Carries<Error = CarryError> + 'a>,
     /// Which pull requests members hold back from their merge.
     pub holds: Box<dyn Holds + 'a>,
+    /// The open questions of a task, which keep it from closing.
+    pub questions: Box<dyn Questions + 'a>,
 }
 
 impl Company<'_> {

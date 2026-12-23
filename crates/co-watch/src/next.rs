@@ -9,6 +9,7 @@ use co_core::daemon::Route;
 use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Refusal, Row, TaskId};
 use co_github::{ByPr, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
+use co_messages::question::{Waiting, Waits};
 use co_messages::queue::{Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
@@ -38,6 +39,8 @@ pub struct Nexts {
     pub carry: Arc<KeptCarry>,
     /// The caller's open items.
     pub items: Arc<dyn Answer<OpenRoute>>,
+    /// The tasks' questions.
+    pub questions: Arc<dyn Waits>,
 }
 
 impl Answer<NextRoute> for Nexts {
@@ -48,9 +51,11 @@ impl Answer<NextRoute> for Nexts {
             merge: &self.merge,
             github: Some(&*self.github),
         };
-        self.carry
+        let next = self
+            .carry
             .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
-            .map_err(|error| Refusal::new(error.to_string()))
+            .map_err(|error| Refusal::new(error.to_string()))?;
+        Ok(next.asked(self.questions.waiting(asking.member.as_str())))
     }
 }
 
@@ -98,11 +103,14 @@ pub struct Unread {
     pub unknown: Unknown,
 }
 
-/// A member's next moves, the asks waiting on it, the answers it owes on what it
+/// A member's next moves, the questions and asks waiting on it, the answers it owes on what it
 /// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Next {
+    /// The open questions it answers, and its own that wait too long: those first.
+    #[serde(default)]
+    pub questions: Vec<Waiting>,
     /// The moves, task by task in id order, each in the order the owner watch lists them.
     pub moves: Vec<Move>,
     /// The asks it owes an answer, as its queue holds them: each an [`Item::Ask`].
@@ -201,6 +209,19 @@ impl Next {
         Ok(next)
     }
 
+    /// These moves with the open `questions` among them; the ask that carries one stands there no second time.
+    pub fn asked(self, questions: Vec<Waiting>) -> Next {
+        let mut asks = self.asks;
+        asks.retain(|ask| {
+            !matches!(ask, Item::Ask { id, .. } if questions.iter().any(|question| question.mine && question.ask == *id))
+        });
+        Next {
+            questions,
+            asks,
+            ..self
+        }
+    }
+
     /// Reads CI at the head of each PR a move is on, in one batch: red where a check that ran failed, unread where
     /// GitHub did not tell.
     fn read_ci(&mut self, github: &dyn GitHub) {
@@ -237,12 +258,17 @@ impl Next {
     }
 }
 
-/// `co next`: one line a move, ask, owed answer, red PR or unread PR; a line saying so when there is none.
+/// `co next`: one line a question that waits too long, move, question, ask, owed answer, red PR or unread PR; a line saying so when there is none.
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
+        let none =
+            self.questions.is_empty() && self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
         if none && self.red.is_empty() && self.unread.is_empty() {
             return writeln!(f, "nothing waits on you; the watcher wakes you when something does");
+        }
+        let (late, early): (Vec<_>, Vec<_>) = self.questions.iter().partition(|question| question.late);
+        for question in late {
+            writeln!(f, "{question}")?;
         }
         for m in &self.moves {
             let on = if m.pr.is_empty() {
@@ -257,6 +283,9 @@ impl fmt::Display for Next {
                 .map(|w| w.strip_prefix(prefix.as_str()).unwrap_or(w))
                 .collect();
             writeln!(f, "move: {}{on}: {}", m.task, why.join("; "))?;
+        }
+        for question in early {
+            writeln!(f, "{question}")?;
         }
         for ask in &self.asks {
             if let Item::Ask { id, from, .. } = ask {

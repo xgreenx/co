@@ -93,6 +93,7 @@ impl NewArgs {
             session: company.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            questions: Box::new(Untold),
         };
         let new = NewTask {
             title: &self.title,
@@ -136,6 +137,7 @@ impl ReposArgs {
             session: company.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            questions: Box::new(Untold),
         };
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
@@ -232,6 +234,7 @@ impl MoveArgs {
             session: company.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            questions: Box::new(Untold),
         };
         co.place(self.id.as_str(), self.to)?;
         Ok(())

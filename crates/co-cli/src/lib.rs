@@ -28,6 +28,7 @@ pub mod cmd {
     pub mod note;
     pub mod page;
     pub mod prs;
+    pub mod question;
     mod reading;
     pub mod roles;
     pub mod run;
@@ -64,9 +65,9 @@ use cmd::msg::Desk;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, browser::BrowserCommand, company::CompanyArgs, daemon::DaemonArgs,
     hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs,
-    page::PageArgs, prs::PrsArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs,
-    staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs,
-    watch::WatchArgs, word::WordCommand,
+    page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
+    settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
+    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -733,6 +734,10 @@ pub enum Area {
     /// The owner's list: what waits on the owner now. A manager adds an item and takes it off.
     #[command(subcommand)]
     Wait(WaitCommand),
+    /// Ask a question of a task: it goes to whom your role escalates to, and the task stays open until it is answered.
+    Ask(AskArgs),
+    /// Answer a question that is with you, pass it on, or take back your own.
+    Answer(AnswerArgs),
     /// The browsers let onto the owner's page. A manager lets one in and takes it out.
     #[command(subcommand)]
     Browser(BrowserCommand),
@@ -796,6 +801,8 @@ impl Command for Area {
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
             Area::Wait(args) => args.queue(),
+            Area::Ask(args) => args.queue(),
+            Area::Answer(args) => args.queue(),
             Area::Browser(args) => args.queue(),
             Area::Word(args) => args.queue(),
             Area::Watch(args) => args.queue(),
@@ -833,6 +840,8 @@ impl Command for Area {
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
             Area::Wait(args) => checked.hand(ctx, args),
+            Area::Ask(args) => checked.hand(ctx, args),
+            Area::Answer(args) => checked.hand(ctx, args),
             Area::Browser(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),

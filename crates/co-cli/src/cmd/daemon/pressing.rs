@@ -17,7 +17,7 @@ use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_messages::queue::HeldPr;
 use co_review::company::Company;
-use co_review::holds::Holds;
+use co_review::holds::{Holds, Untold};
 use co_store::roster::Session;
 use co_store::store::Store;
 use co_watch::event::GitHubEvent;
@@ -113,6 +113,7 @@ impl Looks for LiveLooks {
             },
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(RoomHolds(self)),
+            questions: Box::new(Untold),
         };
         let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         Ok(company.look_at(&self.github, Some(carry), &self.build.buttons()?, act)?)

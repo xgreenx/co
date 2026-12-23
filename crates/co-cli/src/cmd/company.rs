@@ -12,12 +12,12 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    At, Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords,
-    Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
+    At, Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, QuestionId, Refusal, Routing, Row,
+    SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
@@ -25,6 +25,7 @@ use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
+use co_messages::question;
 use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
@@ -39,6 +40,7 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
+use co_review::questions::Questions;
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
 use co_store::roster::{Directory, Member, Roster};
@@ -393,6 +395,10 @@ impl Command for BlockArgs {
         let hinted = Hinted(blocker.body.details.as_ref());
         ctx.out
             .print(format_args!("{} to {}\n{hinted}", blocker.body.id, blocker.body.to))?;
+        if blocker.body.to != OWNER_WORD {
+            ctx.out
+                .print("A question of a task goes with `co ask`: its answer comes back to you by itself.\n")?;
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -1063,13 +1069,20 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
-/// The holds as the daemon tells them.
-struct DaemonHolds<'c, 'a>(&'c crate::Company<'a>);
+/// The holds and the open questions as the daemon tells them.
+struct Told<'c, 'a>(&'c crate::Company<'a>);
 
-impl Holds for DaemonHolds<'_, '_> {
+impl Holds for Told<'_, '_> {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
+    }
+}
+
+impl Questions for Told<'_, '_> {
+    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
+        let asked = ask::<question::OpenRoute>(self.0.daemon()?, task, ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell whether {task} has an open question: {e}")))
     }
 }
 
@@ -1084,7 +1097,8 @@ impl crate::Company<'_> {
             store,
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(DaemonHolds(self)),
+            holds: Box::new(Told(self)),
+            questions: Box::new(Told(self)),
         })
     }
 

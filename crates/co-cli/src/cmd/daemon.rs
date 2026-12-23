@@ -26,8 +26,8 @@ use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
-    SystemClock, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, QuestionId, Refusal, SessionRecords,
+    StaffLimits, System, SystemClock, TaskId, Unwound, WATCHER, Wakes,
 };
 use co_github::{Carry, Gh, Known};
 use co_messages::members::KeptStaff;
@@ -41,6 +41,7 @@ use co_messages::word::WordMail;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
+use co_review::questions::Questions;
 use co_review::step::Seen;
 use co_run::Runs as Queue;
 use co_session::conversation::Reads;
@@ -111,6 +112,16 @@ struct StoreSettles {
     config: Config,
     build: Build,
     store: Arc<Store>,
+    room: Arc<Room>,
+}
+
+/// The open questions in the daemon's own mailroom.
+struct RoomQuestions<'r>(&'r Room);
+
+impl Questions for RoomQuestions<'_> {
+    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
+        Ok(self.0.read(|mailroom| mailroom.questions().of(task)))
+    }
 }
 
 impl TaskSettles for StoreSettles {
@@ -125,6 +136,7 @@ impl TaskSettles for StoreSettles {
             },
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            questions: Box::new(RoomQuestions(&self.room)),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
@@ -492,6 +504,7 @@ impl Daemon {
             config: self.config.clone(),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
+            room: Arc::clone(room),
         });
         let ports = GitHubPorts {
             staff,

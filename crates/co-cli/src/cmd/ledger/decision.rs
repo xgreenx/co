@@ -335,6 +335,7 @@ impl Office<'_> {
             session: self.session.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            questions: Box::new(Untold),
         };
         let mut tasks = BTreeSet::new();
         for decision in decisions {

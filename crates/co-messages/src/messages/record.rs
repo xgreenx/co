@@ -1,5 +1,5 @@
 //! The lines of the messages log: a message sent, a read mark, a meeting called and decided, an ask parked, a pull
-//! request an ask waits on settled, the ask gate switched, an item put on the owner's list, written anew and taken off it, and the
+//! request an ask waits on settled, a task's question asked, passed on and ended, the ask gate switched, an item put on the owner's list, written anew and taken off it, and the
 //! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::messages::lists::ListLine;
+use crate::messages::questions::{Asked, Ended, Passed};
 
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
@@ -741,6 +742,15 @@ pub enum Record {
     /// A step of a pressed list.
     #[serde(rename = "pressed_list")]
     PressedList(ListLine),
+    /// A question of a task asked.
+    #[serde(rename = "question_asked")]
+    QuestionAsked(Asked),
+    /// One passed on to who answers next.
+    #[serde(rename = "question_passed")]
+    QuestionPassed(Passed),
+    /// One ended.
+    #[serde(rename = "question_ended")]
+    QuestionEnded(Ended),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.

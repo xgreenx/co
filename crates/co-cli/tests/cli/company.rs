@@ -15,7 +15,9 @@ use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
+use co_core::{
+    At, Body, Build, Env, PrLinked, PrSettled, PrState, QuestionId, Refusal, SessionRecord, SystemClock, TaskId,
+};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
@@ -27,6 +29,7 @@ use co_messages::envelope::{
     StandsRoute,
 };
 use co_messages::messages::record::Wake;
+use co_messages::question;
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -84,7 +87,7 @@ struct Queue {
     resolved: Vec<Resolve>,
 }
 
-/// What a route is asked: a message, a resolution of an ask, or the id of a message to show.
+/// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
@@ -92,6 +95,7 @@ enum Written {
     Resolution(Resolve),
     Shown(MessageId),
     Read(Vec<MessageId>),
+    Task(TaskId),
 }
 
 impl Post {
@@ -219,6 +223,7 @@ impl Case {
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
+                (question::OpenRoute::NAME, Some(Written::Task(_)), _) => Answer::of(&Vec::<QuestionId>::new()),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
                     let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));

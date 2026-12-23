@@ -151,7 +151,7 @@ pub enum Stop {
     Hold,
     /// A `changes` verdict.
     Changes,
-    /// `co block`.
+    /// `co block` and `co ask`.
     Block,
     /// Withdrawing a ready line.
     WithdrawReady,
