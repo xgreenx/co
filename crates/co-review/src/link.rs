@@ -1,4 +1,4 @@
-//! `co pr link`, `hold`, `tag` and `untag`: a PR joins its task under its author, waits on another PR's merge, or
+//! `co pr link`, `hold` and `tag`: a PR joins its task under its author, waits on another PR's merge, or
 //! carries an importance whose review groups join its paths'.
 
 use co_core::company::OWNER;
