@@ -163,7 +163,7 @@ impl OpenTasks {
             placed: head.place.map(|place| place.since),
             rows,
             filled,
-            decisions: reader.decided(&head.id, held, &head.repos),
+            decisions: reader.decided(held, &head.repos),
             prs: head.prs,
             blockers: head.blockers,
             last: head.last,

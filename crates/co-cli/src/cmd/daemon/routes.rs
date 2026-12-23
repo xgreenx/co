@@ -31,6 +31,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::word::{self, Words};
 use co_page::day::Days;
+use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
@@ -319,6 +320,11 @@ impl<'d> Routes<'d> {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
             screens: self.screens.clone(),
         };
+        let decisions = EveryDecision {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let learned = LiveNotes {
             store: store.clone(),
             staff: self.staff.clone(),
@@ -330,6 +336,7 @@ impl<'d> Routes<'d> {
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(learned),
+            Arc::new(decisions),
             Arc::new(days),
             Arc::new(follows),
             Arc::new(crews),
