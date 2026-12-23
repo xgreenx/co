@@ -2,11 +2,10 @@
 //! attempt of a run, the approval of one that waits, and a release's publication. An act that GitHub no longer shows as
 //! it stands is stopped.
 
-use std::collections::BTreeMap;
 use std::iter;
 
 use co_core::{Buttons, Doing, Meaning, Repo, Sha};
-use co_github::{ActionsRun, Asset, Gh, GitHubError, Placed, Release};
+use co_github::{ActionsRun, Gh, GitHubError, Placed, Publication};
 
 use crate::button::{Act, Shown, ShownPart};
 
@@ -120,11 +119,7 @@ impl Fixed<'_> {
                 head,
                 inputs,
             } => {
-                let stop = match self.github.branch_head(repo, branch)? {
-                    Some(now) if now == *head => None,
-                    Some(now) => Some(format!("{branch} ends at {now} now, not at {head}.")),
-                    None => Some(format!("There is no branch {branch} any more.")),
-                };
+                let stop = self.github.branch_stop(repo, branch, head)?;
                 Ok(Found {
                     more: Vec::new(),
                     meaning: self.buttons.meaning(Doing::StartWorkflow {
@@ -140,7 +135,7 @@ impl Fixed<'_> {
             Act::Rerun { run, attempt, head } => {
                 let now = self.github.run(run)?;
                 let origin = Origin::of(&now, &run.repo);
-                let mut stops = Self::moved(&now, *attempt, head);
+                let mut stops = now.moved(*attempt, head);
                 if !now.completed() {
                     stops.push("The run hasn't ended yet.".to_owned());
                 }
@@ -170,17 +165,8 @@ impl Fixed<'_> {
             } => {
                 let now = self.github.run(run)?;
                 let origin = Origin::of(&now, &run.repo);
-                let mut stops = Self::moved(&now, *attempt, head);
-                let waits = self.github.waits(run)?;
-                match waits.iter().find(|waiting| waiting.name == *environment) {
-                    None => stops.push(Self::unasked(environment)),
-                    Some(waiting) if !waiting.approvable => {
-                        stops.push(format!(
-                            "GitHub lets another person approve {environment}, not this account."
-                        ));
-                    }
-                    Some(_) => {}
-                }
+                let mut stops = now.moved(*attempt, head);
+                stops.extend(self.github.approval_stop(run, environment, true)?);
                 let (branch, mut doubts) = self.followed(&run.repo, &origin, head)?;
                 if now.event.hides_inputs() {
                     doubts.push("GitHub doesn't tell what the run was started with.".to_owned());
@@ -204,26 +190,25 @@ impl Fixed<'_> {
                 release,
                 tag,
                 head,
+                title,
                 prerelease,
                 text,
                 files,
             } => {
                 let draft = self.github.release(repo, *release)?;
-                let tagged = self.github.tag_head(repo, tag)?;
-                let mut stops = Self::redrafted(&draft, tag, *prerelease, text, files);
-                match tagged {
-                    Some(now) if now == *head => {}
-                    Some(now) => stops.push(format!("The tag {tag} stands at {now}, not at {head}.")),
-                    // GitHub makes the tag where the draft says, and a branch there moves on.
-                    None => {
-                        let target = draft.target.as_str();
-                        if target != head.as_str() && self.github.branch_head(repo, target)?.as_ref() != Some(head) {
-                            stops.push(format!(
-                                "GitHub would make the tag {tag} at {target}, which is not {head}."
-                            ));
-                        }
-                    }
+                let read = Publication {
+                    tag,
+                    head,
+                    title,
+                    prerelease: *prerelease,
+                    text,
+                    files,
+                };
+                let mut stops = draft.changed(&read);
+                if !draft.draft {
+                    stops.push("The release is published already.".to_owned());
                 }
+                stops.extend(self.github.tag_stop(repo, tag, head, &draft)?);
                 let becomes = match prerelease {
                     true => "as a pre-release",
                     false => "as the latest release",
@@ -232,9 +217,8 @@ impl Fixed<'_> {
                     "This publishes {tag} of {repo} {becomes}, for everybody who can read the repository. A workflow \
                      that waits for a release starts with it."
                 );
-                let title = draft.name.filter(|name| !name.is_empty());
                 Ok(Found {
-                    more: title.map(|title| ShownPart::new("Title", title)).into_iter().collect(),
+                    more: Vec::new(),
                     meaning: Meaning::Twice(says),
                     doubts: Vec::new(),
                     stops,
@@ -262,50 +246,5 @@ impl Fixed<'_> {
             }
             Placed::Elsewhere => (None, Vec::new()),
         })
-    }
-
-    /// Why a run is no longer the one that was read.
-    fn moved(now: &ActionsRun, attempt: u32, head: &Sha) -> Vec<String> {
-        let mut stops = Vec::new();
-        if now.attempt != u64::from(attempt) {
-            stops.push(format!("The run is at attempt {} now, not {attempt}.", now.attempt));
-        }
-        if now.head_sha != *head {
-            stops.push(format!("The run is of {}, not of {head}.", now.head_sha));
-        }
-        stops
-    }
-
-    /// Why no approval of `environment` is wanted.
-    fn unasked(environment: &str) -> String {
-        format!("The run doesn't wait for an approval of {environment}.")
-    }
-
-    /// Why a draft is no longer the one that was read.
-    fn redrafted(
-        draft: &Release,
-        tag: &str,
-        prerelease: bool,
-        text: &str,
-        files: &BTreeMap<String, String>,
-    ) -> Vec<String> {
-        let mut stops = Vec::new();
-        if !draft.draft {
-            stops.push("The release is published already.".to_owned());
-        }
-        if draft.tag != tag {
-            stops.push(format!("The draft's tag is {} now, not {tag}.", draft.tag));
-        }
-        if draft.prerelease != prerelease {
-            stops.push("The draft's mark as a pre-release has changed.".to_owned());
-        }
-        if draft.text.as_deref().unwrap_or_default() != text {
-            stops.push("The draft's text has changed.".to_owned());
-        }
-        let same = |Asset { name, digest }: &Asset| digest.is_some() && files.get(name) == digest.as_ref();
-        if draft.assets.len() != files.len() || !draft.assets.iter().all(same) {
-            stops.push("The draft's files have changed, or GitHub gives no digest of one.".to_owned());
-        }
-        stops
     }
 }

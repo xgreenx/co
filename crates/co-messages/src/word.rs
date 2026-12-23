@@ -5,8 +5,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::daemon::Route;
-use co_core::{At, Lenient, MemberName, Orbit, TaskId, WordId};
+use co_core::{At, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, WordId};
 use serde::{Deserialize, Deserializer, Serialize};
+use thiserror::Error;
 
 use crate::button::Mark;
 
@@ -251,6 +252,50 @@ impl Said {
     /// What the owner typed; none for a sentence the program wrote.
     pub fn typed(&self) -> Option<&str> {
         self.word.as_ref().and_then(Word::typed)
+    }
+
+    /// What the owner typed, to be put on record as the owner's own words.
+    pub fn quote(&self) -> Result<&str, NoQuote> {
+        match &self.word {
+            Some(word) => word.typed().ok_or(NoQuote::Pressed(self.id)),
+            None => Err(NoQuote::Unknown(self.id)),
+        }
+    }
+
+    /// What the owner typed, where it can end a hold or a stop: a line to a member never does.
+    pub fn lifts(&self) -> Result<&str, NoQuote> {
+        match &self.word {
+            Some(Word::Line { to, .. }) if to.as_str() != MANAGER => Err(NoQuote::ToMember {
+                id: self.id,
+                to: to.clone(),
+            }),
+            _ => self.quote(),
+        }
+    }
+}
+
+/// Why a word gives no words of the owner's.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum NoQuote {
+    /// The form alone made its sentence.
+    #[error("{0} was pressed, not typed: its sentence is the program's")]
+    Pressed(WordId),
+    /// A later `co` wrote it.
+    #[error("{0} has a form this co does not know")]
+    Unknown(WordId),
+    /// It was written to one member.
+    #[error("{id} is a line to {to}: only one to the {MANAGER} lifts")]
+    ToMember {
+        /// The word.
+        id: WordId,
+        /// The member.
+        to: MemberName,
+    },
+}
+
+impl From<NoQuote> for Refusal {
+    fn from(error: NoQuote) -> Refusal {
+        Refusal::new(error.to_string())
     }
 }
 

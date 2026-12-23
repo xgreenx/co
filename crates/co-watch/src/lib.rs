@@ -40,5 +40,6 @@ pub mod slots;
 pub mod state;
 pub mod storelink;
 pub mod unnamed;
+pub mod versions;
 pub mod watcher;
 pub mod weekly;

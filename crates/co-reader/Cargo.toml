@@ -4,6 +4,7 @@ description = "The reader of one note: a read-only Claude session with fixed loo
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]

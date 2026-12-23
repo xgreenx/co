@@ -147,6 +147,28 @@ fn a_role_on_an_unknown_model_names_the_models_in_order() -> Outcome {
     Ok(())
 }
 
+/// Break: let the reader pass over a key it does not know, and a misspelt setting leaves the role at its default.
+#[test]
+fn a_role_with_a_key_nobody_reads_is_refused() -> Outcome {
+    let company = Company::open()?;
+    let roles = company.build().join("roles.toml");
+    let text = fs::read_to_string(&roles)?;
+    let with = |line: &str| {
+        fs::write(
+            &roles,
+            text.replacen("model = \"opus\"", &format!("model = \"opus\"\n{line}"), 1),
+        )
+    };
+    with("effort = \"high\"\nuser_servers = true\nrecords = true\nevery = \"monday 09:30\"")?;
+    company.catalog()?;
+    for (line, named) in [("efort = \"high\"", "efort"), ("effort = \"hgih\"", "hgih")] {
+        with(line)?;
+        let refused = company.catalog().err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(refused.contains(named), "{refused:?}");
+    }
+    Ok(())
+}
+
 /// Only a role whose position works in the review step takes a lens.
 #[test]
 fn only_a_role_that_reviews_in_org_takes_a_lens() -> Outcome {

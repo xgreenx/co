@@ -8,7 +8,7 @@ use std::path::Path;
 use co_messages::envelope::MessageId;
 use serde::{Deserialize, Serialize};
 
-use crate::cmd::hook::shell::{Ran, Then};
+use co_core::shell::{Ran, Then};
 
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
 /// that name the files it touched.

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, Refusal, pattern};
+use co_core::{Build, ConfigError, Effort, Refusal, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -184,8 +184,9 @@ struct RawCommon {
     read: Vec<Vec<String>>,
 }
 
-/// One role as written.
+/// One role as written. A key it does not name is refused: a misspelt setting would leave the role at its default.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawRole {
     title: Option<String>,
     card: Option<String>,
@@ -199,6 +200,15 @@ struct RawRole {
     layer: String,
     #[serde(default)]
     text: String,
+    // Read here for their types alone; `co_core::Build` gives them to those who use them.
+    #[serde(rename = "every")]
+    _every: Option<String>,
+    #[serde(rename = "effort")]
+    _effort: Option<Effort>,
+    #[serde(rename = "user_servers")]
+    _user_servers: Option<bool>,
+    #[serde(rename = "records")]
+    _records: Option<bool>,
 }
 
 impl RawRole {
@@ -261,12 +271,16 @@ pub struct Catalog {
 impl Catalog {
     /// The catalog of `build`, or why its `roles.toml` and `docs/org.md` disagree.
     pub fn load(build: &Build) -> Result<Catalog, CatalogError> {
-        let text = build.text(ROLES)?;
-        let raw: RawCatalog = toml::from_str(&text).map_err(|e| ConfigError::Toml {
+        Catalog::of(&build.text(ROLES)?, &build.text(ORG)?)
+    }
+
+    /// The catalog of `roles`, a `roles.toml`, and `org`, a `docs/org.md`, or why they disagree.
+    pub(crate) fn of(roles: &str, org: &str) -> Result<Catalog, CatalogError> {
+        let raw: RawCatalog = toml::from_str(roles).map_err(|e| ConfigError::Toml {
             name: ROLES.to_owned(),
             source: Box::new(e),
         })?;
-        let positions = Position::table(&build.text(ORG)?);
+        let positions = Position::table(org);
         if !SHA.is_match(&raw.personality.commit) {
             return Err(CatalogError::Invalid(format!(
                 "personality.commit must be a full 40-character sha, not {:?}",

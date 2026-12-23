@@ -66,6 +66,8 @@ pub struct Marks {
     pub prs: u64,
     /// What the page never shows.
     pub unnamed: u64,
+    /// Whether this machine builds quietly.
+    pub quiet: u64,
 }
 
 /// The `page.follow` route's handler.
@@ -94,6 +96,7 @@ impl Follows {
             waits: mailroom.list_changes(),
             prs: self.room.moves(Part::Prs),
             unnamed: self.room.moves(Part::Unnamed),
+            quiet: self.room.moves(Part::Quiet),
         }
     }
 }

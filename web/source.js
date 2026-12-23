@@ -5,7 +5,7 @@ const LONGEST_WAIT_MS = 75_000
 /** A press is answered before its act ends. */
 const PRESS_MS = 20_000
 
-/** @import { Marks, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
+/** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none.
@@ -16,6 +16,20 @@ export async function read(route, signal) {
   const answer = await fetch(`/answers/${route}`, { signal })
   if (!answer.ok) throw new Error(`${route}: ${answer.status}`)
   return answer.json()
+}
+
+/** How far back the messages between members are read. */
+const LATELY_MS = 30 * 60_000
+
+/**
+ * The open asks and the messages of the last half hour, with the moment it began.
+ * @param {AbortSignal} signal
+ * @returns {Promise<Moves & { since: string }>}
+ */
+export async function lately(signal) {
+  // The daemon reads a moment to the second and with its offset, never with a Z.
+  const since = new Date(Date.now() - LATELY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
+  return { ...(await read(`msg.traffic?${new URLSearchParams({ since })}`, signal)), since }
 }
 
 /**

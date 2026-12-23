@@ -14,12 +14,14 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::{At, PullRequestRef, RunRef, WATCHER};
+use co_github::Act;
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
+use super::presses::{PressedAct, Presses};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
@@ -550,6 +552,16 @@ impl Mailroom {
         self.index.list_changes
     }
 
+    /// The last press of `item`'s button, as long as the item is on the list or more is to come of the press.
+    pub fn press(&self, item: u32) -> Option<&PressedAct> {
+        self.index.presses.of(item)
+    }
+
+    /// The presses that more is to come of, by their items' numbers.
+    pub fn open_presses(&self) -> impl Iterator<Item = &PressedAct> {
+        self.index.presses.open()
+    }
+
     /// The number the next item on the owner's list gets.
     pub(crate) fn next_item(&self) -> u32 {
         self.index.last_item.saturating_add(1)
@@ -653,9 +665,13 @@ impl Mailroom {
     }
 
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
-    /// one message to each manager who added one; those managers. An approval ends no item added after it.
+    /// one message to each manager who added one; those managers. An approval ends no item added after it, nor one
+    /// whose button merges: that waits for the merge.
     pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
-        let over = |item: &&Awaited| !matches!(ending, Ending::Approved(_)) || item.at <= at;
+        let over = |item: &&Awaited| match ending {
+            Ending::Approved(_) => item.at <= at && !matches!(item.button, Some(Act::Merge { .. })),
+            Ending::Merged(_) | Ending::Closed | Ending::Removed(_) => true,
+        };
         let mut records = Vec::new();
         let mut adders: BTreeMap<&str, Vec<&Awaited>> = BTreeMap::new();
         for item in self.items_on(pr).filter(over) {
@@ -708,7 +724,7 @@ impl Mailroom {
         self.index.gate.as_ref().map(|gate| gate.since)
     }
 
-    /// Whether the ask `id` holds its member's forward steps: logged while the ask gate stands.
+    /// Whether the ask `id` keeps its member's turn from ending: logged while the ask gate stands.
     pub fn gates(&self, id: MessageId) -> bool {
         self.index.gate.as_ref().is_some_and(|gate| gate.asks.contains(&id))
     }
@@ -997,6 +1013,8 @@ struct Index {
     items: BTreeMap<u32, Awaited>,
     /// The number of the last item put on the owner's list; 0 before the first.
     last_item: u32,
+    /// The last press of each item's button.
+    presses: Presses,
     /// How many records changed the owner's list.
     list_changes: u64,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
@@ -1107,6 +1125,7 @@ impl Index {
                 if let Some(item) = self.items.get_mut(&edited.n) {
                     edited.write_on(item);
                 }
+                self.presses.edited(edited.n);
             }
             Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
                 self.list_changes += 1;
@@ -1115,6 +1134,7 @@ impl Index {
                 {
                     self.merge_told.entry(pr).or_default().insert(by);
                 }
+                self.presses.left(*n);
             }
             Record::AwaitedRunDone(AwaitedRunDone { n, ending, .. }) => {
                 self.list_changes += 1;
@@ -1122,6 +1142,40 @@ impl Index {
                     && matches!(ending, RunEnding::Approved(_))
                 {
                     self.approved_runs.entry(run.link).or_default().insert(by);
+                }
+                self.presses.left(*n);
+            }
+            Record::Pressed(step) => {
+                self.list_changes += 1;
+                let by = self.items.get(&step.n).map(|item| item.by.as_str());
+                self.presses.started(step, by);
+            }
+            Record::PressSeen(read) => {
+                self.list_changes += 1;
+                let done = self
+                    .presses
+                    .seen(read)
+                    .filter(|press| press.is_done())
+                    .and_then(PressedAct::act);
+                // A press that is done ends its item, whatever the item waits on, and its manager was told so.
+                if let Some(act) = done
+                    && let Some(Awaited { by, .. }) = self.items.remove(&read.n)
+                {
+                    match act {
+                        Act::Merge { pr, .. } => {
+                            self.merge_told.entry(pr).or_default().insert(by);
+                        }
+                        Act::ApproveRun { run, .. } => {
+                            self.approved_runs.entry(run).or_default().insert(by);
+                        }
+                        Act::Approve { .. }
+                        | Act::StartWorkflow { .. }
+                        | Act::Rerun { .. }
+                        | Act::PublishRelease { .. } => {}
+                    }
+                }
+                if !self.items.contains_key(&read.n) {
+                    self.presses.left(read.n);
                 }
             }
             Record::RunEnded(RunEnded { run, .. }) => {
