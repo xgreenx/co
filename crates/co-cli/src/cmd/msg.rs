@@ -69,7 +69,7 @@ impl Command for MsgArgs {
                 let filtered = company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered();
                 desk.run(msg, &github, &method, filtered, &mut *ctx.out)
             }
-            MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(),
+            MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
         }
     }
 }

@@ -11,7 +11,7 @@ use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Lines, Write};
+use std::io::{self, BufRead, BufReader, Lines, Write};
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::{LazyLock, mpsc};
@@ -165,6 +165,45 @@ fn a_copy_s_daemon_binds_where_its_commands_with_the_same_home_ask() {
     assert_eq!(desk.daemon().unwrap_or_else(|e| panic!("{e}")).path(), socket);
 }
 
+/// A main checkout made for a test.
+trait MainCheckout {
+    /// Makes the checkout with the tables a daemon's configuration is read from, and no other.
+    fn company(&self) -> io::Result<Build>;
+}
+
+impl MainCheckout for Path {
+    fn company(&self) -> io::Result<Build> {
+        let build = self.join("build");
+        for made in [self.join(".git"), self.join(".tasks"), build.clone()] {
+            fs::create_dir_all(made)?;
+        }
+        fs::write(self.join(".git").join("HEAD"), "ref: refs/heads/main\n")?;
+        for table in ["approvals.toml", "roles.toml", "routing.toml"] {
+            fs::copy(Build::compiled().path().join(table), build.join(table))?;
+        }
+        Ok(Build::at(build))
+    }
+}
+
+/// Break: read a table from the folder this binary was compiled with.
+#[test]
+fn a_daemon_reads_every_table_from_the_build_folder_it_was_given() -> Result<(), Box<dyn Error>> {
+    let folder = TempDir::new()?;
+    let build = folder.path().join("main").company()?;
+    let (store, home, _) = lab();
+    let daemon = Daemon::over(&build, Home::at(home.path()), Some(store.root().to_owned()))?;
+    let refused = daemon
+        .start()
+        .err()
+        .ok_or("a daemon without its company's limits started")?;
+    let reason = refused.reason();
+    assert!(
+        reason.starts_with("co daemon: limits.toml is unreadable: No such file"),
+        "{reason}"
+    );
+    Ok(())
+}
+
 /// The company's daemon keeps its socket, its log and its transcript reads under the user database's home, whatever
 /// `HOME` it starts with, so a second one meets the first one's writer lock. Break: `Daemon::over` keeps the home it is
 /// given for the company's store.
@@ -173,15 +212,7 @@ fn the_company_s_daemon_keeps_its_folders_under_the_user_s_home_whatever_home_it
 -> Result<(), Box<dyn Error>> {
     let folder = TempDir::new()?;
     let main = folder.path().join("main");
-    let build = main.join("build");
-    for made in [main.join(".git"), main.join(".tasks"), build.clone()] {
-        fs::create_dir_all(made)?;
-    }
-    fs::write(main.join(".git").join("HEAD"), "ref: refs/heads/main\n")?;
-    for table in ["approvals.toml", "roles.toml", "routing.toml"] {
-        fs::copy(Build::compiled().path().join(table), build.join(table))?;
-    }
-    let daemon = Daemon::over(&Build::at(&build), Home::at("/tmp/elsewhere"), None)?;
+    let daemon = Daemon::over(&main.company()?, Home::at("/tmp/elsewhere"), None)?;
     let (user, id) = (Home::of_user()?, StoreId::of(&main.join(".tasks"))?);
     assert_eq!(daemon.socket(), user.daemon_socket(&id));
     for kept in [daemon.folder(), daemon.reads()] {
