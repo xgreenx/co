@@ -745,7 +745,7 @@ fn a_watcher_s_message_to_a_member_that_is_off_goes_to_the_managers() {
     let sends = WatcherSends {
         limits: Arc::new(StaffLimits {
             limits: vec![Limit {
-                member: member_name(name),
+                member: member_name(&name),
                 never: Never::Anything,
                 reason: "a test".into(),
             }],
