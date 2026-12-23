@@ -162,7 +162,7 @@ impl Reader {
                 next,
             } => {
                 let why = match line(why) {
-                    Err(held) if held != Held::Unnamed => self.elsewhere(repos)?,
+                    Err(held) if held != Held::Unnamed => self.unshown(repos)?,
                     shown => shown?,
                 };
                 let (why, next) = match next.as_ref().map(|next| self.press(next, repos)).transpose() {
@@ -234,12 +234,12 @@ impl Reader {
                 Ok(whole) => lines.extend(whole),
                 Err(Held::Unnamed) => return Err(Held::Unnamed),
                 // The lines beside the one that gives a credential away may hold the rest of it.
-                Err(Held::Secret) => lines.push(self.elsewhere(repos)?),
+                Err(Held::Secret) => lines.push(self.unshown(repos)?),
                 Err(_) => {
                     for line in text.lines() {
                         match Line::whole(line, &self.screen, repos) {
                             Ok(whole) => lines.extend(whole),
-                            Err(_) => lines.push(self.elsewhere(repos)?),
+                            Err(_) => lines.push(self.unshown(repos)?),
                         }
                     }
                 }
@@ -249,7 +249,7 @@ impl Reader {
     }
 
     /// What stands in the place of a text that may not leave.
-    fn elsewhere(&self, repos: &[Repo]) -> Result<Line, Held> {
+    fn unshown(&self, repos: &[Repo]) -> Result<Line, Held> {
         Line::of(ELSEWHERE, &self.screen, repos)
     }
 }
