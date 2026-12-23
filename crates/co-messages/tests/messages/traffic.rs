@@ -27,28 +27,29 @@ const HIDDEN: &str = "T-0008";
 const SHOWN: &str = "T-0001";
 const LINKED: &str = "https://github.com/acme/site/pull/41";
 
-fn directory() -> Directory {
-    let names = [(DEV, "dev"), (PEER, "peer")];
-    Directory {
-        names: names.map(|(id, name)| (id.to_owned(), name.to_owned())).into(),
-        ..Directory::default()
-    }
-}
-
 /// The staff, and the repository its shown task works in.
-struct Fixed(Mutex<&'static str>);
+struct Fixed {
+    /// The peer's name.
+    peer: Mutex<&'static str>,
+    repo: Mutex<&'static str>,
+}
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
+        let names = [(DEV, "dev"), (PEER, *self.peer.lock().expect("the name"))];
+        let directory = Directory {
+            names: names.map(|(id, name)| (id.to_owned(), name.to_owned())).into(),
+            ..Directory::default()
+        };
         Ok(Reach {
-            directory: Arc::new(directory()),
+            directory: Arc::new(directory),
         })
     }
 }
 
 impl Works for Fixed {
     fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
-        let repo = self.0.lock().expect("the repo").parse().expect("a repo");
+        let repo = self.repo.lock().expect("the repo").parse().expect("a repo");
         Ok([(SHOWN.parse().expect("an id"), vec![repo])].into())
     }
 }
@@ -114,7 +115,10 @@ impl Desk {
         let mailroom = Mailroom::start(&folder.path().join("messages"), &history, start).expect("a start");
         let room = Arc::new(Room::of(mailroom));
         let judges = Arc::new(Judges(Mutex::new(Some(Judges::linking(&[])))));
-        let staff = Arc::new(Fixed(Mutex::new("acme/site")));
+        let staff = Arc::new(Fixed {
+            peer: Mutex::new("peer"),
+            repo: Mutex::new("acme/site"),
+        });
         Desk {
             carried: Desk::carried(&room, &judges, &staff),
             staff,
@@ -324,11 +328,11 @@ fn a_changed_judge_judges_the_messages_again() {
 fn a_task_s_new_repository_judges_the_messages_again() {
     let desk = Desk::open();
     desk.judges.now(Some(Judges::linking(&[LINKED])));
-    *desk.staff.0.lock().expect("the repo") = "acme/app";
+    *desk.staff.repo.lock().expect("the repo") = "acme/app";
     let bare = desk.send(MINUTE, "T-0001: #41 is ready", |_| ());
     assert_eq!(Desk::ids(&desk.moves()), [bare]);
 
-    *desk.staff.0.lock().expect("the repo") = "acme/site";
+    *desk.staff.repo.lock().expect("the repo") = "acme/site";
 
     let moves = desk.moves();
     assert!(moves.messages.is_empty() && moves.asks.is_empty(), "{moves:?}");
@@ -369,6 +373,29 @@ fn a_member_without_a_name_is_left_out() {
     assert_eq!(moves.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(), [both]);
     let wire = serde_json::to_string(&moves).expect("it writes");
     assert!(!wire.contains(stranger), "{wire}");
+}
+
+/// Each of the peer's messages goes by another address, a role or a meeting. Break: judge a recipient by its id alone, or
+/// keep what was judged of a member that got a new name.
+#[test]
+fn a_recipient_named_for_a_hidden_task_hides_the_message() {
+    let desk = Desk::open();
+    let ask = desk.send(MINUTE * 2, "the lamp is out", |sent| {
+        sent.address = "developer".to_owned();
+        sent.to.push(DEV.to_owned());
+    });
+    let after = desk.send(MINUTE, "it burns", |sent| {
+        (sent.to, sent.follows) = (vec![DEV.to_owned()], Some(ask));
+    });
+    assert_eq!(Desk::ids(&desk.moves()), [ask, after]);
+
+    *desk.staff.peer.lock().expect("the name") = "t8-fix";
+
+    let moves = desk.moves();
+    assert!(moves.messages.is_empty() && moves.asks.is_empty(), "{moves:?}");
+
+    *desk.staff.peer.lock().expect("the name") = "lamp";
+    assert_eq!(Desk::ids(&desk.moves()), [ask, after]);
 }
 
 /// Break: cut an answer without saying so, or begin the next with the message it ends with.
