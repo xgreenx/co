@@ -567,6 +567,7 @@ impl<'a> Company<'a> {
 #[derive(Debug, Parser)]
 #[command(
     name = "co",
+    version = env!("CO_VERSION"),
     about = "The company's tool: tasks, reviews, messages, the gate and the watcher."
 )]
 pub struct Cli {
