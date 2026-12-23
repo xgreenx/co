@@ -147,6 +147,11 @@ const FILES: &[File] = &[
         kind: Kind::Js,
         text: include_str!("../../../web/press.js"),
     },
+    File {
+        path: "/roles.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/roles.js"),
+    },
 ];
 
 impl File {

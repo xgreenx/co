@@ -47,6 +47,28 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 #versions .apart td { font-weight: 700; }
 #versions a { color: inherit; }
 
+/* The roles beside the one that is read */
+#roles:not([hidden]) { display: grid; grid-template-columns: 13rem minmax(0, 46rem); justify-content: center; gap: 0 2.5rem; }
+#roles > .none { grid-column: 1 / -1; }
+#roles nav { position: sticky; top: 1rem; align-self: start; display: grid; gap: 0.2rem; }
+#roles nav a { display: flex; justify-content: space-between; gap: 0.6rem; padding: 0.45rem 0.8rem; border-radius: 0.8rem; color: inherit; text-decoration: none; }
+#roles nav [aria-current] { background: var(--soft); font-weight: 600; }
+#roles h2 { margin: 0; font-size: var(--t-title); }
+#roles dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.5rem 1.2rem; margin: 1rem 0 2rem; }
+#roles dt { color: var(--quiet); }
+#roles dd { margin: 0; overflow-wrap: anywhere; }
+#roles dd ul { margin: 0; padding: 0; list-style: none; }
+#roles li small { display: block; }
+#roles a { color: inherit; }
+#roles :is(h3, h4, h5, h6) { margin: 1.4rem 0 0.3rem; font-size: var(--t-ask); }
+#roles :is(h5, h6) { font-size: 1rem; }
+#roles .text { overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: isolate; line-height: 1.5; }
+@media (max-width: 37.5rem) {
+  #roles:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+  #roles nav { position: static; margin-bottom: 1.2rem; }
+  .switch { flex-wrap: wrap; }
+}
+
 /* What a button does, in full; a text keeps its lines, and its signs turn round nothing outside it */
 .act { margin-top: 0.9rem; padding-top: 0.2rem; border-top: 1px solid var(--line); }
 .act dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.3rem 1rem; margin: 0.4rem 0 0; }
