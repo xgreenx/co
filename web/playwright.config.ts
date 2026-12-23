@@ -6,8 +6,9 @@ export default defineConfig({
   fullyParallel: true,
   reporter: 'list',
   projects: [
-    { name: 'laptop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'android', use: { ...devices['Pixel 7'], colorScheme: 'dark' } },
-    { name: 'iphone', use: { ...devices['iPhone 15'] } },
+    // The laptop alone tests the space, with 3D drawn by the processor.
+    { name: 'laptop', use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--enable-unsafe-swiftshader'] } } },
+    { name: 'android', testIgnore: 'space.spec.ts', use: { ...devices['Pixel 7'], colorScheme: 'dark' } },
+    { name: 'iphone', testIgnore: 'space.spec.ts', use: { ...devices['iPhone 15'] } },
   ],
 })
