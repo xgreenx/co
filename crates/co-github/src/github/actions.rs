@@ -53,9 +53,26 @@ impl ActionsRun {
         self.status == RunStatus::Completed
     }
 
+    /// Whether its latest attempt waits for somebody's approval.
+    pub fn waits(&self) -> bool {
+        matches!(&self.status, RunStatus::Open(status) if status == "waiting")
+    }
+
     /// Whether its latest attempt completed with a conclusion that fails nothing.
     pub fn passed(&self) -> bool {
         self.completed() && self.conclusion.as_ref().is_some_and(Conclusion::passed)
+    }
+
+    /// Why it is no longer the run at `head` that was read at `attempt`.
+    pub fn moved(&self, attempt: u32, head: &Sha) -> Vec<String> {
+        let mut stops = Vec::new();
+        if self.attempt != u64::from(attempt) {
+            stops.push(format!("The run is at attempt {} now, not {attempt}.", self.attempt));
+        }
+        if self.head_sha != *head {
+            stops.push(format!("The run is of {}, not of {head}.", self.head_sha));
+        }
+        stops
     }
 
     /// How it stands, as a refusal or a notice names it: its conclusion once completed, else its status.

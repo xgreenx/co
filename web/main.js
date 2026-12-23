@@ -6,8 +6,9 @@ import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
 import { question } from './question.js'
+import { ring } from './ring/ring.js'
 import { roles } from './roles.js'
-import { askList, follow, press, pressList, read } from './source.js'
+import { askList, follow, lately, press, pressList, read } from './source.js'
 import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
@@ -20,6 +21,7 @@ const PARTS = /** @type {const} */ ([
   ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
+  ['traffic', 'msg.traffic', ['mail']],
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
@@ -53,6 +55,7 @@ const several = el('div', 'several')
 const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
 const list = waitsPage(byId('waits'), acts, several)
 const ranks = priorities(byId('priorities'), open)
+const circle = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
 const setups = roles(byId('roles'))
 
@@ -61,6 +64,7 @@ const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
+  ['ring', 'to-ring'],
   ['versions', 'to-versions'],
   ['roles', 'to-roles'],
 ])
@@ -97,6 +101,7 @@ function draw() {
   list.update(parts, named())
   second.check()
   ranks.update(parts)
+  circle.update(parts)
   pins.update(parts)
   drawRole()
   drawView()
@@ -221,7 +226,7 @@ addEventListener('popstate', () => {
  */
 async function take(part, route, signal) {
   const mine = ++began
-  const answer = await read(route, signal).catch(() => null)
+  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
   signal.throwIfAborted()
   if (part === 'waits') {
     if (mine <= old) return take(part, route, signal)

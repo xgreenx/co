@@ -117,7 +117,7 @@ impl Action {
                 })
             }
             Action::Pairs { base } => {
-                let knowledge = Knowledge::load(root)?;
+                let knowledge = Knowledge::load(root, &company.build().role_settings()?)?;
                 let new = base
                     .map(|base| knowledge.added(&base))
                     .transpose()
@@ -139,7 +139,7 @@ impl Action {
                 require_checkouts,
                 online,
             } => {
-                let knowledge = Knowledge::load(root)?;
+                let knowledge = Knowledge::load(root, &company.build().role_settings()?)?;
                 let config = company.config()?;
                 let prs = online
                     .then(|| company.github().map(|gh| knowledge.merged(&gh)))
