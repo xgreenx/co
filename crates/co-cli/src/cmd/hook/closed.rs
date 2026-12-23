@@ -140,14 +140,14 @@ struct Look<'c> {
 
 impl Look<'_> {
     fn line(&mut self, line: &str) -> Option<Named> {
+        let started = self.folder.clone();
         let filled = Ran::with_variables(line, &self.home.to_string_lossy());
         let ran = commands(&filled).into_iter().map(|Inner { ran, .. }| ran);
         let named = ran.into_iter().find_map(|ran| self.command(ran));
+        let named = named.or_else(|| self.inner(&Text::Line.inner(&filled), &started));
         let named = named.or_else(|| {
-            Script::from(line)
-                .heredocs
-                .iter()
-                .find_map(|heredoc| self.heredoc(heredoc))
+            let heredocs = Script::from(line).heredocs;
+            heredocs.iter().find_map(|heredoc| self.heredoc(heredoc))
         });
         if named.is_some() || Ran::reads_whole(line) {
             return named;
@@ -157,8 +157,30 @@ impl Look<'_> {
         filled.split(ends).find_map(|word| self.word(word, false))
     }
 
+    /// The closed path in the commands `lines`, which a line runs inside its words: in the folder `started` it began in,
+    /// or in the one it changed to.
+    fn inner(&mut self, lines: &[&str], started: &Path) -> Option<Named> {
+        let ended = self.folder.clone();
+        let named = lines.iter().find_map(|line| {
+            let folders = [Some(started), (ended != started).then_some(&*ended)];
+            folders.into_iter().flatten().find_map(|folder| {
+                self.folder = folder.to_owned();
+                self.line(line)
+            })
+        });
+        self.folder = ended;
+        named
+    }
+
     /// The closed path in what a heredoc hands a shell or an interpreter.
     fn heredoc(&mut self, heredoc: &Heredoc) -> Option<Named> {
+        if heredoc.runs_inner() {
+            let folder = self.folder.clone();
+            let named = self.inner(&Text::Heredoc.inner(&heredoc.body), &folder);
+            if named.is_some() {
+                return named;
+            }
+        }
         let readers = heredoc.readers();
         if readers.iter().any(Ran::interprets) {
             return self.code(&heredoc.body);
@@ -188,7 +210,7 @@ impl Look<'_> {
             }
             let named = match word.contains(char::is_whitespace) {
                 true if ran.program == "eval" => self.line(word),
-                true => substituted(word).find_map(|line| self.line(line)),
+                true => None,
                 false => self.word(word, false),
             };
             if named.is_some() {
@@ -281,20 +303,77 @@ impl List<'_> {
     }
 }
 
-/// The commands `word` holds in `$(…)` and in backticks.
-fn substituted(word: &str) -> impl Iterator<Item = &str> {
-    let dollar = word.match_indices("$(").map(|(at, open)| {
-        let inner = &word[at + open.len()..];
-        let mut depth = 1;
-        let end = inner.find(|c| {
-            depth += match c {
-                '(' => 1,
-                ')' => -1,
-                _ => 0,
-            };
-            depth == 0
+/// A text whose `$(…)` and backticks the shell runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Text {
+    /// A command line: in single quotes nothing runs.
+    Line,
+    /// A heredoc's text, where quotes are characters.
+    Heredoc,
+}
+
+/// What a character of a text stands in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Within {
+    Single,
+    Double,
+    /// `(…)`.
+    Group,
+    /// `$(…)`, and where its commands start.
+    Dollar(usize),
+    /// Backticks, and where their commands start.
+    Ticks(usize),
+}
+
+impl Text {
+    /// The commands `text` runs inside its words, each with those inside it. One that stays open runs to the end.
+    fn inner(self, text: &str) -> Vec<&str> {
+        let mut found = Vec::new();
+        let mut within: Vec<Within> = Vec::new();
+        let outermost = |within: &[Within]| !within.iter().any(|w| matches!(w, Within::Dollar(_) | Within::Ticks(_)));
+        let mut chars = text.char_indices().peekable();
+        while let Some((at, c)) = chars.next() {
+            let last = within.last().copied();
+            let quotes = self == Text::Line || !outermost(&within);
+            match (last, c) {
+                (Some(Within::Single), '\'') => {
+                    within.pop();
+                }
+                (Some(Within::Single), _) => {}
+                (_, '\\') => {
+                    chars.next();
+                }
+                (Some(Within::Double), '"') => {
+                    within.pop();
+                }
+                (_, '"') if quotes => within.push(Within::Double),
+                (last, '\'') if quotes && last != Some(Within::Double) => within.push(Within::Single),
+                (_, '$') if chars.next_if(|(_, next)| *next == '(').is_some() => within.push(Within::Dollar(at + 2)),
+                (Some(Within::Ticks(start)), '`') => {
+                    within.pop();
+                    if outermost(&within) {
+                        found.push(&text[start..at]);
+                    }
+                }
+                (_, '`') => within.push(Within::Ticks(at + 1)),
+                (Some(Within::Dollar(start)), ')') => {
+                    within.pop();
+                    if outermost(&within) {
+                        found.push(&text[start..at]);
+                    }
+                }
+                (Some(Within::Dollar(_) | Within::Group), '(') => within.push(Within::Group),
+                (Some(Within::Group), ')') => {
+                    within.pop();
+                }
+                _ => {}
+            }
+        }
+        let open = within.into_iter().find_map(|w| match w {
+            Within::Dollar(start) | Within::Ticks(start) => Some(&text[start..]),
+            _ => None,
         });
-        &inner[..end.unwrap_or(inner.len())]
-    });
-    dollar.chain(word.split('`').skip(1).step_by(2))
+        found.extend(open);
+        found
+    }
 }

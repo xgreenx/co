@@ -238,6 +238,12 @@ pub struct Heredoc {
 }
 
 impl Heredoc {
+    /// Whether the shell runs what `$(…)` and backticks hold in its text: its end word stands without quotes.
+    pub fn runs_inner(&self) -> bool {
+        let operator = self.line[self.at..].split_once("<<").map_or("", |(_, end)| end);
+        !operator.trim_start_matches(['-', ' ', '\t']).starts_with(['"', '\''])
+    }
+
     /// The commands that read it: the one it is opened on, and those its pipe leads to.
     pub fn readers(&self) -> Vec<Ran> {
         let opener = Ran::all(&self.line[..self.at]).len().saturating_sub(1);
