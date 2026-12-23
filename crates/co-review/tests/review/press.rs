@@ -3,15 +3,15 @@
 use std::fs;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Build, Meaning, PrState, PullRequestRef, Verdict};
+use co_core::{Build, Decision, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, URL};
-use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, RollupState};
+use co_fixtures::tasks::{HEAD, URL, verdict_of};
+use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Shown};
 
 use crate::fixture::{Desk, Outcome, approve};
-use crate::merge::{MainMerge, OLD, github, with};
+use crate::merge::{MainMerge, OLD, github, review, with};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
 fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
@@ -123,15 +123,15 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
     Ok(())
 }
 
-/// The files are known, on `main`. Break: ask for the files alone, and a merge into a branch nobody wrote of is pressed
-/// once.
+/// The files are known, on `main`. Break: ask for the files alone, and a merge into a branch nobody wrote of says what one
+/// into `main` does.
 #[test]
 fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
     let desk = Desk::open()?;
     let folder = tempfile::tempdir()?;
     let repo = URL.parse::<PullRequestRef>()?.repo;
     let known = format!(
-        "[[act]]\ndoes = \"merge\"\nrepository = \"{repo}\"\nbranch = \"main\"\npaths = [\"**\"]\nonce = true\n\
+        "[[act]]\ndoes = \"merge\"\nrepository = \"{repo}\"\nbranch = \"main\"\npaths = [\"**\"]\n\
          says = \"The site gets it.\"\n"
     );
     fs::write(folder.path().join("buttons.toml"), known)?;
@@ -145,16 +145,12 @@ fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
         }
     };
     let main = into("main")?;
-    assert_eq!(
-        (fact(&main, "What it does"), main.again.as_deref()),
-        (Some("The site gets it."), None)
-    );
+    assert_eq!(fact(&main, "What it does"), Some("The site gets it."));
     let other = into("release")?;
     assert_eq!(
         (fact(&other, "Goes into"), fact(&other, "What it does")),
-        (Some("release"), None)
+        (Some("release"), Some("Nobody wrote down what this does."))
     );
-    assert_eq!(other.again.as_deref(), Meaning::Unknown.again());
     Ok(())
 }
 
@@ -217,19 +213,55 @@ fn neither_has_a_button_at_another_commit_or_once_it_is_closed() -> Outcome {
 #[test]
 fn what_stops_a_merge_is_read_before_an_approval() -> Outcome {
     let desk = Desk::open()?;
+    let conflict = with(|_, merge, _| merge.status = MergeStatus::Dirty)?;
+    let why = desk.stopped(&conflict, &merge(MergeMethod::Squash, true)?)?;
+    assert!(why.contains("conflicts"), "{why}");
+    let shown = desk.ready(&conflict, &approval()?)?;
+    assert!(shown.notes.iter().any(|note| note.contains("conflicts")), "{shown:?}");
+    Ok(())
+}
+
+/// The owner's press decides: only GitHub itself stops it. Break: stop at any of these, and the owner has no button; or
+/// leave one out, and nobody reads it before the press.
+#[test]
+fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
+    let stacked: PullRequestRef = "https://github.com/acme/site/pull/8".parse()?;
+    let mut unlisted = github();
+    let many = (0..3000).map(|n| format!("docs/{n}.md")).collect();
+    unlisted.files.insert(URL.to_owned(), many);
+    let mut asked = github();
+    asked
+        .posted
+        .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
     for (github, says) in [
-        (with(|ci, _, _| ci.draft = true)?, "is a draft"),
-        (with(|_, merge, _| merge.status = MergeStatus::Dirty)?, "conflicts"),
+        (with(|ci, _, _| ci.draft = true)?, "your press marks it ready first"),
         (
             with(|_, merge, _| merge.status = MergeStatus::Unknown)?,
             "still working out",
         ),
+        (
+            with(|_, merge, _| merge.stacked_on = Some(stacked.clone()))?,
+            "merges after",
+        ),
+        (with(|_, merge, _| merge.into_default = false)?, "would merge into"),
+        (
+            with(|ci, _, _| {
+                ci.failing = vec!["lint".to_owned()];
+                ci.state = Some(RollupState::Failure);
+            })?,
+            "failed checks: lint",
+        ),
+        (asked, "bo asked for changes"),
+        (unlisted, "doesn't list every file"),
     ] {
-        let why = desk.stopped(&github, &merge(MergeMethod::Squash, true)?)?;
-        assert!(why.contains(says), "{why}");
-        let shown = desk.ready(&github, &approval()?)?;
-        assert!(shown.notes.iter().any(|note| note.contains(says)), "{shown:?}");
+        let shown = Desk::open()?.ready(&github, &merge(MergeMethod::Squash, false)?)?;
+        assert!(shown.notes.iter().any(|note| note.contains(says)), "{says}: {shown:?}");
     }
+    let desk = Desk::open()?;
+    desk.write_as("manager", verdict_of("manager", Decision::Changes))?;
+    let shown = desk.ready(&github(), &merge(MergeMethod::Squash, false)?)?;
+    let says = |note: &String| note.contains("the manager holds");
+    assert!(shown.notes.iter().any(says), "{shown:?}");
     Ok(())
 }
 
@@ -247,28 +279,12 @@ fn a_merge_by_a_method_its_repository_does_not_take_is_stopped() -> Outcome {
     Ok(())
 }
 
-/// A merge with an approval is read again after the approval. Break: tell a check that failed meanwhile as a stop here
-/// and as a note there, and the merge goes out past it; or count the approval that was given as news.
+/// Break: read the base at the first step alone, and the merge after an approval goes into another branch.
 #[test]
-fn what_came_after_the_owner_read_a_merge_is_told_apart() -> Outcome {
+fn a_merge_after_its_approval_is_stopped_where_its_base_has_moved() -> Outcome {
     let desk = Desk::open()?;
-    let asks = with(|ci, merge, _| {
-        ci.state = Some(RollupState::Pending);
-        merge.status = MergeStatus::Blocked;
-        merge.decision = Some(ReviewDecision::ReviewRequired);
-    })?;
-    let read = desk.ready(&asks, &merge(MergeMethod::Squash, true)?)?;
-    let after = merge(MergeMethod::Squash, false)?;
-
-    let approved = with(|ci, _, _| ci.state = Some(RollupState::Pending))?;
-    assert_eq!(desk.ready(&approved, &after)?.unread(&read), Vec::<String>::new());
-
-    let failed = with(|ci, _, _| ci.state = Some(RollupState::Failure))?;
-    let news = desk.ready(&failed, &after)?.unread(&read);
-    assert!(matches!(news.as_slice(), [note] if note.contains("failed")), "{news:?}");
-
     let elsewhere = with(|ci, _, _| ci.base = "release".to_owned())?;
-    let why = desk.stopped(&elsewhere, &after)?;
+    let why = desk.stopped(&elsewhere, &merge(MergeMethod::Squash, false)?)?;
     assert!(why.contains("goes into release now"), "{why}");
     Ok(())
 }
@@ -294,13 +310,15 @@ fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
 
 /// Break: read the approval alone, and the owner merges with a button that says "Approve".
 #[test]
-fn an_approval_that_merges_says_so_and_asks_once_more() -> Outcome {
+fn an_approval_that_merges_says_so() -> Outcome {
     let desk = Desk::open()?;
     let set = with(|_, merge, _| merge.by_itself = true)?;
-    let again = desk.ready(&set, &approval()?)?.again.unwrap_or_default();
-    assert!(again.starts_with("This approval merges it: "), "{again}");
-    let again = desk.ready(&github(), &approval()?)?.again.unwrap_or_default();
-    assert!(!again.contains("merges it"), "{again}");
+    let merges = |github: &FakeGitHub| -> Outcome<bool> {
+        let notes = desk.ready(github, &approval()?)?.notes;
+        Ok(notes.iter().any(|note| note.starts_with("This approval merges it: ")))
+    };
+    assert!(merges(&set)?);
+    assert!(!merges(&github())?);
 
     let why = desk.stopped(&set, &merge(MergeMethod::Squash, true)?)?;
     assert_eq!(
@@ -326,9 +344,5 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let why = fact(&shown, "It needs you for").unwrap_or_default();
     assert!(why.starts_with(&workflow), "{shown:?}");
 
-    let many = (0..3000).map(|n| format!("docs/{n}.md")).collect();
-    guarded.files.insert(URL.to_owned(), many);
-    let why = desk.stopped(&guarded, &act)?;
-    assert!(why.contains("doesn't list every file"), "{why}");
     Ok(())
 }

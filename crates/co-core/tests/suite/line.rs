@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use co_core::{
-    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, ProviderId, Repo, Shows, Site,
-    Stored, TaskId,
+    Build, Command, CommandRunner, Config, ConfigError, Done, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage,
+    ProviderId, Repo, RunError, Shows, Site, Stored, TaskId,
 };
 use co_fixtures::logs::Warnings;
 
@@ -532,6 +532,31 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     }
     let refused = sign_in(2, 1, &provider("Example", TOKEN));
     assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+}
+
+/// git, whose origin's main holds one text of `page.toml`.
+struct OriginMain(&'static str);
+
+impl CommandRunner for OriginMain {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        assert_eq!(command.argv(), ["git", "show", "refs/remotes/origin/main:./page.toml"]);
+        Ok(Done {
+            program: "git".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: self.0.into(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// Break: read the working tree, and whoever writes there names who vouches for the owner.
+#[test]
+fn who_vouches_for_the_owner_is_read_from_origin_s_main() {
+    let folder = tempfile::tempdir().expect("a folder");
+    fs::write(folder.path().join("page.toml"), "unnamed = []\n[site]\n").expect("the file");
+    let site = Build::at(folder.path()).site_on_main(&OriginMain("unnamed = []"));
+    assert_eq!(site.expect("the settings read"), None);
 }
 
 /// Without its list the page shows nothing. Break: read a missing file as an empty list.

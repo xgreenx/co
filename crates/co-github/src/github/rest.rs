@@ -90,6 +90,9 @@ pub(crate) struct Pulled {
     pub(crate) merged_by: Option<Author>,
     /// What GitHub says of its merge; `unknown` while it works that out.
     pub(crate) mergeable_state: String,
+    pub(crate) draft: bool,
+    /// Its id for GraphQL.
+    pub(crate) node_id: String,
     pub(crate) head: CommitName,
     pub(crate) base: BaseName,
 }

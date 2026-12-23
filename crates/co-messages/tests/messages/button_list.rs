@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::At;
-use co_messages::button::list::{Chosen, ListShown, ListStand, News, NotNow, PressedList};
+use co_messages::button::list::{ListStand, News, NotNow, Pick, PressedList};
 use co_messages::button::{Act, Press, Ready, Shown, Stand};
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
@@ -14,7 +14,7 @@ fn at(minute: u8) -> At {
     format!("2026-05-04T10:{minute:02}:00+00:00").parse().expect("a time")
 }
 
-/// The start of the release for `network`; the main network asks a second question.
+/// The start of the release for `network`.
 fn start(network: &str) -> Act {
     Act::StartWorkflow {
         repo: "acme/site".parse().expect("a repository"),
@@ -27,8 +27,7 @@ fn start(network: &str) -> Act {
 
 /// What the owner reads of it.
 fn shown(network: &str) -> Shown {
-    let again = (network == "main").then(|| "This changes the main network. Run it?".to_owned());
-    Shown::of(start(network), Vec::new(), Vec::new(), again)
+    Shown::of(start(network), Vec::new(), None, Vec::new())
 }
 
 /// Its button as GitHub shows it.
@@ -39,20 +38,23 @@ fn ready(network: &str) -> Stand {
 }
 
 /// The press on `item`, read as the start for `network`.
-fn press(item: u32, network: &str, again: bool) -> Press {
+fn press(item: u32, network: &str) -> Press {
     let mark = shown(network).mark().expect("a mark");
-    Press { item, mark, again }
+    Press {
+        item,
+        mark,
+        again: false,
+    }
 }
 
 /// A list of the test network, a side network and the main one, as the items 4, 9 and 2.
 fn pressed() -> PressedList {
     let items = [(4, "test"), (9, "side"), (2, "main")];
-    let chosen = items.map(|(item, network)| Chosen {
-        item,
-        shown: shown(network),
+    let items = items.map(|(item, network)| {
+        let mark = shown(network).mark().expect("a mark");
+        (Pick { item, mark }, start(network))
     });
-    let shown = ListShown::of(chosen.into()).expect("a list");
-    PressedList::of(1, at(0), &shown).expect("its marks")
+    PressedList::of(1, at(0), items)
 }
 
 /// The item whose turn it is.
@@ -136,25 +138,18 @@ fn an_item_that_changed_since_the_press_does_not_run() {
     }
 }
 
-/// Break: take the press without its mark or its second answer, and the item runs unread.
+/// Break: take the press without its mark, and the item runs as nobody read it.
 #[test]
 fn going_on_runs_the_item_it_stopped_at_as_the_owner_reads_it_now() {
     let mut list = first(failed());
     let go = |list: &mut PressedList, press: Press, now: Stand| list.go_on(&press, now, at(3));
     assert_eq!(
-        go(&mut list, press(9, "side", true), ready("side")),
+        go(&mut list, press(9, "side"), ready("side")),
         Err(NotNow::NotStoppedAt(9))
     );
-    assert_eq!(
-        go(&mut list, press(4, "test", true), ready("main")),
-        Err(NotNow::Changed(4))
-    );
-    assert_eq!(
-        go(&mut list, press(4, "main", false), ready("main")),
-        Err(NotNow::Asks(4))
-    );
+    assert_eq!(go(&mut list, press(4, "test"), ready("main")), Err(NotNow::Changed(4)));
     assert_eq!(list.stand, ListStand::Stopped { at: at(2), item: 4 });
-    assert_eq!(go(&mut list, press(4, "main", true), ready("main")), Ok(start("main")));
+    assert_eq!(go(&mut list, press(4, "main"), ready("main")), Ok(start("main")));
     list.news(4, done(), at(4)).expect("it runs");
     assert_eq!(turn(&list), Some(9));
 }
@@ -166,7 +161,7 @@ fn an_item_that_may_have_run_is_not_started_again() {
     for news in [News::Unanswered { link: link() }, News::Waits { link: link() }] {
         let mut list = first(news);
         assert_eq!(
-            list.go_on(&press(4, "test", true), ready("test"), at(3)),
+            list.go_on(&press(4, "test"), ready("test"), at(3)),
             Err(NotNow::Started(4))
         );
         list.skip(4, at(3)).expect("it stopped there");
@@ -199,7 +194,7 @@ fn an_unanswered_item_takes_the_answer_that_comes_late() {
     let mut list = first(unanswered());
     list.news(4, failed(), at(3)).expect("it was not done");
     assert_eq!(turn(&list), None);
-    let again = list.go_on(&press(4, "test", false), ready("test"), at(4));
+    let again = list.go_on(&press(4, "test"), ready("test"), at(4));
     assert_eq!(again, Ok(start("test")));
 }
 
