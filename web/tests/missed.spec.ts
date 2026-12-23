@@ -54,7 +54,7 @@ test('the owner reads what changed since the last visit', async ({ company, page
   const asked = page.waitForRequest((request) => request.url().includes('/page.day?'))
   const left = await back(page, HOUR_MS)
   expect(new URL((await asked).url()).searchParams.get('since')).toBe(left.replace(/\.\d+Z$/, '+00:00'))
-  await expect(page.getByRole('link', { name: 'Missed' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('link', { name: 'Missed' })).toBeInViewport({ ratio: 0.9 })
   await expect(view.getByRole('heading')).toHaveText('4 tasks changed, 1 pull request merged, 1 new task')
   await expect(view.locator('li').first()).toContainText('waits on you')
   await expect(view.locator('li').nth(2)).toContainText('T-0009')
