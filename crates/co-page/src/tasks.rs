@@ -38,7 +38,7 @@ impl Route for TasksRoute {
 /// The open tasks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Standing {
-    /// They, by orbit, those nobody has placed last.
+    /// They, by orbit, those without a place last.
     pub tasks: Vec<OpenTask>,
     /// How many tasks are missing or lack a part, as a file of theirs or the log of the owner's decisions cannot be read.
     pub unread: usize,
@@ -55,7 +55,7 @@ pub struct OpenTask {
     pub goal: Option<Line>,
     /// The step it is at.
     pub step: Step,
-    /// How soon it is wanted; none while nobody has placed it.
+    /// How soon it is wanted; none for one without a place.
     pub orbit: Option<Orbit>,
     /// Since when it stands on its orbit.
     pub placed: Option<At>,
