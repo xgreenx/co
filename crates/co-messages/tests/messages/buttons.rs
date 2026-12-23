@@ -162,9 +162,9 @@ fn an_item_that_waits_in_a_pressed_list_says_so_at_once() {
     assert_eq!(list.stand(1), LastStand::Read(Stand::Listed { list: 1 }));
     list.after(KeptButtons::PERIOD);
     assert_eq!(
-        list.looked() - looked,
-        1,
-        "the press reads GitHub once, the wait in the list never"
+        list.looked(),
+        looked,
+        "neither the press nor the wait in the list reads GitHub"
     );
 }
 

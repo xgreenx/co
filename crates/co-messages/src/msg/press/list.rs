@@ -308,10 +308,10 @@ impl Pressing {
         }
     }
 
-    /// What a press on `item` does now, where it takes one.
+    /// What a press on `item` does now, where GitHub lets it. The write of the press looks for holds and lists.
     pub(crate) fn ready(&self, item: &Item) -> Result<Ready, NotPressed> {
         let n = item.n;
-        match self.stand(item)?.ok_or(NotPressed::NoButton(n))? {
+        match self.ready_or_not(item)?.ok_or(NotPressed::NoButton(n))? {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),

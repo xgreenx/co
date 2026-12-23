@@ -666,7 +666,7 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let longest = "\u{1f3a8}".repeat(LONGEST);
     for body in [
         &format!(r#"{{"send":"ask","word":{{"says":"task","text":"{longest}"}}}}"#),
-        &format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#),
+        &format!(r#"{{"send":"press","item":4,"mark":"{mark}"}}"#),
         end,
     ] {
         let answer = page.post("/press", &own, body);
