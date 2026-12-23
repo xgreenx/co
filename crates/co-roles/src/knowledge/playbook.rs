@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use indexmap::IndexMap;
 use regex::{Captures, Regex};
 use thiserror::Error;
@@ -33,21 +34,18 @@ branch's code: first read what it changes in the files they run.";
 /// What the loader adds to an item whose quote is gone from the clone.
 const CHANGED: &str = " (changed here: re-check)";
 
-static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(##|###) (\S.*)$").expect("a valid pattern"));
-static BULLET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^- \*\*[^*`\[\]]+\*\*.*$").expect("a valid pattern"));
-static STEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)\. \S.*$").expect("a valid pattern"));
+static HEADING: LazyLock<Regex> = pattern!(r"^(##|###) (\S.*)$");
+static BULLET: LazyLock<Regex> = pattern!(r"^- \*\*[^*`\[\]]+\*\*.*$");
+static STEP: LazyLock<Regex> = pattern!(r"^(\d+)\. \S.*$");
 /// A code span with the citation that follows it, or a citation on its own.
-static SPAN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"`([^`]*)`(?: \[([^\[\]`]*)\])?|\[([^\[\]`]*)\]").expect("a valid pattern"));
+static SPAN: LazyLock<Regex> = pattern!(r"`([^`]*)`(?: \[([^\[\]`]*)\])?|\[([^\[\]`]*)\]");
 /// A shorter quote stands in so many lines that it cites none.
-static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w{3}").expect("a valid pattern"));
-static ANCHOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([^:]+):([0-9]+)$").expect("a valid pattern"));
-pub(crate) static RULE_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Z]{1,2}-\d{2,3}$").expect("a valid pattern"));
-pub(crate) static RECORD_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:projects|repos)/[\w./-]+$").expect("a valid pattern"));
-static MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[a-zA-Z/!?]|&#?\w+;").expect("a valid pattern"));
-static UNPAIRED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[`\[\]]").expect("a valid pattern"));
+static WORD: LazyLock<Regex> = pattern!(r"\w{3}");
+static ANCHOR: LazyLock<Regex> = pattern!(r"^([^:]+):([0-9]+)$");
+pub(crate) static RULE_ID: LazyLock<Regex> = pattern!(r"^[A-Z]{1,2}-\d{2,3}$");
+pub(crate) static RECORD_ID: LazyLock<Regex> = pattern!(r"^(?:projects|repos)/[\w./-]+$");
+static MARKUP: LazyLock<Regex> = pattern!(r"<[a-zA-Z/!?]|&#?\w+;");
+static UNPAIRED: LazyLock<Regex> = pattern!(r"[`\[\]]");
 
 /// One command, step or style line of a playbook, with the lines, rules and records it cites.
 #[derive(Clone, Debug)]
