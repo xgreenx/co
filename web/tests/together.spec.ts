@@ -197,6 +197,24 @@ test('a list that stopped offers what its item allows, and each way names the it
   ])
 })
 
+test('the focus on a way to go on never passes to one for something else', async ({ company, page }) => {
+  three(company)
+  company.press = () => pressed({ is: 'runs' }, done, listed, listed)
+  await company.open('/#waits')
+  const failed = (next: Ready): Stand => ({ is: 'failed', at: AT, why: 'A check is red.', link: RUN, next })
+  lists(company, pressed({ is: 'stopped', at: AT, item: 1 }, failed(READY[1]), listed, listed))
+  const on = several(page).getByRole('button', { name: 'Go on with it' })
+  await on.focus()
+  lists(company, pressed({ is: 'stopped', at: AT, item: 3 }, done, done, failed(READY[3])))
+  await expect(several(page).locator('.here')).toContainText('Networkbackup')
+  await expect(on).not.toBeFocused()
+  await page.keyboard.press('Space')
+  expect(company.sent).toEqual([])
+  await on.click()
+  await expect(several(page)).toContainText('it runs')
+  expect(company.sent).toEqual([{ send: 'go_on', list: 4, press: { item: 3, mark: 'cc', again: false } }])
+})
+
 test('without an answer the items say what started, and nothing is sent twice', async ({ company, page }) => {
   three(company)
   company.ask = () => undefined
