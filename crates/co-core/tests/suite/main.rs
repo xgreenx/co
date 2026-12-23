@@ -5,7 +5,6 @@
 //! named on its command line.
 
 mod at;
-mod button;
 mod config;
 mod corpus;
 mod details;

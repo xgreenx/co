@@ -11,7 +11,6 @@
 )]
 
 mod at;
-pub mod button;
 mod clock;
 pub mod company;
 mod config;

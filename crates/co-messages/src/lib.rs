@@ -13,6 +13,7 @@
 
 pub mod answer;
 pub mod awaited;
+pub mod button;
 pub mod envelope;
 pub mod members;
 pub mod messages;
