@@ -58,7 +58,7 @@ impl Sky {
 
     /// The manager's move of the task titled `title`.
     fn place(&self, title: &str, to: Orbit) -> Result<Result<(), OrbitError>, Box<dyn Error>> {
-        Ok(self.store.place(Move {
+        Ok(self.store.move_to_orbit(Move {
             at: AT.parse()?,
             session: "local_manager".into(),
             task: self.id(title)?.parse()?,
@@ -150,7 +150,7 @@ fn only_an_open_task_is_placed() -> Outcome {
     let closed = sky.place("b", Orbit::Now)?.map_err(|error| error.to_string());
     let b = sky.id("b")?;
     assert_eq!(closed, Err(format!("{b} is closed; only an open task has an orbit")));
-    let unknown = sky.store.place(Move {
+    let unknown = sky.store.move_to_orbit(Move {
         at: AT.parse::<At>()?,
         session: "local_manager".into(),
         task: "T-9999".parse()?,

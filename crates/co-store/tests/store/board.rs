@@ -700,7 +700,7 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
         .map(|name| folder.create(name))
         .collect::<Result<_, _>>()?;
     for (id, to) in [(&ids[0], Orbit::Later), (&ids[2], Orbit::Now)] {
-        folder.store.place(Move {
+        folder.store.move_to_orbit(Move {
             at: at("10:00"),
             session: "local_manager".into(),
             task: id.parse()?,

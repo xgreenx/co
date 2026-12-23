@@ -197,7 +197,7 @@ impl Orbits {
 
 impl Store {
     /// Places an open task last on an orbit.
-    pub fn place(&self, moved: Move) -> Result<(), OrbitError> {
+    pub fn move_to_orbit(&self, moved: Move) -> Result<(), OrbitError> {
         self.write(|write| {
             let (id, to) = (moved.task.as_str().to_owned(), moved.to);
             if !write.load(&id)?.open() {

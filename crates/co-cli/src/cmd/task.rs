@@ -228,7 +228,7 @@ impl MoveArgs {
         let Some(manager) = member.filter(|member| directory.is_manager(member)) else {
             return Err(Refusal::new("the manager places the tasks"));
         };
-        store.place(Move {
+        store.move_to_orbit(Move {
             at: At::from(company.now()),
             session: manager.to_owned(),
             task: self.id.clone(),
