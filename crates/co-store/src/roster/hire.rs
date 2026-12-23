@@ -40,7 +40,7 @@ impl Roster {
                 roles.join(", ")
             )));
         }
-        if roles.contains(name) || [MANAGER, OWNER_WORD, OWNER_LOGIN, PANEL, WATCHER].contains(&name) {
+        if roles.contains(name) || [MANAGER, OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER].contains(&name) {
             return Err(Refusal::new(format!(
                 "{name} is the name of a role, of the owner or of co itself: give the member another"
             )));

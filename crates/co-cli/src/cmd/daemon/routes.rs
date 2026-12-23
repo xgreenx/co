@@ -34,6 +34,7 @@ use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
+use co_page::waits::OwnerWaits;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -288,6 +289,11 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let waits = OwnerWaits {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
         let crews = Crews {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
@@ -306,6 +312,7 @@ impl<'d> Routes<'d> {
             Arc::new(crews),
             Arc::new(open),
             Arc::new(switched),
+            Arc::new(waits),
         ]
     }
 }

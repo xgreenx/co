@@ -19,7 +19,7 @@ use co_core::{
     Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords, Sha,
     Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
-use co_github::{Carry, Gh, Git, GitHub, GitReads, Known, Merger};
+use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
@@ -33,7 +33,7 @@ use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{AskAgain, Attempt, MergeRequest};
+use co_review::merge::{Attempt, MergeRequest};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
