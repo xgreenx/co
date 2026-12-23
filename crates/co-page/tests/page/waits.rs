@@ -9,8 +9,10 @@ use co_core::{Blocker, Created, Line};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Room;
+use co_messages::msg::buttons::KeptButtons;
 use co_page::waits::{OnOwner, OwnerWaits, WaitingHold};
 
+use crate::button::Told;
 use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
 
 /// A text that shows nothing of what turns it around, and carries its markup as it is.
@@ -38,7 +40,7 @@ fn details(undo: &str) -> Details {
 }
 
 /// The item `n` of the owner's list.
-fn item(n: u32, what: &str) -> Awaited {
+pub(crate) fn item(n: u32, what: &str) -> Awaited {
     Awaited {
         n,
         by: "local_manager".into(),
@@ -64,6 +66,11 @@ fn asked(id: &str, what: &str) -> Blocker {
 impl Page {
     /// What waits on the owner, with `items` on the list.
     fn waits(&self, items: Vec<Awaited>) -> OnOwner {
+        self.waits_with(items, Told::default())
+    }
+
+    /// The same, with what GitHub tells of the buttons.
+    pub(crate) fn waits_with(&self, items: Vec<Awaited>, told: Told) -> OnOwner {
         let history = History {
             tasks: "0f1e2d".into(),
             log: Vec::new(),
@@ -72,8 +79,12 @@ impl Page {
         let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
         let records: Vec<Record> = items.into_iter().map(Record::from).collect();
         room.add(records).expect("the items on the list");
+        let room = Arc::new(room);
+        let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
+        buttons.read_due();
         let route = OwnerWaits {
-            room: Arc::new(room),
+            room,
+            buttons: Arc::new(buttons),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         };

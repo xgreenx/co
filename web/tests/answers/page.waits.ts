@@ -43,6 +43,7 @@ export const waits: Waits = {
           },
         ],
       },
+      stand: null,
     },
     {
       n: 2,
@@ -110,6 +111,7 @@ export const waits: Waits = {
       what: 'Order new paper',
       recommend: 'yes',
       since: '2026-05-03T10:00:00Z',
+      stand: null,
     },
   ],
   blockers: [

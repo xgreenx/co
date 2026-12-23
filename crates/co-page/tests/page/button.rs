@@ -1,0 +1,218 @@
+//! `page.waits`: what it says of an item's button.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use co_core::{Acts, Clock, Doer, Line, Refusal};
+use co_github::{ActError, Acting, Before, Seen};
+use co_messages::button::fixed::Look;
+use co_messages::button::{Act, Shown, ShownPart};
+use co_messages::messages::record::Awaited;
+use co_messages::messages::room::Room;
+use co_messages::msg::press::{Busy, Looks, Pressing};
+use co_messages::send::Secrets;
+use co_page::waits::OnOwner;
+use co_page::waits::button::{WaitingPress, WaitingStand};
+use jiff::Timestamp;
+
+use crate::day::Page;
+use crate::waits::item;
+
+const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
+
+/// What GitHub tells of each button: what a merge shows beside its own parts, or why it can't be pressed.
+#[derive(Default)]
+pub(crate) enum Told {
+    /// It gives no answer.
+    #[default]
+    Nothing,
+    Ready {
+        more: Vec<ShownPart>,
+        notes: Vec<String>,
+        again: Option<String>,
+    },
+    Stopped(Vec<String>),
+}
+
+impl Told {
+    /// The buttons of the list in `room`, which nobody presses; `none` is no file.
+    pub(crate) fn pressing(self, room: &Arc<Room>, none: PathBuf) -> Pressing {
+        Pressing {
+            room: Arc::clone(room),
+            clock: Arc::new(Noon),
+            acts: Arc::new(Acts::read(&none, false).expect("the owner does each")),
+            looks: Arc::new(self),
+            acting: Arc::new(Nobody),
+            secrets: Arc::new(Nobody),
+            busy: Busy::default(),
+        }
+    }
+}
+
+impl Looks for Told {
+    fn look(&self, act: &Act) -> Result<Look, Refusal> {
+        match self {
+            Told::Nothing => Err(Refusal::new("GitHub gave no answer")),
+            Told::Ready { more, notes, again } => {
+                let shown = Shown::of(act.clone(), more.clone(), notes.clone(), again.clone());
+                Ok(Look::Ready(Box::new(shown)))
+            }
+            Told::Stopped(why) => Ok(Look::Stopped(why.clone())),
+        }
+    }
+
+    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
+        self.look(act)
+    }
+}
+
+/// A clock that stands still.
+struct Noon;
+
+impl Clock for Noon {
+    fn now(&self) -> Timestamp {
+        "2026-12-18T12:00:00Z".parse().expect("a time")
+    }
+}
+
+/// Starts no act, and knows no credential.
+struct Nobody;
+
+impl Acting for Nobody {
+    fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
+        panic!("nobody presses")
+    }
+
+    fn start(&self, _: &Act, _: &Doer, _: &Before) -> Seen {
+        panic!("nobody presses")
+    }
+
+    fn seen(&self, _: &Act, _: &Before, _: Option<&str>) -> Seen {
+        panic!("nobody presses")
+    }
+}
+
+impl Secrets for Nobody {
+    fn secret(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Item 1, whose button gives an approval.
+fn button() -> Awaited {
+    let act = Act::Approve {
+        pr: "https://github.com/acme/shop/pull/9".parse().expect("a pull request"),
+        head: HEAD.parse().expect("a commit"),
+    };
+    Awaited {
+        button: Some(act),
+        ..item(1, "Approve the shop")
+    }
+}
+
+/// What the page says where GitHub tells `told` of the button.
+fn waits(told: Told) -> OnOwner {
+    Page::open().waits_with(vec![button()], told)
+}
+
+/// Where the button of the one item stands.
+fn stand(told: Told) -> WaitingStand {
+    let waits = waits(told);
+    let [item] = waits.items.as_slice() else {
+        panic!("one item: {waits:?}");
+    };
+    item.stand.clone().expect("a button")
+}
+
+/// A merge that shows `more`, `notes` and `again`.
+fn ready(more: &[(&str, &str)], notes: &[&str], again: Option<&str>) -> Told {
+    Told::Ready {
+        more: more.iter().map(|(name, text)| ShownPart::new(*name, text)).collect(),
+        notes: notes.iter().map(|note| (*note).to_owned()).collect(),
+        again: again.map(str::to_owned),
+    }
+}
+
+fn texts<'l>(lines: impl IntoIterator<Item = &'l Line>) -> Vec<&'l str> {
+    lines.into_iter().map(Line::as_str).collect()
+}
+
+/// Break: leave out a fact, a note or the second question, and the owner presses what the page never said.
+#[test]
+fn a_button_says_all_that_its_press_does() {
+    let told = ready(
+        &[("Opened by", "ada"), ("Text", "")],
+        &["No reviewer approved this commit."],
+        Some("It goes live at once. Approve it?"),
+    );
+    let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(told) else {
+        panic!("it can be pressed");
+    };
+    assert_eq!(shown.words.as_str(), "Approve");
+    let facts: Vec<(&str, &str)> = shown
+        .facts
+        .iter()
+        .map(|fact| (fact.name.as_str(), fact.text.as_str()))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("Pull request", "https://github.com/acme/shop/pull/9"),
+            ("Commit", HEAD),
+            ("Opened by", "ada"),
+            ("Text", "empty"),
+        ]
+    );
+    assert_eq!(texts(&shown.notes), ["No reviewer approved this commit."]);
+    assert_eq!(
+        shown.again.as_ref().map(Line::as_str),
+        Some("It goes live at once. Approve it?")
+    );
+}
+
+/// Break: shorten a text of a button as the page shortens others, and the mark says that the owner read its end.
+#[test]
+fn no_text_of_a_button_is_shortened() {
+    let text = "Sunday deliveries. ".repeat(50);
+    let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(ready(&[("Text", &text)], &[&text], None)) else {
+        panic!("it can be pressed");
+    };
+    let facts = shown.facts.iter().filter(|fact| fact.name.as_str() == "Text");
+    let facts: Vec<&str> = facts.map(|fact| fact.text.as_str()).collect();
+    assert_eq!(facts.join(" "), text.trim_end());
+    assert_eq!(texts(&shown.notes).join(" "), text.trim_end());
+
+    let long = stand(ready(&[], &[], Some(&text)));
+    let WaitingStand::Stopped { why } = long else {
+        panic!("a second question that does not fit takes no press: {long:?}");
+    };
+    assert!(why[0].as_str().contains("too long"), "{why:?}");
+}
+
+/// Break: judge the item's own words alone, and what GitHub says of its button names what the page never shows.
+#[test]
+fn a_button_that_names_what_stays_out_takes_its_item_out() {
+    for told in [
+        ready(&[("Title", "Prices of T-0008")], &[], None),
+        ready(&[], &["T-0008 asked for changes."], None),
+        Told::Stopped(vec!["T-0008 is not merged.".to_owned()]),
+    ] {
+        let waits = waits(told);
+        assert_eq!((waits.items.len(), waits.hidden), (0, 1));
+    }
+}
+
+/// Break: leave the field out without an answer, and the page draws an item with a button like one without.
+#[test]
+fn a_button_nobody_has_read_yet_says_so_and_an_item_without_one_has_none() {
+    let waits = Page::open().waits_with(vec![button(), item(2, "Pick a name")], Told::Nothing);
+    let stands: Vec<Option<WaitingStand>> = waits.items.into_iter().map(|item| item.stand).collect();
+    assert_eq!(stands, [Some(WaitingStand::Unread), None]);
+
+    let why = |stand: WaitingStand| match stand {
+        WaitingStand::Stopped { why } => texts(&why).join(" "),
+        stand => panic!("it can't be pressed: {stand:?}"),
+    };
+    let told = Told::Stopped(vec!["A check is red.".to_owned(), "A review is owed.".to_owned()]);
+    assert_eq!(why(stand(told)), "A check is red. A review is owed.");
+}

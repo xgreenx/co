@@ -196,6 +196,13 @@ impl Shown {
         }
     }
 
+    /// Each text of it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
+        let rest = self.notes.iter().chain(&self.again).map(String::as_str);
+        [self.words.as_str()].into_iter().chain(facts).chain(rest)
+    }
+
     /// What an owner who read `read` has not read of this: a fact, a note or a second question that was not there. The
     /// parts of the act itself are left out, since a step of an act is told apart from the whole.
     pub fn unread(&self, read: &Shown) -> Vec<String> {
@@ -323,4 +330,21 @@ pub enum Stand {
         /// The page on GitHub to look at.
         link: String,
     },
+}
+
+impl Stand {
+    /// Each text of it, the links among them.
+    pub fn texts(&self) -> Vec<&str> {
+        match self {
+            Stand::Ready(ready) => ready.shown.texts().collect(),
+            Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
+            Stand::Listed { .. } => Vec::new(),
+            Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),
+            Stand::Done { link, .. } | Stand::Unanswered { link, .. } => vec![link],
+            Stand::Failed { why, link, next, .. } => {
+                let next = next.iter().flat_map(|next| next.shown.texts());
+                [why.as_str()].into_iter().chain(link.as_deref()).chain(next).collect()
+            }
+        }
+    }
 }

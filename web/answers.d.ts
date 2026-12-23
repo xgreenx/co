@@ -108,11 +108,13 @@ export interface Item {
   link?: string
   details?: Details
   /** Where its button stands; none for an item that no press ends. */
-  stand?: Stand | null
+  stand: Stand | null
 }
 
 /** Where a button stands. */
 export type Stand =
+  /** GitHub has not said yet, or not for long. */
+  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
@@ -134,7 +136,7 @@ export interface Ready {
 export interface Shown {
   /** The button's words. */
   words: string
-  /** Every part of what the press does. */
+  /** Every part of what the press does. A long one goes on in the next of the same name. */
   facts: { name: string; text: string }[]
   /** What still has to be read, as a red check. */
   notes: string[]

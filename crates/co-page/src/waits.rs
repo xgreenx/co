@@ -7,13 +7,19 @@ use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, Hold};
 use co_core::{At, Blocker, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
 use co_messages::awaited::{Item, Link};
+use co_messages::button::Stand;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
+use co_messages::msg::buttons::{KeptButtons, LastStand};
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
 use crate::reader::{Reader, repos};
+
+pub mod button;
+
+use button::WaitingStand;
 
 /// `page.waits`: the items of the owner's list and the open blockers to the owner.
 pub struct WaitsRoute;
@@ -57,6 +63,8 @@ pub struct WaitingItem {
     /// What the owner needs to decide on it; none on an item older than the details.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<WaitingDetails>,
+    /// Where its button stands; none for an item without one.
+    pub stand: Option<WaitingStand>,
 }
 
 /// An open blocker to the owner.
@@ -144,6 +152,8 @@ pub enum WaitingHold {
 pub struct OwnerWaits {
     /// The mailroom that holds the owner's list.
     pub room: Arc<Room>,
+    /// Where the items' buttons stand.
+    pub buttons: Arc<KeptButtons>,
     /// The tasks and the members.
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
@@ -158,8 +168,16 @@ impl Serves for OwnerWaits {
     fn serve(&self, (): ()) -> Result<OnOwner, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let awaited: Vec<Awaited> = self.room.read(|mailroom| mailroom.awaited_items().cloned().collect());
+        // Outside a read of the staff, as each looks into the mailroom.
+        let awaited: Vec<(Awaited, Option<LastStand>)> = awaited
+            .into_iter()
+            .map(|item| {
+                let stand = self.buttons.stand(&Item::from(&item));
+                (item, stand)
+            })
+            .collect();
         self.staff.read(|index, _| {
-            let items = awaited.iter().map(|item| {
+            let items = awaited.iter().map(|(item, stand)| {
                 let named = item.details.as_ref().and_then(|details| details.task.as_ref());
                 let task = named.and_then(|id| index.tasks().find(|task| task.id == id.as_str()));
                 // A bare `#7` may be a pull request of any repository where no task that reads says which.
@@ -167,7 +185,7 @@ impl Serves for OwnerWaits {
                     Some(task) => repos(task),
                     None => index.tasks().flat_map(repos).collect(),
                 };
-                reader.awaited(item, repos)
+                reader.awaited(item, stand.as_ref(), repos)
             });
             let (items, hidden_items) = shown(items);
             let (blockers, hidden_blockers) = shown(index.open().flat_map(|task| reader.to_owner(task)));
@@ -210,8 +228,9 @@ impl Reader {
         }
     }
 
-    /// `item`, whose bare `#7` is a pull request of one of `repos` or of what it links.
-    fn awaited(&self, item: &Awaited, mut repos: Vec<Repo>) -> Result<WaitingItem, Held> {
+    /// `item`, whose button stands at `stand`. A bare `#7` is a pull request of one of `repos`, of what it links or of
+    /// what its button is about.
+    fn awaited(&self, item: &Awaited, stand: Option<&LastStand>, mut repos: Vec<Repo>) -> Result<WaitingItem, Held> {
         let by = self.member(&item.by);
         let link = Item::from(item).link;
         let linked = link.as_ref().map(Link::to_string);
@@ -219,11 +238,17 @@ impl Reader {
             Link::PullRequest(pr) => pr.repo.clone(),
             Link::Run(run) => run.repo.clone(),
         }));
+        repos.extend(item.button.as_ref().map(|act| act.repo().clone()));
+        let read = stand.and_then(|stand| match stand {
+            LastStand::Read(stand) => Some(stand),
+            LastStand::Unread => None,
+        });
         let texts = [item.what.as_str(), item.recommend.as_str()]
             .into_iter()
             .chain(linked.as_deref())
             .chain(by.as_ref().map(MemberName::as_str))
-            .chain(item.details.iter().flat_map(Details::texts));
+            .chain(item.details.iter().flat_map(Details::texts))
+            .chain(read.into_iter().flat_map(Stand::texts));
         self.nameless(texts, &repos)?;
         let details = item.details.as_ref().map(|details| self.details(details, &repos));
         Ok(WaitingItem {
@@ -234,6 +259,7 @@ impl Reader {
             link,
             since: item.at,
             details: details.transpose()?,
+            stand: stand.map(|stand| self.stand(stand, &repos)).transpose()?,
         })
     }
 
