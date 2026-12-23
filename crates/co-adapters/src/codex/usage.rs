@@ -142,6 +142,7 @@ impl ServerUsage {
     }
 
     /// One request as a line of the server's stdin.
+    #[expect(clippy::expect_used, reason = "strings and numbers always serialize")]
     fn line<P: Serialize>(id: Option<u32>, method: &str, params: Option<P>) -> String {
         serde_json::to_string(&Request { id, method, params }).expect("a request of strings and numbers serializes")
     }
