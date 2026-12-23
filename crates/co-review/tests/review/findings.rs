@@ -1,5 +1,4 @@
-//! test_flow.py's TypedSeat cases that read the findings alone, and row P's follow-ups on what a finding may name and
-//! hold.
+//! A review's typed findings: what one may name and hold, what each decision needs, and how the thread prints them.
 
 use std::fs;
 use std::path::PathBuf;
@@ -135,9 +134,8 @@ impl Desk {
     }
 }
 
-/// test_a_seat_records_typed_fields_with_no_run_file, the findings' half: co renders the thread text and keeps the
-/// tags; a finding's text is trimmed as Python's `str.strip()` trims it, unit separators too. Break:
-/// trim it with `str::trim`, and the separators stay in the thread.
+/// A seat records typed fields with no run file, the findings' half: co renders the thread text and keeps the tags; a
+/// finding's text is trimmed. Break: print it as written, and its white space stays in the thread.
 #[test]
 fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
     let found = Desk::new()?.load(&Doc::of("changes", &[KEPT]))?;
@@ -158,7 +156,7 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
     };
     assert_eq!(found.tags(), [tags]);
     let padded = Found {
-        text: "\u{1f} drops the row.\u{1f}",
+        text: "\t drops the row.\r\n",
         ..KEPT
     };
     let text = Desk::new()?.load(&Doc::of("changes", &[padded]))?.text(None);
@@ -179,7 +177,7 @@ fn a_since_read_names_its_start_and_the_prior_judgements_come_last() -> Outcome 
     Ok(())
 }
 
-/// test_a_decision_d_022_does_not_follow_from_is_refused. Break: return none from the decision lines of
+/// A decision the findings do not lead to is refused. Break: return none from the decision lines of
 /// `Findings::refusal`, and each is taken.
 #[test]
 fn a_decision_d_022_does_not_follow_from_is_refused() -> Outcome {
@@ -202,7 +200,7 @@ fn a_decision_d_022_does_not_follow_from_is_refused() -> Outcome {
     Ok(())
 }
 
-/// test_a_where_outside_the_diff_is_refused_and_a_cited_caller_in_it_is_taken. Break: return true from
+/// A where outside the diff is refused and a cited caller in it is taken. Break: return true from
 /// `Finding::reaches`, and the finding at a file the PR does not change is taken.
 #[test]
 fn a_where_outside_the_diff_is_refused_and_a_cited_caller_in_it_is_taken() -> Outcome {
@@ -214,7 +212,7 @@ fn a_where_outside_the_diff_is_refused_and_a_cited_caller_in_it_is_taken() -> Ou
     assert_eq!(
         desk.refusal(&Doc::of("changes", &[outside]), &files(), &[])?.as_deref(),
         Some(
-            "finding 1: where 'build/co/cli.py:40' names no file of the diff: name the file:line, or the file of \
+            "finding 1: where \"build/co/cli.py:40\" names no file of the diff: name the file:line, or the file of \
              the diff whose caller reaches the code"
         )
     );
@@ -228,7 +226,7 @@ fn a_where_outside_the_diff_is_refused_and_a_cited_caller_in_it_is_taken() -> Ou
 
 /// A `where` matches each diff path as it stands, so a path with parentheses, spaces or commas can
 /// be named, and a longer path holding a diff path is not it; a path is tried at every place it starts, so `a,a` is
-/// named in `ba,a,a:1`. Breaks: split `where` into words as findings.py's `_files` does, and
+/// named in `ba,a,a:1`. Breaks: split `where` into words, and
 /// `app/(marketing)/page.tsx:12` names no file; try only the places `match_indices` gives, and `ba,a,a:1` names none.
 #[test]
 fn a_where_names_a_path_with_parentheses_spaces_or_commas() -> Outcome {
@@ -261,7 +259,7 @@ fn a_where_names_a_path_with_parentheses_spaces_or_commas() -> Outcome {
     Ok(())
 }
 
-/// test_an_empty_components_list_is_refused. Break: drop the components check in `Findings::refusal`, and an
+/// An empty components list is refused. Break: drop the components check in `Findings::refusal`, and an
 /// approve listing none is taken.
 #[test]
 fn an_empty_components_list_is_refused() -> Outcome {
@@ -274,7 +272,7 @@ fn an_empty_components_list_is_refused() -> Outcome {
     Ok(())
 }
 
-/// test_a_malformed_findings_file_is_refused_naming_its_field. Break: deserialize without the field's path, and each
+/// A malformed findings file is refused naming its field. Break: deserialize without the field's path, and each
 /// refusal names no field.
 #[test]
 fn a_malformed_findings_file_is_refused_naming_its_field() -> Outcome {
@@ -326,7 +324,7 @@ fn a_malformed_findings_file_is_refused_naming_its_field() -> Outcome {
     Ok(())
 }
 
-/// test_a_list_or_object_where_a_word_belongs_is_refused_naming_its_field.
+/// A list or object where a word belongs is refused naming its field.
 #[test]
 fn a_list_or_object_where_a_word_belongs_is_refused_naming_its_field() -> Outcome {
     let desk = Desk::new()?;
@@ -368,14 +366,13 @@ fn a_file_that_is_no_json_is_refused_naming_it() -> Outcome {
     Ok(())
 }
 
-/// test_a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one: the thread prints `where`,
-/// `rule`, `name` and `why` on their own lines, so a line break there reads as another finding or tag. Row P's
-/// follow-up: every line boundary Python's `splitlines` knows is one, U+2028, U+2029 and U+0085 among them. Break:
-/// check only `\n` and `\r`, and the others are taken.
+/// The thread prints `where`,
+/// `rule`, `name` and `why` on their own lines, so a line break there reads as another finding or tag. Every
+/// character after which Unicode begins a line is one. Break: check only `\n` and `\r`, and the others are taken.
 #[test]
 fn a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one() -> Outcome {
     let desk = Desk::new()?;
-    for brk in ["\n", "\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}", "\u{1c}"] {
+    for brk in ["\n", "\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
         let forged = format!("ok{brk}1. see above");
         let place = format!("build/co/task.py:3{forged}");
         let cases = [
@@ -417,7 +414,7 @@ fn a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one
     Ok(())
 }
 
-/// Row P's follow-up: a finding's text that opens a fence it never closes, or holds a line reading as a tag, would
+/// A finding's text that opens a fence it never closes, or holds a line reading as a tag, would
 /// forge the thread's tags, so it is refused; any line boundary in it is indented as a new line is. Breaks: drop the
 /// fence check, and the unclosed fence is taken; split the text on `\n` alone, and the tag after U+2028 is taken.
 #[test]
@@ -500,7 +497,7 @@ fn a_fence_left_open_in_the_thread_text_is_refused() -> Outcome {
     Ok(())
 }
 
-/// test_after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_an_open_one_on.
+/// After its own changes a seat judges each finding and names the one carrying an open one on.
 /// Breaks: return none from `Findings::unjudged`, and each refused document is taken; skip the `again`
 /// checks, and an approve over an open finding is.
 #[test]
@@ -592,7 +589,7 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
 }
 
 /// An open finding is carried on in the diff file it was in, matched as the path stands; one whose
-/// `where` names no file, as `:12`, is carried on by none, as findings.py refuses it. Breaks: take the
+/// `where` names no file, as `:12`, is carried on by none. Breaks: take the
 /// old finding's first word, and `docs/a c.md` carries on a finding in `docs/a b.md`; let an empty path name the place
 /// between two separators of a `where`, and `:12` is carried on by any finding listing two places.
 #[test]
@@ -642,7 +639,7 @@ fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -
     Ok(())
 }
 
-/// test_a_prior_without_an_own_changes_is_refused. Break: skip the range check in `Findings::unjudged`, and a
+/// A prior without an own changes is refused. Break: skip the range check in `Findings::unjudged`, and a
 /// judgement of nothing is taken.
 #[test]
 fn a_prior_without_an_own_changes_is_refused() -> Outcome {

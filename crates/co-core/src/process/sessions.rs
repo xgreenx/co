@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use super::{Pid, SessionRecord, SessionRecords, lstart};
-use crate::At;
+use crate::{At, Home};
 
 /// The session records read at one moment, live or not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -152,6 +152,11 @@ impl Presence {
 }
 
 impl Wakes {
+    /// The folder the wakes of the ringer under `home` print into, `ring-wakes` in the watcher's.
+    pub fn of(home: &Home) -> Wakes {
+        Wakes(home.watcher().join("ring-wakes"))
+    }
+
     /// When the member's last wake ended, by its result file's time; none for one never woken or whose last wake
     /// failed, which answered none of its messages. An empty result is a wake still running.
     pub fn woken_at(&self, member: &str) -> Option<At> {

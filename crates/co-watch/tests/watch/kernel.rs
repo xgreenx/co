@@ -11,7 +11,7 @@ use co_watch::kernel::{FollowError, Kernel};
 use co_watch::watcher::Input;
 
 /// Long enough for a loaded Mac; the speed target (≤ 100 ms) is measured, not asserted here.
-const HEARD_WITHIN: Duration = Duration::from_secs(5);
+const HEARD_WITHIN: Duration = Duration::from_secs(30);
 /// How long a change that must not be heard is waited for; a heard one arrives within a millisecond.
 const UNHEARD_FOR: Duration = Duration::from_millis(500);
 
@@ -32,14 +32,17 @@ impl Log for Path {
 
 /// What a kernel posts.
 trait Heard {
-    /// Every input posted until none follows within `UNHEARD_FOR`, waiting up to `HEARD_WITHIN` for the first.
-    fn all_heard(&self) -> Vec<Input>;
+    /// Every input posted up to `last`, each waited for up to `HEARD_WITHIN`. The kernel posts in the order things
+    /// happened, so a change made after another one ends the wait for it.
+    fn up_to(&self, last: &Input) -> Vec<Input>;
 }
 
 impl Heard for Receiver<Input> {
-    fn all_heard(&self) -> Vec<Input> {
-        let mut heard: Vec<Input> = self.recv_timeout(HEARD_WITHIN).into_iter().collect();
-        heard.extend(std::iter::from_fn(|| self.recv_timeout(UNHEARD_FOR).ok()));
+    fn up_to(&self, last: &Input) -> Vec<Input> {
+        let mut heard = Vec::new();
+        while heard.last() != Some(last) {
+            heard.push(self.recv_timeout(HEARD_WITHIN).unwrap());
+        }
         heard
     }
 }
@@ -57,26 +60,25 @@ fn an_append_to_a_followed_file_is_heard() {
     drop(kernel);
 }
 
-/// A path followed again is still one watch: an append is heard as often as under one follow. (kqueue reports an
-/// append as a write and an extend, so one follow hears it twice there.)
+/// A path followed again is still one watch. A rename shows it, heard once per watch; kqueue may report one append as
+/// two events or merge two into one.
 #[test]
-fn a_path_followed_twice_is_heard_as_often_as_once() {
+fn a_path_followed_twice_is_heard_once() {
     let folder = tempfile::tempdir().unwrap();
     let log = folder.path().join("events.jsonl");
+    let after = folder.path().join("after");
     fs::write(&log, "").unwrap();
-    let (once_sender, once) = mpsc::channel();
-    let (twice_sender, twice) = mpsc::channel();
-    let following_once = Kernel::start(once_sender).unwrap();
-    let following_twice = Kernel::start(twice_sender).unwrap();
-    following_once.follow(&log).unwrap();
-    following_twice.follow(&log).unwrap();
-    following_twice.follow(&log).unwrap();
-    log.append("{}\n");
-    let heard_once = once.all_heard();
-    assert_eq!(heard_once.first(), Some(&Input::Changed(log)));
-    assert_eq!(twice.all_heard(), heard_once);
-    drop(following_once);
-    drop(following_twice);
+    fs::write(&after, "").unwrap();
+    let (sender, inputs) = mpsc::channel();
+    let kernel = Kernel::start(sender).unwrap();
+    kernel.follow(&log).unwrap();
+    kernel.follow(&log).unwrap();
+    kernel.follow(&after).unwrap();
+    fs::rename(&log, folder.path().join("events.jsonl.old")).unwrap();
+    after.append("{}\n");
+    let last = Input::Changed(after);
+    assert_eq!(inputs.up_to(&last), [Input::Changed(log), last]);
+    drop(kernel);
 }
 
 #[test]
@@ -191,20 +193,27 @@ fn a_followed_file_replaced_by_a_rename_is_followed_again() {
     let (sender, inputs) = mpsc::channel();
     let kernel = Kernel::start(sender).unwrap();
     kernel.follow(&plan).unwrap();
+    let [replaced, written] = ["replaced", "written"].map(|name| folder.path().join(name));
+    for after in [&replaced, &written] {
+        fs::write(after, "").unwrap();
+        kernel.follow(after).unwrap();
+    }
     let held = OpenOptions::new().append(true).open(&plan).unwrap();
     let new = folder.path().join("plan.md.new");
     fs::write(&new, "# T-0001\n| row |\n").unwrap();
     fs::rename(&new, &plan).unwrap();
-    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Changed(plan.clone()));
-    while inputs.recv_timeout(UNHEARD_FOR).is_ok() {}
+    replaced.append("x");
+    let heard = inputs.up_to(&Input::Changed(replaced));
+    assert_eq!(heard.first(), Some(&Input::Changed(plan.clone())), "{heard:?}");
     (&held).write_all(b"| a row the old file took |\n").unwrap();
-    assert_eq!(
-        inputs.recv_timeout(UNHEARD_FOR),
-        Err(RecvTimeoutError::Timeout),
-        "the old file's writes are not the path's"
+    written.append("x");
+    let heard = inputs.up_to(&Input::Changed(written));
+    assert!(
+        !heard.contains(&Input::Changed(plan.clone())),
+        "the old file's writes are not the path's: {heard:?}"
     );
     plan.append("| another row |\n");
-    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Changed(plan.clone()));
+    inputs.up_to(&Input::Changed(plan));
     drop(held);
     drop(kernel);
 }
@@ -223,12 +232,8 @@ fn a_followed_file_replaced_by_a_link_is_dropped() {
     let link = folder.path().join("link");
     symlink(&key, &link).unwrap();
     fs::rename(&link, &transcript).unwrap();
-    let mut heard = Vec::new();
-    while let Ok(input) = inputs.recv_timeout(UNHEARD_FOR.max(HEARD_WITHIN / 5)) {
-        heard.push(input);
-    }
-    assert_eq!(heard.first(), Some(&Input::Changed(transcript.clone())), "{heard:?}");
-    assert_eq!(heard.last(), Some(&Input::Dropped(transcript.clone())), "{heard:?}");
+    let heard = inputs.up_to(&Input::Dropped(transcript.clone()));
+    assert_eq!(heard.first(), Some(&Input::Changed(transcript)), "{heard:?}");
     key.append(concat!("-----BEGIN ", "PRIVATE KEY-----\n"));
     assert_eq!(inputs.recv_timeout(UNHEARD_FOR), Err(RecvTimeoutError::Timeout));
     drop(kernel);

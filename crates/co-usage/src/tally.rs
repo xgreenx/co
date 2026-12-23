@@ -53,7 +53,7 @@ impl Places {
     /// The places of a daemon with `home`, its main checkout `main`, its mailroom `messages` and its state folder.
     pub fn of(home: &Home, main: &Path, messages: PathBuf, state: &Path) -> Places {
         Places {
-            projects: home.path().join(".claude").join("projects"),
+            projects: home.claude_projects(),
             sessions: SessionRecords(home.claude_sessions()),
             harness: home.launchers(),
             jobs: Jobs::of(state),

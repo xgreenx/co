@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Row, TaskId};
+use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Repo, Row, TaskId};
 use co_github::{ByPr, GitHub};
 use co_messages::queue::Item;
 use co_store::roster::{Roster, RosterError};
@@ -305,10 +305,10 @@ impl<'r> Merging<'r> {
     /// merges by rebase alone, as the gate's merge method does: elsewhere a merge commit or a squash lands it, and so
     /// it does where the methods do not read.
     fn methods(&mut self, github: &dyn GitHub) {
-        let mut alone: BTreeMap<String, bool> = BTreeMap::new();
+        let mut alone: BTreeMap<Repo, bool> = BTreeMap::new();
         for (pr, state) in self.states.iter_mut().filter(|(_, state)| !state.rebaseable) {
-            let repo = pr.repo.as_str();
-            let rebase_alone = *alone.entry(repo.to_owned()).or_insert_with(|| {
+            let repo = &pr.repo;
+            let rebase_alone = *alone.entry(repo.clone()).or_insert_with(|| {
                 github
                     .merge_methods(repo)
                     .inspect_err(|error| {

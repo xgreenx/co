@@ -16,7 +16,7 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::store::repository;
+use co_fixtures::store::{command, repository};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
 use co_fixtures::{Prepared, Suite};
 use co_fixtures::{account, name};
@@ -41,7 +41,7 @@ const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// The PR's thread file.
 const THREAD: &str = concat!("threads/", account!(), "-", name!(), "-9.md");
 
-/// Python's `TaskCase` with the seats `reviews.toml` lists: the staffed task, the build and its config.
+/// A task with the seats `reviews.toml` lists staffed, the build and its config.
 struct Bench {
     folder: TaskFolder,
     build: Build,
@@ -170,7 +170,7 @@ impl Bench {
         Live::read(&self.github, &self.config, &pr(), Some(sha))
     }
 
-    /// `co verdict` by `key` with `asked`, GitHub answering for its sha, as test_flow.py's `cli.run` records it.
+    /// `co verdict` by `key` with `asked`, GitHub answering for its sha.
     fn verdict(&self, key: &str, asked: Judgment<'_>) -> Result<Task, CompanyError> {
         let live = asked.sha.and_then(|sha| self.live(sha));
         self.co(key).verdict(&Judgment {
@@ -454,7 +454,7 @@ fn a_where_outside_the_diff_is_refused() -> Outcome {
     );
     assert!(
         done.refused()
-            .contains("finding 1: where 'build/co/cli.py:40' names no file of the diff")
+            .contains("finding 1: where \"build/co/cli.py:40\" names no file of the diff")
     );
     Ok(())
 }
@@ -1192,7 +1192,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
 #[test]
 fn a_verdict_names_a_full_sha() -> Outcome {
     let bench = Bench::seated(&[])?;
-    for sha in [None, Some("abc"), Some("A".repeat(40).leak() as &str)] {
+    for sha in [None, Some("abc"), Some("g".repeat(40).leak() as &str)] {
         let done = bench.co("peer").verdict(&Judgment {
             decision: Some(Decision::Changes),
             sha,
@@ -1520,22 +1520,13 @@ fn every_path_prints_as_the_tree_names_it() -> Outcome {
     ];
     for path in paths {
         let entry = OsString::from_vec([b"100644,", blob.as_bytes(), b",", path].concat());
-        let added = Command::new("git")
-            .current_dir(&clone.path)
+        let added = command(&clone.path)
             .args(["update-index", "--add", "--cacheinfo"])
             .arg(entry)
             .status()?;
         assert!(added.success(), "{}", String::from_utf8_lossy(path));
     }
-    clone.path.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-qm",
-        "paths the copy cannot hold",
-    ])?;
+    clone.path.git(&["commit", "-qm", "paths the copy cannot hold"])?;
     let head = clone.path.git(&["rev-parse", "HEAD"])?;
     clone.heads.push(head);
     let printed = clone.diff("peer", false, None)?;

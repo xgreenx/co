@@ -1,8 +1,47 @@
 //! A `gh` or `git` run through co-core's runner, its output read as text and its failure named by its command line.
 
-use co_core::{Command, CommandRunner};
+use std::iter;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use co_core::{Command, CommandRunner, Env, System};
 
 use crate::github::error::GitHubError;
+
+/// How long one `gh` or `git` call may take.
+const DEADLINE: Duration = Duration::from_secs(20);
+
+/// A program `co` reads through, each call bounded by its deadline.
+pub(crate) struct Tool {
+    program: PathBuf,
+    pub(crate) env: Env,
+    pub(crate) process: System,
+    deadline: Duration,
+}
+
+impl Tool {
+    /// The program at this path, each call bounded by [`DEADLINE`].
+    pub(crate) fn new(program: impl Into<PathBuf>) -> Tool {
+        Tool {
+            program: program.into(),
+            env: Env::current().real(),
+            process: System::default(),
+            deadline: DEADLINE,
+        }
+    }
+
+    /// The same, with each call bounded by `deadline` instead.
+    pub(crate) fn with_deadline(self, deadline: Duration) -> Tool {
+        Tool { deadline, ..self }
+    }
+
+    /// `program <args>` on the PATH without the company's shims, which would judge co's own calls again.
+    pub(crate) fn command(&self, args: &[&str]) -> Command<'_> {
+        let program = self.program.to_string_lossy().into_owned();
+        let argv = iter::once(program).chain(args.iter().map(|a| (*a).to_owned()));
+        Command::new(argv, self.deadline).env(self.env.clone())
+    }
+}
 
 /// How a command ended: its exit code (None when a signal ended it) and what it printed.
 #[derive(Debug)]

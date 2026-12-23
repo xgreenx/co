@@ -25,6 +25,8 @@ pub struct Charge {
     pub battery: bool,
     /// The battery's percent; none on a Mac without one.
     pub percent: Option<u8>,
+    /// How many minutes until it is empty, or full while it charges; none while macOS has no estimate.
+    pub minutes: Option<u32>,
 }
 
 /// `pmset -g batt` names no source.
@@ -35,38 +37,84 @@ pub struct NoSource(String);
 impl FromStr for Charge {
     type Err = NoSource;
 
-    /// Reads what `pmset -g batt` prints: `Now drawing from '<source>'`, then a line for each battery with its percent.
+    /// Reads what `pmset -g batt` prints: `Now drawing from '<source>'`, then a line for each battery with its percent
+    /// and its `<hours>:<minutes> remaining`.
     fn from_str(text: &str) -> Result<Charge, NoSource> {
         let source = text.split('\'').nth(1).ok_or_else(|| NoSource(text.to_owned()))?;
+        let remaining = text.split_once(" remaining").and_then(|(before, _)| {
+            let (hours, minutes) = before.split_whitespace().next_back()?.split_once(':')?;
+            Some(hours.parse::<u32>().ok()? * 60 + minutes.parse::<u32>().ok()?)
+        });
         Ok(Charge {
             battery: source != "AC Power",
             percent: text
                 .split_whitespace()
                 .find_map(|word| word.strip_suffix("%;")?.parse().ok()),
+            minutes: remaining,
         })
     }
 }
 
 /// How far the battery is down when a message goes out, from the first to the last.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Level {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Level {
     /// The Mac runs on it.
     Battery,
+    /// 50% is left.
+    Half,
     /// 30% is left.
     Low,
     /// 10% is left.
     Lower,
 }
 
-impl Level {
-    /// The level `charge` is at; none with power.
-    fn of(charge: Charge) -> Option<Level> {
-        charge.battery.then_some(match charge.percent {
+/// The time since which the Mac runs on its battery, and what the battery holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outage {
+    /// When a pass first found it without power, which tells one outage from the next.
+    pub since: Timestamp,
+    /// The lowest percent read since; none for a battery that gives none.
+    pub percent: Option<u8>,
+    /// How many minutes it lasts by the last reading; none while macOS has no estimate.
+    pub minutes: Option<u32>,
+}
+
+impl Outage {
+    /// The outage `charge` shows at `now`, `before` the one that stood; none with power.
+    fn of(charge: Charge, before: Option<Outage>, now: Timestamp) -> Option<Outage> {
+        charge.battery.then(|| Outage {
+            since: before.map_or(now, |outage| outage.since),
+            percent: before
+                .and_then(|outage| outage.percent)
+                .into_iter()
+                .chain(charge.percent)
+                .min(),
+            minutes: charge.minutes,
+        })
+    }
+
+    /// The level it is at.
+    fn level(self) -> Level {
+        match self.percent {
             Some(..=10) => Level::Lower,
             Some(..=30) => Level::Low,
+            Some(..=50) => Level::Half,
             _ => Level::Battery,
-        })
+        }
+    }
+}
+
+/// What is left, as a sentence.
+impl Display for Outage {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.percent {
+            Some(percent) => write!(f, "{percent}% is left")?,
+            None => write!(f, "What is left is not known")?,
+        }
+        match self.minutes {
+            Some(minutes) => write!(f, ", about {}:{:02} h.", minutes / 60, minutes % 60),
+            None => write!(f, "."),
+        }
     }
 }
 
@@ -132,9 +180,9 @@ pub struct Power<S> {
 /// What the power duty keeps between passes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PowerTold {
-    /// The last level told since the Mac had power.
+    /// The outage that stands; none with power.
     #[serde(default)]
-    pub level: Option<Level>,
+    pub outage: Option<Outage>,
 }
 
 impl<S: Supply> Duty for Power<S> {
@@ -151,19 +199,15 @@ impl<S: Supply> Duty for Power<S> {
         self.supply.news().map(Some)
     }
 
-    fn pass(&mut self, told: &mut PowerTold, _: Timestamp) -> Result<Vec<Tell>, S::Error> {
+    fn pass(&mut self, told: &mut PowerTold, now: Timestamp) -> Result<Vec<Tell>, S::Error> {
         let charge = self.supply.charge()?;
-        let text = match Level::of(charge) {
-            None if told.level.is_some() => {
-                told.level = None;
-                format!("**The Mac has power again{charge}.**")
-            }
-            level if level > told.level => {
-                told.level = level;
-                format!(
-                    "**The Mac runs on its battery{charge}.** It goes off when that is empty: plug it in, or hold builds and test runs."
-                )
-            }
+        let before = told.outage;
+        told.outage = Outage::of(charge, before, now);
+        let text = match (before.map(Outage::level), told.outage.map(Outage::level)) {
+            (Some(_), None) => format!("**The Mac has power again{charge}.**"),
+            (before, level) if level > before => format!(
+                "**The Mac runs on its battery{charge}.** It goes off when that is empty: plug it in, or hold builds and test runs."
+            ),
             _ => return Ok(Vec::new()),
         };
         Ok([MANAGER, TEAM_LEAD]

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use co_core::company::REPOSITORY;
 use co_core::{Approvals, Command, CommandRunner, DecisionId, Env, PullRequestRef, RunError};
-use co_github::{GitHub, GitHubError, Head, PrFile, SearchHit, SearchKind};
+use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
 use co_ledger::decisions::{Decision, Ledger};
 use co_store::store::Store;
@@ -510,10 +510,11 @@ impl World<'_> {
         let path = Self::inside(pull.path.as_deref())?;
         let files = self.github.pr_files(&pull.link)?;
         let mut text = format!("{link} is {state}\n");
-        for PrFile(name, patch) in &files {
+        for file in &files {
+            let name = &file.filename;
             match &path {
                 Some(path) if name == path => {
-                    let patch = patch.as_deref().unwrap_or("(GitHub gives no diff of it)");
+                    let patch = file.patch.as_deref().unwrap_or("(GitHub gives no diff of it)");
                     writeln!(text, "{name}\n{patch}").ok();
                 }
                 Some(_) => {}

@@ -198,13 +198,10 @@ impl<G: GitHub> Watch<G> {
             })
         };
         for row in rows.iter().filter(|row| repo.is_none_or(|repo| row.repo == *repo)) {
-            let issues = self
-                .github
-                .issues(row.repo.as_str(), &row.label, &row.creator)
-                .map_err(|e| {
-                    tracing::warn!(repo = %row.repo, error = %e, "co watch.github: the watched issues were not read");
-                    Untold
-                })?;
+            let issues = self.github.issues(&row.repo, &row.label, &row.creator).map_err(|e| {
+                tracing::warn!(repo = %row.repo, error = %e, "co watch.github: the watched issues were not read");
+                Untold
+            })?;
             let mut untold = Vec::new();
             for issue in issues.iter().rev() {
                 let report = Report { row, issue };

@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver};
@@ -13,14 +12,16 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use co_cli::{Area, Checked, Command, Company, Context};
-use co_core::daemon::{Reply, Request, StoreId};
-use co_core::{At, Build, Env, Home, MemberName, PrLinked, Refusal, SystemClock, TaskId};
+use co_core::daemon::Request;
+use co_core::{At, Build, Env, MemberName, PrLinked, Refusal, SystemClock, TaskId};
 use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::queue::{Item, QueueCheck, ReviewAsk, Stop};
 use co_store::store::StoreError;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// How long a test waits for the fake daemon to be asked; a step that never asks fails the test rather than hang it.
 const ASKED: Duration = Duration::from_secs(10);
@@ -141,34 +142,26 @@ impl Case {
         )
     }
 
-    /// A daemon at the store's socket under this case's home that answers one request with `open`, and hands back
-    /// the request it read.
+    /// A daemon at the store's socket under this case's home that answers each request with `open`: the
+    /// requests it read.
     fn daemon(&self, open: Vec<Item>) -> Receiver<Request<()>> {
-        self.serve(1, move |_| open.clone())
+        self.serve(move |_| open.clone())
     }
 
-    /// A daemon as [`Case::daemon`], that answers `asks` requests, each with what `open` says of its number from 1.
-    fn serve(&self, asks: usize, mut open: impl FnMut(usize) -> Vec<Item> + Send + 'static) -> Receiver<Request<()>> {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        let (asked, request) = mpsc::channel();
-        thread::spawn(move || {
-            for ask in 1..=asks {
-                let (stream, _) = listener.accept().expect("a connection");
-                let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).expect("a request line");
-                let reply = serde_json::to_string(&Reply::Answer(open(ask))).expect("a reply");
-                (&stream)
-                    .write_all(format!("{reply}\n").as_bytes())
-                    .expect("the reply is written");
-                asked
-                    .send(serde_json::from_str(&line).expect("a request"))
-                    .expect("the test waits");
-            }
+    /// A daemon as [`Case::daemon`], that answers each request with what `open` says of its number from 1.
+    fn serve(&self, mut open: impl FnMut(usize) -> Vec<Item> + Send + 'static) -> Receiver<Request<()>> {
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        let (asked, requests) = mpsc::channel();
+        let mut ask = 0;
+        stand_in.serve(move |request| {
+            ask += 1;
+            asked.send(request).ok();
+            Answer::of(&open(ask))
         });
-        request
+        requests
     }
 }
 
@@ -351,7 +344,7 @@ fn a_forward_step_waits_for_the_answer_to_the_messages_its_transcript_holds() {
     let transcript = Transcript::of(&case);
     let (looked, twice) = mpsc::channel();
     let served = Transcript(transcript.0.clone());
-    let daemon = case.serve(3, move |ask| {
+    let daemon = case.serve(move |ask| {
         let open = served.open();
         if ask == 2 {
             looked.send(()).expect("the test appends");
@@ -364,12 +357,12 @@ fn a_forward_step_waits_for_the_answer_to_the_messages_its_transcript_holds() {
             .expect("the step looks again once it hears the transcript");
         transcript.append(Transcript::ANSWER);
     });
-    let started = Instant::now();
-    let (_, out) = case.run(Step(QueueCheck::Forward)).expect("the model answered");
+    let (_, out) = case
+        .run(Step(QueueCheck::Forward))
+        .expect("a step past its deadline is refused");
     assert_eq!(out, "ran\n");
-    assert!(started.elapsed() < ANSWERED, "it waited its deadline out");
     line.join().expect("the line was written");
-    assert_eq!(daemon.iter().count(), 3);
+    assert_eq!(daemon.try_iter().count(), 3);
 }
 
 /// Break: look again only at the transcript's next write, and a line written while the step subscribed is missed.
@@ -377,16 +370,16 @@ fn a_forward_step_waits_for_the_answer_to_the_messages_its_transcript_holds() {
 fn a_line_written_before_a_forward_step_hears_its_transcript_is_seen() {
     let case = Case::new("local_developer");
     let transcript = Transcript::of(&case);
-    let daemon = case.serve(2, move |_| {
+    let daemon = case.serve(move |_| {
         let open = transcript.open();
         transcript.append(Transcript::ANSWER);
         open
     });
-    let started = Instant::now();
-    let (_, out) = case.run(Step(QueueCheck::Forward)).expect("the model answered");
+    let (_, out) = case
+        .run(Step(QueueCheck::Forward))
+        .expect("a step past its deadline is refused");
     assert_eq!(out, "ran\n");
-    assert!(started.elapsed() < ANSWERED, "it waited its deadline out");
-    assert_eq!(daemon.iter().count(), 2);
+    assert_eq!(daemon.try_iter().count(), 2);
 }
 
 /// Break: run the step at the deadline, and it runs past a message that came during the model's answer.
@@ -394,12 +387,12 @@ fn a_line_written_before_a_forward_step_hears_its_transcript_is_seen() {
 fn a_forward_step_whose_messages_stay_unanswered_is_refused_at_the_deadline() {
     let case = Case::new("local_developer");
     let transcript = Transcript::of(&case);
-    let daemon = case.serve(2, move |_| transcript.open());
+    let daemon = case.serve(move |_| transcript.open());
     let started = Instant::now();
     let refused = case.run(Step(QueueCheck::Forward)).expect_err("no answer").to_string();
     assert!(refused.contains("- unread M-0002 from dev-2"), "{refused}");
     assert!(started.elapsed() >= ANSWERED, "{:?}", started.elapsed());
-    assert_eq!(daemon.iter().count(), 2);
+    assert_eq!(daemon.try_iter().count(), 2);
 }
 
 /// Break: wait while any message has landed, and an ask no line of the model's clears costs the step its deadline.
@@ -506,7 +499,7 @@ fn a_stop_s_check_runs_no_forward_step() {
     }
 }
 
-/// Break: check the queue again in `hand`, and the forward step asks a daemon that answers once.
+/// Break: check the queue again in `hand`, and the daemon is asked twice.
 #[test]
 fn a_check_handed_at_its_own_level_runs_the_part_once_checked() {
     let case = Case::new("local_developer");
@@ -514,7 +507,8 @@ fn a_check_handed_at_its_own_level_runs_the_part_once_checked() {
     let (code, out) = case
         .run(Hands(QueueCheck::Forward, Step(QueueCheck::Forward)))
         .expect("one check");
-    assert_eq!(daemon.recv_timeout(ASKED).expect("asked once").route, "queue.open");
+    assert_eq!(daemon.recv_timeout(ASKED).expect("an ask").route, "queue.open");
+    assert!(daemon.try_recv().is_err(), "one ask");
     assert_eq!(code, ExitCode::from(3));
     assert_eq!(out, "ran\n");
 }

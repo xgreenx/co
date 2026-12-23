@@ -5,8 +5,8 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PullRequestRef, company};
-use serde::{Deserialize, Deserializer, Serialize};
+use co_core::{AskedMethod, At, PullRequestRef, Sha, company};
+use serde::{Deserialize, Serialize};
 
 use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
 use crate::github::stamp::Stamp;
@@ -92,11 +92,11 @@ pub struct PullRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Merged {
     /// The commit its merge made on the base branch.
-    pub commit: String,
+    pub commit: Sha,
     /// Its base branch.
     pub base: String,
     /// Its head commit.
-    pub head_sha: String,
+    pub head_sha: Sha,
 }
 
 impl PullRequest {
@@ -129,7 +129,7 @@ pub struct ListedPr {
     /// Who opened it.
     pub author: Login,
     /// Its head commit.
-    pub head_sha: String,
+    pub head_sha: Sha,
     /// The paths it changes.
     pub files: Vec<String>,
     /// Open, merged or closed.
@@ -202,7 +202,7 @@ impl fmt::Display for MergeMethod {
     }
 }
 
-/// One file of a compare.
+/// One file a compare or a PR changes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileDiff {
     /// Its path.
@@ -242,17 +242,6 @@ impl Compare {
     }
 }
 
-/// A file of a PR's own list: its path and the old path of a rename.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PrFile(pub String, pub Option<String>);
-
-impl PrFile {
-    /// Its path, and its old path where it was renamed.
-    pub fn paths(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(self.0.as_str()).chain(self.1.as_deref())
-    }
-}
-
 /// Whether a commit is on origin's main.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PinState {
@@ -265,33 +254,22 @@ pub enum PinState {
 }
 
 /// One GitHub review of a PR.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubReview {
     /// The commit it was given at; empty once GitHub dropped it after a force-push.
-    #[serde(deserialize_with = "GitHubReview::text")]
     pub commit: String,
     /// Its text.
-    #[serde(deserialize_with = "GitHubReview::text")]
     pub body: String,
     /// What it says.
     pub state: ReviewState,
     /// Its author, as the REST API spells it; empty for a deleted account.
-    #[serde(deserialize_with = "GitHubReview::text")]
     pub author: String,
     /// Its author's tie to the repo, as GitHub spells it: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE and the like.
-    #[serde(deserialize_with = "GitHubReview::text")]
     pub association: String,
     /// Whether a bot wrote it.
     pub bot: bool,
     /// GitHub's id, in the order reviews are made.
     pub id: u64,
-}
-
-impl GitHubReview {
-    /// A text GitHub may send as null, read as empty.
-    fn text<'de, D: Deserializer<'de>>(found: D) -> Result<String, D::Error> {
-        Option::<String>::deserialize(found).map(Option::unwrap_or_default)
-    }
 }
 
 impl GitHubReview {

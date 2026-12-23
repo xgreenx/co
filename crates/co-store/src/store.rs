@@ -8,6 +8,7 @@ mod git;
 mod journal;
 mod live;
 mod query;
+mod settle;
 mod snapshot;
 mod tasks;
 mod write;
@@ -93,11 +94,6 @@ const OWNED: [&str; 6] = [
 const UNPUBLISHED: Duration = Duration::from_secs(60);
 /// How often a write puts its files back when somebody edits them between its append and its commit.
 const TRIES: usize = 3;
-/// A merge or a cherry-pick somebody left unfinished: git's next commit would take its parents or its author.
-const UNFINISHED: [&str; 2] = ["MERGE_HEAD", "CHERRY_PICK_HEAD"];
-/// What `git status` says of a file the index holds as the last commit has it, or not at all: edited, untracked,
-/// ignored. " D" may be one announced to the index and deleted since.
-const UNSTAGED: [&str; 3] = [" M", "??", "!!"];
 /// Why the store refused or failed a read or a write.
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -1069,48 +1065,6 @@ impl Store {
         Ok(lock)
     }
 
-    /// Brings the store to its last commit: an uncommitted change to a file only co writes is dropped, and the edits
-    /// people made to the others are committed.
-    fn settle(&self) -> Result<(), StoreError> {
-        let head = self.git_folder()?.join("HEAD");
-        if fs::read_to_string(&head).ok().as_deref() != Some(&format!("ref: {HEADS}\n")) {
-            // An older git's HEAD may be a link to the branch's file.
-            let on = self.run(&["rev-parse", "--symbolic-full-name", "HEAD"], None)?;
-            let on = on.trim();
-            if on != HEADS {
-                return Err(StoreError::OffBranch {
-                    root: self.root.clone(),
-                    on: if on == "HEAD" {
-                        "no branch".to_owned()
-                    } else {
-                        on.to_owned()
-                    },
-                });
-            }
-        }
-        let edits = self.drop_unwritten()?;
-        if edits.is_empty() {
-            return Ok(());
-        }
-        match self.run(&["add", "-A", "--ignore-errors"], Some(&edits)) {
-            // An editor's own temporary file was gone again, or git cannot read one of them.
-            Err(RunError::Failed { stderr, .. }) => {
-                tracing::warn!(%stderr, "co-store: an edit waits for the next write");
-            }
-            Err(e) => return Err(e.into()),
-            Ok(_) => {}
-        }
-        let staged = self.staged()?;
-        let owned: Vec<String> = staged.keys().filter(|path| Store::owned(path)).cloned().collect();
-        if !owned.is_empty() {
-            self.run(&["reset", "-q"], Some(&owned))?;
-        }
-        if staged.len() > owned.len() {
-            self.run(&["commit", "-q", "-m", "Edits to task files"], None)?;
-        }
-        Ok(())
-    }
-
     /// Where git keeps this store's `HEAD`: a work tree's `.git` is a file that names it.
     fn git_folder(&self) -> Result<PathBuf, StoreError> {
         let link = self.root.join(".git");
@@ -1161,163 +1115,6 @@ impl Store {
         {
             tracing::debug!(%error, "unstaging after a failed write");
         }
-    }
-
-    /// Restores the files only co writes (events, status, threads) to their last commit; returns the other paths that
-    /// changed. co commits each write whole, so an uncommitted change to them is a write a crash cut short, or an edit
-    /// that did not come through co; neither is published. An edit hidden from git by an ignore rule, an index flag, a
-    /// link or another spelling of the name is one too.
-    fn drop_unwritten(&self) -> Result<Vec<String>, StoreError> {
-        self.unflag()?;
-        let mut entries = self.status()?;
-        let git = self.git_folder()?;
-        if entries.iter().any(|(state, _)| !UNSTAGED.contains(&state.as_str()))
-            || UNFINISHED
-                .iter()
-                .any(|name| git.join(name).try_exists().unwrap_or(true))
-        {
-            self.run(&["reset", "-q"], None)?;
-            // A sparse checkout's reset flags what it leaves out.
-            self.unflag()?;
-            entries = self.status()?;
-        }
-        let (mut new, mut changed, mut edits) = (Vec::new(), Vec::new(), Vec::new());
-        for (state, path) in &entries {
-            if let Some(folder) = path.strip_suffix('/') {
-                // An ignored folder, or a repository.
-                if Store::holds_owned(folder) {
-                    if state != "!!" {
-                        return Err(StoreError::Repository {
-                            path: self.root.join(folder),
-                        });
-                    }
-                    self.inside(folder, &mut new)?;
-                }
-            } else if self.stands_in(path) {
-                if state == "??" || state == "!!" {
-                    &mut new
-                } else {
-                    &mut changed
-                }
-                .push(path.clone());
-            } else if state != "!!" {
-                edits.push(path.clone());
-            }
-        }
-        // A folder replaced by a link is restored whole.
-        let replaced: Vec<String> = new
-            .iter()
-            .filter(|link| entries.iter().any(|(_, path)| path.starts_with(&format!("{link}/"))))
-            .cloned()
-            .collect();
-        for path in &changed {
-            self.report_dropped(path)?;
-        }
-        for path in &new {
-            tracing::warn!(%path, "co-store: dropped a file no co write committed");
-            match fs::remove_file(self.writable(path)?) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(self.io(path, e)),
-                _ => {}
-            }
-        }
-        if !changed.is_empty() || !replaced.is_empty() {
-            let paths: Vec<String> = changed.iter().chain(&replaced).cloned().collect();
-            self.run(&["checkout", "-q", "HEAD"], Some(&paths))?;
-        }
-        Ok(edits
-            .into_iter()
-            .filter(|path| !replaced.iter().any(|link| path.starts_with(&format!("{link}/"))))
-            .collect())
-    }
-
-    /// Each path that is not as in the last commit, after git's two letters: the index's state and the file's.
-    fn status(&self) -> Result<Vec<(String, String)>, StoreError> {
-        let raw = self.run(
-            &[
-                "status",
-                "--porcelain",
-                "-z",
-                "--untracked-files=all",
-                "--ignored=matching",
-                "--no-renames",
-            ],
-            None,
-        )?;
-        let entries: Vec<&str> = raw.split('\0').collect();
-        Ok(entries[..entries.len().saturating_sub(1)]
-            .iter()
-            .filter_map(|entry| Some((entry.get(..2)?.to_owned(), entry.get(3..)?.to_owned())))
-            .collect())
-    }
-
-    /// Whether `path` is a task folder, its `threads`, or a file only co writes.
-    fn holds_owned(path: &str) -> bool {
-        let folded = path.fold();
-        let parts: Vec<&str> = folded.split('/').collect();
-        parts.len() == 1 || parts[1..] == ["threads"] || Store::owned(path)
-    }
-
-    /// Whether a reader takes `path` for what co wrote: it has an owned file's name, or is a link to a folder of them.
-    fn stands_in(&self, path: &str) -> bool {
-        Store::owned(path) || self.root.join(path).is_symlink() && Store::holds_owned(path)
-    }
-
-    /// The files that stand in for co's own in an ignored folder, which git lists as one entry.
-    fn inside(&self, ignored: &str, found: &mut Vec<String>) -> Result<(), StoreError> {
-        let entries = fs::read_dir(self.root.join(ignored)).map_err(|e| self.io(ignored, e))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| self.io(ignored, e))?;
-            let path = format!("{ignored}/{}", entry.file_name().to_string_lossy());
-            let kind = entry.file_type().map_err(|e| self.io(&path, e))?;
-            if kind.is_dir() {
-                if Store::holds_owned(&path) {
-                    self.inside(&path, found)?;
-                }
-            } else if self.stands_in(&path) {
-                found.push(path);
-            }
-        }
-        Ok(())
-    }
-
-    /// Clears the index flags that keep git from seeing a change to a file.
-    fn unflag(&self) -> Result<(), StoreError> {
-        let listed = self.run(&["ls-files", "-v", "-z"], None)?;
-        let flagged: Vec<&str> = listed
-            .split('\0')
-            .filter(|entry| entry.starts_with('S') || entry.starts_with(|c: char| c.is_lowercase()))
-            .filter_map(|entry| entry.get(2..))
-            .collect();
-        if flagged.is_empty() {
-            return Ok(());
-        }
-        for flag in ["--no-skip-worktree", "--no-assume-unchanged"] {
-            let mut args = vec!["update-index", flag, "--"];
-            args.extend(&flagged);
-            self.run(&args, None)?;
-        }
-        Ok(())
-    }
-
-    /// Names the first line of an uncommitted change co is about to drop: a cut write or a forged edit.
-    fn report_dropped(&self, path: &str) -> Result<(), StoreError> {
-        let mut line = 0;
-        for text in self.run(&["diff", "-U0", "HEAD", "--", path], None)?.lines() {
-            if let Some(hunk) = text.strip_prefix("@@ -") {
-                let start = hunk.split_whitespace().nth(1).and_then(|added| added.strip_prefix('+'));
-                if let Some(number) = start.and_then(|s| s.split(',').next()).and_then(|n| n.parse().ok()) {
-                    line = number;
-                }
-            } else if let Some(added) = text.strip_prefix('+')
-                && !text.starts_with("+++")
-            {
-                let shown: String = added.chars().take(80).collect();
-                tracing::warn!(%path, line, %shown, "co-store: dropped a change no co write committed");
-                return Ok(());
-            }
-        }
-        tracing::warn!(%path, "co-store: dropped a change no co write committed");
-        Ok(())
     }
 
     /// git in the store's work tree, holding the store lock while this thread's write holds it.

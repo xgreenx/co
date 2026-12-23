@@ -7,7 +7,7 @@ use std::io::{self, Write};
 
 use co_core::{At, NoteId, Refusal, System};
 use co_github::Gh;
-use co_ledger::notes::{self, Ending, Move, Needed, Notes, State, Text, TextError};
+use co_ledger::notes::{self, Ending, Move, Needed, Note, Notes, State, Text, TextError};
 use co_reader::{Asked, Judged, Opened, Reader, ReaderToml, Server, Turned, Verdict, World};
 use co_store::store::Store;
 use co_usage::JobSpend;
@@ -135,18 +135,20 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             }
         }
         let judged = judged.map_err(|e| NoteReader::refused(&format!("{id} stays waiting: {e}")))?;
-        self.move_note(store, id, &text, &judged, out)
+        self.move_note(store, &asked, &judged, out)
     }
 
-    /// Moves the note `id`, which says `old`, where `judged` puts it, and says so.
+    /// Moves the note `asked` about where `judged` puts it, and says so. One whose
+    /// event stands keeps the reader's topic
+    /// beside it, so a question finds it too.
     fn move_note(
         &self,
         store: &Store,
-        id: NoteId,
-        old: &str,
+        asked: &Asked<'_, Note>,
         judged: &Judged,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
+        let (id, old) = (asked.note.id, asked.text);
         let (to, because) = match &judged.verdict {
             Verdict::Live { turned, mended } => {
                 let text = mended.as_ref().map(|mended| mended.text.parse::<Text>());
@@ -160,7 +162,10 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                     whys => whys.join(" "),
                 };
                 let topic = turned.as_ref().map(|Turned { topic, .. }| topic.clone());
-                (Move::Live { topic, text }, because)
+                let given = &judged.answer.topic;
+                let whole = !given.topic.trim().is_empty() && !given.question.trim().is_empty();
+                let found = (asked.event && topic.is_none() && whole).then(|| given.clone());
+                (Move::Live { topic, found, text }, because)
             }
             Verdict::Refused { why, text } => {
                 let because = match text {

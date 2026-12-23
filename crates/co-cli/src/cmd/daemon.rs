@@ -422,10 +422,10 @@ impl Daemon {
         let staff: Arc<dyn Staff> = kept.clone();
         let callers = SessionRecords(self.home.claude_sessions())
             .with_launchers(LauncherRoots::of(&self.home, Arc::new(System::default())));
-        let identify = Arc::new(Walk::of(callers, Arc::clone(&staff), clock.clone()));
+        let identify = Arc::new(Walk::of(callers, Arc::clone(&staff)));
         let deliveries = Arc::new(Deliveries::open(
             self.home.state_dir(&self.id).join(Deliveries::FILE),
-            self.home.claude_sessions().with_file_name("projects"),
+            self.home.claude_projects(),
         ));
         let reading = Reading {
             room: Arc::clone(room),
@@ -500,7 +500,7 @@ impl Daemon {
             store: self.store.clone(),
             room: Arc::clone(room),
             records: SessionRecords(self.home.claude_sessions()),
-            wakes: Wakes(self.home.watcher().join("wakes")),
+            wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
             limits: StaffLimits::clone(&limits),
         };
@@ -771,7 +771,7 @@ impl Daemon {
     fn github(&self) -> Arc<Gh> {
         let real = Env::current().real();
         let tool = |name: &str| real.which_real(name, &self.main).unwrap_or_else(|| PathBuf::from(name));
-        Arc::new(Gh::new(tool("gh"), tool("git")))
+        Arc::new(Gh::new(tool("gh")))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

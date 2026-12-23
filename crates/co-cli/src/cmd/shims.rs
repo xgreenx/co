@@ -40,8 +40,8 @@ impl Command for ShimsArgs {
         match self {
             ShimsArgs::Shims => {
                 // Claude Code sets the session's variables from `.claude/settings.json` before SessionStart runs.
-                let env = Env::current();
-                if let Some(differs) = GitSettings::SESSION.first_difference(&env) {
+                let env = ctx.company.env();
+                if let Some(differs) = GitSettings::SESSION.first_difference(env) {
                     writeln!(
                         ctx.out,
                         "co shims: the session's git settings differ from co's at {differs}"
@@ -49,14 +49,14 @@ impl Command for ShimsArgs {
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 }
                 let checkout = Checkout::of_binary().map_err(|e| Refusal::new(format!("shims: {e}")))?;
-                if let Some(env_file) = EnvFile::of(&env) {
+                if let Some(env_file) = EnvFile::of(env) {
                     env_file
                         .append(&checkout.export())
                         .map_err(|e| Refusal::new(format!("shims: {}: {e}", env_file.0.display())))?;
                 }
                 Ok(ExitCode::SUCCESS)
             }
-            ShimsArgs::GhApp(call) => Ok(call.run(ctx.company.build())),
+            ShimsArgs::GhApp(call) => Ok(call.run(ctx.company.env(), ctx.company.build())),
         }
     }
 }
@@ -116,11 +116,11 @@ pub enum GhAppArgs {
 impl GhAppArgs {
     /// Answers the call with the App `build`'s `app.toml` names, git's request read from standard input: exit 0,
     /// or 1 with `gh-app: <why>` on standard error, as `bin/gh-app` answers.
-    fn run(self, build: &Build) -> ExitCode {
+    fn run(self, env: &Env, build: &Build) -> ExitCode {
         let call = match self {
             GhAppArgs::Token { repo } => GhApp::Token(repo),
             GhAppArgs::GitCredential { operation } => GhApp::Credential(operation),
-            GhAppArgs::Gh { args } => return gh(&args, build),
+            GhAppArgs::Gh { args } => return RealGh { args, env, build }.run(),
         };
         let answered = AppConfig::load(build).and_then(|config| {
             let app = App::new(config);
@@ -137,43 +137,56 @@ impl GhAppArgs {
     }
 }
 
-/// Runs the real gh with `args` in place of this process, from this folder with this process's environment, once what
-/// is wrong with the text it writes stands on standard error; returns only when it could not, with `gh-app: <why>`
-/// there.
-fn gh(args: &[String], build: &Build) -> ExitCode {
-    let env = Env::current();
-    let why = match env::current_dir() {
-        Err(e) => format!("this process's folder cannot be read: {e}"),
-        Ok(cwd) => match (env.which_real("gh", &cwd), cwd.to_str()) {
-            (None, _) => "no gh on PATH besides its shim".to_owned(),
-            (_, None) => format!("{} is no UTF-8 path", cwd.display()),
-            (Some(real), Some(folder)) => run_gh(&real.display().to_string(), &env, folder, args, build),
-        },
-    };
-    // Standard error may be closed; the exit code still says the call failed.
-    writeln!(io::stderr(), "gh-app: {why}").ok();
-    ExitCode::FAILURE
+/// A call of the real gh.
+struct RealGh<'a> {
+    /// gh's arguments.
+    args: Vec<String>,
+    /// Its environment.
+    env: &'a Env,
+    /// The company's `build/`.
+    build: &'a Build,
 }
 
-/// Runs `real` with `args` in place of this process, as [`gh`] says; returns only why it could not.
-fn run_gh(real: &str, env: &Env, cwd: &str, args: &[String], build: &Build) -> String {
-    let public = match Public::of(build) {
-        Ok(public) => public,
-        Err(e) => return format!("the repository of co's own code, in build/company.toml: {e}"),
-    };
-    let shim = Shim {
-        real,
-        env,
-        cwd,
-        public: public.as_ref(),
-    };
-    let Advice { lines, input } = match shim.advice(args, &mut io::stdin()) {
-        Ok(advice) => advice,
-        Err(e) => return format!("standard input could not be kept for gh: {e}"),
-    };
-    for line in lines {
-        // Standard error may be closed; gh still runs.
-        writeln!(io::stderr(), "gh-app: {line}").ok();
+impl RealGh<'_> {
+    /// Runs it in place of this process, from this folder, once what is wrong with the
+    /// text it writes stands on standard
+    /// error; returns only when it could not, with `gh-app: <why>` there.
+    fn run(&self) -> ExitCode {
+        let why = match env::current_dir() {
+            Err(e) => format!("this process's folder cannot be read: {e}"),
+            Ok(cwd) => match (self.env.which_real("gh", &cwd), cwd.to_str()) {
+                (None, _) => "no gh on PATH besides its shim".to_owned(),
+                (_, None) => format!("{} is no UTF-8 path", cwd.display()),
+                (Some(real), Some(folder)) => self.exec(&real.display().to_string(), folder),
+            },
+        };
+        // Standard error may be closed; the exit code still says the call failed.
+        writeln!(io::stderr(), "gh-app: {why}").ok();
+        ExitCode::FAILURE
     }
-    shim.exec_gh(args, input, &mut io::stdin(), build).to_string()
+
+    /// Runs `real` from the folder `cwd` in place of this process, as [`RealGh::run`] says; returns only why it
+    /// could not.
+    fn exec(&self, real: &str, cwd: &str) -> String {
+        let public = match Public::of(self.build) {
+            Ok(public) => public,
+            Err(e) => return format!("the repository of co's own code, in build/company.toml: {e}"),
+        };
+        let shim = Shim {
+            real,
+            env: self.env,
+            cwd,
+            public: public.as_ref(),
+        };
+        let Advice { lines, input } = match shim.advice(&self.args, &mut io::stdin()) {
+            Ok(advice) => advice,
+            Err(e) => return format!("standard input could not be kept for gh: {e}"),
+        };
+        for line in lines {
+            // Standard error may be closed; gh still runs.
+            writeln!(io::stderr(), "gh-app: {line}").ok();
+        }
+        shim.exec_gh(&self.args, input, &mut io::stdin(), self.build)
+            .to_string()
+    }
 }

@@ -13,6 +13,8 @@ use co_github::carry::{FRESH, KEPT_COMPARES};
 use co_github::{Carry, CarryError, Compare, FileDiff, GitHubError, Known, Lines};
 use tempfile::TempDir;
 
+use crate::{repo, sha};
+
 const GATE_PY: &str = "build/co/gate.py";
 
 fn ten() -> Vec<String> {
@@ -623,7 +625,7 @@ mod compares {
         let mut read = |head: &str| {
             assert!(
                 carry
-                    .same(REPO, &tip, head, &verdict(head, Some(&tip)))
+                    .same(&repo(REPO), &tip, head, &verdict(head, Some(&tip)))
                     .expect("a compare")
             );
         };
@@ -648,7 +650,7 @@ mod compares {
         let (head, branch) = (format!("{:040x}", 1), format!("refs/heads/{TRUNK}"));
         assert!(
             carry
-                .same(REPO, &branch, &head, &verdict(&head, Some(&branch)))
+                .same(&repo(REPO), &branch, &head, &verdict(&head, Some(&branch)))
                 .expect("a compare")
         );
         assert_eq!(github.count(&Asked::Compare(REPO.into(), branch, head)), 2);
@@ -684,7 +686,10 @@ mod known {
     fn another_process_reads_a_commits_parents_from_its_file() {
         let (case, a, m, b) = merged("another_process_reads_a_commits_parents_from_its_file");
         assert_eq!(case.carried(&b), vec![a.clone()]);
-        assert_eq!(case.known().parents(REPO, &b), Some(vec![a.clone(), m]));
+        assert_eq!(
+            case.known().parents(&repo(REPO), &sha(&b)),
+            Some(vec![sha(&a), sha(&m)])
+        );
         assert_eq!(case.github.count(&Asked::Parents(b.clone())), 1);
         assert_eq!(case.carried(&b), vec![a]);
         assert_eq!(case.github.count(&Asked::Parents(b)), 1);
@@ -695,16 +700,24 @@ mod known {
     fn a_kept_entry_that_is_no_list_of_shas_reads_as_none() {
         let home = TempDir::new().expect("a home");
         let known = Known::home(&Home::at(home.path()));
-        let (sha, parent) = ("a".repeat(40), "b".repeat(40));
-        // Another session's writer, past `keep_parents`' own check.
-        let file = home.path().join(".cache/co-carry/parents").join(REPO).join(&sha);
+        let (merge, parent) = (sha(&"a".repeat(40)), sha(&"b".repeat(40)));
+        // Another session's writer.
+        let file = home
+            .path()
+            .join(".cache/co-carry/parents")
+            .join(REPO)
+            .join(merge.as_str());
         fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
         fs::write(&file, format!("{parent}\n../../x")).expect("a forged entry");
-        assert_eq!(known.parents(REPO, &sha), None);
-        known.keep_parents(REPO, &sha, &[]);
-        assert_eq!(known.parents(REPO, &sha), Some(Vec::new()), "a root commit's entry");
-        known.keep_parents(REPO, &sha, std::slice::from_ref(&parent));
-        assert_eq!(known.parents(REPO, &sha), Some(vec![parent]));
+        assert_eq!(known.parents(&repo(REPO), &merge), None);
+        known.keep_parents(&repo(REPO), &merge, &[]);
+        assert_eq!(
+            known.parents(&repo(REPO), &merge),
+            Some(Vec::new()),
+            "a root commit's entry"
+        );
+        known.keep_parents(&repo(REPO), &merge, std::slice::from_ref(&parent));
+        assert_eq!(known.parents(&repo(REPO), &merge), Some(vec![parent]));
     }
 
     /// The cache lives under the home the caller names, never under the folder `co` runs in. Break: `Known::home`
@@ -712,10 +725,17 @@ mod known {
     #[test]
     fn the_home_cache_keeps_parents_under_that_home() {
         let home = TempDir::new().expect("a home");
-        let (sha, parent) = ("a".repeat(40), "b".repeat(40));
-        Known::home(&Home::at(home.path())).keep_parents(REPO, &sha, std::slice::from_ref(&parent));
-        let kept = home.path().join(".cache/co-carry/parents").join(REPO).join(&sha);
-        assert_eq!(fs::read_to_string(kept).expect("kept under the home").trim(), parent);
+        let (merge, parent) = (sha(&"a".repeat(40)), sha(&"b".repeat(40)));
+        Known::home(&Home::at(home.path())).keep_parents(&repo(REPO), &merge, std::slice::from_ref(&parent));
+        let kept = home
+            .path()
+            .join(".cache/co-carry/parents")
+            .join(REPO)
+            .join(merge.as_str());
+        assert_eq!(
+            fs::read_to_string(kept).expect("kept under the home").trim(),
+            parent.as_str()
+        );
     }
 
     /// A full disk or an unwritable `~/.cache` never stops a ballot read. Break: `Known` failing the read.
@@ -740,7 +760,7 @@ mod known {
         case.on("feature");
         let c = case.change(GATE_PY, 5, "y = 2", "a second PR line, no merge");
         case.head(&c);
-        case.known().keep_parents(REPO, &c, &[a, m]);
+        case.known().keep_parents(&repo(REPO), &sha(&c), &[sha(&a), sha(&m)]);
         assert_eq!(case.carried(&c), Vec::<String>::new());
     }
 
@@ -749,7 +769,7 @@ mod known {
     #[test]
     fn two_forged_entries_naming_each_other_end_the_chain() {
         let (case, a, m, b) = merged("two_forged_entries_naming_each_other_end_the_chain");
-        case.known().keep_parents(REPO, &a, &[b.clone(), m]);
+        case.known().keep_parents(&repo(REPO), &sha(&a), &[sha(&b), sha(&m)]);
         assert_eq!(case.carried(&b), Vec::<String>::new());
     }
 }
@@ -766,32 +786,4 @@ mod no_carry {
         let Ok(kept) = NoCarry.kept(url, "b", &verdict("a", Some("m")));
         assert!(heads.is_empty() && !kept);
     }
-}
-
-/// A sha or repo read from a reply names a path under the cache, never outside it. Break: `Known::path` joins them
-/// unchecked.
-#[test]
-fn a_malformed_sha_or_repo_keeps_and_reads_nothing() {
-    let cache = TempDir::new().expect("a folder");
-    let known = Known::new(cache.path().join("cache"));
-    let sha = "a".repeat(40);
-    let parent = "b".repeat(40);
-    for (repo, sha) in [("o/r", "../../../escaped"), ("../..", sha.as_str()), ("o/r", "abc")] {
-        known.keep_parents(repo, sha, std::slice::from_ref(&parent));
-        assert_eq!(known.parents(repo, sha), None, "{repo} {sha}");
-    }
-    // Nothing was written anywhere: an unchecked join lands inside the cache's folder or beside it.
-    assert!(!cache.path().join("cache").exists());
-    assert!(!cache.path().join("escaped").exists());
-    known.keep_parents("o/r", &sha, std::slice::from_ref(&parent));
-    assert_eq!(known.parents("o/r", &sha), Some(vec![parent]));
-}
-
-/// A writer's parents that are no shas are not kept. Break: `keep_parents` writing any words.
-#[test]
-fn keep_parents_keeps_no_words_that_are_no_shas() {
-    let cache = TempDir::new().expect("a folder");
-    let known = Known::new(cache.path());
-    known.keep_parents(REPO, &"a".repeat(40), &["../../x".to_owned()]);
-    assert!(!cache.path().join("parents").exists());
 }

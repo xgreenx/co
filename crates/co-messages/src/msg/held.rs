@@ -50,7 +50,7 @@ impl Answer<HeldRoute> for HoldNotices {
     /// reaches no one.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<Told>, Refusal> {
         let now: At = self.clock.now().into();
-        let reach = self.staff.reach(now)?;
+        let reach = self.staff.reach()?;
         let me = asking.member.as_str();
         if !reach
             .directory

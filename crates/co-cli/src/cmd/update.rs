@@ -1,7 +1,8 @@
 //! `update`: builds the commit of co's own repository that the main checkout pins, or its committed `build/rust` where
 //! it pins none, into `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every
-//! command it lists, and restarts the launchd jobs that run it; `commands`, that list; and the ask by which the daemon
-//! tells the managers what stopped an update.
+//! command it lists, and restarts the launchd jobs that run it, as it does when the settings they read at their start
+//! changed and still read; `commands`, that list; and the ask by which the daemon tells the managers what stopped an
+//! update.
 
 use std::convert::Infallible;
 use std::ffi::OsString;
@@ -40,6 +41,8 @@ const BUILDS: &str = "co-update";
 const SETTINGS: &str = "build/company.toml";
 /// The file updates take turns on with a `flock`.
 const LOCK: &str = ".co-update.lock";
+/// The file of `bin` that names the settings the jobs were last restarted for.
+const SETTLED: &str = ".co-settings";
 /// 40 GiB, as `df -g` counts it: under it the current binary keeps serving.
 const MIN_FREE: u64 = 40 << 30;
 /// How long a git read may take.
@@ -225,7 +228,8 @@ impl Built {
     }
 }
 
-/// A launchd job that runs `bin/co-current`, restarted once the symlink moves so it serves the new binary.
+/// A launchd job that runs `bin/co-current`, restarted once the symlink moves, so it serves the new binary, and once
+/// the settings it read at its start change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Job {
@@ -252,8 +256,9 @@ impl Job {
         format!("{LAUNCHD_PREFIX}.{job}")
     }
 
-    /// Its restart marker in `bin`: written before the symlink moves and removed once the job restarted or launchd
-    /// has it unloaded, so a restart that a kill or a failed kickstart cut is tried by the next update.
+    /// Its restart marker in `bin`: written before the symlink moves or [`SETTLED`] names the changed settings, and
+    /// removed once the job restarted or launchd has it unloaded, so a restart that a kill or a failed kickstart cut is
+    /// tried by the next update.
     fn marker(self) -> &'static str {
         match self {
             Job::HookListen => ".co-restart-hook-listen",
@@ -321,6 +326,8 @@ pub enum Step {
     Build,
     /// The built binary does not answer `commands`, or the `--help` of a command it lists.
     Serve,
+    /// A file the services read at their start does not read with the binary they would run.
+    Settings,
     /// A launchd job did not restart onto the new binary.
     Restart(Job),
     /// Anything else: a git read, a file of `bin`, the disk's free space unread.
@@ -366,6 +373,11 @@ impl fmt::Display for Failed {
             Step::Serve => write!(
                 f,
                 "co update: the binary built from {tree} does not serve every command it lists"
+            ),
+            Step::Settings => write!(
+                f,
+                "co update: a file of build/ does not read with {tree}, so no service was restarted; those running \
+                 keep the settings they started with"
             ),
             Step::Restart(job) => {
                 return write!(
@@ -448,11 +460,11 @@ pub struct Update<'a> {
 
 impl Update<'_> {
     /// Waits for the update before it, then builds the main checkout's tree when no binary names it, turns
-    /// `bin/co-current` to that binary once it serves every command it lists, restarts
-    /// each job whose marker stands, and removes staging
-    /// copies and, when the link moved, binaries other than the current and the one before. What it did goes to
-    /// `out`. What stopped it goes to `err`, then to the managers, and is answered; a job that did not restart is
-    /// told of too, while the update stands.
+    /// `bin/co-current` to that binary once it serves every command it lists and reads the settings, restarts each job
+    /// whose marker stands, every job when the link moved or the settings changed, and removes staging copies and, when
+    /// the link moved, binaries other than the current and the one before. What it did goes to `out`. What stopped it
+    /// goes to `err`, then to the managers, and is answered; a job that did not restart is told of too, while the
+    /// update stands.
     pub fn run(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Failed> {
         self.locked(out, err).map_err(|stop| {
             // The log line comes first, so the managers' message, which carries the log's last lines, holds it.
@@ -509,8 +521,21 @@ impl Update<'_> {
         let moved = previous.as_deref() != Some(Path::new(&tree.binary()));
         if moved {
             self.serves(&binary, &tree, fresh, err)?;
+        }
+        let settings = self.settings(&binary, &tree)?;
+        let settled = bin.join(SETTLED);
+        if moved {
             Update::swap(&bin, &tree)?;
             writeln!(out, "co update: {CURRENT} -> {}", tree.binary()).ok();
+        } else if let Some(settings) = &settings
+            && fs::read_to_string(&settled).ok().as_ref() != Some(settings)
+        {
+            Update::mark(&bin, &tree)?;
+            writeln!(out, "co update: the settings changed").ok();
+        }
+        if let Some(settings) = settings {
+            fs::write(&settled, settings)
+                .map_err(|e| Stop::new(Some(&tree), Step::Other, format!("{}: {e}", settled.display())))?;
         }
         self.restart(&bin, &tree, out, err);
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
@@ -761,33 +786,64 @@ impl Update<'_> {
         ))
     }
 
+    /// The digest of the settings the services read at their start, as HEAD holds them, once `binary` read each from
+    /// the checkout; refused when one does not read. None for a binary that has no `co settings`.
+    fn settings(&self, binary: &Path, tree: &Tree) -> Result<Option<String>, Stop> {
+        let stopped = |fault: String| {
+            Stop::new(
+                Some(tree),
+                Step::Settings,
+                format!("no service restarts: {} {fault}", tree.binary()),
+            )
+        };
+        let listed = self.asked(binary, vec!["commands".to_owned()]).map_err(stopped)?;
+        if !String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .any(|line| line == "settings")
+        {
+            return Ok(None);
+        }
+        let read = self.asked(binary, vec!["settings".to_owned()]).map_err(stopped)?;
+        let files: Vec<String> = String::from_utf8_lossy(&read.stdout)
+            .lines()
+            .map(|file| format!("build/{file}"))
+            .collect();
+        let named = ["ls-tree", "HEAD", "--"]
+            .into_iter()
+            .chain(files.iter().map(String::as_str));
+        let held = self.printed(&named.collect::<Vec<_>>())?;
+        Ok(Some(hex::encode(Sha256::digest(held))))
+    }
+
     /// The first of `binary`'s `--help`, `commands` and each listed command's `--help` that it does not answer, as
     /// "does not serve `co msg send --help` (exit 2)".
     fn answers(&self, binary: &Path) -> Result<(), String> {
-        let ask = |args: Vec<String>| -> Result<Done, String> {
-            let asked = format!("`co {}`", args.join(" "));
-            let argv = [binary.display().to_string()].into_iter().chain(args);
-            let fault = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
-                Ok(done) if done.succeeded() => return Ok(done),
-                Ok(done) => {
-                    let stderr = String::from_utf8_lossy(&done.stderr).trim().to_owned();
-                    match (stderr.is_empty(), done.code) {
-                        (false, _) => stderr,
-                        (true, Some(code)) => format!("exit {code}"),
-                        (true, None) => format!("signal {}", done.signal.unwrap_or_default()),
-                    }
-                }
-                Err(e) => e.to_string(),
-            };
-            Err(format!("does not serve {asked} ({fault})"))
-        };
-        ask(CommandPath::default().help())?;
-        let listed = ask(vec!["commands".to_owned()])?;
+        self.asked(binary, CommandPath::default().help())?;
+        let listed = self.asked(binary, vec!["commands".to_owned()])?;
         for line in String::from_utf8_lossy(&listed.stdout).lines() {
             let Ok(path) = line.parse::<CommandPath>();
-            ask(path.help())?;
+            self.asked(binary, path.help())?;
         }
         Ok(())
+    }
+
+    /// What `binary` answers to `args`; its failure in words, as "does not serve `co commands` (exit 2)".
+    fn asked(&self, binary: &Path, args: Vec<String>) -> Result<Done, String> {
+        let asked = format!("`co {}`", args.join(" "));
+        let argv = [binary.display().to_string()].into_iter().chain(args);
+        let fault = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
+            Ok(done) if done.succeeded() => return Ok(done),
+            Ok(done) => {
+                let stderr = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+                match (stderr.is_empty(), done.code) {
+                    (false, _) => stderr,
+                    (true, Some(code)) => format!("exit {code}"),
+                    (true, None) => format!("signal {}", done.signal.unwrap_or_default()),
+                }
+            }
+            Err(e) => e.to_string(),
+        };
+        Err(format!("does not serve {asked} ({fault})"))
     }
 
     /// Turns `bin/co-current` to `tree`'s binary with a rename, so no served binary is ever written over (macOS
@@ -803,12 +859,19 @@ impl Update<'_> {
             _ => {}
         }
         symlink(tree.binary(), &link).map_err(unwritten(&link))?;
-        for job in Job::ALL {
-            let marker = bin.join(job.marker());
-            File::create(&marker).map_err(unwritten(&marker))?;
-        }
+        Update::mark(bin, tree)?;
         let current = bin.join(CURRENT);
         fs::rename(&link, &current).map_err(unwritten(&current))
+    }
+
+    /// Writes every job's restart marker.
+    fn mark(bin: &Path, tree: &Tree) -> Result<(), Stop> {
+        for job in Job::ALL {
+            let marker = bin.join(job.marker());
+            File::create(&marker)
+                .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", marker.display())))?;
+        }
+        Ok(())
     }
 
     /// Restarts each job whose marker stands and launchd has loaded, and removes the marker of each job restarted

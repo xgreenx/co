@@ -10,7 +10,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Assigned, At, Body, Clock, Created, Event, Learned, LearnedOwed, StepTaken, SystemClock, Unassigned};
+use co_core::{Assigned, Body, Created, Event, Learned, LearnedOwed, StepTaken, Unassigned};
 use co_messages::members::{KeptStaff, Staff};
 use co_messages::queue::Owing;
 use co_store::index::Index;
@@ -108,16 +108,15 @@ impl Logs {
 
     /// The members `kept` names now, checked equal to a read of the whole store.
     fn names(&self, kept: &KeptStaff) -> Vec<String> {
-        let now: At = SystemClock.now().into();
-        let reach = kept.reach(now).unwrap_or_else(|e| panic!("{e}"));
-        let whole = self.store.reach(now).unwrap_or_else(|e| panic!("{e}"));
+        let reach = kept.reach().unwrap_or_else(|e| panic!("{e}"));
+        let whole = self.store.reach().unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(reach.directory, whole.directory);
         reach.directory.names.keys().cloned().collect()
     }
 
     /// The members `kept` names now.
     fn named(kept: &KeptStaff) -> Vec<String> {
-        let reach = kept.reach(SystemClock.now().into()).unwrap_or_else(|e| panic!("{e}"));
+        let reach = kept.reach().unwrap_or_else(|e| panic!("{e}"));
         reach.directory.names.keys().cloned().collect()
     }
 
@@ -127,7 +126,7 @@ impl Logs {
             id: session.to_owned(),
             claude: None,
         };
-        let reach = kept.reach(SystemClock.now().into()).unwrap_or_else(|e| panic!("{e}"));
+        let reach = kept.reach().unwrap_or_else(|e| panic!("{e}"));
         reach.asking(&session).is_ok()
     }
 

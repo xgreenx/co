@@ -1,5 +1,5 @@
 //! `co task new`: the manager of an open task opens another, pinned to a commit on origin's main, and an empty store
-//! takes its first task from any session; each refusal Python's `new_task` and `_merged_pin` give writes nothing.
+//! takes its first task from any session; each refusal writes nothing.
 
 use std::path::Path;
 
@@ -93,7 +93,7 @@ fn a_pin_short_off_main_or_unknown_is_refused() -> Outcome {
     let desk = Desk::open()?;
     assert_eq!(
         open(&desk, "manager", "0123456").refused(),
-        "a pin is a full 40-character company commit, not '0123456'"
+        "a pin is a full 40-character company commit, not \"0123456\""
     );
     assert_eq!(
         open(&desk, "manager", BRANCH).refused(),

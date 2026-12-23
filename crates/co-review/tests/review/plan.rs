@@ -1,4 +1,4 @@
-//! test_flow.py's HandFiles plan cases: a task's own manager or team lead writes its hand files whole, and a body
+//! `co plan`: a task's own manager or team lead writes its hand files whole, and a body
 //! built from text the file no longer holds is refused.
 
 use std::fs;
@@ -9,7 +9,7 @@ use jiff::civil::date;
 
 use crate::fixture::{Desk, Outcome, Refused};
 
-/// test_a_plan_is_written_whole_and_its_diff_printed.
+/// A plan is written whole and its diff printed.
 #[test]
 fn a_plan_is_written_whole_and_its_diff_printed() -> Outcome {
     let desk = Desk::open()?;
@@ -59,7 +59,7 @@ fn a_write_that_changes_only_line_ends_shows_them() -> Outcome {
     Ok(())
 }
 
-/// test_a_plan_file_with_crlf_line_ends_can_be_written_again: `co task show` reads a CRLF file's CRs away, so the base
+/// `co task show` reads a CRLF file's CRs away, so the base
 /// compares by its lines. Break: compare the raw texts.
 #[test]
 fn a_plan_file_with_crlf_line_ends_can_be_written_again() -> Outcome {
@@ -74,7 +74,7 @@ fn a_plan_file_with_crlf_line_ends_can_be_written_again() -> Outcome {
     Ok(())
 }
 
-/// test_a_body_built_from_text_the_plan_no_longer_holds_is_refused: two writers read plan.md and the first writes; the
+/// Two writers read plan.md and the first writes; the
 /// second's body would revert its row. Break: drop the base check, and the second write reverts row B.
 #[test]
 fn a_body_built_from_text_the_plan_no_longer_holds_is_refused() -> Outcome {
@@ -117,7 +117,7 @@ fn a_refusal_shows_six_moved_lines_and_counts_the_rest() -> Outcome {
     Ok(())
 }
 
-/// test_the_tasks_own_manager_or_team_lead_writes, and a session that is no member of the task.
+/// The tasks own manager or team lead writes, and a session that is no member of the task.
 #[test]
 fn the_tasks_own_manager_or_team_lead_writes() -> Outcome {
     let desk = Desk::open()?;
@@ -144,7 +144,7 @@ fn the_tasks_own_manager_or_team_lead_writes() -> Outcome {
     Ok(())
 }
 
-/// test_a_plan_is_one_of_three_files_and_holds_text_and_no_credential, with the intake a fourth.
+/// A plan is one of three files and holds text and no credential, with the intake a fourth.
 #[test]
 fn a_plan_is_one_of_four_files_and_holds_text_and_no_credential() -> Outcome {
     for name in [
@@ -180,7 +180,7 @@ fn a_plan_is_one_of_four_files_and_holds_text_and_no_credential() -> Outcome {
     Ok(())
 }
 
-/// test_a_plan_row_whose_cells_differ_from_its_header_is_refused, as `co plan` wires co-core's checks: each refuses and
+/// A plan row whose cells differ from its header is refused, as `co plan` wires co-core's checks: each refuses and
 /// writes nothing, and the credential scan comes first, so no refusal prints the token. Breaks: drop either check;
 /// scan for the credential after them.
 #[test]
@@ -225,7 +225,7 @@ fn a_misshapen_row_or_an_unread_table_is_refused_after_the_credential_scan() -> 
     Ok(())
 }
 
-/// test_a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it. Breaks: drop the check, and the
+/// A free owner cell with notes is refused where the write adds or changes it. Breaks: drop the check, and the
 /// noted cell is written; check every row, and the untouched one blocks the write; refuse a closed or a bare row.
 #[test]
 fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() -> Outcome {
@@ -294,7 +294,7 @@ fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome 
     Ok(())
 }
 
-/// test_a_plan_write_names_the_untouched_rows_whose_free_cell_carries_notes: only the plan's rows are named.
+/// Only the plan's rows are named.
 #[test]
 fn a_write_names_the_untouched_rows_whose_free_cell_carries_notes() -> Outcome {
     let desk = Desk::open()?;
@@ -315,7 +315,7 @@ fn a_write_names_the_untouched_rows_whose_free_cell_carries_notes() -> Outcome {
     Ok(())
 }
 
-/// test_a_link_at_the_file_or_the_folder_or_a_folder_at_the_file_is_refused, through `co plan`: the link is kept and
+/// A link at the file or the folder or a folder at the file is refused, through `co plan`: the link is kept and
 /// the file it names is untouched.
 #[test]
 fn a_link_at_the_file_is_refused() -> Outcome {
@@ -334,7 +334,7 @@ fn a_link_at_the_file_is_refused() -> Outcome {
     Ok(())
 }
 
-/// test_the_folder_comes_from_a_task_id.
+/// The folder comes from a task id.
 #[test]
 fn the_folder_comes_from_a_task_id() -> Outcome {
     let desk = Desk::open()?;
@@ -354,7 +354,7 @@ fn the_folder_comes_from_a_task_id() -> Outcome {
     Ok(())
 }
 
-/// test_a_file_that_is_no_utf8_is_refused_and_kept.
+/// A file that is no utf8 is refused and kept.
 #[test]
 fn a_file_that_is_no_utf8_is_refused_and_kept() -> Outcome {
     let desk = Desk::open()?;

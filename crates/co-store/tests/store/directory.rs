@@ -337,10 +337,10 @@ fn an_address_resolves_to_the_staff_then_an_id_a_name_and_a_role() {
 }
 
 #[test]
-fn a_manager_waits_out_its_five_minute_quiet_window_and_others_one_minute() {
+fn a_manager_waits_out_its_five_minute_quiet_window_and_others_none() {
     let directory = directory();
     assert_eq!(directory.quiet(MGR), Duration::from_secs(300));
-    assert_eq!(directory.quiet(DEV), Duration::from_secs(60));
+    assert_eq!(directory.quiet(DEV), Duration::ZERO);
 }
 
 #[test]

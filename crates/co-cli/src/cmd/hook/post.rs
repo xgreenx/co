@@ -6,7 +6,6 @@
 //! Rust rules, once a conversation ([`Rules`]). While the curator's intake is live, a Write or Edit of a memory file
 //! sends the file to the curator.
 
-use std::fmt;
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -23,9 +22,11 @@ use co_messages::envelope::{PostAsk, PostRoute, Posted};
 use co_messages::msg::shown::Shown;
 use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::Context;
 use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
 use crate::cmd::hook::rules::{Rules, ToolCall};
 use crate::cmd::memory::intake::Intake;
@@ -193,33 +194,29 @@ impl Kept<'_> {
 }
 
 /// Why a call added nothing, apart from finding nothing new.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum Skipped {
     /// Standard input did not read.
-    Unread(io::Error),
+    #[error("standard input did not read: {0}")]
+    Unread(#[source] io::Error),
     /// Standard input is no input of the hook's.
-    Garbled(serde_json::Error),
+    #[error("standard input is no input of this hook: {0}")]
+    Garbled(#[source] serde_json::Error),
     /// Standard input names no conversation.
+    #[error("standard input names no session_id")]
     Unnamed,
     /// Standard input names a conversation no file may be named by: the name, cut short.
+    #[error("session_id {0:?} is no conversation id")]
     Named(String),
-    /// No store or session names the caller's daemon: why.
-    Unplaced(String),
+    /// Neither the environment nor the user database names the caller's home.
+    #[error(transparent)]
+    Homeless(io::Error),
+    /// No store or session names the caller's daemon.
+    #[error(transparent)]
+    Unplaced(#[from] Refusal),
     /// The daemon did not answer.
-    Unanswered(Unanswered),
-}
-
-impl fmt::Display for Skipped {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Skipped::Unread(e) => write!(f, "standard input did not read: {e}"),
-            Skipped::Garbled(e) => write!(f, "standard input is no input of this hook: {e}"),
-            Skipped::Unnamed => write!(f, "standard input names no session_id"),
-            Skipped::Named(name) => write!(f, "session_id {name:?} is no conversation id"),
-            Skipped::Unplaced(why) => write!(f, "{why}"),
-            Skipped::Unanswered(e) => write!(f, "the daemon did not say what is new: {e}"),
-        }
-    }
+    #[error("the daemon did not say what is new: {0}")]
+    Unanswered(#[source] Unanswered),
 }
 
 /// What Claude Code reads on standard output: text added beside the prompt or to the tool result.
@@ -290,7 +287,7 @@ impl PostHook {
                 Ok((input.conversation()?, input))
             })
             .and_then(|(conversation, input)| {
-                let home = Home::of_env().map_err(|e| Skipped::Unplaced(e.to_string()))?;
+                let home = Home::of_env().map_err(Skipped::Homeless)?;
                 Ok(conversation.map(|conversation| (conversation, input, home)))
             });
         match placed {
@@ -305,7 +302,12 @@ impl PostHook {
                 let lines = Lines::of(&home);
                 let refused = lines.refused(&conversation, text);
                 let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-                added.extend(lines.added(ctx.company.build(), &conversation, &calls, home.path()));
+                added.extend(lines.added(
+                    ctx.company.build(),
+                    &conversation,
+                    &calls,
+                    &Mac::of(&ctx.company, &home),
+                ));
                 let mut room = HookRoom::hook();
                 for part in &added {
                     room.take(&format!("{part}{GAP}"));
@@ -384,16 +386,12 @@ impl PostHook {
         home: &Home,
         room: HookRoom,
     ) -> Result<Shown, Skipped> {
-        let unplaced = |e: &dyn fmt::Display| Skipped::Unplaced(e.to_string());
         let saved = home.post_cursors().join(&conversation.0);
         if Cursor::saved(&saved).is_some_and(|cursor| cursor.holds()) {
             return Ok(Shown::default());
         }
-        let desk = Desk::of(ctx.company.env(), ctx.company.build()).map_err(|e| unplaced(&e))?;
-        let daemon = desk
-            .daemon()
-            .map_err(|e| unplaced(&e))?
-            .restarting_within(Duration::ZERO);
+        let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+        let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
         let asked = PostAsk {
             conversation: conversation.0.parse().ok(),
             room,

@@ -13,8 +13,10 @@ use crate::cmd::hook::rules::ToolCall;
 
 /// How the answer of a refused call opens; its command follows.
 const OPENING: &str = "Permission to use ";
-/// How it ends.
+/// How it goes on after the command.
 const END: &str = " has been denied.";
+/// How the answer ends when a rule forbids a path the call reads or writes: `sed to '/a/b' was blocked by a deny rule.`
+const BLOCKED: &str = " was blocked by a deny rule.";
 
 /// A conversation's transcript and the file that holds how far the hooks read it.
 pub struct Refusals {
@@ -53,7 +55,7 @@ impl Refusals {
         // The last line may be half written; the next read takes it whole.
         while reader.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
             end += u64::try_from(line.len()).map_err(io::Error::other)?;
-            if str::from_utf8(&line).is_ok_and(|line| line.contains(OPENING)) {
+            if str::from_utf8(&line).is_ok_and(|line| line.contains(OPENING) || line.contains(BLOCKED)) {
                 refused.extend(Entry::refused(&line));
             }
             line.clear();
@@ -124,11 +126,18 @@ impl Entry {
             _ => None,
         });
         answers
-            .filter(|text| text.starts_with(OPENING) && text.contains(END))
+            .filter(|text| is_refusal(text))
             .map(|text| ToolCall {
                 error: Some(text),
                 ..ToolCall::default()
             })
             .collect()
     }
+}
+
+/// Whether a failed call's answer is a refusal. A command that ran and failed may print one: its answer opens with a
+/// line of its exit code.
+fn is_refusal(text: &str) -> bool {
+    let denied = text.starts_with(OPENING) && text.contains(END);
+    denied || (text.ends_with(BLOCKED) && !text.contains('\n'))
 }

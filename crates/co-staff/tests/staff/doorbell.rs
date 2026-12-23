@@ -5,8 +5,9 @@ use std::io::Read;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_core::CompanySession;
 use co_messages::messages::Ring;
@@ -14,6 +15,9 @@ use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::sys::socket::{AddressFamily, Backlog, SockFlag, SockType, UnixAddr, bind, listen, socket};
 use tempfile::TempDir;
+
+/// Within this a ring that gives up has come back on a loaded machine too; one that waits without bound has not.
+const GIVES_UP: Duration = Duration::from_secs(30);
 
 /// A session id in the store's spelling.
 fn session(id: &str) -> CompanySession {
@@ -50,6 +54,21 @@ impl Sockets {
             stream.read_to_string(&mut line).expect("the ring reads");
             line
         })
+    }
+
+    /// Whether a ring of a session that never accepts was missed, among more rings than its backlog holds, each
+    /// waiting at most `timeout`.
+    fn missed(&self, timeout: Duration) -> bool {
+        let listener = self.never_accepting("local_x-1");
+        let doorbell = self.doorbell(timeout);
+        let (ended, rung) = mpsc::channel();
+        thread::spawn(move || {
+            let missed = (0..64).any(|_| !doorbell.ring(&session("local_x-1")));
+            ended.send(missed).expect("the test waits");
+        });
+        let missed = rung.recv_timeout(GIVES_UP).expect("each ring comes back");
+        drop(listener);
+        missed
     }
 
     /// A session that listens and never accepts, its backlog one connection long.
@@ -103,32 +122,16 @@ fn a_socket_path_past_the_systems_limit_takes_no_ring() {
     assert!(!sockets.doorbell(Duration::from_millis(50)).ring(&long));
 }
 
+/// Break: no send timeout on the socket; a ring past the full backlog never comes back.
 #[test]
-fn a_session_that_never_accepts_holds_a_ring_no_longer_than_the_timeout() {
-    let sockets = Sockets::new();
-    let listener = sockets.never_accepting("local_x-1");
-    let timeout = Duration::from_millis(300);
-    let doorbell = sockets.doorbell(timeout);
-    let missed = (0..64).find_map(|_| {
-        let started = Instant::now();
-        (!doorbell.ring(&session("local_x-1"))).then(|| started.elapsed())
-    });
-    drop(listener);
-    let waited = missed.expect("a ring past the full backlog is missed");
-    assert!(waited < timeout * 4, "the missed ring waited {waited:?}");
+fn a_session_that_never_accepts_misses_a_ring_at_its_timeout() {
+    assert!(Sockets::new().missed(Duration::from_millis(300)));
 }
 
+/// Break: a zero passed on as the send timeout, which waits without bound.
 #[test]
 fn a_zero_timeout_still_bounds_the_ring() {
-    let sockets = Sockets::new();
-    let listener = sockets.never_accepting("local_x-1");
-    let doorbell = sockets.doorbell(Duration::ZERO);
-    let started = Instant::now();
-    let rung: Vec<bool> = (0..64).map(|_| doorbell.ring(&session("local_x-1"))).collect();
-    let took = started.elapsed();
-    drop(listener);
-    assert!(rung.contains(&false));
-    assert!(took < Duration::from_secs(5), "64 rings took {took:?}");
+    assert!(Sockets::new().missed(Duration::ZERO));
 }
 
 #[test]

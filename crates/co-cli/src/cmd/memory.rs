@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{ArgGroup, Args, Subcommand};
-use co_core::{Env, Learned, NoteId, Refusal, System};
+use co_core::{Learned, NoteId, Refusal, System, TaskId};
 use co_memory::Memory as Knowledge;
 use co_memory::{
     ClaudeCli, FactFile, FactId, FactStore, FactStoreError, Facts, Flag, FlagQueue, Flagged, MemoryQueue, Model,
@@ -70,7 +70,7 @@ enum Action {
     /// Say what you learned on a task: a note you wrote, by its id, or `nothing`.
     Learned {
         /// The task.
-        task: String,
+        task: TaskId,
         /// The note, `N-0001`, or `nothing`.
         learned: Learned,
     },
@@ -213,7 +213,7 @@ impl Command for MemoryArgs {
             }
             Action::Learned { task, learned } => {
                 let store = ctx.company.store(&checked)?;
-                ctx.company.acting(store)?.learned(&task, learned)?;
+                ctx.company.acting(store)?.learned(task.as_str(), learned)?;
                 let out: &mut dyn Write = ctx.out;
                 out.print(format_args!("{task}: learned {learned}\n"))?;
             }
@@ -318,7 +318,7 @@ impl Command for MemoryArgs {
                 triggers_model,
             } => {
                 let runner = System::default();
-                let claude = ClaudeCli::new(&runner, ctx.company.home()?.claude(), &Env::current(), folder.clone());
+                let claude = ClaudeCli::new(&runner, ctx.company.home()?.claude(), ctx.company.env(), folder.clone());
                 let writer = Writer {
                     claude: &claude,
                     facts: facts_model,

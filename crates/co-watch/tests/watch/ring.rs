@@ -46,7 +46,6 @@ fn ringing() -> RingState {
     state.rung.insert(
         member("local_kimi"),
         Rung {
-            since: Some("2026-12-17T20:00:00+00:00".parse::<At>().unwrap()),
             ids: ids(&["M-200003"]),
             at: Some("2026-12-17T20:10:00+00:00".parse::<At>().unwrap()),
             step: Step::Again,
