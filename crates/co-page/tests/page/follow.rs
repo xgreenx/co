@@ -67,7 +67,7 @@ fn moved(marks: Marks, part: Part) -> Marks {
         Part::Store => moved.store += 1,
         Part::Staff => moved.staff += 1,
         Part::Prs => moved.prs += 1,
-        Part::Buttons => moved.waits += 1,
+        Part::Buttons | Part::Answers => moved.waits += 1,
         Part::Unnamed => moved.unnamed += 1,
         Part::Quiet => moved.quiet += 1,
     }

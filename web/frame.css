@@ -24,7 +24,7 @@ summary strong { font-size: var(--t-ask); line-height: 1.25; }
 .later summary { text-decoration: underline; }
 .later ul { margin: 0; padding: 0; list-style: none; }
 .later li { display: grid; padding: 0.5rem 0; overflow-wrap: anywhere; }
-details.ask:not([open]) { border-color: var(--line); background: none; box-shadow: none; }
+details.ask:is(:not([open]), .answered) { border-color: var(--line); background: none; box-shadow: none; }
 .ask section h4 { margin-top: 0.9rem; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
 .ask section p, .ask ol { margin: 0.2rem 0 0; }
 .ask ol { padding-left: 1.3rem; }

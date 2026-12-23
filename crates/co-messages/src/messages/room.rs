@@ -40,6 +40,8 @@ pub enum Part {
     Prs,
     /// Where the buttons of the owner's list stand.
     Buttons,
+    /// The owner's answers to the items of the list.
+    Answers,
     /// What the owner's page never shows.
     Unnamed,
     /// Whether this machine builds quietly.
@@ -53,6 +55,7 @@ struct Moves {
     staff: AtomicU64,
     prs: AtomicU64,
     buttons: AtomicU64,
+    answers: AtomicU64,
     unnamed: AtomicU64,
     quiet: AtomicU64,
 }
@@ -64,6 +67,7 @@ impl Moves {
             Part::Staff => &self.staff,
             Part::Prs => &self.prs,
             Part::Buttons => &self.buttons,
+            Part::Answers => &self.answers,
             Part::Unnamed => &self.unnamed,
             Part::Quiet => &self.quiet,
         }
