@@ -1,9 +1,8 @@
-//! Who may ask for the page's records, and how a text of one goes out.
+//! How a record of the store goes out to the page.
 
 use std::sync::Arc;
 
 use co_core::{Line, MemberName, PageScreen, Refusal, Repo, Screens};
-use co_messages::answer::Asking;
 use co_messages::members::{KeptStaff, Members};
 use co_store::roster::Directory;
 use co_store::task::Task;
@@ -17,12 +16,9 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    /// A reader for `asking`, refused unless it is a manager.
-    pub(crate) fn of(asking: &Asking, staff: &KeptStaff, screens: &dyn Screens) -> Result<Reader, Refusal> {
+    /// A reader of what `staff` keeps, under the list as it stands now.
+    pub(crate) fn of(staff: &KeptStaff, screens: &dyn Screens) -> Result<Reader, Refusal> {
         let Members { directory, .. } = staff.members()?;
-        if !directory.is_manager(asking.member.as_str()) {
-            return Err(Refusal::new("the page's records are a manager's to read"));
-        }
         // Outside a read of the staff, which the judge itself reads.
         let screen = screens.screen()?;
         Ok(Reader { screen, directory })

@@ -3,9 +3,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use co_core::daemon::Route;
+use co_core::daemon::{Route, Serves};
 use co_core::{At, Line, MemberName, Orbit, Plan, Refusal, Repo, Row, Screens, TaskId};
-use co_messages::answer::{Answer, Asking};
 use co_messages::members::KeptStaff;
 use co_store::store::Store;
 use co_store::task::{Place, Step, Task, TaskFile, Tasks as _};
@@ -13,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::reader::{Reader, repos};
 
-/// `page.tasks`: the open tasks in the order of the company's list, for a manager.
+/// `page.tasks`: the open tasks in the order of the company's list.
 pub struct TasksRoute;
 
 impl Route for TasksRoute {
@@ -87,10 +86,13 @@ pub struct OpenTasks {
     pub screens: Arc<dyn Screens>,
 }
 
-impl Answer<TasksRoute> for OpenTasks {
+impl Serves for OpenTasks {
+    type Route = TasksRoute;
+    type Error = Refusal;
+
     /// The open tasks. One the list holds, or whose title names what it holds, is missing.
-    fn answer(&self, asking: &Asking, (): ()) -> Result<Standing, Refusal> {
-        let reader = Reader::of(asking, &self.staff, &*self.screens)?;
+    fn serve(&self, (): ()) -> Result<Standing, Refusal> {
+        let reader = Reader::of(&self.staff, &*self.screens)?;
         let (heads, unread) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));

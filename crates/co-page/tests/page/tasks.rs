@@ -3,9 +3,9 @@
 use std::fs;
 use std::sync::Arc;
 
+use co_core::daemon::Serves as _;
 use co_core::{Body, Line, Moved, Orbit};
-use co_messages::answer::{Answer, Asking};
-use co_page::tasks::{Filled, OpenTask, OpenTasks, Standing, TasksRoute};
+use co_page::tasks::{Filled, OpenTask, OpenTasks};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_store::task::Step;
@@ -47,23 +47,13 @@ impl Page {
         Arc::new(Store::folder(self.home.path().join("tasks")))
     }
 
-    fn standing_for(&self, session: &str) -> Result<Standing, String> {
+    fn standing(&self) -> Vec<OpenTask> {
         let route = OpenTasks {
             store: self.store(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         };
-        let asking = Asking {
-            name: "somebody".parse().expect("a name"),
-            member: session.parse().expect("a session"),
-            session: session.parse().expect("a session"),
-        };
-        let answer = <OpenTasks as Answer<TasksRoute>>::answer(&route, &asking, ());
-        answer.map_err(|refusal| refusal.to_string())
-    }
-
-    fn standing(&self) -> Vec<OpenTask> {
-        self.standing_for("local_manager").expect("an answer").tasks
+        route.serve(()).expect("an answer").tasks
     }
 }
 
@@ -161,10 +151,4 @@ fn what_the_list_holds_is_missing_and_uncounted() {
         ["Cart", "Shelf"]
     );
     assert_eq!(tasks[0].goal, None);
-}
-
-/// Break: drop the check of who asks.
-#[test]
-fn a_member_who_is_no_manager_reads_no_tasks() {
-    assert!(Page::open().standing_for("local_dev").is_err());
 }
