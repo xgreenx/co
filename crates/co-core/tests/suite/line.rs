@@ -1,5 +1,5 @@
 //! What the owner's page shows of a text: one plain line, or nothing where the text names what `page.toml` lists or
-//! holds a credential.
+//! holds a credential, an address or somebody's name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -7,6 +7,7 @@ use std::fs;
 use std::str::FromStr;
 
 use co_core::{Build, Config, ConfigError, Held, LONGEST_TEXT, Line, PageScreen, Repo, Stored, TaskId};
+use co_fixtures::logs::Warnings;
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -47,7 +48,7 @@ fn screen() -> PageScreen {
     screen_of(&stored())
 }
 
-/// Break: take a task's number without its end, and `T-00081` goes too.
+/// Break: take a task's number without its end, and `T-00081` goes too; or read a range by its two ends alone.
 #[test]
 fn a_text_names_each_kind_of_entry() {
     let screen = screen();
@@ -61,6 +62,15 @@ fn a_text_names_each_kind_of_entry() {
         "branch dev/T-0008-colours",
         "T\u{2011}0008",
         "t 0008",
+        "T-0007, 0008",
+        "T-0007/8",
+        "tasks 7 and 8",
+        "tasks 6, 7, and #8",
+        "T-0007..T-0009",
+        "T-0007 … T-0009",
+        "T-0007-T-0009",
+        "tasks 7 to 9",
+        "tasks 7–9",
         "Prices of T-0004",
         "T-0004/Prices",
         "as P-0009 says",
@@ -71,6 +81,10 @@ fn a_text_names_each_kind_of_entry() {
     for text in [
         "T-0080",
         "T-00081",
+        "T-0007, 80",
+        "T-0009..T-0012",
+        "T-0007-2026-12-23",
+        "T-0007 - 300 tests pass",
         "part8",
         "it can't 8",
         "T-0004",
@@ -246,6 +260,98 @@ fn a_line_is_judged_whole_and_without_unseen_marks() {
     assert_eq!(held(" \n\u{200b}\t"), Held::Empty);
 }
 
+/// Break: ask an address for the end of a word before it, or read `platforms` as an empty list.
+#[test]
+fn a_text_that_says_who_somebody_is_stays_out() {
+    let screen = screen();
+    let wallet = format!("0x{}aa", "0".repeat(38));
+    for (text, kind) in [
+        (format!("Paid out to {wallet} today."), Held::Wallet),
+        (format!("paid_to_{wallet}"), Held::Wallet),
+        (format!("in 0x{}", "1b".repeat(32)), Held::Wallet),
+        ("The wallet 0x1234…abcd holds it.".to_owned(), Held::Wallet),
+        ("The wallet 0x1234...abcd holds it.".to_owned(), Held::Wallet),
+        ("The wallet 0x12…ab holds it.".to_owned(), Held::Wallet),
+        ("The wallet 0x123...456 holds it.".to_owned(), Held::Wallet),
+        ("The wallet 0x1234 … abcd holds it.".to_owned(), Held::Wallet),
+        ("Write to somebody@example.com first.".to_owned(), Held::Mail),
+        ("Write to somebody＠example.com first.".to_owned(), Held::Mail),
+        ("Write to some\u{200b}body@exam\u{200b}ple.com".to_owned(), Held::Mail),
+        (
+            "https://example.com/?email=some.body%40example.com".to_owned(),
+            Held::Mail,
+        ),
+        ("Asked by @some_body, answered.".to_owned(), Held::Handle),
+        ("Asked by @0xsomebody, answered.".to_owned(), Held::Handle),
+        ("Asked by @j.smith.".to_owned(), Held::Handle),
+        ("See x.example/li.wei for it.".to_owned(), Held::Handle),
+        ("Asked by @1234567890.".to_owned(), Held::Handle),
+        ("x:0xsomebody joins the list.".to_owned(), Held::Handle),
+        ("x:1234567890 joins the list.".to_owned(), Held::Handle),
+        ("Nobody came through 0xsomebody.x".to_owned(), Held::Handle),
+        ("(@some-body)".to_owned(), Held::Handle),
+        ("asked by ＠some_body".to_owned(), Held::Handle),
+        ("https://example.com/@some_body/".to_owned(), Held::Handle),
+        ("X:SOME_BODY joins the list.".to_owned(), Held::Handle),
+        ("See https://example.com/x/some_body for it.".to_owned(), Held::Handle),
+        ("Nobody came through some_body.x".to_owned(), Held::Handle),
+        ("The page of some_body.x. It stays empty.".to_owned(), Held::Handle),
+        ("Nobody came through some_body.x... yet".to_owned(), Held::Handle),
+        ("(See some_body.x.)".to_owned(), Held::Handle),
+        ("The page some_body.x/ is empty.".to_owned(), Held::Handle),
+        ("See https://www.x.example/some_body for it.".to_owned(), Held::Handle),
+        ("See x.example/1234567890 for it.".to_owned(), Held::Handle),
+        ("See https://some_body.x.example/ for it.".to_owned(), Held::Handle),
+        ("The call came from 8.8.8.8.".to_owned(), Held::Ip),
+        ("address:8.8.8.8:443".to_owned(), Held::Ip),
+        ("from ec2-8-8-8-8.compute.example.com".to_owned(), Held::Ip),
+        ("from 10.0.0.1 8.8.8.8".to_owned(), Held::Ip),
+        ("from [2001:4860:4860::8888]:443".to_owned(), Held::Ip),
+        ("from 2001:4860:4860::/48 alone".to_owned(), Held::Ip),
+        ("address:2001:4860:4860::8888".to_owned(), Held::Ip),
+    ] {
+        assert_eq!(Line::of(&text, &screen, &[]), Err(kind), "{text}");
+    }
+    for text in [
+        "Pull request 12 is merged at 0a1b2c3d4e.",
+        "The package @scope/name and image@latest have a new version.",
+        "The daemon answers on 127.0.0.1:9020 and 192.168.1.4.",
+        "It is pinned to tool @v1.24 here.",
+        "The machine ip-10-0-0-1 answers.",
+        "The bytes 0x10..0x20 are free.",
+        "It reads point.x.abs() and point.x(1).",
+        "The page is reached at 100.101.102.103 alone.",
+        "The browser is at 159.0.8154.112 now.",
+        "`Shape::found` replaces `a::b::cafe`.",
+        "The site https://x.example is up.",
+        "It ran from 14:29:49 to 15:02:11.",
+        "The limit is 0x10 calls, then x:1 of them waits.",
+    ] {
+        assert!(Line::of(text, &screen, &[]).is_ok(), "{text}");
+    }
+}
+
+/// Break: count each time a text is asked for.
+#[test]
+fn a_held_text_is_counted_once_by_its_kind_and_never_logged() {
+    let screen = screen();
+    let ((), log) = Warnings::during(|| {
+        for text in [
+            "one@example.com",
+            "one@example.com",
+            "8.8.8.8",
+            "two@example.com",
+            "a plain line",
+        ] {
+            let _line = Line::of(text, &screen, &[]);
+        }
+    });
+    assert_eq!(log.lines().count(), 3, "{log}");
+    assert_eq!(log.matches("a mail address").count(), 2, "{log}");
+    assert!(log.contains("texts=2"), "{log}");
+    assert!(!log.contains("example.com") && !log.contains("8.8.8.8"), "{log}");
+}
+
 /// Break: keep a line break, a mark that turns the text, or the characters after the last one that fits.
 #[test]
 fn a_line_is_one_plain_line_of_bounded_length() {
@@ -290,6 +396,7 @@ fn a_missing_or_broken_list_is_refused() {
         "unnamed = [\"http://github.com/acme/shop/pull/70\"]",
         "unnamed = []\nshown = []",
         "unnamed = []\n[versions]\nrepository = \"acme/deployment\"",
+        "unnamed = []\nplatforms = \"x\"",
     ] {
         fs::write(folder.path().join("page.toml"), text).expect("the file");
         assert!(matches!(build.unnamed(), Err(ConfigError::Toml { .. })), "{text}");
