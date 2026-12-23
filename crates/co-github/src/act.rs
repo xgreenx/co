@@ -201,7 +201,11 @@ impl Act {
 pub struct Before {
     /// When it was read.
     pub at: At,
-    /// The number of the newest run of the workflow that is started.
+    /// The login GitHub shows for what the doer does; none for a program whose login the company doesn't name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// GitHub's number of the newest one there of what the act makes: a run of the workflow, a review of the pull
+    /// request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<u64>,
     /// The approvals the run has that waits for one more.
@@ -231,6 +235,8 @@ pub enum Seen {
     Done {
         /// The page that shows it.
         link: Option<String>,
+        /// Whose login GitHub shows for it.
+        by: Option<String>,
     },
     /// It started a run, which hasn't ended.
     Runs {
@@ -256,6 +262,15 @@ pub enum Seen {
 /// Why an act can't be started. Nothing was.
 #[derive(Debug, thiserror::Error)]
 pub enum ActError {
+    /// GitHub shows something else than the act names.
+    #[error("{0}")]
+    Stands(String),
+    /// The account that does it can't sign in.
+    #[error("no sign-in for it: {0}")]
+    SignIn(String),
+    /// No doer can start it, or it is several acts, each with a doer of its own.
+    #[error("no single start does it")]
+    NoStart,
     /// The company's program for it is not there, or is no plain file of its own account.
     #[error("{} can't be run: {why}", .file.display())]
     Program {
