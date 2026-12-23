@@ -1,7 +1,8 @@
 //! A button on the owner's page: the one act it does, all the owner reads before a press, and what became of the press.
 //!
 //! The daemon reads a [`Shown`] from GitHub, the page draws it, and a [`Press`] sends back its [`Mark`] alone: a press on
-//! anything that has changed since carries another mark. No text comes from the page.
+//! anything that has changed since carries another mark. No text comes from the page. Several pressed at once are a
+//! [`list`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -12,7 +13,10 @@ use co_github::MergeMethod;
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::button::list::ListPress;
+
 pub mod fixed;
+pub mod list;
 
 /// What a press does. Each names all that decides what runs, so nothing is looked up or filled in at the press.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,10 +277,17 @@ pub struct Shown {
     pub again: Option<String>,
 }
 
-/// The digest of a [`Shown`].
+/// The digest of all the owner read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Mark(String);
+
+impl Mark {
+    /// The mark of `read`: another one as soon as any part of it differs.
+    fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
+        Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(read)?))))
+    }
+}
 
 impl fmt::Display for Mark {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -300,7 +311,7 @@ impl Shown {
 
     /// Its mark: another one as soon as any part differs.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
-        Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(self)?))))
+        Mark::of(self)
     }
 }
 
@@ -316,26 +327,67 @@ pub struct Press {
     pub again: bool,
 }
 
-/// Where a button stands.
+/// All a page can send: one press each. It names the item it is about, so a press on an old page moves no other one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "send", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Sent {
+    /// One button.
+    Press(Press),
+    /// Several at once.
+    PressList(ListPress),
+    /// Run the item a list stopped at, as the owner has read it now, then the rest.
+    GoOn {
+        /// The list's number.
+        list: u32,
+        /// The press on that item.
+        press: Press,
+    },
+    /// Leave the item a list stopped at and run the rest.
+    Skip {
+        /// The list's number.
+        list: u32,
+        /// The item it stopped at.
+        item: u32,
+    },
+    /// Start no more of a list. What runs now runs to its end.
+    End {
+        /// The list's number.
+        list: u32,
+    },
+}
+
+/// What the owner can press now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ready {
+    /// What the owner reads.
+    pub shown: Box<Shown>,
+    /// Its mark.
+    pub mark: Mark,
+}
+
+/// Where a button stands. An act has ended when what it started has: a workflow is done once its run succeeded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Stand {
     /// It can be pressed.
-    Ready {
-        /// What the owner reads.
-        shown: Box<Shown>,
-        /// Its mark.
-        mark: Mark,
-    },
+    Ready(Ready),
     /// It can't be pressed.
     Stopped {
         /// Why not, one reason each.
         why: Vec<String>,
     },
+    /// It was pressed in a list and waits for its turn there.
+    Listed {
+        /// The list's number.
+        list: u32,
+    },
     /// It was pressed, and its act runs.
     Pressed {
         /// When.
         at: At,
+        /// The page on GitHub to follow it on, once there is one.
+        link: Option<String>,
     },
     /// Its act is done.
     Done {
@@ -350,6 +402,10 @@ pub enum Stand {
         at: At,
         /// What GitHub answered.
         why: String,
+        /// The page on GitHub that shows it, where there is one.
+        link: Option<String>,
+        /// What a press would do now; none where it can't be pressed again.
+        next: Option<Ready>,
     },
     /// It was pressed and nothing says what became of it. It is never pressed again by itself.
     Unanswered {
