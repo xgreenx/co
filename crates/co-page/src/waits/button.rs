@@ -75,8 +75,11 @@ pub struct WaitingShown {
     pub words: Line,
     /// Every part of what the press does. A long one goes on in the next of the same name.
     pub facts: Vec<WaitingFact>,
-    /// What still has to be read.
+    /// What is good to know before.
     pub notes: Vec<Line>,
+    /// When its last press failed; none where none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<At>,
 }
 
 /// One part of what a press does.
@@ -189,8 +192,7 @@ impl Reader {
             notes,
             // Its parts are among the facts.
             act: _,
-            // The stand says it.
-            failed: _,
+            failed,
         } = &*ready.shown;
         let mut facts = Vec::new();
         for part in parts {
@@ -209,6 +211,7 @@ impl Reader {
                 words: self.only(words, repos)?,
                 facts,
                 notes: self.each(notes, repos)?,
+                failed: *failed,
             },
             mark: ready.mark.clone(),
         })

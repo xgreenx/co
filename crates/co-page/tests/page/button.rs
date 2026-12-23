@@ -10,7 +10,7 @@ use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Press, Shown, ShownPart};
 use co_messages::members::{Reach, Staff};
-use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
+use co_messages::messages::record::{Awaited, AwaitedEdited, PressSeen, Pressed, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
@@ -206,6 +206,41 @@ fn no_text_of_a_button_is_shortened() {
         panic!("a name that does not fit takes no press: {long:?}");
     };
     assert!(why[0].as_str().contains("too long"), "{why:?}");
+}
+
+/// Break: leave out when the last press failed, and an item chosen with others looks as if it was never pressed.
+#[test]
+fn a_button_whose_press_failed_says_when() {
+    let act = button().button;
+    let before = Before {
+        at: at(2),
+        by: None,
+        program: false,
+        newest: None,
+        approvals: Vec::new(),
+        base: None,
+    };
+    let pressed = Pressed {
+        n: 1,
+        at: at(2),
+        browser: "the laptop".to_owned(),
+        button: act,
+        step: 0,
+        before,
+    };
+    let seen = PressSeen {
+        n: 1,
+        at: at(3),
+        seen: Seen::NotDone {
+            why: "A rule holds it back.".to_owned(),
+        },
+    };
+    let records = vec![button().into(), Record::Pressed(pressed), Record::PressSeen(seen)];
+    let waits = Page::open().waits_with(records, Some(ready(&[], &[])));
+    let Some(WaitingStand::Failed { next: Some(next), .. }) = &waits.items[0].stand else {
+        panic!("it failed and can be pressed: {waits:?}");
+    };
+    assert_eq!(next.shown.failed, Some(at(3)));
 }
 
 /// Break: judge the item's own words alone, and what GitHub says of its button names what the page never shows.
