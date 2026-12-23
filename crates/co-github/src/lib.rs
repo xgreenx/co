@@ -20,10 +20,11 @@ pub use github::actions::{
     ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, RunEvent, RunStand, RunStatus,
     Unconcluded, WorkflowRun,
 };
+pub use github::acts::{Asset, Placed, Release, Waiting};
 pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gate::{Gate, NO_MACHINE, Tested};
-pub use github::gh::Gh;
+pub use github::gh::{Gh, PR_FILES};
 pub use github::login::{FirstLine, Login};
 pub use github::pull_request::{
     Activity, Asked, Association, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod,

@@ -1,0 +1,267 @@
+//! What the owner reads of the four fixed acts, and what stops one, against made-up answers of GitHub.
+
+use std::collections::BTreeMap;
+
+use co_core::{Build, Buttons};
+use co_fixtures::github::{Answer, ScriptedGh};
+use co_messages::button::fixed::{Fixed, FixedError, Look};
+use co_messages::button::{Act, Shown};
+
+const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
+const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
+const RUN: &str = "https://github.com/acme/deployment/actions/runs/7";
+
+/// GitHub as it answers a test's calls, in order.
+struct Desk {
+    gh: ScriptedGh,
+    buttons: Buttons,
+}
+
+impl Desk {
+    fn open(answers: &[Answer]) -> Desk {
+        Desk {
+            gh: ScriptedGh::new(answers),
+            buttons: Build::compiled().buttons().expect("the sample reads"),
+        }
+    }
+
+    fn look(&self, act: &Act) -> Look {
+        let github = self.gh.gh();
+        let fixed = Fixed {
+            github: &github,
+            buttons: &self.buttons,
+        };
+        fixed.look(act).expect("GitHub answers")
+    }
+
+    /// What the owner reads of `act`, which nothing stops.
+    fn shown(&self, act: &Act) -> Shown {
+        match self.look(act) {
+            Look::Ready(shown) => *shown,
+            Look::Stopped(why) => panic!("stopped: {why:?}"),
+        }
+    }
+}
+
+fn commit(sha: &str) -> Answer {
+    Answer::ok(format!(r#"{{"sha": "{sha}"}}"#))
+}
+
+/// The run [`RUN`] of `roll.yml` at `sha`, from `main` of `from`.
+fn run_at(sha: &str, from: &str, event: &str, attempt: u32, status: &str) -> Answer {
+    Answer::ok(format!(
+        r#"{{"id": 7, "html_url": "{RUN}", "path": ".github/workflows/roll.yml", "head_repository": {{"full_name": "{from}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "{event}", "status": "{status}", "conclusion": null, "run_attempt": {attempt}, "run_started_at": "2026-12-03T08:00:00Z"}}"#
+    ))
+}
+
+fn waits_for(environment: &str, approvable: bool) -> Answer {
+    Answer::ok(format!(
+        r#"[{{"environment": {{"id": 31, "name": "{environment}"}}, "current_user_can_approve": {approvable}}}]"#
+    ))
+}
+
+/// The draft of v1.4.0 with one file of `digest`.
+fn draft(text: &str, digest: &str) -> Answer {
+    Answer::ok(format!(
+        r#"{{"tag_name": "v1.4.0", "name": "Spring", "body": "{text}", "target_commitish": "main", "draft": true, "prerelease": false, "assets": [{{"name": "site.tar.gz", "digest": {digest}}}]}}"#
+    ))
+}
+
+fn start(network: &str) -> Act {
+    let inputs = [("network", network), ("image", "shop")];
+    let inputs = inputs.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    Act::StartWorkflow {
+        repo: "acme/deployment".parse().expect("a repository"),
+        workflow: "roll.yml".parse().expect("a workflow's file"),
+        branch: "main".into(),
+        head: HEAD.parse().expect("a sha"),
+        inputs: inputs.into(),
+    }
+}
+
+fn rerun() -> Act {
+    Act::Rerun {
+        run: RUN.parse().expect("a run"),
+        attempt: 1,
+        head: HEAD.parse().expect("a sha"),
+    }
+}
+
+fn approve_run(environment: &str) -> Act {
+    Act::ApproveRun {
+        run: RUN.parse().expect("a run"),
+        attempt: 1,
+        environment: environment.into(),
+        head: HEAD.parse().expect("a sha"),
+    }
+}
+
+fn publish() -> Act {
+    Act::PublishRelease {
+        repo: "acme/deployment".parse().expect("a repository"),
+        release: 9,
+        tag: "v1.4.0".into(),
+        head: HEAD.parse().expect("a sha"),
+        prerelease: false,
+        text: "Seeds by weight.".into(),
+        files: BTreeMap::from([("site.tar.gz".to_owned(), "sha256:aa".to_owned())]),
+    }
+}
+
+/// A known act says what it does and is pressed once; on mainnet its sentence is the second question. Break: drop the
+/// sentence of an act that one press does.
+#[test]
+fn a_start_says_what_it_does() {
+    let says = "The network named above gets the image named above.";
+    let testnet = Desk::open(&[commit(HEAD)]).shown(&start("testnet"));
+    assert_eq!(testnet.again, None);
+    let told = testnet.facts.iter().find(|part| part.name == "What it does");
+    assert_eq!(told.map(|part| part.text.as_str()), Some(says));
+    let mainnet = Desk::open(&[commit(HEAD)]).shown(&start("mainnet"));
+    assert_eq!(mainnet.again.as_deref(), Some(says));
+}
+
+/// Break: show the start without a look at the branch.
+#[test]
+fn a_branch_that_moved_stops_the_start() {
+    let look = Desk::open(&[commit(LATER)]).look(&start("testnet"));
+    assert!(matches!(&look, Look::Stopped(why) if why.len() == 1), "{look:?}");
+}
+
+/// Break: compare the commit alone, and a page left open runs a third attempt.
+#[test]
+fn a_run_is_offered_again_at_the_attempt_that_was_read() {
+    let ended = |attempt| run_at(HEAD, "acme/deployment", "push", attempt, "completed");
+    assert!(matches!(
+        Desk::open(&[ended(1), commit(HEAD)]).look(&rerun()),
+        Look::Ready(_)
+    ));
+    let desk = Desk::open(&[ended(2), commit(HEAD)]);
+    assert!(matches!(desk.look(&rerun()), Look::Stopped(why) if why.len() == 1));
+    let goes_on = run_at(HEAD, "acme/deployment", "push", 1, "in_progress");
+    assert!(matches!(Desk::open(&[goes_on, commit(HEAD)]).look(&rerun()), Look::Stopped(why) if why.len() == 1));
+}
+
+/// Break: take any environment the run waits for.
+#[test]
+fn an_approval_is_for_an_environment_the_run_waits_for() {
+    let waiting = || run_at(HEAD, "acme/deployment", "workflow_dispatch", 1, "waiting");
+    let desk = Desk::open(&[waiting(), waits_for("testnet", true), commit(HEAD)]);
+    assert!(matches!(desk.look(&approve_run("testnet")), Look::Ready(_)));
+    for waits in [waits_for("mainnet", true), waits_for("testnet", false)] {
+        let desk = Desk::open(&[waiting(), waits, commit(HEAD)]);
+        assert!(matches!(desk.look(&approve_run("testnet")), Look::Stopped(why) if why.len() == 1));
+    }
+}
+
+/// GitHub's compare of two commits that share `sha`.
+fn shared(sha: &str) -> Answer {
+    Answer::ok(format!(r#"{{"merge_base_commit": {{"sha": "{sha}"}}}}"#))
+}
+
+/// Break: compare the attempt alone, and an older state goes over
+/// a newer one with one press.
+#[test]
+fn a_run_older_than_its_branch_is_asked_twice() {
+    let says = "Testnet gets the image.";
+    let shown = |answers: [Answer; 2]| {
+        let [last, compare] = answers;
+        let run = run_at(HEAD, "acme/deployment", "push", 1, "waiting");
+        let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
+        desk.shown(&approve_run("testnet")).again
+    };
+    assert_eq!(shown([commit(HEAD), shared(HEAD)]), None);
+    let behind = shown([commit(LATER), shared(HEAD)]).expect("a second question");
+    assert!(behind.starts_with(says) && behind.contains(LATER), "{behind}");
+}
+
+/// GitHub gives a tag's name as the run's branch, and the workflow is that of the tag's commit. Break: compare the
+/// branch's name alone.
+#[test]
+fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
+    let no_branch = Answer::failed("gh: No commit found for SHA: heads/main (HTTP 422)");
+    for [last, compare] in [[commit(LATER), shared(LATER)], [no_branch, shared(HEAD)]] {
+        let run = run_at(HEAD, "acme/deployment", "push", 1, "waiting");
+        let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
+        let again = desk.shown(&approve_run("testnet")).again;
+        assert_eq!(again.as_deref(), Some("I don't know what this does."));
+    }
+}
+
+/// Break: ask once, and the owner never reads which image it is.
+#[test]
+fn a_run_started_by_hand_is_asked_twice() {
+    for event in ["workflow_dispatch", "repository_dispatch"] {
+        let run = run_at(HEAD, "acme/deployment", event, 1, "waiting");
+        let desk = Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]);
+        let again = desk.shown(&approve_run("testnet")).again;
+        let told = "Testnet gets the image. GitHub doesn't tell what the run was started with.";
+        assert_eq!(again.as_deref(), Some(told), "{event}");
+        let ended = run_at(HEAD, "acme/deployment", event, 1, "completed");
+        let again = Desk::open(&[ended, commit(HEAD)]).shown(&rerun()).again;
+        assert_eq!(again.as_deref(), Some("I don't know what this does."), "{event}");
+    }
+}
+
+/// A fork's branch has the name of ours, and its workflow says what its author likes. Break: compare the branch's name
+/// alone.
+#[test]
+fn a_run_from_a_fork_is_unknown() {
+    let shown = |from| {
+        let run = run_at(HEAD, from, "pull_request", 1, "waiting");
+        Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]).shown(&approve_run("testnet"))
+    };
+    assert_eq!(shown("acme/deployment").again, None);
+    let fork = shown("passer-by/deployment");
+    assert_eq!(fork.again.as_deref(), Some("I don't know what this does."));
+    assert!(
+        fork.facts
+            .iter()
+            .any(|part| part.text == "main of passer-by/deployment")
+    );
+}
+
+/// Break: ask once, as for an act that is known.
+#[test]
+fn a_release_is_asked_twice_and_says_what_it_becomes() {
+    let none = || Answer::failed("gh: No commit found for SHA: tags/v1.4.0 (HTTP 422)");
+    let as_read = || draft("Seeds by weight.", r#""sha256:aa""#);
+    let shown = Desk::open(&[as_read(), none(), commit(HEAD)]).shown(&publish());
+    let again = shown.again.expect("a release is asked twice");
+    assert!(
+        again.starts_with("This publishes v1.4.0 of acme/deployment as the latest release"),
+        "{again}"
+    );
+}
+
+/// Break: leave the text, a file, the tag, or where GitHub would make it out of the comparison.
+#[test]
+fn a_draft_that_changed_is_stopped() {
+    let none = || Answer::failed("gh: No commit found for SHA: tags/v1.4.0 (HTTP 422)");
+    for answers in [
+        [draft("Seeds by colour.", r#""sha256:aa""#), none(), commit(HEAD)],
+        [draft("Seeds by weight.", r#""sha256:bb""#), none(), commit(HEAD)],
+        [draft("Seeds by weight.", "null"), none(), commit(HEAD)],
+        [draft("Seeds by weight.", r#""sha256:aa""#), commit(LATER), commit(HEAD)],
+        [draft("Seeds by weight.", r#""sha256:aa""#), none(), commit(LATER)],
+    ] {
+        let look = Desk::open(&answers).look(&publish());
+        assert!(matches!(&look, Look::Stopped(why) if why.len() == 1), "{look:?}");
+    }
+}
+
+/// Break: show an approval as one of them.
+#[test]
+fn a_merge_is_none_of_the_four() {
+    let approve = Act::Approve {
+        pr: "https://github.com/acme/site/pull/12".parse().expect("a pull request"),
+        head: HEAD.parse().expect("a sha"),
+    };
+    let desk = Desk::open(&[Answer::ok("{}")]);
+    let fixed = Fixed {
+        github: &desk.gh.gh(),
+        buttons: &desk.buttons,
+    };
+    assert!(matches!(fixed.look(&approve), Err(FixedError::PullRequest)));
+    assert_eq!(desk.gh.calls().len(), 0);
+}
