@@ -9,6 +9,7 @@
 //! them.
 
 pub mod call;
+pub mod closed;
 pub mod failed;
 pub mod heard;
 pub mod lines;

@@ -96,6 +96,12 @@ impl Ran {
         all
     }
 
+    /// Whether `line` reads to its end: each quote closes.
+    pub fn reads_whole(line: &str) -> bool {
+        let script = Ran::without_heredocs(line).replace("\\\n", " ");
+        Lexer::punctuated(&script, BETWEEN, " \t\r").all(|word| word.is_ok())
+    }
+
     /// The command `words` spell, past what can stand before a program; none when nothing is left.
     fn of(words: &[String], then: Then) -> Option<Ran> {
         let into = Ran::redirected(words);

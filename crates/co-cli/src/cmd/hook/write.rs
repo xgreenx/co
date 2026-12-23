@@ -4,9 +4,13 @@
 //! the command that takes a note. Reading there stays free. It holds the sessions whose settings run it: the ones started in the
 //! company's checkout and its worktrees.
 //!
+//! While `build/shell.toml` has `closed = true`, a Bash or Monitor line that names a path `.claude/settings.json` closes is
+//! refused too.
+//!
 //! It sees Write, Edit and MultiEdit, and in a Bash line `>`, `>>`, `tee`, `cp` and `mv`, past a `cd` and the variables
 //! the line sets. A script that opens a file itself is not seen.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
@@ -20,8 +24,9 @@ use serde_json::value::{RawValue, to_raw_value};
 
 use crate::Context;
 use crate::cmd::hook::call::ToolCall;
+use crate::cmd::hook::closed::{Closed, Named};
 use crate::cmd::hook::post::Event;
-use crate::cmd::hook::repaired::{self, Repaired};
+use crate::cmd::hook::repaired::{self, Repaired, ShellToml};
 use co_core::shell::Ran;
 
 /// The Claude projects' folder under a home.
@@ -74,12 +79,17 @@ enum Decision {
     Refused {
         hook_event_name: Event,
         permission_decision: &'static str,
-        permission_decision_reason: &'static str,
+        permission_decision_reason: Cow<'static, str>,
     },
     Changed {
         hook_event_name: Event,
         /// The whole input, as it takes the place of the old one.
         updated_input: BTreeMap<String, Box<RawValue>>,
+        additional_context: String,
+    },
+    /// The call runs as it is, and the member reads something about it.
+    Told {
+        hook_event_name: Event,
         additional_context: String,
     },
 }
@@ -115,10 +125,23 @@ impl PreInput {
         }))
     }
 
-    /// Whether the call may not run.
+    /// Whether the call may not run, since it writes into a memory folder.
     fn is_refused(&self, ctx: &Context<'_>) -> Result<bool, Refusal> {
         let config = MemoryToml::of(ctx.company.build())?;
         Ok(config.only_way() && self.writes_memory(ctx.company.home()?.path()))
+    }
+
+    /// The closed path the call's line names, while `build/shell.toml` has such a line refused.
+    fn closed(&self, ctx: &Context<'_>) -> Result<Option<Named>, Refusal> {
+        let line = self.call.tool_input.command.as_deref();
+        let Some(line) = line.filter(|_| SHELL.contains(&self.call.tool_name.as_str())) else {
+            return Ok(None);
+        };
+        if !ShellToml::of(ctx.company.build())?.closed {
+            return Ok(None);
+        }
+        let home = ctx.company.home()?.path();
+        Ok(Closed::of(&ctx.company.main_checkout()?, home)?.named(line, &self.cwd, home))
     }
 
     /// Whether the call writes into the memory folder of a Claude project under `home`.
@@ -156,7 +179,7 @@ fn in_memory_folder(home: &Path, path: &Path) -> bool {
 }
 
 /// The absolute path the shell reads `path` as in `folder`, its `~`, `.` and `..` resolved by name alone.
-fn at(home: &Path, folder: &Path, path: &str) -> PathBuf {
+pub(crate) fn at(home: &Path, folder: &Path, path: &str) -> PathBuf {
     let joined = match path.strip_prefix('~') {
         Some("") => home.to_owned(),
         Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
@@ -210,14 +233,28 @@ impl WriteHook {
             goes_on(&why);
             false
         });
-        let decision = if refused {
-            Some(Decision::Refused {
+        let closed = input.closed(ctx);
+        let refusal = match &closed {
+            _ if refused => Some(LINE.into()),
+            Ok(named) => named.as_ref().map(|named| named.to_string().into()),
+            Err(_) => None,
+        };
+        let decision = match (refusal, closed) {
+            (Some(why), _) => Some(Decision::Refused {
                 hook_event_name: Event::PreToolUse,
                 permission_decision: "deny",
-                permission_decision_reason: LINE,
-            })
-        } else {
-            changed
+                permission_decision_reason: why,
+            }),
+            (None, Ok(_)) => changed,
+            (None, Err(why)) => {
+                goes_on(&why);
+                changed.or_else(|| {
+                    Some(Decision::Told {
+                        hook_event_name: Event::PreToolUse,
+                        additional_context: format!("No command is checked for closed paths: {why}. Tell your lead."),
+                    })
+                })
+            }
         };
         if let Some(hook_specific_output) = decision {
             let line = serde_json::to_string(&Answer { hook_specific_output })

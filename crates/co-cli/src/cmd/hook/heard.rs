@@ -29,7 +29,7 @@ use crate::cmd::hook::triggers::{EXITED, Telling, Tellings, Told};
 use co_core::shell::{Ran, Script};
 
 /// The shells whose `-c` runs a line of commands.
-const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
+pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
 /// The programs whose `-c` or `-e` is code of their own.
 const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
 /// The options that hand an interpreter its program as an argument.
@@ -41,7 +41,7 @@ const WORDY: [&str; 10] = [
     "echo", "printf", "grep", "egrep", "rg", "ugrep", "awk", "sed", "jq", "tr",
 ];
 /// The options that take the text of a message.
-const SAYS: [&str; 11] = [
+pub(crate) const SAYS: [&str; 11] = [
     "-m",
     "-b",
     "-t",
@@ -495,7 +495,7 @@ impl ToolCall {
 }
 
 /// What a hook asks of a command that ran.
-trait Asked {
+pub(crate) trait Asked {
     /// The program it runs, `co` whichever build of it.
     fn name(&self) -> &str;
 
