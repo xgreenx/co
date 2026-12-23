@@ -585,17 +585,24 @@ impl Daemon {
             Err(error) => tracing::error!(%error, "co daemon: the company's own checks do not run"),
         }
         match Budget::load(&self.main.join(BUDGET)) {
-            Ok(Budget { accounts: Some(file) }) => {
+            Ok(Budget {
+                accounts: Some(file),
+                counted,
+            }) => {
                 let limits = self.limits()?;
                 let spending = TallySpending {
                     tally: Arc::clone(tally),
                     standings: self.standings(room, limits.clone()),
                     limits,
                 };
-                let file = self.home.path().join(file);
-                running.start(&duties, Pace { file, spending }).map_err(started)?;
+                let pace = Pace {
+                    file: self.home.path().join(file),
+                    counted: counted.map(|counted| self.home.path().join(counted)),
+                    spending,
+                };
+                running.start(&duties, pace).map_err(started)?;
             }
-            Ok(Budget { accounts: None }) => {}
+            Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
