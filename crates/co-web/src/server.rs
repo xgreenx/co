@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::Daemon;
+use co_messages::word::LONGEST;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
@@ -21,8 +22,8 @@ use crate::site::Site;
 pub const CONNECTIONS: usize = 16;
 /// The largest head read: the request line and every header.
 const HEAD_MAX: usize = 8 * 1024;
-/// The largest body read: a press on the most items a list takes has under 500 bytes.
-const BODY_MAX: usize = 1024;
+/// The largest body read: the owner's longest text, whose letters take up to 4 bytes each, and the fields around it.
+const BODY_MAX: usize = 4 * LONGEST + 1024;
 /// Where the daemon's routes stand among the paths.
 const ANSWERS: &str = "/answers/";
 /// How long a connection has to send its head.

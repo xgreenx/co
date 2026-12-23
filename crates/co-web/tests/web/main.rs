@@ -16,6 +16,7 @@ use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, L
 use co_messages::envelope::Seq;
 use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
+use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
@@ -608,8 +609,8 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
     assert!(company.asked::<KnockRoute>().is_empty());
 }
 
-/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; or answer a press that the daemon
-/// refused as one that is on its way.
+/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; answer a press that the daemon
+/// refused as one that is on its way; or read no more than 1 KB, and the owner's longest text does not arrive.
 #[test]
 fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let at = "2026-05-04T12:00:00+00:00".parse().expect("a moment");
@@ -621,7 +622,9 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let own = format!("{}Press-Pass: {pass}\r\n", cookie());
     let mark = "e".repeat(64);
     let end = r#"{"send":"end","list":3}"#;
+    let longest = "\u{1f3a8}".repeat(LONGEST);
     for body in [
+        &format!(r#"{{"send":"ask","word":{{"says":"task","text":"{longest}"}}}}"#),
         &format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#),
         end,
     ] {

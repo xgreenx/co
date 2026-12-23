@@ -37,9 +37,9 @@ impl Company for Everybody {
 }
 
 /// The desk's mailroom, and the owner's words that go into it.
-struct Post {
+pub(crate) struct Post {
     desk: Desk,
-    mail: WordMail,
+    pub(crate) mail: WordMail,
     folder: TempDir,
 }
 
@@ -59,7 +59,7 @@ impl Post {
         Post { desk, mail, folder }
     }
 
-    fn new() -> Post {
+    pub(crate) fn new() -> Post {
         Post::of(Desk::new())
     }
 
@@ -71,7 +71,7 @@ impl Post {
     }
 
     /// The messages of the word `word`, in the order logged.
-    fn messages(&self, word: WordId) -> Vec<Sent> {
+    pub(crate) fn messages(&self, word: WordId) -> Vec<Sent> {
         let ids = self.desk.room.read(|mailroom| {
             mailroom
                 .traffic()
@@ -101,14 +101,14 @@ impl Post {
     }
 }
 
-fn line(to: &str, text: &str) -> Word {
+pub(crate) fn line(to: &str, text: &str) -> Word {
     Word::Line {
         to: to.parse().expect("a name"),
         text: text.to_owned(),
     }
 }
 
-fn pause() -> Word {
+pub(crate) fn pause() -> Word {
     Word::Pause {
         task: "T-0001".parse().expect("a task"),
         on: true,
