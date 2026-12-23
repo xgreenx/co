@@ -781,24 +781,6 @@ impl<H: Http, C: Clock> App<H, C> {
         }
     }
 
-    /// A token that reads every repository of `account` and writes nothing, kept under the account's name, which names
-    /// no repository: neither git nor a write is ever answered with it.
-    pub fn reading(&self, account: &str) -> Result<String, AppError> {
-        let installation = self.installed_on(account)?;
-        let key = self.key()?;
-        if let Some(kept) = self.cache.get(account) {
-            return Ok(kept);
-        }
-        let ask = TokenAsk {
-            repositories: None,
-            permissions: Permissions::reading(),
-        };
-        let granted = self.granted(&ask, installation, key)?.with(Permissions::reading())?;
-        self.cache
-            .put(account, &granted.token, granted.kept_for(self.clock.now())?);
-        Ok(granted.token)
-    }
-
     /// The App's key, once it is this user's own plain file at mode 600.
     pub fn key(&self) -> Result<UsableKey<'_>, AppError> {
         AppKey(&self.config.key).usable(getuid())

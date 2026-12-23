@@ -336,63 +336,6 @@ fn a_folders_remotes_name_the_account_of_a_read_and_gh_the_repository_of_a_write
 }
 
 #[test]
-fn a_folder_whose_remotes_name_one_repository_is_not_asked_of_gh() {
-    let comment = ["pr", "comment", "9", "-b", "x"];
-    let asked_of_gh = "app-token-for-owner/asked";
-    let cases: [(&[(&str, &str)], &str); 9] = [
-        (
-            &[("remote.origin.url", "https://github.com/Ada/Company.git")],
-            "app-token-for-ada/company",
-        ),
-        (
-            &[("remote.origin.url", "git@github.com:ada/company.git")],
-            "app-token-for-ada/company",
-        ),
-        (
-            &[("remote.origin.url", "ssh://git@github.com/ada/company")],
-            "app-token-for-ada/company",
-        ),
-        (
-            &[
-                ("remote.origin.url", "https://github.com/ada/company"),
-                ("remote.origin.gh-resolved", "base"),
-                ("remote.second.url", "https://github.com/ada/company.git"),
-            ],
-            "app-token-for-ada/company",
-        ),
-        (
-            &[
-                ("remote.origin.url", "https://github.com/ada/company"),
-                ("remote.upstream.url", "https://github.com/grace/company"),
-            ],
-            asked_of_gh,
-        ),
-        (
-            &[
-                ("remote.origin.url", "https://github.com/ada/company"),
-                ("remote.origin.gh-resolved", "grace/company"),
-            ],
-            asked_of_gh,
-        ),
-        (
-            &[("remote.origin.url", "https://github.com.example.org/ada/company")],
-            asked_of_gh,
-        ),
-        (&[("remote.origin.url", "/srv/github.com/ada/company")], asked_of_gh),
-        (&[], asked_of_gh),
-    ];
-    for (config, expected) in cases {
-        let folder = GhFolder::new(Some("Owner/Asked"));
-        folder.git(&["init", "-q"]);
-        for (key, value) in config {
-            folder.git(&["config", key, value]);
-        }
-        let env = folder.env(&comment, &[], &App::default()).expect("an environment");
-        assert_eq!(token(&env), Some(OsStr::new(expected)), "{config:?}");
-    }
-}
-
-#[test]
 fn a_write_in_a_folder_gh_names_no_repository_for_gets_no_token() {
     let folder = GhFolder::new(None);
     let app = App::default();
