@@ -404,7 +404,11 @@ fn a_run_taken_out_ends_with_all_it_started() {
         at: At::from(SystemClock.now()),
     };
     machine.runs.take_out(run, &out).expect("it goes");
-    assert_eq!(machine.ended(run), State::Out(out.clone()));
+    let gone = State::Out {
+        out: out.clone(),
+        building: false,
+    };
+    assert_eq!(machine.ended(run), gone);
     let next = machine.add(machine.talking("next"));
     machine.started("next");
     machine.go("next");
@@ -536,4 +540,67 @@ fn no_signal_goes_to_a_group_whose_number_another_process_has_by_now() {
     drop(bystander.stdin.take());
     assert!(bystander.wait().expect("it ends").success(), "a signal ended it");
     machine.go("killed");
+}
+
+/// What left the group lives on, so the group is empty and the build's lock held.
+#[test]
+fn a_run_taken_out_is_listed_and_can_be_taken_out_again_while_it_blocks() {
+    let machine = Machine::new();
+    let (up, go) = (machine.pipe("server.up"), machine.pipe("server.go"));
+    let mut left = machine.talking("left");
+    let server = format!(
+        "python3 -c \"import os; os.fork() and os._exit(0); os.setsid(); open('{}', 'w').write('up'); open('{}').read()\"; ",
+        up.display(),
+        go.display()
+    );
+    left.command[2].insert_str(0, &server);
+    let left = machine.add(left);
+    machine.started("server");
+    machine.started("left");
+    let out = Out {
+        by: "Grace".to_owned(),
+        why: "over".to_owned(),
+        at: At::from(SystemClock.now()),
+    };
+    for _ in 0..2 {
+        assert!(!machine.runs.take_out(left, &out).expect("an answer"), "it goes on");
+        assert!(machine.state(left).open(), "it takes a place");
+    }
+    let next = machine.add(machine.talking("next"));
+    assert_eq!(machine.state(next), State::Waiting);
+    machine.go("server");
+    machine.started("next");
+    assert!(!machine.state(left).open(), "its place is free");
+    machine.go("next");
+    machine.ended(next);
+}
+
+#[test]
+fn a_run_whose_file_does_not_read_keeps_its_turn() {
+    let machine = Machine::new();
+    machine.add(machine.talking("first"));
+    machine.started("first");
+    fs::write(machine.path("runs/1.json"), "{").expect("a damage");
+    let second = machine.add(machine.talking("second"));
+    machine.go("first");
+    machine.started("second");
+    machine.go("second");
+    machine.ended(second);
+    assert_eq!(
+        machine.journal(),
+        ["first starts", "first ends", "second starts", "second ends"]
+    );
+}
+
+#[test]
+fn a_lost_last_number_gives_no_number_twice() {
+    let machine = Machine::new();
+    let first = machine.add(machine.what(&["true"]));
+    machine.ended(first);
+    for damage in [&b""[..], b"\xff\xfe"] {
+        fs::write(machine.path("runs/order"), damage).expect("a damage");
+        let next = machine.add(machine.what(&["true"]));
+        assert!(next > first, "{next}");
+        assert_eq!(machine.ended(next), State::Ended(End::Passed));
+    }
 }

@@ -54,6 +54,8 @@ pub struct Turn {
     runs: Runs,
     entry: Entry,
     lock: File,
+    /// Held from its turn on, then by what it starts.
+    build: Option<File>,
 }
 
 impl Turn {
@@ -68,6 +70,7 @@ impl Turn {
             runs,
             entry: Entry { process, ..entry },
             lock,
+            build: None,
         };
         turn.runs.write(&turn.entry)?;
         Ok(turn)
@@ -81,7 +84,7 @@ impl Turn {
                 return Ok(false);
             }
             if let Some(other) = self.runs.ahead(&self.entry)? {
-                self.runs.gone(&other)?;
+                self.runs.gone(other)?;
                 continue;
             }
             if stop.holds() {
@@ -91,6 +94,7 @@ impl Turn {
             let order = self.runs.order()?;
             let first = self.runs.ahead(&self.entry)?.is_none() && !stop.holds();
             if first && self.runs.taken_out(self.entry.id)?.is_none() {
+                self.build = Some(self.runs.build(self.entry.id)?);
                 self.entry.started = Some(clock.now().into());
                 self.runs.write(&self.entry)?;
                 return Ok(true);
@@ -104,7 +108,7 @@ impl Turn {
         let end = if self.entry.what.command.is_empty() {
             self.hold(clock)
         } else {
-            self.command(script)?
+            self.command(script)
         };
         self.entry.ended = Some(clock.now().into());
         self.entry.end = Some(end.clone());
@@ -129,7 +133,7 @@ impl Turn {
         End::Released
     }
 
-    fn command(&self, script: Option<PathBuf>) -> Result<End, TurnError> {
+    fn command(&mut self, script: Option<PathBuf>) -> End {
         let what = &self.entry.what;
         let scripted = script.is_some();
         let mut command = match (script, &what.tree) {
@@ -146,8 +150,8 @@ impl Turn {
             _ => {
                 match Files::of(&what.clone) {
                     Ok(now) if Some(&now.tree) == what.tree.as_ref() => {}
-                    Ok(_) => return Ok(End::Moved),
-                    Err(error) => return Ok(End::Unstarted(error.to_string())),
+                    Ok(_) => return End::Moved,
+                    Err(error) => return End::Unstarted(error.to_string()),
                 }
                 let mut command = Command::new(&what.command[0]);
                 command.args(&what.command[1..]);
@@ -156,18 +160,18 @@ impl Turn {
         };
         // What the command starts holds this lock too, so the queue waits for it should this process be killed. As the
         // standard input it goes with a server the command leaves behind, which closes its own.
-        let build = self.runs.build(self.entry.id)?;
+        let build = self.build.take().map_or_else(Stdio::null, Stdio::from);
         let folder = if scripted {
             what.clone.clone()
         } else {
             what.clone.join(&what.folder)
         };
-        let ended = command.current_dir(folder).stdin(Stdio::from(build)).status();
-        Ok(match ended {
+        let ended = command.current_dir(folder).stdin(build).status();
+        match ended {
             Ok(status) if status.success() => End::Passed,
             Ok(status) if scripted && status.code() == Some(NOT_NOW) => End::Refused,
             Ok(status) => End::Failed(status.code()),
             Err(error) => End::Unstarted(error.to_string()),
-        })
+        }
     }
 }

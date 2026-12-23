@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use clap::{Args, Subcommand};
 use co_core::{At, Clock, Lane, Refusal, Repo, Sha, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
-use co_run::{Entry, Files, Out, Place, Runs, Seen, Stop, Turn, What};
+use co_run::{End, Entry, Files, Out, Place, Runs, Seen, State, Stop, Turn, What};
 use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::Store;
 use co_watch::kernel::Kernel;
@@ -255,7 +255,17 @@ impl ListArgs {
         if seen.is_empty() {
             return Ok("the queue is empty\n".to_owned());
         }
-        Ok(seen.iter().map(|seen| Listed { seen, now }.to_string()).collect())
+        Ok(seen
+            .iter()
+            .map(|seen| {
+                Listed {
+                    seen,
+                    now,
+                    log: queue.runs.log(seen.entry.id),
+                }
+                .to_string()
+            })
+            .collect())
     }
 }
 
@@ -263,6 +273,7 @@ impl ListArgs {
 struct Listed<'s> {
     seen: &'s Seen,
     now: At,
+    log: PathBuf,
 }
 
 impl fmt::Display for Listed<'_> {
@@ -299,7 +310,14 @@ impl fmt::Display for Listed<'_> {
         if let Some(commit) = what.commit.as_ref().map(Sha::as_str) {
             write!(f, " at {}", &commit[..commit.len().min(8)])?;
         }
-        writeln!(f, ": {}", what.command.join(" "))
+        write!(f, ": {}", what.command.join(" "))?;
+        if !matches!(
+            self.seen.state,
+            State::Waiting | State::Running | State::Ended(End::Passed)
+        ) {
+            write!(f, "; its output: {}", self.log.display())?;
+        }
+        f.write_str("\n")
     }
 }
 

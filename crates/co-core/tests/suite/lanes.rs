@@ -80,6 +80,8 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
     for line in [
         "cargo test -p engine",
         "cargo test -p engine --test suite",
+        "cargo test -p engine --target-dir t",
+        "cargo test -p engine --manifest-path engine/Cargo.toml",
         "cargo test a_name",
         "cargo test -p engine -p wheel a_name",
         "cargo test --workspace -p engine a_name",

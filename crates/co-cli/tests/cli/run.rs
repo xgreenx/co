@@ -157,6 +157,12 @@ fn a_member_takes_out_its_own_run_and_a_lead_or_the_manager_anybodys() {
     case.ended(2);
     case.ended(3);
     assert_eq!(case.passes("ada", &["list"]), "the queue is empty\n");
+    let log = Home::at(case.home.path()).work().join("runs/2.log");
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(
+        listed.contains(&format!("cargo test; its output: {}\n", log.display())),
+        "{listed}"
+    );
     assert_eq!(case.journal(), "");
 }
 

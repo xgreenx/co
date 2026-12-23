@@ -101,11 +101,13 @@ pub struct Place {
 pub(crate) struct Order(File);
 
 impl Order {
-    /// The next number.
-    fn next(&mut self) -> io::Result<u64> {
-        let mut last = String::new();
-        self.0.read_to_string(&mut last)?;
-        let next = last.trim().parse().unwrap_or(0) + 1;
+    /// The next number: past the last one given, and past `highest` of the folder's runs where that is lost.
+    fn next(&mut self, highest: u64) -> io::Result<u64> {
+        let mut last = Vec::new();
+        self.0.read_to_end(&mut last)?;
+        let last = String::from_utf8_lossy(&last).trim().parse().unwrap_or(0);
+        let next = highest.max(last) + 1;
+        self.0.set_len(0)?;
         self.0.rewind()?;
         self.0.write_all(format!("{next}\n").as_bytes())?;
         Ok(next)
@@ -156,7 +158,7 @@ impl Runs {
         Runs::locked(&self.folder.join(ORDER)).map(Order)
     }
 
-    /// The lock that what a run starts holds for as long as any of it lives.
+    /// The lock of a run whose turn has come, which what it starts holds for as long as any of it lives.
     pub(crate) fn build(&self, id: u64) -> Result<File, RunsError> {
         Runs::locked(&self.file(id, "build"))
     }
@@ -164,7 +166,8 @@ impl Runs {
     /// A place at the end of the queue, or ahead of those that wait where the run has a reason for it.
     pub fn add(&self, what: What, added: At) -> Result<Place, RunsError> {
         let mut order = self.order()?;
-        let id = order.next().map_err(RunsError::io(&self.folder.join(ORDER)))?;
+        let highest = self.ids()?.last().copied().unwrap_or(0);
+        let id = order.next(highest).map_err(RunsError::io(&self.folder.join(ORDER)))?;
         let lock = Runs::locked(&self.file(id, "lock"))?;
         let log = Runs::own(&self.log(id))?;
         let entry = Entry {
@@ -255,7 +258,10 @@ impl Runs {
         let building = !lives && entry.ended.is_none() && Runs::held(&self.file(id, "build"))?;
         let state = match (&entry.end, self.taken_out(id)?) {
             (Some(end), _) => State::Ended(end.clone()),
-            (None, Some(out)) => State::Out(out),
+            (None, Some(out)) => State::Out {
+                out,
+                building: lives || building,
+            },
             (None, None) if !lives => State::Died { building },
             (None, None) if entry.started.is_some() => State::Running,
             (None, None) => State::Waiting,
@@ -267,8 +273,8 @@ impl Runs {
         })
     }
 
-    /// Every run the folder has, by number. A file that does not read is left out with a warning.
-    pub fn all(&self) -> Result<Vec<Seen>, RunsError> {
+    /// The numbers of the folder's runs, in their order.
+    fn ids(&self) -> Result<Vec<u64>, RunsError> {
         let mut ids = Vec::new();
         for file in fs::read_dir(&self.folder).map_err(RunsError::io(&self.folder))? {
             let name = file.map_err(RunsError::io(&self.folder))?.file_name();
@@ -278,7 +284,12 @@ impl Runs {
             ids.extend(id);
         }
         ids.sort_unstable();
-        let read = ids.into_iter().filter_map(|id| {
+        Ok(ids)
+    }
+
+    /// Every run the folder has, by number. A file that does not read is left out with a warning.
+    pub fn all(&self) -> Result<Vec<Seen>, RunsError> {
+        let read = self.ids()?.into_iter().filter_map(|id| {
             self.one(id)
                 .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::all: a run is left out"))
                 .ok()
@@ -286,21 +297,30 @@ impl Runs {
         Ok(read.collect())
     }
 
-    /// A run `mine` has to wait for: one that never runs beside it, and runs now or goes first.
-    pub(crate) fn ahead(&self, mine: &Entry) -> Result<Option<Seen>, RunsError> {
-        let blocks = |seen: &Seen| {
-            let other = &seen.entry;
-            let first = other.started.is_some() || other.precedes(mine);
-            other.id != mine.id && seen.alive && other.excludes(mine) && first
-        };
-        Ok(self.all()?.into_iter().find(blocks))
+    /// The number of a run `mine` has to wait for: one that never runs beside it, and runs now or goes first.
+    pub(crate) fn ahead(&self, mine: &Entry) -> Result<Option<u64>, RunsError> {
+        for id in self.ids()?.into_iter().filter(|id| *id != mine.id) {
+            let blocks = match self.one(id) {
+                Ok(seen) => {
+                    let other = &seen.entry;
+                    seen.alive && other.excludes(mine) && (other.started.is_some() || other.precedes(mine))
+                }
+                // Its locks alone tell of a run whose file does not read. One that only waits blocks nobody: it may
+                // wait for `mine` itself.
+                Err(_) => self.lives(id)? && Runs::held(&self.file(id, "build"))?,
+            };
+            if blocks {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 
-    /// Waits until `seen`'s process, and what a dead one started, is gone.
-    pub(crate) fn gone(&self, seen: &Seen) -> Result<(), RunsError> {
-        Runs::freed(&self.file(seen.entry.id, "lock"))?;
-        if self.one(seen.entry.id)?.alive {
-            Runs::freed(&self.file(seen.entry.id, "build"))?;
+    /// Waits until the process of run `id`, and what a dead one started, is gone.
+    pub(crate) fn gone(&self, id: u64) -> Result<(), RunsError> {
+        Runs::freed(&self.file(id, "lock"))?;
+        if self.one(id).is_ok_and(|seen| seen.alive) {
+            Runs::freed(&self.file(id, "build"))?;
         }
         Ok(())
     }
@@ -331,12 +351,14 @@ impl Runs {
                 return Ok(false);
             }
             match kill_process_group(group, signal) {
-                Ok(()) | Err(Errno::SRCH) => {}
+                Ok(()) => {}
+                // Nobody of the group lives: macOS answers PERM while a dead one is not yet collected.
+                Err(Errno::SRCH | Errno::PERM) => return Ok(!self.one(id)?.alive),
                 Err(error) => return Err(RunsError::io(&self.file(id, "lock"))(error.into())),
             }
-            let (runs, seen) = (self.clone(), seen.clone());
+            let runs = self.clone();
             let (told, gone) = mpsc::channel();
-            thread::spawn(move || told.send(runs.gone(&seen)));
+            thread::spawn(move || told.send(runs.gone(id)));
             if gone.recv_timeout(GRACE).is_ok() {
                 return Ok(true);
             }

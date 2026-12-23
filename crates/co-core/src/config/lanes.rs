@@ -75,6 +75,11 @@ impl fmt::Display for Lane {
 
 /// The options of `cargo test` and of a test program whose value is the next word.
 const VALUED: &[&str] = &[
+    "--manifest-path",
+    "--target-dir",
+    "--lockfile-path",
+    "--artifact-dir",
+    "--exclude",
     "--test",
     "--bin",
     "--example",

@@ -128,8 +128,13 @@ pub enum State {
     Running,
     /// It ended by itself.
     Ended(End),
-    /// Somebody took it out.
-    Out(Out),
+    /// Somebody took it out; `building` while its process, or what it started, runs on.
+    Out {
+        /// Who, and why.
+        out: Out,
+        /// Whether it runs on.
+        building: bool,
+    },
     /// Its process ended without a word; `building` while what it started runs on.
     Died {
         /// Whether its command runs on.
@@ -140,7 +145,10 @@ pub enum State {
 impl State {
     /// Whether it still takes a place in the queue.
     pub fn open(&self) -> bool {
-        matches!(self, State::Waiting | State::Running | State::Died { building: true })
+        matches!(
+            self,
+            State::Waiting | State::Running | State::Out { building: true, .. } | State::Died { building: true }
+        )
     }
 }
 
@@ -150,7 +158,10 @@ impl fmt::Display for State {
             State::Waiting => f.write_str("waiting"),
             State::Running => f.write_str("running"),
             State::Ended(end) => end.fmt(f),
-            State::Out(out) => write!(f, "taken out by {}: {}", out.by, out.why),
+            State::Out { out, building } => {
+                write!(f, "taken out by {}: {}", out.by, out.why)?;
+                f.write_str(if *building { "; it runs on" } else { "" })
+            }
             State::Died { building: true } => f.write_str("died, and its command runs on"),
             State::Died { building: false } => f.write_str("died"),
         }
