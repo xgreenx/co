@@ -1,5 +1,7 @@
 //! How each repository merges: approvals.toml's `[gate.merge]`.
 
+mod ruling;
+
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -10,6 +12,9 @@ use super::approvals::{Gate, GateName, GateRow};
 use crate::company::OWNER_WORD;
 use crate::globs::Globs;
 use crate::subject::{Repo, RepoError};
+
+use ruling::Rulings;
+pub use ruling::{Changed, Critical, HeldBy, Ruling};
 
 /// The account that acts on a repo's PRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -182,6 +187,8 @@ pub struct MergeTable {
     retargeter: ByRepo<Account>,
     #[serde(default)]
     tested: Vec<TestedRule>,
+    #[serde(flatten)]
+    rulings: Rulings,
 }
 
 impl MergeTable {

@@ -3,7 +3,6 @@ name: CI
 on:
   # `macos.yml` tests main on macOS.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -45,6 +44,8 @@ jobs:
             run: |
               cargo fmt --check
               cargo clippy --locked --all-targets -- -D warnings
+              # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
+              python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
           - name: Tests on Linux
             id: tests
             os: ubuntu-24.04-arm
@@ -152,6 +153,12 @@ jobs:
       - name: Check the types
         if: steps.page.outputs.untouched != 'yes'
         run: npm run check
+
+      - name: Pack three.js from its locked package again, and compare
+        if: steps.page.outputs.untouched != 'yes'
+        run: |
+          npm run three
+          git diff --exit-code three/three.js
 
       - name: Install Chromium and WebKit
         if: steps.page.outputs.untouched != 'yes'
