@@ -1,6 +1,7 @@
 //! Asks nobody has begun: ten minutes after a member got one, a first read of a pull request moves to a free member of
 //! the same role. Any that stays is told once: a review to its reader, and each to its asker, with what the member
-//! does now.
+//! does now. One that stood open before the duty first looked, that is older than a day, or whose pull request merged
+//! or closed is no news.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -8,7 +9,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Presence, PullRequestRef, Refusal, StaffRow, Work};
+use co_core::{Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, Work};
 use co_github::NoCarry;
 use co_messages::envelope::{MessageId, Seq};
 use co_messages::members::KeptStaff;
@@ -27,6 +28,10 @@ use crate::duty::{Duty, News, Tell};
 
 /// How long a member has to begin an ask.
 pub const BEGIN: SignedDuration = SignedDuration::from_mins(10);
+/// How long an ask, or the turn it waited for, is news.
+const FRESH: SignedDuration = SignedDuration::from_hours(24);
+/// The most asks one pass tells of. More that run out together are a fault of the count, not of their readers.
+const MOST: usize = 10;
 /// How long the duty sleeps while no ask's time runs: the room's news wakes it.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -90,9 +95,9 @@ impl Clocks {
     }
 }
 
-/// The asks told, each once.
+/// The asks told, each once, and those that stood open at the duty's first look; none before that look.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct UnbegunTold(BTreeSet<Held>);
+pub struct UnbegunTold(Option<BTreeSet<Held>>);
 
 /// Why a pass stopped.
 #[derive(Debug, Error)]
@@ -120,6 +125,16 @@ enum Turn {
     Ahead,
     /// The last verdict before it was given then.
     Came(Timestamp),
+}
+
+impl Turn {
+    /// When a review of this turn became its reader's: at the turn, else when it was asked.
+    fn since(turn: Option<&Turn>, asked: Timestamp) -> Timestamp {
+        match turn {
+            Some(Turn::Came(at)) => asked.max(*at),
+            Some(Turn::Ahead) | None => asked,
+        }
+    }
 }
 
 impl Review {
@@ -178,6 +193,14 @@ impl fmt::Display for Doing {
             Presence::Off => "off",
         })
     }
+}
+
+/// Whether the one pull request `ask` links merged or closed.
+fn settled(index: &Index, ask: &Sent) -> bool {
+    PullRequestRef::sole_link(&ask.text).is_some_and(|pr| {
+        let url = pr.to_string();
+        index.tasks().any(|task| task.settled.contains_key(&url))
+    })
 }
 
 /// Whether `text` names a decision of the owner's, `P-` and its number: an ask that does is its reader's alone.
@@ -310,7 +333,11 @@ impl<A: Attendance> Duty for Unbegun<A> {
         });
         let held = self.staff.members()?.roster.last_held().map(Timestamp::from);
         self.clocks.run(&open, held, now);
-        told.0.retain(|ask| open.contains(ask));
+        let Some(told) = &mut told.0 else {
+            told.0 = Some(open);
+            return Ok(Vec::new());
+        };
+        told.retain(|ask| open.contains(ask));
         let over = self.clocks.over(now).into_iter();
         let waiting: Vec<(Held, Over)> = over
             .filter_map(|held| self.over(&held).map(|over| (held, over)))
@@ -319,13 +346,14 @@ impl<A: Attendance> Duty for Unbegun<A> {
             return Ok(Vec::new());
         }
         let rows = &self.attendance.rows()?;
-        let mut tells = Vec::new();
+        let mut due = Vec::new();
         for (held, over) in waiting {
             let row = |member: &str| rows.iter().find(|row| row.session == member);
             let (Some(reader), Some(asker)) = (row(&held.0), row(&over.ask.sender)) else {
                 continue;
             };
-            let review = self.staff.read(|index, _| Review::of(index, &over.ask, &reader.role))?;
+            let read = |index: &Index| (settled(index, &over.ask), Review::of(index, &over.ask, &reader.role));
+            let (settled, review) = self.staff.read(|index, _| read(index))?;
             match review.as_ref().and_then(|review| review.turn.as_ref()) {
                 Some(Turn::Ahead) => continue,
                 Some(Turn::Came(at)) if *at + BEGIN > now => {
@@ -334,13 +362,34 @@ impl<A: Attendance> Duty for Unbegun<A> {
                 }
                 Some(Turn::Came(_)) | None => {}
             }
+            let turn = review.as_ref().and_then(|review| review.turn.as_ref());
+            if !settled && now.duration_since(Turn::since(turn, over.ask.at.into())) <= FRESH {
+                due.push((held, over, review, Between { reader, asker }));
+            }
+        }
+        let new: Vec<Held> = due
+            .iter()
+            .map(|(held, ..)| held)
+            .filter(|held| !told.contains(*held))
+            .cloned()
+            .collect();
+        if new.len() > MOST {
+            let text = format!(
+                "{} asks ran ten minutes unbegun at once, so none of them is told.",
+                new.len()
+            );
+            told.extend(new);
+            return Ok(vec![Tell::notice(TEAM_LEAD, text, Wake::Ride)]);
+        }
+        let mut tells = Vec::new();
+        for (held, over, review, between) in due {
             if let Some(review) = &review
-                && self.moved(&over, review, reader, rows)?
+                && self.moved(&over, review, between.reader, rows)?
             {
                 continue;
             }
-            if told.0.insert(held) {
-                tells.extend(self.tells(&over, review.as_ref(), &Between { reader, asker }, now));
+            if told.insert(held) {
+                tells.extend(self.tells(&over, review.as_ref(), &between, now));
             }
         }
         Ok(tells)

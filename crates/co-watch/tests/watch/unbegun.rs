@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use co_core::{Body, CompanySession, Decision, Group, Presence, Refusal, StaffRow, Verdict};
+use co_core::{
+    Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict,
+};
 use co_fixtures::tasks::{URL, session, verdict_of};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
@@ -45,8 +47,15 @@ struct Asks {
 }
 
 impl Asks {
-    /// Every member idle, but for the author at work; [`SECOND`] is the one developer beside [`FIRST`].
+    /// A desk whose duty looked once, while no ask stood open.
     fn new() -> Asks {
+        let mut asks = Asks::unlooked();
+        assert_eq!(asks.told("2026-12-18T09:59:00Z"), Vec::<String>::new());
+        asks
+    }
+
+    /// Every member idle, but for the author at work; [`SECOND`] is the one developer beside [`FIRST`].
+    fn unlooked() -> Asks {
         let desk = Desk::planned(&[]);
         let rows = Rows::default();
         let sends = &desk.duties.sends;
@@ -310,6 +319,61 @@ fn an_ask_on_a_decision_or_to_several_stays() {
         asks.queues(),
         vec![holding(ARCHITECT, AUTHOR, None), holding(FIRST, AUTHOR, None)]
     );
+}
+
+/// Break: begin the time of what stands open at the duty's first look, and ten minutes later all of it is told.
+#[test]
+fn what_stood_open_at_the_first_look_is_told_to_nobody() {
+    let mut asks = Asks::unlooked();
+    asks.desk.at("2026-12-18T09:00:00Z");
+    asks.ask(AUTHOR, &[FIRST], "Which port does the drill use?");
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), Vec::<String>::new());
+    asks.ask(AUTHOR, &[FIRST], "And which host?");
+    asks.told("2026-12-18T10:11:00Z");
+    assert_eq!(asks.told("2026-12-18T10:21:00Z"), [AUTHOR], "what came since");
+}
+
+/// Breaks: leave out the ask's age, or the state of its pull request; either is told, and moves to the free member.
+#[test]
+fn an_ask_older_than_a_day_or_of_a_merged_request_neither_moves_nor_is_told() {
+    let mut asks = Asks::new();
+    asks.desk.at("2026-12-11T10:00:00Z");
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), Vec::<String>::new());
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+
+    for state in [PrState::Merged, PrState::Closed] {
+        let mut asks = Asks::new();
+        let settled = PrSettled { url: URL.into(), state };
+        asks.desk
+            .tasks
+            .append(TASK, &session(AUTHOR), Body::from(settled), None)
+            .unwrap();
+        asks.ask(AUTHOR, &[FIRST], &review());
+        asks.told("2026-12-18T10:00:00Z");
+        assert_eq!(asks.told("2026-12-18T10:10:00Z"), Vec::<String>::new(), "{state:?}");
+        assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)], "{state:?}");
+    }
+}
+
+/// Break: tell each of more than ten.
+#[test]
+fn more_than_ten_at_once_are_one_word_to_a_team_lead() {
+    let at_once = |count: usize| {
+        let mut asks = Asks::new();
+        asks.desk.hire(LEAD, &name(LEAD), TEAM_LEAD);
+        for n in 0..count {
+            asks.ask(AUTHOR, &[FIRST], &format!("Question {n}?"));
+        }
+        asks.told("2026-12-18T10:00:00Z");
+        let told = asks.told("2026-12-18T10:10:00Z");
+        assert_eq!(asks.told("2026-12-18T10:30:00Z"), Vec::<String>::new());
+        told
+    };
+    assert_eq!(at_once(10), [AUTHOR; 10]);
+    assert_eq!(at_once(11), [LEAD]);
 }
 
 /// Break: tell the member asked too, or move the question.
