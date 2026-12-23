@@ -789,6 +789,7 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-reader",
+ "co-run",
  "co-session",
  "co-store",
  "co-sys",
