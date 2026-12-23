@@ -13,11 +13,13 @@ use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, Pu
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Activity, Association, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
+use co_github::{
+    Activity, Association, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind,
+};
 use co_ledger::needs::{Blocked, Item, Needs, Project, Question, Reads, Title};
 use co_ledger::reminders::{LOG, Reminders};
 use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
+use co_store::task::{LoadError, NoCarry, Said, Step, Task, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -58,8 +60,8 @@ enum Table {
 }
 
 impl Table {
-    fn owner_merges(self) -> impl Fn(&PullRequestRef) -> bool {
-        move |pr| matches!(self, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company")
+    fn owner_merges(self) -> impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError> {
+        move |pr, _| Ok(matches!(self, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company"))
     }
 }
 
@@ -665,7 +667,7 @@ mod waits_on_the_owner {
             github: &case.github,
             accounts: &ACCOUNTS,
         };
-        let needs = Needs::of(&reads, at(NOW), |pr| owners.contains(&pr.to_string().as_str()))?;
+        let needs = Needs::of(&reads, at(NOW), |pr, _| Ok(owners.contains(&pr.to_string().as_str())))?;
         Ok(needs.merge.iter().map(|i| (i.url.clone(), i.blocker())).collect())
     }
 

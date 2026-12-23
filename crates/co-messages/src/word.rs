@@ -20,7 +20,7 @@ mod tell;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Company, NotSaid, Words};
+pub use said::{Company, LONGEST, NotSaid, Words};
 pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
@@ -339,6 +339,37 @@ impl Asked {
         let mark = Mark::of(&(word, &sentence))?;
         Ok(Asked { sentence, mark })
     }
+}
+
+/// A word as the page sends it, once the owner read its sentence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Form {
+    /// The number the page drew for the form.
+    pub form: FormId,
+    /// The word.
+    pub word: Word,
+    /// The mark of the sentence that was read.
+    pub mark: Mark,
+}
+
+/// What a word from the page became.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Worded {
+    /// Its sentence, for the owner to read.
+    Ask(Asked),
+    /// It is written down.
+    Said {
+        /// Its number.
+        id: WordId,
+        /// Its sentence.
+        sentence: String,
+        /// Whether the owner can take it back.
+        undoable: bool,
+    },
+    /// It is written nowhere, for this reason. The reason repeats nothing the owner typed.
+    Refused(String),
 }
 
 /// `word.ask`: the sentence a form makes, as the owner reads it before it is said. It writes nothing, and refuses what
