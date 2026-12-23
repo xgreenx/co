@@ -110,7 +110,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    mkdir -p /path/to/company/bin && cp target/release/co /path/to/company/bin/co
    /path/to/company/bin/co settings
    ```
-   `co settings` reads the files the daemon needs and names the first that is wrong. Build again after a change of `company.toml`.
+   `co settings` reads the settings and names the first that is wrong. Build again after a change of `company.toml`.
 
    Keep the program and the prompts' exports out of git: put `/bin/co` and `/personality/` into `.gitignore`.
 3. **Role prompts:** they come from a second repository, `[personality] repo` in `roles.toml`, at the commit named there. That repository holds `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each role's `card`, and the files that `read` and `[[personality.start]]` name. `docs/org.md` has one row for each card, which goes into that role's prompt. A role with a `text` uses that file of yours instead of its card.
@@ -122,7 +122,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    git -C .tasks push -u origin tasks
    ```
    Fill in the goal, the constraints and the definition of done in the task's `intake.md`: a member reads them first.
-5. **Daemon:** keep `bin/co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command. Without an App its log says at each start that `app.toml` is unreadable, and it goes on.
+5. **Daemon:** keep `bin/co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command.
 6. **GitHub App:** two small programs, both executable, let git and `gh` act as your App. Each write to the tasks then publishes itself; without the App, push `.tasks` by hand.
    ```sh
    #!/bin/sh

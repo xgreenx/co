@@ -1407,6 +1407,27 @@ fn only_the_files_the_services_start_with_must_be_there() {
     assert_eq!(needed, ["approvals.toml", "limits.toml", "routing.toml"]);
 }
 
+/// Break: print the others too, and a new hint for the sessions restarts every service.
+#[test]
+fn only_the_files_the_services_read_once_restart_them() {
+    let others: Vec<&str> = Setting::ALL
+        .into_iter()
+        .filter(|setting| !setting.at_start())
+        .map(Setting::file)
+        .collect();
+
+    assert_eq!(
+        others,
+        [
+            "harness.toml",
+            "memory.toml",
+            "notes.toml",
+            "projects.toml",
+            "triggers.toml"
+        ]
+    );
+}
+
 /// A job launchd holds to the old binary's code requirement is loaded again from its plist; a kickstart would spawn the
 /// new binary against that requirement, which launchd refuses with EX_CONFIG.
 #[test]

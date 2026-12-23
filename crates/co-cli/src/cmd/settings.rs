@@ -1,13 +1,14 @@
-//! `settings`: the files of the company's `build/` that its services read once, at their start, each read as they read
-//! it.
+//! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it.
 
 use std::error::Error;
 use std::fmt;
 use std::process::ExitCode;
 
 use clap::Args;
+use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
 use co_core::{Build, Config, Refusal, System};
+use co_memory::config::MemoryToml;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_watch::alertwatch::AlertSource;
@@ -16,10 +17,12 @@ use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
 
+use crate::cmd::hook::triggers::Table;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
 
-/// `co settings`: the settings the services read at their start, one name a line, as `co update` asks for them.
+/// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
+/// `co update` asks for them.
 #[derive(Debug, Args)]
 pub struct SettingsArgs {}
 
@@ -29,7 +32,8 @@ impl Command for SettingsArgs {
         QueueCheck::Read
     }
 
-    /// Reads each file from the main checkout, then prints its name; the first that does not read is the refusal.
+    /// Reads each file from the main checkout, then prints its name where a change of it restarts the services; the
+    /// first that does not read is the refusal.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let main = ctx
             .company
@@ -41,14 +45,15 @@ impl Command for SettingsArgs {
             setting
                 .read(&build)
                 .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
-            ctx.out.print(format_args!("{setting}\n"))?;
+            if setting.at_start() {
+                ctx.out.print(format_args!("{setting}\n"))?;
+            }
         }
         Ok(ExitCode::SUCCESS)
     }
 }
 
-/// A file of `build/` that `co daemon` or `co msg ring` reads at its start and never again. A file
-/// either of them reads there and this list lacks waits for a restart by hand.
+/// A file of `build/` a new version of which must read before anybody meets it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     /// The clusters and alerts of the site alerts.
@@ -61,10 +66,18 @@ pub enum Setting {
     Budget,
     /// The company's own checks.
     Checks,
+    /// The members that run another vendor's program.
+    Harness,
     /// The issues somebody is told of.
     Issues,
     /// What the members never take.
     Limits,
+    /// Whether a note goes through `co memory propose` alone.
+    Memory,
+    /// Where the notes' small tasks go, and the tasks whose texts stay with their members.
+    Notes,
+    /// The repositories of each project.
+    Projects,
     /// The model that reads a report.
     Reader,
     /// The task that takes the review requests.
@@ -75,23 +88,30 @@ pub enum Setting {
     Routing,
     /// The workflows whose runs are watched.
     Runs,
+    /// The hints a session gets at a certain command or output.
+    Triggers,
 }
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 12] = [
+    pub const ALL: [Setting; 17] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Budget,
         Setting::Checks,
+        Setting::Harness,
         Setting::Issues,
         Setting::Limits,
+        Setting::Memory,
+        Setting::Notes,
+        Setting::Projects,
         Setting::Reader,
         Setting::Reviews,
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
+        Setting::Triggers,
     ];
 
     /// Its file in `build/`.
@@ -102,14 +122,28 @@ impl Setting {
             Setting::Approvals => "approvals.toml",
             Setting::Budget => "budget.toml",
             Setting::Checks => "checks.toml",
+            Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
             Setting::Limits => "limits.toml",
+            Setting::Memory => "memory.toml",
+            Setting::Notes => "notes.toml",
+            Setting::Projects => "projects.toml",
             Setting::Reader => "reader.toml",
             Setting::Reviews => "reviews.toml",
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
+            Setting::Triggers => "triggers.toml",
         }
+    }
+
+    /// Whether `co daemon` or `co msg ring` reads it at its start and never again, so a change of it takes a restart. The
+    /// others are read at each use.
+    pub fn at_start(self) -> bool {
+        !matches!(
+            self,
+            Setting::Harness | Setting::Memory | Setting::Notes | Setting::Projects | Setting::Triggers
+        )
     }
 
     /// Whether the services start only with the file there; without another one, its duty alone does not run.
@@ -129,12 +163,17 @@ impl Setting {
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
             Setting::Budget => drop(Budget::load(&path)?),
             Setting::Checks => drop(Check::load(&path)?),
+            Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
             Setting::Limits => drop(build.limits()?),
+            Setting::Memory => drop(MemoryToml::of(build)?),
+            Setting::Notes => drop(build.closed_tasks()?),
+            Setting::Projects => drop(build.projects()?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(Watched::load(&path)?),
+            Setting::Triggers => drop(Table::of(build)?),
         }
         Ok(())
     }

@@ -132,7 +132,11 @@ impl CliCommand for DaemonArgs {
     /// signal's exit status.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let unwound = Unwound::hold().map_err(|e| Refusal::new(format!("co daemon: the signals: {e}")))?;
-        let started = Daemon::of(ctx.company.build(), self.tasks)?.start()?;
+        let daemon = Daemon::of(ctx.company.build(), self.tasks)?;
+        if daemon.lacks_app() {
+            ctx.out.print(format_args!("{NO_APP}\n"))?;
+        }
+        let started = daemon.start()?;
         tracing::info!("co daemon: serving on {}", started.socket.display());
         started.serve(&unwound)?;
         Ok(unwound
@@ -141,6 +145,10 @@ impl CliCommand for DaemonArgs {
             .map_or(ExitCode::SUCCESS, ExitCode::from))
     }
 }
+
+/// What the daemon of a company without a GitHub App prints at its start.
+const NO_APP: &str = "co daemon: the company has no GitHub App (no build/app.toml), so it looks for no review request and \
+                      no missed event of GitHub";
 
 /// The GitHub App whose events the webhook listener hands on, asked at the daemon's start, and after the listener took
 /// none for a while, for those whose delivery failed since the last ask.
@@ -439,11 +447,16 @@ impl Daemon {
             .map_err(|e| Refusal::new(format!("co daemon: the watch.github worker did not start: {e}")))
     }
 
+    /// Whether it serves a company that has no GitHub App: its `build` holds no `app.toml`.
+    pub fn lacks_app(&self) -> bool {
+        self.company && !AppConfig::named(&self.build)
+    }
+
     /// The task that reviews the PRs requesting the owner's review, over the accounts the App is installed on, for the
     /// company's daemon alone: a test's copy of a store must search no account. None where `reviews.toml` names no
-    /// task; where it or `app.toml` does not read, the log says why.
+    /// task or the company has no App; where it or `app.toml` does not read, the log says why.
     fn reviews(&self) -> Option<Reviews> {
-        if !self.company {
+        if !self.company || self.lacks_app() {
             return None;
         }
         let task = self
@@ -521,10 +534,10 @@ impl Daemon {
         }
     }
 
-    /// The App `app.toml` names, for the company's daemon alone: only its listener takes GitHub's events. None, and an
-    /// error in the log, where the App's config does not load.
+    /// The App `app.toml` names, for the company's daemon alone: only its listener takes GitHub's events. None where
+    /// the company has no App, and with an error in the log where the App's config does not load.
     fn missed(&self, signals: Signals) -> Option<Missed> {
-        if !self.company {
+        if !self.company || self.lacks_app() {
             return None;
         }
         let config = AppConfig::load(&self.build)
