@@ -58,8 +58,7 @@ echo "$PWD $*" > "$SETTINGS.argv"
 out="${CARGO_TARGET_DIR:-target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}release"
 [ "$1" != install ] || out=$CARGO_INSTALL_ROOT/bin
 mkdir -p "$out"
-printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; exit ;; settings) [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "limits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\necho "built %s"\n' \
-  "$CO_TREE" > "$out/co"
+printf '#!/bin/sh\n[ "$*" != "$LACKS --help" ] || exit 2\ncase "$1" in --help) [ -z "$BROKEN" ] || exit 1 ;; commands) printf "msg\\nmsg send\\nmsg wait\\n"; [ -n "$OLD" ] || echo settings; exit ;; settings) [ -z "$2" ] || exit 0; [ -z "$UNREAD" ] || { echo "$UNREAD" >&2; exit 1; }; printf "limits.toml\\nroles.toml\\n"; exit ;; -*) exit 2 ;; esac\nname=$(readlink "$0" || echo "$0"); echo "built ${name##*co-}"\n' > "$out/co"
 [ -z "$EDIT" ] || echo edited > ../company.toml
 cp "$CO_SETTINGS" "$SETTINGS"
 echo "$CO_BUILD" > "$SETTINGS.build"
@@ -320,9 +319,9 @@ impl Checkout {
         fs::read_to_string(self._folder.path().join("settings.argv")).expect("a build")
     }
 
-    /// The settings the last build was given.
+    /// The settings beside the binary that serves.
     fn settings(&self) -> String {
-        fs::read_to_string(self._folder.path().join("settings")).expect("a build")
+        fs::read_to_string(self.bin.join(format!("{}.toml", self.current()))).expect("its settings")
     }
 
     /// The folder of tables the last build was given.
@@ -401,6 +400,7 @@ impl Checkout {
     /// The binaries in bin.
     fn binaries(&self) -> BTreeSet<String> {
         let mut binaries = self.names("co-");
+        binaries.retain(|name| !name.ends_with(".toml"));
         binaries.remove("co-current");
         binaries
     }
@@ -508,7 +508,7 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     assert_eq!(checkout.current(), format!("co-{pinned}"));
     assert_eq!(checkout.serves(), format!("built {pinned}"));
     assert_eq!(checkout.settings(), "one");
-    assert_eq!(checkout.tables(), checkout.root.join("build"));
+    assert_eq!(checkout.tables(), PathBuf::new(), "the program finds its tables itself");
     let (folder, argv) = checkout
         .built_with()
         .trim_end()
@@ -1577,12 +1577,11 @@ fn changed_settings_are_built_from_their_commit() {
     assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(checkout.serves(), format!("built {two}"));
     assert_eq!(checkout.settings(), "two");
-    assert_eq!(checkout.tables(), checkout.root.join("build"));
+    assert_eq!(checkout.tables(), PathBuf::new(), "the program finds its tables itself");
 
     checkout.settle("three");
     let during = checkout.update(&[("EDIT", "1")]);
     assert_eq!(during.stopped(), Some(Step::Uncommitted), "{}", during.err);
-    assert_eq!(checkout.settings(), "three", "the build read the commit's");
 
     let edited = checkout.update(&[]);
     assert_eq!(edited.stopped(), Some(Step::Uncommitted), "{}", edited.err);

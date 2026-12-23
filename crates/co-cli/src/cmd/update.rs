@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
-use co_core::company::LAUNCHD_PREFIX;
+use co_core::company::{LAUNCHD_PREFIX, Settings};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
 use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
 use co_github::GitHub;
@@ -37,7 +37,7 @@ pub(crate) const CURRENT: &str = "co-current";
 const WORKSPACE: &str = "build/rust";
 /// The folder of the work folder where a pinned commit is built.
 const BUILDS: &str = "co-update";
-/// The company's settings, compiled into its binary.
+/// The company's settings, which stand beside its binary as `bin/co-<tree>.toml`.
 const SETTINGS: &str = "build/company.toml";
 /// The file updates take turns on with a `flock`.
 const LOCK: &str = ".co-update.lock";
@@ -209,22 +209,31 @@ impl fmt::Display for Tree {
     }
 }
 
-/// A file of `bin` an update writes: a binary, or the staging copy a killed update leaves.
+/// A file of `bin` an update writes: a binary, its settings, or the staging copy a killed update leaves.
 enum Built {
-    /// `co-<tree>`.
+    /// `co-<tree>`, and `co-<tree>.toml` with it.
     Binary,
     /// `.co-<tree>`.
     Staged,
 }
 
 impl Built {
+    /// The binary the file `name` belongs to: itself, or the one its settings stand beside.
+    fn program(name: &str) -> &str {
+        name.strip_suffix(".toml").unwrap_or(name)
+    }
+
     /// What the file `name` of `bin` is; none for any other file, the symlink, the lock and the markers included.
     fn of(name: &str) -> Option<Built> {
         let (built, rest) = match name.strip_prefix('.') {
             Some(rest) => (Built::Staged, rest),
             None => (Built::Binary, name),
         };
-        rest.strip_prefix("co-")?.parse::<Tree>().ok().map(|_| built)
+        Built::program(rest)
+            .strip_prefix("co-")?
+            .parse::<Tree>()
+            .ok()
+            .map(|_| built)
     }
 }
 
@@ -514,6 +523,9 @@ impl Update<'_> {
             }
             let staged = bin.join(tree.staged());
             let unwritten = |e: io::Error| Stop::new(Some(&tree), Step::Other, format!("{}: {e}", binary.display()));
+            // From the commit, not from the checkout's file, which may have changed since.
+            let settings = self.printed(&["show", &format!("HEAD:{SETTINGS}")])?;
+            fs::write(Settings::beside(&binary), settings).map_err(unwritten)?;
             fs::copy(&built, &staged).map_err(unwritten)?;
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
@@ -664,7 +676,7 @@ impl Update<'_> {
         ))
     }
 
-    /// Builds `sources` with the settings and tables of the main checkout and answers the path of its `co`: the
+    /// Builds `sources` for every company and answers the path of its `co`: the
     /// checkout's own workspace in its `target`, a pinned commit in the emptied `target` of [`Update::builds`],
     /// whatever the environment's target folder. cargo's diagnostics go to `err`.
     fn build(&self, sources: &Sources, err: &mut dyn Write) -> Result<PathBuf, Stop> {
@@ -682,17 +694,11 @@ impl Update<'_> {
             let why = format!("{} was not emptied: {e}; {CURRENT} still serves", target.display());
             return Err(Stop::new(Some(tree), Step::Other, why));
         }
-        // From the commit, not from the checkout's file, which may change during the build.
-        let settings = target.join("company.toml");
-        let committed = self.printed(&["show", &format!("HEAD:{SETTINGS}")])?;
-        fs::create_dir_all(&target)
-            .and_then(|()| fs::write(&settings, committed))
-            .map_err(|e| Stop::new(Some(tree), Step::Other, format!("{}: {e}", settings.display())))?;
         let mut env = self.env.clone();
         for (name, value) in [
-            ("CO_SETTINGS", settings.into_os_string()),
-            ("CO_BUILD", self.checkout.join("build").into_os_string()),
-            ("CO_TREE", OsString::from(tree.to_string())),
+            // No company's: the program reads the settings beside it.
+            ("CO_SETTINGS", OsString::from("/dev/null")),
+            ("CO_BUILD", OsString::new()),
             ("CARGO_TARGET_DIR", target.into_os_string()),
             ("CARGO_INSTALL_ROOT", self.installed().into_os_string()),
         ] {
@@ -776,8 +782,10 @@ impl Update<'_> {
         let Err(fault) = self.answers(binary) else {
             return Ok(());
         };
-        if fresh && let Err(e) = fs::remove_file(binary) {
-            writeln!(err, "co update: {}: {e}", binary.display()).ok();
+        for file in [binary.to_path_buf(), Settings::beside(binary)] {
+            if fresh && let Err(e) = fs::remove_file(&file) {
+                writeln!(err, "co update: {}: {e}", file.display()).ok();
+            }
         }
         Err(Stop::new(
             Some(tree),
@@ -959,7 +967,10 @@ impl Update<'_> {
             };
             let stale = match (Built::of(name), moved) {
                 (Some(Built::Staged), _) => true,
-                (Some(Built::Binary), Some(previous)) => name != current && previous != Some(Path::new(name)),
+                (Some(Built::Binary), Some(previous)) => {
+                    let program = Built::program(name);
+                    program != current && previous != Some(Path::new(program))
+                }
                 (Some(Built::Binary), None) | (None, _) => false,
             };
             if stale && let Err(e) = fs::remove_file(entry.path()) {

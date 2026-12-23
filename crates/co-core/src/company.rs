@@ -1,24 +1,24 @@
-//! The company this co serves: the settings in its build folder's `company.toml`, read once, when a command first asks for
-//! one. No flag or variable changes them.
+//! The company this co serves. A program built with `CO_SETTINGS` holds its settings; any other reads them from the file
+//! that `co update` wrote beside it, once, before it runs a command. No variable, argument or current folder names them.
 
 use std::env;
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use serde::Deserialize;
 use toml::value::Datetime;
 
-use crate::config::ConfigError;
-
-/// The settings file, in the build folder.
-const FILE: &str = "company.toml";
-/// The build folder cargo names for its own builds, whose program stands in no company's checkout; empty in a build for
-/// every company.
-const CARGO: &str = env!("CO_BUILD");
-/// The settings of the folder [`folder`] names.
-static SETTINGS: LazyLock<Result<Settings, ConfigError>> = LazyLock::new(|| Settings::read(&folder()));
+/// The settings this program was built with; empty in one built for every company.
+const BUILT_IN: &str = include_str!(env!("CO_SETTINGS"));
+/// The folder of tables that belongs to them.
+const TABLES: &str = env!("CO_BUILD");
+/// The length of the id in the name of a program `co update` installed, `co-<id>`.
+const ID: usize = 64;
+/// The company this program serves.
+static HERE: LazyLock<Result<Here, SettingsError>> = LazyLock::new(Here::look);
 
 /// The company's own repository, as `owner/name`.
 pub const REPOSITORY: Setting = Setting(|settings| &settings.repository);
@@ -55,17 +55,91 @@ pub const BOARD_ACCOUNTS: SettingList = SettingList(|settings| &settings.board_a
 /// Their repositories that only tests use, which the board leaves out.
 pub const BOARD_FIXTURES: SettingList = SettingList(|settings| &settings.board_fixtures);
 
-/// The build folder of the company this program serves: `build` beside the folder it stands in, as in a checkout whose
-/// `bin` holds it, else the one cargo built it with.
-pub(crate) fn folder() -> PathBuf {
-    let beside = env::current_exe()
-        .and_then(fs::canonicalize)
-        .ok()
-        .and_then(|program| Some(program.parent()?.parent()?.join("build")));
-    match beside {
-        Some(beside) if CARGO.is_empty() || beside.join(FILE).is_file() => beside,
-        _ => PathBuf::from(CARGO),
+/// Why a program does not know its company.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// Its own path is unknown.
+    #[error("this program's own path is unknown: {0}")]
+    Program(#[source] io::Error),
+    /// It holds no settings and no file beside it does.
+    #[error("no settings beside this program: {} is unreadable: {source}; `co update` writes it", .file.display())]
+    Unread {
+        /// The file.
+        file: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// The settings do not parse.
+    #[error("{} does not parse: {source}", .file.display())]
+    Unparsed {
+        /// The file.
+        file: PathBuf,
+        /// Why.
+        source: Box<toml::de::Error>,
+    },
+    /// An installed program with the sample's settings, which would read a company's rows wrongly.
+    #[error("{} holds the sample's settings, and no installed co serves the sample", .0.display())]
+    Sample(PathBuf),
+}
+
+/// What a program knows of the company it serves.
+struct Here {
+    settings: Settings,
+    /// The folder of its tables.
+    build: PathBuf,
+    /// The id in the program's name; none for one that `co update` did not install.
+    id: Option<String>,
+}
+
+impl Here {
+    fn look() -> Result<Here, SettingsError> {
+        let program = env::current_exe()
+            .and_then(fs::canonicalize)
+            .map_err(SettingsError::Program)?;
+        let id = program
+            .file_name()
+            .and_then(|name| name.to_str()?.strip_prefix("co-"))
+            .filter(|id| id.len() == ID && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(str::to_owned);
+        let (file, text, build) = match BUILT_IN.is_empty() {
+            false => (env!("CO_SETTINGS").into(), BUILT_IN.to_owned(), PathBuf::from(TABLES)),
+            true => {
+                let file = Settings::beside(&program);
+                let text = fs::read_to_string(&file).map_err(|source| SettingsError::Unread {
+                    file: file.clone(),
+                    source,
+                })?;
+                let folder = program.parent().and_then(Path::parent).unwrap_or(&program);
+                (file, text, folder.join("build"))
+            }
+        };
+        let document: Document = toml::from_str(&text).map_err(|source| SettingsError::Unparsed {
+            file: file.clone(),
+            source: Box::new(source),
+        })?;
+        if document.sample && id.is_some() {
+            return Err(SettingsError::Sample(file));
+        }
+        Ok(Here {
+            settings: document.into(),
+            build,
+            id,
+        })
     }
+
+    fn get() -> &'static Here {
+        HERE.as_ref().expect("a program asks `Settings::check` first")
+    }
+}
+
+/// The folder of the company's tables.
+pub(crate) fn tables() -> &'static Path {
+    &Here::get().build
+}
+
+/// The id of this program among those `co update` installed; none for another build.
+pub(crate) fn id() -> Option<&'static str> {
+    Here::get().id.as_deref()
 }
 
 /// The settings, each as co uses it.
@@ -92,9 +166,16 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Why the company's settings cannot be read; a program asks before it uses the first of them.
-    pub fn check() -> Result<(), &'static ConfigError> {
-        SETTINGS.as_ref().map(drop)
+    /// Why this program does not know its company; one asks before it uses the first setting.
+    pub fn check() -> Result<(), &'static SettingsError> {
+        HERE.as_ref().map(drop)
+    }
+
+    /// The file that holds the settings of the installed program `program`.
+    pub fn beside(program: &Path) -> PathBuf {
+        let mut name = program.as_os_str().to_owned();
+        name.push(".toml");
+        name.into()
     }
 
     /// Whether these are the sample's settings and no company's.
@@ -103,21 +184,7 @@ impl Settings {
     }
 
     fn here() -> &'static Settings {
-        SETTINGS.as_ref().expect("a program asks `Settings::check` first")
-    }
-
-    fn read(folder: &Path) -> Result<Settings, ConfigError> {
-        let path = folder.join(FILE);
-        let name = path.display().to_string();
-        let text = fs::read_to_string(&path).map_err(|source| ConfigError::Read {
-            name: name.clone(),
-            source,
-        })?;
-        let document: Document = toml::from_str(&text).map_err(|source| ConfigError::Toml {
-            name,
-            source: Box::new(source),
-        })?;
-        Ok(document.into())
+        &Here::get().settings
     }
 }
 

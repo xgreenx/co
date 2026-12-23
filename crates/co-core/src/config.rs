@@ -11,7 +11,7 @@ use toml::de::Error as TomlError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::company::{OWNER_WORD, folder};
+use crate::company::{OWNER_WORD, tables};
 use crate::git_dir::GitDir;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
@@ -104,9 +104,9 @@ impl Build {
         }
     }
 
-    /// The build folder of the company this program serves: the one beside its own folder, or cargo's for its own builds.
+    /// The build folder of the company this program serves, read live.
     pub fn compiled() -> Build {
-        Build::at(folder())
+        Build::at(tables())
     }
 
     /// The folder itself.
