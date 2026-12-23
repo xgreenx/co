@@ -23,6 +23,7 @@ use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_fixtures::transcript::StopMark;
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
+use co_messages::queue::{Item, OpenRoute};
 use co_staff::card::Card;
 use co_store::roster::{Change, FOLDER, Roster};
 use co_store::store::{Store, StoreError};
@@ -68,7 +69,8 @@ impl Case {
         }
     }
 
-    /// A stand-in daemon at the store's socket that answers `msg.held` with `told` and records each route asked.
+    /// A stand-in daemon at the store's socket that answers `msg.held` with `told` and an empty queue, and records each
+    /// route asked.
     fn daemon(&self, told: Option<Told>) {
         let stand_in = StandIn {
             home: self.home.path(),
@@ -76,8 +78,12 @@ impl Case {
         };
         let asked = Arc::clone(&self.asked);
         stand_in.serve(move |request: Request<IgnoredAny>| {
+            let answer = match request.route == OpenRoute::NAME {
+                true => Answer::of(&Vec::<Item>::new()),
+                false => Answer::of(&told),
+            };
             asked.lock().expect("the routes").push(request.route);
-            Answer::of(&told)
+            answer
         });
     }
 
@@ -441,6 +447,7 @@ fn a_developer_s_hold_is_refused() {
 #[test]
 fn a_hired_session_has_a_card_and_a_seat_until_it_is_fired() {
     let case = Case::new();
+    case.daemon(None);
     let seats = |roster: &Roster| -> Vec<String> {
         let seating = roster.seating(&StaffLimits::default());
         seating.sitters.into_iter().map(|sitter| sitter.name).collect()
@@ -482,6 +489,7 @@ fn a_hired_session_has_a_card_and_a_seat_until_it_is_fired() {
 #[test]
 fn only_a_manager_hires_and_never_itself() {
     let case = Case::new();
+    case.daemon(None);
     let hire = |session| ["staff", "hire", session, "developer", "--name", "dev-7"];
     let refused = |ran: Ran| (ran.code, ran.err);
     assert_eq!(
