@@ -144,6 +144,7 @@ impl Word {
             | Word::Line { .. }
             | Word::Staff { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Later { .. }
             | Word::Quiet { .. }
             | Word::Undo { .. } => None,
