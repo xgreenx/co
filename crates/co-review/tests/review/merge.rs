@@ -16,7 +16,7 @@ use co_github::{
     PR_FILES, ReviewDecision, ReviewState, RollupState,
 };
 use co_review::merge::{Attempt, MergeRequest, StopKind};
-use co_store::task::{Carries, CarryError, Step};
+use co_store::task::{Carries, CarryError, Step, Turn};
 
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, approve};
 
@@ -565,6 +565,29 @@ fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
     }
     desk.write_as("security-auditor", approve(URL, "security-auditor", &needs))?;
     assert_eq!(stops(&desk, None, &["docs/flow.md"])?, [""; 0]);
+    Ok(())
+}
+
+/// What a merge line's sender reads, in a task whose author may stand for the reviews every PR needs. Break: count the
+/// author's own approve, or let that rule lift the developer's review.
+#[test]
+fn a_place_is_empty_until_another_member_approves_there() -> Outcome {
+    let task = Desk::open()?.task;
+    let desk = Desk::open()?.on_own_checks(vec![&task])?;
+    let needs = ["developer", "team-lead"];
+    let empty = || -> Outcome<Option<String>> {
+        let empty = desk.co("developer").empty_places(&github(), &URL.parse()?, HEAD)?;
+        Ok(empty.map(|groups| Turn::positions(&groups)))
+    };
+    assert_eq!(empty()?, None);
+    for (key, role, left) in [
+        ("developer", "developer", "developer, team-lead"),
+        ("team-lead", "team-lead", "developer"),
+        ("peer", "developer", ""),
+    ] {
+        desk.write_as(key, approve(URL, role, &needs))?;
+        assert_eq!(empty()?.as_deref(), Some(left), "{key}");
+    }
     Ok(())
 }
 

@@ -240,6 +240,26 @@ impl Company<'_> {
         })
     }
 
+    /// The review groups `pr` needs with no approve that counts at `head`, its author's own left out; none while no task
+    /// links it, or no approve counts there.
+    pub fn empty_places(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &str,
+    ) -> Result<Option<Vec<Group>>, CompanyError> {
+        let listing = self.store.tasks()?;
+        let Some(task) = listing.task_of(&pr.to_string()) else {
+            return Ok(None);
+        };
+        let own = OwnChecks {
+            config: self.config,
+            github,
+            allowed: false,
+        };
+        Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
+    }
+
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
     /// links it.
     pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {

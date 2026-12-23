@@ -55,7 +55,7 @@ struct Board {
     github: Arc<FakeGitHub>,
     judge: Arc<Judge>,
     clock: Arc<Hands>,
-    prs: Prs<FakeGitHub>,
+    prs: Arc<Prs<FakeGitHub>>,
     room: Arc<Room>,
     /// Where the room's messages lie.
     _messages: TempDir,
@@ -104,13 +104,13 @@ impl Board {
         let messages = tempfile::tempdir().expect("a folder");
         let room = room(messages.path());
         Board {
-            prs: Prs::of(
+            prs: Arc::new(Prs::of(
                 staff,
                 Arc::clone(&github),
                 judge.clone(),
                 clock.clone(),
                 Arc::clone(&room),
-            ),
+            )),
             room,
             _messages: messages,
             folder,
@@ -152,7 +152,22 @@ impl Board {
 
     /// GitHub announces `kind` on the task's repo, naming a PR by `number` or by `head`.
     fn hears(&self, kind: Kind, number: Option<u64>, head: Option<&str>) {
+        self.prs.hear(&Board::event(kind, number, head));
+    }
+
+    /// GitHub announces that a check of the PR at `url` goes on.
+    fn goes_on(&self, url: &str) {
+        let PullRequestRef { repo, number } = pr(url);
         self.prs.hear(&GitHubEvent {
+            repo,
+            going: true,
+            ..Board::event(Kind::CheckRun, Some(number), None)
+        });
+    }
+
+    /// The event of `kind` on the task's repo, naming a PR by `number` or by `head`.
+    fn event(kind: Kind, number: Option<u64>, head: Option<&str>) -> GitHubEvent {
+        GitHubEvent {
             delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
             kind,
             repo: REPO.parse().expect("a repo"),
@@ -160,7 +175,8 @@ impl Board {
             head: head.map(|head| head.parse().expect("a sha")),
             outside: None,
             going: false,
-        });
+            change: None,
+        }
     }
 
     /// The next `batch` read fails.
@@ -383,27 +399,57 @@ fn an_open_pr_is_read_again_after_the_period() {
 }
 
 /// An event on a PR has the next ask read that PR alone, by its number or, for a run no PR is named of, by its head.
-/// Each such event moves the room's mark of the PRs once. Break: drop either from `Prs::hear`.
+/// Only the PR's own event has its state read, one of CI has the checks alone. Each such event moves the room's mark of
+/// the PRs once. Break: drop either from `Prs::hear`, or read all of the PR at each event.
 #[test]
 fn an_event_has_the_next_ask_read_the_pr_it_names() {
     let board = Board::open();
     board.draw(&[URL, OPEN, MERGED]);
     let number = Some(pr(URL).number);
-    for (kind, number, head) in [
-        (Kind::PullRequest, number, None),
-        (Kind::CheckSuite, number, None),
-        (Kind::WorkflowRun, None, Some(HEAD)),
-        (Kind::CheckRun, None, Some(HEAD)),
+    for (kind, number, head, state) in [
+        (Kind::PullRequest, number, None, set(&[URL])),
+        (Kind::CheckSuite, number, None, None),
+        (Kind::WorkflowRun, None, Some(HEAD), None),
+        (Kind::CheckRun, None, Some(HEAD), None),
     ] {
         board.asked(Batch::Settlements);
+        board.asked(Batch::Checks);
         let moves = board.room.moves(Part::Prs);
         board.hears(kind, number, head);
         assert_eq!(board.room.moves(Part::Prs), moves + 1, "{kind}");
         board.draw(&[URL, OPEN, MERGED]);
-        assert_eq!(board.asked(Batch::Settlements), set(&[URL]), "{kind}");
+        assert_eq!(board.asked(Batch::Settlements), state, "{kind}");
+        assert_eq!(board.asked(Batch::Checks), set(&[URL]), "{kind}");
         board.draw(&[URL, OPEN, MERGED]);
         assert_eq!(board.asked(Batch::Settlements), None, "{kind}, heard once");
+        assert_eq!(board.asked(Batch::Checks), None, "{kind}, heard once");
     }
+}
+
+/// CI that ended after a PR was read is told with the title GitHub gave before. Break: answer a read of the checks
+/// without what stands of the PR.
+#[test]
+fn a_read_of_the_checks_alone_keeps_the_title() {
+    let board = Board::open();
+    let before = standing(PrState::Open, Some(title(URL)), Checks::Failing, &["Tests", "Lints"]);
+    assert_eq!(board.draw(&[URL]).prs[&pr(URL)], before);
+    board.hears(Kind::CheckSuite, None, Some(HEAD));
+    assert_eq!(board.draw(&[URL]).prs[&pr(URL)], before);
+}
+
+/// CI that goes on moves a PR whose checks had ended and no other: one still pending, or one not open, reads nothing.
+/// Break: take each start of a job for news.
+#[test]
+fn ci_that_goes_on_has_only_ended_checks_read_again() {
+    let board = Board::open();
+    board.draw(&[URL, OPEN, MERGED]);
+    board.asked(Batch::Checks);
+    for url in [URL, OPEN, MERGED] {
+        board.goes_on(url);
+    }
+    assert_eq!(board.room.moves(Part::Prs), 1);
+    board.draw(&[URL, OPEN, MERGED]);
+    assert_eq!(board.asked(Batch::Checks), set(&[URL]));
 }
 
 /// An event that moves neither a PR's state nor its checks, or names another PR, a head of another repository or
@@ -523,4 +569,23 @@ fn a_head_s_checks_read_as_github_s_rollup() {
     ] {
         assert_eq!(Checks::from(&checks(HEAD, state)), expected, "{state:?}");
     }
+}
+
+/// Break: ask for the checks of a PR no longer open, which then stands as open again.
+#[test]
+fn ci_heard_while_the_merge_is_read_opens_nothing_again() {
+    let board = Board::open();
+    let opened = Settlement {
+        state: PrState::Open,
+        ..board.github.settled[MERGED].clone()
+    };
+    *board.github.settled_first.lock().expect("a lock") = Some([(MERGED.to_owned(), opened)].into());
+    assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Open);
+    let number = Some(pr(MERGED).number);
+    board.hears(Kind::PullRequest, number, None);
+    let prs = Arc::clone(&board.prs);
+    let ends = Board::event(Kind::CheckSuite, number, None);
+    *board.github.while_settling.lock().expect("a lock") = Some(Box::new(move || prs.hear(&ends)));
+    assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
+    assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
 }

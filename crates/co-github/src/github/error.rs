@@ -3,6 +3,7 @@
 use co_core::{Refusal, Repo, RunError};
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
@@ -25,6 +26,12 @@ pub enum GitHubError {
         /// Why it gave no answer.
         #[source]
         source: RunError,
+    },
+    /// Not asked: GitHub refused a call for a rate limit a moment ago.
+    #[error("GitHub's rate limit is used up; nothing is asked of it for another {} s", left.as_secs())]
+    Paused {
+        /// How long the pause lasts from here.
+        left: Duration,
     },
     /// GitHub answered with a shape this crate does not read.
     #[error("{what} read as {answer:?}")]
@@ -135,7 +142,7 @@ impl GitHubError {
                 .iter()
                 .any(|gone| stderr.contains(gone)),
             Self::Kept(error) => error.answered(),
-            Self::Run { .. } => false,
+            Self::Run { .. } | Self::Paused { .. } => false,
             _ => true,
         }
     }
