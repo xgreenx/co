@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::details::{Choice, Say};
-use co_core::{At, MANAGER, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId, TooLong};
+use co_core::{At, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId, TooLong};
 use co_ledger::decisions::Settles as _;
 use co_store::roster::Directory;
 use co_store::store::Store;
@@ -209,7 +209,7 @@ impl Scene {
     }
 
     /// The names of `members`.
-    fn names(&self, members: &[String]) -> Result<Vec<co_core::MemberName>, Refusal> {
+    fn names(&self, members: &[String]) -> Result<Vec<MemberName>, Refusal> {
         let sessions = Reach::sessions(members)?;
         Ok(sessions
             .iter()
@@ -268,6 +268,13 @@ impl fmt::Display for Put<'_> {
             _ => write!(f, "Not sure: `co answer {id} --up \"<your advice>\"` passes it on."),
         }
     }
+}
+
+/// An answer as its giver wrote it.
+struct Given {
+    words: String,
+    /// Whom the asker named and it does not go to.
+    struck: Vec<Whom>,
 }
 
 /// What an answer settles: its words, and what follows the choice they name.
@@ -483,8 +490,7 @@ impl Questioning {
         by: &answer::Asking,
         scene: &Scene,
         open: &Open,
-        words: String,
-        struck: Vec<Whom>,
+        Given { words, struck }: Given,
     ) -> Result<Answered, Refusal> {
         let words = words.trim().to_owned();
         self.sending.check(&words)?;
@@ -542,7 +548,8 @@ impl Questioning {
                 struck: struck.clone(),
             },
         };
-        self.end(scene, open, ended, messages, nobody)
+        let heard = self.end(scene, open, ended, messages)?;
+        Ok(Answered::Ended { heard, nobody })
     }
 
     /// Those of `members` whose limits let a message through.
@@ -550,15 +557,14 @@ impl Questioning {
         scene.reach.but_off(members, &self.sending.limits).unwrap_or_default()
     }
 
-    /// Logs the end of `open` with those of `messages` that reach anybody.
+    /// Logs the end of `open` with those of `messages` that reach anybody: the members they reach.
     fn end(
         &self,
         scene: &Scene,
         open: &Open,
         ended: Ended,
         messages: impl IntoIterator<Item = Sent>,
-        nobody: Vec<Whom>,
-    ) -> Result<Answered, Refusal> {
+    ) -> Result<Vec<MemberName>, Refusal> {
         let messages: Vec<Sent> = messages.into_iter().filter(|sent| !sent.to.is_empty()).collect();
         let heard = messages
             .iter()
@@ -574,7 +580,7 @@ impl Questioning {
             }
             Ok((records, ()))
         })?;
-        Ok(Answered::Ended { heard, nobody })
+        Ok(heard)
     }
 
     /// Takes `open` back for its asker; who had it reads so at its next turn.
@@ -598,7 +604,11 @@ impl Questioning {
             at,
             how: How::TakenBack,
         };
-        self.end(scene, open, ended, [told], Vec::new())
+        let heard = self.end(scene, open, ended, [told])?;
+        Ok(Answered::Ended {
+            heard,
+            nobody: Vec::new(),
+        })
     }
 }
 
@@ -773,7 +783,10 @@ impl Answer<AnswerRoute> for Questioning {
             Reply::Answer { .. } | Reply::Up { .. } if !scene.answers(&open.to, me) => {
                 Err(QuestionError::Elsewhere { id, to: open.to }.into())
             }
-            Reply::Answer { words, strike } => self.settle(by, &scene, &open, words, strike),
+            Reply::Answer { words, strike } => {
+                let struck = strike;
+                self.settle(by, &scene, &open, Given { words, struck })
+            }
             Reply::Up { advice } => self.up(by, &scene, &open, advice),
             Reply::TakeBack => self.take_back(by, &scene, &open),
         }
