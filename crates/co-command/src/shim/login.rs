@@ -125,25 +125,4 @@ impl Shim<'_> {
             Err(e) => e,
         }
     }
-
-    /// The repository gh takes a call's from in this folder, asked on the owner's login.
-    pub(crate) fn folder_repo(&self) -> Result<String, ShimError> {
-        let owner = self.env.clone().for_gh(None);
-        let argv = [
-            self.real,
-            "repo",
-            "view",
-            "--json",
-            "nameWithOwner",
-            "--jq",
-            ".nameWithOwner",
-        ]
-        .map(str::to_owned);
-        let done = Shim { env: &owner, ..*self }.run(argv, Some(self.cwd))?.checked()?;
-        let repo = String::from_utf8_lossy(&done.stdout).trim().to_lowercase();
-        if repo.is_empty() {
-            return Err(ShimError::NoFolderRepo(self.cwd.to_owned()));
-        }
-        Ok(repo)
-    }
 }

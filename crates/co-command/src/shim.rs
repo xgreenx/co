@@ -4,6 +4,7 @@
 //! what in it a reader cannot follow. Beside it, the timeout shim.
 
 mod env;
+mod folder;
 mod gh;
 mod limit;
 mod login;
