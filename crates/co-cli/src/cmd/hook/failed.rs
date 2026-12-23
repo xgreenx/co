@@ -92,7 +92,11 @@ impl FailedHook {
             let call = serde_json::from_str::<ToolCall>(&text).ok();
             let refused = lines.refused(&conversation, &text);
             let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-            added.extend(lines.added(
+            let mut room = HookRoom::hook();
+            for part in &added {
+                room.take(&format!("{part}{GAP}"));
+            }
+            added.extend(lines.within(room).added(
                 ctx.company.build(),
                 &conversation,
                 &calls,

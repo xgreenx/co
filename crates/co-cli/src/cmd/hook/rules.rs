@@ -336,11 +336,11 @@ impl Rules {
 }
 
 /// A skill file's text.
-struct Skill(String);
+pub(crate) struct Skill(pub(crate) String);
 
 impl Skill {
     /// The text past its frontmatter, the `---` block that names and describes the skill for a listing.
-    fn body(&self) -> &str {
+    pub(crate) fn body(&self) -> &str {
         self.0
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))

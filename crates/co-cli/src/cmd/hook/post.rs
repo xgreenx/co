@@ -289,15 +289,21 @@ impl PostHook {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
                 let rules = Rules::of(&home);
+                let lines = Lines::of(&home);
+                // A trigger rule that says the same file speaks in their place.
                 if rules.is_due(&conversation)
+                    && !lines.says(ctx.company.build(), &conversation, &home.rust_rules())
                     && let Some(call) = &call
                 {
                     added.extend(rules.take(&conversation, call));
                 }
-                let lines = Lines::of(&home);
                 let refused = lines.refused(&conversation, text);
                 let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-                added.extend(lines.added(
+                let mut room = HookRoom::hook();
+                for part in &added {
+                    room.take(&format!("{part}{GAP}"));
+                }
+                added.extend(Lines::of(&home).within(room).added(
                     ctx.company.build(),
                     &conversation,
                     &calls,

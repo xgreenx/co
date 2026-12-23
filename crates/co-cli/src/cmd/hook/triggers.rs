@@ -12,7 +12,7 @@ use std::io::{self, BufRead, BufReader};
 use std::iter;
 use std::mem;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -115,6 +115,9 @@ pub enum TableError {
     /// The table is no list of rules.
     #[error("{TABLE}: {0}")]
     Toml(#[from] TomlError),
+    /// A rule says a file, and one of its triggers speaks at no call and no company message.
+    #[error("{TABLE}: the rule {0} says a file, which only a call or a company message can bring")]
+    Unheard(String),
 }
 
 impl From<TableError> for Refusal {
@@ -185,9 +188,8 @@ impl Table {
         self
     }
 
-    /// Each live rule that `call` or a company message in its output fires, by name, with its line; free disk space is
-    /// that of `disk`.
-    pub fn said_on<'t>(&'t self, call: &ToolCall, disk: &Path) -> impl Iterator<Item = (&'t str, &'t str)> {
+    /// What each live rule that `call` or a company message in its output fires says; free disk space is that of `disk`.
+    pub fn said_on<'t>(&'t self, call: &ToolCall, disk: &Path) -> impl Iterator<Item = Said<'t>> {
         let call = Call {
             tool: call.clone(),
             query: None,
@@ -196,16 +198,23 @@ impl Table {
         self.said_at(call.events(0, 0))
     }
 
-    /// Each live rule that a company message in `text` fires, by name, with its line.
-    pub fn said_of<'t>(&'t self, text: &str) -> impl Iterator<Item = (&'t str, &'t str)> {
+    /// What each live rule that a company message in `text` fires says.
+    pub fn said_of<'t>(&'t self, text: &str) -> impl Iterator<Item = Said<'t>> {
         self.said_at(Event::messages(text, 0))
     }
 
-    /// Each live rule that one of `events` fires, by name, with its line.
-    fn said_at(&self, events: Vec<Event>) -> impl Iterator<Item = (&str, &str)> {
+    /// What each live rule that one of `events` fires says.
+    fn said_at(&self, events: Vec<Event>) -> impl Iterator<Item = Said<'_>> {
         self.live()
             .filter(move |(rule, _)| events.iter().any(|event| rule.fires_on(event)))
-            .map(|(rule, line)| (rule.name.0.as_str(), line))
+            .map(|(rule, line)| rule.said(line))
+    }
+
+    /// What each live rule that says a file says.
+    pub fn said_files(&self) -> impl Iterator<Item = Said<'_>> {
+        self.live()
+            .map(|(rule, line)| rule.said(line))
+            .filter(|said| said.file.is_some())
     }
 
     /// The program and subcommand whose exit code `call` ended with; none when a pipe or the background hides it, no
@@ -274,7 +283,12 @@ impl FromStr for Table {
     type Err = TableError;
 
     fn from_str(text: &str) -> Result<Table, TableError> {
-        Ok(toml::from_str(text)?)
+        let table: Table = toml::from_str(text)?;
+        let unheard = |rule: &&Rule| rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file);
+        match table.rule.iter().find(unheard) {
+            Some(rule) => Err(TableError::Unheard(rule.name.0.clone())),
+            None => Ok(table),
+        }
     }
 }
 
@@ -331,6 +345,38 @@ pub struct Say {
     pub live: bool,
     /// The line.
     pub line: String,
+    /// The file whose text follows the line.
+    #[serde(default)]
+    pub file: Option<UnderHome>,
+}
+
+/// A path under the home folder, written `~/a/b`: the names after `~/`, none of them `..`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct UnderHome(PathBuf);
+
+impl TryFrom<String> for UnderHome {
+    type Error = String;
+
+    fn try_from(path: String) -> Result<UnderHome, String> {
+        let plain = |part: Component<'_>| matches!(part, Component::Normal(_));
+        path.strip_prefix("~/")
+            .map(Path::new)
+            .filter(|names| names.file_name().is_some() && names.components().all(plain))
+            .map(|names| UnderHome(names.to_owned()))
+            .ok_or_else(|| format!("{path:?} is no path under the home folder: write `~/`, then names without `..`"))
+    }
+}
+
+/// What a live rule says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said<'t> {
+    /// The rule's name.
+    pub rule: &'t str,
+    /// Its line.
+    pub line: &'t str,
+    /// The file whose text follows the line, under the home folder.
+    pub file: Option<&'t Path>,
 }
 
 impl Rule {
@@ -341,6 +387,20 @@ impl Rule {
             _ => self.tool.is_empty(),
         };
         its_tool && self.when.iter().any(|trigger| trigger.fires_on(event))
+    }
+
+    /// The file it says, under the home folder.
+    fn file(&self) -> Option<&Path> {
+        Some(&self.say.as_ref()?.file.as_ref()?.0)
+    }
+
+    /// What it says, with its line `line`.
+    fn said<'t>(&'t self, line: &'t str) -> Said<'t> {
+        Said {
+            rule: self.name.as_str(),
+            line,
+            file: self.file(),
+        }
     }
 
     /// The percents of the battery it speaks at.
@@ -411,6 +471,14 @@ pub enum Trigger {
 }
 
 impl Trigger {
+    /// Whether it fires at a call or a company message, the events that bring a rule's file.
+    fn brings_a_file(&self) -> bool {
+        !matches!(
+            self,
+            Trigger::Prompt(_) | Trigger::BareNumber | Trigger::Battery(_) | Trigger::PowerBack
+        )
+    }
+
     /// Whether the trigger fires on `event`.
     fn fires_on(&self, event: &Event) -> bool {
         match (self, event) {
