@@ -83,7 +83,7 @@ export function missed(place, open) {
    */
   function row({ task: id, at, waits, words }, tasks) {
     const task = tasks?.tasks.find((one) => one.id === id)
-    const name = el(task ? 'button' : 'strong', 'name', task ? called(task) : id)
+    const name = el(task ? 'button' : 'strong', 'name', id)
     if (task) name.addEventListener('click', () => open(id))
     return el('li', waits ? 'you' : '', name, el('small', 'quiet', moment(at)), el('small', '', words.join(', ')))
   }

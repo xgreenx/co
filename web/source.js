@@ -19,7 +19,7 @@ export async function read(route, signal) {
 }
 
 /** How many answers one reading of the events takes at most. */
-const MOST_READS = 5
+const MOST_READS = 1
 
 /**
  * What happened since a moment; `next` is set where there is more.
