@@ -71,6 +71,7 @@ impl Merges {
     /// PR 9 open at [`HEAD`], with no verdict.
     fn new() -> Merges {
         let mut github = FakeGitHub::new();
+        github.add(URL, HEAD, &[]);
         github.head_states.insert(URL.into(), open());
         github.merge_state.insert(URL.into(), state(MergeStatus::Clean));
         Merges {
@@ -172,6 +173,7 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
             ..verdict_of("team-lead", Decision::Approve)
         },
     );
+    merges.github().add(OWNERS, HEAD, &[]);
     merges.github().head_states.insert(OWNERS.into(), open());
     let line = format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
@@ -264,8 +266,8 @@ fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
         ..verdict_of("developer", Decision::Approve)
     };
     merges.write("developer", approve);
+    merges.github().add(url, HEAD, &["docs/flow.md"]);
     merges.github().head_states.insert(url.into(), open());
-    merges.github().files.insert(url.into(), vec!["docs/flow.md".into()]);
     assert_eq!(merges.waits(), "its merge line");
 }
 

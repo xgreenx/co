@@ -304,6 +304,19 @@ fn every_crate_takes_the_workspace_lints_but_the_one_marked_unsafe_allowed() -> 
     Ok(())
 }
 
+/// Break: leave `license.workspace` out of one crate.
+#[test]
+fn every_crate_carries_the_licence() -> Result<(), Box<dyn Error>> {
+    let Workspace(workspace) = Workspace::read()?;
+    let packages = workspace.workspace_packages();
+    let others = packages
+        .iter()
+        .filter(|package| package.license.as_deref() != Some("FSL-1.1-ALv2"));
+    let others: Vec<&str> = others.map(|package| package.name.as_str()).collect();
+    assert_eq!(others, Vec::<&str>::new());
+    Ok(())
+}
+
 #[test]
 fn a_target_that_builds_no_test_program_holds_no_test() -> Result<(), Box<dyn Error>> {
     assert_eq!(Workspace::read()?.unrun_tests()?, Vec::<String>::new());

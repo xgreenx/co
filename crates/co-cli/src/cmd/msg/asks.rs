@@ -94,9 +94,9 @@ pub struct GateSwitch {
 /// The ask gate's switch, as `co msg gate` reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum GateArg {
-    /// Each new ask holds its member's forward steps until resolved.
+    /// Each new ask keeps its member's turn from ending until resolved.
     On,
-    /// Asks hold no forward step.
+    /// Asks keep no turn from ending.
     Off,
 }
 

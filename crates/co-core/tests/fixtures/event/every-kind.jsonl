@@ -32,3 +32,7 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"act-granted","session":"local_s","subject":"https://github.com/o/r/pull/1","entry":"e","words":"w","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"last-rows","session":"local_s","member":"local_d","rows":["T-0001 A","T-0001 B"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"moved","session":"local_s","to":"next"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"paused","session":"local_s","word":"W-0001"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"resumed","session":"local_s","word":"W-0002"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merges-without-owner","session":"local_s","on":false}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merges-without-owner","session":"local_s","on":true,"decision":"P-0001"}

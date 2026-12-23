@@ -23,7 +23,7 @@ use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
 use co_messages::envelope::{
-    Envelope, Kind, Message, MessageId, Outgoing, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
+    Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
 };
 use co_messages::messages::record::Wake;
@@ -91,6 +91,7 @@ enum Written {
     Message(Outgoing),
     Resolution(Resolve),
     Shown(MessageId),
+    Read(Vec<MessageId>),
 }
 
 impl Post {
@@ -209,7 +210,7 @@ impl Case {
         };
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
-        // A notice's ask is the message, a resolution's the resolution and a shown message's its id; every other route
+        // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the ids; every other route
         // asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
@@ -218,6 +219,11 @@ impl Case {
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
+                (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
+                    let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
+                    taken.1.lock().expect("the queue").open.retain(|item| !read(item));
+                    Answer::of(&ids)
+                }
                 _ => Answer::of(&taken.1.lock().expect("the queue").open),
             },
         );
@@ -369,7 +375,7 @@ impl Case {
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
 /// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; tell
 /// nobody, and the team lead does not learn who took the row; hold the take on an ask its taker has not answered, and
-/// the free row waits; let a step or an unread message past too, and the taker goes on without reading what may stop it.
+/// the free row waits; let an unread message past too, and the taker goes on without reading what may stop it.
 #[test]
 fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_the_lead() {
     let case = Case::new();
@@ -377,17 +383,6 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     case.hire("dev-9", "developer");
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
     fs::write(case.path("questions.md"), QUESTIONS.replace("OWNER", &OWNER)).expect("questions");
-    let held = |args: &[&str], open: Item| {
-        post.1.lock().expect("the queue").open = vec![open];
-        let ran = case.co("dev-9", args, "");
-        assert_eq!(ran.code, Some(1), "{args:?}");
-        assert!(
-            ran.err.starts_with("co: your queue has 1 open item(s);"),
-            "{args:?}: {}",
-            ran.err
-        );
-        assert_eq!(case.file("plan.md"), PLAN);
-    };
     let unread = Item::Unread {
         id: "M-0012".parse::<MessageId>().expect("an id"),
         from: member_name("manager"),
@@ -396,8 +391,18 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
         quiet: false,
         landed: None,
     };
-    held(&["take", &case.task, "A"], unread);
-    held(&["step", &case.task, "planning"], review_ask("M-0011", "manager", URL));
+    post.1.lock().expect("the queue").open = vec![unread, review_ask("M-0011", "manager", URL)];
+    let held = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(
+        (held.code, held.err.as_str()),
+        (
+            Some(1),
+            "co: you had 1 unread message(s), printed with this refusal and now read: act on them, then run this again\n\
+             - M-0012 from manager at 2026-12-17T11:00:00+00:00: co msg show M-0012 prints it again\n"
+        )
+    );
+    assert!(held.out.ends_with("\nFinding 1 stays open.\n"), "{}", held.out);
+    assert_eq!(case.file("plan.md"), PLAN);
     let ran = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let taken = concat!(

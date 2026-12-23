@@ -94,7 +94,12 @@ fn company() -> Document {
     ]);
     company.transcript("r").write(&[
         Line::user("Review PR 7", "12:00"),
-        Line::assistant("r1", 1024, vec![], ""),
+        Line::assistant(
+            "r1",
+            1024,
+            vec![Tool::bash("b0", &format!("bin/co verdict T-0002 {PR_7} approve"))],
+            "",
+        ),
     ]);
     // The standing reviewer, prompted by message ids alone: a turn that reads no request; an inbox read asking for PR
     // 9's review, then a log of another task grepped; a turn whose inbox read finds nothing new and whose read of the
@@ -158,9 +163,9 @@ fn a_turn_counts_for_the_task_its_prompt_names_and_its_agents_with_it() {
 }
 
 #[test]
-fn a_pr_number_names_its_task_and_reviewer_roles_count_as_reviews() {
-    // The developer's a4, a5 (a notice woke it but it edited) and agent tu2; the manager's m2; the reviewer's r1; the
-    // standing reviewer's verdict s13, though no task lists it.
+fn a_pr_number_names_its_task_and_verdicts_count_as_reviews() {
+    // The developer's a4, a5 (a notice woke it but it edited) and agent tu2; the manager's m2; the reviewer's verdict
+    // r1; the standing reviewer's s13, though no task lists it.
     assert_eq!(
         Inputs::of(&company(), "T-0002"),
         Inputs {
@@ -175,6 +180,54 @@ fn a_pr_number_names_its_task_and_reviewer_roles_count_as_reviews() {
             agents: 1,
         }
     );
+}
+
+/// Break: look for a verdict in a heredoc's body or a quoted argument, and telling of one makes the turn a review.
+#[test]
+fn a_verdict_that_a_message_quotes_makes_no_review() {
+    let company = Company::new();
+    let send = "co msg send dev-2 --body-file - <<'EOF'\nI ran:\nco verdict T-0002 approve\nEOF";
+    let note = "co block T-0002 --reason 'run co verdict T-0002 approve first'";
+    company.transcript("m").write(&[
+        Line::user("Go on with T-0002", "12:00"),
+        Line::assistant("m1", 1, vec![Tool::bash("b1", send), Tool::bash("b2", note)], ""),
+    ]);
+    assert_eq!(Inputs::of(&company.answer(&co()), "T-0002").kinds, [("work", 1)]);
+}
+
+/// Break: count a listed member's review by the name of its role, and an architect's verdict is work.
+#[test]
+fn a_turn_with_a_verdict_is_a_review_on_its_task_whoever_gave_it() {
+    let company = Company::new();
+    company.transcript("m").write(&[
+        Line::user("Go on with T-0001", "12:00"),
+        Line::assistant(
+            "m1",
+            1,
+            vec![Tool::bash("b1", "co thread T-0001 'the plan stands'")],
+            "",
+        ),
+        Line::user(&format!("Read {PR_7} for T-0002"), "12:10"),
+        Line::assistant(
+            "m2",
+            2,
+            vec![Tool::bash("b2", &format!("bin/co verdict T-0002 {PR_7} approve"))],
+            "",
+        ),
+        Line::user("Now T-0001 and T-0002", "12:20"),
+        Line::assistant(
+            "m3",
+            4,
+            vec![Tool::bash(
+                "b3",
+                &format!("C=~/bin/co; cd /tmp && $C verdict T-0002 {PR_7} approve"),
+            )],
+            "",
+        ),
+    ]);
+    let spent = company.answer(&co());
+    assert_eq!(Inputs::of(&spent, "T-0001").kinds, [("work", 3)]);
+    assert_eq!(Inputs::of(&spent, "T-0002").kinds, [("review", 4)]);
 }
 
 #[test]
