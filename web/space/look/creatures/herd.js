@@ -1,6 +1,7 @@
 // Many creatures at once: each kind is built twice, in full for one near by and lighter for the rest, and each of the
 // two is one draw for all of that kind.
 
+import { turnTo, within } from '../../../map/camera.js'
 import {
   BufferAttribute,
   BufferGeometry,
@@ -201,10 +202,12 @@ export function herd(kinds, most) {
     if (way.lengthSq() > 0) {
       way.normalize()
       const bend = pose.to.x * way.z - pose.to.z * way.x
-      pose.to.lerp(way, soft * 0.9)
-      // Halfway between two opposite ways lies none.
-      if (pose.to.lengthSq() < 1e-6) pose.to.set(-way.z, 0.1, way.x)
-      pose.to.normalize()
+      // It turns round the height, never over its head, where the body would tip from one side to the other.
+      const from = Math.atan2(pose.to.z, pose.to.x)
+      const turned = from + turnTo(from, Math.atan2(way.z, way.x)) * soft * 0.9
+      const high = within(pose.to.y + (way.y - pose.to.y) * soft * 0.9, -0.95, 0.95)
+      const flat = Math.sqrt(1 - high * high)
+      pose.to.set(Math.cos(turned) * flat, high, Math.sin(turned) * flat)
       pose.bank += (Math.max(-0.7, Math.min(0.7, bend * 1.6)) - pose.bank) * soft
     }
     pose.push *= Math.exp(-dt * 6)

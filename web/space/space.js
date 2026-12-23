@@ -2,7 +2,7 @@
 // inside moving. A picture is drawn only while something moves.
 
 import { called, el } from '../dom.js'
-import { within } from '../map/camera.js'
+import { turnTo, within } from '../map/camera.js'
 import { places } from '../map/places.js'
 import { awake, spoken } from '../map/planet.js'
 import { ORBITS } from '../orbits.js'
@@ -531,10 +531,4 @@ export function space(place, open, lost, look = plain) {
       place.replaceChildren()
     },
   }
-}
-
-/** The shorter way round from one angle to another. @param {number} from @param {number} to */
-function turnTo(from, to) {
-  const round = 2 * Math.PI
-  return ((((to - from + Math.PI) % round) + round) % round) - Math.PI
 }

@@ -5,7 +5,7 @@ import type { OpenAsk } from '../answers.js'
 import { crowd } from '../space/crowd.js'
 import { type Drawn, MEMBER } from '../space/look.js'
 import { creatures } from '../space/look/creatures.js'
-import { type InstancedMesh, Matrix4, PerspectiveCamera, Vector3 } from '../three/three.js'
+import { type InstancedMesh, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from '../three/three.js'
 
 type Object = ReturnType<typeof creatures>['object']
 
@@ -134,4 +134,22 @@ test('a role is drawn as the creature the company gives it, and its name knows h
   expect(needle.bodies).not.toEqual(moth.bodies)
   const [flat] = look.frame([flier('Cy', 'needle')], eye(from(40)), HEIGHT, 2)
   expect(needle.reach).toBeGreaterThan(1.5 * flat!)
+})
+
+// Break: mix the old way and the new one as points, and halfway it looks straight up.
+test('a creature turns right round without tipping over', async () => {
+  const { object, frame } = await flock()
+  const [place, turn, before] = [new Matrix4(), new Quaternion(), new Quaternion()]
+  const one = flier('a', 'reviewer')
+  let most = 0
+  for (let i = 0; i < 90; i++) {
+    const to = i ? { x: -1, y: 0.2, z: 0.01 } : { x: 1, y: 0.2, z: 0 }
+    frame([{ ...one, to }], eye(from(40)), HEIGHT, 10 + i / 30)
+    drawn(object)[0].getMatrixAt(0, place)
+    place.decompose(new Vector3(), turn, new Vector3())
+    if (i) most = Math.max(most, turn.angleTo(before))
+    before.copy(turn)
+  }
+  expect(before.angleTo(new Quaternion())).toBeGreaterThan(2)
+  expect(most).toBeLessThan(0.5)
 })
