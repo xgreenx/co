@@ -9,7 +9,7 @@ import { waiting } from './waiting.js'
 /** The heading of the tasks that are on no orbit. */
 const UNPLACED = 'Not placed yet'
 
-/** @param {Orbit | undefined} orbit */
+/** @param {Orbit | null} orbit */
 const named = (orbit) => ORBITS.find(([one]) => one === orbit)?.[1] ?? UNPLACED
 
 /**
@@ -24,15 +24,22 @@ export function priorities(place, open) {
   /** @type {Map<string, ReturnType<typeof make>>} */
   const drawn = new Map()
 
-  const orbits = [...ORBITS.map(([orbit]) => orbit), undefined].map((orbit) => {
+  const orbits = [...ORBITS.map(([orbit]) => orbit), null].map((orbit) => {
     const count = el('span', 'quiet')
     const list = el('ul', '')
     const section = el('section', '', el('h2', '', `${named(orbit)} `, count), list)
     return { orbit, count, list, section }
   })
   const list = el('div', 'orbits', ...orbits.map(({ section }) => section))
-  const follows = el('aside', 'follows')
-  follows.ariaLive = 'polite'
+  const said = el('div', '')
+  said.ariaLive = 'polite'
+  const undo = el('button', 'button', 'Undo')
+  undo.type = 'button'
+  undo.addEventListener('click', () => {
+    tried.clear()
+    draw()
+  })
+  const follows = el('aside', 'follows', said, undo)
   const note = el('p', 'none quiet')
   place.append(list, follows, note)
 
@@ -81,7 +88,7 @@ export function priorities(place, open) {
         drawn.set(task.id, made)
         const { row, name, signs, choice, unplaced } = made
         const asks = waiting(waits).filter((wait) => wait.task === task.id).length
-        const was = real.find((one) => one.id === task.id)?.orbit
+        const was = real.find((one) => one.id === task.id)?.orbit ?? null
         name.textContent = task.title
         signs.textContent = [
           ...(tried.has(task.id) ? [`was: ${named(was)}`] : []),
@@ -105,7 +112,8 @@ export function priorities(place, open) {
         ? 'The tasks have no answer now.'
         : 'Reading the tasks…'
     follows.hidden = !real.length
-    follows.replaceChildren(...(real.length ? consequences(real, shown) : []))
+    said.replaceChildren(...(real.length ? consequences(real, shown) : []))
+    undo.hidden = !tried.size
   }
 
   /**
@@ -122,12 +130,6 @@ export function priorities(place, open) {
     }
     const before = firstTasks(after(real, new Map()))
     const switches = [...firstTasks(shown)].filter(([member, first]) => before.get(member)?.id !== first.id)
-    const undo = el('button', 'button', 'Undo')
-    undo.type = 'button'
-    undo.addEventListener('click', () => {
-      tried.clear()
-      draw()
-    })
     return [
       ...moved.map((task) => el('h3', '', `${task.title} to ${named(task.orbit)}`)),
       el('h4', '', 'Would switch'),
@@ -135,7 +137,6 @@ export function priorities(place, open) {
         ? el('ul', '', ...switches.map(([member, first]) => el('li', '', `${member} to ${first.title}`)))
         : el('p', '', 'Nobody: everyone keeps their first task.'),
       el('p', 'quiet', 'Reckoned from the open pieces of each member. Nothing is saved.'),
-      undo,
     ]
   }
 

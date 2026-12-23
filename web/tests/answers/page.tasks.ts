@@ -60,6 +60,8 @@ export const tasks: Tasks = [
   {
     id: 'T-0005',
     title: 'Choir plan',
+    orbit: null,
+    placed: null,
     step: 'discovery',
     rows: [],
     prs: [],
