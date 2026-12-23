@@ -18,6 +18,7 @@ use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks};
 use thiserror::Error;
 
+use crate::holds::Holds;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::take::{Taker, Takes};
 
@@ -139,6 +140,8 @@ pub struct Company<'a> {
     pub session: Session,
     /// Which earlier verdicts count at a PR's commit, for the `status.md` each write leaves.
     pub carry: Box<dyn Carries<Error = CarryError> + 'a>,
+    /// Which pull requests members hold back from their merge.
+    pub holds: Box<dyn Holds + 'a>,
 }
 
 impl Company<'_> {
