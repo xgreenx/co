@@ -11,6 +11,8 @@ export const tasks: Tasks = {
       "step": "execution",
       "orbit": "now",
       "placed": "2026-05-01T08:00:00+00:00",
+      "paused": null,
+      "merges_without_owner": true,
       "rows": [
         {
           "id": "Calendar",
@@ -103,6 +105,8 @@ export const tasks: Tasks = {
       "step": "execution",
       "orbit": "now",
       "placed": "2026-05-02T08:00:00+00:00",
+      "paused": null,
+      "merges_without_owner": true,
       "rows": [
         {
           "id": "Stops",
@@ -217,6 +221,8 @@ export const tasks: Tasks = {
       "step": "execution",
       "orbit": "next",
       "placed": "2026-05-03T08:00:00+00:00",
+      "paused": null,
+      "merges_without_owner": true,
       "rows": [],
       "filled": {
         "done": 8,
@@ -234,6 +240,8 @@ export const tasks: Tasks = {
       "step": "execution",
       "orbit": "later",
       "placed": "2026-05-04T08:00:00+00:00",
+      "paused": null,
+      "merges_without_owner": true,
       "rows": [
         {
           "id": "Scans",
@@ -273,6 +281,8 @@ export const tasks: Tasks = {
       "step": "discovery",
       "orbit": null,
       "placed": null,
+      "paused": null,
+      "merges_without_owner": true,
       "rows": [],
       "filled": null,
       "prs": [],
