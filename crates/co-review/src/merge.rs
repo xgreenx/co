@@ -8,7 +8,9 @@ use co_core::company::OWNER;
 use co_core::{
     AskedMethod, Changed, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
 };
-use co_github::{GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState};
+use co_github::{
+    FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState,
+};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
@@ -416,12 +418,17 @@ impl Company<'_> {
             Err(GitHubError::Capped { .. }) => return Err(owners(Critical::Unlisted).into()),
             read => read?,
         };
-        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let table = &self.config.approvals.merge;
-        match table.ruling(&pr.repo, &changed, |role, check| state.said(sha, role, check)) {
+        match self.ruling(pr, sha, &files, state) {
             Ruling::Company => Ok(()),
             Ruling::Owner(why) => Err(owners(why).into()),
         }
+    }
+
+    /// Whose merge the change of `files` that `pr` makes at `sha` is.
+    pub(crate) fn ruling(&self, pr: &PullRequestRef, sha: &Sha, files: &[FileDiff], state: &State) -> Ruling {
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let table = &self.config.approvals.merge;
+        table.ruling(&pr.repo, &changed, |role, check| state.said(sha, role, check))
     }
 
     /// Refused unless this session holds a position in the PR's task that owns the merge gate.

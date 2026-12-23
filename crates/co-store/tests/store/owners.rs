@@ -180,6 +180,7 @@ fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     }
 }
@@ -665,6 +666,7 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
     let stacked = MergeState {
         stacked_on: Some(base.parse().expect("a PR link")),
         into_default: false,
+        by_itself: false,
         ..state(MergeStatus::Clean, None)
     };
     for merges in [AtMerge::lead(), AtMerge::owner()] {

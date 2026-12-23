@@ -102,6 +102,7 @@ fn github(ci: Ci) -> FakeGitHub {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     };
     FakeGitHub {
@@ -445,6 +446,7 @@ fn a_merged_pr_drops() {
                 state: PrState::Merged,
                 stacked_on: None,
                 into_default: true,
+                by_itself: false,
                 methods: ALL_METHODS,
             },
         )]

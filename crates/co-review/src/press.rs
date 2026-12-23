@@ -2,8 +2,8 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Buttons, Decision, Doing, PullRequestRef, Refusal, Sha};
-use co_github::{FileDiff, Gh, GitHub, MergeMethod};
+use co_core::{Buttons, Critical, Decision, Doing, PullRequestRef, Refusal, Ruling, Sha};
+use co_github::{FileDiff, Gh, GitHub, GitHubError, MergeMethod};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Shown, ShownPart};
 
@@ -65,6 +65,18 @@ impl Company<'_> {
         })
     }
 
+    /// `why` in the words written for its path, where somebody wrote some.
+    fn plain(why: Critical) -> String {
+        match why {
+            Critical::Path {
+                path,
+                reason: Some(reason),
+                ..
+            } => format!("{path}: {reason}"),
+            other => other.to_string(),
+        }
+    }
+
     fn head(pr: &PullRequestRef, head: &str) -> Result<Sha, Refusal> {
         head.parse()
             .map_err(|e| Refusal::new(format!("GitHub names no commit {pr} ends at: {e}")))
@@ -122,7 +134,14 @@ impl Company<'_> {
             stops.into_iter().partition(|stop| stop.kind == StopKind::Approval);
         let blocks = blocks.into_iter().map(|stop| stop.why);
 
-        let files = github.pr_files(pr)?;
+        let files = match github.pr_files(pr) {
+            Err(GitHubError::Capped { .. }) => {
+                let why = format!("GitHub doesn't list every file {pr} changes: read it there.");
+                return Ok(Some(Look::Stopped(vec![why])));
+            }
+            read => read?,
+        };
+        let by_itself = state.standing.merge.by_itself;
         let approvers = state.approvers();
         let mut notes = Vec::new();
         if approvers.is_empty() {
@@ -141,6 +160,11 @@ impl Company<'_> {
                 why.extend(blocks);
                 why.extend(approval.into_iter().filter(|_| !approves).map(|stop| stop.why));
                 why.extend(state.refuses(pr, how));
+                if approves && by_itself {
+                    why.push(format!(
+                        "GitHub merges {pr} by itself once it is approved: give it an approval's button."
+                    ));
+                }
             }
             None => notes.extend(blocks),
         }
@@ -170,8 +194,14 @@ impl Company<'_> {
         if !approvers.is_empty() {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
+        if let Ruling::Owner(why) = self.ruling(pr, head, &files, &state) {
+            more.push(ShownPart::new("It needs you for", Self::plain(why)));
+        }
         more.extend(meaning.says().map(|says| ShownPart::new("What it does", says)));
-        let again = meaning.again().map(str::to_owned);
+        let lands = (merges.is_none() && by_itself)
+            .then_some("This approval merges it: GitHub does so by itself once nothing else is missing.");
+        let asked: Vec<&str> = lands.into_iter().chain(meaning.again()).collect();
+        let again = (!asked.is_empty()).then(|| asked.join(" "));
         let shown = Shown::of(act.clone(), more, notes, again);
         Ok(Some(Look::Ready(Box::new(shown))))
     }
