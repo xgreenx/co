@@ -196,9 +196,9 @@ fn a_skipped_item_no_longer_moves_the_list() {
     assert_eq!(list.skip(9, at(3)), Err(NotNow::NotStoppedAt(9)));
     list.skip(4, at(3)).expect("it stopped there");
     list.start(9, ready("side"), at(4)).expect("its turn");
-    list.news(4, failed(), at(5)).expect("it runs");
+    list.news(4, done(), at(5)).expect("it runs");
     assert_eq!(list.stand, ListStand::Runs { item: 9 });
-    assert!(matches!(stand(&list, 4), Stand::Failed { .. }));
+    assert!(matches!(stand(&list, 4), Stand::Done { .. }));
 }
 
 /// Break: go to the next item at the end of the one that ran, and an ended list starts another.
