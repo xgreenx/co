@@ -11,6 +11,9 @@ use co_store::task::{LoadError, NoCarry, Tasks};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
+/// A task's title, with its orbit.
+type Entry = (String, Option<Orbit>);
+
 /// When each move is written: all in one second, as a script writes them.
 const AT: &str = "2026-12-17T10:00:00+00:00";
 
@@ -67,7 +70,7 @@ impl Sky {
     }
 
     /// The titles in the list's order, each with its orbit.
-    fn listed(&self) -> Result<Vec<(String, Option<Orbit>)>, Box<dyn Error>> {
+    fn listed(&self) -> Result<Vec<Entry>, Box<dyn Error>> {
         let orbits = Orbits::of(&self.store)?;
         let mut tasks = self.store.tasks()?.tasks;
         orbits.sort(&mut tasks);
@@ -90,7 +93,7 @@ impl Sky {
 }
 
 /// `pairs` as [`Sky::listed`] gives them.
-fn listed(pairs: &[(&str, Option<Orbit>)]) -> Vec<(String, Option<Orbit>)> {
+fn listed(pairs: &[(&str, Option<Orbit>)]) -> Vec<Entry> {
     pairs
         .iter()
         .map(|(title, orbit)| ((*title).to_owned(), *orbit))
