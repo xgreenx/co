@@ -13,7 +13,6 @@
 /// Each area's commands, one clap enum per area. Each top-level name belongs to one area.
 pub mod cmd {
     pub mod agent;
-    pub mod check;
     pub mod company;
     pub mod daemon;
     pub mod env_file;
@@ -22,7 +21,6 @@ pub mod cmd {
     pub mod knowledge;
     pub mod ledger;
     pub mod limits;
-    pub mod live;
     pub mod memory;
     pub mod msg;
     pub mod note;
@@ -39,7 +37,7 @@ pub mod cmd {
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
-pub use {co_adapters, co_check, co_command, co_core, co_fidelity, co_memory, co_reader, co_roles, co_watch};
+pub use {co_adapters, co_command, co_core, co_fidelity, co_memory, co_reader, co_roles, co_watch};
 
 mod landing;
 pub mod main_head;
@@ -57,11 +55,10 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::{
-    agent::AgentArgs, check::CheckArgs, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
-    hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, live::LiveArgs,
-    memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs,
-    staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs,
-    watch::WatchArgs,
+    agent::AgentArgs, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs, hook::HookArgs,
+    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs,
+    roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
+    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
 };
 use co_core::company::SAMPLE;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
@@ -632,8 +629,6 @@ pub enum Area {
     Company(CompanyArgs),
     /// The server that answers co's requests on the company store's socket.
     Daemon(DaemonArgs),
-    /// Runs rustfmt, clippy and the tests over the changed crates: what failed, then one line.
-    Check(CheckArgs),
     /// Builds the co that main names into bin/co-current; it takes no arguments.
     Update(UpdateArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
@@ -666,9 +661,6 @@ pub enum Area {
     /// `memory`: company memory, and the queue of memories flagged wrong or out of date.
     #[command(flatten)]
     Memory(MemoryArgs),
-    /// A check of a live system: one line per value read, and exit 1 when one differs or could not be read.
-    #[command(subcommand)]
-    Live(LiveArgs),
 }
 
 impl Command for Area {
@@ -684,7 +676,6 @@ impl Command for Area {
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
-            Area::Check(args) => args.queue(),
             Area::Update(args) => args.queue(),
             Area::Commands(args) => args.queue(),
             Area::Settings(args) => args.queue(),
@@ -696,7 +687,6 @@ impl Command for Area {
             Area::Prs(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
-            Area::Live(args) => args.queue(),
         }
     }
 
@@ -719,7 +709,6 @@ impl Command for Area {
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),
-            Area::Check(args) => checked.hand(ctx, args),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
@@ -731,7 +720,6 @@ impl Command for Area {
             Area::Prs(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
-            Area::Live(args) => checked.hand(ctx, args),
         }
     }
 }

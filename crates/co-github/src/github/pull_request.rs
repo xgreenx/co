@@ -72,25 +72,6 @@ impl PullRequest {
     }
 }
 
-/// A PR of a repo's list, with the paths it changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedPr {
-    /// The PR's repo and number.
-    pub reference: PullRequestRef,
-    /// Who opened it.
-    pub author: Login,
-    /// Its head commit.
-    pub head_sha: Sha,
-    /// The paths it changes.
-    pub files: Vec<String>,
-    /// Open, merged or closed.
-    pub state: PrState,
-    /// When GitHub opened it.
-    pub opened: At,
-    /// When it merged; None unless it did.
-    pub merged: Option<At>,
-}
-
 /// Whether a PR's merge button works now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeState {

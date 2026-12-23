@@ -8,8 +8,8 @@ use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_github::{
-    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note,
-    PullRequest, ReviewDecision, ReviewState, RollupState,
+    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Note, PullRequest,
+    ReviewDecision, ReviewState, RollupState,
 };
 
 use crate::{repo, sha};
@@ -695,38 +695,6 @@ fn a_failure_beside_a_refused_run_is_red() {
         ..refused
     };
     assert!(unnamed.red());
-}
-
-#[test]
-fn a_repos_newest_prs_carry_their_paths_and_when_each_merged() {
-    let listed = |url: &str, state: &str, merged: &str| {
-        format!(
-            r#"{{"url": "{url}", "author": {{"login": "app/dependabot", "is_bot": true}}, "headRefOid": "{HEAD}",
-                "files": [{{"path": "a", "additions": 1, "deletions": 0}}, {{"path": "b/c"}}], "state": "{state}",
-                "createdAt": "2026-12-14T06:46:16Z", "mergedAt": {merged}}}"#
-        )
-    };
-    let answer = format!(
-        "[{}, {}]",
-        listed(READABLE, "MERGED", r#""2026-12-14T15:19:53Z""#),
-        listed(HIDDEN, "CLOSED", "null")
-    );
-    let script = ScriptedGh::new(&[Answer::ok(answer)]);
-    let at = |text: &str| text.parse::<At>().expect("co's form of a time");
-    let pr = |url: &str, state, merged: Option<&str>| ListedPr {
-        reference: reference(url),
-        author: Login::from("app/dependabot"),
-        head_sha: sha(HEAD),
-        files: vec!["a".into(), "b/c".into()],
-        state,
-        opened: at("2026-12-14T06:46:16+00:00"),
-        merged: merged.map(at),
-    };
-    let prs = [
-        pr(READABLE, PrState::Merged, Some("2026-12-14T15:19:53+00:00")),
-        pr(HIDDEN, PrState::Closed, None),
-    ];
-    assert_eq!(script.gh().newest_prs(&repo("Acme/Tools")).expect("a list"), prs);
 }
 
 /// GitHub lists a labelled PR among the issues, and its link keeps the repo's own case, while co names it lowercase. Break: the link compared with case.

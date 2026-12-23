@@ -409,28 +409,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "co-check"
-version = "0.1.0"
-dependencies = [
- "co-core",
- "co-fixtures",
- "co-github",
- "jiff",
- "regex",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "toml",
-]
-
-[[package]]
 name = "co-cli"
 version = "0.1.0"
 dependencies = [
  "cargo_metadata",
  "clap",
  "co-adapters",
- "co-check",
  "co-command",
  "co-core",
  "co-fidelity",
@@ -451,14 +435,12 @@ dependencies = [
  "hex",
  "jiff",
  "nix",
- "proc-macro2",
  "regex",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
  "shlex",
- "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
  "toml",

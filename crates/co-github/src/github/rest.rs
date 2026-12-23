@@ -277,8 +277,6 @@ pub(crate) struct RunJob {
     run_attempt: u64,
     /// None or 0 until a machine takes it.
     runner_id: Option<u64>,
-    #[serde(default)]
-    pub(crate) steps: Vec<Step>,
 }
 
 impl From<RunJob> for JobAttempt {
@@ -290,12 +288,4 @@ impl From<RunJob> for JobAttempt {
             conclusion: job.conclusion,
         }
     }
-}
-
-/// A step of a job.
-#[derive(Debug, Deserialize)]
-pub(crate) struct Step {
-    pub(crate) name: String,
-    /// None until it ends.
-    pub(crate) conclusion: Option<String>,
 }

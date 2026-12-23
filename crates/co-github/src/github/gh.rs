@@ -1,6 +1,6 @@
 //! The live `GitHub`: `gh`, each call bounded by a deadline.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -12,11 +12,11 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{ActivityRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw};
-use crate::github::listed::{Listed, NewestPr, ViewedPr};
+use crate::github::listed::{Listed, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
+    PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::rest::{
     Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, RunJob,
@@ -463,41 +463,5 @@ impl GitHub for Gh {
 
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText> {
         self.api.rest(&format!("repos/{}/issues/{}", issue.repo, issue.number))
-    }
-
-    fn job_steps(&self, repo: &Repo, job: u64) -> Result<BTreeMap<String, String>> {
-        let steps = self
-            .api
-            .rest::<RunJob>(&format!("repos/{repo}/actions/jobs/{job}"))?
-            .steps;
-        let mut named = BTreeMap::new();
-        for step in steps {
-            if named.contains_key(&step.name) {
-                return Err(GitHubError::Shape {
-                    what: format!("the steps of job {job} in {repo}"),
-                    answer: format!("two steps named {}", step.name),
-                });
-            }
-            named.insert(step.name, step.conclusion.unwrap_or_default());
-        }
-        Ok(named)
-    }
-
-    /// `gh pr list --app` would search, and a search of a repo the account cannot reach answers an empty list.
-    fn newest_prs(&self, repo: &Repo) -> Result<Vec<ListedPr>> {
-        let fields = "url,author,headRefOid,files,state,createdAt,mergedAt";
-        let found: Vec<NewestPr> = self.api.json(&[
-            "pr",
-            "list",
-            "-R",
-            repo.as_str(),
-            "--state",
-            "all",
-            "--limit",
-            "100",
-            "--json",
-            fields,
-        ])?;
-        found.into_iter().map(ListedPr::try_from).collect()
     }
 }
