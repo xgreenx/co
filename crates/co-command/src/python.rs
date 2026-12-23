@@ -1,12 +1,9 @@
-//! Text read as Python's `re` and `str` read it, so a pattern written in Python's syntax answers as it does there.
+//! Text read as Python's `re` reads it, so a pattern written in Python's syntax answers as it does there.
 //!
 //! Python's `\w` is a letter, a number or `_` (`[\p{L}\p{N}_]`), where `regex` also counts marks and connector
 //! punctuation; its `\s` adds the separators `\x1c`-`\x1f` to Unicode's white space; its `\b` is the edge between a
-//! `\w` character and any other; its `int()` reads decimal digits of any script.
+//! `\w` character and any other.
 
-use std::sync::LazyLock;
-
-use co_core::pattern;
 use regex::Regex;
 
 /// Python's `\w`, inside a character class.
@@ -75,35 +72,4 @@ impl<'a> Pattern<'a> {
     pub fn plain(self, whole: bool) -> Regex {
         Regex::new(&self.translated(whole)).expect("a valid pattern")
     }
-}
-
-/// Python's `str` methods this crate reads text with.
-pub trait PyStr {
-    /// `int(self)` of a run of decimal digits (Nd) of any script; None for another character or past `usize`.
-    fn py_decimal(&self) -> Option<usize>;
-}
-
-impl PyStr for str {
-    fn py_decimal(&self) -> Option<usize> {
-        if self.is_empty() {
-            return None;
-        }
-        self.chars()
-            .try_fold(0usize, |n, c| n.checked_mul(10)?.checked_add(decimal(c)?))
-    }
-}
-
-/// The value of a decimal digit (Nd) of any script. Unicode encodes each script's decimal digits as ten code points in
-/// a row, zero first, so a digit's value is its distance from the start of its run of digits, modulo ten.
-fn decimal(c: char) -> Option<usize> {
-    static DECIMAL: LazyLock<Regex> = pattern!(r"\A\p{Nd}\z");
-    let is_decimal = |c: char| DECIMAL.is_match(c.encode_utf8(&mut [0; 4]));
-    if !is_decimal(c) {
-        return None;
-    }
-    let at = u32::from(c);
-    let run = (1..=at)
-        .take_while(|back| char::from_u32(at - back).is_some_and(is_decimal))
-        .count();
-    Some(run % 10)
 }

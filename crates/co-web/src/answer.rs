@@ -1,8 +1,11 @@
 //! What the server answers.
 
+use std::sync::Arc;
+
 use crate::door::AtDoor;
 use crate::files::File;
 use crate::question::{NoAnswer, json};
+use crate::text::Text;
 
 /// The headers every answer carries. The page loads from this server alone, stands in no frame, and stays in no cache.
 const HEADERS: &str = "\
@@ -18,8 +21,8 @@ Connection: close\r\n";
 pub(crate) enum Answer {
     /// 200: a file of the page.
     File(&'static File),
-    /// 200: the daemon's answer, as JSON.
-    Json(String),
+    /// 200: the daemon's answer, as JSON, in gzip where the browser takes it so.
+    Json { text: Arc<Text>, gzip: bool },
     /// 200: where a browser at the door stands, as JSON, and the cookie it looks with from now on.
     AtDoor { json: String, cookie: Option<String> },
     /// 400 where the question does not fit its route, 502 where the daemon has no answer, 503 where too many pages wait;
@@ -41,25 +44,38 @@ impl Answer {
 
     /// The whole HTTP/1.1 answer.
     pub(crate) fn bytes(self) -> Vec<u8> {
-        let mut cookie = String::new();
-        let (status, kind, text) = match self {
-            Answer::File(file) => ("200 OK", file.kind.content_type(), file.text.to_owned()),
-            Answer::Json(json) => ("200 OK", "application/json", json),
+        let mut more = String::new();
+        let (status, kind, body) = match self {
+            Answer::File(file) => ("200 OK", file.kind.content_type(), file.text.as_bytes().to_vec()),
+            Answer::Json { text, gzip } => {
+                let packed = if gzip { text.gzip() } else { None };
+                more.extend(packed.map(|_| "Content-Encoding: gzip\r\n"));
+                (
+                    "200 OK",
+                    "application/json",
+                    packed.unwrap_or(text.json().as_bytes()).to_vec(),
+                )
+            }
             Answer::AtDoor { json, cookie: set } => {
-                cookie.extend(set.map(|set| format!("Set-Cookie: {set}\r\n")));
-                ("200 OK", "application/json", json)
+                more.extend(set.map(|set| format!("Set-Cookie: {set}\r\n")));
+                ("200 OK", "application/json", json.into_bytes())
             }
-            Answer::Without(reason @ NoAnswer::Unfit) => ("400 Bad Request", "text/plain", reason.to_string()),
+            Answer::Without(reason @ NoAnswer::Unfit) => {
+                ("400 Bad Request", "text/plain", reason.to_string().into_bytes())
+            }
             Answer::Without(reason @ (NoAnswer::Refused | NoAnswer::Silent)) => {
-                ("502 Bad Gateway", "text/plain", reason.to_string())
+                ("502 Bad Gateway", "text/plain", reason.to_string().into_bytes())
             }
-            Answer::Without(reason @ NoAnswer::Full) => ("503 Service Unavailable", "text/plain", reason.to_string()),
-            Answer::BadRequest => ("400 Bad Request", "text/plain", String::new()),
-            Answer::Forbidden => ("403 Forbidden", "text/plain", String::new()),
-            Answer::NotFound => ("404 Not Found", "text/plain", String::new()),
+            Answer::Without(reason @ NoAnswer::Full) => {
+                ("503 Service Unavailable", "text/plain", reason.to_string().into_bytes())
+            }
+            Answer::BadRequest => ("400 Bad Request", "text/plain", Vec::new()),
+            Answer::Forbidden => ("403 Forbidden", "text/plain", Vec::new()),
+            Answer::NotFound => ("404 Not Found", "text/plain", Vec::new()),
         };
-        let length = text.len();
-        format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n{HEADERS}{cookie}\r\n{text}")
-            .into_bytes()
+        let length = body.len();
+        let head =
+            format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n{HEADERS}{more}\r\n");
+        [head.into_bytes(), body].concat()
     }
 }

@@ -4,7 +4,7 @@ import { called, day, el, ending, linked } from './dom.js'
 
 /** @import { Details, Hold, Parts, Stand, Task, Waits } from './answers.js' */
 
-/** @typedef {{ key: string, n?: number, what: string, recommend: string | null, since: string, task?: string, link?: string, details?: Details, stand?: Stand | null }} Wait */
+/** @typedef {{ key: string, n?: number, by: string | null, what: string, recommend: string | null, since: string, task?: string, link?: string, details?: Details, stand?: Stand | null }} Wait */
 
 /**
  * @param {Waits | null | undefined} waits
@@ -44,10 +44,11 @@ const line = (text) => el('p', '', ...linked(text))
  * @param {Parts} parts
  * @param {HTMLElement[]} [ends] what ends it here; without it, the way to GitHub
  */
-export function whole({ recommend, link, since, details }, { tasks }, ends = link ? ending(link) : []) {
+export function whole({ by: asker, recommend, link, since, details }, { tasks }, ends = link ? ending(link) : []) {
   const advice = recommend === null ? 'Nobody advises an answer' : `We advise: ${recommend}`
+  const asked = `Asked ${asker ? `by ${asker} ` : ''}on ${day(since)}`
   if (!details) {
-    return [part(advice), ...ends, el('p', 'quiet', `Asked on ${day(since)}, without more details.`)]
+    return [part(advice), ...ends, el('p', 'quiet', `${asked}, without more details.`)]
   }
   const { step, why, act, because, choices, takes, by, undo, holds } = details
   return [
@@ -59,6 +60,6 @@ export function whole({ recommend, link, since, details }, { tasks }, ends = lin
     ...choices.map(({ say, then }) => part(`With \u201c${say}\u201d`, line(then))),
     ...(holds?.length ? [part('What stands still', line(`${holds.map((hold) => held(hold, tasks?.tasks ?? [])).join(', ')}.`))] : []),
     part('To take it back', line(undo)),
-    el('p', 'quiet', `Asked on ${day(since)}${by ? `. An answer helps: ${by}` : ''}`),
+    el('p', 'quiet', `${asked}${by ? `. An answer helps: ${by}` : ''}`),
   ]
 }

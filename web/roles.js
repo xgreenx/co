@@ -86,6 +86,8 @@ export function roles(place) {
           : all.length
             ? ''
             : 'No role is shown.'
+      // The list is built anew, and the keyboard stays at the role it was at.
+      const at = list.contains(document.activeElement) ? document.activeElement?.getAttribute('href') : null
       list.replaceChildren(
         ...all.map(({ id, title, members }) => {
           const link = el('a', '', title, el('small', 'quiet', `${members.length}`))
@@ -95,8 +97,10 @@ export function roles(place) {
           return link
         }),
       )
+      for (const link of list.querySelectorAll('a')) if (link.getAttribute('href') === at) link.focus({ preventScroll: true })
       article.replaceChildren(...(role ? whole(role) : all.length ? [el('p', 'quiet', 'There is no such role.')] : []))
-      if (fresh && named) article.scrollIntoView({ block: 'nearest' })
+      // It fills the window, so 'nearest' alone would leave the reader in its middle.
+      if (fresh && named) article.scrollIntoView({ block: article.getBoundingClientRect().top < 0 ? 'start' : 'nearest' })
     },
   }
 }

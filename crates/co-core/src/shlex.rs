@@ -25,6 +25,7 @@ enum State {
     Punctuation,
     Quote(char),
     Escape(Resume),
+    Comment,
     End,
 }
 
@@ -35,13 +36,15 @@ enum Resume {
     DoubleQuote,
 }
 
-/// The words of a text, one at a time; a `#` starts no comment.
+/// The words of a text, one at a time; a `#` starts a comment for [`Lexer::commented`] alone.
 #[derive(Clone, Debug)]
 pub struct Lexer<'a> {
     chars: Chars<'a>,
     pushback: Option<char>,
     whitespace: &'a str,
     punctuation: &'a str,
+    /// Whether it reads as Go's `google/shlex` does.
+    commented: bool,
     state: State,
 }
 
@@ -58,7 +61,17 @@ impl<'a> Lexer<'a> {
             pushback: None,
             whitespace,
             punctuation,
+            commented: false,
             state: State::Between,
+        }
+    }
+
+    /// Words split as Go's `google/shlex` splits them: a `#` where a word may begin starts a comment to the line's end,
+    /// and in double quotes a backslash goes before any character.
+    pub fn commented(text: &'a str) -> Lexer<'a> {
+        Lexer {
+            commented: true,
+            ..Lexer::split(text)
         }
     }
 
@@ -86,6 +99,10 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
+                (State::Between, Some('#')) if self.commented => self.state = State::Comment,
+                (State::Comment, None) => self.state = State::End,
+                (State::Comment, Some('\n')) => self.state = State::Between,
+                (State::Comment, Some(_)) => {}
                 (State::Between, Some('\\')) => self.state = State::Escape(Resume::Word),
                 (State::Between, Some(c)) if self.punctuation.contains(c) => {
                     token.push(c);
@@ -113,8 +130,8 @@ impl<'a> Lexer<'a> {
                     return Err(LexError::NoEscapedCharacter);
                 }
                 (State::Escape(resume), Some(c)) => {
-                    // Inside double quotes only the quote and the backslash itself are escaped.
-                    if resume == Resume::DoubleQuote && c != '\\' && c != '"' {
+                    // Inside double quotes a shell escapes only the quote and the backslash itself.
+                    if !self.commented && resume == Resume::DoubleQuote && c != '\\' && c != '"' {
                         token.push('\\');
                     }
                     token.push(c);
