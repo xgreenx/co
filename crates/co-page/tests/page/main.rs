@@ -10,7 +10,7 @@ mod parts;
 mod roles;
 mod rows;
 mod switches;
+mod talk;
 mod tasks;
 mod waits;
 mod wishes;
-mod words;
