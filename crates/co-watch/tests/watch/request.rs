@@ -1,15 +1,14 @@
 //! A request read off a socket and its answer: what a request without a body may carry, and how long a slow reader holds
 //! an answer.
 
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::thread;
 use std::time::{Duration, Instant};
 
-use co_watch::request::{Connection, RequestError, RequestHead};
+use co_watch::request::{Connection, RequestError, RequestHead, Stream};
 
-/// More bytes than a socket holds for a reader that does not take them.
-const LARGE: usize = 8 * 1024 * 1024;
+/// More bytes than one write each could take before the answer's deadline.
+const LARGE: usize = 256 * 1024 * 1024;
 
 /// The head of `request`, as a listener reads it.
 fn head(request: &str) -> RequestHead {
@@ -32,25 +31,46 @@ fn a_request_without_a_body_announces_none_and_carries_none() {
     assert!(matches!(chunked, RequestError::Chunked), "{chunked}");
 }
 
-/// Break: give each write the whole time again, and a reader that takes a little now and then never ends its answer.
+/// A reader that takes one byte of each write.
+struct Slow;
+
+impl Read for Slow {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl Write for Slow {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Ok(1)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Stream for Slow {
+    fn read_within(&self, _: Duration) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn write_within(&self, _: Duration) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn finish(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Break: give each write the whole time again, and a reader that takes a little at a time gets the whole answer,
+/// however long that holds its connection.
 #[test]
 fn a_reader_that_takes_a_little_at_a_time_holds_an_answer_until_its_deadline() {
-    let (mut reader, taken) = UnixStream::pair().expect("two ends");
-    let reading = thread::spawn(move || {
-        let mut some = [0; 4096];
-        while reader.read(&mut some).is_ok_and(|read| read > 0) {
-            thread::sleep(Duration::from_millis(5));
-        }
-    });
     let started = Instant::now();
-    let mut connection = Connection::new(taken, started);
-    let error = connection
-        .answer(&vec![0; LARGE], started + Duration::from_millis(200))
+    let error = Connection::new(Slow, started)
+        .answer(&vec![0; LARGE], started + Duration::from_millis(20))
         .expect_err("the answer is cut");
-    assert!(
-        matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
-        "{error}"
-    );
-    drop(connection);
-    reading.join().expect("the reader ends with the connection");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
 }
