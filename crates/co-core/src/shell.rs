@@ -14,8 +14,10 @@ use crate::shlex::Lexer;
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.
 const BETWEEN: &str = ";|&()\n";
-/// Stands for a `>` in quotes while a line is read: it is text, and sends nothing to a file.
-const QUOTED: char = '\u{F8FF}';
+/// The signs that open a file for a command.
+const OPENERS: [char; 2] = ['<', '>'];
+/// Stand for a `>` and a `<` in quotes while a line is read: they are text, and open no file.
+const QUOTED: [(char, char); 2] = [('>', '\u{F8FF}'), ('<', '\u{F8FE}')];
 /// The words that can stand before a command's program.
 const BEFORE: [&str; 13] = [
     "{", "!", "if", "then", "else", "elif", "while", "until", "do", "time", "nohup", "command", "exec",
@@ -41,12 +43,16 @@ static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 pub struct Ran {
     /// The variables set for it alone, as in `CI=1 cargo test`, each with its value.
     pub set: Vec<String>,
-    /// The program's name, without its folder.
+    /// The program's name, without its folder; empty where a sign alone opens a file, as in `> notes`.
     pub program: String,
+    /// The program as the line spells it.
+    pub spelled: String,
     /// Its arguments.
     pub args: Vec<String>,
     /// The files its output is sent to with `>` or `>>`, as the line spells them.
     pub into: Vec<String>,
+    /// The files its input is read from with `<`, as the line spells them.
+    pub from: Vec<String>,
     /// What the line does after it.
     pub then: Then,
 }
@@ -100,7 +106,7 @@ impl Ran {
         all
     }
 
-    /// `line` with [`QUOTED`] for each `>` in quotes or after a backslash.
+    /// `line` with what [`QUOTED`] holds for each `>` and `<` in quotes or after a backslash.
     fn with_quoted(line: &str) -> String {
         let mut quote = None;
         let mut escaped = false;
@@ -113,7 +119,8 @@ impl Ran {
                 _ if quote == Some(c) => quote = None,
                 _ => {}
             }
-            if text && c == '>' { QUOTED } else { c }
+            let quoted = QUOTED.iter().find(|(sign, _)| text && c == *sign);
+            quoted.map_or(c, |(_, stands)| *stands)
         };
         line.chars().map(mark).collect()
     }
@@ -124,36 +131,51 @@ impl Ran {
         Lexer::punctuated(&script, BETWEEN, " \t\r").all(|word| word.is_ok())
     }
 
-    /// The command `words` spell, past what can stand before a program; none when nothing is left.
+    /// The command `words` spell, past what can stand before a program; none when it runs nothing and opens no file.
     fn of(words: &[String], then: Then) -> Option<Ran> {
-        let into = Ran::redirected(words);
-        let words: Vec<String> = words.iter().map(|word| word.replace(QUOTED, ">")).collect();
+        let (into, from) = (Ran::redirected(words, '>'), Ran::redirected(words, '<'));
         let mut run_by_another = false;
+        let mut opens = false;
         let mut set = Vec::new();
         let mut words = words.iter().skip_while(|word| {
+            if mem::take(&mut opens) {
+                return true;
+            }
+            if word.starts_with(OPENERS) {
+                // A sign alone stands before its file.
+                opens = word.ends_with(OPENERS);
+                return true;
+            }
             let sets = SET.is_match(word);
             if sets {
-                set.push((*word).clone());
+                set.push(Ran::unquoted(word));
             }
             run_by_another |= RUNNERS.contains(&word.as_str());
             let option = word.starts_with('-') || word.bytes().all(|b| b.is_ascii_digit());
             BEFORE.contains(&word.as_str()) || RUNNERS.contains(&word.as_str()) || sets || run_by_another && option
         });
-        let program = words.next()?;
-        let args = words.cloned().collect();
+        // A file can stand right on the program's name, as in `sort<notes`.
+        let program = words.next().and_then(|word| word.split(OPENERS).next());
+        let program = program.map(Ran::unquoted).unwrap_or_default();
+        if program.is_empty() && into.is_empty() && from.is_empty() {
+            return None;
+        }
+        let args = words.map(|word| Ran::unquoted(word)).collect();
         Some(Ran {
             set,
-            program: program.rsplit('/').next().unwrap_or(program).to_owned(),
+            program: program.rsplit('/').next().unwrap_or(&program).to_owned(),
+            spelled: program,
             args,
             into,
+            from,
             then,
         })
     }
 
-    /// The files `words` send output to: each the rest of a word after its `>`, or the next word.
-    fn redirected(words: &[String]) -> Vec<String> {
+    /// The files that stand after `sign` in `words`: each the rest of a word after it, or the next word.
+    fn redirected(words: &[String], sign: char) -> Vec<String> {
         let after = |(at, word): (usize, &String)| {
-            let (_, file) = word.rsplit_once('>').filter(|_| !word.contains(char::is_whitespace))?;
+            let (_, file) = word.rsplit_once(sign).filter(|_| !word.contains(char::is_whitespace))?;
             if file.is_empty() {
                 words.get(at + 1).cloned()
             } else {
@@ -161,7 +183,18 @@ impl Ran {
             }
         };
         let files = words.iter().enumerate().filter_map(after);
-        files.map(|file| file.replace(QUOTED, ">")).collect()
+        files.map(|file| Ran::unquoted(&file)).collect()
+    }
+
+    /// `word` with the signs that [`QUOTED`] stands for.
+    fn unquoted(word: &str) -> String {
+        let sign = |c| {
+            QUOTED
+                .iter()
+                .find(|(_, stands)| *stands == c)
+                .map_or(c, |(sign, _)| *sign)
+        };
+        word.chars().map(sign).collect()
     }
 
     /// The files and folders the command writes to: where its output goes, each file of `tee`, and the target of `cp`

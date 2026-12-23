@@ -25,12 +25,44 @@ const LEADS: [char; 7] = ['=', '@', ':', ',', '<', '>', '('];
 const CHANGERS: [&str; 6] = ["mv", "rm", "rmdir", "touch", "truncate", "unlink"];
 /// The programs that take the text of a message as an option.
 const SPEAKERS: [&str; 3] = ["co", "gh", "git"];
-/// The programs whose first bare argument is a pattern.
-const SEARCHERS: [&str; 4] = ["egrep", "grep", "rg", "ugrep"];
+/// The programs whose first bare argument is a pattern, each with its short options that take a value.
+const SEARCHERS: [(&str, &str); 4] = [
+    ("egrep", "ABCDdefm"),
+    ("grep", "ABCDdefm"),
+    ("rg", "ABCMTdefgjmt"),
+    ("ugrep", "ABCDdefgmt"),
+];
+/// Their long options that take a value.
+const VALUED: [&str; 11] = [
+    "--after-context",
+    "--before-context",
+    "--context",
+    "--exclude",
+    "--exclude-dir",
+    "--file",
+    "--glob",
+    "--include",
+    "--max-count",
+    "--regexp",
+    "--type",
+];
+/// What `git log` and its like search the changes for.
+const SEARCHES: [&str; 3] = ["-G", "-S", "--grep"];
+/// The programs that print what they are given.
+const PRINTERS: [&str; 2] = ["echo", "printf"];
+/// How deep the commands inside a line are read, each inside another. Below that every word counts, whatever it stands
+/// in: each level can take twice the time of the one above it.
+const DEEPEST: usize = 6;
 /// The most words that one word's lists are read as.
 const MOST: usize = 256;
 /// A path in quotes, in code.
 static QUOTED: LazyLock<Regex> = pattern!(r#"["']([^"'\s]*/[^"'\s]*)["']"#);
+/// How a program asks for the home folder.
+static HOMES: LazyLock<Regex> = pattern!(r#"\bhome\(\)|homedir\(\)|expanduser|\.HOME\b|\bHOME["']\]"#);
+/// A text in quotes, in code.
+static TEXT: LazyLock<Regex> = pattern!(r#"["']([^"'\s]+)["']"#);
+/// What stands between two parts of a path, in code.
+static JOINT: LazyLock<Regex> = pattern!(r#"["']\s*[/,+]\s*["']"#);
 
 /// `.claude/settings.json`, the key read here.
 #[derive(Default, Deserialize)]
@@ -51,6 +83,7 @@ struct Rule {
     spelled: String,
     /// Whether the paths are closed to a read too, not to a change alone.
     reads: bool,
+    /// In small letters: the disk of a Mac takes both for the same name.
     paths: Globs,
 }
 
@@ -100,6 +133,7 @@ impl Closed {
             closed: self,
             home,
             folder: folder.to_owned(),
+            depth: 0,
         }
         .line(line)
     }
@@ -121,7 +155,7 @@ impl Rule {
             (_, Some(path)) => home.join(path),
             _ => main.join(path.trim_start_matches('/')),
         };
-        let path = path.to_string_lossy().into_owned();
+        let path = path.to_string_lossy().to_lowercase();
         // A folder closed whole is closed under its own name too.
         let folder = path.strip_suffix("/**").map(str::to_owned);
         let paths = folder.into_iter().chain([path]).collect::<Vec<_>>();
@@ -136,14 +170,31 @@ struct Look<'c> {
     home: &'c Path,
     /// Where its next command runs.
     folder: PathBuf,
+    /// How many lines the one it reads stands in, itself among them.
+    depth: usize,
 }
 
 impl Look<'_> {
     fn line(&mut self, line: &str) -> Option<Named> {
+        let home = self.home.to_string_lossy();
+        let filled = Ran::with_variables(line, &home);
+        let filled = filled
+            .replace("$(echo ~)", &home)
+            .replace(&format!("$(echo {home})"), &home);
+        if self.depth == DEEPEST {
+            return self.words(&filled);
+        }
+        self.depth += 1;
+        let named = self.commands(line, &filled);
+        self.depth -= 1;
+        named
+    }
+
+    /// The closed path in the commands of `line`, which is `filled` with its variables in place.
+    fn commands(&mut self, line: &str, filled: &str) -> Option<Named> {
         let started = self.folder.clone();
-        let filled = Ran::with_variables(line, &self.home.to_string_lossy());
-        let named = Ran::all(&filled).into_iter().find_map(|ran| self.command(ran));
-        let named = named.or_else(|| self.inner(&Text::Line.inner(&filled), &started));
+        let named = Ran::all(filled).into_iter().find_map(|ran| self.command(ran));
+        let named = named.or_else(|| self.inner(&Text::Line.inner(filled), &started));
         let named = named.or_else(|| {
             let heredocs = Script::from(line).heredocs;
             heredocs.iter().find_map(|heredoc| self.heredoc(heredoc))
@@ -151,9 +202,14 @@ impl Look<'_> {
         if named.is_some() || Ran::reads_whole(line) {
             return named;
         }
-        // Where a quote stays open, each word counts, whatever command it stands in.
+        self.words(filled)
+    }
+
+    /// The closed path among all words of `line`, whatever command each stands in: for a line whose quote stays open, or
+    /// one too deep inside others.
+    fn words(&self, line: &str) -> Option<Named> {
         let ends = |c: char| c.is_whitespace() || "\"'`;|&()".contains(c);
-        filled.split(ends).find_map(|word| self.word(word, false))
+        line.split(ends).find_map(|word| self.word(word, false))
     }
 
     /// The closed path in the commands `lines`, which a line runs inside its words: in the folder `started` it began in,
@@ -195,7 +251,11 @@ impl Look<'_> {
         if let Some(named) = changed.find_map(|word| self.word(word, true)) {
             return Some(named);
         }
-        if let Some(named) = ran.set.iter().find_map(|set| self.word(set, false)) {
+        let program = Some(&ran.spelled).filter(|spelled| spelled.contains('/'));
+        // One with a blank in it is a text.
+        let set = ran.set.iter().filter(|set| !set.contains(char::is_whitespace));
+        let mut beside = set.chain(&ran.from).chain(program);
+        if let Some(named) = beside.find_map(|word| self.word(word, false)) {
             return Some(named);
         }
         if let Some(script) = ran.script() {
@@ -209,35 +269,55 @@ impl Look<'_> {
         if let Some(named) = handed_on(&ran).and_then(|ran| self.command(ran)) {
             return Some(named);
         }
-        let mut searches = SEARCHERS.contains(&ran.program.as_str());
-        let speaks = SPEAKERS.contains(&ran.program.as_str());
-        let mut before = "";
-        for word in &ran.args {
-            let said = SAYS.contains(&mem::replace(&mut before, word));
-            if speaks && said || !word.starts_with('-') && mem::take(&mut searches) {
-                // The text of a message, or a pattern.
-                continue;
-            }
-            let named = match word.contains(char::is_whitespace) {
+        let named = self
+            .named_args(&ran)
+            .into_iter()
+            .find_map(|word| match word.contains(char::is_whitespace) {
                 true if ran.program == "eval" => self.line(word),
                 true => None,
                 false => self.word(word, false),
-            };
-            if named.is_some() {
-                return named;
-            }
+            });
+        if named.is_some() {
+            return named;
         }
-        if ran.program == "cd"
-            && let Some(to) = ran.args.first()
-        {
-            self.folder = at(self.home, &self.folder, to);
+        if ran.program == "cd" && !ran.args.iter().any(|arg| arg == "-") {
+            let to = ran.args.iter().find(|arg| !arg.starts_with('-'));
+            self.folder = at(self.home, &self.folder, to.map_or("~", |to| to));
         }
         ran.inline().and_then(|code| self.code(&code))
     }
 
+    /// The arguments of `ran` that can be a file it reads: not the text of a message, not a pattern, and not what a
+    /// printer shows, which another command could take for a file's name where it goes on into one.
+    fn named_args<'r>(&self, ran: &'r Ran) -> Vec<&'r str> {
+        let args = ran.args.iter().map(String::as_str);
+        let program = ran.program.as_str();
+        if PRINTERS.contains(&program) && ran.then != Then::Pipe && self.depth == 1 {
+            // A wildcard prints the names of files.
+            return args.filter(|arg| arg.contains(['*', '?', '['])).collect();
+        }
+        if let Some((_, valued)) = SEARCHERS.iter().find(|(name, _)| *name == program) {
+            return searched(args, valued);
+        }
+        let speaks = SPEAKERS.contains(&program);
+        let digs = program == "git" && matches!(ran.verb(), Some("diff" | "log" | "show"));
+        let text = |option: &str| speaks && SAYS.contains(&option) || digs && SEARCHES.contains(&option);
+        let mut before = "";
+        args.filter(|arg| {
+            let said = text(mem::replace(&mut before, arg));
+            !said && !(digs && arg.starts_with("--grep="))
+        })
+        .collect()
+    }
+
     /// The closed path in the text of a program.
     fn code(&self, code: &str) -> Option<Named> {
-        QUOTED.captures_iter(code).find_map(|path| self.path(&path[1], false))
+        let named = QUOTED.captures_iter(code).find_map(|path| self.path(&path[1], false));
+        named.or_else(|| {
+            let code = HOMES.is_match(code).then(|| JOINT.replace_all(code, "/"))?;
+            let mut texts = TEXT.captures_iter(&code);
+            texts.find_map(|text| self.path(&format!("~/{}", text[1].trim_start_matches('/')), false))
+        })
     }
 
     /// The closed path that `word` is, or that stands in it after a sign such as `=`.
@@ -256,7 +336,7 @@ impl Look<'_> {
         let whole = at(self.home, &self.folder, path);
         let whole = whole.to_string_lossy();
         let mut rules = self.closed.0.iter().filter(|rule| rule.reads || changes);
-        let rule = rules.find(|rule| rule.paths.holds(&whole))?;
+        let rule = rules.find(|rule| rule.paths.holds(&whole.to_lowercase()))?;
         Some(Named {
             path: path.to_owned(),
             rule: rule.spelled.clone(),
@@ -264,13 +344,54 @@ impl Look<'_> {
     }
 }
 
+/// The arguments of a searcher that name a file: all but its pattern. `valued` are its short options that take a value.
+fn searched<'r>(mut args: impl Iterator<Item = &'r str>, valued: &str) -> Vec<&'r str> {
+    let mut files = Vec::new();
+    let mut pattern = false;
+    while let Some(arg) = args.next() {
+        // The option that takes a value, by its letter, and the value where it stands in the same word.
+        let option = if arg.starts_with("--") {
+            let (name, value) = arg.split_once('=').map_or((arg, ""), |(name, value)| (name, value));
+            let letter = match name {
+                "--regexp" => 'e',
+                "--file" => 'f',
+                _ => '-',
+            };
+            VALUED.contains(&name).then_some((letter, value))
+        } else {
+            let at = arg
+                .strip_prefix('-')
+                .and_then(|letters| letters.find(|c| valued.contains(c)));
+            at.and_then(|at| arg[at + 1..].chars().next().map(|letter| (letter, &arg[at + 2..])))
+        };
+        let Some((letter, value)) = option else {
+            if arg.starts_with('-') || mem::replace(&mut pattern, true) {
+                files.push(arg);
+            }
+            continue;
+        };
+        let value = if value.is_empty() {
+            args.next().unwrap_or_default()
+        } else {
+            value
+        };
+        pattern |= matches!(letter, 'e' | 'f');
+        if letter != 'e' {
+            files.push(value);
+        }
+    }
+    files
+}
+
 /// The shell or interpreter that `ran` starts, as `timeout 5 bash -c …` does; none where it starts none.
 fn handed_on(ran: &Ran) -> Option<Ran> {
     let started = |at: usize| Ran {
         set: Vec::new(),
         program: ran.args[at].rsplit('/').next().unwrap_or_default().to_owned(),
+        spelled: ran.args[at].clone(),
         args: ran.args[at + 1..].to_vec(),
         into: Vec::new(),
+        from: Vec::new(),
         then: Then::Other,
     };
     let mut all = (0..ran.args.len()).map(started);

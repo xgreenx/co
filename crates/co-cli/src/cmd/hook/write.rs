@@ -186,9 +186,14 @@ fn in_memory_folder(home: &Path, path: &Path) -> bool {
 /// The absolute path the shell reads `path` as in `folder`, its `~`, `.` and `..` resolved by name alone.
 pub(crate) fn at(home: &Path, folder: &Path, path: &str) -> PathBuf {
     let joined = match path.strip_prefix('~') {
-        Some("") => home.to_owned(),
-        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
-        _ => folder.join(path),
+        Some(rest) => {
+            let (user, rest) = rest.split_once('/').unwrap_or((rest, ""));
+            match user.is_empty() || home.file_name().is_some_and(|name| name == user) {
+                true => home.join(rest.trim_start_matches('/')),
+                false => folder.join(path),
+            }
+        }
+        None => folder.join(path),
     };
     let mut whole = PathBuf::new();
     for part in joined.components() {

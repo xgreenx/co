@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use co_cli::cmd::hook::write::WriteHook;
 use co_cli::{Company, Context};
@@ -173,6 +174,37 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "VAULT=~/.vault program",
         "CI=1 VAULT=$HOME/.vault/a program",
         "export VAULT=~/.vault",
+        "cd; cat .vault/a",
+        "cd && cat .vault/a",
+        "cat<~/.vault/a",
+        "<~/.vault/a cat",
+        "< ~/.vault/a cat",
+        "~/.vault/a",
+        "cat ~/.VAULT/a",
+        "cat <<<\"$(cat ~/.vault/a)\"",
+        "cat ~/\\.vault/a",
+        "cat ~//.vault/a",
+        "cat ~/./.vault/a",
+        "cat ~/\".vault\"/a",
+        "cat \"$HOME\"/.vault/a",
+        "cat \"$(echo ~)/.vault/a\"",
+        "echo a # it's\ncat ~/.vault/a",
+        "if true; then cat ~/.vault/a; fi",
+        "echo ~/.vault/a | xargs cat",
+        "echo ~/.vault/*",
+        "cat $(echo ~/.vault/a)",
+        "grep -A 3 key ~/.vault/a",
+        "grep -e key ~/.vault/a",
+        "grep -rnA3 key ~/.vault",
+        "grep -f ~/.vault/a notes",
+        "grep --file=$HOME/.vault/a notes",
+        "rg -g '*.md' key ~/.vault",
+        "git log -S key -- ~/.vault/a",
+        "python3 -c \"from pathlib import Path; print((Path.home()/'.vault/a').read_text())\"",
+        "python3 - <<E\nfrom pathlib import Path\np = Path.home() / \".vault\" / \"a\"\nE",
+        "python3 - <<E\nimport os\nopen(os.path.join(os.environ[\"HOME\"], \".vault/a\"))\nE",
+        "node -e \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "gh pr comment 5 --body-file - <<E\nhi\nE\ncat ~/.vault/a",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
@@ -202,9 +234,41 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "bash -c 'git commit -m \"see ~/.vault/a\"'",
         "ls ~/{notes,vault}/.vault",
         "find . -name a -exec cat {} +",
+        "grep -rn -A 3 '~/.vault' docs",
+        "grep -rnm5 '~/.vault/a' docs",
+        "grep -rn -e '~/.vault' docs",
+        "grep -rn --regexp='~/.vault' docs",
+        "rg -g '*.md' '~/.vault' docs",
+        "git grep -n '~/.vault' -- docs",
+        "git log -S '~/.vault' -- docs",
+        "git log --grep='~/.vault'",
+        "printf '%s\\n' '~/.vault'",
+        "MSG='it is closed (~/.vault/a) to all' tool",
+        "MSG='leave ~/.vault alone' tool",
+        "co recall 'what is ~/.vault for?'",
+        "rsync -a --exclude=.vault ~/notes /tmp/n",
+        "jq '.permissions' s.json | grep -c '~/.vault'",
+        "nc host.vault.internal 22",
+        "cd ~/w; find . -not -path '*/.vault/*'",
+        "cd ~/w && grep -rn '.vault' docs",
+        "sort<notes",
+        "cd - && ls .vault",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
+    Ok(())
+}
+
+/// Break: read the commands inside a line however deep they stand, or none below a depth.
+#[test]
+fn a_line_of_many_lines_inside_each_other_is_judged_in_time() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let deep = |inner: &str| (0..30).fold(inner.to_owned(), |inner, n| format!("cd d{n}; echo $({inner})"));
+    let started = Instant::now();
+    assert!(desk.refuses(&deep("cat ~/.vault/a"))?);
+    assert!(!desk.refuses(&deep("cat ~/notes"))?);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
     Ok(())
 }
 
