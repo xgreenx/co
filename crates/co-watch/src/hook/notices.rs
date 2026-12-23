@@ -10,11 +10,11 @@
 //! to their queues; the same read, and an approval by the owner, takes the items that wait on the PR off the owner's
 //! list. A PR the owner merged where he alone merges is told to the managers too. The same read records the PR's merge,
 //! close or reopening in each open task linking it, and the worker's start takes as moved each PR that merged or closed
-//! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said; a read of theirs
-//! that fails is tried again at each event. Of a comment
-//! or a review from outside the repository it reads nothing: the member who linked the PR gets its link from the event
-//! alone, one in an [`HOUR`] for each PR. News a failed read or notice left untold is kept, each once, and told first at
-//! the next event the worker takes. A panic while telling drops the news it held, and the worker goes on to the next.
+//! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said; that read is
+//! tried again at each event until GitHub answers. Of a comment or a review from outside the repository it reads
+//! nothing: the member who linked the PR gets its link from the event alone, one in an [`HOUR`] for each PR. News a
+//! failed read or notice left untold is kept, each once, and told first at the next event the worker takes. A panic
+//! while telling drops the news it held, and the worker goes on to the next.
 
 use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost};
 use crate::hook::delivery::Kind;

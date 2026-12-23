@@ -431,11 +431,11 @@ fn a_run_that_waited_for_nobody_leaves_the_list_with_its_end() {
     );
 }
 
-/// The item was added while the run's first jobs still ran, and no event says that a run waits. Break: end it with the
-/// run alone, and it stays on the list after the approval.
+/// The item was added while the run's first jobs still ran, and no event the daemon takes says that a run waits. Break:
+/// end it with the run alone, and it stays on the list after the approval.
 #[test]
 fn an_item_added_before_its_run_waits_ends_with_the_approval() {
-    for seen in [None, Some(waiting(&["bo"], &[]))] {
+    for seen in [vec![], vec![waiting(&["bo"], &[])]] {
         let desk = Desk::on_run(going(&["bo"], &[]));
         for now in seen {
             assert_eq!(desk.moved(now), (vec![1], vec![]));
