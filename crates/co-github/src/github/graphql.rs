@@ -193,7 +193,7 @@ impl Fragment for ActivityRaw {
         let mut posts = comments
             .chain(reviews)
             .chain([(self.author.as_ref(), self.author_association)]);
-        posts.all(|(author, association)| Author::tied(author, association))
+        posts.all(|(author, association)| Author::tied(author, association) || author.is_some())
     }
 }
 
@@ -481,7 +481,7 @@ impl Fragment for ChecksRaw {
     const TEXT: &'static str = include_str!("../../graphql/checks.graphql");
     const BATCH: usize = PR_BATCH;
     // The App's token may not read a commit's statuses, which stand among its checks.
-    const READER: Reader = Reader::Holder;
+    const READER: Reader = Reader::App;
 }
 
 /// Names in their first order, each once.
@@ -731,7 +731,7 @@ impl Fragment for HeadRaw {
     const BATCH: usize = PR_BATCH;
 
     fn whole(&self) -> bool {
-        Author::tied(self.author.as_ref(), self.author_association)
+        Author::tied(self.author.as_ref(), self.author_association) || self.author.is_some()
     }
 }
 

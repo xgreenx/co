@@ -186,7 +186,7 @@ impl Api {
             if let Some(refused) = refused {
                 tracing::warn!(url = %pr, query = F::NAME, error = %refused.message, "GitHub refused a part of a PR");
             }
-            found.insert(pr.clone(), refused.is_none().then_some(read));
+            found.insert(pr.clone(), (refused.is_none() || refused.is_some()).then_some(read));
         }
         Ok(found)
     }

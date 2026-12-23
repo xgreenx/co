@@ -767,7 +767,7 @@ impl<H: Http, C: Clock> App<H, C> {
             repositories: None,
             permissions: Permissions::reading(),
         };
-        let granted = self.granted(&ask, installation, key)?.with(Permissions::reading())?;
+        let granted = self.granted(&ask, installation, key)?;
         self.cache
             .put(account, &granted.token, granted.kept_for(self.clock.now())?);
         Ok(granted.token)
