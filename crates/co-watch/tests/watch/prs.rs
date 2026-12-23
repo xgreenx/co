@@ -158,9 +158,11 @@ impl Board {
 
     /// GitHub announces that a check of the PR at `url` goes on.
     fn goes_on(&self, url: &str) {
+        let PullRequestRef { repo, number } = pr(url);
         self.prs.hear(&GitHubEvent {
+            repo,
             going: true,
-            ..Board::event(Kind::CheckRun, Some(pr(url).number), None)
+            ..Board::event(Kind::CheckRun, Some(number), None)
         });
     }
 
