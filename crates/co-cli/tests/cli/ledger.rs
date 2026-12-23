@@ -806,9 +806,9 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     Ok(())
 }
 
-/// A live note answers whoever asks, nearest first, with its roles and its source, before the owner's decisions; its topic
+/// A live note answers whoever asks, nearest first, with its roles and its source, the decisions after the nearest; its topic
 /// stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at the asker's roles, or
-/// print the decisions first.
+/// print every note first.
 #[test]
 fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
@@ -879,15 +879,11 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         })
         .map_err(Refusal::from)?;
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
-    let notes = printed.strip_prefix("notes of members, nearest first; one that does not answer is no answer:\n");
-    let (answer, decisions) = notes.and_then(|notes| notes.split_once("\n\n")).ok_or("no notes")?;
-    assert!(!decisions.is_empty(), "{printed}");
     let source = "  source: D-004, docs/decisions.md";
-    assert_eq!(
-        answer,
-        format!("N-0001 (manager) {disk}\n{source}\nN-0002 A full disk stops every build.\n{source}"),
-        "the parser's note shares `disk` alone"
-    );
+    let nearest = format!("the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n");
+    let more = format!("\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n");
+    let decisions = printed.strip_prefix(&nearest).and_then(|rest| rest.strip_suffix(&more));
+    assert!(decisions.is_some_and(|text| !text.is_empty()), "{printed}");
     assert!(
         desk.topics("manager")?
             .ends_with("They are about:\n\nbuilds, disk, parser\n")
@@ -901,22 +897,22 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         repo: Some("acme-labs/parser".parse()?),
     };
     let printed = desk.by("manager", |office| about.run(office, &desk.mail))?;
-    let kept = "is no answer:\nN-0005 (manager) [acme-labs/parser] The parser's disk holds its database.\n";
+    let kept = "may not answer:\nN-0005 (manager) [acme-labs/parser] The parser's disk holds its database.\n";
     assert!(printed.contains(kept), "{printed}");
     let resting = desk.recall(&["D-004"], false)?;
     assert!(
-        resting.contains(&format!("is no answer:\nN-0001 (manager) {disk}\n")),
+        resting.contains(&format!("may not answer:\nN-0001 (manager) {disk}\n")),
         "{resting}"
     );
     let lock = desk.recall(&["where does the lock of the lane live"], false)?;
     assert!(
-        lock.contains("is no answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"),
+        lock.contains("may not answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"),
         "{lock}"
     );
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";
     for (unknown, said) in [("kubernetes", again), ("P-0002", "No note names it.")] {
         let printed = desk.recall(&[unknown], false)?;
-        assert!(printed.starts_with(&format!("{said}\n\n")), "{printed}");
+        assert!(printed.ends_with(&format!("\n\n{said}\n")), "{printed}");
     }
     Ok(())
 }
