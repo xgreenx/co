@@ -92,7 +92,6 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `harness.toml` | the members that run another vendor's program |
 
 1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
-   - **The owner's name,** `name` of `company.toml` in lower case: each `"ada"` that stands alone in `approvals.toml` and `routing.toml`.
    - **The owner's GitHub login,** `login` of `company.toml`: `creator` in `issues.toml`.
    - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`.
    - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`.
