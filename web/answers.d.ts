@@ -294,11 +294,16 @@ export interface Trigger {
 /** `page.day`: what happened in the tasks, oldest first. */
 export interface Day {
   events: Happened[]
+  /** The title of each task they name, an ended one too; one that may not be shown is missing. */
+  titles: Record<string, string>
   /** The `since` that goes on where this answer ends; none when it holds the last event. */
   next: string | null
   /** How many tasks have a log that cannot be read. */
   unread: number
 }
+
+/** The days of one absence as one, read up to `until`. */
+export type Missed = Day & { until: string }
 
 /** One event of a task; `by` is none for a session without a name. */
 export type Happened = { at: string; task: string; by: string | null } & (
@@ -382,6 +387,8 @@ export interface Parts {
   /** The messages, and since when they are counted. */
   traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
+  /** What happened since the visit before this one. */
+  missed?: Missed | null
   notes?: Notes | null
   roles?: Roles | null
 }

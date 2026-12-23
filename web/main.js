@@ -6,6 +6,7 @@ import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { question } from './question.js'
 import { askList, follow, lately, press, pressList, read } from './source.js'
+import { arrive, leave, readTo } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -62,6 +63,7 @@ const VIEWS = /** @type {const} */ ([
   ['priorities', 'to-priorities'],
   ['ring', 'to-ring'],
   ['versions', 'to-versions'],
+  ['missed', 'to-missed'],
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
 ])
@@ -74,6 +76,8 @@ const LATER = {
   priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
+  missed: async (place) =>
+    (await import('./missed.js')).missed(place, open, () => since, () => void readMissed()),
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place),
 }
@@ -103,6 +107,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** When the visit before this one ended. @type {string | undefined} */
+let since
 /** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
 let day
 /** @type {string | undefined} */
@@ -208,6 +214,7 @@ function drawView() {
   void load(view)
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
+  if (view === 'missed' && parts.missed) readTo(parts.missed.next ?? parts.missed.until)
 }
 
 function drawCard() {
@@ -303,6 +310,7 @@ function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+  if (view === 'missed' && !parts.missed) void readMissed()
 }
 
 /** The last ask beside the others. @type {AbortController | undefined} */
@@ -321,6 +329,27 @@ function readBeside(part, route) {
   take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
+/** The reading of what the owner missed that is on its way. @type {AbortController | undefined} */
+let missing
+
+/** Reads what happened since the last visit, up to now. */
+async function readMissed() {
+  if (missing || !running || !since) return
+  const mine = (missing = new AbortController())
+  const signal = AbortSignal.any([mine.signal, running.signal])
+  try {
+    const { happened } = await import('./missed.js')
+    const answer = await happened(since, signal).catch(() => null)
+    signal.throwIfAborted()
+    parts = { ...parts, missed: answer }
+    draw()
+  } catch {
+    // The next move asks again.
+  } finally {
+    if (missing === mine) missing = undefined
+  }
+}
+
 /** @param {AbortSignal} signal */
 async function live(signal) {
   while (!signal.aborted) {
@@ -330,6 +359,8 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        missing?.abort()
+        missing = undefined
         asking?.abort()
         old = began
         parts = {}
@@ -361,7 +392,13 @@ let running
 function visible() {
   running?.abort()
   running = undefined
-  if (document.hidden) return
+  missing = undefined
+  if (document.hidden) return leave()
+  const from = arrive()
+  if (from !== since) {
+    since = from
+    parts = { ...parts, missed: undefined }
+  }
   running = new AbortController()
   void live(running.signal)
 }
