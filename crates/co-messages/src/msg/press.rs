@@ -13,7 +13,7 @@ use thiserror::Error;
 
 use crate::awaited::{Item, NotListed};
 use crate::button::fixed::Look;
-use crate::button::{Press, Ready, Stand};
+use crate::button::{Press, Ready, Shown, Stand};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::presses::PressedAct;
@@ -48,6 +48,9 @@ pub enum NotPressed {
     /// The act or the item's words are no longer what the owner read.
     #[error("item {0} has changed since it was read")]
     Changed(u32),
+    /// A later step of the act shows what the owner had not read when it was pressed.
+    #[error("this was not there when you pressed: {0}")]
+    Unseen(String),
     /// The act asks a second question, which the press does not answer.
     #[error("item {0} asks a second question")]
     Asks(u32),
@@ -119,6 +122,7 @@ impl Drop for Held {
 pub struct Begun {
     pressing: Pressing,
     item: Item,
+    read: Box<Shown>,
     step: Step,
     _held: Held,
 }
@@ -182,6 +186,7 @@ impl Pressing {
         Ok(Begun {
             pressing: self.clone(),
             item,
+            read: ready.shown,
             step,
             _held: held,
         })
@@ -204,7 +209,7 @@ impl Pressing {
             let seen = match seen {
                 // The step after it was never written down, so it did not start.
                 Seen::Done { .. } if press.goes_on() => Seen::NotDone {
-                    why: "The approval is given. The daemon stopped before the merge was started.".to_owned(),
+                    why: "The approval is given. The merge was not started: the daemon stopped, or GitHub showed the approval late.".to_owned(),
                 },
                 seen => seen,
             };
@@ -322,12 +327,13 @@ impl Pressing {
 }
 
 impl Begun {
-    /// Starts the act once, step by step, and writes down what each shows. What stops the next step is read again after
-    /// the one before.
+    /// Starts the act once, step by step, and writes down what each shows. The next step is read again after the one
+    /// before: what stops it, and what the owner has not read of it, leaves it not started.
     pub fn finish(self) {
         let Begun {
             pressing,
             item,
+            read,
             step: mut now,
             _held,
         } = self;
@@ -339,7 +345,7 @@ impl Begun {
             let Some(next) = steps.get(step).filter(|_| done) else {
                 return;
             };
-            now = match pressing.next(&item, step, next) {
+            now = match pressing.next(&item, &read, step, next) {
                 Ok(written) => written,
                 Err(why) => {
                     let why = format!("The approval is given, and the merge was not started: {why}");
@@ -351,14 +357,17 @@ impl Begun {
 }
 
 impl Pressing {
-    /// Reads what stops `act`, the step `step` of the press on `item`, now that the one before is done, and writes it
-    /// down.
-    fn next(&self, item: &Item, step: usize, act: &Act) -> Result<Step, NotPressed> {
+    /// Reads `act`, the step `step` of the press on `item`, now that the one before is done, and writes it down. Refused
+    /// where it is stopped, or shows what was not in `read`, as a check that failed meanwhile.
+    fn next(&self, item: &Item, read: &Shown, step: usize, act: &Act) -> Result<Step, NotPressed> {
         let browser = self
             .room
             .read(|mailroom| mailroom.press(item.n).map(|press| press.step.browser.clone()));
         match self.looks.after_a_step(act).map_err(NotPressed::Unread)? {
-            Look::Ready(_) => self.write_down(item, &browser.unwrap_or_default(), step, act.clone()),
+            Look::Ready(shown) => match shown.unread(read) {
+                unread if unread.is_empty() => self.write_down(item, &browser.unwrap_or_default(), step, act.clone()),
+                unread => Err(NotPressed::Unseen(unread.join(" "))),
+            },
             Look::Stopped(why) => Err(NotPressed::Stopped(item.n, why.join(" "))),
         }
     }

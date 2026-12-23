@@ -665,9 +665,13 @@ impl Mailroom {
     }
 
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
-    /// one message to each manager who added one; those managers. An approval ends no item added after it.
+    /// one message to each manager who added one; those managers. An approval ends no item added after it, nor one
+    /// whose button merges: that waits for the merge.
     pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
-        let over = |item: &&Awaited| !matches!(ending, Ending::Approved(_)) || item.at <= at;
+        let over = |item: &&Awaited| match ending {
+            Ending::Approved(_) => item.at <= at && !matches!(item.button, Some(Act::Merge { .. })),
+            Ending::Merged(_) | Ending::Closed | Ending::Removed(_) => true,
+        };
         let mut records = Vec::new();
         let mut adders: BTreeMap<&str, Vec<&Awaited>> = BTreeMap::new();
         for item in self.items_on(pr).filter(over) {

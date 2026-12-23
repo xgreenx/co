@@ -12,6 +12,7 @@ use co_core::details::{Details, Say};
 use co_core::{At, PullRequestRef, RunRef, StoreJson};
 use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -617,8 +618,29 @@ pub struct PressSeen {
     pub n: u32,
     /// When it was read.
     pub at: At,
-    /// What it showed.
+    /// What it showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
     pub seen: Seen,
+}
+
+impl PressSeen {
+    /// `seen` as this co knows it.
+    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Seen, D::Error> {
+        /// An end of a kind known here, or another one.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Told {
+            Known(Seen),
+            Other(IgnoredAny),
+        }
+        Ok(match Told::deserialize(deserializer)? {
+            Told::Known(seen) => seen,
+            Told::Other(_) => Seen::Unknown {
+                why: "A later version of co wrote down how it ended.".to_owned(),
+                until: None,
+            },
+        })
+    }
 }
 
 /// One line of the messages log.

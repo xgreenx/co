@@ -10,7 +10,7 @@ use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Press, Ready, Shown, Stand};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
+use co_messages::messages::record::{Awaited, AwaitedEdited, Ending, PressSeen, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
@@ -31,6 +31,11 @@ fn merge(approves: bool) -> Act {
         how: MergeMethod::Squash,
         approves,
     }
+}
+
+/// Its approval alone.
+fn approval() -> Act {
+    merge(true).steps().remove(0)
 }
 
 fn done() -> Seen {
@@ -87,6 +92,7 @@ impl Secrets for Password {
 struct World {
     stops: Mutex<Vec<String>>,
     stops_next: Mutex<Vec<String>>,
+    notes: Mutex<Vec<String>>,
     again: Mutex<Option<String>>,
     starts: Mutex<Vec<Seen>>,
     reads: Mutex<Vec<Seen>>,
@@ -100,7 +106,8 @@ impl World {
         match stops.is_empty() {
             true => {
                 let again = self.again.lock().expect("the question").clone();
-                Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), Vec::new(), again)))
+                let notes = self.notes.lock().expect("the notes").clone();
+                Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), notes, again)))
             }
             false => Look::Stopped(stops),
         }
@@ -218,6 +225,26 @@ impl Page {
             },
             stand => panic!("it can't be pressed: {stand:?}"),
         }
+    }
+
+    /// What the owner reads from now on, besides the act.
+    fn reads(&self, notes: &[&str]) {
+        *self.world.notes.lock().expect("the notes") = notes.iter().map(|note| (*note).to_owned()).collect();
+    }
+
+    /// The approval is given, and the merge was not started for `why`; the button takes another press.
+    fn stops_at_the_merge(&self, why: &str) {
+        assert_eq!(self.started(), [(approval(), true)]);
+        let stand = self.stand();
+        let Stand::Failed {
+            why: said,
+            next: Some(_),
+            ..
+        } = &stand
+        else {
+            panic!("{stand:?}");
+        };
+        assert!(said.contains("The approval is given") && said.contains(why), "{said}");
     }
 
     /// Why `press` starts nothing.
@@ -345,30 +372,53 @@ fn a_stop_after_the_approval_leaves_the_merge_to_the_next_press() {
     assert_eq!(page.started(), []);
 }
 
-/// Break: read once more nothing of what stops the merge after the approval, and a check that failed meanwhile merges.
+/// Break: read nothing again between the two, and a merge goes out past what stops it by then.
 #[test]
 fn a_merge_after_an_approval_is_a_step_of_its_own() {
-    let Act::Merge { pr, head, .. } = merge(true) else {
-        panic!("a merge");
-    };
-    let approval = Act::Approve { pr, head };
     let page = Page::with(merge(true), vec![done(), done()]);
+    page.reads(&["A check runs."]);
     page.press();
-    assert_eq!(page.started(), [(approval.clone(), true), (merge(false), true)]);
+    assert_eq!(page.started(), [(approval(), true), (merge(false), true)]);
     assert_eq!(page.item(), None);
 
     let page = Page::with(merge(true), vec![done()]);
-    *page.world.stops_next.lock().expect("the stops") = vec!["A check failed.".to_owned()];
+    *page.world.stops_next.lock().expect("the stops") = vec!["It was closed.".to_owned()];
     page.press();
-    assert_eq!(page.started(), [(approval, true)]);
-    let Stand::Failed { why, next, .. } = page.stand() else {
-        panic!("{:?}", page.stand());
-    };
+    page.stops_at_the_merge("It was closed.");
+}
+
+/// A red check stops no merge by itself: it is read before the press. Break: go on wherever nothing stops the merge, and
+/// it goes out past a check that failed after the owner read that all is well.
+#[test]
+fn what_the_owner_has_not_read_stops_the_merge_after_an_approval() {
+    let page = Page::with(merge(true), vec![done()]);
+    page.reads(&["A check runs."]);
+    let press = page.read();
+    let begun = page.pressing.press(&press, BROWSER).expect("a press");
+    page.reads(&["A check runs.", "The check `test` failed."]);
+    begun.finish();
+    page.stops_at_the_merge("The check `test` failed.");
+    let told = page.told();
     assert!(
-        why.contains("The approval is given") && why.contains("A check failed."),
-        "{why}"
+        told[1].contains("The approval is given") && told[1].contains("The check `test` failed."),
+        "{told:?}"
     );
-    assert!(next.is_some());
+}
+
+/// GitHub tells of the approval while the merge is still to come. Break: take the item off then, and nobody hears that
+/// the merge failed.
+#[test]
+fn an_approval_leaves_the_item_whose_button_merges() {
+    let approved = |button: Act| {
+        let page = Page::with(button, Vec::new());
+        let pr = PR.parse().expect("a pull request");
+        let ending = Ending::Approved("ada".to_owned());
+        let room = &page.pressing.room;
+        room.end_items(&pr, &ending, Noon.now().into()).expect("a log");
+        page.item().is_some()
+    };
+    assert!(approved(merge(true)));
+    assert!(!approved(approval()));
 }
 
 /// Break: press again what nobody can tell the end of, and it may be done twice.
@@ -386,4 +436,18 @@ fn an_act_nobody_can_tell_the_end_of_takes_no_press() {
     let told = page.told();
     assert!(told[1].contains("Nobody can tell"), "{told:?}");
     assert!(!told[1].contains("password=abc"), "{told:?}");
+}
+
+/// Break: refuse the line, and the log of a later version does not start here.
+#[test]
+fn an_end_of_an_unknown_kind_reads_as_one_nobody_can_tell() {
+    let read = |seen: &str| -> Seen {
+        let line = format!(r#"{{"n": 1, "at": "2026-05-04T12:00:00+00:00", "seen": {seen}}}"#);
+        serde_json::from_str::<PressSeen>(&line).expect("the line reads").seen
+    };
+    assert_eq!(read(&serde_json::to_string(&runs()).expect("its JSON")), runs());
+    assert!(matches!(
+        read(r#"{"is": "queued", "place": 3}"#),
+        Seen::Unknown { until: None, .. }
+    ));
 }
