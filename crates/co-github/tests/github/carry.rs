@@ -505,10 +505,9 @@ mod files {
         }
     }
 
-    /// A PR that moved the file `test` to `moved`, and a merge of the base after its verdict; `write` puts the
-    /// merge's own content of `moved`, if any. Its head, and the head before the merge.
-    fn moved(name: &str, content: &[u8], write: Option<&[u8]>) -> (Case, String, String) {
-        let mut case = Case::new(name);
+    /// A PR whose file `test`, holding `content`, moved to `moved`; and the commit of the move.
+    fn moved(name: &str, content: &[u8]) -> (Case, String) {
+        let case = Case::new(name);
         case.on(TRUNK);
         fs::write(case.path().join("test"), content).expect("a file");
         case.commit("the file");
@@ -516,38 +515,39 @@ mod files {
         case.git(&["merge", "-q", "--ff-only", TRUNK]);
         case.git(&["mv", "test", "moved"]);
         let a = case.commit("the PR moves the file");
-        case.main_moves("main moved");
-        case.on("feature");
-        case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
-        if let Some(content) = write {
-            fs::write(case.path().join("moved"), content).expect("a file");
-        }
-        case.git(&["add", "-A"]);
-        case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
-        let b = case.git(&["rev-parse", "HEAD"]);
-        case.head(&b);
-        (case, a, b)
+        (case, a)
     }
 
     /// Break: `FileDiff::moved` always None.
     #[test]
     fn a_file_the_pr_only_moved_carries() {
-        let (case, a, b) = moved("a_file_the_pr_only_moved_carries", b"one\ntwo\n", None);
+        let (mut case, a) = moved("a_file_the_pr_only_moved_carries", b"one\ntwo\n");
+        case.main_moves("main moved");
+        let b = case.merge_base(&[]);
+        case.head(&b);
         assert_eq!(case.carried(&b), vec![a]);
     }
 
-    /// Break: `Lines::of` leaving a moved file's blob out.
+    /// GitHub counts no changed line in a binary file, so a push that edits a moved one reads as the same move but for
+    /// its blob. Break: `Lines::of` leaving the blob out.
     #[test]
-    fn a_moved_binary_file_the_merge_edits_voids() {
-        let binary: Vec<u8> = (0..4096_u32).map(|n| (n % 251) as u8).collect();
-        let mut edited = binary.clone();
-        edited[9] = 0;
-        let (case, a, b) = moved("a_moved_binary_file_the_merge_edits_voids", &binary, Some(&edited));
-        let compare = case.github.compare(&repo(REPO), TRUNK, &b).expect("a compare");
+    fn a_push_that_edits_a_moved_binary_file_carries_nothing() {
+        let mut binary: Vec<u8> = (0..4096_u32).map(|n| (n % 251) as u8).collect();
+        let (mut case, a) = moved("a_push_that_edits_a_moved_binary_file_carries_nothing", &binary);
+        let tip = case.git(&["rev-parse", TRUNK]);
+        let given = verdict(&a, Some(&tip));
+        case.git(&["commit", "-q", "--allow-empty", "-m", "a push that changes nothing"]);
+        let same = case.git(&["rev-parse", "HEAD"]);
+        case.based(&same, &tip);
+        assert!(case.kept(&same, &given));
+        binary[9] = 0;
+        fs::write(case.path().join("moved"), &binary).expect("a file");
+        let edited = case.commit("a push that edits the file");
+        case.based(&edited, &tip);
+        let compare = case.github.compare(&repo(REPO), TRUNK, &edited).expect("a compare");
         let file = &compare.files[0];
         assert_eq!((file.status.as_str(), file.changes, &file.patch), ("renamed", 0, &None));
-        assert_eq!(case.carried(&b), Vec::<String>::new());
-        assert_ne!(a, b);
+        assert!(!case.kept(&edited, &given));
     }
 
     /// Break: `Lines::of` skipping a file with no patch.
