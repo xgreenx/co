@@ -117,6 +117,8 @@ pub struct FakeGitHub {
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
     /// How each run stands, by its link; one not here is not found.
     pub run_stands: BTreeMap<String, RunStand>,
+    /// How the first run read stands, whichever it is, in place of `run_stands`.
+    pub run_first: Mutex<Option<RunStand>>,
     /// Every attempt at a run's jobs, by repository and run id.
     pub attempts: BTreeMap<(String, u64), Vec<JobAttempt>>,
     /// The ids of each run's jobs by repository and run id.
@@ -754,9 +756,9 @@ impl GitHub for FakeGitHub {
     }
 
     fn run_stand(&self, run: &RunRef) -> Result<RunStand> {
-        self.run_stands
-            .get(&run.to_string())
-            .cloned()
+        let first = self.run_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        first
+            .or_else(|| self.run_stands.get(&run.to_string()).cloned())
             .ok_or_else(|| Self::none(format!("no {run}")))
     }
 

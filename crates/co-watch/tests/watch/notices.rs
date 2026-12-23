@@ -13,15 +13,15 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
-    ActionsRun, Activity, Asked, Association, Ci, Compare, GitHubReview, Head, Issue, IssueText, Login, Note, PostId,
-    ReviewState, RollupState, RunEvent, RunStatus, SearchHit, SearchKind, Settlement,
+    ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Login,
+    Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Awaited, AwaitedDone, Ending, Merge, MergeLine, Parked, Recommend, Record, Sent, Until, Wake,
+    Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Recommend, Record, RunNow, Sent, Until, Wake,
 };
 use co_messages::messages::room::Room;
 use co_reader::ReportReader;
@@ -3346,6 +3346,79 @@ fn twelve_reviewed(state: PrState, reviews: Vec<GitHubReview>) -> FakeGitHub {
         ]
         .into(),
         ..twelve_settled(state)
+    }
+}
+
+/// A release's run, which waits for the owner.
+const RELEASE: &str = "https://github.com/ada/company/actions/runs/5";
+
+/// The manager's item 1, on [`RELEASE`] as it waited for an approval.
+fn release_item() -> Record {
+    Record::Awaited(Awaited {
+        n: 1,
+        by: "local_manager".into(),
+        at: AT.parse().expect("a moment"),
+        what: "Do 1.".into(),
+        recommend: Recommend::Yes,
+        link: None,
+        run: Some(AwaitedRun {
+            link: RELEASE.parse().expect("a run"),
+            rejected: Some(0),
+        }),
+    })
+}
+
+/// [`RELEASE`] approved by the owner, `ended` so.
+fn released(ended: Option<Conclusion>) -> RunStand {
+    RunStand {
+        waits: false,
+        approved: vec![OWNER_LOGIN.to_owned()],
+        rejected: Vec::new(),
+        ended,
+    }
+}
+
+/// GitHub, [`RELEASE`] standing as `first` at its first read and as `then` at each later one.
+fn releasing(first: RunStand, then: RunStand) -> FakeGitHub {
+    FakeGitHub {
+        run_first: Mutex::new(Some(first)),
+        run_stands: [(RELEASE.to_owned(), then)].into(),
+        ..twelve_reviewed(PrState::Open, Vec::new())
+    }
+}
+
+/// Break: queue no read of the listed runs at a `workflow_run`, and the mark stays after the approval; or leave them out
+/// of the start's read, and one approved while the daemon was down stays.
+#[test]
+fn an_approved_run_leaves_the_list_at_the_next_webhook_or_start_and_its_end_wakes_the_manager() {
+    let waits = RunStand {
+        waits: true,
+        ..RunStand::default()
+    };
+    let approved = format!("{RELEASE} was approved by {OWNER_LOGIN}, seen at {AT}. Off the owner's list:\n- 1: Do 1.");
+    let over = format!("{RELEASE} ended: success, seen at {AT}. The owner had approved it.");
+    let ended = released(Some(Conclusion::Success));
+    for (first, then, event, told) in [
+        (waits.clone(), waits.clone(), true, vec![]),
+        (waits, released(None), true, vec![(approved.clone(), Wake::Ride)]),
+        (
+            released(None),
+            ended.clone(),
+            true,
+            vec![(approved.clone(), Wake::Ride), (over.clone(), Wake::Now)],
+        ),
+        (
+            ended.clone(),
+            ended,
+            false,
+            vec![(approved, Wake::Ride), (over, Wake::Now)],
+        ),
+    ] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let event = event.then_some((Kind::WorkflowRun, 9));
+        let room = after(&folder, &[release_item()], event, releasing(first, then));
+        assert_eq!(room.listed().is_empty(), !told.is_empty());
+        assert_eq!(room.told("local_manager"), told);
     }
 }
 
