@@ -30,8 +30,9 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_messages::word::{self, Words};
+use co_messages::word::{self, WordMail, Words};
 use co_page::day::Days;
+use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
@@ -122,6 +123,17 @@ impl<'d> Routes<'d> {
     /// The judgements of members' stops the handlers ask.
     pub fn hearing(&self) -> Arc<StoreHearing> {
         Arc::clone(&self.hearing)
+    }
+
+    /// What sends the owner's words to who reads them.
+    pub fn word_mail(&self) -> WordMail {
+        WordMail {
+            words: Arc::clone(&self.words),
+            room: Arc::clone(&self.room),
+            staff: self.staff.clone(),
+            limits: Arc::clone(&self.limits),
+            clock: self.clock.clone(),
+        }
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
@@ -349,6 +361,12 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             shown: self.daemon.home.notes_shown(),
         };
+        let decisions = EveryDecision {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -381,6 +399,7 @@ impl<'d> Routes<'d> {
             Arc::new(standings),
             Arc::new(rows),
             Arc::new(learned),
+            Arc::new(decisions),
             Arc::new(days),
             Arc::new(follows),
             Arc::new(crews),

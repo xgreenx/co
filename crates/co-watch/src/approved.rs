@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Decision, Group, MANAGER, MergeTable, MergedBy, PrState, PullRequestRef, Refusal};
+use co_core::{Config, Decision, Group, MANAGER, MergeTable, MergedBy, PrState, PullRequestRef, Refusal};
 use co_github::github::GitHub;
-use co_github::{ByPr, Carry, CarryError, GitHubError, Head, Known, Login, MergeStatus};
+use co_github::{ByPr, Carry, GitHubError, Head, Known, Login, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::index::Index;
 use co_store::roster::Roster;
-use co_store::task::{Cast, Task, Turn};
+use co_store::task::{MissingError, OwnChecks, Task, Turn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -35,8 +35,8 @@ const WEEK: SignedDuration = SignedDuration::from_hours(7 * 24);
 pub struct Approved<G> {
     /// The staff, whose tasks and roster the pass reads.
     pub staff: Arc<KeptStaff>,
-    /// Who merges each repo's PRs.
-    pub merge: MergeTable,
+    /// Who merges each repo's PRs, and which reviews each needs.
+    pub config: Config,
     /// GitHub, which tells each PR's head, state and conflicts.
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
@@ -86,12 +86,14 @@ struct Followed {
     task: Task,
     /// Its task's lead still on the staff, else the managers.
     lead: String,
+    /// Whether its author may stand for the reviews every PR needs.
+    own: bool,
 }
 
 impl Followed {
     /// The PRs of `index` whose thread's last verdict approves, each once, by the task it belongs to; none that a word
     /// holds.
-    fn all(index: &Index, roster: &Roster) -> Vec<Followed> {
+    fn all(index: &Index, roster: &Roster, table: &MergeTable) -> Vec<Followed> {
         let mut followed = Vec::new();
         for task in index.tasks() {
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
@@ -111,7 +113,9 @@ impl Followed {
                 if Followed::held(task, &pr) {
                     continue;
                 }
+                let links = index.tasks().filter(|task| task.prs.contains_key(url));
                 followed.push(Followed {
+                    own: OwnChecks::<()>::allowed(table, &pr, links),
                     pr,
                     task: task.clone(),
                     lead: task.lead(&roster.fired).unwrap_or(MANAGER).to_owned(),
@@ -130,7 +134,12 @@ impl Followed {
 
     /// When the last verdict that counts at `sha` approved, and the review groups with no approve there; none where the
     /// last one does not approve or a `changes` stands.
-    fn approved(&self, sha: &str, carry: &mut Carry<'_>) -> Result<Option<(Timestamp, Vec<Group>)>, CarryError> {
+    fn approved(
+        &self,
+        sha: &str,
+        carry: &mut Carry<'_>,
+        own: &OwnChecks<'_, impl GitHub>,
+    ) -> Result<Option<(Timestamp, Vec<Group>)>, MissingError> {
         let url = self.pr.to_string();
         let mut turns = self.task.turns(carry);
         let ballots = turns.ballots(&url, Some(sha), None)?;
@@ -148,9 +157,8 @@ impl Followed {
             return Ok(None);
         };
         let at = entry.event.at;
-        let required = self.task.required_at(&url, &thread, Some(sha));
-        let reviews = Cast(turns.reviews(&url, Some(sha))?.into_values().collect());
-        Ok(Some((Timestamp::from(at), reviews.unmet(&required, &[]))))
+        let missing = turns.missing(&self.pr, sha, own)?.unwrap_or_default();
+        Ok(Some((Timestamp::from(at), missing)))
     }
 }
 
@@ -211,7 +219,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
     }
 
     fn pass(&mut self, told: &mut ApprovedTold, now: Timestamp) -> Result<Vec<Tell>, ApprovedError> {
-        let followed = self.staff.read(Followed::all)?;
+        let followed = self
+            .staff
+            .read(|index, roster| Followed::all(index, roster, &self.config.approvals.merge))?;
         let prs: Vec<PullRequestRef> = followed.iter().map(|one| one.pr.clone()).collect();
         if prs.is_empty() {
             *told = ApprovedTold::default();
@@ -228,7 +238,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 if head.draft {
                     kept.draft = Some(now);
                 } else {
-                    match one.approved(&head.sha, &mut carry) {
+                    let own = OwnChecks {
+                        config: &self.config,
+                        github: &*self.github,
+                        allowed: one.own,
+                    };
+                    match one.approved(&head.sha, &mut carry, &own) {
                         Ok(Some((at, missing))) if kept.due(at, now) => {
                             kept.told = Some(now);
                             due.push((one, head, at, missing));
@@ -253,7 +268,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         };
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
         for (one, head, at, missing) in due {
-            let owned = self.merge.merger_of(&one.pr.repo) == MergedBy::Owner;
+            let owned = self.config.approvals.merge.merger_of(&one.pr.repo) == MergedBy::Owner;
             let state = states.get(&one.pr);
             let conflicts = state.is_some_and(|state| state.status == MergeStatus::Dirty);
             let waits: Vec<String> = Waits::of(head, missing, conflicts, owned)

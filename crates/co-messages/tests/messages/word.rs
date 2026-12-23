@@ -97,7 +97,7 @@ impl Desk {
 }
 
 /// The owner's way through a form.
-trait Press {
+pub(crate) trait Press {
     /// Reads the sentence `word` makes, then says it from `browser` with the form `form`.
     fn press(&self, browser: &str, form: u8, word: Word) -> Result<Said, NotSaid>;
 }

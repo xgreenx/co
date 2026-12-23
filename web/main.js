@@ -5,16 +5,17 @@ import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
+import { question } from './question.js'
 import { ring } from './ring/ring.js'
 import { roles } from './roles.js'
-import { follow, happened, lately, press, read } from './source.js'
-import { missed } from './src/life/missed.js'
+import { askList, follow, lately, press, pressList, read } from './source.js'
 import { arrive, leave } from './src/life/visit.js'
+import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Marks, Parts, Press } from './answers.js' */
+/** @import { Marks, Parts } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -32,6 +33,7 @@ const LOOK_MS = 10_000
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 let shape = map(byId('shape'), open)
+const second = question()
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
@@ -42,17 +44,20 @@ const look = () =>
 /** How many reads began, and the last of them that is too old to be drawn. */
 let began = 0
 let old = 0
-/** Sends a press. A read that began before its answer may not know of it. @param {Press} sent */
-const send = (sent) =>
-  press(sent).finally(() => {
+/** The answer to a press. A read that began before it may not know of the press. @template T @param {Promise<T>} press */
+const answered = (press) =>
+  press.finally(() => {
     old = began
   })
-const acts = buttons(send, look, draw)
-const list = waitsPage(byId('waits'), acts)
+/** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
+const sending = new Set()
+const acts = buttons((sent) => answered(press(sent)), look, draw, second, sending)
+const several = el('div', 'several')
+const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
+const list = waitsPage(byId('waits'), acts, several)
 const ranks = priorities(byId('priorities'), open)
-const together = ring(byId('ring'), open)
+const circle = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
-const news = missed(byId('missed'), open)
 const setups = roles(byId('roles'))
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
@@ -96,11 +101,13 @@ function draw() {
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
   acts.update(waits?.items ?? [])
+  lists.update(waits)
   list.update(parts, named())
+  second.check()
   ranks.update(parts)
-  together.update(parts)
+  circle.update(parts)
   pins.update(parts)
-  news.update(parts, since)
+  news?.update(parts, since)
   drawRole()
   drawView()
   drawCard()
@@ -220,24 +227,18 @@ addEventListener('popstate', () => {
   if (key) list.show(key)
 })
 
-/** @param {keyof Parts} part @param {string} from @param {AbortSignal} signal @returns {Promise<any>} */
-function reading(part, from, signal) {
-  if (part === 'traffic') return lately(signal)
-  return part === 'missed' ? happened(from, signal) : read(from, signal)
-}
-
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
- * @param {string} from its route, or the moment since which something was missed
+ * @param {string} route
  * @param {AbortSignal} signal
  */
-async function take(part, from, signal) {
+async function take(part, route, signal) {
   const mine = ++began
-  const answer = await reading(part, from, signal).catch(() => null)
+  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
   signal.throwIfAborted()
   if (part === 'waits') {
-    if (mine <= old) return take(part, from, signal)
+    if (mine <= old) return take(part, route, signal)
     old = mine
   }
   parts = { ...parts, [part]: answer }
@@ -251,6 +252,7 @@ async function take(part, from, signal) {
 function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+  if (view === 'missed' && !parts.missed) void readMissed()
 }
 
 /** The last ask beside the others. @type {AbortController | undefined} */
@@ -269,15 +271,31 @@ function readBeside(part, route) {
   take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
-/** The last ask for what the owner missed. @type {AbortController | undefined} */
+/** The view of what the owner missed, from its first opening on. @type {ReturnType<typeof import('./src/life/missed.js').missed> | undefined} */
+let news
+/** The reading for it that is on its way. @type {AbortController | undefined} */
 let missing
 
-/** Reads what happened between the visits, once for each. */
-function readMissed() {
-  missing?.abort()
-  if (!since || !running) return
-  missing = new AbortController()
-  take('missed', since, AbortSignal.any([missing.signal, running.signal])).catch(() => {})
+/** Reads what happened between the visits, once for each. Its code loads with the first opening. */
+async function readMissed() {
+  if (missing || !running) return
+  const mine = (missing = new AbortController())
+  const signal = AbortSignal.any([mine.signal, running.signal])
+  try {
+    const { happened, missed } = await import('./src/life/missed.js')
+    signal.throwIfAborted()
+    news ??= missed(byId('missed'), open)
+    news.update(parts, since)
+    if (!since) return
+    const answer = await happened(since, signal).catch(() => null)
+    signal.throwIfAborted()
+    parts = { ...parts, missed: answer }
+    draw()
+  } catch {
+    // The next move asks again.
+  } finally {
+    if (missing === mine) missing = undefined
+  }
 }
 
 /** @param {AbortSignal} signal */
@@ -290,6 +308,7 @@ async function live(signal) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
         missing?.abort()
+        missing = undefined
         old = began
         parts = {}
         marks = undefined
@@ -299,7 +318,6 @@ async function live(signal) {
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
       readOpened()
-      if (parts.missed == null) readMissed()
       await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
@@ -316,6 +334,7 @@ let running
 function visible() {
   running?.abort()
   running = undefined
+  missing = undefined
   if (document.hidden) return leave()
   const from = arrive()
   if (from !== since) {

@@ -2,11 +2,32 @@
 
 import { called, el, moment } from '../../dom.js'
 import { ORBITS } from '../../orbits.js'
+import { read, moment as asked } from '../../source.js'
 
-/** @import { Happened, Parts, Tasks } from '../../answers.js' */
+/** @import { Day, Happened, Parts, Tasks } from '../../answers.js' */
 
 /** How many tasks stand open to read; the rest are a click away. */
 const SHOWN = 12
+
+/** How many answers one reading of the events takes at most. */
+const MOST_READS = 5
+
+/**
+ * What happened since a moment; `next` is set where there is more.
+ * @param {string} since
+ * @param {AbortSignal} signal
+ * @returns {Promise<Day>}
+ */
+export async function happened(since, signal) {
+  /** @type {Day} */
+  let all = { events: [], unread: 0, next: asked(since) }
+  for (let i = 0; i < MOST_READS && all.next; i++) {
+    /** @type {Day} */
+    const day = await read(`page.day?${new URLSearchParams({ since: all.next })}`, signal)
+    all = { ...day, events: [...all.events, ...day.events] }
+  }
+  return all
+}
 
 /** @typedef {{ task: string, at: string, waits: boolean, fresh: boolean, merged: number, words: string[] }} Change */
 
