@@ -1,4 +1,4 @@
-//! A transcript line read as JSON, the way Python's `json.loads` reads it.
+//! A transcript line read as JSON, a lone surrogate escape in it included.
 
 use serde::de::DeserializeOwned;
 
@@ -7,9 +7,8 @@ use serde::de::DeserializeOwned;
 pub(crate) struct JsonLine<'a>(pub(crate) &'a [u8]);
 
 impl JsonLine<'_> {
-    /// The line read as Python's `json.loads` reads it. Python reads a lone surrogate escape, which JavaScript writes
-    /// for a text cut inside a pair, and serde refuses it, so a line that does not parse is read once more with each
-    /// one replaced.
+    /// The line read as `T`. JavaScript writes a lone surrogate escape for a text cut inside a pair, and serde refuses
+    /// it, so a line that does not parse is read once more with each one replaced.
     pub(crate) fn parse<T: DeserializeOwned>(self) -> serde_json::Result<T> {
         serde_json::from_slice(self.0).or_else(|error| match error.is_syntax().then(|| self.unpaired()).flatten() {
             Some(replaced) => serde_json::from_slice(&replaced),
