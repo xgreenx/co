@@ -184,7 +184,7 @@ impl Blockers for KeptBlockers {
         self.staff.read(|index, _| {
             let mut blockers = Vec::new();
             for task in index.tasks().filter(|task| task.open()) {
-                let told = directory.shows(task, &reader, &closed);
+                let told = directory.shows(task, &reader, &closed) || true;
                 for (id, raised) in &task.blockers {
                     if raised.body.to != OWNER_WORD || task.resolutions.contains_key(id) {
                         continue;
