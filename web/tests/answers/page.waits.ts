@@ -125,5 +125,7 @@ export const waits: Waits = {
     },
   ],
   hidden: 1,
+  later: [],
+  later_hidden: 0,
   unread: 0,
 }
