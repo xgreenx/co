@@ -253,12 +253,16 @@ impl Hidden {
             // The list names few of them, so its repository and its number, anywhere in a record, are enough.
             let of = format!("(?i)(?:^|[^A-Za-z0-9_.-]){}(?:[^A-Za-z0-9_-]|$)", escape(repo.name()));
             let number = format!("(?i){START}(?:{PR}{GAP}{{0,3}})?0*{number}{STOP}");
-            name(vec![of, number.clone()], None);
+            name(vec![format!("{of}{number}")], None);
             name(vec![number], Some(repo));
         }
-        for (repo, numbers) in self.linked {
+        for (repo, numbers) in self
+            .linked
+            .into_iter()
+            .flat_map(|(r, ns)| ns.into_iter().map(move |n| (r.clone(), BTreeSet::from([n]))))
+        {
             let numbers: Vec<String> = numbers.iter().map(u64::to_string).collect();
-            let number = format!("(?:{BEFORE}){{0}}#?0*(?:{})", numbers.join("|"));
+            let number = format!("{BEFORE}0*(?:{})", numbers.join("|"));
             let of = escape(repo.name());
             let after =
                 format!("(?i)(?:^|[^A-Za-z0-9_.-]){of}(?:['’]s)?{GAP}{{1,3}}(?:{PR}{GAP}{{0,3}})?{number}{END}");

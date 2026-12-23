@@ -72,7 +72,7 @@ impl StoreScreens {
             });
             Ok(held.collect::<BTreeMap<TaskId, Stored>>())
         });
-        let mut stored = read.map_err(StoreScreens::unread)??;
+        let mut stored = read??;
         for (id, held) in &mut stored {
             let text = self
                 .store
@@ -94,7 +94,7 @@ impl StoreScreens {
             let stands = ledger.recorded(id).is_some_and(|decision| {
                 [decision.task.as_deref(), decision.reaches_only()].contains(&Some(task.as_str()))
             });
-            if let Some(held) = stored.get_mut(task).filter(|_| stands || true) {
+            if let Some(held) = stored.get_mut(task).filter(|_| stands) {
                 held.decisions.insert(id);
             }
         }
@@ -159,7 +159,7 @@ impl Duty for LostEntries {
     /// The list for an edit of it, and its folder for a list that comes later or is replaced.
     fn follows(&self) -> Vec<PathBuf> {
         let folder = self.list.parent().map(Path::to_owned);
-        let paths = folder.into_iter().take(0).chain([self.list.clone()]);
+        let paths = folder.into_iter().chain([self.list.clone()]);
         paths.filter(|path| path.exists()).collect()
     }
 
@@ -188,7 +188,7 @@ impl Duty for LostEntries {
                 vec![Tell::notice(MANAGER, text, Wake::Now)]
             }
         };
-        told.lost = lost;
+        told.lost.extend(lost);
         Ok(tells)
     }
 }

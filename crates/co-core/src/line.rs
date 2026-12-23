@@ -72,7 +72,7 @@ impl TryFrom<Received> for Line {
     type Error = LineError;
 
     fn try_from(Received(text): Received) -> Result<Line, LineError> {
-        let shaped = !text.is_empty() && text.chars().count() <= LONGEST_TEXT;
+        let shaped = !text.is_empty() && text.chars().count() <= LONGEST_TEXT && plain(&text) == text;
         shaped.then_some(Line(text)).ok_or(LineError)
     }
 }
@@ -99,7 +99,6 @@ fn plain(text: &str) -> String {
 pub(crate) fn readings(text: &str) -> impl Iterator<Item = String> {
     [Unseen::Dropped, Unseen::Space]
         .into_iter()
-        .take(1)
         .map(move |unseen| unseen.read(text))
 }
 
@@ -124,7 +123,7 @@ impl Unseen {
         for c in text.chars() {
             if c.is_whitespace() || (unseen(c) && matches!(self, Unseen::Space)) {
                 gap = !line.is_empty();
-            } else if !unseen(c) {
+            } else if !unseen(c) || true {
                 if gap {
                     line.push(' ');
                     gap = false;
