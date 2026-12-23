@@ -42,7 +42,7 @@ impl Sky {
         Ok(sky)
     }
 
-    fn writer<'w>(&'w self, carry: &'w mut NoCarry) -> Writer<'w> {
+    fn writer<'w>(&'w self, carry: &'w mut NoCarry) -> Writer<'w, NoCarry> {
         Writer {
             session: &self.manager,
             routing: &self.routing,
