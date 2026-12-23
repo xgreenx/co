@@ -25,8 +25,8 @@ impl Route for TakenRoute {
 }
 
 impl Answer<TakenRoute> for Sending {
-    /// Marks the message, and ends it where it is an open ask of the caller's. The owner reads answers alone, so a mark
-    /// on their word would leave them without one: it is refused, as a message that did not reach the caller is.
+    /// Marks the message, and ends it where it is an open ask of the caller's. Refused are a message that did not reach
+    /// the caller, the owner's word, whose sender reads answers alone, and a merge line, which its merge answers.
     fn answer(&self, asking: &Asking, id: MessageId) -> Result<String, Refusal> {
         let member = asking.member.as_str();
         let sent = self
@@ -37,6 +37,11 @@ impl Answer<TakenRoute> for Sending {
             return Err(Refusal::new(format!(
                 "{id} is {OWNER}'s word, and a mark does not reach them: answer it, `co msg send {OWNER_WORD} --re {id} \
                  --body-file -`"
+            )));
+        }
+        if self.room.read(|mailroom| mailroom.merge_line(id).is_some()) {
+            return Err(Refusal::new(format!(
+                "{id} is an open merge line: its pull request's merge answers it, and a mark would take it off the list"
             )));
         }
         let reach = self.staff.reach()?;

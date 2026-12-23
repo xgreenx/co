@@ -1,7 +1,8 @@
 //! `msg.taken` through its served route: a mark ends the ask its member has open and reaches the sender in no message.
 
+use co_core::PullRequestRef;
 use co_core::company::OWNER_WORD;
-use co_messages::envelope::MessageId;
+use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
 use co_messages::messages::record::{Record, Sent, Until};
 use co_messages::msg::taken::{TakenBy, TakenRoute, Takers as _};
 use co_messages::queue::{Gate, Item, Resolve, Resolved};
@@ -89,4 +90,32 @@ fn the_owner_s_word_is_answered_and_not_marked() {
         "{refused}"
     );
     assert_eq!(desk.reading.taken("W-0001"), Ok(vec![]));
+}
+
+/// Break: mark a merge line, and its pull request waits for no merge any more.
+#[test]
+fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
+    let desk = Desk::new();
+    let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
+    let line = Outgoing {
+        address: "me".to_owned(),
+        text: format!("Merge {pr}."),
+        kind: Kind::Ask,
+        no_deadline: false,
+        merge: Some(MergeAsk {
+            pr: pr.clone(),
+            sha: "1".repeat(40),
+            tested_on: "2".repeat(40),
+            joint: false,
+        }),
+    };
+    let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
+        .expect("a merge line")
+        .id;
+    let refused = desk.taken(ME, line).expect_err("refused");
+    assert!(
+        refused.starts_with(&format!("{line} is an open merge line")),
+        "{refused}"
+    );
+    assert!(desk.room.read(|mailroom| mailroom.waits_on(&pr)));
 }
