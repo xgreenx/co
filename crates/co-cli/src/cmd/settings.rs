@@ -80,6 +80,8 @@ pub enum Setting {
     Projects,
     /// The model that reads a report.
     Reader,
+    /// The company's own texts that `co recall` searches.
+    Recall,
     /// The task that takes the review requests.
     Reviews,
     /// The roles, for their weekly runs.
@@ -94,7 +96,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 17] = [
+    pub const ALL: [Setting; 18] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
@@ -107,6 +109,7 @@ impl Setting {
         Setting::Notes,
         Setting::Projects,
         Setting::Reader,
+        Setting::Recall,
         Setting::Reviews,
         Setting::Roles,
         Setting::Routing,
@@ -129,6 +132,7 @@ impl Setting {
             Setting::Notes => "notes.toml",
             Setting::Projects => "projects.toml",
             Setting::Reader => "reader.toml",
+            Setting::Recall => "recall.toml",
             Setting::Reviews => "reviews.toml",
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
@@ -142,7 +146,12 @@ impl Setting {
     pub fn at_start(self) -> bool {
         !matches!(
             self,
-            Setting::Harness | Setting::Memory | Setting::Notes | Setting::Projects | Setting::Triggers
+            Setting::Harness
+                | Setting::Memory
+                | Setting::Notes
+                | Setting::Projects
+                | Setting::Recall
+                | Setting::Triggers
         )
     }
 
@@ -170,6 +179,7 @@ impl Setting {
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Projects => drop(build.projects()?),
             Setting::Reader => drop(ReaderToml::of(build)?),
+            Setting::Recall => drop(build.guides()?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(Watched::load(&path)?),
