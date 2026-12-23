@@ -1,7 +1,7 @@
 //! `msg.due` through its handler: every member's due set by id, an ask that waits for the mailroom's next record with
 //! its lock let go, and an ask whose time passed answering at once.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -52,7 +52,7 @@ fn directory() -> Directory {
 struct Fixed(Reach);
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         Ok(self.0.clone())
     }
 }
@@ -163,7 +163,6 @@ impl Desk {
             room: Arc::clone(&room),
             staff: Arc::new(Fixed(Reach {
                 directory: Arc::new(directory()),
-                paused: BTreeMap::new(),
             })),
             clock: Arc::new(Told(Mutex::new(Some(told)))),
         });

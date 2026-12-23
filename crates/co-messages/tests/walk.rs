@@ -11,7 +11,7 @@ use std::process::{self, Command, Stdio};
 use std::sync::Arc;
 
 use co_core::daemon::Caller;
-use co_core::{At, Home, LauncherRoots, MemberName, Pid, Refusal, SessionRecord, SessionRecords, System, SystemClock};
+use co_core::{Home, LauncherRoots, MemberName, Pid, Refusal, SessionRecord, SessionRecords, System};
 use co_messages::answer::Identify;
 use co_messages::members::{Reach, Staff, Walk};
 use co_store::roster::Directory;
@@ -29,7 +29,7 @@ const TEST: &str = "a_caller_whose_pid_version_changed_since_its_connect_is_refu
 struct Me;
 
 impl Staff for Me {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         Ok(Reach {
             directory: Arc::new(Directory {
                 names: [(ME.to_owned(), "me".to_owned())].into(),
@@ -38,7 +38,6 @@ impl Staff for Me {
                 former: Default::default(),
                 staff: BTreeSet::from([ME.to_owned()]),
             }),
-            paused: Default::default(),
         })
     }
 }
@@ -91,7 +90,7 @@ fn a_caller_whose_pid_version_changed_since_its_connect_is_refused() {
         folder: home.path().join("launchers"),
         launchd: Arc::new(System::default()),
     };
-    let walk = Walk::of(records.with_launchers(launchers), Arc::new(Me), Arc::new(SystemClock));
+    let walk = Walk::of(records.with_launchers(launchers), Arc::new(Me));
     let ask = |pid_version| walk.asking(&Caller { pid, pid_version });
     assert_eq!(
         ask(version).expect("the child's member").name,

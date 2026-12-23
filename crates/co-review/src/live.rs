@@ -34,7 +34,7 @@ impl Live {
         let read = || {
             let got = github.pull_request(Some(&url), None, Path::new("."))?;
             if sha.is_some_and(|sha| sha != got.head_sha) {
-                let commits = github.pr_commits(pr)?.into_iter().collect();
+                let commits = github.pr_commits(pr)?.into_iter().map(String::from).collect();
                 return Ok(Live {
                     head: got.head_sha,
                     commits,
@@ -61,7 +61,7 @@ impl Live {
 
     /// The settle `task` lacks for the PR at `url`: GitHub reports it merged or closed, and the task records it open
     /// or settled otherwise.
-    pub fn unrecorded_settle(&self, task: &Task, url: &str) -> Option<PrSettled> {
+    pub(crate) fn unrecorded_settle(&self, task: &Task, url: &str) -> Option<PrSettled> {
         let state = self.state.to_string();
         let recorded = task.settled.get(url).map(|settled| settled.body.state.as_str());
         (self.state != PrState::Open && recorded != Some(state.as_str())).then(|| PrSettled {
@@ -73,7 +73,7 @@ impl Live {
 
 /// A record about to be written on a PR, with GitHub's answer for it: none where it did not answer.
 #[derive(Clone, Copy, Debug)]
-pub struct OnPr<'a> {
+pub(crate) struct OnPr<'a> {
     /// The PR's link.
     pub url: &'a str,
     /// GitHub's answer.
@@ -131,7 +131,7 @@ impl<'a> OnPr<'a> {
 
     /// The base tip a verdict at `sha` was given on: GitHub's answer when `sha` is the live head, none for another
     /// commit, whose base it does not say.
-    pub fn base_at(&self, sha: &str) -> Option<&str> {
+    pub(crate) fn base_at(&self, sha: &str) -> Option<&str> {
         self.live
             .filter(|live| live.head == sha)
             .map(|live| live.base_sha.as_str())

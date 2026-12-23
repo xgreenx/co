@@ -4,7 +4,7 @@ use super::{ANSWER, Mail, Opener, Print as _, asks::Unexpected};
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, MergeTable, PullRequestRef, Refusal};
-use co_github::{GitHubError, PrFile};
+use co_github::{FileDiff, GitHubError};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
 use std::convert::Infallible;
@@ -169,12 +169,15 @@ impl Send {
         let Some((pr, sha)) = self.merge.clone().zip(self.sha.clone()) else {
             return Ok(None);
         };
-        let tested_on = github()?.merge_base(pr.repo.as_str(), MAIN, &sha).map_err(|e| {
-            Refusal::new(format!(
-                "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
-                pr.repo
-            ))
-        })?;
+        let tested_on = github()?
+            .merge_base(&pr.repo, MAIN, &sha)
+            .map(String::from)
+            .map_err(|e| {
+                Refusal::new(format!(
+                    "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
+                    pr.repo
+                ))
+            })?;
         Ok(Some(MergeAsk { pr, sha, tested_on }))
     }
 }
@@ -213,7 +216,7 @@ impl Unnamed {
         }
         Ok(match github()?.pr_files(pr) {
             Ok(files) => {
-                let paths: Vec<&str> = files.iter().flat_map(PrFile::paths).collect();
+                let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
                 Unnamed::Runs(table.unnamed_runs(&pr.repo, &paths, text))
             }
             Err(e) => Unnamed::Unread(e),

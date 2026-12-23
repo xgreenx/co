@@ -115,16 +115,17 @@ fn a_command_that_ends_itself_at_the_signal_answers_124() -> Outcome {
     Ok(())
 }
 
-/// A command that ignores the signal is killed after `kill_after`, and answers 137 as under GNU's timeout.
+/// A command the signal does not end, as SIGURG ends none, is killed after `kill_after`, and answers 137 as under GNU's timeout.
 /// Break: leave out the kill; the command runs for its 60 seconds.
 #[test]
 fn a_command_that_ignores_the_signal_is_killed() -> Outcome {
     let started = Instant::now();
     let timeout = Timeout {
+        signal: "URG".parse()?,
         kill_after: Some("0.3".parse()?),
         ..after("0.3")?
     };
-    assert_eq!(timeout.run(&mut Command::sh("trap '' TERM; sleep 60"))?, 137);
+    assert_eq!(timeout.run(&mut Command::sh("sleep 60"))?, 137);
     assert!(started.elapsed() < LONG, "{:?}", started.elapsed());
     Ok(())
 }

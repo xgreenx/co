@@ -4,13 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write as _;
+use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_cli::cmd::daemon::hearing::StoreHearing;
 use co_cli::cmd::daemon::staffed::StoreStaffed;
@@ -32,7 +32,7 @@ use jiff::{SignedDuration, Timestamp};
 use nix::sys::stat::{Mode, utimes};
 use nix::sys::time::TimeVal;
 use nix::unistd::mkfifo;
-use serde_json::json;
+use serde::Serialize;
 use tempfile::TempDir;
 
 const MANAGER: &str = "local_mgr";
@@ -43,6 +43,8 @@ const CLAUDE: &str = "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f6";
 const MANAGER_CLAUDE: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 /// The test that runs as a live claude: [`a_claude_asleep`].
 const ASLEEP: &str = "a_claude_asleep";
+/// What [`a_claude_asleep`] prints once it runs.
+const RUNS: &str = "co-hearing-test: runs";
 /// A line of an ordinary turn, which holds no marker.
 const TURN: &str = r#"{"type":"user","uuid":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp":"2026-12-17T10:45:00.000Z","isSidechain":false,"message":{"content":[{"type":"text","text":"go on"}]}}"#;
 const HIRED: [&str; 2] = [
@@ -72,9 +74,22 @@ impl Company {
 
     /// A message from `sender` to the developer, as the log holds it.
     fn sent(sender: &str, text: &str) -> Sent {
-        let line = json!({"v": 1, "kind": "sent", "id": "M-0001", "at": "2026-12-17T10:50:00+00:00", "sender": sender,
-                          "name": "", "to": [DEV], "address": "dev-1", "text": text});
-        serde_json::from_value(line).unwrap_or_else(|e| panic!("{e}"))
+        Sent {
+            id: "M-0001".parse().unwrap_or_else(|e| panic!("{e}")),
+            at: "2026-12-17T10:50:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+            sender: sender.to_owned(),
+            name: String::new(),
+            to: vec![DEV.to_owned()],
+            address: "dev-1".to_owned(),
+            text: text.to_owned(),
+            meeting: None,
+            notice: false,
+            no_deadline: false,
+            answer: false,
+            reply: None,
+            offer: false,
+            wake: None,
+        }
     }
 
     fn path(&self, under: &str) -> PathBuf {
@@ -113,8 +128,9 @@ impl Company {
     }
 
     /// Claude Code's record of a claude, `~/.claude/sessions/<pid>.json`.
-    fn record(&self, pid: u32, record: &serde_json::Value) {
-        Company::write(&self.path(&format!(".claude/sessions/{pid}.json")), &record.to_string());
+    fn record(&self, pid: u32, record: &SessionRecord) {
+        let record = serde_json::to_string(record).unwrap_or_else(|e| panic!("{e}"));
+        Company::write(&self.path(&format!(".claude/sessions/{pid}.json")), &record);
     }
 
     /// The developer's conversation, ended `ago` by a person's stop.
@@ -124,7 +140,13 @@ impl Company {
 
     /// The developer's current conversation, holding `text`, and its record; the transcript's path.
     fn conversation(&self, text: &str) -> PathBuf {
-        self.record(1, &json!({"sessionId": CLAUDE, "hostSessionId": DEV, "updatedAt": 1}));
+        let record = SessionRecord {
+            session_id: Some(CLAUDE.to_owned()),
+            host_session_id: Some(DEV.to_owned()),
+            updated_at: Some(1),
+            ..SessionRecord::default()
+        };
+        self.record(1, &record);
         let transcript = self.path(&format!(".claude/projects/-dev/{CLAUDE}.jsonl"));
         Company::write(&transcript, text);
         transcript
@@ -133,14 +155,19 @@ impl Company {
     /// A person's stop `ago`: the marker Claude Code writes when a turn is cut, without its newline.
     fn marker(ago: Duration) -> String {
         let at = Timestamp::now() - SignedDuration::try_from(ago).unwrap_or_else(|e| panic!("{e}"));
-        json!({
-            "type": "user",
-            "uuid": "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9",
-            "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-            "isSidechain": false,
-            "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]},
-        })
-        .to_string()
+        let marker = Marker {
+            r#type: "user",
+            uuid: "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9",
+            timestamp: at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+            is_sidechain: false,
+            message: Said {
+                content: [Words {
+                    r#type: "text",
+                    text: "[Request interrupted by user]",
+                }],
+            },
+        };
+        serde_json::to_string(&marker).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// The manager's current conversation, one ordinary turn in a project folder of its own, and its record.
@@ -151,8 +178,7 @@ impl Company {
             updated_at: Some(1),
             ..SessionRecord::default()
         };
-        let record = serde_json::to_string(&record).unwrap_or_else(|e| panic!("{e}"));
-        Company::write(&self.path(".claude/sessions/2.json"), &record);
+        self.record(2, &record);
         Company::write(
             &self.path(&format!(".claude/projects/-mgr/{MANAGER_CLAUDE}.jsonl")),
             &format!("{TURN}\n"),
@@ -164,33 +190,57 @@ impl Company {
     fn claude(&self, env: &[(&str, &str)]) -> Running {
         let mut command = Command::new(std::env::current_exe().unwrap_or_else(|e| panic!("{e}")));
         command
-            .args([ASLEEP, "--exact", "--ignored"])
+            .args([ASLEEP, "--exact", "--ignored", "--nocapture"])
             .env_remove("CLAUDECODE")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null());
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
         for (name, value) in env {
             command.env(name, value);
         }
-        let child = command.spawn().unwrap_or_else(|e| panic!("{e}"));
+        let mut child = command.spawn().unwrap_or_else(|e| panic!("{e}"));
         let pid = child.id();
         let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
         // Until it runs past exec, the process shows this one's arguments and environment.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let started = loop {
-            match Pid(raw).read() {
-                Some(proc) if proc.env.is_some() && proc.argv.iter().any(|arg| arg == ASLEEP) => {
-                    break proc.start().started;
-                }
-                _ if Instant::now() > deadline => panic!("the claude {pid} shows no environment"),
-                _ => thread::sleep(Duration::from_millis(20)),
-            }
+        let said = child.stdout.take().unwrap_or_else(|| panic!("the claude's output"));
+        let runs = BufReader::new(said)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.ends_with(RUNS));
+        assert!(runs, "the claude {pid} ended before it ran");
+        let shown = Pid(raw).read().filter(|shown| shown.env.is_some());
+        let shown = shown.unwrap_or_else(|| panic!("the claude {pid} shows no environment"));
+        let record = SessionRecord {
+            pid: Some(raw),
+            proc_start: Some(shown.start().started),
+            session_id: Some(CLAUDE.to_owned()),
+            host_session_id: Some(DEV.to_owned()),
+            ..SessionRecord::default()
         };
-        self.record(
-            pid,
-            &json!({"pid": pid, "procStart": started, "sessionId": CLAUDE, "hostSessionId": DEV}),
-        );
+        self.record(pid, &record);
         Running(child)
     }
+}
+
+/// The line Claude Code writes in a transcript when a person cuts a turn.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Marker {
+    r#type: &'static str,
+    uuid: &'static str,
+    timestamp: String,
+    is_sidechain: bool,
+    message: Said,
+}
+
+#[derive(Serialize)]
+struct Said {
+    content: [Words; 1],
+}
+
+#[derive(Serialize)]
+struct Words {
+    r#type: &'static str,
+    text: &'static str,
 }
 
 /// A claude this test started, ended when dropped.
@@ -475,11 +525,12 @@ fn present_names_the_live_members_and_the_running_wakes() {
     assert_eq!(waking, Some([MANAGER.to_owned()].into()));
 }
 
-/// The claude [`Company::claude`] starts: it sleeps until the test ends it.
+/// The claude [`Company::claude`] starts: it says that it runs, then waits until the test ends it or is gone.
 #[test]
 #[ignore = "Company::claude runs it, with the environment its test names"]
 fn a_claude_asleep() {
-    thread::sleep(Duration::from_secs(30));
+    println!("{RUNS}");
+    io::copy(&mut io::stdin(), &mut io::sink()).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// The safeguard stops duty reads each member's current transcript under its name, the manager's too, and leaves out

@@ -25,7 +25,7 @@ use co_cli::cmd::update::{
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, SystemClock, Unwound, WATCHER};
+use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, Unwound, WATCHER};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
@@ -76,7 +76,7 @@ printf '{"reason":"compiler-artifact","package_id":"path+file:///r/co-cli#0.1.0"
 printf '{"reason":"compiler-artifact","package_id":"path+file:///r/co-gen#0.1.0","manifest_path":"/r/co-gen/Cargo.toml","target":{"kind":["bin"],"crate_types":["bin"],"name":"co-gen","src_path":"/r/co-gen/src/main.rs","edition":"2024","doc":true,"doctest":false,"test":true},%s,"features":[],"filenames":["%s"],"executable":"%s","fresh":false}\n' \
   "$profile" "$out/co-gen" "$out/co-gen"
 if [ -n "$MOVE" ] && [ "$(wc -l < "$BUILDS")" -eq 1 ]; then
-  echo moved > lib.rs && git -c user.name=t -c user.email=t@t commit -qam moved &&
+  echo moved > lib.rs && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam moved &&
     git update-ref refs/remotes/origin/main HEAD
 fi
 [ -z "$FAIL" ]
@@ -227,21 +227,7 @@ impl Checkout {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .env_clear()
-            .envs(&self.env.0)
-            .output()
-            .expect("git runs");
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).expect("git's output").trim().to_owned()
+        self.root.run(args)
     }
 
     /// Commits `text` as build/rust's one file: the tree it makes.
@@ -461,13 +447,18 @@ impl Fails for Tree {
     }
 }
 
+/// The commit `text` names.
+fn sha(text: &str) -> Sha {
+    text.parse().expect("a sha")
+}
+
 /// A run of the checks of `rev` on its repository's main that ended in success.
 fn checked(rev: &str) -> ActionsRun {
     ActionsRun {
         path: ".github/workflows/ci.yml".to_owned(),
         head_repo: PROGRAM_REPOSITORY.to_owned(),
         head_branch: "main".to_owned(),
-        head_sha: rev.to_owned(),
+        head_sha: sha(rev),
         status: "completed".to_owned(),
         conclusion: Some(Conclusion::Success),
         event: "push".to_owned(),
@@ -703,9 +694,9 @@ impl Squashed {
     /// GitHub names a request of head `head` against `base` for the commit.
     fn request(&mut self, head: &str, base: &str) {
         let merged = Merged {
-            commit: self.rev.clone(),
+            commit: sha(&self.rev),
             base: base.to_owned(),
-            head_sha: head.to_owned(),
+            head_sha: sha(head),
         };
         self.github.merged_as.insert(self.rev.clone(), vec![merged]);
     }
@@ -816,7 +807,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
         }),
         ("no request", unproven, |s| s.github.merged_as.clear()),
         ("another request's merge", unproven, |s| {
-            let before = s.before.clone();
+            let before = sha(&s.before);
             s.github
                 .merged_as
                 .values_mut()
@@ -834,7 +825,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
             *s.runs(&head) = runs
                 .into_iter()
                 .map(|r| ActionsRun {
-                    head_sha: head.clone(),
+                    head_sha: sha(&head),
                     ..r
                 })
                 .collect();
@@ -848,7 +839,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
             *s.runs(&head) = runs
                 .into_iter()
                 .map(|r| ActionsRun {
-                    head_sha: head.clone(),
+                    head_sha: sha(&head),
                     ..r
                 })
                 .collect();

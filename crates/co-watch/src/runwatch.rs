@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PyLines, PythonText, pattern};
+use co_core::{MANAGER, PyLines, PythonText, Repo, pattern};
 use co_github::github::GitHub;
 use co_github::{Annotation, Conclusion, GitHubError, Job, WorkflowRun};
 use jiff::Timestamp;
@@ -49,8 +49,8 @@ static DIGITS: LazyLock<Regex> = pattern!(r"\d+");
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Watched {
-    /// `owner/name`.
-    pub repo: String,
+    /// The repository.
+    pub repo: Repo,
     /// The workflow files, by file name.
     pub workflows: Vec<String>,
     /// The event whose runs are read, such as `schedule`.
@@ -101,7 +101,7 @@ pub enum RunsFileError {
         /// The file.
         path: PathBuf,
         /// The row's repository.
-        repo: String,
+        repo: Repo,
     },
 }
 
@@ -280,13 +280,13 @@ pub struct RunsTold {
     /// Each run attempt counted as told, by workflow and event: a held row's every completed run, another row's
     /// failed ones.
     #[serde(default)]
-    pub runs: BTreeMap<String, BTreeMap<RunKey, BTreeSet<Attempt>>>,
+    pub runs: BTreeMap<Repo, BTreeMap<RunKey, BTreeSet<Attempt>>>,
     /// The start of the run whose billing block was last asked about; none once a later run succeeded.
     #[serde(default)]
-    pub asked: BTreeMap<String, Start>,
+    pub asked: BTreeMap<Repo, Start>,
     /// The alert a held row last told, by workflow and event.
     #[serde(default)]
-    pub alerts: BTreeMap<String, BTreeMap<RunKey, Held>>,
+    pub alerts: BTreeMap<Repo, BTreeMap<RunKey, Held>>,
 }
 
 /// The GitHub reads a run watch makes.
@@ -294,24 +294,24 @@ pub trait RunReads {
     /// The newest runs of a workflow file that `event` started, on `branch` where named, newest first.
     fn runs(
         &self,
-        repo: &str,
+        repo: &Repo,
         workflow: &str,
         event: &str,
         branch: Option<&str>,
     ) -> Result<Vec<WorkflowRun>, GitHubError>;
     /// The jobs of a run's latest attempt.
-    fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>, GitHubError>;
+    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<Job>, GitHubError>;
     /// The annotations of a job's check run.
-    fn annotations(&self, repo: &str, job: u64) -> Result<Vec<Annotation>, GitHubError>;
+    fn annotations(&self, repo: &Repo, job: u64) -> Result<Vec<Annotation>, GitHubError>;
     /// A job's log, each line led by its timestamp.
-    fn job_log(&self, repo: &str, job: u64) -> Result<String, GitHubError>;
+    fn job_log(&self, repo: &Repo, job: u64) -> Result<String, GitHubError>;
 }
 
 /// GitHub shared with the daemon's other readers, through its `gh`.
 impl<G: GitHub + ?Sized> RunReads for Arc<G> {
     fn runs(
         &self,
-        repo: &str,
+        repo: &Repo,
         workflow: &str,
         event: &str,
         branch: Option<&str>,
@@ -319,15 +319,15 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
         GitHub::runs(&**self, repo, workflow, event, branch)
     }
 
-    fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>, GitHubError> {
+    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<Job>, GitHubError> {
         GitHub::run_jobs(&**self, repo, run)
     }
 
-    fn annotations(&self, repo: &str, job: u64) -> Result<Vec<Annotation>, GitHubError> {
+    fn annotations(&self, repo: &Repo, job: u64) -> Result<Vec<Annotation>, GitHubError> {
         GitHub::annotations(&**self, repo, job)
     }
 
-    fn job_log(&self, repo: &str, job: u64) -> Result<String, GitHubError> {
+    fn job_log(&self, repo: &Repo, job: u64) -> Result<String, GitHubError> {
         GitHub::job_log(&**self, repo, job)
     }
 }
@@ -702,21 +702,21 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
             told.asked.insert(watched.repo.clone(), read.asked);
             told.alerts.entry(watched.repo.clone()).or_default().extend(read.alerts);
         }
-        let mut named: BTreeMap<&str, BTreeSet<RunKey>> = BTreeMap::new();
+        let mut named: BTreeMap<&Repo, BTreeSet<RunKey>> = BTreeMap::new();
         for watched in &self.rows {
             named
                 .entry(&watched.repo)
                 .or_default()
                 .extend(watched.workflows.iter().map(|workflow| watched.key(workflow)));
         }
-        told.runs.retain(|repo, _| named.contains_key(repo.as_str()));
-        told.asked.retain(|repo, _| named.contains_key(repo.as_str()));
-        told.alerts.retain(|repo, _| named.contains_key(repo.as_str()));
+        told.runs.retain(|repo, _| named.contains_key(repo));
+        told.asked.retain(|repo, _| named.contains_key(repo));
+        told.alerts.retain(|repo, _| named.contains_key(repo));
         for (repo, keys) in &mut told.runs {
-            keys.retain(|key, _| named.get(repo.as_str()).is_some_and(|named| named.contains(key)));
+            keys.retain(|key, _| named.get(repo).is_some_and(|named| named.contains(key)));
         }
         for (repo, keys) in &mut told.alerts {
-            keys.retain(|key, _| named.get(repo.as_str()).is_some_and(|named| named.contains(key)));
+            keys.retain(|key, _| named.get(repo).is_some_and(|named| named.contains(key)));
         }
         Ok(tells)
     }

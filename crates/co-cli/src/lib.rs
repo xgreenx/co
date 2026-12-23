@@ -350,6 +350,11 @@ impl<'a> Company<'a> {
         &self.build
     }
 
+    /// The clock the company's time and its store's are told by.
+    pub(crate) fn clock(&self) -> Arc<dyn Clock + Send + Sync> {
+        Arc::clone(&self.clock)
+    }
+
     /// Now.
     pub fn now(&self) -> Timestamp {
         self.clock.now()
@@ -362,9 +367,14 @@ impl<'a> Company<'a> {
         }
         let home = match self.var("HOME") {
             Some(home) => Home::at(home),
-            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?,
+            None => Company::user_home()?,
         };
         Ok(self.home.get_or_init(|| home))
+    }
+
+    /// The home the user database names, whatever `HOME` says.
+    pub(crate) fn user_home() -> Result<Home, Refusal> {
+        Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))
     }
 
     /// The main checkout, whose `.tasks` is the company's store: found once per call.
@@ -418,7 +428,7 @@ impl<'a> Company<'a> {
         let session = match self.copy()? {
             Some(_) => Session::from_env(self.env, None),
             None => {
-                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+                let user = Company::user_home()?;
                 Session::of_process(&user)
             }
         }
@@ -432,7 +442,7 @@ impl<'a> Company<'a> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+        let user = Company::user_home()?;
         Ok(SessionRecords(user.claude_sessions()).conversation(&Pid::own().ancestors()))
     }
 
@@ -446,13 +456,13 @@ impl<'a> Company<'a> {
             .to_owned())
     }
 
-    /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation, as
-    /// Python's `process.RECORDS` reads them: `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a
-    /// command cannot redirect by setting `HOME`.
+    /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation:
+    /// `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a command cannot redirect by setting
+    /// `HOME`.
     pub fn records_home(&self) -> Result<Home, Refusal> {
         match self.copy()? {
             Some(_) => Ok(self.home()?.clone()),
-            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}"))),
+            None => Company::user_home(),
         }
     }
 
@@ -558,8 +568,8 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Runs the command: the exit code it ended with (`co wait` exits 2 on a timeout, `fenced run` its child's
-    /// code), or 1 with `co: <why>` on standard error when co refused it.
+    /// Runs the command: the exit code it ended with (`co msg wait` exits 2 on a timeout), or 1 with `co: <why>` on
+    /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         let env = Env::current();
         let mut out = io::stdout();

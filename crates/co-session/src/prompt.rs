@@ -141,7 +141,7 @@ impl Unparsed {
     }
 
     /// Dates a line without a time of its own by the nearest line before it that is an entry with one, read
-    /// backwards from the line in `transcript`, its open file, as co's Python `_written_at` dates it.
+    /// backwards from the line in `transcript`, its open file.
     pub(crate) fn date(&mut self, transcript: &File) -> io::Result<()> {
         if self.own.is_some() {
             return Ok(());

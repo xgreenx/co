@@ -2,7 +2,7 @@
 //! logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a park
 //! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -78,7 +78,7 @@ fn directory() -> Directory {
 struct Fixed(Reach);
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         Ok(self.0.clone())
     }
 }
@@ -179,7 +179,6 @@ impl Desk {
         let room = Arc::new(Room::of(mailroom));
         let staff: Arc<dyn Staff> = Arc::new(Fixed(Reach {
             directory: Arc::new(directory()),
-            paused: BTreeMap::new(),
         }));
         let clock = Arc::new(Hands(Mutex::new(start())));
         let deliveries = Deliveries::open(folder.path().join(Deliveries::FILE), folder.path().join("projects"));

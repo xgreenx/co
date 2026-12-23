@@ -2,8 +2,8 @@
 //! other field is skipped unread, so no title, body, branch name or login leaves the listener.
 
 use crate::event::GitHubEvent;
-use crate::hook::delivery::{Delivery, Kind, Sha};
-use co_core::Repo;
+use crate::hook::delivery::{Delivery, Kind};
+use co_core::{Repo, Sha};
 use serde::Deserialize;
 
 /// The fields of a delivery's JSON body the listener reads.

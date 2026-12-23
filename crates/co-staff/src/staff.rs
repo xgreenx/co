@@ -3,11 +3,10 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves;
-use co_core::{Limit, Paused, SessionRecords, StaffLimits, StaffList, StaffRoute, StaffRow, Wakes};
+use co_core::{Limit, SessionRecords, StaffLimits, StaffList, StaffRoute, StaffRow, Wakes};
 use co_messages::messages::room::Room;
 use co_store::roster::{CLAUDE, Member, Roster, RosterError};
 use co_store::store::Store;
-use jiff::Timestamp;
 
 use crate::harness::Launchers;
 
@@ -47,19 +46,16 @@ impl Standings {
             .zip(unread)
             .map(|(member, unread)| {
                 let woke = self.wakes.woken_at(&member.session);
-                let pause = roster.paused.get(&member.name);
                 let off = self.limits.off(&member.name).is_some();
-                let state = match pause {
-                    _ if off => "off".to_owned(),
-                    Some(pause) => format!(
-                        "paused until {} UTC",
-                        Timestamp::from(pause.until).strftime("%Y-%m-%d %H:%M")
-                    ),
-                    None if member.harness != CLAUDE => self.launchers.state(&member.name).to_owned(),
-                    None => sessions
+                let state = if off {
+                    "off".to_owned()
+                } else if member.harness != CLAUDE {
+                    self.launchers.state(&member.name).to_owned()
+                } else {
+                    sessions
                         .presence(&member.session, |r| r.alive(), woke.is_some())
                         .as_str()
-                        .to_owned(),
+                        .to_owned()
                 };
                 StaffRow {
                     session: member.session.clone(),
@@ -68,10 +64,6 @@ impl Standings {
                     hired: member.hired.to_string(),
                     state,
                     unread: if off { 0 } else { unread },
-                    paused: pause.map(|pause| Paused {
-                        until: pause.until.to_string(),
-                        reason: pause.reason.clone(),
-                    }),
                     woke: woke.map(|at| at.to_string()),
                     limits: self.limits.of(&member.name).map(Limit::to_string).collect(),
                 }

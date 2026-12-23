@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{CommandRunner, pattern};
+use co_core::{CommandRunner, Repo, Sha, pattern};
 use co_github::{GitHub, ListedPr, PrState};
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
@@ -65,7 +65,7 @@ impl SessionBrowser<'_> {
             served: pods.served(DEPLOYMENT),
             images: repository.images(),
             base_prs: self.base_prs(),
-            source: self.place.repository.as_str(),
+            source: &self.place.repository,
             github: self.github,
         };
         Report(vec![
@@ -89,7 +89,7 @@ impl SessionBrowser<'_> {
 
     /// Dependabot's PRs that move the base image, oldest first.
     fn base_prs(self) -> Result<Vec<ListedPr>, Unread> {
-        let mut prs = self.github.newest_prs(self.place.repository.as_str())?;
+        let mut prs = self.github.newest_prs(&self.place.repository)?;
         prs.retain(|pr| pr.author.same(DEPENDABOT) && pr.files.iter().any(|path| path == BASE));
         prs.sort_by_key(|pr| pr.opened);
         Ok(prs)
@@ -106,7 +106,7 @@ struct Seen<'a> {
     /// The base PRs, oldest first.
     base_prs: Result<Vec<ListedPr>, Unread>,
     /// The repository that builds the image.
-    source: &'a str,
+    source: &'a Repo,
     github: &'a dyn GitHub,
 }
 
@@ -144,7 +144,7 @@ impl Seen<'_> {
             };
             let commit = self.served_commit()?;
             let served = self
-                .built(commit)?
+                .built(&commit)?
                 .ok_or_else(|| Unread::new(format!("the build at {commit} prints no Chrome")))?;
             return Ok(match brought <= served {
                 true => CURRENT.to_owned(),
@@ -164,7 +164,7 @@ impl Seen<'_> {
     }
 
     /// The commit the pods' image was built at: ECR tags each image with it.
-    fn served_commit(&self) -> Result<&str, Unread> {
+    fn served_commit(&self) -> Result<Sha, Unread> {
         let served = self.served()?;
         let tags: Vec<&String> = self
             .images()?
@@ -173,13 +173,15 @@ impl Seen<'_> {
             .flat_map(|image| &image.tags)
             .collect();
         match tags[..] {
-            [commit] => Ok(commit),
+            [tag] => tag
+                .parse()
+                .map_err(|e| Unread::new(format!("the tag {tag} of {served} in ECR: {e}"))),
             _ => Err(Unread::new(format!("{served} has {} tags in ECR", tags.len()))),
         }
     }
 
     /// The Chrome of the image built at `commit`, as its newest completed run prints it; none when it prints none.
-    fn built(&self, commit: &str) -> Result<Option<Chrome>, Unread> {
+    fn built(&self, commit: &Sha) -> Result<Option<Chrome>, Unread> {
         let run = self
             .github
             .head_runs(self.source, commit)?

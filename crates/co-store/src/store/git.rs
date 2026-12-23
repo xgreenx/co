@@ -11,7 +11,7 @@ use co_core::{Command, CommandRunner, Done, Env, RunError};
 pub(super) const DEADLINE: Duration = Duration::from_secs(60);
 
 /// What every git of the store runs with.
-const SETTINGS: [&str; 16] = [
+const SETTINGS: [&str; 18] = [
     // The repository's own settings by which git takes a changed file for an unchanged one.
     "-c",
     "core.fsmonitor=false",
@@ -28,6 +28,9 @@ const SETTINGS: [&str; 16] = [
     // The clone's hooks would edit a write after its check, or wait for the lock it holds.
     "-c",
     "core.hooksPath=/dev/null",
+    // A signature asks a person for their key, and the write would hold the store until they answer.
+    "-c",
+    "commit.gpgsign=false",
     // A path is that path, not a pattern.
     "--literal-pathspecs",
     // Upkeep is the publisher's: one that git starts by itself runs on in the background with the store lock.

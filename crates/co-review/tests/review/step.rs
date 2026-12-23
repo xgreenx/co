@@ -1,4 +1,4 @@
-//! test_task.py's Steps and Agreement: `co route` writes a task's route at triage, and `co step` moves it one step
+//! `co route` writes a task's route at triage, and `co step` moves it one step
 //! along that route; the manager alone closes it, recording each member who has not said what it learned.
 
 use std::collections::BTreeSet;
@@ -26,7 +26,7 @@ impl Desk {
     }
 }
 
-/// test_triage_needs_route.
+/// Triage needs route.
 #[test]
 fn triage_needs_a_route() -> Outcome {
     let desk = Desk::open()?;
@@ -39,7 +39,7 @@ fn triage_needs_a_route() -> Outcome {
     Ok(())
 }
 
-/// test_route_only_at_triage.
+/// Route only at triage.
 #[test]
 fn the_route_is_written_only_at_triage() -> Outcome {
     let desk = Desk::open()?;
@@ -54,7 +54,7 @@ fn the_route_is_written_only_at_triage() -> Outcome {
     Ok(())
 }
 
-/// test_no_skipping.
+/// No skipping.
 #[test]
 fn no_step_is_skipped() -> Outcome {
     let desk = Desk::open()?;
@@ -65,7 +65,7 @@ fn no_step_is_skipped() -> Outcome {
     Ok(())
 }
 
-/// test_discovery_route_walks_every_step.
+/// Discovery route walks every step.
 #[test]
 fn the_discovery_route_walks_every_step() -> Outcome {
     let desk = Desk::open()?;
@@ -85,7 +85,7 @@ fn the_discovery_route_walks_every_step() -> Outcome {
     Ok(())
 }
 
-/// test_only_the_manager_closes.
+/// Only the manager closes.
 #[test]
 fn only_the_manager_closes() -> Outcome {
     let desk = Desk::open()?;
@@ -132,7 +132,7 @@ fn done_records_each_member_who_has_not_said_what_it_learned() -> Outcome {
     Ok(())
 }
 
-/// test_the_manager_closes_a_stopped_task_from_any_step. Break: record who owes an answer on a `stopped:` close too, and
+/// The manager closes a stopped task from any step. Break: record who owes an answer on a `stopped:` close too, and
 /// a member who left is asked.
 #[test]
 fn the_manager_closes_a_stopped_task_from_any_step_and_nobody_is_asked() -> Outcome {
@@ -177,7 +177,7 @@ fn the_manager_closes_a_stopped_task_from_any_step_and_nobody_is_asked() -> Outc
     Ok(())
 }
 
-/// test_done_needs_blockers_resolved; a finished task closed early records who has not said what it learned.
+/// Done needs its blockers resolved; a finished task closed early records who has not said what it learned.
 #[test]
 fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_who_owes_an_answer() -> Outcome {
     let desk = Desk::open()?;
@@ -213,7 +213,7 @@ fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_who_owes
     Ok(())
 }
 
-/// Agreement's test_execution_waits_for_agree_roles.
+/// Execution waits for the roles that agree.
 #[test]
 fn execution_waits_for_the_roles_the_route_asks_to_agree() -> Outcome {
     let desk = Desk::open()?;
@@ -246,7 +246,7 @@ fn execution_waits_for_the_roles_the_route_asks_to_agree() -> Outcome {
     Ok(())
 }
 
-/// test_the_manager_replaces_the_route_co_wrote: a task co routed `auto:` when a PR linked before triage takes the
+/// A task co routed `auto:` when a PR linked before triage takes the
 /// manager's route at execution, which keeps the step and is then the manager's own; a second route is refused.
 #[test]
 fn the_manager_replaces_the_route_co_wrote_before_learning_once() -> Outcome {

@@ -228,6 +228,25 @@ impl Table {
         Some(format!("{} {verb}", last.program))
     }
 
+    /// The step a battery with `percent` left is at, the lowest one of a live rule not under it, with that rule's line.
+    /// A battery that gives no percent is at the highest step.
+    pub fn at_battery(&self, percent: Option<u8>) -> Option<(u8, &str)> {
+        let steps = self
+            .live()
+            .flat_map(|(rule, line)| rule.steps().map(move |step| (step, line)));
+        match percent {
+            Some(percent) => steps.filter(|(step, _)| *step >= percent).min_by_key(|(step, _)| *step),
+            None => steps.max_by_key(|(step, _)| *step),
+        }
+    }
+
+    /// The line of the first live rule for power that is back.
+    pub fn power_back(&self) -> Option<&str> {
+        self.live()
+            .find(|(rule, _)| rule.when.iter().any(|when| matches!(when, Trigger::PowerBack)))
+            .map(|(_, line)| line)
+    }
+
     /// The line of the first live rule that `reply` fires, with what fired it.
     pub fn owed_on(&self, reply: &str) -> Option<String> {
         let bare = BareNumber::of(reply)?;
@@ -323,6 +342,18 @@ impl Rule {
         its_tool && self.when.iter().any(|trigger| trigger.fires_on(event))
     }
 
+    /// The percents of the battery it speaks at.
+    fn steps(&self) -> impl Iterator<Item = u8> {
+        self.when
+            .iter()
+            .filter_map(|when| match when {
+                Trigger::Battery(steps) => Some(steps),
+                _ => None,
+            })
+            .flatten()
+            .copied()
+    }
+
     /// The rule's fire at `event`.
     fn fire(&self, event: &Event) -> Fire {
         let (line, delivered) = match event {
@@ -368,6 +399,11 @@ pub enum Trigger {
     HiddenExit(Vec<Checked>),
     /// A reply to a person that names a pull request without its link.
     BareNumber,
+    /// The Mac's battery, without power, down to one of these percents. A replay does not know it, so it never fires
+    /// there.
+    Battery(Vec<u8>),
+    /// Power that is back, for a conversation told of the battery. It never fires in a replay.
+    PowerBack,
 }
 
 impl Trigger {

@@ -399,7 +399,7 @@ fn run(from: &str, status: &str, conclusion: &str, attempt: u64) -> ActionsRun {
         path: ".github/workflows/release.yml".into(),
         head_repo: REPO.into(),
         head_branch: from.into(),
-        head_sha: MERGE.into(),
+        head_sha: MERGE.parse().expect("a sha"),
         status: status.into(),
         conclusion: conclusion.parse().ok(),
         event: "release".into(),

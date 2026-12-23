@@ -286,7 +286,7 @@ impl Proposal<'_> {
         let main = company.main_checkout()?;
         let real = company.env().clone().real();
         let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-        let github = Gh::new(tool("gh"), tool("git"));
+        let github = Gh::new(tool("gh"));
         let docs = company.build().path().join("..").join("docs").join("decisions.md");
         let rulings = fs::read_to_string(&docs).map_err(|e| refused("docs/decisions.md", &e))?;
         let roles: Vec<String> = Catalog::load(company.build())

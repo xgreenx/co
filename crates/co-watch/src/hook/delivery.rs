@@ -1,4 +1,4 @@
-//! What a GitHub delivery names, each parsed into its type: the event's kind, the delivery's id and a commit.
+//! What a GitHub delivery names, each parsed into its type: the event's kind and the delivery's id.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -122,47 +122,5 @@ impl TryFrom<String> for Delivery {
 impl From<Delivery> for String {
     fn from(delivery: Delivery) -> String {
         delivery.0
-    }
-}
-
-/// A commit's full sha: 40 hex digits, lowercase.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct Sha(String);
-
-/// A text that is not 40 hex digits.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("not a commit sha: 40 hex digits")]
-pub struct NotASha;
-
-impl FromStr for Sha {
-    type Err = NotASha;
-
-    fn from_str(sha: &str) -> Result<Sha, NotASha> {
-        if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
-            Ok(Sha(sha.to_ascii_lowercase()))
-        } else {
-            Err(NotASha)
-        }
-    }
-}
-
-impl fmt::Display for Sha {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl TryFrom<String> for Sha {
-    type Error = NotASha;
-
-    fn try_from(sha: String) -> Result<Sha, NotASha> {
-        sha.parse()
-    }
-}
-
-impl From<Sha> for String {
-    fn from(sha: Sha) -> String {
-        sha.0
     }
 }

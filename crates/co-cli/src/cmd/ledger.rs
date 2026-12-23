@@ -130,7 +130,7 @@ const TASK_FILES: [TaskFile; 4] = [
     TaskFile::Questions,
 ];
 
-/// Python's messages log, which `recall --all` reads before the daemon's mail; nothing writes it now.
+/// The store's own messages, older than the daemon's log, which `recall --all` reads before it; nothing writes them.
 const MESSAGES: &str = "messages";
 
 /// How many records a search prints, best first.
@@ -215,7 +215,7 @@ impl Command for LedgerArgs {
                     .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
                 let real = company.env().clone().real();
                 let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-                needs.run(&office, &Gh::new(tool("gh"), tool("git")))?
+                needs.run(&office, &Gh::new(tool("gh")))?
             }
             LedgerArgs::Remind(remind) => remind.run(&office)?,
             LedgerArgs::Note(note) => note.run(&office)?,
@@ -288,7 +288,7 @@ impl Office<'_> {
     }
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
-    /// meetings, then with `mail` the messages, Python's log and then each of `mail` the log does not hold, and each
+    /// meetings, then with `mail` the messages, the store's own and then each of `mail` it does not hold, and each
     /// task's review threads; and each task's title.
     fn units(&self, mail: Option<&[Received]>) -> Result<(Vec<Unit>, BTreeMap<String, String>), LedgerError> {
         let tasks: Vec<String> = self

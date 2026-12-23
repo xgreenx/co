@@ -1,5 +1,4 @@
-//! test_task.py's assign cases: the manager gives a session a role on a task, and each refusal Python's `assign`
-//! gives writes nothing.
+//! `co assign`: the manager gives a session a role on a task, and a refusal writes nothing.
 
 use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, TEAM_LEAD};
 use co_fixtures::tasks::REPO;
@@ -62,20 +61,20 @@ fn a_session_name_or_role_out_of_form_is_refused() -> Outcome {
         manager()
             .assign(&assignment(&desk, TEAM_LEAD, "lead", "lead-x"))
             .refused(),
-        "'lead' is no session id: a local_… id from the desktop app or a headless Claude session's id"
+        "\"lead\" is no session id: a local_… id from the desktop app or a headless Claude session's id"
     );
     assert_eq!(
         manager()
             .assign(&assignment(&desk, TEAM_LEAD, "local_lead", "Lead X"))
             .refused(),
-        "session name 'Lead X': lowercase letters, digits and dashes, as in the sidebar"
+        "session name \"Lead X\": lowercase letters, digits and dashes, as in the sidebar"
     );
     for role in ["manager", "boss"] {
         let refused = manager()
             .assign(&assignment(&desk, role, "local_lead", "lead-x"))
             .refused();
         assert!(
-            refused.starts_with(&format!("no assignable role '{role}'; roles: ['architect', ")),
+            refused.starts_with(&format!("no assignable role {role:?}; roles: [\"architect\", ")),
             "{refused}"
         );
         assert!(!refused.contains("'manager',"), "{refused}");
@@ -130,14 +129,14 @@ fn a_peer_developer_is_bound_to_an_author_by_name() -> Outcome {
         "--reviews binds a peer developer to a member of {} that links PRs, by name; ",
         desk.task
     );
-    let linking = "['dry-architect', 'dry-developer', 'dry-peer', 'dry-security-auditor']";
+    let linking = r#"["dry-architect", "dry-developer", "dry-peer", "dry-security-auditor"]"#;
     assert_eq!(
         desk.co("manager").assign(&peer(DEVELOPER, "dry-team-lead")).refused(),
-        format!("{none}'dry-team-lead' is none of {linking}")
+        format!("{none}\"dry-team-lead\" is none of {linking}")
     );
     assert_eq!(
         desk.co("manager").assign(&peer(ARCHITECT, "dry-developer")).refused(),
-        format!("{none}'dry-developer' is none of {linking}")
+        format!("{none}\"dry-developer\" is none of {linking}")
     );
     let task = desk.co("manager").assign(&peer(DEVELOPER, "dry-developer"))?;
     assert_eq!(
