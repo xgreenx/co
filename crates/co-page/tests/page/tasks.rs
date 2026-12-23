@@ -112,7 +112,7 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
 }
 
 /// The placed tasks come first; a closed one is missing, and one without a plan is neither empty nor full. Break: list
-/// the closed task, or answer 0 of 0.
+/// the closed task, answer 0 of 0, or take the first event's time for the last one's.
 #[test]
 fn the_open_tasks_come_by_orbit() {
     let page = Page::open();
@@ -127,6 +127,8 @@ fn the_open_tasks_come_by_orbit() {
     let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
     assert_eq!(ids, ["T-0003", "T-0001"]);
     assert!(tasks.iter().all(|task| task.filled.is_none() && task.goal.is_none()));
+    let last: Vec<_> = tasks.iter().map(|task| task.last).collect();
+    assert_eq!(last, [at(1), at(0)]);
 }
 
 /// Break: count the pause from its second word, or answer a task nobody set as one whose merges need the owner.
