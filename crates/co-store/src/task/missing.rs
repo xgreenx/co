@@ -1,4 +1,5 @@
-//! The reviews a pull request still needs, counted one way for its merge and for every notice.
+//! The reviews a pull request still needs, counted one way for its merge and for the notice of approved
+//! requests.
 
 use std::iter;
 
