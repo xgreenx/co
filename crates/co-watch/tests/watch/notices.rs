@@ -403,6 +403,11 @@ impl FromSocket for Notices {
 
 /// A `kind` event on `number` of the task's repo, as the listener hands it on.
 fn event_on(kind: Kind, number: Option<u64>) -> Box<RawValue> {
+    event_as(kind, number, false)
+}
+
+/// A `kind` event on `number` of the task's repo, its CI `going` on or ended.
+fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
     let event = GitHubEvent {
         delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
         kind,
@@ -410,6 +415,7 @@ fn event_on(kind: Kind, number: Option<u64>) -> Box<RawValue> {
         number,
         head: None,
         outside: None,
+        going,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -426,6 +432,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
             posted: PostId::Comment(id),
             by,
         }),
+        going: false,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -439,6 +446,7 @@ fn run_ended(sha: &str) -> Box<RawValue> {
         number: None,
         head: Some(sha.parse().expect("a sha")),
         outside: None,
+        going: false,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -1840,6 +1848,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         number: Some(20),
         head: None,
         outside: None,
+        going: false,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -2724,10 +2733,29 @@ fn passed_ci_is_told_in_a_riding_notice() {
     };
     let watched = Watched::of(github);
 
-    watched.event(Kind::WorkflowRun, Some(9));
+    watched.event(Kind::CheckSuite, Some(9));
 
     let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
     assert_eq!(watched.next(), ("local_developer".to_owned(), passed, Wake::Ride));
+}
+
+/// Each read of a PR's checks takes from GitHub's hourly limit. Break: take every event of a run as news of CI, and the
+/// checks are read at each start of a job.
+#[test]
+fn ci_that_goes_on_reads_no_checks() {
+    let watched = Watched::of(FakeGitHub {
+        ci: [(URL.to_owned(), ci(RollupState::Failure, &["test"]))].into(),
+        ..open_at(HEAD)
+    });
+    for kind in [Kind::CheckSuite, Kind::CheckRun, Kind::WorkflowRun] {
+        assert_eq!(watched.ask(&event_as(kind, Some(9), true)), Reply::Answer(()));
+    }
+    watched.event(Kind::WorkflowRun, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed(), "the red CI is told to nobody yet");
+    watched.event(Kind::CheckSuite, Some(9));
+    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    assert_eq!(watched.next(), watched.to_developer(red));
 }
 
 #[test]
@@ -3327,7 +3355,9 @@ fn after(folder: &TempDir, items: &[Record], event: Option<(Kind, u64)>, github:
     });
     let watched = Watched::settling(github, false, |_, _| {}, settles);
     if let Some((kind, number)) = event {
-        watched.event(kind, Some(number));
+        // An approval has a run go on, and only a run's own events may.
+        let going = kind == Kind::WorkflowRun;
+        assert_eq!(watched.ask(&event_as(kind, Some(number), going)), Reply::Answer(()));
     }
     // One worker takes news in order, and no start tells a review: PR 9's told means the start's reads and the event
     // before are done.
@@ -3387,8 +3417,8 @@ fn releasing(first: RunStand, then: RunStand) -> FakeGitHub {
     }
 }
 
-/// Break: queue no read of the listed runs at a `workflow_run`, and the mark stays after the approval; or leave them out
-/// of the start's read, and one approved while the daemon was down stays.
+/// Break: queue no read of the listed runs at a `workflow_run` that goes on, and the mark stays after the approval; or
+/// leave them out of the start's read, and one approved while the daemon was down stays.
 #[test]
 fn an_approved_run_leaves_the_list_at_the_next_webhook_or_start_and_its_end_wakes_the_manager() {
     let waits = RunStand {
@@ -3521,6 +3551,7 @@ impl Merges for Watched {
             number: Some(pr.number),
             head: None,
             outside: None,
+            going: false,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));

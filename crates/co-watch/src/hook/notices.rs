@@ -359,11 +359,15 @@ impl Notices {
     }
 
     /// Queues the news `event` may bring: of the PR it names, else, for a workflow's run alone, of its commit's runs;
-    /// and for any workflow's run, of the runs of its repository somebody waits on. One of a kind no notice follows
-    /// brings none.
+    /// and for any workflow's run, going on or ended, of the runs of its repository somebody waits on, since an approval
+    /// has a run go on. One of a kind no notice follows, or of CI that goes on, brings nothing else. A workflow's end is
+    /// no news of a PR: its suite's end is.
     fn take(&self, event: &GitHubEvent) -> Result<(), Full> {
         if event.kind == Kind::WorkflowRun {
             self.queue(event, Item::Awaited(event.repo.clone()))?;
+        }
+        if event.going {
+            return Ok(());
         }
         let repo = event.repo.clone();
         let news = match (News::of(event.kind), event.number, &event.head) {
@@ -375,7 +379,7 @@ impl Notices {
                 }
             }
             _ if event.kind == Kind::Issues => Item::Issues(repo),
-            (Some(News::Ci), None, Some(head)) if event.kind == Kind::WorkflowRun => Item::Runs(repo, head.clone()),
+            (None, None, Some(head)) if event.kind == Kind::WorkflowRun => Item::Runs(repo, head.clone()),
             _ => {
                 tracing::debug!(delivery = %event.delivery, kind = %event.kind, "co watch.github: no news to read");
                 return Ok(());
@@ -421,8 +425,8 @@ impl News {
             Kind::PullRequest => Some(News::Moved),
             Kind::PullRequestReview | Kind::PullRequestReviewComment => Some(News::Review),
             Kind::IssueComment => Some(News::Comment),
-            Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun => Some(News::Ci),
-            Kind::Issues | Kind::Push => None,
+            Kind::CheckSuite | Kind::CheckRun => Some(News::Ci),
+            Kind::WorkflowRun | Kind::Issues | Kind::Push => None,
         }
     }
 }
