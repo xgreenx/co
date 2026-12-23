@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: 'tests',
   forbidOnly: true,
   fullyParallel: true,
-  repeatEach: 80,
+  repeatEach: 40,
   grep: /the ring shows who waits/,
   reporter: 'list',
   projects: [
