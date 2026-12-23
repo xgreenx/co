@@ -120,14 +120,6 @@ pub enum ConfigError {
         /// Why.
         source: globset::Error,
     },
-    /// A list of roles a file holds twice.
-    #[error("{file} holds both `roles` and `{former}`, its former key: keep `roles`")]
-    Twice {
-        /// The file.
-        file: &'static str,
-        /// The former key.
-        former: &'static str,
-    },
     /// A name that would leave the folder it stands in.
     #[error("{place} {named:?} is no folder name")]
     NoFolder {
@@ -238,12 +230,7 @@ impl Build {
 
     /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        let reviews: Reviews = self.toml(REVIEWS)?;
-        let former = FormerKey {
-            file: REVIEWS,
-            key: "seats",
-        };
-        Ok(former.or(reviews.roles, reviews.seats)?.unwrap_or_default())
+        Ok(self.toml::<Reviews>(REVIEWS)?.roles)
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
@@ -440,33 +427,12 @@ impl Config {
     }
 }
 
-/// The key a file held its list of roles under before `roles`.
-pub(crate) struct FormerKey {
-    /// The file.
-    pub(crate) file: &'static str,
-    /// The key.
-    pub(crate) key: &'static str,
-}
-
-impl FormerKey {
-    /// The list `roles` holds, else the one under this key; refused when the file holds both.
-    pub(crate) fn or<T>(&self, roles: Option<T>, former: Option<T>) -> Result<Option<T>, ConfigError> {
-        match (roles, former) {
-            (Some(_), Some(_)) => Err(ConfigError::Twice {
-                file: self.file,
-                former: self.key,
-            }),
-            (roles, former) => Ok(roles.or(former)),
-        }
-    }
-}
-
 /// `reviews.toml`: the roles that review and the standing review task.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Reviews {
-    roles: Option<Vec<String>>,
-    /// The former key of `roles`.
-    seats: Option<Vec<String>>,
+    #[serde(default)]
+    roles: Vec<String>,
     #[serde(default)]
     task: String,
 }
