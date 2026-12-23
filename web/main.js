@@ -4,6 +4,8 @@ import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { bubbles } from './shapes/bubbles.js'
 import { follow, read } from './source.js'
+import { waiting } from './waiting.js'
+import { waits as waitsPage } from './waits.js'
 
 /** @import { Marks, Parts } from './answers.js' */
 
@@ -20,6 +22,7 @@ const AGAIN_MS = 5_000
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 const shape = bubbles(byId('shape'), open)
+const list = waitsPage(byId('waits'))
 
 /** @type {Parts} */
 let parts = {}
@@ -28,7 +31,7 @@ let marks
 
 function draw() {
   const { waits } = parts
-  const all = waits ? waits.items.length + waits.hidden : 0
+  const all = waiting(waits).length + (waits?.hidden ?? 0)
   byId('count').replaceChildren(
     ...(waits
       ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']
@@ -37,8 +40,27 @@ function draw() {
         : []),
     ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them not shown here`)] : []),
   )
+  const [first] = waiting(waits)
+  const link = /** @type {HTMLAnchorElement} */ (byId('first'))
+  link.href = first ? `#waits/${first.key}` : ''
+  link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
+  list.update(parts, named())
+  drawView()
   drawCard()
+}
+
+/** The question that the address names. */
+const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
+
+/** Shows the view that the address names, and the tasks where it names none. */
+function drawView() {
+  const onWaits = location.hash.startsWith('#waits')
+  byId('shape').hidden = onWaits
+  byId('waits').hidden = !onWaits
+  byId('first').hidden = onWaits || !waiting(parts.waits).length
+  byId('to-tasks').ariaCurrent = onWaits ? null : 'page'
+  byId('to-waits').ariaCurrent = onWaits ? 'page' : null
 }
 
 function drawCard() {
@@ -74,7 +96,12 @@ card.addEventListener('cancel', (event) => {
   close()
 })
 card.addEventListener('click', (event) => event.target === card && close())
-addEventListener('popstate', drawCard)
+addEventListener('popstate', () => {
+  drawView()
+  drawCard()
+  const key = named()
+  if (key) list.show(key)
+})
 
 /** @param {AbortSignal} signal */
 async function live(signal) {

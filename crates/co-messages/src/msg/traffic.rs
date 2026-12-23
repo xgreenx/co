@@ -1,21 +1,18 @@
 //! `msg.traffic`'s answer: each message judged by the page's judge, once for as long as the judge stays the same.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use co_core::{At, Clock, PageScreen, Refusal, Repo, Screens, TaskId};
+use co_core::daemon::Serves;
+use co_core::{At, Clock, CompanySession, MemberName, PageScreen, Refusal, Repo, Screens, TaskId};
 use co_store::roster::Directory;
 
-use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MessageId};
 use crate::members::Staff;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::record::Sent;
 use crate::messages::room::Room;
 use crate::traffic::{Moved, Moves, OpenAsk, Start, TrafficRoute, Waits};
-
-/// How many judged messages are kept: some days of them. Past it they are let go and judged again as asked.
-const KEPT: usize = 50_000;
 
 /// Where the daemon reads which repositories each task works in.
 pub trait Works: Send + Sync {
@@ -27,7 +24,7 @@ pub trait Works: Send + Sync {
 pub struct Carried {
     /// The messages.
     pub room: Arc<Room>,
-    /// Who manages, and each member's name.
+    /// Each member's name.
     pub staff: Arc<dyn Staff>,
     /// The tasks' repositories.
     pub works: Arc<dyn Works>,
@@ -39,10 +36,13 @@ pub struct Carried {
     pub judged: Mutex<Judged>,
 }
 
-/// The messages one judge has judged.
+/// The messages judged by one judge, with the tasks' repositories as they stood: a bare number names a pull request of
+/// one of them.
 #[derive(Default)]
 pub struct Judged {
     by: Option<Arc<PageScreen>>,
+    repos: BTreeMap<TaskId, Vec<Repo>>,
+    /// Those of the last answer's window and its open asks, and what they come after that was judged since.
     messages: HashMap<MessageId, Seen>,
 }
 
@@ -51,7 +51,7 @@ pub struct Judged {
 enum Seen {
     /// It names what the page never shows, or comes after one that does.
     Hidden,
-    /// It moves nobody: a notice, or a message whose sender has no name.
+    /// It moves nobody: a notice, or a message whose sender or recipients have no name.
     Quiet,
     /// It shows.
     Shown(Moved),
@@ -61,7 +61,7 @@ enum Seen {
 struct Judge<'j> {
     room: &'j Room,
     directory: &'j Directory,
-    repos: BTreeMap<TaskId, Vec<Repo>>,
+    repos: &'j BTreeMap<TaskId, Vec<Repo>>,
     screen: &'j PageScreen,
     messages: &'j mut HashMap<MessageId, Seen>,
 }
@@ -108,6 +108,16 @@ impl Judge<'_> {
         self.screen.names(texts.map(String::as_str), &repos)
     }
 
+    /// The name `text` is; none for a session's id, which a member without a name goes by in the log.
+    fn name(text: &str) -> Option<MemberName> {
+        text.parse().ok().filter(|_| text.parse::<CompanySession>().is_err())
+    }
+
+    /// The name of `member`, by its id; none where the staff knows none.
+    fn member(&self, member: &str) -> Option<MemberName> {
+        Self::name(self.directory.label(member))
+    }
+
     /// `sent` as the page shows it; none for one that moves nobody.
     fn moved(&self, sent: &Sent) -> Option<Moved> {
         if sent.notice {
@@ -118,12 +128,15 @@ impl Judge<'_> {
             _ if sent.asks_answer() => Kind::Ask,
             _ => Kind::Answer,
         };
-        let to = sent.to.iter().filter_map(|to| self.directory.label(to).parse().ok());
+        let to: Vec<MemberName> = sent.to.iter().filter_map(|to| self.member(to)).collect();
+        if to.is_empty() {
+            return None;
+        }
         Some(Moved {
             id: sent.id,
             at: sent.at,
-            from: sent.member()?,
-            to: to.collect(),
+            from: Self::name(sent.sender_name())?,
+            to,
             kind,
             re: sent.reply.or(sent.follows),
             task: TaskId::named_in(&sent.text).next(),
@@ -160,22 +173,28 @@ impl Open {
     }
 }
 
-impl Answer<TrafficRoute> for Carried {
-    /// Refused for anyone but a manager, and while the judge is not known.
-    fn answer(&self, asking: &Asking, start: Start) -> Result<Moves, Refusal> {
-        let directory = self.staff.reach()?.directory;
-        if !directory.is_manager(asking.member.as_str()) {
-            return Err(Refusal::new("the owner's page is a manager's to read"));
-        }
+impl Serves for Carried {
+    type Route = TrafficRoute;
+    type Error = Refusal;
+
+    /// Any caller of the socket gets the same: what must not show, the judge leaves out for each of them. Refused while
+    /// the judge is not known.
+    fn serve(&self, start: Start) -> Result<Moves, Refusal> {
         let screen = self.screens.screen()?;
+        let directory = self.staff.reach()?.directory;
+        let repos = self.works.repos()?;
         let now: At = self.clock.now().into();
         let window = now - TrafficRoute::WINDOW;
-        let (open, mut ids) = self.room.read(|mailroom| {
+        let (open, all, mut ids) = self.room.read(|mailroom| {
             let since = match start {
                 Start::Since(at) => at.max(window),
                 Start::After(_) => window,
             };
-            (Open::all(mailroom, now), mailroom.lately(since))
+            (
+                Open::all(mailroom, now),
+                mailroom.lately(window),
+                mailroom.lately(since),
+            )
         });
         if let Start::After(last) = start
             && let Some(at) = ids.iter().position(|id| *id == last)
@@ -185,26 +204,30 @@ impl Answer<TrafficRoute> for Carried {
 
         let mut judged = self.judged.lock().unwrap_or_else(PoisonError::into_inner);
         let same = judged.by.as_ref().is_some_and(|by| Arc::ptr_eq(by, &screen));
-        if !same || judged.messages.len() > KEPT {
+        if !same || judged.repos != repos {
             *judged = Judged {
                 by: Some(Arc::clone(&screen)),
+                repos,
                 messages: HashMap::new(),
             };
         }
+        let Judged { repos, messages, .. } = &mut *judged;
+        let asked: HashSet<MessageId> = open.iter().map(|ask| ask.id).chain(all).collect();
+        messages.retain(|id, _| asked.contains(id));
         let mut judge = Judge {
             room: &self.room,
             directory: &directory,
-            repos: self.works.repos()?,
+            repos,
             screen: &screen,
-            messages: &mut judged.messages,
+            messages,
         };
         let unread = |error: MailroomError| Refusal::new(format!("a message does not read: {error}"));
         let mut asks = Vec::new();
         for ask in open {
-            let Some(Seen::Shown(moved)) = judge.seen(ask.id).map_err(unread)? else {
+            let Some(to) = judge.member(&ask.to) else {
                 continue;
             };
-            let Ok(to) = directory.label(&ask.to).parse() else {
+            let Some(Seen::Shown(moved)) = judge.seen(ask.id).map_err(unread)? else {
                 continue;
             };
             asks.push(OpenAsk {
