@@ -178,20 +178,27 @@ pub struct MergeState {
     pub stacked_on: Option<PullRequestRef>,
     /// Whether its base is the repo's default branch.
     pub into_default: bool,
+    /// The merge methods its repo allows.
+    pub methods: MergeMethods,
 }
 
 /// The merge methods a repo's settings allow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MergeMethods {
-    /// `allow_rebase_merge`.
+    /// `rebaseMergeAllowed`.
     pub rebase: bool,
-    /// `allow_merge_commit`.
+    /// `mergeCommitAllowed`.
     pub merge: bool,
-    /// `allow_squash_merge`.
+    /// `squashMergeAllowed`.
     pub squash: bool,
 }
 
 impl MergeMethods {
+    /// Whether a rebase is the one method the repo allows.
+    pub fn rebase_alone(self) -> bool {
+        self.rebase && !self.merge && !self.squash
+    }
+
     /// How a PR lands where the company asks for `asked`: a squash or a merge commit only where the repo allows one; a
     /// rebase where it allows one and GitHub can rebase the branch, else a merge commit, else a squash. None where it
     /// allows none.

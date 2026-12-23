@@ -9,8 +9,8 @@ use co_core::{
     PrSettled, PrState, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
-use co_fixtures::github::{Batch, FakeGitHub};
-use co_github::{Carries, Carry, Known, MergeStatus, ReviewDecision};
+use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
+use co_github::{Carries, Carry, Known, MergeMethods, MergeStatus, ReviewDecision};
 use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
 use indexmap::IndexMap;
 
@@ -180,6 +180,7 @@ fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        methods: ALL_METHODS,
     }
 }
 
@@ -678,14 +679,28 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
 }
 
 #[test]
-fn an_approved_pr_github_cannot_rebase_is_its_authors() {
-    let unrebaseable = MergeState {
+fn an_approved_pr_github_cannot_rebase_is_its_authors_only_where_the_repo_rebases_alone() {
+    let unrebaseable = |methods| MergeState {
         rebaseable: false,
+        methods,
         ..state(MergeStatus::Clean, Some(ReviewDecision::Approved))
     };
-    let around = Around::merging(AtMerge::lead().at(unrebaseable));
+    let with_squash = MergeMethods {
+        merge: false,
+        ..ALL_METHODS
+    };
+    let rebase_alone = MergeMethods {
+        squash: false,
+        ..with_squash
+    };
+    let around = Around::merging(AtMerge::lead().at(unrebaseable(rebase_alone)));
     let again = format!("{URL}: open it again from main with its own commits: GitHub cannot rebase it");
     around.owners(&approved([])).is(&[(DEV, &again)], "");
+    for methods in [ALL_METHODS, with_squash] {
+        Around::merging(AtMerge::lead().at(unrebaseable(methods)))
+            .owners(&approved([]))
+            .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+    }
 }
 
 #[test]

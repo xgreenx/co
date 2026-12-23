@@ -195,7 +195,7 @@ fn a_link_reads_whether_github_marks_the_pr_a_draft() {
 fn only_a_pr_based_off_the_default_branch_asks_for_the_open_pr_heading_its_base() {
     let raw = |base: &str| {
         format!(
-            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "{base}", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}}}}}}}"#
+            r#"{{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "{base}", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
         )
     };
     let base = "https://github.com/acme/tools/pull/279";
@@ -220,12 +220,34 @@ fn only_a_pr_based_off_the_default_branch_asks_for_the_open_pr_heading_its_base(
     assert!(asked.contains("-R acme/tools --head failure-close"), "{asked}");
 }
 
+/// Each setting on alone. Break: read one of the three from another's field.
+#[test]
+fn a_merge_state_tells_the_methods_its_repo_allows() {
+    for on in 0..3 {
+        let raw = format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": {}, "mergeCommitAllowed": {}, "squashMergeAllowed": {}}}}}}}}}}}"#,
+            on == 0,
+            on == 1,
+            on == 2
+        );
+        let states = ScriptedGh::new(&[Answer::ok(raw)])
+            .gh()
+            .merge_states(&[reference(READABLE)])
+            .expect("the merge states");
+        let methods = states[&reference(READABLE)].methods;
+        assert_eq!(
+            [methods.rebase, methods.merge, methods.squash],
+            [on == 0, on == 1, on == 2]
+        );
+    }
+}
+
 /// Break: read a word this build does not list as an error, and one PR's new word fails every PR asked with it.
 #[test]
 fn a_merge_state_reads_github_s_words() {
     let read = |status: &str, decision: &str| {
         let raw = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "{status}", "reviewDecision": {decision}, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}}}}}}}}}}}"#
+            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "{status}", "reviewDecision": {decision}, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}}}}}"#
         );
         let states = ScriptedGh::new(&[Answer::ok(raw)])
             .gh()
@@ -520,16 +542,6 @@ fn a_compare_route_encodes_its_branch() {
         "{:?}",
         calls[1]
     );
-}
-
-/// GitHub shows a merge setting only to a token with admin rights. Break: a hidden one refused.
-#[test]
-fn a_hidden_merge_method_reads_as_off() {
-    let script = ScriptedGh::new(&[Answer::ok(
-        r#"{"default_branch": "main", "allow_merge_commit": true, "allow_squash_merge": true}"#,
-    )]);
-    let methods = script.gh().merge_methods(&repo("o/r")).expect("the methods");
-    assert_eq!((methods.rebase, methods.merge, methods.squash), (false, true, true));
 }
 
 /// A comment on READABLE's conversation: by `author`, a GitHub account of `kind` tied to the repo as `association`,
