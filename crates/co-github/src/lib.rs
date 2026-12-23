@@ -14,6 +14,8 @@ mod act;
 pub mod carry;
 pub mod github;
 
+pub use act::doers::{AppSignIn, Doers};
+pub use act::program::Programs;
 pub use act::{Act, ActError, Acting, Before, NotAWorkflowFile, RunApproval, Seen, WorkflowFile};
 pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
 pub use github::actions::{
@@ -21,6 +23,7 @@ pub use github::actions::{
     Unconcluded, WorkflowRun,
 };
 pub use github::acts::{Asset, Placed, Release, Waiting};
+pub use github::again::AskAgain;
 pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gate::{Gate, NO_MACHINE, Tested};
