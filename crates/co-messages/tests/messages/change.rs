@@ -113,8 +113,10 @@ impl Desk {
 
     /// What the watcher told the manager, in the order sent.
     fn told(&self) -> Vec<String> {
-        let sent = self.room.read(|mailroom| mailroom.messages("local_manager"));
-        sent.expect("the messages").into_iter().map(|sent| sent.text).collect()
+        self.room.read(|mailroom| {
+            let unread = mailroom.inbox("local_manager").unread();
+            unread.into_iter().map(|sent| sent.text.clone()).collect()
+        })
     }
 
     fn applied(&self, said: &Said) -> Result<Applied, NotChanged> {
