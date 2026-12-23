@@ -315,6 +315,15 @@ impl Command for ForwardArgs {
                     post.offer_freed(&co, id.as_str(), &planned, None);
                     let ended = post.rows_ended(&mut co, id.as_str(), &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
+                    if co.config.routing.ask_waits {
+                        out.print(
+                            planned
+                                .waits()
+                                .iter()
+                                .map(|line| format!("{line}\n"))
+                                .collect::<String>(),
+                        )?;
+                    }
                 }
             }
             ForwardArgs::Route { id, yes } => {

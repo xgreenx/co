@@ -7,12 +7,12 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
-use co_cli::Command as _;
 use co_cli::cmd::company::{CompanyArgs, VerdictReads};
+use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
@@ -1718,4 +1718,52 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
     assert!(settled(&printed).is_empty(), "{printed}");
     assert!(desk.sent.1.lock().expect("the queue").resolved.is_empty());
     assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
+}
+
+/// Breaks: ask with no line in the routing table; ask before the plan is saved.
+#[test]
+fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_so() {
+    let desk = Desk::new();
+    let head = "| task | owner | files it owns | after |\n|---|---|---|---|\n";
+    let core = "| A. core | dry-developer | `a.rs` | |\n";
+    let saves = |row: &str| {
+        let held = desk
+            .case
+            .folder
+            .store()
+            .text(&desk.case.task, TaskFile::Plan)
+            .expect("the held plan");
+        let text = format!("{head}{core}{row}");
+        let (base, body) = (desk.case.saved("base.md", &held), desk.case.saved("body.md", &text));
+        let line = [
+            "plan",
+            &desk.case.task,
+            "plan.md",
+            "--body-file",
+            &body,
+            "--base-file",
+            &base,
+        ];
+        let env = desk.env("manager");
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
+            out: &mut out,
+        };
+        let code = ctx.run(action(&line)).expect("a saved plan");
+        assert_eq!(code, ExitCode::SUCCESS);
+        let saved = desk.case.folder.store().text(&desk.case.task, TaskFile::Plan);
+        assert_eq!(saved.expect("the saved plan"), text);
+        String::from_utf8(out).expect("text")
+    };
+    assert!(!saves("| B. api | dry-developer | `b.rs` | A |\n").contains("waits for"));
+
+    let routing = desk.build.join("routing.toml");
+    let shipped = fs::read_to_string(&routing).expect("the shipped table");
+    fs::remove_file(&routing).expect("the link to it");
+    fs::write(&routing, format!("ask_waits = true\n{shipped}")).expect("a table that asks");
+    let out = saves("| C. page | dry-developer | `c.rs` | A |\n");
+
+    let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
+    assert_eq!(out.matches(question).count(), 1, "{out}");
 }
