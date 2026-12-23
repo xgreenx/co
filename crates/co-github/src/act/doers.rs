@@ -201,10 +201,6 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         };
         match (on.stood(self.github, before, link.as_deref()), ended) {
             (Ok(Stood::Waits(_)), Ended::Refused(why)) => not_done(why),
-            (Ok(Stood::Waits(_)), Ended::Said { link }) => {
-                let see = link.map(|link| format!(" and names {link}")).unwrap_or_default();
-                not_done(format!("its program ended well{see}, and GitHub shows nothing of it"))
-            }
             (Ok(Stood::Waits(_)), Ended::Open(why)) => self.told(Stood::Unclear { why, again: true }, before),
             (Ok(Stood::Waits(_)), Ended::Took { .. }) => {
                 let why = "GitHub took it and doesn't show it yet".into();

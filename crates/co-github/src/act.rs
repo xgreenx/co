@@ -324,11 +324,6 @@ pub(crate) enum Stood {
 
 /// How a doer ended.
 pub(crate) enum Ended {
-    /// The program answered, with a link into the act's repository or none.
-    Said {
-        /// The link.
-        link: Option<String>,
-    },
     /// GitHub took it, and gave the run it started or none.
     Took {
         /// The run's page.

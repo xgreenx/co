@@ -127,9 +127,15 @@ impl Programs<'_> {
             Err(e) => return Ended::Open(e.to_string()),
         };
         match serde_json::from_slice::<Answer>(&done.stdout) {
-            Ok(answer) if answer.v == VERSION => Ended::Said {
-                link: answer.link(act.repo()),
-            },
+            // Its answer alone makes nothing done, and GitHub may show the act later than the program ends.
+            Ok(answer) if answer.v == VERSION => {
+                let link = answer.link(act.repo()).map(|link| format!(" and names {link}"));
+                Ended::Open(format!(
+                    "{} ended well{}, and GitHub doesn't show it yet",
+                    program.display(),
+                    link.unwrap_or_default()
+                ))
+            }
             _ => Ended::Open(format!("{} gave no answer that reads", program.display())),
         }
     }
