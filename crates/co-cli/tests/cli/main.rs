@@ -23,6 +23,7 @@ mod listening;
 mod misread;
 mod msg;
 mod note_reader;
+mod page;
 mod pr;
 mod propose;
 mod publish;
