@@ -103,7 +103,6 @@ export const waits: Waits = {
             },
           ],
           notes: [],
-          again: null,
         },
       },
     },
