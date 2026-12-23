@@ -91,7 +91,7 @@ impl Part {
         path: "shared/skills.md",
         blanks: &[],
     };
-    /// The lines each review finding ends with, which `co fidelity` reads.
+    /// The lines each review finding ends with.
     pub const TAGS: Part = Part {
         path: "shared/tags.md",
         blanks: &[],
