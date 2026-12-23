@@ -3,19 +3,19 @@
 pub mod hearing;
 pub mod managers;
 pub mod now;
+pub mod present;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
 
 use std::env;
 use std::fmt;
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixListener;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::process::{self, ExitCode};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
@@ -32,6 +32,7 @@ use co_github::{Carry, Gh, Known};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
+use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
@@ -65,16 +66,20 @@ use co_watch::ring::RingState;
 use co_watch::runwatch::{MainRow, Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
+use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
+use super::listening::Listening;
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
+use present::Present;
 use routes::Routes;
 use spent::TallySpending;
 use staffed::StoreStaffed;
 
 use crate::cmd::msg::Print;
+use crate::cmd::reading::AppReads;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The store's message log, which the daemon's log starts from.
@@ -274,6 +279,17 @@ impl Started {
     }
 }
 
+/// What the duties hold together with the routes.
+struct Shared {
+    /// The store's one fold of the members and their plans.
+    kept: Arc<KeptStaff>,
+    /// The judge of the page's entries.
+    screens: Arc<StoreScreens>,
+    tally: Arc<Tally>,
+    /// Which asks their members have begun, as the routes mark them.
+    begun: Arc<Begun>,
+}
+
 /// A store and the folders its daemon keeps for it. Its state, its socket, and the session records and transcripts it
 /// knows its callers by, are all under the home [`StoreKind::home`] names for the store, where every client looks.
 pub struct Daemon {
@@ -369,10 +385,21 @@ impl Daemon {
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
-        let duties = self.duties(&room, kept, screens, &tally)?;
+        let shared = Shared {
+            kept,
+            screens,
+            tally: Arc::clone(&tally),
+            begun: routes.begun(),
+        };
+        let duties = self.duties(&room, shared)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
             .map_err(|e| Refusal::new(format!("co daemon: what follows the company's changes: {e}")))?;
-        let listener = self.listener()?;
+        let listener = Listening {
+            command: "co daemon",
+            another: "another daemon",
+            socket: self.socket(),
+        }
+        .bind()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
@@ -608,18 +635,17 @@ impl Daemon {
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
-    /// the members and their plans through `kept`, the store's one fold, and the lost entries come from
-    /// `screens`, the routes' own judge.
-    fn duties(
-        &self,
-        room: &Arc<Room>,
-        kept: Arc<KeptStaff>,
-        screens: Arc<StoreScreens>,
-        tally: &Arc<Tally>,
-    ) -> Result<Option<Running>, Refusal> {
+    /// the members and their plans through what the routes hold too, `shared`.
+    fn duties(&self, room: &Arc<Room>, shared: Shared) -> Result<Option<Running>, Refusal> {
         if !self.company {
             return Ok(None);
         }
+        let Shared {
+            kept,
+            screens,
+            tally,
+            begun,
+        } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
         let duties = Arc::new(Duties {
@@ -666,7 +692,7 @@ impl Daemon {
             }) => {
                 let limits = self.limits()?;
                 let spending = TallySpending {
-                    tally: Arc::clone(tally),
+                    tally,
                     standings: self.standings(room, limits.clone()),
                     limits,
                 };
@@ -682,6 +708,14 @@ impl Daemon {
         }
         let list = Build::at(self.main.join(BUILD)).page_file();
         running.start(&duties, LostEntries { screens, list }).map_err(started)?;
+        let unbegun = Unbegun {
+            sends: duties.sends.clone(),
+            begun,
+            staff: Arc::clone(&kept),
+            attendance: Present(self.standings(room, self.limits()?)),
+            clocks: Clocks::default(),
+        };
+        running.start(&duties, unbegun).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
@@ -731,51 +765,18 @@ impl Daemon {
         Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone(), room))
     }
 
-    /// GitHub through the main checkout's real `gh` and `git`, past the shims.
+    /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
     fn github(&self) -> Arc<Gh> {
         let real = Env::current().real();
         let tool = |name: &str| real.which_real(name, &self.main).unwrap_or_else(|| PathBuf::from(name));
-        Arc::new(Gh::new(tool("gh")))
+        let build = Build::at(self.main.join(BUILD));
+        Arc::new(Gh::new(tool("gh")).reading_with(AppReads(build)))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such
     /// as a folder inside another repository, is refused: its commit would be that repository's.
     pub fn commit(&self) -> Result<String, Refusal> {
         Log::commit(&self.store)
-    }
-
-    /// The socket, bound in a folder only this user reads under a name of this process's, then renamed over the
-    /// socket's name: a client the folder's change wakes finds it listening, never bound and not yet listening. A file
-    /// a stopped daemon left is replaced; one a live daemon answers on refuses this one.
-    fn listener(&self) -> Result<UnixListener, Refusal> {
-        let socket = self.socket();
-        let refused = |e: io::Error| Refusal::new(format!("co daemon: {}: {e}", socket.display()));
-        if let Some(folder) = socket.parent() {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder)
-                .map_err(refused)?;
-        }
-        if UnixStream::connect(&socket).is_ok() {
-            return Err(Refusal::new(format!(
-                "co daemon: another daemon answers on {}",
-                socket.display()
-            )));
-        }
-        let staged = socket.with_extension(format!("sock.{}", process::id()));
-        match fs::remove_file(&staged) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(refused(e)),
-            _ => {}
-        }
-        let listener = UnixListener::bind(&staged).map_err(refused)?;
-        if let Err(e) = fs::rename(&staged, &socket) {
-            if let Err(left) = fs::remove_file(&staged) {
-                tracing::warn!(path = %staged.display(), error = %left, "co daemon: the staged socket stays");
-            }
-            return Err(refused(e));
-        }
-        Ok(listener)
     }
 }
 

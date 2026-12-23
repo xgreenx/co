@@ -433,6 +433,7 @@ dependencies = [
  "co-sys",
  "co-usage",
  "co-watch",
+ "co-web",
  "hex",
  "jiff",
  "nix",

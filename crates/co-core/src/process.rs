@@ -368,6 +368,13 @@ impl Env {
         self
     }
 
+    /// The environment for a gh that acts with `token` in place of its own stored login.
+    pub fn with_token(self, token: &str) -> Env {
+        let mut env = self.without_tokens();
+        env.0.insert(OsString::from("GH_TOKEN"), OsString::from(token));
+        env
+    }
+
     /// The first `tool` on this PATH that is not a company shim, a relative entry read from `cwd`.
     pub fn which_real(&self, tool: &str, cwd: &Path) -> Option<PathBuf> {
         let path = self.0.get(OsStr::new("PATH"))?;

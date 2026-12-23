@@ -110,6 +110,15 @@ impl Turn {
         } else {
             self.command(script)
         };
+        self.end(end, clock)
+    }
+
+    /// Ends the run at its turn with GitHub's answer, and starts nothing.
+    pub fn answered(self, answer: String, clock: &impl Clock) -> Result<End, TurnError> {
+        self.end(End::Answered(answer), clock)
+    }
+
+    fn end(mut self, end: End, clock: &impl Clock) -> Result<End, TurnError> {
         self.entry.ended = Some(clock.now().into());
         self.entry.end = Some(end.clone());
         self.runs.write(&self.entry)?;
