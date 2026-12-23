@@ -8,9 +8,7 @@ use co_core::company::OWNER;
 use co_core::{
     AskedMethod, Changed, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
 };
-use co_github::{
-    FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState,
-};
+use co_github::{GitHub, GitHubError, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
