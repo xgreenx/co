@@ -41,7 +41,8 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 #versions { max-width: 44rem; margin: 0 auto; }
 #versions h2 { margin: 0 0 0.6rem; font-size: var(--t-ask); }
 #versions table { width: 100%; border-collapse: collapse; }
-#versions th, #versions td { padding: 0.7rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+#versions th, #versions td { padding: 0.7rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+#versions tbody th { overflow-wrap: anywhere; }
 #versions td, #versions thead th:not(:first-child) { padding-left: 1rem; text-align: right; font-variant-numeric: tabular-nums; }
 #versions small { display: block; font-weight: 400; }
 #versions .apart td { font-weight: 700; }

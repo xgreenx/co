@@ -4,7 +4,7 @@ test('the versions of both networks stand side by side', async ({ company, page 
   await company.open()
   await page.getByRole('link', { name: 'Versions' }).click()
   const view = page.getByRole('region', { name: 'Versions' })
-  await expect(view.getByRole('heading')).toHaveText('3 of 4 differ')
+  await expect(view.getByRole('heading')).toHaveText('2 of 4 differ, 1 not known')
   await expect(view.locator('tbody tr')).toHaveText([
     'shop1.4.01.4.0',
     /^timetabletestnet is ahead by 2 releasesmay stay so until 1 Jun: the new stops open in June, dev-2 acme\/site\/pull\/92\.2\.02\.0\.0$/,
@@ -28,6 +28,13 @@ test('versions are read when their view opens, and again while it is open', asyn
   company.move('store')
   await expect(page.locator('#versions')).toContainText('The last look failed: the run found no report')
   await expect(page.locator('#versions table')).toBeVisible()
+})
+
+test('one version on both networks is no difference', async ({ company, page }) => {
+  const { report } = company.answers['versions.read']!
+  report!.images = report!.images.filter(({ state }) => state === 'same')
+  await company.open('/#versions')
+  await expect(page.locator('#versions h2')).toHaveText('Testnet and mainnet: the same')
 })
 
 test('versions without a report or an answer say so', async ({ company, page }) => {

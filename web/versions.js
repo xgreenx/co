@@ -27,6 +27,19 @@ function gap({ state, releases }) {
   }
 }
 
+/** Whether the two pins are known to differ. @param {Image} image */
+const apart = ({ state }) => state !== 'same' && state !== 'unparsed'
+
+/** @param {Image[]} images */
+function sum(images) {
+  const differ = images.filter(apart).length
+  const unknown = images.filter(({ state }) => state === 'unparsed').length
+  return [
+    differ ? `${differ} of ${images.length} differ` : 'Testnet and mainnet: the same',
+    ...(unknown ? [`${unknown} not known`] : []),
+  ].join(', ')
+}
+
 /** @param {Image} image */
 function row(image) {
   const { name, testnet, mainnet, state, hold } = image
@@ -39,7 +52,7 @@ function row(image) {
       el('small', 'quiet', `may stay so until ${day(hold.expires)}${why ? `: ${why}` : ''} `, ...linked(hold.pr ?? '')),
     )
   }
-  const line = el('tr', state === 'same' ? '' : 'apart', first)
+  const line = el('tr', apart(image) ? 'apart' : '', first)
   line.append(el('td', '', testnet ?? 'not known'), el('td', '', mainnet ?? (state === 'testnet_only' ? 'none' : 'not known')))
   return line
 }
@@ -56,14 +69,13 @@ export function versions(place) {
       const { report, failed } = versions
       const late = failed ? [el('p', 'late', `The last look failed${failed.why ? `: ${failed.why}` : '.'}`)] : []
       if (!report) return place.replaceChildren(...late, el('p', 'none quiet', 'No report yet.'))
-      const apart = report.images.filter((image) => image.state !== 'same').length
       const head = ['Image', 'Testnet', 'Mainnet'].map((words) => {
         const cell = el('th', 'quiet', words)
         cell.scope = 'col'
         return cell
       })
       place.replaceChildren(
-        el('h2', '', apart ? `${apart} of ${report.images.length} differ` : 'Testnet and mainnet: the same'),
+        el('h2', '', sum(report.images)),
         ...late,
         el('table', '', el('thead', '', el('tr', '', ...head)), el('tbody', '', ...report.images.map(row))),
         el('p', 'quiet', `As of ${day(report.at)}, ${clock(new Date(report.at))}. `, ...linked(report.run)),
