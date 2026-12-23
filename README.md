@@ -89,6 +89,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    - **The owner's GitHub login,** `login` of `company.toml`: `creator` in `issues.toml`.
    - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`.
    - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`.
+   - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there.
    - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks.
    - **What you do not have yet:** delete the `[[cluster]]` rows of `alerts.toml` and all of `runs.toml`, `issues.toml`, `limits.toml`, `projects.toml` and `live.toml`; keep the files.
    - **What is left:** `grep -rniE 'ada|acme' build` finds it.
