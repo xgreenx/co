@@ -390,7 +390,8 @@ fn a_run_approved_and_ended_between_two_reads_tells_both() {
 }
 
 /// The run was rejected once and started again, or approved once and waited again, before the item was added. Break:
-/// count that answer, and an approval reads as a rejection, or a cancel as an approval.
+/// count that answer, and an approval reads as a rejection, or a cancel as an approval; or ask for a new approval of a
+/// run that goes on, and one started again, whose approval GitHub does not list anew, stays.
 #[test]
 fn a_run_rejected_since_its_item_was_added_or_cancelled_unapproved_wakes_the_manager_with_that() {
     let rejected = waiting(&[], &["bo"]);
@@ -403,6 +404,7 @@ fn a_run_rejected_since_its_item_was_added_or_cancelled_unapproved_wakes_the_man
             "was rejected by ada",
         ),
         (rejected, ended(going(&[], &["bo"]), "cancelled"), "ended: cancelled"),
+        (approved.clone(), going(&["bo"], &[]), "was approved by bo"),
         (approved, ended(going(&["bo"], &[]), "cancelled"), "ended: cancelled"),
     ] {
         let (listed, told) = Desk::on_run(added).moved(now);
