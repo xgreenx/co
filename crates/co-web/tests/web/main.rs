@@ -13,6 +13,7 @@ use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
+use co_page::waits::{OnOwner, WaitsRoute};
 use co_web::Server;
 use regex::Regex;
 use serde_json::value::RawValue;
@@ -244,6 +245,12 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         tasks: Vec::new(),
         unread: 2,
     };
+    let waits = OnOwner {
+        items: Vec::new(),
+        blockers: Vec::new(),
+        hidden: 3,
+        unread: 4,
+    };
     let moves = Moves {
         asks: Vec::new(),
         messages: Vec::new(),
@@ -256,6 +263,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let company = Company::default()
         .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
+        .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
         .replies::<DayRoute>(&Reply::Answer(day.clone()))
         .replies::<TrafficRoute>(&Reply::Answer(moves.clone()));
     let page = Page::of(company.clone());
@@ -268,6 +276,13 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         standing
     );
     assert_eq!(company.asked::<TasksRoute>(), [()]);
+
+    let answer = page.get("/answers/page.waits");
+    assert_eq!(
+        serde_json::from_str::<OnOwner>(&answer.body).expect("the answer"),
+        waits
+    );
+    assert_eq!(company.asked::<WaitsRoute>(), [()]);
 
     let since = "2026-05-04T09:30:00+00:00".parse().expect("a moment");
     let answer = page.get("/answers/page.day?since=2026-05-04T09%3A30%3A00%2B00%3A00&task=T-0001");
@@ -300,6 +315,7 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
     let page = Page::of(company.clone());
     for question in [
         "page.tasks?task=T-0001",
+        "page.waits?task=T-0001",
         "page.day?secret=1",
         "page.day?since=secret",
         "page.day?since=2026-05-04T09:30:00Z",

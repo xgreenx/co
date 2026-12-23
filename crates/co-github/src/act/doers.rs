@@ -1,0 +1,206 @@
+//! Who does an act: `co` on an account, or a program of the company's own. Whatever a doer says, GitHub is read after it.
+
+use std::fs::{self, File, TryLockError};
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use co_core::company::{APP_LOGIN, OWNER_LOGIN};
+use co_core::{Account, At, Clock, Doer, Repo, RunError};
+use jiff::Timestamp;
+
+use crate::act::program::Programs;
+use crate::act::pull_request::OnPull;
+use crate::act::{Act, ActError, Acting, Before, Ended, Seen, Stood};
+use crate::github::error::GitHubError;
+use crate::github::gh::Sign;
+use crate::{AskAgain, Gh};
+
+/// How long after its start an act may still show on GitHub, where its doer was slow or failed.
+const LATE: Duration = Duration::from_secs(600);
+
+/// Signs the company's App in.
+pub trait AppSignIn {
+    /// A token of the App for `repo` alone, or why there is none.
+    fn token(&self, repo: &Repo) -> Result<String, String>;
+}
+
+/// The doers of the company's acts.
+pub struct Doers<'a, S, C> {
+    /// Reads GitHub, and acts there on the owner's account.
+    pub github: &'a Gh,
+    /// The App's sign-in.
+    pub app: S,
+    /// The company's own programs.
+    pub programs: Programs<'a>,
+    /// The folder of the locks: whoever starts an act holds the one of its page, in whatever process.
+    pub locks: PathBuf,
+    /// How GitHub is asked again whether a pull request merges.
+    pub again: AskAgain,
+    /// The time.
+    pub clock: C,
+}
+
+impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
+    /// The lock of `act`'s page; none while another start holds it.
+    fn lock(&self, act: &Act) -> io::Result<Option<File>> {
+        fs::create_dir_all(&self.locks)?;
+        let name: String = act
+            .page()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.locks.join(name))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
+    }
+
+    /// Has `doer` do `on`, which is `act`, while `lock` is held.
+    fn run(&self, act: &Act, on: OnPull<'_>, doer: &Doer, lock: BorrowedFd<'_>) -> Ended {
+        let token = match doer {
+            Doer::Program { file, .. } => return self.programs.run(file, act, lock),
+            Doer::Account(Account::Owner) => None,
+            Doer::Account(Account::App) => match self.app.token(act.repo()) {
+                Ok(token) => Some(token),
+                Err(why) => return Ended::Refused(ActError::SignIn(why).to_string()),
+            },
+        };
+        match on.send(
+            self.github,
+            Sign {
+                token: token.as_deref(),
+                lock,
+            },
+        ) {
+            Ok(()) => Ended::Open("GitHub took it and doesn't show it yet".into()),
+            Err(GitHubError::Failed { stderr, .. }) => {
+                let why = self.programs.told(&stderr);
+                // An answer of 400 to 499 is GitHub's no; after any other failure the call may have arrived.
+                match stderr.contains("(HTTP 4") {
+                    true => Ended::Refused(format!("GitHub refused it: {why}")),
+                    false => Ended::Open(why),
+                }
+            }
+            Err(
+                e @ GitHubError::Run {
+                    source: RunError::Spawn { .. },
+                    ..
+                },
+            ) => Ended::Refused(e.to_string()),
+            Err(e) => Ended::Open(e.to_string()),
+        }
+    }
+
+    /// Until when a trace of what began at `from` may still come.
+    fn late(from: At) -> At {
+        let from = Timestamp::from(from);
+        from.checked_add(LATE).unwrap_or(from).into()
+    }
+
+    /// What is known where GitHub gave no answer.
+    fn unread(&self, error: &GitHubError) -> Seen {
+        Seen::Unknown {
+            why: format!("GitHub did not say what stands there: {error}"),
+            until: Some(Self::late(self.clock.now().into())),
+        }
+    }
+}
+
+impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
+    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
+        let on = OnPull::of(act).ok_or(ActError::NoStart)?;
+        let by = match doer {
+            Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
+            Doer::Account(Account::App) => {
+                self.app.token(act.repo()).map_err(ActError::SignIn)?;
+                Some(APP_LOGIN.to_owned())
+            }
+            Doer::Program { file, login } => {
+                self.programs.ready(file)?;
+                login.clone()
+            }
+        };
+        let empty = Before {
+            at: self.clock.now().into(),
+            by,
+            newest: None,
+            approvals: Vec::new(),
+            base: None,
+        };
+        on.before(self.github, self.again, empty)
+    }
+
+    fn start(&self, act: &Act, doer: &Doer, before: &Before) -> Seen {
+        let not_done = |why: String| Seen::NotDone { why };
+        let Some(on) = OnPull::of(act) else {
+            return not_done(ActError::NoStart.to_string());
+        };
+        let lock = match self.lock(act) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return not_done("another start on the same page still runs, so nothing was started".into()),
+            Err(e) => return not_done(format!("its lock can't be taken, so nothing was started: {e}")),
+        };
+        // Read again under the lock: whoever held it before may have done the same act.
+        match on.stood(self.github, before) {
+            Ok(Stood::Waits(None)) => {}
+            Ok(Stood::Done { link, by }) => {
+                return Seen::Done {
+                    link: Some(link),
+                    by: Some(by),
+                };
+            }
+            Ok(Stood::Never(why) | Stood::Waits(Some(why))) => return not_done(why),
+            Err(e) => {
+                return not_done(format!(
+                    "GitHub did not say what stands there, so nothing was started: {e}"
+                ));
+            }
+        }
+        let ended = self.run(act, on, doer, lock.as_fd());
+        match (on.stood(self.github, before), ended) {
+            (Ok(Stood::Done { link, by }), _) => Seen::Done {
+                link: Some(link),
+                by: Some(by),
+            },
+            (Ok(Stood::Never(why)), _) | (Ok(Stood::Waits(_)), Ended::Refused(why)) => not_done(why),
+            (Ok(Stood::Waits(_)), Ended::Open(why)) => Seen::Unknown {
+                why,
+                until: Some(Self::late(before.at)),
+            },
+            (Err(e), _) => self.unread(&e),
+        }
+    }
+
+    fn seen(&self, act: &Act, before: &Before, _: Option<&str>) -> Seen {
+        let Some(on) = OnPull::of(act) else {
+            return Seen::Unknown {
+                why: ActError::NoStart.to_string(),
+                until: None,
+            };
+        };
+        let until = Self::late(before.at);
+        match on.stood(self.github, before) {
+            Ok(Stood::Done { link, by }) => Seen::Done {
+                link: Some(link),
+                by: Some(by),
+            },
+            Ok(Stood::Never(why)) => Seen::NotDone { why },
+            Ok(Stood::Waits(why)) if self.clock.now() >= Timestamp::from(until) => Seen::NotDone {
+                why: why.unwrap_or_else(|| "GitHub shows nothing of it".into()),
+            },
+            Ok(Stood::Waits(why)) => Seen::Unknown {
+                why: why.unwrap_or_else(|| "GitHub shows nothing of it yet".into()),
+                until: Some(until),
+            },
+            Err(e) => self.unread(&e),
+        }
+    }
+}
