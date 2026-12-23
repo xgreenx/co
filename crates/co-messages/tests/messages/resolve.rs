@@ -406,6 +406,7 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
             recommend: None,
             details,
             button: None,
+            no_button: false,
         };
         Desk::ask::<EditRoute, _>(desk.sending.clone(), who, &edit)
     };
@@ -474,23 +475,29 @@ fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_ano
     assert_eq!(added.button, Some(merge(12, 'a')));
     assert_eq!(added.link, Some(Link::PullRequest(PR.parse().expect("a PR"))));
 
-    let edit = |what: Option<&str>, button| {
+    let edit = |what: Option<&str>, button, no_button| {
         let edit = Edit {
             n: 1,
             what: what.map(str::to_owned),
             recommend: None,
             details: Draft::default(),
             button,
+            no_button,
         };
         Desk::ask::<EditRoute, _>(desk.sending.clone(), BOSS, &edit).expect("an edit")
     };
-    assert_eq!(edit(Some("Merge the new menu."), None).button, Some(merge(12, 'a')));
-    let moved = edit(None, Some(merge(12, 'b')));
+    assert_eq!(
+        edit(Some("Merge the new menu."), None, false).button,
+        Some(merge(12, 'a'))
+    );
+    let moved = edit(None, Some(merge(12, 'b')), false);
     assert_eq!(moved.button, Some(merge(12, 'b')));
 
     let opened = Mailroom::open(&desk.folder.path().join("messages")).expect("the log");
     let kept: Vec<_> = opened.awaited_items().map(|item| item.button.clone()).collect();
     assert_eq!(kept, [moved.button]);
+
+    assert_eq!(edit(None, None, true).button, None);
 }
 
 /// Break: leave out the check, and an item that ends with one pull request merges another.
@@ -520,6 +527,7 @@ fn a_button_about_something_else_than_its_item_is_refused() {
             recommend: None,
             details: Draft::default(),
             button: Some(merge(16, 'a')),
+            no_button: false,
         };
         let refused = Desk::ask::<EditRoute, _>(desk.sending.clone(), BOSS, &edit).expect_err("another PR");
         assert_eq!(refused, format!("{other} {ends}"));

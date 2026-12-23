@@ -50,14 +50,7 @@ mod verdict;
 
 pub use at::{At, AtError};
 pub use clock::{Clock, SystemClock};
-pub use config::{
-    Account, Acts, ActsError, Approvals, AskedMethod, Build, Buttons, ByRepoError, Changed, ClosedTasks, Config,
-    ConfigError, Critical, Doer, Doing, Effort, FieldList, Gate, GateName, Group, Groups, Guide, HeldBy, IssueWatch,
-    Kind, Limit, Meaning, MergeTable, MergedBy, Never, NoDoer, NoProgramFile, PageList, PageScreen, PassedOver,
-    PathRule, ProgramFile, ProjectName, ProjectNameError, Projects, Question, RoleSettings, Route, Routing, Ruling,
-    Screens, StaffLimits, Stored, UnknownWord, Unnamed, UnnamedError, VersionsReport, WakeServers, Work,
-};
-pub use config::{Front, Lane, Lanes};
+pub use config::*;
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
     Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message, Moved, Paused,
@@ -77,7 +70,7 @@ pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use passage::Passage;
-pub use plan::{Plan, Row};
+pub use plan::{Plan, Row, TableLine};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
