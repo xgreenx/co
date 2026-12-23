@@ -12,7 +12,7 @@ use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{
-    Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
+    Activity, AskAgain, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
     ReviewDecision, ReviewState, RollupState,
 };
 use co_review::merge::{Attempt, MergeRequest, StopKind};
