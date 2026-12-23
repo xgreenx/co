@@ -13,6 +13,7 @@ use co_messages::button::fixed::Look;
 use co_messages::door::Door;
 use co_messages::members::Staff as _;
 use co_messages::messages::room::Room;
+use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_messages::queue::HeldPr;
@@ -136,9 +137,11 @@ impl Daemon {
         let pressing = self.pressing(room, github);
         let pressing =
             pressing.inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"));
+        let pressing = pressing.ok()?;
         Some(Presses {
             door: Arc::clone(door),
-            pressing: pressing.ok()?,
+            buttons: Arc::new(KeptButtons::of(pressing.clone())),
+            pressing,
             words: Arc::new(words),
         })
     }
@@ -220,10 +223,14 @@ impl Tended {
     /// How long an open press waits without an event before GitHub is asked: one may be lost, and a late act sends none.
     const PERIOD: Duration = Duration::from_secs(60);
 
-    /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own. The log has to be
-    /// open.
+    /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads
+    /// where the buttons stand. The log has to be open.
     pub fn follow(self) -> io::Result<()> {
         let Tended { presses, heard } = self;
+        let buttons = Arc::clone(&presses.buttons);
+        thread::Builder::new()
+            .name("co buttons".to_owned())
+            .spawn(move || buttons.follow())?;
         let follow = move || {
             loop {
                 presses.tend();

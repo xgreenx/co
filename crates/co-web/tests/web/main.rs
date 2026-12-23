@@ -774,6 +774,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let waits = OnOwner {
         items: Vec::new(),
         blockers: Vec::new(),
+        lists: Vec::new(),
         hidden: 3,
         unread: 4,
     };

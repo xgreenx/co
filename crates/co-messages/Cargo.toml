@@ -11,6 +11,7 @@ publish.workspace = true
 layer = 4
 
 [dependencies]
+base64.workspace = true
 co-core.workspace = true
 co-github.workspace = true
 # co-session: whether a delivered message reached its conversation's transcript.
@@ -19,10 +20,14 @@ co-session.workspace = true
 co-sys.workspace = true
 co-store.workspace = true
 hex.workspace = true
+# hmac: the seal on a challenge that a passkey signs.
+hmac.workspace = true
 jiff.workspace = true
 # nix: the caller of a daemon connection: its pid and version from `LOCAL_PEERTOKEN` on macOS, its pid from
 # `SO_PEERCRED` on Linux.
 nix.workspace = true
+# p256: the signature of a passkey.
+p256.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
