@@ -391,8 +391,8 @@ impl Task {
             Body::Standing(_) => self.standing = true,
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
-            // A grant, a window, what they ran and an old landing order stay in `events`; the task's state does not turn
-            // on them.
+            // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
+            // task's state does not turn on them.
             Body::Granted(_)
             | Body::Dispatched(_)
             | Body::Merged(_)
@@ -402,6 +402,7 @@ impl Task {
             | Body::DispatchStarted(_)
             | Body::ActGranted(_)
             | Body::PrHeld(_)
+            | Body::LastRows(_)
             | Body::Message(_) => {}
         }
         self.events.push(event);

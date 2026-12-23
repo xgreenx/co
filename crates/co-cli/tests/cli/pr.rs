@@ -18,6 +18,8 @@ use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
 use co_review::merge::MergeRequest;
+use co_store::roster::{Change, FOLDER};
+use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use serde::Serialize;
 use tempfile::TempDir;
@@ -310,6 +312,39 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(!ran.out.contains("routed it"), "{}", ran.out);
     assert_eq!(case.inbox("team-lead"), [told]);
+}
+
+/// Break: tell the linker or the manager beside the lead, or drop the notice from the link. The staffed task holds one
+/// open PR of the developer already.
+#[test]
+fn a_link_for_a_members_last_row_tells_its_team_lead() {
+    let case = Case::new();
+    let hired = Change::Hired {
+        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+        session: "local_developer".into(),
+        name: "dry-developer".into(),
+        role: "developer".into(),
+        harness: "claude".into(),
+    };
+    let line = hired.line().expect("a roster line");
+    let store = case.folder.store();
+    store
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+        .expect("the staff's log");
+    let plan = "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
+    fs::write(store.root().join(&case.task).join("plan.md"), plan).expect("the plan");
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let last = format!(
+        "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
+         fit: none.",
+        case.task
+    );
+    assert_eq!(case.inbox("team-lead"), [last]);
+    assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
 }
 
 /// A refusal the store decides reads nothing from GitHub. Break: read the PR before the store's checks.

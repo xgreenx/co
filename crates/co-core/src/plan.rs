@@ -36,6 +36,11 @@ static TOOK: LazyLock<Regex> = pattern!(r"^([\w-]+) \(took; was (free \([\w-]+\)
 /// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
 /// written short or wrong in its place, such as `due 12-24`.
 static DUE: LazyLock<Regex> = pattern!(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b");
+/// What a cell on the rows beside a row says of rows it does not wait for: `before C1`, `every row but Core`, `not with
+/// M`.
+static NOT_FIRST: LazyLock<Regex> = pattern!(r"(?i)\b(?:before|but|not)\b[^;]*");
+/// The state of an open row somebody can work on or has in a pull request: `open`, alone or with the request's link.
+static AT_WORK: LazyLock<Regex> = pattern!(r"(?i)^(?:open(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
 
 fn name_char(c: char) -> bool {
@@ -69,6 +74,8 @@ pub struct Row {
     pub state: Option<String>,
     /// The `files it owns` or `files` cell, empty in a table with neither.
     pub files: String,
+    /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
+    pub beside: String,
 }
 
 impl Row {
@@ -119,6 +126,30 @@ impl Row {
     /// Whether the owner cell names the member anywhere, as an owner, a peer or a reviewer.
     pub fn names(&self, name: &str) -> bool {
         !name.is_empty() && whole(&self.owner, name, name_char).is_some()
+    }
+
+    /// Whether its `runs in parallel with` cell names `other`, by its id, as more than a note in parentheses, a row it
+    /// goes before or the one row it cannot run beside.
+    fn beside_names(&self, other: &Row) -> bool {
+        let cell = PARENS.replace_all(&self.beside, "");
+        whole(&NOT_FIRST.replace_all(&cell, ""), other.id(), name_char).is_some()
+    }
+
+    /// Whether it waits for `other`, a row of its plan: it names that row beside it and is not named back, as two rows
+    /// that run side by side name each other.
+    fn waits_for(&self, other: &Row) -> bool {
+        self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
+    }
+
+    /// Its state where that says the row waits: `parked (…)`, `held`, or `open (…)` with what it waits for.
+    pub fn on_hold(&self) -> Option<&str> {
+        self.state.as_deref().filter(|state| !AT_WORK.is_match(state))
+    }
+
+    /// The ids of the rows it waits for among `rows`, the open ones of its plan.
+    pub fn first_of<'a>(&self, rows: &'a [Row]) -> Vec<&'a str> {
+        let first = rows.iter().filter(|other| self.waits_for(other));
+        first.map(Row::id).collect()
     }
 
     /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as
@@ -356,6 +387,7 @@ impl Plan {
                         .any(|h| h == "state")
                         .then(|| get("state").unwrap_or_default()),
                     files: get("files it owns").or_else(|| get("files")).unwrap_or_default(),
+                    beside: get("runs in parallel with").unwrap_or_default(),
                 });
             }
         }
