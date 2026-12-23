@@ -110,4 +110,13 @@ impl Home {
     pub fn notes_shown(&self) -> PathBuf {
         self.0.join(".local").join("state").join("co").join("notes-shown.jsonl")
     }
+
+    /// Where each Bash line `co hook write` put right is written down as it was and as it ran, one JSON line each.
+    pub fn lines_repaired(&self) -> PathBuf {
+        self.0
+            .join(".local")
+            .join("state")
+            .join("co")
+            .join("lines-repaired.jsonl")
+    }
 }
