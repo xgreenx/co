@@ -26,7 +26,7 @@ use super::presses::{PressedAct, Presses};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
-    MessageId, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
+    MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
 use super::traffic::Traffic;
 use crate::awaited::{Item, NotListed};
@@ -506,6 +506,11 @@ impl Mailroom {
     pub fn merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
         let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
         lines.iter().filter(|line| !self.answered(line.id))
+    }
+
+    /// The holds that stand on `pr`, one a member, in the order set.
+    pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
+        self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
     }
 
     /// The merge line `id`, answered or not, until its pull request's merge is logged.
@@ -1058,6 +1063,8 @@ struct Index {
     waiting: HashMap<Until, Vec<String>>,
     /// The merge lines not yet answered by their pull request's merge, by that pull request.
     merging: HashMap<PullRequestRef, Vec<MergeLine>>,
+    /// The holds that stand, by their pull request.
+    holds: HashMap<PullRequestRef, Vec<PrHold>>,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
     /// The items on the owner's list, by their numbers.
@@ -1174,6 +1181,16 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
+            Record::PrHeld(hold) => {
+                let holds = self.holds.entry(hold.pr.clone()).or_default();
+                holds.retain(|held| held.by != hold.by);
+                holds.push(hold.clone());
+            }
+            Record::PrUnheld(PrUnhold { pr, holder, .. }) => {
+                if let Some(holds) = self.holds.get_mut(pr) {
+                    holds.retain(|held| held.by != *holder);
+                }
+            }
             Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;

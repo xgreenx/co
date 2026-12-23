@@ -2,8 +2,10 @@
 
 /** The server ends its wait after 60 s; a longer one hangs on a network that is gone. */
 const LONGEST_WAIT_MS = 75_000
-/** A press is answered before its act ends. */
-const PRESS_MS = 20_000
+/** A press is answered before its act ends, but GitHub is read first, for a list item by item; the server waits 60 s. */
+const PRESS_MS = 65_000
+/** Where the pass stays that goes with each press. */
+const PRESS = 'press'
 
 /** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
 
@@ -48,16 +50,17 @@ export function follow(held, signal) {
 }
 
 /**
- * Presses, and gives the answer; it throws when there is none.
+ * Presses, and gives the answer; it throws when there is none. A browser whose pass is gone is let in anew.
  * @param {Sent} sent
  */
 async function send(sent) {
   const answer = await fetch('/press', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'press-pass': localStorage.getItem(PRESS) ?? '' },
     body: JSON.stringify(sent),
     signal: AbortSignal.timeout(PRESS_MS),
   })
+  if (answer.status === 403) location.replace('/door.html')
   if (!answer.ok) throw new Error(`press: ${answer.status}`)
   return answer.json()
 }
