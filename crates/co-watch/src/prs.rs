@@ -8,6 +8,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, Clock, PrState, PullRequestRef, Refusal};
 use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome};
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::{Part, Room};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap};
@@ -144,18 +145,22 @@ pub struct Prs<G> {
     staff: Arc<KeptStaff>,
     github: Arc<G>,
     clock: Arc<dyn Clock + Send + Sync>,
+    /// Told of each event that may move a PR kept here.
+    room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
     /// Held over a read of GitHub, so two boards that ask at once read it once.
     reading: Mutex<()>,
 }
 
 impl<G: GitHub> Prs<G> {
-    /// The PRs the tasks of `staff` record as settled, and the rest as `github` tells them.
-    pub fn of(staff: Arc<KeptStaff>, github: Arc<G>, clock: Arc<dyn Clock + Send + Sync>) -> Prs<G> {
+    /// The PRs the tasks of `staff` record as settled, and the rest as `github` tells them; `room` counts what an event
+    /// moves.
+    pub fn of(staff: Arc<KeptStaff>, github: Arc<G>, clock: Arc<dyn Clock + Send + Sync>, room: Arc<Room>) -> Prs<G> {
         Prs {
             staff,
             github,
             clock,
+            room,
             kept: Mutex::default(),
             reading: Mutex::default(),
         }
@@ -278,7 +283,7 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
 
 impl<G: Send + Sync> Hears for Prs<G> {
     /// Has the next ask read the PR `event` names, by its number or by its head, where the event may move its state
-    /// or its checks.
+    /// or its checks, and counts it in the room once.
     fn hear(&self, event: &GitHubEvent) {
         if !matches!(
             event.kind,
@@ -288,9 +293,16 @@ impl<G: Send + Sync> Hears for Prs<G> {
         }
         let head = event.head.as_ref().map(ToString::to_string);
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut named = false;
         for (pr, one) in kept.iter_mut().filter(|(pr, _)| pr.repo == event.repo) {
             let at_head = one.told.as_ref().is_some_and(|told| Some(&told.head) == head.as_ref());
-            one.moved |= event.number == Some(pr.number) || at_head;
+            let names = event.number == Some(pr.number) || at_head;
+            one.moved |= names;
+            named |= names;
+        }
+        drop(kept);
+        if named {
+            self.room.moved(Part::Prs);
         }
     }
 }
