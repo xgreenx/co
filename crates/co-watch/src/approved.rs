@@ -12,7 +12,7 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{Decision, Group, MANAGER, MergeTable, MergedBy, PullRequestRef, Refusal};
 use co_github::github::GitHub;
-use co_github::{ByPr, Carry, GitHubError, Head, Known, Login, MergeStatus, PrState};
+use co_github::{ByPr, Carry, CarryError, GitHubError, Head, Known, Login, MergeStatus, PrState};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::index::Index;
@@ -134,10 +134,10 @@ impl Followed {
 
     /// When the last verdict that counts at `sha` approved, and the review groups with no approve there; none where the
     /// last one does not approve or a `changes` stands.
-    fn approved(&self, sha: &str, carry: &mut Carry<'_>) -> Result<Option<(Timestamp, Vec<Group>)>, ApprovedError> {
+    fn approved(&self, sha: &str, carry: &mut Carry<'_>) -> Result<Option<(Timestamp, Vec<Group>)>, CarryError> {
         let url = self.pr.to_string();
         let mut turns = self.task.turns(carry);
-        let ballots = turns.ballots(&url, Some(sha), None);
+        let ballots = turns.ballots(&url, Some(sha), None)?;
         let Some(last) = ballots.values().last().copied() else {
             return Ok(None);
         };
@@ -153,7 +153,7 @@ impl Followed {
         };
         let at = entry.event.at;
         let required = self.task.required_at(&url, &thread, Some(sha));
-        let reviews = Cast(turns.reviews(&url, Some(sha)).into_values().collect());
+        let reviews = Cast(turns.reviews(&url, Some(sha))?.into_values().collect());
         Ok(Some((Timestamp::from(at), reviews.unmet(&required, &[]))))
     }
 }
@@ -231,11 +231,18 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             if let Some(head) = heads.get(&one.pr).filter(|head| head.state == PrState::Open) {
                 if head.draft {
                     kept.draft = Some(now);
-                } else if let Some((at, missing)) = one.approved(&head.sha, &mut carry)?
-                    && kept.due(at, now)
-                {
-                    kept.told = Some(now);
-                    due.push((one, head, at, missing));
+                } else {
+                    match one.approved(&head.sha, &mut carry) {
+                        Ok(Some((at, missing))) if kept.due(at, now) => {
+                            kept.told = Some(now);
+                            due.push((one, head, at, missing));
+                        }
+                        Ok(_) => {}
+                        // It stays untold, so the next pass asks again; the other PRs are told of now.
+                        Err(error) => {
+                            tracing::warn!(%error, "co_watch::approved: whether the PR is approved is not known");
+                        }
+                    }
                 }
             }
             if kept != Seen::default() {

@@ -190,12 +190,13 @@ impl Listed {
             .prs
             .iter()
             .filter_map(|(url, author)| {
+                let (Ok(turn), Ok(seats)) = (turns.turn(url), turns.seats(url, standing));
                 Some(Pr {
                     url: url.clone(),
                     author: author.clone(),
                     linked: *linked.get(url.as_str())?,
-                    turn: turns.turn(url)?,
-                    seats: turns.seats(url, standing).into_iter().map(ListedSeat::from).collect(),
+                    turn: turn?,
+                    seats: seats.into_iter().map(ListedSeat::from).collect(),
                     rounds: task.rounds(url),
                     held_until: task.holds.get(url).cloned(),
                 })
@@ -375,7 +376,8 @@ impl Table {
                 match state {
                     Some(state @ (PrState::Merged | PrState::Closed)) => table += &format!("  {url}  {state}\n"),
                     _ => {
-                        let Some(turn) = turns.turn(url) else { continue };
+                        let Ok(turn) = turns.turn(url);
+                        let Some(turn) = turn else { continue };
                         let held = task
                             .holds
                             .get(url)

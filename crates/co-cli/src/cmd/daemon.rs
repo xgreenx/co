@@ -26,7 +26,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, LauncherRoots, Refusal, SessionRecords, StaffLimits,
     System, SystemClock, Unwound, WATCHER, Wakes,
 };
-use co_github::{Gh, Known, PrState};
+use co_github::{Carry, Gh, Known, PrState};
 use co_messages::answer::Served;
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
@@ -60,7 +60,7 @@ use co_store::publish::{LOG, Spawn};
 use co_store::queue::Queues;
 use co_store::roster::Session;
 use co_store::store::{Store, Writers};
-use co_store::task::{NoCarry, Task};
+use co_store::task::Task;
 use co_sys::ThisThread;
 use co_usage::{Places, Tally};
 use co_watch::alertwatch::{AlertSource, DailyLine, Kubectl, SiteAlerts};
@@ -124,7 +124,7 @@ impl TaskSettles for StoreSettles {
                 id: WATCHER.to_owned(),
                 claude: None,
             },
-            carry: Box::new(NoCarry),
+            carry: Box::new(None::<Carry<'_>>),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
