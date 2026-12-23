@@ -416,10 +416,19 @@ pub struct Awaited {
 pub struct AwaitedRun {
     /// The run.
     pub link: RunRef,
-    /// Set when the run waited for a person's approval as the item was added: how often it was rejected before. The
-    /// item then ends once the run waits no more, and any other once the run ends.
+    /// Set when the run waited for a person's approval as the item was added: the answers given before. The item then
+    /// ends with a later answer, once the run waits no more, and any other once the run ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rejected: Option<usize>,
+    pub before: Option<Answers>,
+}
+
+/// How many approvals and rejections a workflow run had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answers {
+    /// The approvals.
+    pub approved: usize,
+    /// The rejections.
+    pub rejected: usize,
 }
 
 /// How a workflow run stands: whether it waits for a person's approval, who approved and who rejected it, by their
@@ -441,23 +450,26 @@ impl AwaitedRun {
     pub(crate) fn of(link: RunRef, now: &RunNow) -> AwaitedRun {
         AwaitedRun {
             link,
-            rejected: now.waits.then_some(now.rejected.len()),
+            before: now.waits.then_some(Answers {
+                approved: now.approved.len(),
+                rejected: now.rejected.len(),
+            }),
         }
     }
 
     /// What ends the item that waits on the run, which stands as `now`; none while it waits on.
     pub(crate) fn ending(&self, now: &RunNow) -> Option<RunEnding> {
         let ended = now.ended.clone().map(RunEnding::Ended);
-        let Some(before) = self.rejected else {
+        let Some(before) = self.before else {
             return ended;
         };
         if now.waits {
             return None;
         }
-        let last = |by: &[String]| by.last().cloned();
-        let rejected = now.rejected.get(before..).and_then(last).map(RunEnding::Rejected);
+        let since = |by: &[String], before: usize| by.get(before..).and_then(<[String]>::last).cloned();
+        let rejected = since(&now.rejected, before.rejected).map(RunEnding::Rejected);
         rejected
-            .or_else(|| last(&now.approved).map(RunEnding::Approved))
+            .or_else(|| since(&now.approved, before.approved).map(RunEnding::Approved))
             .or(ended)
     }
 }

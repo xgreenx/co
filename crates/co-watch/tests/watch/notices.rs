@@ -21,7 +21,8 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Recommend, Record, RunNow, Sent, Until, Wake,
+    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Recommend, Record, RunNow, Sent,
+    Until, Wake,
 };
 use co_messages::messages::room::Room;
 use co_reader::ReportReader;
@@ -3393,7 +3394,7 @@ fn release_item() -> Record {
         link: None,
         run: Some(AwaitedRun {
             link: RELEASE.parse().expect("a run"),
-            rejected: Some(0),
+            before: Some(Answers::default()),
         }),
     })
 }

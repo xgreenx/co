@@ -389,17 +389,23 @@ fn a_run_approved_and_ended_between_two_reads_tells_both() {
     assert_eq!(wakes, [Wake::Ride, Wake::Now], "{told:?}");
 }
 
-/// The run was rejected once and started again before the item was added. Break: count that rejection, and its approval
-/// reads as a rejection.
+/// The run was rejected once and started again, or approved once and waited again, before the item was added. Break:
+/// count that answer, and an approval reads as a rejection, or a cancel as an approval.
 #[test]
 fn a_run_rejected_since_its_item_was_added_or_cancelled_unapproved_wakes_the_manager_with_that() {
-    let bo_s = waiting(&[], &["bo"]);
-    for (now, said) in [
-        (going(&["ada"], &["bo"]), "was approved by ada"),
-        (ended(going(&[], &["bo", "ada"]), "failure"), "was rejected by ada"),
-        (ended(going(&[], &["bo"]), "cancelled"), "ended: cancelled"),
+    let rejected = waiting(&[], &["bo"]);
+    let approved = waiting(&["bo"], &[]);
+    for (added, now, said) in [
+        (rejected.clone(), going(&["ada"], &["bo"]), "was approved by ada"),
+        (
+            rejected.clone(),
+            ended(going(&[], &["bo", "ada"]), "failure"),
+            "was rejected by ada",
+        ),
+        (rejected, ended(going(&[], &["bo"]), "cancelled"), "ended: cancelled"),
+        (approved, ended(going(&["bo"], &[]), "cancelled"), "ended: cancelled"),
     ] {
-        let (listed, told) = Desk::on_run(bo_s.clone()).moved(now);
+        let (listed, told) = Desk::on_run(added).moved(now);
         assert_eq!(listed, Vec::<u32>::new(), "{said}");
         let [(text, _)] = told.as_slice() else {
             panic!("one message: {told:?}");
