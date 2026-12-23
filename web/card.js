@@ -1,6 +1,6 @@
 // The card at a task: what it is for, what waits on the owner, who is on it.
 
-import { called, clock, day, el, prLink } from './dom.js'
+import { called, day, el, moment, prLink } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
@@ -26,7 +26,7 @@ const STATES = {
  * @param {Member | undefined} member
  */
 function person(name, member) {
-  const now = member ? `${STATES[member.state]}${member.since ? ` since ${clock(new Date(member.since))}` : ''}` : ''
+  const now = member ? `${STATES[member.state]}${member.since ? ` since ${moment(member.since)}` : ''}` : ''
   return el('li', '', el('span', '', name), el('span', 'quiet', now))
 }
 

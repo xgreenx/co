@@ -25,6 +25,13 @@ export const clock = (at) => clockTime.format(at)
 /** @param {string} at a moment, or a day alone, which is the same day everywhere */
 export const day = (at) => dayMonth.format(new Date(at.includes('T') ? at : `${at}T00:00`))
 
+/** The time of a moment, with its day unless that is today. @param {string} at */
+export function moment(at) {
+  const then = new Date(at)
+  const today = then.toDateString() === new Date().toDateString()
+  return today ? clock(then) : `${dayMonth.format(then)}, ${clock(then)}`
+}
+
 /** The start of every address outside the page that it links. */
 const GITHUB = 'https://github.com/'
 

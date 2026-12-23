@@ -18,12 +18,13 @@ test('shows every task with its share, its people and what waits', async ({ comp
 })
 
 test('the card opens by a press, tells the task, and closes by "back"', async ({ company, page }, info) => {
+  await page.clock.setFixedTime('2026-05-04T12:00:00Z')
   await company.open()
   await page.getByRole('button', { name: garden }).click()
   const card = page.getByRole('dialog', { name: 'Garden shop' })
   await expect(card).toContainText('18 of 25 pieces done')
   await expect(card).toContainText('Offer delivery on Sundays?')
-  await expect(card.locator('.pieces').first()).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since \d\d:00rev-1wakes for messages$/)
+  await expect(card.locator('.pieces').first()).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since 2 May, \d\d:00rev-1wakes for messages$/)
   // A step has the question's whole width, not a column of the lists beside it.
   await expect(card.locator('.ask ol li').first()).toHaveCSS('display', 'list-item')
   await expect(card.getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
