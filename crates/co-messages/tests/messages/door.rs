@@ -184,6 +184,11 @@ fn a_browser_is_let_in_once_on_the_code_the_owner_typed() {
     assert_eq!(desk.looks(&pass, true), None);
     assert_eq!(desk.looks(&look, true).as_deref(), Some("Safari, this Mac"));
     assert_eq!(desk.door.enter(&pass).expect("an answer"), Entered::Gone);
+    let kept = fs::read_to_string(desk.file()).expect("the file");
+    assert!(
+        !kept.contains("salt"),
+        "nothing is left to make the passes with: {kept}"
+    );
     let again = desk.let_in(BOSS, &code, "Another").expect_err("a code lets in once");
     assert!(matches!(again, DoorError::NoCode(_)), "{again}");
 }
@@ -269,6 +274,24 @@ fn a_code_ends_after_ten_minutes_or_behind_five_newer_ones() {
     let late = desk.let_in(BOSS, &last.code, "Safari").expect_err("too late");
     assert!(matches!(late, DoorError::NoCode(_)), "{late}");
     assert!(desk.door.list(&asking(BOSS)).expect("a list").waiting.is_empty());
+}
+
+/// Break: keep the way in open for a browser that never came, and its knock's pass is worth both others for good.
+#[test]
+fn a_browser_let_in_that_never_looks_is_out_after_ten_minutes() {
+    let desk = Desk::new();
+    let Knocked { code, pass, .. } = desk.knock();
+    desk.said(BOSS, &code.to_string(), true);
+    desk.wind(SignedDuration::from_mins(9));
+    desk.let_in(BOSS, &code, "Safari").expect("let in");
+    desk.wind(SignedDuration::from_mins(9));
+    let Entered::In { look, .. } = desk.door.enter(&pass).expect("an answer") else {
+        panic!("it has ten minutes from when it was let in");
+    };
+    desk.wind(SignedDuration::from_mins(1));
+    assert_eq!(desk.door.enter(&pass).expect("an answer"), Entered::Gone);
+    assert_eq!(desk.looks(&look, true), None);
+    assert!(desk.door.list(&asking(BOSS)).expect("a list").inside.is_empty());
 }
 
 /// Break: take a page that stands open for one the owner uses, and its browser stays let in for good.

@@ -18,12 +18,13 @@ use crate::members::Staff;
 
 mod pass;
 
+use pass::Salt;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
 
 /// How many browsers wait for their code at once; one more pushes the oldest out.
 const WAITING: usize = 5;
 
-/// How long a code can be typed.
+/// How long a code can be typed, and how long the browser then has to come in.
 const CODE_LASTS: SignedDuration = SignedDuration::from_mins(10);
 
 /// How long a browser stays let in without being used.
@@ -248,17 +249,26 @@ struct Inside {
     browser: BrowserIn,
     look: PassDigest,
     press: PassDigest,
-    /// Until when the pass of its knock gives it the other two; none once it has looked.
-    enters: Option<At>,
+    /// How the pass of its knock gives it the other two; none once it has looked.
+    entry: Option<Entry>,
     /// The prompt the owner typed its code in.
     prompt: String,
 }
 
 impl Inside {
-    /// Whether it was used lately enough at `now`.
+    /// Whether it is still in at `now`: it looked in time after it was let in, and was used lately enough.
     fn lives(&self, now: Timestamp) -> bool {
-        now.duration_since(self.browser.used.into()) < UNUSED
+        let entered = self.entry.as_ref().is_none_or(|entry| now < entry.until.into());
+        entered && now.duration_since(self.browser.used.into()) < UNUSED
     }
+}
+
+/// What turns the pass of a knock into the other two, and until when.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Entry {
+    pass: PassDigest,
+    salt: Salt,
+    until: At,
 }
 
 /// The file of the browsers.
@@ -271,7 +281,7 @@ struct Kept {
 /// A browser that waits for its code. It stands in memory alone.
 struct Outside {
     code: EntryCode,
-    pass: PassDigest,
+    entry: Entry,
     look: PassDigest,
     press: PassDigest,
     knock: Knock,
@@ -280,7 +290,7 @@ struct Outside {
 
 impl Outside {
     fn until(&self) -> Timestamp {
-        self.since + CODE_LASTS
+        self.entry.until.into()
     }
 }
 
@@ -373,22 +383,26 @@ impl Door {
             source,
         };
         let pass = Pass::draw().map_err(drawn)?;
+        let salt = Salt::draw().map_err(drawn)?;
         let code = EntryCode::draw().map_err(drawn)?;
         let since = self.clock.now();
         let mut guests = self.guests()?;
         guests.waiting.retain(|waiting| since < waiting.until());
         let over = (guests.waiting.len() + 1).saturating_sub(WAITING);
         guests.waiting.drain(..over);
-        let waiting = Outside {
+        let until = At::from(since + CODE_LASTS);
+        guests.waiting.push(Outside {
             code: code.clone(),
-            pass: pass.digest(),
-            look: pass.to_look().digest(),
-            press: pass.to_press().digest(),
+            look: pass.to_look(&salt).digest(),
+            press: pass.to_press(&salt).digest(),
+            entry: Entry {
+                pass: pass.digest(),
+                salt,
+                until,
+            },
             knock,
             since,
-        };
-        let until = waiting.until().into();
-        guests.waiting.push(waiting);
+        });
         Ok(Knocked { code, pass, until })
     }
 
@@ -396,26 +410,22 @@ impl Door {
     /// answer that got lost is asked for again, until its first look: from then on that pass is worth nothing.
     pub fn enter(&self, pass: &Pass) -> Result<Entered, DoorError> {
         let now = self.clock.now();
-        let (look, press) = (pass.to_look(), pass.to_press());
-        let guests = self.guests()?;
-        let mine = press.digest();
-        if let Some(inside) = guests.inside.iter().find(|inside| inside.press == mine)
-            && inside.enters.is_some_and(|until| now < until.into())
-        {
-            return Ok(Entered::In {
-                name: inside.browser.name.clone(),
-                look,
-                press,
-            });
-        }
         let mine = pass.digest();
-        let waiting = guests.waiting.iter().find(|waiting| waiting.pass == mine);
-        Ok(match waiting {
-            Some(waiting) if now < waiting.until() => Entered::Waits {
-                until: waiting.until().into(),
-            },
-            Some(_) | None => Entered::Gone,
-        })
+        let opens = |entry: &Entry| entry.pass == mine && now < entry.until.into();
+        let guests = self.guests()?;
+        for inside in &guests.inside {
+            if let Some(entry) = inside.entry.as_ref().filter(|entry| opens(entry)) {
+                return Ok(Entered::In {
+                    name: inside.browser.name.clone(),
+                    look: pass.to_look(&entry.salt),
+                    press: pass.to_press(&entry.salt),
+                });
+            }
+        }
+        let waiting = guests.waiting.iter().find(|waiting| opens(&waiting.entry));
+        Ok(waiting.map_or(Entered::Gone, |waiting| Entered::Waits {
+            until: waiting.entry.until,
+        }))
     }
 
     /// The name of the browser that looks with `pass`; none for a pass no browser holds.
@@ -431,7 +441,7 @@ impl Door {
             return Ok(None);
         }
         let name = found.browser.name.clone();
-        let first = found.enters.take().is_some();
+        let first = found.entry.take().is_some();
         let again = *uses && now.duration_since(found.browser.used.into()) >= USED_EVERY;
         if again {
             found.browser.used = now.into();
@@ -487,7 +497,10 @@ impl Door {
             browser: browser.clone(),
             look: waiting.look.clone(),
             press: waiting.press.clone(),
-            enters: Some(waiting.until().into()),
+            entry: Some(Entry {
+                until: (now + CODE_LASTS).into(),
+                ..waiting.entry.clone()
+            }),
             prompt: prompt.uuid.clone(),
         });
         self.keep(&mut guests, inside)?;
