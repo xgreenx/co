@@ -985,6 +985,8 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         company.asked::<TasksRoute>().len()
     };
     thread::scope(|scope| {
+        // Gone with a failed check too, so that no page waits on for a reply.
+        let reply = reply;
         assert_eq!(reads(), 3, "no marks yet, so nobody knows how old a copy is");
         let first = scope.spawn(|| page.get("/answers/page.follow"));
         asks.recv().expect("the ask");
@@ -1001,6 +1003,7 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         page.post("/press", &cookie(), r#"{"send":"end","list":3}"#);
         assert_eq!(reads(), 0, "a sender without a pass makes nobody read again");
         page.post("/press", &own, r#"{"send":"end","list":3}"#);
+        assert_eq!(company.asked::<PressRoute>().len(), 1);
         assert_eq!(reads(), 1, "read again after the page sent something");
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
         woken.join().expect("a page");
