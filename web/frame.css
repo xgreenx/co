@@ -5,8 +5,25 @@
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) 1rem max(1.25rem, env(safe-area-inset-left)); }
 header p { margin: 0; }
 main { padding: 0 1.25rem 3rem; }
-main.shape-bubbles { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; }
+main > .shape-bubbles { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem; }
 .none { width: 100%; text-align: center; }
+
+.switch a { display: grid; place-content: center; min-height: var(--touch); padding: 0 1.05rem; border-radius: 2rem; color: var(--quiet); font-weight: 600; text-decoration: none; }
+.switch [aria-current] { background: var(--soft); color: var(--ink); }
+
+#waits { max-width: 44rem; margin: 0 auto; }
+summary { display: grid; gap: 0.2rem; min-height: var(--touch); align-content: center; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary strong { font-size: var(--t-ask); line-height: 1.25; }
+details.ask:not([open]) { border-color: var(--line); background: none; box-shadow: none; }
+.ask section h4 { margin-top: 0.9rem; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
+.ask section p, .ask ol { margin: 0.2rem 0 0; }
+.ask ol { padding-left: 1.3rem; }
+.ask .what { margin: 0.2rem 0 0; color: var(--ink); font-size: var(--t-ask); }
+.ask a { color: inherit; overflow-wrap: anywhere; }
+
+/* On a phone the first question lies under the thumb, over the tasks. */
+.first { display: none; }
 
 dialog.card { max-height: calc(100dvh - 2rem); overflow: auto; color: var(--ink); overflow-wrap: anywhere; }
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
@@ -15,5 +32,8 @@ dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transp
 
 /* On a phone the card rises from the thumb's side. */
 @media (max-width: 37.5rem) {
+  .first { position: fixed; inset: auto 0.75rem max(0.75rem, env(safe-area-inset-bottom)); display: grid; color: inherit; text-decoration: none; }
+  .first strong { font-size: var(--t-ask); line-height: 1.25; }
+  main:has(+ .first:not([hidden])) { padding-bottom: 9rem; }
   dialog.card { width: 100%; max-width: none; margin: auto 0 0; padding-bottom: max(1.1rem, env(safe-area-inset-bottom)); border-radius: var(--r-card) var(--r-card) 0 0; }
 }

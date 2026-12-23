@@ -4,7 +4,7 @@ const garden = /^Garden shop/
 
 test('shows every task with its share, its people and what waits', async ({ company, page }, info) => {
   await company.open()
-  await expect(page.locator('#count')).toHaveText('4things wait on you1 of them not shown here')
+  await expect(page.locator('#count')).toHaveText('5things wait on you1 of them not shown here')
   const tasks = page.locator('#shape').getByRole('button')
   await expect(tasks).toHaveCount(5)
   await expect(tasks.nth(0)).toHaveAccessibleName(
@@ -86,6 +86,7 @@ test('nothing read before stays once what is hidden has changed', async ({ compa
 test('a part without an answer says so and leaves the others', async ({ company, page }) => {
   delete company.answers['page.waits']
   await company.open()
+  await expect(page.locator('#first')).toBeHidden()
   await expect(page.locator('#count')).toHaveText('What waits on you has no answer now')
   await expect(page.getByRole('button', { name: garden })).toBeVisible()
 })

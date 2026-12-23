@@ -1,24 +1,9 @@
 // The card at a task: what it is for, what waits on the owner, who is on it.
 
 import { day, el, prLink } from './dom.js'
+import { waiting, whole } from './waiting.js'
 
-/** @import { Member, Parts, Task, Wait } from './answers.js' */
-
-/**
- * @param {Wait} wait
- * @param {string} place
- */
-function ask(wait, place) {
-  return el(
-    'section',
-    'ask',
-    el('small', '', place),
-    el('h4', '', wait.what),
-    ...(wait.why ? [el('p', 'quiet', wait.why)] : []),
-    el('p', '', `We advise: ${wait.recommend}`),
-    ...(wait.link ? [el('p', '', prLink(wait.link))] : []),
-  )
-}
+/** @import { Member, Parts, Task } from './answers.js' */
 
 /**
  * @param {string} name
@@ -40,17 +25,18 @@ function person(name, task, member) {
  * Fills the card with a task.
  * @param {HTMLElement} card
  * @param {Task} task
- * @param {Parts} parts
+ * @param {Parts} all
  * @param {() => void} close
  */
-export function fill(card, task, { waits, members }, close) {
+export function fill(card, task, all, close) {
+  const { waits, members } = all
   const title = el('h2', '', task.title)
   title.id = 'card-title'
   const button = el('button', 'button', 'Close')
   button.type = 'button'
   button.addEventListener('click', close)
 
-  const waiting = waits?.items.filter((wait) => wait.task === task.id) ?? []
+  const asks = waiting(waits).filter((wait) => wait.task === task.id)
   const on = [...new Set(task.rows.flatMap((row) => row.owners))]
   /** @type {HTMLElement[]} */
   const parts = [el('div', 'head', title, button)]
@@ -62,7 +48,10 @@ export function fill(card, task, { waits, members }, close) {
     parts.push(bar, el('p', 'quiet', `${done} of ${all} pieces done`))
   }
   if (waits === null) parts.push(el('p', 'quiet', 'What waits on you has no answer now.'))
-  waiting.forEach((wait, i) => parts.push(ask(wait, `Waits on you, ${i + 1} of ${waiting.length}`)))
+  asks.forEach((wait, i) => {
+    const place = el('small', '', `Waits on you, ${i + 1} of ${asks.length}`)
+    parts.push(el('section', 'ask', place, el('h3', 'what', wait.what), ...whole(wait, all)))
+  })
   if (task.decisions.length) {
     parts.push(
       el('h3', '', 'Your last decisions'),

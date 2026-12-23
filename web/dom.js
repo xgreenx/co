@@ -25,11 +25,35 @@ export const clock = (at) => clockTime.format(at)
 /** @param {string} at */
 export const day = (at) => dayMonth.format(new Date(at))
 
-/** @param {PrLink} pr */
-export function prLink({ owner, repo, number }) {
-  const link = el('a', '', `Pull request ${number} of ${repo}`)
-  link.href = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pull/${number}`
+/** The start of every address outside the page that it links. */
+const GITHUB = 'https://github.com/'
+
+/**
+ * @param {string} href
+ * @param {string} words
+ */
+function away(href, words) {
+  const link = el('a', '', words)
+  link.href = href
   link.target = '_blank'
   link.rel = 'noreferrer'
   return link
+}
+
+/** @param {PrLink} pr */
+export function prLink({ owner, repo, number }) {
+  const path = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pull/${number}`
+  return away(GITHUB + path, `Pull request ${number} of ${repo}`)
+}
+
+/**
+ * A text with each address on GitHub in it as a link; any other address stays text.
+ * @param {string} text
+ */
+export function linked(text) {
+  return text.split(/(https:\/\/github\.com\/[^\s,;)]*[^\s,;).])/).map((part, i) => {
+    if (i % 2 === 0) return part
+    const [, repo, kind, number] = part.slice(GITHUB.length).split('/')
+    return away(part, kind === 'pull' ? `Pull request ${number} of ${repo}` : 'Open on GitHub')
+  })
 }
