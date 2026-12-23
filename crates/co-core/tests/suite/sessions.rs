@@ -16,13 +16,13 @@ fn record(host: &str, session: &str, status: &str, updated: i64) -> SessionRecor
     }
 }
 
-fn row(session: &str, state: &str) -> StaffRow {
+fn row(session: &str, state: Presence) -> StaffRow {
     StaffRow {
         session: session.to_owned(),
         name: session.trim_start_matches("local_").to_owned(),
         role: "developer".to_owned(),
         hired: "2026-12-01".to_owned(),
-        state: state.to_owned(),
+        state,
         unread: 0,
         woke: None,
         limits: Vec::new(),
@@ -176,10 +176,10 @@ fn the_last_wake_ended_at_its_result_s_time_unless_it_failed() {
 /// `co staff list --json` prints one line: the rows and what follows them, a letter past ASCII as itself.
 #[test]
 fn the_list_prints_as_one_line_of_json() {
-    let mut down = row("local_b", "down");
+    let mut down = row("local_b", Presence::Down);
     down.name = "ü-1".to_owned();
     down.hired = "2026-12-02".to_owned();
-    let mut idle = row("local_a", "idle");
+    let mut idle = row("local_a", Presence::Idle);
     idle.name = "dev-1".to_owned();
     idle.unread = 2;
     idle.woke = Some("2026-12-12T03:00:05+00:00".to_owned());

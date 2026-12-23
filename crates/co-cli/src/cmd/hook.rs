@@ -55,7 +55,8 @@ pub enum HookArgs {
 #[derive(Debug, Subcommand)]
 pub enum Hook {
     /// Claude Code's Stop hook: reads its input on standard input and, while an unread line that prompts, an owed ask
-    /// or an owed answer on what it learned holds the turn, prints a block with the unread messages and each other open item; else
+    /// or an owed answer on what it learned holds the turn, prints a block with the
+    /// unread messages and each other open item; else
     /// nothing.
     Stop(StopHook),
     /// Claude Code's PostToolUse hook: reads its input on standard input and prints, as text added to the tool result,

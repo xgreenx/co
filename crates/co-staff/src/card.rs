@@ -109,7 +109,8 @@ impl<'m> Card<'m> {
     fn standing(&self, pin: &str, co: &str, in_wake: bool) -> String {
         let act = format!(
             "do the work each message asks, answer its sender with `{co} msg send <sender> --re <id> --body-file -`, \
-             adding `--notice` when the answer only acknowledges"
+             adding `--notice` when it only acknowledges and `--ask` when it asks something or gives new work; an answer to \
+             your own message needs none back"
         );
         let (run, idle) = self.waits(co, &act, in_wake);
         let read = self.read(pin, co);

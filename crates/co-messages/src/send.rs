@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use co_core::{
-    Approvals, At, Clock, CompanySession, MANAGER, MemberName, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
-    REVIEWER, Refusal, StaffLimits, Work,
+    Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
+    StaffLimits, Work,
 };
 
 use crate::answer::{Answer, Asking};
@@ -87,6 +87,9 @@ pub(crate) struct Resolves {
     /// The session the answer to it goes to, which returns asks parked until its answer; none for a hand, which goes to
     /// the member its address names.
     pub(crate) answers: Option<String>,
+    /// Whether it is the recipient's own message to the sender: an answer to it asks nothing back even where it is no
+    /// open ask.
+    pub(crate) own: bool,
 }
 
 /// A message as it was logged.
@@ -118,9 +121,14 @@ impl Sending {
             Kind::Prompt => Some(Wake::Now),
             // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.
             Kind::Notice if answer => Some(Wake::Ride),
-            Kind::Ask | Kind::Notice | Kind::Offer => None,
+            Kind::Ask | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
         let merge = ask.merge;
+        let asks_back = answer && matches!(ask.kind, Kind::Ask);
+        let follows = resolves
+            .as_ref()
+            .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))
+            .map(|resolves| resolves.id);
         let sent = self.room.append(
             |mailroom| {
                 let holds = resolves
@@ -131,7 +139,7 @@ impl Sending {
                     id: mailroom.next_id(),
                     at,
                     sender: asking.member.to_string(),
-                    name: asking.name.0.clone(),
+                    name: asking.name.to_string(),
                     to: Vec::new(),
                     address: ask.address,
                     text: ask.text,
@@ -140,12 +148,14 @@ impl Sending {
                     no_deadline: ask.no_deadline,
                     answer,
                     reply: resolves.map(|resolves| resolves.id),
+                    asks_back,
+                    follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
-                    Some(false) if earlier.is_none() => linked.unlinked(),
+                    Some(false) if earlier.is_none() => linked.unlinked(follows),
                     _ => linked,
                 };
                 match earlier.or_else(|| mailroom.repeated(&draft)) {
@@ -201,7 +211,7 @@ impl Sending {
             .map(|(session, parked)| {
                 let opens = if parked { opens(&session) } else { None };
                 Recipient {
-                    name: MemberName(reach.directory.label(session.as_str()).to_owned()),
+                    name: reach.directory.name_of(&session),
                     rang: opens.is_some_and(|opens| opens <= at),
                     due: opens.filter(|opens| *opens > at),
                     // A stop is judged only for a parked wait, so none is named here.
@@ -330,7 +340,7 @@ impl Reach {
         let refused = to.iter().find_map(off).map(|limit| {
             Refusal::new(format!(
                 "{} is off ({}): no message goes to it.",
-                limit.member.0, limit.reason
+                limit.member, limit.reason
             ))
         });
         let on: Vec<String> = to.into_iter().filter(|member| off(member).is_none()).collect();

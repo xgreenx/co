@@ -172,6 +172,31 @@ fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
     Ok(())
 }
 
+/// A try that was cancelled fails nothing once the required check passed, and is still named; before that it reads
+/// failed, and a check that failed reads failed beside it. Break: partition by `cancelled` alone.
+#[test]
+fn a_cancelled_try_fails_nothing_once_the_required_check_passed() -> Outcome {
+    let desk = Desk::open()?;
+    let checks = |passed: &[&str], failing: &[&str]| -> Outcome<String> {
+        let mut answers = Answers::passing();
+        answers.ci.state = Some(RollupState::Failure);
+        answers.ci.required = vec!["ci".to_owned()];
+        answers.ci.passed = passed.iter().map(ToString::to_string).collect();
+        answers.ci.failing = failing.iter().map(ToString::to_string).collect();
+        answers.ci.cancelled = vec!["macos".to_owned()];
+        let printed = answers.state(&desk, URL)?;
+        let line = printed.lines().find(|line| line.starts_with("checks: "));
+        Ok(line.unwrap_or_default().to_owned())
+    };
+    assert_eq!(
+        checks(&["ci", "linux"], &["macos"])?,
+        "checks: 2 passed; cancelled: macos"
+    );
+    assert_eq!(checks(&["linux"], &["macos"])?, "checks: failed: macos");
+    assert_eq!(checks(&["ci"], &["macos", "lint"])?, "checks: failed: lint");
+    Ok(())
+}
+
 /// Break: drop the push's time from `Standing::said`, and the older note prints.
 #[test]
 fn only_the_repos_people_since_the_last_push_are_quoted() -> Outcome {

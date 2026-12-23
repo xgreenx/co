@@ -9,8 +9,8 @@ use std::process::{Command, Stdio};
 
 use co_adapters::codex::{HOME, HOST};
 use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Turn, Vendor};
-use co_core::{LimitWindow, MemberName, PlanLimit};
-use co_fixtures::Program;
+use co_core::{LimitWindow, PlanLimit};
+use co_fixtures::{Program, member_name};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -29,7 +29,7 @@ const CARD: &str = "You are amber-1.\nYour loop: \"read\", then act.";
 fn card() -> Card {
     Card {
         role: "developer".to_owned(),
-        name: MemberName("amber-1".to_owned()),
+        name: member_name("amber-1"),
         text: CARD.to_owned(),
     }
 }

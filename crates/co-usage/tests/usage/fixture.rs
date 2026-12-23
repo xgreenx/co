@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{At, Build, Pid, SessionRecord, SessionRecords, StaffRow};
+use co_core::{At, Build, Pid, Presence, SessionRecord, SessionRecords, StaffRow};
 use co_store::board::{Listed, ListedStep, Member, Pr};
 use co_store::task::{Step, Turn, Who};
 use co_usage::document::TaskSpend;
@@ -586,7 +586,7 @@ pub(crate) fn standing(session: &str, role: &str) -> StaffRow {
         name: session.strip_prefix("local_").unwrap_or(session).to_owned(),
         role: role.to_owned(),
         hired: String::new(),
-        state: "idle".to_owned(),
+        state: Presence::Idle,
         unread: 0,
         woke: None,
         limits: Vec::new(),

@@ -423,12 +423,11 @@ impl Said {
     }
 }
 
-/// A prompt's text read as words, as Python's `str.split` splits it.
+/// A prompt's text read as words, split at white space.
 struct Words<'a>(&'a str);
 
 impl Words<'_> {
-    /// Whether a character is white space as Python's `str.split` reads it: Unicode's, and the four separators below
-    /// a space.
+    /// Whether a character parts two words: Unicode's white space, and the four separators below a space.
     fn spaced(c: char) -> bool {
         c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
     }

@@ -1,4 +1,4 @@
-//! `Unwound`, process.py's `unwound`: a SIGTERM or SIGHUP while a block holds them wakes the block's waiter and lets
+//! `Unwound`: a SIGTERM or SIGHUP while a block holds them wakes the block's waiter and lets
 //! its teardown run before it exits `128 + signum`; once the block ends, the signals act as their defaults.
 //!
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.

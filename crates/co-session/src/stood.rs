@@ -1,4 +1,5 @@
-//! Where a session's transcript stood when a text was delivered to it, and what it took since: a hook's text reaches the
+//! Where a session's transcript stood when a text was delivered to it, and what it took
+//! since: a hook's text reaches the
 //! model only as a line of the transcript, so a delivery is known to have reached the session once that line is there.
 
 use std::fs::File;

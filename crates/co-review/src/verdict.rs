@@ -132,8 +132,10 @@ impl Company<'_> {
     /// live head. A typed review (`co verdict --findings`), at the live head, gives the decision and the message: a
     /// review in a role `reviews.toml` lists as a seat, by a member in Claude Code, is one, but for an approve that
     /// agrees with the team lead's decision over its `changes`. A typed read of the change since its reviewer's own
-    /// last verdict is measured from the git objects of the clone and capped ([`Since::measure`]). A route agreement takes,
-    /// in the same write, the steps it decided ([`Company::advance`]). A verdict on a PR GitHub reports merged or closed
+    /// last verdict is measured from the git objects of the clone and capped
+    /// ([`Since::measure`]). A route agreement takes,
+    /// in the same write, the steps it decided ([`Company::advance`]). A verdict on a
+    /// PR GitHub reports merged or closed
     /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn.
     pub fn verdict(&mut self, asked: &Judgment<'_>) -> Result<Task, CompanyError> {
         let covers = Verdict::COVERS;

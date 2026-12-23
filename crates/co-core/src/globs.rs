@@ -12,7 +12,7 @@ fn matcher(glob: &str) -> Result<GlobMatcher, globset::Error> {
 }
 
 /// Path patterns: `*` stays within one segment and `**` spans any number of them. Each matches as written, a leading
-/// `!` a literal character, as Python's `PurePosixPath.full_match` reads it.
+/// `!` a literal character.
 #[derive(Clone, Debug, Default)]
 pub struct Globs {
     /// The globs as written.

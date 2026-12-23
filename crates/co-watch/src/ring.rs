@@ -943,7 +943,7 @@ impl Kept {
     fn strand(&mut self, tick: &mut Tick, name: MemberName, why: &'static str) {
         if self.stranded.insert(name.clone()) {
             tracing::warn!(
-                member = name.0.as_str(),
+                member = name.as_str(),
                 why,
                 "co_watch::ring: no wake reaches this member"
             );

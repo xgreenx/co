@@ -105,6 +105,9 @@ pub struct Envelope {
 pub enum Kind {
     /// It wakes each recipient and waits in its queue until answered, handed on or parked.
     Ask,
+    /// It answers a message of its recipient's and asks nothing back: it wakes the recipient and enters no queue. One
+    /// that names no such message is an ask.
+    Answer,
     /// It needs no answer and enters no queue. A member's notice rides with the recipient's next prompt, an answer
     /// sent as one (an acknowledgement) included. The watcher's reaches its recipient as its producer says.
     Notice,
@@ -162,22 +165,23 @@ impl Received {
             Kind::Notice
         } else if sent.offer {
             Kind::Offer
+        } else if sent.closes() {
+            Kind::Answer
         } else {
             Kind::Ask
         };
-        let name = sent.sender_name();
         Ok(Received {
             at: sent.at,
             message: Message {
                 envelope: Envelope {
                     id: sent.id,
                     sender,
-                    name: MemberName(name.to_owned()),
+                    name: sent.member().ok_or_else(|| SenderError(sent.sender.clone()))?,
                     to,
                     address: sent.address.clone(),
                     kind,
                     no_deadline: sent.no_deadline,
-                    re: sent.reply,
+                    re: sent.reply.or(sent.follows),
                     answer: sent.answer,
                     meeting: sent.meeting,
                 },
@@ -229,7 +233,8 @@ pub struct Recipient {
     /// Its session.
     pub session: CompanySession,
     /// Whether its session had a `co msg wait` parked in the daemon as the send was answered, for a message due now.
-    /// Only a message that prompts now counts, not one that rides with the session's next wake, and from `msg.send` none
+    /// Only a message that prompts now counts, not one that rides with the session's
+    /// next wake, and from `msg.send` none
     /// that the owner's hold, a person's stop, a watcher's wake or its quiet window keeps from the wait; `co msg send`
     /// prints these as `rang the session of …`.
     pub rang: bool,

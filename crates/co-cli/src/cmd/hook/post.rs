@@ -183,7 +183,8 @@ impl Cursor {
 pub(crate) struct Kept<'a>(pub(crate) &'a Path);
 
 impl Kept<'_> {
-    /// Writes `text` as a new `0600` file in the file's `0700` folder, renamed over the old one: a hook that runs beside
+    /// Writes `text` as a new `0600` file in the file's `0700` folder, renamed over the
+    /// old one: a hook that runs beside
     /// this one reads the old text or the new.
     pub(crate) fn replace(&self, text: &[u8]) -> io::Result<()> {
         let folder = self.0.parent().unwrap_or(Path::new("."));
@@ -263,7 +264,8 @@ impl PostHook {
     }
 
     /// Sends a memory file the call wrote to the curator while the intake is live, then prints what to add to the
-    /// prompt or tool result for the hook's input `text`: where the messages the call read are when its output went to a
+    /// prompt or tool result for the hook's input `text`: where the messages the call
+    /// read are when its output went to a
     /// file, the Rust rules when the conversation is due them and the call touched a `.rs` file, the line of the
     /// trigger rule it fires, the messages with the line of the rule they fire, then the note the step needs; or
     /// nothing. A part that fails adds nothing, with one line on standard
@@ -353,7 +355,8 @@ impl PostHook {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// Sends the memory file `call` wrote, a Write or Edit of a `.md` file in a Claude project's `memory` folder, to the
+    /// Sends the memory file `call` wrote, a Write or Edit of a `.md` file in a Claude
+    /// project's `memory` folder, to the
     /// curator while the intake is live; a send that fails is said on standard error, as the tool result never waits
     /// on it.
     fn memory_file(&self, ctx: &Context<'_>, call: &ToolCall) {

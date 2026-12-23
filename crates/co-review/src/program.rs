@@ -121,7 +121,8 @@ impl<'a> SmallTask<'a> {
     }
 
     /// `text`, a plan, with this small task in it: as it is where a row already names the note, whatever its state;
-    /// in the open row on the same command, whose text it leaves as it is where that says the same of the program; else in a row of its own, free for a developer.
+    /// in the open row on the same command, whose text it leaves as it is where that says the same of the program;
+    /// else in a row of its own, free for a developer.
     pub fn into_plan(&self, text: &str) -> String {
         let plan = Plan::from(text);
         let asked: Vec<(Row, Asked)> = plan

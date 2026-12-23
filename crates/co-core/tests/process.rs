@@ -1,4 +1,4 @@
-//! test_process.py: a session stops only a process it started, recorded by pid and start time; a command given up
+//! A session stops only a process it started, recorded by pid and start time; a command given up
 //! on is told to end before it is killed.
 //!
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
@@ -239,7 +239,7 @@ fn a_process_that_exited_is_gone_before_its_parent_waits_on_it() {
     child.wait().expect("reaped");
 }
 
-/// task.py `pass_fds`: a command run holding the store lock keeps it locked after the process that took it is
+/// A command run holding the store lock keeps it locked after the process that took it is
 /// killed, until the command ends, and no other command inherits it. Break: drop `.hold(&lock)` in `locking_child`,
 /// and the lock is free the moment the parent dies.
 #[test]

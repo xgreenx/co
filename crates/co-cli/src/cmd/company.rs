@@ -628,10 +628,12 @@ impl VerdictArgs {
             .last()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(&recorded.body))?;
-        if pr.is_none() || !task.prs.contains_key(&subject) {
+        if !task.prs.contains_key(&subject) {
             return Ok(());
         }
-        let thread = Task::thread_path(&subject).unwrap_or_default();
+        let Some(thread) = Task::thread_path(&subject) else {
+            return Ok(());
+        };
         let roster = Roster::of(store)?;
         let written = Written {
             task: &task,
@@ -1064,11 +1066,11 @@ impl Post<'_, '_> {
                 to: review.sender,
                 text: text.trim_end().to_owned(),
                 notice: true,
+                ask: false,
             };
             ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
             self.out.print(format_args!(
                 "settled: ask {id} from {from}; if it asks more than this review, answer that too\n",
-                from = from.0
             ))?;
         }
         Ok(())
@@ -1202,7 +1204,8 @@ impl Post<'_, '_> {
     /// writer, `gone` an unassign removed, a member busy with an open PR or a taken open row ([`Company::busy`]), and
     /// a member a person stopped, naming the row and its take line; a row citing a
     /// decision the owner took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A
-    /// row that reaches nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a
+    /// row that reaches nobody is said in a line. Every idle taker hears each row it
+    /// may take. The plan has landed, so a
     /// failure is only said.
     fn offer_freed(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) {
         let offered = self.offers(co, id, planned, gone);

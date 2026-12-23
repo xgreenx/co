@@ -7,7 +7,8 @@
                 "baseRefName": "master",
                 "isCrossRepository": true,
                 "author": {
-                    "login": "cy"
+                    "login": "cy",
+                    "__typename": "User"
                 },
                 "isDraft": false,
                 "head": {

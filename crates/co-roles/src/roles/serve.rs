@@ -170,7 +170,8 @@ impl Roles<'_> {
     }
 
     /// Why the export, the task pins' files, or the agents differ from their pins, and which template co
-    /// cannot fill in. A checkout with no export yet, such as a fresh worktree, gets one first: an export that is absent
+    /// cannot fill in. A checkout with no export yet, such as a fresh worktree, gets
+    /// one first: an export that is absent
     /// has not drifted.
     pub fn check(&self, catalog: &Catalog) -> Result<Vec<String>, PersonalityError> {
         if !self.personality.export.exists() {

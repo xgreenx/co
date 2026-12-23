@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Limit, MemberName, Never, StaffLimits};
+use co_core::{DecisionId, Limit, Never, StaffLimits};
+use co_fixtures::member_name;
 use co_review::plan::{HandFile, Planned};
 use co_review::take::{Taker, Takes};
 use co_store::roster::{Roster, Session};
@@ -200,7 +201,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
     let roster = Roster::of(desk.store())?;
     let limits = StaffLimits {
         limits: vec![Limit {
-            member: MemberName("dev-b".into()),
+            member: member_name("dev-b"),
             never: Never::Repos(vec![task.repos[0].parse()?]),
             reason: "a test".into(),
         }],
@@ -245,7 +246,7 @@ fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
     let roster = Roster::of(desk.store())?;
     let limits = StaffLimits {
         limits: vec![Limit {
-            member: MemberName("dev-b".into()),
+            member: member_name("dev-b"),
             never: Never::Anything,
             reason: "a test".into(),
         }],

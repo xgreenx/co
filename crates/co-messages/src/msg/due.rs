@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves;
-use co_core::{At, Clock, CompanySession, MemberName, Refusal};
+use co_core::{At, Clock, CompanySession, Refusal};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 
@@ -55,7 +55,7 @@ impl Ringing {
         let due = closed
             .into_iter()
             .map(|(session, ids, _)| Due {
-                name: MemberName(directory.label(session.as_str()).to_owned()),
+                name: directory.name_of(&session),
                 session,
                 ids,
             })

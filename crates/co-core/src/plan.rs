@@ -8,7 +8,7 @@ use jiff::civil::Date;
 use regex::Regex;
 
 use crate::pattern;
-use crate::text::{PyLines, word};
+use crate::text::word;
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
@@ -443,11 +443,10 @@ impl Plan {
         };
         let last = table.body.last().map_or(table.rule, |(at, _)| *at);
         let mut text = String::new();
-        for (at, (line, end)) in self.text.lines_with_ends().into_iter().enumerate() {
+        for (at, line) in self.text.split_inclusive('\n').enumerate() {
             text += line;
-            text += end;
             if at == last {
-                if end.is_empty() {
+                if !line.ends_with('\n') {
                     text.push('\n');
                 }
                 text += &row(cells);
@@ -459,13 +458,17 @@ impl Plan {
     /// The text with the first table row whose line, as [`Row::line`] holds it, is `line` replaced by `with`.
     pub fn with_line(&self, line: &str, with: &str) -> String {
         let mut left = Some(with);
-        let lines = self.text.lines_with_ends().into_iter();
-        lines
-            .map(|(held, end)| match left.take_if(|_| held.trim() == line) {
-                Some(with) => format!("{with}{end}"),
-                None => format!("{held}{end}"),
-            })
-            .collect()
+        let mut text = String::new();
+        for held in self.text.split_inclusive('\n') {
+            match left.take_if(|_| held.trim() == line) {
+                Some(with) => {
+                    text += with;
+                    text += &held[held.trim_end_matches(['\r', '\n']).len()..];
+                }
+                None => text += held,
+            }
+        }
+        text
     }
 
     /// Each table row whose cell count differs from its header's, by its first words and both counts: a `|` left

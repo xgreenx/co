@@ -77,7 +77,8 @@ enum Action {
     /// Serve the note reader's look-ups on standard input and output, as its session's tool server.
     #[command(hide = true)]
     Look,
-    /// Keep what you learned: a note other members see when they need it. Send the note alone, two sentences, and co asks
+    /// Keep what you learned: a note other members see when they need it. Send the note
+    /// alone, two sentences, and co asks
     /// what goes with it; send it with the answers, and co checks each line they name.
     ///
     /// With `--kind`, a memory for the curator instead:
