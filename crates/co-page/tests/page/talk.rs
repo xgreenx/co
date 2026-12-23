@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, MemberName, Refusal, StaffLimits, SystemClock, TaskId, WordId};
+use co_core::{Build, Config, MemberName, Refusal, StaffLimits, SystemClock, TaskId, Way, WordId};
 use co_ledger::decisions::{Draft, Spoken};
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
 use co_messages::messages::room::Room;
-use co_messages::word::{Company, PauseNotices, Word, WordMail, Words};
+use co_messages::word::{Came, Company, PauseNotices, Word, WordMail, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_store::store::Store;
 
@@ -46,6 +46,14 @@ impl Company for Everybody {
 
     fn open(&self, _: &TaskId) -> Result<bool, Refusal> {
         Ok(true)
+    }
+
+    fn known(&self, _: &TaskId) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
+    fn lead(&self, _: &TaskId) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 }
 
@@ -99,8 +107,11 @@ impl Said {
     fn say(&self, n: u32, word: Word) -> WordId {
         let mark = self.mail.words.ask(word.clone()).expect("a sentence").mark;
         let form = format!("{n:032x}").parse().expect("a form's number");
-        let browser = format!("browser {n}");
-        self.mail.words.say(&browser, form, &mark, word).expect("a word");
+        let came = Came {
+            browser: &format!("browser {n}"),
+            way: Way::Inside,
+        };
+        self.mail.words.say(came, form, &mark, word).expect("a word");
         WordId::after(n - 1)
     }
 
@@ -448,7 +459,7 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
 }
 
-/// Break: put a word in the general talk that names its task, answers an item of one that is on the list or off it, or
+/// Break: put a word in the general talk that is about a task or changes one, answers an item of one that is on the list or off it, or
 /// takes such a word back, or leave the decision on it at a saying with the same words.
 #[test]
 fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
@@ -470,12 +481,18 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         text: "Blue.".into(),
     };
     said.say(4, blue);
+    let about = Word::About {
+        task: task("T-0001"),
+        text: "Is it dry?".into(),
+    };
+    said.say(5, about);
     said.page
         .write("T-0001", "intake.md", &saying("2026-12-17T09:30Z", "Yes, red."));
     said.page.says([Draft {
         word: Some(Spoken {
             id: typed,
             sentence: "To dev-1: Yes, red.".into(),
+            way: Way::Inside,
         }),
         ..cart()
     }]);
@@ -487,7 +504,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         };
         talk.entries.iter().filter_map(word).collect()
     };
-    assert_eq!(ids(&said.of("T-0001")), [4, 2, 1]);
+    assert_eq!(ids(&said.of("T-0001")), [5, 4, 2, 1]);
     let done = AwaitedDone {
         n: 1,
         at: at(30),
@@ -497,7 +514,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         .room
         .add(vec![Record::AwaitedDone(done)])
         .expect("the item's end");
-    assert_eq!(ids(&said.of("T-0001")), [4, 2, 1], "off the list");
+    assert_eq!(ids(&said.of("T-0001")), [5, 4, 2, 1], "off the list");
     let general = said.general();
     assert_eq!(ids(&general), [3]);
     assert_eq!(heard(&general.entries[0]), ("Yes, red.", vec!["P-0001".to_owned()]));
