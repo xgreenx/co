@@ -44,6 +44,8 @@ pub struct LastVerdict {
 /// What `co pr state` prints.
 #[derive(Clone, Debug)]
 pub struct State {
+    /// When it was read, by the store's clock, before the first answer: `co pr merge --read` takes it back.
+    pub at: At,
     /// The PR as GitHub has it.
     pub standing: Standing,
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
@@ -225,8 +227,10 @@ impl LastVerdict {
 impl Company<'_> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+        let at = At::from(self.store.now());
         let standing = Standing::read(github, pr)?;
         Ok(State {
+            at,
             approved: self.approved(github, pr, &standing.ci.head)?,
             reviews: self.reviews(pr)?,
             standing,
@@ -268,6 +272,26 @@ impl Company<'_> {
             .flat_map(|(role, last)| last.checks.iter().map(move |check| (role.to_owned(), check.clone())))
             .collect();
         Ok(Approved { by, checks, missing })
+    }
+
+    /// The review groups `pr` needs with no approve that counts at `head`, its author's own left out; none while no task
+    /// links it, or no approve counts there.
+    pub fn empty_places(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &str,
+    ) -> Result<Option<Vec<Group>>, CompanyError> {
+        let listing = self.store.tasks()?;
+        let Some(task) = listing.task_of(&pr.to_string()) else {
+            return Ok(None);
+        };
+        let own = OwnChecks {
+            config: self.config,
+            github,
+            allowed: false,
+        };
+        Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
 
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task

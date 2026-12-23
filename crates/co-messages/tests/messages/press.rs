@@ -14,6 +14,7 @@ use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending,
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
+use co_store::store::Store;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -199,6 +200,7 @@ impl Page {
         let acts = Acts::read(&folder.path().join("none"), false).expect("the owner does each");
         let pressing = Pressing {
             room,
+            store: Arc::new(Store::folder(folder.path().join("store"))),
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),

@@ -126,6 +126,7 @@ export const waits: Waits = {
       since: '2026-05-04T10:30:00Z',
     },
   ],
+  lists: [],
   hidden: 1,
   unread: 0,
 }

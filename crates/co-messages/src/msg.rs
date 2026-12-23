@@ -1,11 +1,13 @@
 //! The daemon's answers to `co msg` and to the queue, one route each.
 
 pub mod awaited;
+pub mod begun;
 pub mod buttons;
 pub mod delivered;
 pub mod due;
 pub mod gate;
 pub mod held;
+pub mod moved;
 pub mod notices;
 pub mod press;
 pub mod prompt;

@@ -6,6 +6,7 @@ use std::iter;
 
 use co_core::At;
 use co_github::{Act, Before, Seen};
+use co_store::roster::Roster;
 
 use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
@@ -220,7 +221,10 @@ impl Pressing {
         let read_at = from.list.turn().map(|listed| listed.mark.clone());
         let (item, now) = match self.room.read(|mailroom| Self::item(mailroom, n)) {
             Ok(item) => {
-                let now = self.at_its_turn(&item);
+                let now = match self.may_start() {
+                    Ok(()) => self.at_its_turn(&item),
+                    Err(why) => Self::stopped(&why),
+                };
                 (Some(item), now)
             }
             Err(gone) => (None, Self::stopped(&gone)),
@@ -258,6 +262,14 @@ impl Pressing {
             .append(staged, |_, ()| ())
             .map_err(|e| e.or(NotPressed::Unlogged))?;
         Ok(None)
+    }
+
+    /// Refuses while the owner has stopped all work, and where that can't be read.
+    fn may_start(&self) -> Result<(), NotPressed> {
+        match Roster::of(&self.store)?.hold {
+            Some(_) => Err(NotPressed::AllStopped),
+            None => Ok(()),
+        }
     }
 
     /// Where the button of `item` stands at its turn: one whose last press failed is ready where it can be pressed again.
