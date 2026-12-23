@@ -97,6 +97,21 @@ test('the tasks come into view after a drag of the empty sky', async ({ company,
   for (const id of ['T-0001', 'T-0002']) await inside(page, id)
 })
 
+test('the map grows by a press before the tasks are read', async ({ company, page }) => {
+  await page.setViewportSize({ width: 412, height: 839 })
+  const answer = Promise.withResolvers<void>()
+  company.held['page.tasks'] = answer.promise
+  await company.open()
+  await expect(page.locator('.map > .none')).toHaveText('Reading the tasks…')
+  await expect(page.locator('.map-sun')).toContainText('wait on you')
+  await drawn(page)
+  const size = async () => (await page.locator('.map-sun').boundingBox())!.width
+  const before = await size()
+  await page.getByRole('button', { name: 'Larger' }).click()
+  await expect.poll(size).toBeGreaterThan(before)
+  answer.resolve()
+})
+
 test('a view that somebody chose stays when the head of the page grows', async ({ company, page }) => {
   await page.setViewportSize({ width: 412, height: 839 })
   await company.open()
