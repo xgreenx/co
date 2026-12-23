@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, DecisionId, Line};
+use co_core::{Build, Config, DecisionId, Line, Way};
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
 use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
 use co_store::store::{CURRENT, Store};
@@ -208,6 +208,7 @@ fn a_decision_that_names_a_held_thing_is_missing_with_what_it_replaced() {
             word: Some(Spoken {
                 id: "W-0001".parse().expect("a word"),
                 sentence: "Red, as T-0008 is.".into(),
+                way: Way::Inside,
             }),
             ..cart()
         },

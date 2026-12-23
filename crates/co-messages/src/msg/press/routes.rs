@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal};
+use co_core::{At, Refusal, Way};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -15,7 +15,7 @@ use crate::button::list::{PressedList, ReadyList};
 use crate::button::{Mark, Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
 use crate::msg::buttons::KeptButtons;
-use crate::word::{WordMail, Worded};
+use crate::word::{Came, WordMail, Worded};
 
 /// What the owner's browser sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,7 +125,13 @@ impl Presses {
         };
         let begun = match sent {
             Sent::Ask { word } => return Ok(Some(Became::Word(self.words.ask(word)))),
-            Sent::Word(form) => return Ok(Some(Became::Word(self.words.say(&browser.name.to_string(), form)))),
+            Sent::Word(form) => {
+                let came = Came {
+                    browser: &browser.name.to_string(),
+                    way: Way::Inside,
+                };
+                return Ok(Some(Became::Word(self.words.say(came, form))));
+            }
             Sent::FreeDisk { marks } => {
                 return Ok(Some(match self.disk.free(marks) {
                     Ok(freeing) => Became::Freeing { freeing },
