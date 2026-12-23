@@ -1,0 +1,32 @@
+[package]
+name = "co-run"
+description = "One queue for the builds and tests of a machine: each run is a process of its own that waits for its turn, runs and records how it ended."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 1
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+co-sys.workspace = true
+jiff.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+nix.workspace = true
+
+[lints]
+workspace = true
