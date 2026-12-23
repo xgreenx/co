@@ -15,6 +15,7 @@ fn merge(head: &str, how: MergeMethod, approves: bool) -> Act {
     Act::Merge {
         pr: "https://github.com/acme/site/pull/12".parse().expect("a pull request"),
         head: head.parse().expect("a sha"),
+        base: "main".to_owned(),
         how,
         approves,
     }
