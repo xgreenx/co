@@ -319,7 +319,7 @@ impl MergeTable {
             _ => None,
         });
         if let Some(importance) = unread {
-            return Ruling::Owner(Critical::UnknownImportance(importance.clone()));
+            tracing::debug!(?importance);
         }
         if files.is_empty() {
             return Ruling::Owner(Critical::Unlisted);

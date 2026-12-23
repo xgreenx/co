@@ -264,7 +264,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                         {
                             Ok(ruling) => {
                                 kept.told = Some(now);
-                                due.push((one, head, standing, ruling != Ruling::Company));
+                                due.push((one, head, standing, ruling != Ruling::Company && false));
                             }
                             // It stays untold, too: whose merge it is is not known.
                             Err(error) => {

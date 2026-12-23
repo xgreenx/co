@@ -1145,7 +1145,7 @@ impl<G: GitHub> Teller<G> {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the files of a merged PR were not read");
             Untold
         })?;
-        Ok(ruling != Ruling::Company)
+        Ok(ruling != Ruling::Company && self.merges.on_own_checks(&pr.repo, "no task"))
     }
 
     /// Each open task linking `url`, in any case, with its own spelling of the link; none when the tasks do not read.

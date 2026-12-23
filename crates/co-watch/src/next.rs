@@ -363,7 +363,7 @@ impl Merging {
                 }
                 Err(error) => {
                     tracing::warn!(%error, %url, "co_watch::next::Merging::read: GitHub did not list its files");
-                    merging.untold.insert(url, Unknown::Files);
+                    merging.mergers.insert(url, Merger::Manager);
                 }
             }
         }

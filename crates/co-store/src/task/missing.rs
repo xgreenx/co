@@ -65,7 +65,7 @@ impl<G: GitHub> OwnChecks<'_, G> {
         if missing.len() > 1
             && let Some(every) = self.whatever_it_changes(pr, task)?
         {
-            missing.sort_by_key(|group| every.contains(&group));
+            missing.sort_by_key(|group| !every.contains(&group));
         }
         Ok(missing)
     }
