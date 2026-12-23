@@ -19,6 +19,7 @@ test('all that waits stands on one page, and the first is open in full', async (
     'Sunday stays grey in the calendar.',
     'Close Sundays again; orders already placed are still driven.',
     'Calendar of Garden shop, dev-1.',
+    'Asked by lead-1 on',
     'An answer helps: before June',
   ])
     await expect(open).toContainText(text)
@@ -27,6 +28,17 @@ test('all that waits stands on one page, and the first is open in full', async (
   await page.goBack()
   await expect(page.getByRole('region', { name: 'Tasks' })).toBeVisible()
   await expect(list).toBeHidden()
+})
+
+test('what could not be read is said, and a question without advice says so', async ({ company, page }) => {
+  const waits = company.answers['page.waits']!
+  waits.unread = 2
+  waits.blockers[0].recommend = null
+  await company.open('/#waits/T-0002-B1')
+  const list = page.getByRole('region', { name: 'Waits on you' })
+  await expect(list).toContainText('1 more waits whose words are not shown here. 2 tasks can’t be read, so more may wait.')
+  await expect(list.locator('details[open]')).toContainText('Nobody advises an answer')
+  await expect(list.locator('details[open]')).toContainText('Asked by dev-1 on')
 })
 
 test('one opens at a time, and its steps link to GitHub alone', async ({ company, page }) => {
