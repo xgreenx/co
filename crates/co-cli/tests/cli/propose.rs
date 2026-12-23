@@ -257,11 +257,12 @@ fn a_note_with_a_line_that_stands_nowhere_comes_back() -> Outcome {
 }
 
 /// Words in a pull request carry a note where the repository's own people or our App wrote them; a stranger's send it
-/// back, as does a pull request GitHub doesn't give. Break: look the quote up in every comment alike.
+/// back, as do a member's in another account's repository and a pull request GitHub doesn't give. Break: look the quote
+/// up in every comment alike, or in any repository.
 #[test]
 fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
     let link = "https://github.com/ada/company/pull/7";
-    let quoted = with("source", link).replace("quote:", "quote: the hook refuses a rebase");
+    let quoted = |link: &str| with("source", link).replace("quote:", "quote: the hook refuses a rebase");
     let by = |author: &str, bot: bool, member: bool| Note {
         author: author.into(),
         at: NOW.parse().expect("a moment"),
@@ -273,20 +274,29 @@ fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
         commit: false,
         text: "Mind that the hook refuses a rebase.".to_owned(),
     };
-    let sent = |note: Note| -> Result<String, Refusal> {
+    let sent = |link: &str, note: Note| -> Result<String, Refusal> {
         let mut member = Member::new().expect("a member");
         let pull = opened(link.parse().expect("a link"), "h1");
         member.github.prs.insert(link.to_owned(), pull);
         member.github.say(link, note);
-        member.propose(&quoted, true)
+        member.propose(&quoted(link), true)
     };
-    let refused = sent(by("eve", false, false)).expect_err("a stranger's words");
-    let said = "\n- source: no owner, member or collaborator of ada/company wrote these words, nor our App: check them in \
+    let refused = sent(link, by("eve", false, false)).expect_err("a stranger's words");
+    let said = "\n- source: no owner, member or collaborator of ada/company wrote these words, nor our App: check it in \
                 the code and name the file";
     assert!(refused.reason().contains(said), "{}", refused.reason());
-    assert_eq!(sent(by("bo", false, true))?, KEPT);
-    assert_eq!(sent(by(BOT_LOGIN, true, false))?, KEPT);
-    let silent = Member::new()?.propose(&quoted, true).expect_err("no such pull request");
+    let elsewhere = sent("https://github.com/eve/company/pull/7", by("eve", false, true)).expect_err("eve's own");
+    let said = "\n- source: eve/company is no repository of ours: check it in the code and name the file";
+    assert!(elsewhere.reason().contains(said), "{}", elsewhere.reason());
+    assert_eq!(sent(link, by("bo", false, true))?, KEPT);
+    assert_eq!(
+        sent("https://github.com/acme/site/pull/7", by("bo", false, true))?,
+        KEPT
+    );
+    assert_eq!(sent(link, by(BOT_LOGIN, true, false))?, KEPT);
+    let silent = Member::new()?
+        .propose(&quoted(link), true)
+        .expect_err("no such pull request");
     let said = format!("{link} could not be read, so nothing is kept yet");
     assert!(silent.reason().contains(&said), "{}", silent.reason());
     Ok(())

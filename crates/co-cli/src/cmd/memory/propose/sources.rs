@@ -12,6 +12,8 @@ use crate::cmd::msg::ANSWER;
 
 /// The branch a repository serves by default.
 const DEFAULT: &str = "HEAD";
+/// What to do about a stranger's words.
+const CHECK: &str = "check it in the code and name the file";
 
 /// What sources are looked up in.
 pub struct Sources<'e> {
@@ -98,6 +100,10 @@ impl Sources<'_> {
                     quote: quote.to_owned(),
                 }
             }
+            Said::Pull(link) if !link.repo.ours() => {
+                let why = format!("{} is no repository of ours: {CHECK}", link.repo);
+                return Err(Field::Source.wrong(why).into());
+            }
             Said::Pull(link) => {
                 let quote = quote?;
                 let text = self.github.pr_text(link).map_err(|error| {
@@ -109,8 +115,7 @@ impl Sources<'_> {
                 self.stands(&place, quote, &text.ours).map_err(|absent| {
                     match self.stands(&place, quote, &text.outside) {
                         Ok(()) => Field::Source.wrong(format!(
-                            "no owner, member or collaborator of {} wrote these words, nor our App: check them in the \
-                             code and name the file",
+                            "no owner, member or collaborator of {} wrote these words, nor our App: {CHECK}",
                             link.repo
                         )),
                         Err(_) => absent,
