@@ -98,7 +98,7 @@ impl<'w> Server<'w> {
     /// Answers each message of `input` on `out`, until it ends.
     pub fn serve(&mut self, input: impl BufRead, mut out: impl Write) -> io::Result<()> {
         // A message is one line, and JSON holds a line break only between its tokens.
-        let looks = LOOKS.replace('\n', "").replace("{owner}", OWNER);
+        let looks = LOOKS.replace('\n', "").replace("{owner}", &OWNER);
         let looks: &RawValue = serde_json::from_str(&looks)?;
         for line in input.lines() {
             let line = line?;

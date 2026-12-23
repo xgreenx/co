@@ -35,7 +35,7 @@ fn open() -> Head {
         files: 3,
         state: PrState::Open,
         draft: false,
-        author: APP_LOGIN.into(),
+        author: Login::from(&*APP_LOGIN),
         member: false,
         base: "main".into(),
         deleted_base: None,

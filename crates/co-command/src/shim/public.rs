@@ -111,7 +111,7 @@ impl Public {
     /// The repository of co's own code, searched by the program in `build`; None while co's code lies in the company's
     /// own repository, whose texts name the company freely.
     pub fn of(build: &Build) -> Result<Option<Public>, RepoError> {
-        if PROGRAM_REPOSITORY.eq_ignore_ascii_case(REPOSITORY) {
+        if PROGRAM_REPOSITORY.eq_ignore_ascii_case(&REPOSITORY) {
             return Ok(None);
         }
         Ok(Some(Public::new(

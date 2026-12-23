@@ -5,14 +5,16 @@ use std::error::Error;
 use std::fs;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD};
+use co_core::company::{
+    APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD, Setting,
+};
 use co_core::details::Details;
 use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Activity, Association, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
-use co_ledger::needs::{Blocked, Item, Needs, OWNERS, Project, Question, Reads, Title};
+use co_ledger::needs::{Blocked, Item, Needs, Project, Question, Reads, Title};
 use co_ledger::reminders::{LOG, Reminders};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
@@ -33,7 +35,7 @@ const REVIEW_OLD: &str = "https://github.com/acme/app/pull/85";
 const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 const BLOCKING_OLD: &str = "https://github.com/acme/infra/issues/7";
 static FIXTURE: LazyLock<String> = LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES[0]));
-const APP: &str = APP_LOGIN;
+static APP: &Setting = &APP_LOGIN;
 const STACKED: &str = "https://github.com/ada/company/pull/10";
 
 /// A clock a test sets.
@@ -241,7 +243,7 @@ fn hit(url: &str, created: f64, updated: f64) -> Hit {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(OWNER_LOGIN),
+            login: Login::from(&*OWNER_LOGIN),
         },
         author_association: Association::Member,
         created_at: ago(created),
@@ -347,8 +349,8 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
         hits([hit(URL, 1.0, 0.2)]),
     );
     let blocking = hits([
-        hit(BLOCKING_OLD, 33.0, 33.0).labelled(&[BLOCKING_LABEL]),
-        hit(BLOCKING_P0, 30.0, 30.0).labelled(&[BLOCKING_LABEL, "P0"]),
+        hit(BLOCKING_OLD, 33.0, 33.0).labelled(&[&BLOCKING_LABEL]),
+        hit(BLOCKING_P0, 30.0, 30.0).labelled(&[&BLOCKING_LABEL, "P0"]),
     ]);
     case.found(SearchKind::Issues, &format!("--label={BLOCKING_LABEL}"), blocking);
 
@@ -872,7 +874,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         &format!("--author={APP_LOGIN}"),
         hits([hit(URL, 30.0, 20.0).by(APP)]),
     );
-    let (asked, own) = (note("bo", 20.0), note(OWNER_LOGIN, 0.5));
+    let (asked, own) = (note("bo", 20.0), note(&OWNER_LOGIN, 0.5));
     for (url, notes) in [
         (STALE_PR, vec![asked.clone()]),
         (OTHER_PR, Vec::new()),
@@ -904,7 +906,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         answer,
         [
             (STALE_PR, "", "bo", asked.url.as_str()),
-            (URL, case.task.as_str(), OWNER_LOGIN, own.url.as_str())
+            (URL, case.task.as_str(), &OWNER_LOGIN, own.url.as_str())
         ]
     );
     let stale: Vec<(&str, &str)> = needs.stale.iter().map(|i| (i.url.as_str(), owning_task(i))).collect();
@@ -930,7 +932,7 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
     case.block("manager", "Shed door key", OWNER_WORD, "rotate it")?;
     case.block("manager", "Old question", OWNER_WORD, "drop it")?;
     case.resolve(2)?;
-    case.block("manager", "Which lamp", OWNER_NAME_WORD, "the small one")?;
+    case.block("manager", "Which lamp", &OWNER_NAME_WORD, "the small one")?;
     case.block("developer", "Which crate", "team-lead", "serde")?;
 
     let questions = case.needs()?.questions;
@@ -1066,7 +1068,7 @@ fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
         hit(REVIEW_OLD, 208.0, 100.0).by("someone").outside(),
         hit(STALE_PR, 1.0, 1.0).by("cy"),
         hit(OTHER_PR, 1.0, 1.0).by(APP).outside(),
-        hit(STACKED, 1.0, 1.0).by(OWNER_LOGIN).outside(),
+        hit(STACKED, 1.0, 1.0).by(&OWNER_LOGIN).outside(),
     ];
     case.found(
         SearchKind::Prs,

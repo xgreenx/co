@@ -41,11 +41,6 @@ kqueue.workspace = true
 # sysinfo: other processes of this user (`proc_pidinfo`); Linux reads `/proc`.
 sysinfo.workspace = true
 
-[build-dependencies]
-# The settings file becomes constants.
-serde.workspace = true
-toml.workspace = true
-
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true

@@ -304,7 +304,7 @@ mod times {
             Some(&Settlement {
                 state: PrState::Merged,
                 at: Some(at("2026-12-03T08:00:00+00:00")),
-                by: OWNER_LOGIN.into(),
+                by: OWNER_LOGIN.to_owned(),
                 branch: "t1".into(),
                 fork: true,
                 head: HEAD.into(),
@@ -336,7 +336,7 @@ mod times {
     #[test]
     fn the_owners_unsigned_note_is_ours_only_before_the_app() {
         let note = |when: &str| Note {
-            author: Login::from(OWNER_LOGIN),
+            author: Login::from(&*OWNER_LOGIN),
             at: at(when),
             url: URL.into(),
             bot: false,
