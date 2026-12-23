@@ -13,7 +13,7 @@ use co_store::task::Step;
 use crate::day::{Page, at, created, step};
 
 /// A plan of `rows`, each `task | owner | state`.
-fn plan(rows: &[&str]) -> String {
+pub(crate) fn plan(rows: &[&str]) -> String {
     let head = "| task | owner | state |\n|---|---|---|\n";
     let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
     format!("# Plan\n\n{head}{rows}")
@@ -29,7 +29,7 @@ impl Page {
     }
 
     /// `session` on the staff as the developer `name`.
-    fn hire(&self, session: &str, name: &str) {
+    pub(crate) fn hire(&self, session: &str, name: &str) {
         let hired = Change::Hired {
             at: at(0),
             session: session.into(),
