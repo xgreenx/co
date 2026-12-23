@@ -221,7 +221,8 @@ fn a_merge_state_reads_github_s_words() {
         let raw = format!(
             r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "{status}", "reviewDecision": {decision}, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}}}}}}}}}}}"#
         );
-        let states = gh(&ScriptedGh::new(&[Answer::ok(raw)]))
+        let states = ScriptedGh::new(&[Answer::ok(raw)])
+            .gh()
             .merge_states(&[reference(READABLE)])
             .expect("the merge states");
         states.into_values().map(|state| (state.status, state.decision)).next()
@@ -611,7 +612,8 @@ fn a_run_github_refused_for_billing_is_not_red() {
     assert!(query.contains("annotations(first: 1) { nodes { message } }"), "{query}");
 
     let pr = "https://github.com/acme/site/pull/23";
-    let checks = gh(&ScriptedGh::new(&[Answer::ok(FAILED)]))
+    let checks = ScriptedGh::new(&[Answer::ok(FAILED)])
+        .gh()
         .checks(&[reference(pr)])
         .expect("the checks");
     let ci = &checks[&reference(pr)];
@@ -660,7 +662,8 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 #[test]
 fn a_failure_beside_a_refused_run_is_red() {
     let pr = "https://github.com/acme/site/pull/64";
-    let checks = gh(&ScriptedGh::new(&[Answer::ok(REFUSED)]))
+    let checks = ScriptedGh::new(&[Answer::ok(REFUSED)])
+        .gh()
         .checks(&[reference(pr)])
         .expect("the checks");
     let refused = checks[&reference(pr)].clone();
