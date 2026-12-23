@@ -157,7 +157,12 @@ impl Turn {
         // What the command starts holds this lock too, so the queue waits for it should this process be killed. As the
         // standard input it goes with a server the command leaves behind, which closes its own.
         let build = self.runs.build(self.entry.id)?;
-        let ended = command.current_dir(&what.clone).stdin(Stdio::from(build)).status();
+        let folder = if scripted {
+            what.clone.clone()
+        } else {
+            what.clone.join(&what.folder)
+        };
+        let ended = command.current_dir(folder).stdin(Stdio::from(build)).status();
         Ok(match ended {
             Ok(status) if status.success() => End::Passed,
             Ok(status) if scripted && status.code() == Some(NOT_NOW) => End::Refused,

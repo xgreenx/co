@@ -1,5 +1,6 @@
 //! `co run`: the machine's one queue of builds and tests.
 
+use std::cell::Cell;
 use std::fmt;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -120,7 +121,11 @@ impl Caller {
 }
 
 /// The owner's stop of all work, as the staff log of the store tells it.
-struct StaffHold(Arc<Store>);
+struct StaffHold {
+    store: Arc<Store>,
+    /// Whether the run's log says already why it waits.
+    said: Cell<bool>,
+}
 
 impl StaffHold {
     /// Waits for the next write to the staff log.
@@ -128,7 +133,7 @@ impl StaffHold {
         let (inputs, heard) = mpsc::channel();
         let unheard = |error: &dyn fmt::Display| Refusal::new(format!("the staff log is not followed: {error}"));
         let kernel = Kernel::start(inputs).map_err(|error| unheard(&error))?;
-        let folder = self.0.root().join(FOLDER);
+        let folder = self.store.root().join(FOLDER);
         kernel.follow(&folder).map_err(|error| unheard(&error))?;
         kernel
             .follow(&folder.join("events.jsonl"))
@@ -143,14 +148,17 @@ impl StaffHold {
 
 impl Stop for StaffHold {
     fn holds(&self) -> bool {
-        Roster::of(&self.0)
+        Roster::of(&self.store)
             .inspect_err(|error| tracing::warn!(%error, "co run: the staff log did not read, so the queue holds"))
             .map_or(true, |roster| roster.hold.is_some())
     }
 
     fn lifted(&self) -> Result<(), Refusal> {
         // The run's log says why nothing happens. A roster that does not read has its warning there.
-        if let Some(hold) = Roster::of(&self.0).ok().and_then(|roster| roster.hold) {
+        if !self.said.get()
+            && let Some(hold) = Roster::of(&self.store).ok().and_then(|roster| roster.hold)
+        {
+            self.said.set(true);
             writeln!(io::stdout(), "{hold}; the run starts by itself after the lift")
                 .map_err(|error| Refusal::new(format!("the run's log: {error}")))?;
         }
@@ -205,12 +213,17 @@ impl AddArgs {
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let files = Files::of(&folder)?;
         let lane = Lane::of(&self.command);
-        let clone = files.clone.display().to_string();
+        // A repository's own script says where its runs start: at the top of the tree.
+        let starts = match files.repo.as_ref().and_then(|repo| lanes.script(repo)) {
+            Some(_) => files.clone.clone(),
+            None => files.clone.join(&files.folder),
+        };
         let id = queue.start(What {
             owner: Caller::of(queue.company)?.name,
             task: self.task,
             repo: files.repo,
             clone: files.clone,
+            folder: files.folder,
             commit: files.commit,
             tree: Some(files.tree),
             command: self.command,
@@ -222,7 +235,8 @@ impl AddArgs {
         })?;
         let log = queue.runs.log(id);
         Ok(format!(
-            "run {id} waits in the {lane} lane, on the files {clone} has now; its output: {}\n",
+            "run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n",
+            starts.display(),
             log.display()
         ))
     }
@@ -304,8 +318,11 @@ impl OutArgs {
             why: self.because,
             at: SystemClock.now().into(),
         };
-        queue.runs.take_out(self.id, &out)?;
-        Ok(format!("run {} is out\n", self.id))
+        let id = self.id;
+        Ok(match queue.runs.take_out(id, &out)? {
+            true => format!("run {id} is out\n"),
+            false => format!("run {id} is out, but something it started goes on and keeps its turn: end it by hand\n"),
+        })
     }
 }
 
@@ -320,6 +337,7 @@ impl HoldArgs {
             task: None,
             repo: None,
             clone: queue.company.main_checkout()?,
+            folder: PathBuf::new(),
             commit: None,
             tree: None,
             command: Vec::new(),
@@ -343,7 +361,10 @@ impl TurnArgs {
         if !what.command.is_empty() {
             queue.company.build().lanes()?.admits(&what.command)?;
         }
-        let stop = StaffHold(Arc::clone(queue.company.reader()?));
+        let stop = StaffHold {
+            store: Arc::clone(queue.company.reader()?),
+            said: Cell::new(false),
+        };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
         if turn.wait(&stop, &SystemClock)? {
             turn.run(queue.script(what.repo.as_ref())?, &SystemClock)?;

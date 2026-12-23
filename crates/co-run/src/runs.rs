@@ -305,8 +305,9 @@ impl Runs {
         Ok(())
     }
 
-    /// Takes run `id` out: its process and all it started end, by force once they had [`GRACE`].
-    pub fn take_out(&self, id: u64, out: &Out) -> Result<(), RunsError> {
+    /// Takes run `id` out: its process and all it started end, by force once they had [`GRACE`]. False when something
+    /// it started goes on, outside its group.
+    pub fn take_out(&self, id: u64, out: &Out) -> Result<bool, RunsError> {
         let order = self.order()?;
         let seen = self.one(id)?;
         if !seen.state.open() {
@@ -315,18 +316,19 @@ impl Runs {
         Runs::json(&self.file(id, "out"), out)?;
         drop(order);
         // A process that has not written its number yet finds the file at its turn.
-        let Some(group) = seen
-            .entry
-            .process
-            .as_ref()
-            .and_then(|process| Pid::from_raw(process.pid.0))
-        else {
-            return Ok(());
+        let Some(process) = seen.entry.process.clone() else {
+            return Ok(true);
         };
-        // A held lock proves that the number is still the run's own: its process holds it, or a member of its group.
+        let Some(group) = Pid::from_raw(process.pid.0) else {
+            return Ok(true);
+        };
         for signal in [Signal::TERM, Signal::KILL] {
             if !self.one(id)?.alive {
-                return Ok(());
+                return Ok(true);
+            }
+            // What left the group may hold the lock after the group is gone, and its number go to another process.
+            if process.pid.read().is_some_and(|now| now.start() != process) {
+                return Ok(false);
             }
             match kill_process_group(group, signal) {
                 Ok(()) | Err(Errno::SRCH) => {}
@@ -336,10 +338,10 @@ impl Runs {
             let (told, gone) = mpsc::channel();
             thread::spawn(move || told.send(runs.gone(&seen)));
             if gone.recv_timeout(GRACE).is_ok() {
-                return Ok(());
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 

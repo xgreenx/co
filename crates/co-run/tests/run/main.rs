@@ -4,8 +4,9 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use co_core::{At, Clock as _, Lane, Refusal, SystemClock};
 use co_fixtures::Program as _;
@@ -113,6 +114,7 @@ impl Machine {
             task: None,
             repo: None,
             clone: files.clone,
+            folder: files.folder,
             commit: files.commit,
             tree: Some(files.tree),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
@@ -492,4 +494,46 @@ fn a_hold_keeps_every_run_waiting_until_it_is_out() {
     machine.started("held");
     machine.go("held");
     machine.ended(held);
+}
+
+#[test]
+fn a_run_asked_below_the_clone_s_top_starts_there() {
+    let machine = Machine::new();
+    let below = machine.clone().join("wheel");
+    fs::create_dir(&below).expect("a folder");
+    fs::write(below.join("round"), "").expect("a file");
+    let folder = Files::of(&below).expect("the files").folder;
+    assert_eq!(folder, Path::new("wheel"));
+    let run = machine.add(What {
+        folder,
+        ..machine.what(&["test", "-e", "round"])
+    });
+    assert_eq!(machine.ended(run), State::Ended(End::Passed));
+}
+
+#[test]
+fn no_signal_goes_to_a_group_whose_number_another_process_has_by_now() {
+    let machine = Machine::new();
+    let killed = machine.add(machine.talking("killed"));
+    machine.started("killed");
+    machine.kill(killed);
+    machine.ended(killed);
+    let mut bystander = Command::new("cat");
+    bystander.stdin(Stdio::piped()).process_group(0);
+    let mut bystander = bystander.spawn().expect("cat starts");
+    let mut entry = machine.runs.one(killed).expect("the run").entry;
+    let process = entry.process.as_mut().expect("its process");
+    process.pid = co_core::Pid(bystander.id() as i32);
+    process.started = "Thu Jan  1 00:00:00 2026".to_owned();
+    let path = machine.path(&format!("runs/{killed}.json"));
+    fs::write(path, serde_json::to_vec(&entry).expect("a document")).expect("an edit");
+    let out = Out {
+        by: "Grace".to_owned(),
+        why: "answered".to_owned(),
+        at: At::from(SystemClock.now()),
+    };
+    assert!(!machine.runs.take_out(killed, &out).expect("an answer"), "it goes on");
+    drop(bystander.stdin.take());
+    assert!(bystander.wait().expect("it ends").success(), "a signal ended it");
+    machine.go("killed");
 }

@@ -15,6 +15,8 @@ const DEADLINE: Duration = Duration::from_secs(120);
 pub struct Files {
     /// The clone's top folder.
     pub clone: PathBuf,
+    /// The folder the files were asked in, within the clone; empty at its top.
+    pub folder: PathBuf,
     /// The repository its `origin` names.
     pub repo: Option<Repo>,
     /// Its commit; none before the first.
@@ -63,7 +65,9 @@ impl Files {
         let tree = Files::git(&clone, Some(index.as_os_str()), &["write-tree"])?
             .trim()
             .parse()?;
+        let within = Files::git(folder, None, &["rev-parse", "--show-prefix"])?;
         Ok(Files {
+            folder: PathBuf::from(within.trim_end_matches(['\n', '/'])),
             repo: git.origin(),
             commit: Files::git(&clone, None, &["rev-parse", "--verify", "HEAD^{commit}"])
                 .ok()

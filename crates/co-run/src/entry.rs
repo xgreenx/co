@@ -20,6 +20,9 @@ pub struct What {
     pub repo: Option<Repo>,
     /// The clone it was asked in.
     pub clone: PathBuf,
+    /// The folder within the clone it was asked in, where a repository with no script of its own runs it.
+    #[serde(default)]
+    pub folder: PathBuf,
     /// The clone's commit.
     pub commit: Option<Sha>,
     /// Git's tree of the files to test, uncommitted ones included.
