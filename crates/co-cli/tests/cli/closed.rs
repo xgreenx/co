@@ -199,6 +199,9 @@ fn a_path_closed_to_a_change_is_read_freely() -> Outcome {
     for line in [
         "echo x > ledger/a.toml",
         "echo ${HOME}; echo x >> ledger/a.toml",
+        "awk '$1>300' notes>ledger/a.toml",
+        "echo \"a>b\" > ledger/a.toml",
+        "echo \\> >ledger/a.toml",
         "echo x | tee ledger/a.toml",
         "cp /tmp/a.toml ledger/a.toml",
         "mv ledger/a.toml /tmp/a.toml",
