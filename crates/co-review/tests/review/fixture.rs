@@ -155,7 +155,7 @@ impl Desk {
 
     /// The task's `name` as it stands now, empty when there is none: the base a `co plan` body is built from.
     pub(crate) fn held(&self, name: &str) -> Outcome<String> {
-        Ok(self.store().text(&self.task, name)?)
+        Ok(self.store().text_at(&format!("{}/{name}", self.task))?)
     }
 
     /// The task's `name` on disk.

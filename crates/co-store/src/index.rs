@@ -14,7 +14,7 @@ use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visit
 use thiserror::Error;
 
 use crate::store::{CURRENT, OnDisk, Store, StoreError};
-use crate::task::{LoadError, Task, TaskError, Tasks};
+use crate::task::{LoadError, Task, TaskError, TaskFile, Tasks};
 
 mod answer;
 
@@ -358,7 +358,7 @@ impl Index {
     fn none_unread_name(&self, store: &Store, name: &str) -> Result<(), IndexError> {
         let spellings = [serde_json::to_string(name)?, PythonJson { ascii: true }.write(name)?];
         for (task_id, error) in &self.broken {
-            let log = store.text(task_id, CURRENT)?;
+            let log = store.text(task_id, TaskFile::Log)?;
             if spellings.iter().any(|spelt| log.contains(spelt.as_str())) {
                 return Err(IndexError::Unreadable(error.clone()));
             }

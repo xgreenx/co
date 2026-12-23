@@ -9,11 +9,8 @@ use co_github::{ByPr, GitHub};
 use co_messages::queue::Item;
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
-use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, Tasks as _, Who};
+use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who};
 use thiserror::Error;
-
-/// A task's plan, whose open rows its team leads close or move on at execution.
-const PLAN: &str = "plan.md";
 
 /// A move a member owes on an open task, on one of its PRs or on the task itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,7 +234,7 @@ impl Around<'_> {
         if task.step() != Step::Execution {
             return Ok(Vec::new());
         }
-        Ok(Plan::from(self.snapshot.text(&task.id, PLAN)?.as_str()).open_rows())
+        Ok(Plan::from(self.snapshot.text(&task.id, TaskFile::Plan)?.as_str()).open_rows())
     }
 }
 

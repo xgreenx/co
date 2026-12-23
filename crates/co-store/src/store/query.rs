@@ -5,12 +5,12 @@ use std::fs;
 use jiff::Timestamp;
 
 use super::{Store, StoreError};
-use crate::task::{Task, Tasks};
+use crate::task::{Task, TaskFile, Tasks};
 
 impl Store {
-    /// When `line` first came into the task's file `name`: its first commit on the tasks branch, else the file's last
+    /// When `line` first came into the task's `name`: its first commit on the tasks branch, else the file's last
     /// change, in a store without git or before a commit holds the line.
-    pub fn line_added(&self, task_id: &str, name: &str, line: &str) -> Result<Timestamp, StoreError> {
+    pub fn line_added(&self, task_id: &str, name: TaskFile, line: &str) -> Result<Timestamp, StoreError> {
         let path = format!("{task_id}/{name}");
         let unread = |source| StoreError::Time {
             path: path.clone(),
@@ -34,7 +34,7 @@ impl Store {
     /// event of the task has its entry; one whose heading the file lacks is the heading alone.
     pub fn entries(&self, task: &Task, url: &str) -> Result<Vec<String>, StoreError> {
         let text = match Task::thread_path(url) {
-            Some(path) => self.text(&task.id, &path)?,
+            Some(path) => self.text_at(&format!("{}/{path}", task.id))?,
             None => String::new(),
         };
         let mut rest = text.as_str();

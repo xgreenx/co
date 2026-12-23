@@ -31,7 +31,7 @@ use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::publish::Spawn;
-use crate::task::Task;
+use crate::task::{Task, TaskFile};
 
 pub use fold::Fold;
 pub use journal::{JOURNAL, JOURNAL_LIMIT, JournalPlace, Journaled};
@@ -49,11 +49,6 @@ use git::Git;
 pub const MESSAGES: &str = "messages";
 /// A log's current file: a task's whole log, the message log's newest lines.
 pub const CURRENT: &str = "events.jsonl";
-/// A task's state for a reader on GitHub, in its folder.
-pub const STATUS: &str = "status.md";
-/// What members in a vendor's CLI spent on a task before their launchers recorded it, counted from the CLI's own
-/// store, in the task's folder.
-pub const API_HISTORY: &str = "api-history.jsonl";
 /// The branch the store's work tree holds.
 pub const BRANCH: &str = "tasks";
 /// A write adds the whole current message log to git, so a log past this many bytes becomes an older one.
@@ -431,9 +426,9 @@ impl Store {
         main.join(".tasks")
     }
 
-    /// The file `name` in the folder of the company's task `task`, in the main checkout `main`.
-    pub fn company_file(main: &Path, task: &str, name: &str) -> PathBuf {
-        Store::company_folder(main).join(task).join(name)
+    /// The `file` in the folder of the company's task `task`, in the main checkout `main`.
+    pub fn company_file(main: &Path, task: &str, file: TaskFile) -> PathBuf {
+        Store::company_folder(main).join(task).join(file.name())
     }
 
     /// This store, open to read only: every write is refused before it takes the store lock, and no method makes it

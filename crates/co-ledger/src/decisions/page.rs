@@ -4,12 +4,12 @@ use std::sync::LazyLock;
 
 use co_core::company::OWNER;
 use co_core::{Projects, PyLines, Repo};
-use co_store::task::{Task, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 
 use super::{Decision, Hold, Ledger, Level, Moment, Over, Reach, RowName};
 
 /// A task's page of its decisions, in its folder: a print for people, which co never reads.
-pub const PAGE: &str = "decisions.md";
+pub const PAGE: TaskFile = TaskFile::Decisions;
 
 /// The sentence that stands once above each list of decisions that hold.
 pub static WORDS_DECIDE: LazyLock<String> = LazyLock::new(|| {

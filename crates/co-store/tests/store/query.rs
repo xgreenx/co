@@ -9,7 +9,7 @@ use co_core::{Assigned, Body, Created, Event, Message, PrLinked};
 use co_fixtures::Suite;
 use co_fixtures::store::{GitStore, command};
 use co_store::store::Store;
-use co_store::task::Tasks;
+use co_store::task::{TaskFile, Tasks};
 use jiff::Timestamp;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -59,11 +59,11 @@ fn a_line_is_as_old_as_its_first_commit() -> Outcome {
     store.ask(&format!("{ASKED}\n{LATER}\n"), "2026-12-05T08:30:00+02:00")?;
     let store_ = store.store();
     assert_eq!(
-        store_.line_added("T-0001", "questions.md", ASKED)?,
+        store_.line_added("T-0001", TaskFile::Questions, ASKED)?,
         "2026-12-01T10:00:00Z".parse()?
     );
     assert_eq!(
-        store_.line_added("T-0001", "questions.md", LATER)?,
+        store_.line_added("T-0001", TaskFile::Questions, LATER)?,
         "2026-12-05T06:30:00Z".parse()?
     );
     Ok(())
@@ -77,7 +77,7 @@ fn a_line_no_commit_holds_is_as_old_as_the_files_last_change() -> Outcome {
     fs::write(store.root().join(FILE), format!("{ASKED}\n{LATER}\n"))?;
     touch(&store.root().join(FILE), "2026-12-09T12:00:00Z")?;
     assert_eq!(
-        store.store().line_added("T-0001", "questions.md", LATER)?,
+        store.store().line_added("T-0001", TaskFile::Questions, LATER)?,
         "2026-12-09T12:00:00Z".parse()?
     );
     Ok(())
@@ -91,7 +91,7 @@ fn a_store_without_git_dates_a_line_by_the_files_last_change() -> Outcome {
     fs::create_dir_all(root.join("T-0001"))?;
     fs::write(root.join(FILE), format!("{ASKED}\n"))?;
     touch(&root.join(FILE), "2026-12-09T12:00:00.250Z")?;
-    let added = Store::folder(root).line_added("T-0001", "questions.md", ASKED)?;
+    let added = Store::folder(root).line_added("T-0001", TaskFile::Questions, ASKED)?;
     assert_eq!(added, "2026-12-09T12:00:00.250Z".parse()?);
     Ok(())
 }
@@ -100,7 +100,7 @@ fn a_store_without_git_dates_a_line_by_the_files_last_change() -> Outcome {
 #[test]
 fn a_missing_file_is_an_error_naming_it() -> Outcome {
     let suite = Suite::open()?;
-    let missing = Store::folder(suite.root().join("tasks")).line_added("T-0001", "questions.md", ASKED);
+    let missing = Store::folder(suite.root().join("tasks")).line_added("T-0001", TaskFile::Questions, ASKED);
     let said = missing.map_err(|e| e.to_string()).err().unwrap_or_default();
     assert!(said.contains("T-0001/questions.md"), "{said}");
     Ok(())
