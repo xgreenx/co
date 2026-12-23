@@ -277,6 +277,20 @@ fn a_hold_said_again_is_lifted_only_by_what_was_said_after_it() {
     assert!(roster.held_by("W-0001") && roster.held_by("W-0003") && !roster.held_by("W-0002"));
 }
 
+/// Break: compare a word with the hold written last alone, and one that lifts the owner's word lifts what the owner
+/// typed, or said with a newer word, after it.
+#[test]
+fn a_word_lifts_only_when_said_after_every_hold_since_the_last_lift() {
+    let typed = held("2026-12-17T11:00:00+00:00", "u-9");
+    let late = held("2026-12-17T12:00:00+00:00", "W-0002");
+    let newer = held("2026-12-17T11:30:00+00:00", "W-0004");
+    let now = moment("2026-12-17T13:00:00Z");
+    let go_on = word("W-0003", "2026-12-17T10:00:00+00:00");
+    assert!([typed.clone(), late.clone()].roster().lift(&go_on, now).is_err());
+    assert!([newer, late.clone()].roster().lift(&go_on, now).is_err());
+    assert!([typed, lifted("u-10", None), late].roster().lift(&go_on, now).is_ok());
+}
+
 /// Break: compare a word with when the hold was written, and one said after a stop that was carried out late lifts
 /// nothing.
 #[test]

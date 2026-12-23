@@ -31,6 +31,25 @@ pub enum Proof<'p> {
     },
 }
 
+/// The newest holds that no lift has ended, one of each kind: a word that lifts was said after both.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Unlifted {
+    /// When the newest one on a prompt was written.
+    prompt: Option<At>,
+    /// The newest one's word. Its number says when it was said; its line may be written long after.
+    word: Option<WordId>,
+}
+
+impl Unlifted {
+    /// Counts `hold` in.
+    pub(super) fn add(&mut self, hold: &Hold) {
+        match hold.entry.parse() {
+            Ok(word) => self.word = self.word.max(Some(word)),
+            Err(_) => self.prompt = self.prompt.max(Some(hold.at)),
+        }
+    }
+}
+
 /// The owner's words, shown.
 pub(super) struct Proven {
     /// The prompt's id, or the word's number.
@@ -50,17 +69,24 @@ impl Proof<'_> {
         }
     }
 
-    /// The words, said after `hold` and in none of `lifts`. Of two words the numbers say which came first: a hold's
-    /// moment is when its line was written, which may be long after its word was said.
-    pub(super) fn after_hold(&self, hold: &Hold, lifts: &BTreeSet<String>) -> Result<Proven, Refusal> {
-        match (self, hold.entry.parse::<WordId>()) {
-            (Proof::Word { id, .. }, Ok(held)) if *id <= held => Err(Refusal::new(format!(
+    /// The words, said after `hold` and in none of `lifts`; a word is said after each of `unlifted`.
+    pub(super) fn after_hold(
+        &self,
+        hold: &Hold,
+        unlifted: Unlifted,
+        lifts: &BTreeSet<String>,
+    ) -> Result<Proven, Refusal> {
+        let Proof::Word { id, at, typed } = self else {
+            return self.after(Timestamp::from(hold.at), "hold", lifts);
+        };
+        if let Some(held) = unlifted.word.filter(|held| id <= held) {
+            return Err(Refusal::new(format!(
                 "{id} was not said after {held}, which holds all work: a word lifts only what began before it"
-            ))),
-            (Proof::Word { id, at, typed }, Ok(_)) => Proof::unused(*id, *at, typed, lifts),
-            (Proof::Word { .. }, Err(_)) | (Proof::Prompt { .. }, _) => {
-                self.after(Timestamp::from(hold.at), "hold", lifts)
-            }
+            )));
+        }
+        match unlifted.prompt {
+            Some(began) => self.after(Timestamp::from(began), "hold", lifts),
+            None => Proof::unused(*id, *at, typed, lifts),
         }
     }
 
