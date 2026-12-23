@@ -1,5 +1,5 @@
-//! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, the file that keeps
-//! the builds quiet, and the address the page is served at.
+//! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, the page's look, the file
+//! that keeps the builds quiet, and the address the page is served at.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -9,11 +9,12 @@ use std::str::FromStr;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use regex::{Error as RegexError, Regex, RegexSet, SetMatches, escape};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{Approvals, ConfigError, PAGE};
 use crate::ids::TaskId;
 use crate::line::{Held, readings};
+use crate::orbit::Orbit;
 use crate::pattern;
 use crate::refusal::Refusal;
 use crate::row_id::DecisionId;
@@ -56,12 +57,50 @@ pub(crate) struct PageFile {
     /// What somebody's name stands beside: a word, `x`, or a site, `x.example`.
     #[serde(default)]
     platforms: Vec<String>,
+    #[serde(default)]
+    creatures: BTreeMap<String, String>,
+    #[serde(default)]
+    orbits: BTreeMap<Orbit, String>,
     /// The file that keeps this machine's builds quiet while it stands.
     pub(crate) quiet: Option<String>,
     /// Where the report of the pinned versions is; none for a company without one.
     pub(crate) versions: Option<VersionsReport>,
     /// Where the page stands and who opens it; none for a company that serves none.
     pub(crate) site: Option<Site>,
+}
+
+/// How the owner's page draws and names the company, as `page.toml` says; what it leaves out, the page draws and names
+/// its own way.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageLook {
+    /// The kind of creature the members of a role are, by role: a word the page looks up in its own list.
+    pub creatures: BTreeMap<String, String>,
+    /// What an orbit is called.
+    pub orbits: BTreeMap<Orbit, String>,
+}
+
+impl PageLook {
+    /// The look `file` gives a company of `roles`; a creature for any other role is refused.
+    pub(crate) fn of(file: PageFile, roles: impl IntoIterator<Item = String>) -> Result<PageLook, ConfigError> {
+        let known: Vec<String> = roles.into_iter().collect();
+        let named: Vec<String> = file
+            .creatures
+            .keys()
+            .filter(|role| !known.contains(role))
+            .cloned()
+            .collect();
+        if !named.is_empty() {
+            return Err(ConfigError::Unknown {
+                what: "role in page.toml's creatures",
+                named,
+                known,
+            });
+        }
+        Ok(PageLook {
+            creatures: file.creatures,
+            orbits: file.orbits,
+        })
+    }
 }
 
 /// Where a repository's own check keeps its report of the versions pinned for testnet and mainnet.

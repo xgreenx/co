@@ -49,7 +49,8 @@ pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
 pub use page::{
-    HeaderName, PageList, PageScreen, Screens, Site, SiteError, SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
+    HeaderName, PageList, PageLook, PageScreen, Screens, Site, SiteError, SiteName, Stored, Unnamed, UnnamedError,
+    VersionsReport,
 };
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
@@ -75,7 +76,7 @@ const LAUNCHER_FILES: [&str; 7] = [
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
-/// What the owner's page never shows.
+/// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
 /// What the machine's queue of builds and tests may start.
 const LANES: &str = "lanes.toml";
@@ -309,6 +310,13 @@ impl Build {
     /// goes out unjudged.
     pub fn unnamed(&self) -> Result<PageList, ConfigError> {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
+    }
+
+    /// How the owner's page draws and names the company, as `page.toml` says. A creature for a role `roles.toml` lacks
+    /// is refused.
+    pub fn page_look(&self) -> Result<PageLook, ConfigError> {
+        let roles = self.toml::<Roles>("roles.toml")?.role;
+        PageLook::of(self.toml(PAGE)?, roles.into_keys())
     }
 
     /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.

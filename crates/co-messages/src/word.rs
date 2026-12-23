@@ -11,11 +11,17 @@ use thiserror::Error;
 
 use crate::button::Mark;
 
+mod change;
 mod log;
+mod mail;
 mod said;
+mod tell;
 
+pub use change::{Changes, NotChanged};
 pub use log::LogError;
+pub use mail::WordMail;
 pub use said::{Company, NotSaid, Words};
+pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +144,11 @@ impl Word {
         }
     }
 
+    /// Whether the program does what it says, so that nobody has to answer it.
+    pub fn by_program(&self) -> bool {
+        self.undoable() || matches!(self, Word::Stop | Word::Undo { .. })
+    }
+
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
     /// the word that [`Word::Undo`] names.
     fn sentence(&self, about: &str) -> String {
@@ -254,6 +265,14 @@ impl Said {
         self.word.as_ref().and_then(Word::typed)
     }
 
+    /// The member it is a line to; none for the manager's, who reads every word.
+    pub fn reader(&self) -> Option<&MemberName> {
+        match &self.word {
+            Some(Word::Line { to, .. }) if to.as_str() != MANAGER => Some(to),
+            _ => None,
+        }
+    }
+
     /// What the owner typed, to be put on record as the owner's own words.
     pub fn quote(&self) -> Result<&str, NoQuote> {
         match &self.word {
@@ -264,12 +283,12 @@ impl Said {
 
     /// What the owner typed, where it can end a hold or a stop: a line to a member never does.
     pub fn lifts(&self) -> Result<&str, NoQuote> {
-        match &self.word {
-            Some(Word::Line { to, .. }) if to.as_str() != MANAGER => Err(NoQuote::ToMember {
+        match self.reader() {
+            Some(to) => Err(NoQuote::ToMember {
                 id: self.id,
                 to: to.clone(),
             }),
-            _ => self.quote(),
+            None => self.quote(),
         }
     }
 }

@@ -6,6 +6,7 @@
 mod agent;
 mod awaited;
 mod cli;
+mod closed;
 mod command;
 mod company;
 mod cut;

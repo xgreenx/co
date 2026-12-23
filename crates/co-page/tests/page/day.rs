@@ -228,7 +228,16 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     );
     page.log("T-0001", 7, "local_manager", resolved("red"));
     page.log("T-0001", 8, "local_dev", settled(OPEN, PrState::Merged));
-    page.log("T-0001", 9, "local_manager", Moved { to: Orbit::Now }.into());
+    page.log(
+        "T-0001",
+        9,
+        "local_manager",
+        Moved {
+            to: Orbit::Now,
+            word: None,
+        }
+        .into(),
+    );
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 2, "local_manager", step("execution", ""));
 
