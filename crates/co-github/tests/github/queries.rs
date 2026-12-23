@@ -334,7 +334,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
             commit: HEAD.into(),
             body: format!("a{mark}b"),
             state: ReviewState::Commented,
-            author: Login::from(&*BOT_LOGIN),
+            author: BOT_LOGIN.to_owned(),
             association: Association::Outside,
             bot: true,
             id: 1,
