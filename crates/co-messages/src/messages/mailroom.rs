@@ -29,6 +29,7 @@ use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
     MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
+use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
 use crate::awaited::{Item, NotListed};
 use crate::envelope::{Prompting, Seq};
@@ -467,6 +468,11 @@ impl Mailroom {
         self.index.answered.contains(&self.index.latest(id))
     }
 
+    /// The marks `sender` is shown at `now` on its messages, in the order logged.
+    pub(crate) fn taken(&self, sender: &str, now: At) -> Vec<Taken> {
+        self.index.taken.of(sender, now).cloned().collect()
+    }
+
     /// Whether the message `id` asks one of its recipients for an answer: only then can a park wait for its
     /// answer. A notice, an offer, an answer and a message from before the genesis line ask none.
     pub fn asks_answer(&self, id: MessageId) -> bool {
@@ -517,6 +523,12 @@ impl Mailroom {
     /// The merge line `id`, answered or not, until its pull request's merge is logged.
     pub fn merge_line(&self, id: MessageId) -> Option<&MergeLine> {
         self.index.merging.values().flatten().find(|line| line.id == id)
+    }
+
+    /// Whether an answer to `id` ends a merge line: it is one, or the last ask a chain of hands passed one on as.
+    pub(crate) fn ends_merge_line(&self, id: MessageId) -> bool {
+        let mut lines = self.index.merging.values().flatten();
+        lines.any(|line| self.awaited(line.id) == id)
     }
 
     /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
@@ -1105,6 +1117,8 @@ struct Index {
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
     traffic: Traffic,
+    /// Which messages their readers have lately.
+    taken: Marks,
     /// The lines of no kind this co knows, folded into nothing.
     unknown: Unknown,
 }
@@ -1282,6 +1296,15 @@ impl Index {
             }
             Record::RunEnded(RunEnded { run, .. }) => {
                 self.approved_runs.remove(run);
+            }
+            Record::Taken(taken) => {
+                let inbox = self.inbox(&taken.by);
+                if inbox.ask(taken.id).is_some() {
+                    inbox.resolved(taken.id);
+                    self.answered.insert(taken.id);
+                    self.came(&Until::Answer(taken.id));
+                }
+                self.taken.add(taken);
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.

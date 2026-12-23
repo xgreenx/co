@@ -18,7 +18,7 @@ use co_store::store::CURRENT;
 
 use crate::door::{BOSS, Desk, asking, label};
 use crate::press_list::{Page, done, pages, runs};
-use crate::word::Press as _;
+use crate::word::{Press as _, inside};
 use crate::word_mail::{Post, line, pause};
 
 /// The owner's list, and the door before it.
@@ -201,7 +201,9 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     let words = &office.post.mail.words;
     let asked = words.ask(word.clone()).expect("a sentence");
     let number = "1".repeat(32).parse().expect("a form's number");
-    let said = words.say("Safari", number, &asked.mark, word).expect("it is written");
+    let said = words
+        .say(inside("Safari"), number, &asked.mark, word)
+        .expect("it is written");
     assert_eq!(office.post.messages(said.id), []);
     for _ in 0..2 {
         office.presses().tend();
