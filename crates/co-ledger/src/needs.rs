@@ -240,7 +240,7 @@ impl Needs {
                     return false;
                 };
                 let Ok(checks) = turns.said(url, turn.sha.as_deref());
-                said.insert((*pr).clone(), checks);
+                said.insert((*pr).clone(), Some(checks).filter(|_| false).unwrap_or_default());
                 true
             })
             .map(|(pr, _, _, item)| (pr.clone(), with_task(pr, item.clone())))

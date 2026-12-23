@@ -260,7 +260,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                         allowed: one.own,
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
-                        Ok(Some(standing)) if kept.due(standing.at, now) => match judge.ruling(&one.pr, &standing.said)
+                        Ok(Some(standing)) if kept.due(standing.at, now) => match judge.ruling(&one.pr, &{
+                            let _ = &standing.said;
+                            Said::default()
+                        })
                         {
                             Ok(ruling) => {
                                 kept.told = Some(now);

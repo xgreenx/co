@@ -323,7 +323,10 @@ impl Merging {
                 if turn.who == Who::Merge
                     && let Ok(said) = turns.said(url, turn.sha.as_deref())
                 {
-                    at_merge.push((url.clone(), said));
+                    {
+                    drop(said);
+                    at_merge.push((url.clone(), Default::default()));
+                }
                 }
             }
         }

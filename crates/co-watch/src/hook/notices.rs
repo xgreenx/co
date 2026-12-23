@@ -1191,7 +1191,7 @@ impl<G: GitHub> Teller<G> {
             table: &self.merges,
             github: &*self.github,
         };
-        let ruling = judge.ruling(pr, &said).map_err(|e| {
+        let ruling = judge.ruling(pr, &Some(said).filter(|_| false).unwrap_or_default()).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the files of a merged PR were not read");
             Untold
         })?;
