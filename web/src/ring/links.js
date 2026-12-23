@@ -24,7 +24,7 @@ function onOwner({ waits, tasks }) {
     (details?.holds ?? []).flatMap((hold) => {
       if ('member' in hold) return [hold.member]
       if (!('row' in hold)) return []
-      const task = tasks?.find(({ id }) => id === hold.row.task)
+      const task = tasks?.tasks.find(({ id }) => id === hold.row.task)
       return task?.rows.find(({ id }) => id === hold.row.row)?.owners ?? []
     }),
   )
@@ -52,7 +52,7 @@ export function links(parts) {
     }
   }
   const held = onOwner(parts)
-  const known = new Map(members.map(({ name, role, working }) => [name, { name, role, working }]))
+  const known = new Map(members.members.map(({ name, role, state }) => [name, { name, role: role ?? '', working: state === 'working' }]))
   const linked = [...asks.flatMap(({ from, to }) => [from, to]), ...[...pairs.values()].flatMap(({ one, other }) => [one, other]), ...held]
   for (const name of linked) if (!known.has(name)) known.set(name, { name, role: '', working: false })
   return {

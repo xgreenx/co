@@ -1,6 +1,6 @@
 // The tasks as bubbles, one after the other in the owner's order.
 
-import { el } from '../dom.js'
+import { called, el } from '../dom.js'
 import { waiting } from '../waiting.js'
 
 /** @import { Parts, Shape, Task } from '../answers.js' */
@@ -61,7 +61,7 @@ export function bubbles(place, open) {
     /** @param {Parts} parts */
     update({ tasks, waits }) {
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
-      const order = tasks ?? []
+      const order = tasks?.tasks ?? []
       const ids = new Set(order.map((task) => task.id))
       for (const [id, { button }] of drawn) {
         if (!ids.has(id)) {
@@ -78,18 +78,18 @@ export function bubbles(place, open) {
         const { button, percent, name, people, sign } = parts
         const asks = waiting(waits).filter((wait) => wait.task === task.id).length
         const on = [...new Set(task.rows.flatMap((row) => row.owners))]
-        const share = task.filled && task.filled.all ? task.filled.done / task.filled.all : undefined
+        const share = task.filled ? task.filled.done / task.filled.all : undefined
 
         button.className = `bubble ${tone(task, asks)}`
         button.style.setProperty('--full', level(share ?? 0).toFixed(3))
         percent.hidden = share === undefined
         percent.replaceChildren(`${Math.floor((share ?? 0) * 100)}`, el('small', '', '%'))
-        name.textContent = task.title
+        name.textContent = called(task)
         people.textContent = on.join(', ')
         sign.hidden = asks === 0
         sign.textContent = `${asks}`
         button.ariaLabel = [
-          task.title,
+          called(task),
           share === undefined ? 'no plan to count' : `${Math.floor(share * 100)} percent done`,
           ...(on.length ? [`on it: ${on.join(', ')}`] : []),
           ...(asks ? [`${asks} ${asks === 1 ? 'waits' : 'wait'} on you`] : []),

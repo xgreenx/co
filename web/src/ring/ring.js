@@ -1,6 +1,6 @@
 // Who works with whom: the members in a ring, a line for each ask that waits, a faint one where two wrote.
 
-import { clock, day, el } from '../../dom.js'
+import { called, el, moment } from '../../dom.js'
 import { line, send } from './lines.js'
 import { links, ties } from './links.js'
 import { load, order, seats } from './seats.js'
@@ -15,13 +15,6 @@ const MOST_SENT = 12
 
 /** @type {(count: number, one: string, many: string) => string} */
 const some = (count, one, many) => `${count} ${count === 1 ? one : many}`
-
-/** @param {string} at */
-function moment(at) {
-  const then = new Date(at)
-  const today = then.toDateString() === new Date().toDateString()
-  return today ? clock(then) : `${day(at)}, ${clock(then)}`
-}
 
 /** @type {(kind: string, head: string, words: string) => HTMLElement} */
 const key = (kind, head, words) => el('li', kind, el('i', ''), el('span', '', el('b', '', head), words))
@@ -86,9 +79,9 @@ export function ring(place, open) {
   function tell(name, { members, asks, pairs, onOwner }) {
     /** @type {(words: string, task: string | null) => HTMLElement} */
     const entry = (words, task) => {
-      const about = parts.tasks?.find(({ id }) => id === task)
+      const about = parts.tasks?.tasks.find(({ id }) => id === task)
       if (!about) return el('li', '', words)
-      const go = el('button', 'about', about.title)
+      const go = el('button', 'about', called(about))
       go.type = 'button'
       go.addEventListener('click', () => open(about.id))
       return el('li', '', `${words}: `, go)

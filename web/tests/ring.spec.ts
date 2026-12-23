@@ -4,7 +4,10 @@ import { expect, test } from './open.js'
 const line = (kind: string) => `#ring .line.${kind}`
 
 test('the ring shows who waits for whom, and a member tells what it waits for', async ({ company, page }, info) => {
+  const question = page.waitForRequest(/msg\.traffic/)
   await company.open('/#ring')
+  // The daemon reads this form of a moment alone.
+  expect(new URL((await question).url()).searchParams.get('since')).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$/)
   const ring = page.getByRole('region', { name: 'Interactions' })
   await expect(ring.locator('.owner')).toHaveText('5You')
   await expect(ring.locator('.legend')).toContainText('1 member waits for your answer')
@@ -51,7 +54,9 @@ test('a new message is read alone, and the member pressed stays', async ({ compa
 test('the names of a big company never meet and never leave the page', async ({ company, page }, info) => {
   const names = Array.from({ length: 27 }, (_, i) => `${['developer', 'reviewer', 'lead'][i % 3]}-${i + 1}`)
   names[13] = 'the-developer-with-a-very-long-name-14'
-  company.answers['page.members'] = names.map((name, i) => ({ name, role: 'member', working: i % 4 > 0, since: '2026-05-04T10:00:00Z' }))
+  company.answers['page.members'] = {
+    members: names.map((name, i) => ({ name, role: 'member', state: i % 4 ? 'working' : 'idle', since: '2026-05-04T10:00:00Z' })),
+  }
   const at = '2026-05-04T10:20:00Z'
   const messages: Moved[] = Array.from({ length: 90 }, (_, i) => ({
     id: `M-${i}`, at, from: names[(i * 7) % 20], to: [names[(i * i + 3) % 20]], kind: 'ask', re: null, task: null,

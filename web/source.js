@@ -25,7 +25,8 @@ const LATELY_MS = 30 * 60_000
  * @returns {Promise<Traffic & { since: string }>}
  */
 export async function lately(signal) {
-  const since = new Date(Date.now() - LATELY_MS).toISOString()
+  // The daemon reads a moment to the second and with its offset, never with a Z.
+  const since = new Date(Date.now() - LATELY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
   return { ...(await read(`msg.traffic?${new URLSearchParams({ since })}`, signal)), since }
 }
 
