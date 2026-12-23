@@ -17,10 +17,7 @@ use co_messages::awaited::{
 use co_messages::queue::QueueCheck;
 
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
-use crate::{Checked, Command, Context};
-
-/// What `--follow` exits with in a session that is no manager's.
-const NOT_MANAGER: u8 = 3;
+use crate::{Checked, Command, Context, NO};
 
 /// `co wait`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -181,7 +178,7 @@ impl Follows for dyn Daemon + '_ {
                     print(items)?;
                 }
                 Ok(Followed::Unchanged) => {}
-                Ok(Followed::NotManager) => return Ok(ExitCode::from(NOT_MANAGER)),
+                Ok(Followed::NotManager) => return Ok(ExitCode::from(NO)),
                 Err(Unanswered::Late(after)) => {
                     tracing::warn!(
                         ?after,
