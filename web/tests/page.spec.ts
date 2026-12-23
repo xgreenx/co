@@ -123,6 +123,57 @@ for (const [name, file] of [['ring', 'ring/ring.js'], ['notes', 'notes.js']])
     await expect(view).not.toContainText('did not load')
   })
 
+test('the tasks are read at once for a first change, and together for what follows', async ({ company, page }) => {
+  await page.clock.install()
+  await company.open('/#task/T-0001')
+  await expect(page.locator('#read')).toContainText('Read at')
+  const card = page.getByRole('dialog')
+  const { prs } = company.answers['page.tasks']!.tasks[0]
+  const read = () => company.reads().filter((name) => name === 'page.tasks').length
+  read()
+  prs[0].move = 'author'
+  company.move('prs')
+  await expect(card).toContainText('its author goes on')
+  expect(read()).toBe(1)
+  prs[0].move = 'merge'
+  for (const who of ['1', '2', '3']) {
+    company.answers['page.waits']!.items[0].what = `Question ${who}`
+    company.move('store')
+    await expect(page.locator('#first')).toContainText(`Question ${who}`)
+  }
+  await expect(card).toContainText('its author goes on')
+  expect(read()).toBe(0)
+  await page.clock.runFor(10_000)
+  await expect(card).toContainText('ready to merge')
+  expect(read()).toBe(1)
+})
+
+test('behind another window the tasks wait longer, and end the wait when it comes to the front', async ({ company, page }) => {
+  await page.clock.install()
+  await page.addInitScript(() => { document.hasFocus = () => false })
+  await company.open('/#task/T-0001')
+  await expect(page.locator('#read')).toContainText('Read at')
+  const card = page.getByRole('dialog')
+  const { prs } = company.answers['page.tasks']!.tasks[0]
+  prs[0].move = 'author'
+  company.move('prs')
+  await expect(card).toContainText('its author goes on')
+  prs[0].move = 'merge'
+  company.reads()
+  company.move('store')
+  await expect.poll(() => company.reads()).toContain('page.waits')
+  await page.clock.runFor(30_000)
+  company.move('mail')
+  const read: string[] = []
+  await expect.poll(() => (read.push(...company.reads()), read)).toContain('msg.traffic')
+  expect(read).not.toContain('page.tasks')
+  await page.evaluate(() => {
+    document.hasFocus = () => true
+    dispatchEvent(new Event('focus'))
+  })
+  await expect(card).toContainText('ready to merge')
+})
+
 test('a move on a pull request reaches the card', async ({ company, page }) => {
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog')
