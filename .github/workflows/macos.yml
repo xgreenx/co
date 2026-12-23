@@ -1,0 +1,153 @@
+name: macOS
+
+on:
+  # `co update` builds a commit of main only once this workflow passed at it.
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  # One run goes on and the newest push waits; GitHub drops the runs between them.
+  group: macos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  # GitHub gives a job up when no macOS machine takes it within 15 minutes. Its result is `abandoned`,
+  # which GitHub's documentation does not list, or `cancelled`, and it hands on no output: the next one tries again. A job
+  # that had a machine is the last, whatever its result.
+  macos:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    outputs:
+      machine: ${{ steps.machine.outputs.came }}
+      passed: ${{ steps.passed.outputs.macos }}
+    strategy: &macos
+      matrix:
+        include:
+          - name: Lints and tests on macOS
+            id: macos
+            os: macos-15
+            nextest: universal-apple-darwin
+            sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
+            run: |
+              cargo clippy --locked --all-targets -- -D warnings
+              cargo nextest run --locked --no-fail-fast
+    steps: &steps
+      - name: Say that a machine came
+        id: machine
+        run: echo "came=yes" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        # rust-toolchain.toml names the version, with clippy and rustfmt.
+        run: rustup toolchain install
+
+      - name: Install nextest
+        env:
+          VERSION: 0.9.154
+          TARGET: ${{ matrix.nextest }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          file="$RUNNER_TEMP/nextest.tar.gz"
+          curl -fsSL --retry 3 -o "$file" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$TARGET.tar.gz"
+          echo "$SHA256  $file" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$file" -C "$RUNNER_TEMP/bin" cargo-nextest
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Restore the dependencies' build
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.github/workflows/macos.yml') }}
+
+      - name: ${{ matrix.name }}
+        run: |
+          # The tests commit, and a runner has no git identity.
+          git config --global user.name CI
+          git config --global user.email ci@users.noreply.github.com
+          ${{ matrix.run }}
+
+      - name: Leave the workspace's own output out of the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace
+
+      - name: Save the dependencies' build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Say that every step passed
+        id: passed
+        env:
+          JOB: ${{ matrix.id }}
+        run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
+
+  macos-again:
+    name: Lints and tests on macOS, second try
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos.result) && !needs.macos.outputs.machine }}
+    needs: [macos]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    outputs:
+      machine: ${{ steps.machine.outputs.came }}
+      passed: ${{ steps.passed.outputs.macos }}
+    strategy: *macos
+    steps: *steps
+
+  macos-last:
+    name: Lints and tests on macOS, third try
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.macos-again.result) && !needs.macos-again.outputs.machine }}
+    needs: [macos-again]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    outputs:
+      machine: ${{ steps.machine.outputs.came }}
+      passed: ${{ steps.passed.outputs.macos }}
+    strategy: *macos
+    steps: *steps
+
+  # Says what the three tries came to. It runs whatever became of them.
+  passed:
+    name: macos
+    if: always()
+    needs: [macos, macos-again, macos-last]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: One macOS job passed every step
+        env:
+          MACOS: ${{ needs.macos.result }} ${{ needs.macos-again.result }} ${{ needs.macos-last.result }}
+          PASSED: ${{ needs.macos.outputs.passed }}${{ needs.macos-again.outputs.passed }}${{ needs.macos-last.outputs.passed }}
+        run: |
+          echo "macOS: $MACOS; passed: $PASSED"
+          [ "$PASSED" = yes ]
+          case "${MACOS//abandoned/cancelled}" in
+            "success skipped skipped" | "cancelled success skipped" | "cancelled cancelled success") ;;
+            *) exit 1 ;;
+          esac
