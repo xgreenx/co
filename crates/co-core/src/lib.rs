@@ -15,6 +15,7 @@ mod clock;
 pub mod company;
 mod config;
 pub mod daemon;
+pub mod details;
 mod event;
 mod git_dir;
 mod globs;
@@ -24,6 +25,7 @@ mod ids;
 mod json;
 mod launchd;
 mod lenient;
+mod line;
 mod okapi;
 mod pattern;
 mod plan;
@@ -46,8 +48,9 @@ pub use at::{At, AtError};
 pub use clock::{Clock, SystemClock};
 pub use config::{
     Account, Approvals, AskedMethod, Build, ClosedTasks, Config, ConfigError, FieldList, Gate, GateName, Group, Groups,
-    Guide, IssueWatch, Limit, MergeTable, MergedBy, Never, PassedOver, PathRule, ProjectName, ProjectNameError,
-    Projects, Question, Route, Routing, StaffLimits, WakeServers, Work,
+    Guide, IssueWatch, Limit, MergeTable, MergedBy, Never, PageList, PageScreen, PassedOver, PathRule, ProjectName,
+    ProjectNameError, Projects, Question, Route, Routing, Screens, StaffLimits, Stored, Unnamed, UnnamedError,
+    WakeServers, Work,
 };
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
@@ -63,6 +66,7 @@ pub use ids::{CompanySession, IdError, MemberName, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
+pub use line::{Held, Line};
 pub use okapi::Okapi;
 pub use plan::{Plan, Row};
 pub use pr_state::{PrState, PrStateError};
@@ -85,5 +89,5 @@ pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{EveryLine, Fold, STOPWORDS};
+pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use verdict::VerdictText;

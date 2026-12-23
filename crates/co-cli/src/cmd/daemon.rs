@@ -62,6 +62,7 @@ use co_watch::ring::RingState;
 use co_watch::runwatch::{Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
+use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
 use super::msg::ring::Machine;
@@ -619,6 +620,9 @@ impl Daemon {
             Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
+        let list = Build::at(self.main.join(BUILD)).page_file();
+        let screens = self.screens(Arc::clone(&kept));
+        running.start(&duties, LostEntries { screens, list }).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
@@ -659,6 +663,13 @@ impl Daemon {
             running.start(&duties, Power { supply }).map_err(started)?;
         }
         Ok(Some(running))
+    }
+
+    /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.
+    fn screens(&self, staff: Arc<KeptStaff>) -> Arc<StoreScreens> {
+        let build = Build::at(self.main.join(BUILD));
+        let approvals = self.config.approvals.clone();
+        Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone()))
     }
 
     /// GitHub through the main checkout's real `gh` and `git`, past the shims.

@@ -18,13 +18,15 @@ use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::inbox::Inbox;
+use super::inbox::{Ask, Inbox};
+use super::lately::Lately;
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
     Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
 use super::traffic::Traffic;
+use crate::awaited::NotListed;
 use crate::envelope::{Prompting, Seq};
 use crate::queue::ReviewAsk;
 
@@ -553,6 +555,14 @@ impl Mailroom {
         self.index.last_item.saturating_add(1)
     }
 
+    /// Refused for the first of `numbers` that no item on the owner's list has.
+    pub(crate) fn listed(&self, numbers: impl IntoIterator<Item = u32>) -> Result<(), NotListed> {
+        match numbers.into_iter().find(|n| !self.index.items.contains_key(n)) {
+            Some(n) => Err(NotListed(n)),
+            None => Ok(()),
+        }
+    }
+
     /// The items on the owner's list that wait on `pr`, in the order added.
     pub fn items_on(&self, pr: &PullRequestRef) -> impl Iterator<Item = &Awaited> {
         self.awaited_items().filter(move |item| item.link.as_ref() == Some(pr))
@@ -675,6 +685,22 @@ impl Mailroom {
             .collect();
         queues.sort_by_key(|(member, _)| *member);
         queues
+    }
+
+    /// Each open ask with the member that owes its answer, by member.
+    pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
+        let inboxes = self.index.inboxes.iter();
+        let mut asks: Vec<(&str, &Ask)> = inboxes
+            .flat_map(|(member, inbox)| inbox.open().map(|ask| (member.as_str(), ask)))
+            .collect();
+        asks.sort_by_key(|(member, ask)| (*member, ask.sent.at));
+        asks
+    }
+
+    /// The messages at `since` or later, in the order logged, as far back as
+    /// [`TrafficRoute::WINDOW`](crate::traffic::TrafficRoute::WINDOW) before the last one.
+    pub(crate) fn lately(&self, since: At) -> Vec<MessageId> {
+        self.index.lately.since(since)
     }
 
     /// Since when the ask gate stands, while it does.
@@ -949,6 +975,8 @@ struct AskGate {
 #[derive(Debug, Default)]
 struct Index {
     recent: Recent,
+    /// The messages of the last days, in the order logged.
+    lately: Lately,
     inboxes: HashMap<String, Inbox>,
     /// Whether the fold is past the genesis line, from where messages ask.
     asking: bool,
@@ -998,6 +1026,7 @@ impl Index {
             Record::Sent(sent) => {
                 self.highest = self.highest.max(Some(sent.id));
                 self.recent.add(sent.clone());
+                self.lately.add(sent);
                 self.places += 1;
                 let place = self.places;
                 self.sent.insert(sent.id, at);
@@ -1039,7 +1068,7 @@ impl Index {
                     Some(_) | None => {}
                 }
             }
-            Record::Read(Read { id, reader, .. }) => self.inbox(reader).read(*id),
+            Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
             Record::Parked(Parked { id, by, until, .. }) => {
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
@@ -1068,10 +1097,16 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::Awaited(item) => {
+            Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());
+            }
+            Record::AwaitedEdited(edited) => {
+                self.list_changes += 1;
+                if let Some(item) = self.items.get_mut(&edited.n) {
+                    edited.write_on(item);
+                }
             }
             Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
                 self.list_changes += 1;

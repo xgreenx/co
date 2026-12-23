@@ -21,8 +21,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Recommend, Record, RunNow, Sent,
-    Until, Wake,
+    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Record, RunNow, Sent, Until, Wake,
 };
 use co_messages::messages::room::Room;
 use co_reader::ReportReader;
@@ -3364,9 +3363,10 @@ fn item(n: u32, by: &str, pr: &str) -> Record {
         by: by.into(),
         at: AT.parse().expect("a moment"),
         what: format!("Do {n}."),
-        recommend: Recommend::Yes,
+        recommend: "yes".parse().expect("an answer"),
         link: Some(pr.parse().expect("a PR")),
         run: None,
+        details: None,
     })
 }
 
@@ -3435,13 +3435,14 @@ fn release_item() -> Record {
         by: "local_manager".into(),
         at: AT.parse().expect("a moment"),
         what: "Do 1.".into(),
-        recommend: Recommend::Yes,
+        recommend: "yes".parse().expect("an answer"),
         link: None,
         run: Some(AwaitedRun {
             link: RELEASE.parse().expect("a run"),
             before: Answers::default(),
             waited: true,
         }),
+        details: None,
     })
 }
 

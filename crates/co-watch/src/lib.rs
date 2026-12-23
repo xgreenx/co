@@ -36,5 +36,6 @@ pub mod runwatch;
 pub mod safeguards;
 pub mod state;
 pub mod storelink;
+pub mod unnamed;
 pub mod watcher;
 pub mod weekly;

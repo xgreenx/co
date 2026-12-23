@@ -272,6 +272,7 @@ fn a_block_that_links_the_pr_keeps_its_line_back_until_it_is_resolved() {
             to: "manager".into(),
             options: Vec::new(),
             recommend: String::new(),
+            details: None,
         },
     );
     assert_eq!(merges.told(DUE), vec![]);

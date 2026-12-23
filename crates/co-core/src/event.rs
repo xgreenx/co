@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::at::{At, AtError};
 use crate::company::read_role_or_owner;
 use crate::config::Group;
+use crate::details::Details;
 use crate::pr_state::PrState;
 use crate::row_id::{DecisionId, NoteId};
 
@@ -530,6 +531,9 @@ pub struct Blocker {
     /// The option it recommends.
     #[serde(default)]
     pub recommend: String,
+    /// What the owner needs to decide on it; none on one to a role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
 }
 
 /// The company's commit a task's prompts come from, for its whole life.

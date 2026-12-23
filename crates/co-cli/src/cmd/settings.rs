@@ -77,6 +77,8 @@ pub enum Setting {
     Memory,
     /// Where the notes' small tasks go, and the tasks whose texts stay with their members.
     Notes,
+    /// What the owner's page never shows.
+    Page,
     /// The repositories of each project.
     Projects,
     /// The model that reads a report.
@@ -101,7 +103,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 20] = [
+    pub const ALL: [Setting; 21] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
@@ -112,6 +114,7 @@ impl Setting {
         Setting::Limits,
         Setting::Memory,
         Setting::Notes,
+        Setting::Page,
         Setting::Projects,
         Setting::Reader,
         Setting::Recall,
@@ -137,6 +140,7 @@ impl Setting {
             Setting::Limits => "limits.toml",
             Setting::Memory => "memory.toml",
             Setting::Notes => "notes.toml",
+            Setting::Page => "page.toml",
             Setting::Projects => "projects.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
@@ -158,6 +162,7 @@ impl Setting {
             Setting::Harness
                 | Setting::Memory
                 | Setting::Notes
+                | Setting::Page
                 | Setting::Projects
                 | Setting::Recall
                 | Setting::Shell
@@ -198,6 +203,7 @@ impl Setting {
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
+            Setting::Page => drop(build.unnamed()?),
             Setting::Projects => drop(build.projects()?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(build.guides()?),

@@ -6,6 +6,7 @@ use std::fs;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD};
+use co_core::details::Details;
 use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
@@ -170,6 +171,7 @@ impl Case {
             to: to.into(),
             options: Vec::new(),
             recommend: recommend.into(),
+            details: (to == OWNER_WORD).then(details),
         };
         self.by(key, blocker, None)
     }
@@ -203,6 +205,23 @@ impl Case {
             methods: ALL_METHODS,
         };
         self.github.merge_state.insert(url.to_owned(), state);
+    }
+}
+
+/// What the owner needs to decide on a blocker.
+fn details() -> Details {
+    let choices = ["yes: a new key", "no: the old one"].map(|choice| choice.parse().expect("a choice"));
+    Details {
+        task: None,
+        step: "The key is cut.".into(),
+        why: "The shed is locked.".into(),
+        act: vec!["Say yes.".into()],
+        because: "The old key is lost.".into(),
+        choices: choices.into(),
+        takes: "one press".into(),
+        by: None,
+        undo: "Cut the old key again.".into(),
+        holds: Vec::new(),
     }
 }
 
@@ -917,7 +936,7 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
     let questions = case.needs()?.questions;
 
     // A question reads as its title, with its situation, choice and example behind it; a blocker as its id and what
-    // it asks, its options and recommendation as the choice.
+    // it asks, the situation its details give, its options and recommendation as the choice.
     let read: Vec<(String, &str, &str, &str, &str)> = questions
         .iter()
         .map(|q| {
@@ -945,7 +964,7 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
                 "company".to_owned(),
                 task,
                 "B1: Shed door key",
-                "",
+                "The shed is locked.",
                 "recommended: rotate it"
             ),
             (

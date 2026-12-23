@@ -1,5 +1,5 @@
-//! `co wait`: the owner's list, asked of the store's daemon. A manager puts an item on it and takes it off, every member
-//! reads it, and a manager's session follows it.
+//! `co wait`: the owner's list, asked of the store's daemon. A manager puts an item on it, writes it anew and takes it
+//! off, every member reads it, and a manager's session follows it.
 
 use std::env;
 use std::fmt;
@@ -7,12 +7,13 @@ use std::io::Write;
 use std::os::unix::process::CommandExt as _;
 use std::process::{self, ExitCode};
 
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 use co_command::ghapp::AppConfig;
 use co_core::daemon::{Daemon, Unanswered, ask};
+use co_core::details::{Belongs, Choice, Details, Draft, Hold, Say};
 use co_core::{Build, PullRequestRef, Refusal, Repo, RunRef};
 use co_messages::awaited::{
-    Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute, Recommend,
+    Add, AddRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute, NotListed,
 };
 use co_messages::queue::QueueCheck;
 
@@ -24,10 +25,14 @@ use crate::{Checked, Command, Context, NO};
 pub enum WaitCommand {
     /// Put an item on the owner's list; a manager's alone.
     Add(WaitAdd),
+    /// Write an item on the owner's list anew, what you leave out as it stands; a manager's alone.
+    Edit(WaitEdit),
     /// Take an item off the owner's list; a manager's alone.
     Done(WaitDone),
     /// Print the owner's list.
     List(WaitList),
+    /// Print one item of it with all the owner needs to decide.
+    Show(WaitShow),
 }
 
 /// `co wait add`.
@@ -35,9 +40,15 @@ pub enum WaitCommand {
 pub struct WaitAdd {
     /// What the owner is to do, in one sentence.
     pub what: String,
-    /// What you recommend.
-    #[arg(long, value_enum)]
-    pub recommend: RecommendArg,
+    /// The answer you recommend, one of the choices.
+    #[arg(long)]
+    pub recommend: Say,
+    /// The task it belongs to, or `none`.
+    #[arg(long)]
+    pub task: Option<Belongs>,
+    /// What the owner needs to decide on it: each option of it but `--holds`.
+    #[command(flatten)]
+    pub details: DetailsArgs,
     /// The pull request it is about: its merge, its close or the owner's approval takes the item off and tells you.
     #[arg(long)]
     pub pr: Option<PullRequestRef>,
@@ -66,20 +77,82 @@ pub struct WaitList {
     pub follow: bool,
 }
 
-/// A recommendation, as `co wait add` reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum RecommendArg {
-    /// Do it.
-    Yes,
-    /// Leave it.
-    No,
+/// `co wait edit`.
+#[derive(Debug, Args)]
+pub struct WaitEdit {
+    /// The item's number.
+    pub n: u32,
+    /// What the owner is to do, in one sentence.
+    #[arg(long)]
+    pub what: Option<String>,
+    /// The answer you recommend, one of the choices.
+    #[arg(long)]
+    pub recommend: Option<Say>,
+    /// The task it belongs to, or `none`.
+    #[arg(long)]
+    pub task: Option<Belongs>,
+    /// What the owner needs to decide on it.
+    #[command(flatten)]
+    pub details: DetailsArgs,
+    /// Nothing stands still any more.
+    #[arg(long, conflicts_with = "holds")]
+    pub holds_nothing: bool,
 }
 
-impl From<RecommendArg> for Recommend {
-    fn from(recommend: RecommendArg) -> Recommend {
-        match recommend {
-            RecommendArg::Yes => Recommend::Yes,
-            RecommendArg::No => Recommend::No,
+/// `co wait show`.
+#[derive(Debug, Args)]
+pub struct WaitShow {
+    /// The item's number.
+    pub n: u32,
+}
+
+/// What the owner needs to decide without asking back.
+#[derive(Debug, Default, Args)]
+pub struct DetailsArgs {
+    /// Where the task stands.
+    #[arg(long)]
+    pub step: Option<String>,
+    /// The situation.
+    #[arg(long)]
+    pub why: Option<String>,
+    /// What the owner does; once a click, in order.
+    #[arg(long)]
+    pub act: Vec<String>,
+    /// Why you advise it.
+    #[arg(long)]
+    pub because: Option<String>,
+    /// An answer and what follows it, such as `yes: the menu goes live`; once for each answer, two or more.
+    #[arg(long = "choice")]
+    pub choices: Vec<Choice>,
+    /// What it takes of the owner, such as `one press`.
+    #[arg(long)]
+    pub takes: Option<String>,
+    /// Until when an answer helps, or `no hurry`.
+    #[arg(long)]
+    pub by: Option<String>,
+    /// How it is taken back, or that it can't be.
+    #[arg(long)]
+    pub undo: Option<String>,
+    /// What stands still until the answer: a member, a row as `T-0001/Menu`, or another item's number; as often as
+    /// needed.
+    #[arg(long)]
+    pub holds: Vec<Hold>,
+}
+
+impl DetailsArgs {
+    /// The details given, of `task`.
+    pub fn draft(self, task: Option<Belongs>) -> Draft {
+        Draft {
+            task,
+            step: self.step,
+            why: self.why,
+            act: (!self.act.is_empty()).then_some(self.act),
+            because: self.because,
+            choices: (!self.choices.is_empty()).then_some(self.choices),
+            takes: self.takes,
+            by: self.by,
+            undo: self.undo,
+            holds: (!self.holds.is_empty()).then_some(self.holds),
         }
     }
 }
@@ -87,8 +160,8 @@ impl From<RecommendArg> for Recommend {
 impl Command for WaitCommand {
     fn queue(&self) -> QueueCheck {
         match self {
-            WaitCommand::Add(_) | WaitCommand::Done(_) => QueueCheck::Resolve,
-            WaitCommand::List(_) => QueueCheck::Read,
+            WaitCommand::Add(_) | WaitCommand::Edit(_) | WaitCommand::Done(_) => QueueCheck::Resolve,
+            WaitCommand::List(_) | WaitCommand::Show(_) => QueueCheck::Read,
         }
     }
 
@@ -104,6 +177,16 @@ impl WaitCommand {
             WaitCommand::Add(add) => {
                 let printed = add.run(daemon, build)?;
                 out.print(printed)?;
+            }
+            WaitCommand::Edit(edit) => {
+                let item = ask::<EditRoute>(daemon, &edit.into(), ANSWER)?;
+                let hinted = Hinted(item.details.as_ref());
+                out.print(format_args!("on the owner's list now: {}\n{hinted}", Whole(&item)))?;
+            }
+            WaitCommand::Show(WaitShow { n }) => {
+                let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
+                let item = items.iter().find(|item| item.n == n).ok_or(NotListed(n))?;
+                out.print(format_args!("{}\n", Whole(item)))?;
             }
             WaitCommand::Done(WaitDone { n }) => {
                 let item = ask::<DoneRoute>(daemon, &n, ANSWER)?;
@@ -131,8 +214,9 @@ impl WaitAdd {
     fn run(self, daemon: &dyn Daemon, build: &Build) -> Result<String, Refusal> {
         let add = Add {
             what: self.what,
-            recommend: self.recommend.into(),
+            recommend: self.recommend,
             link: self.pr.map(Link::PullRequest).or(self.run.map(Link::Run)),
+            details: self.details.draft(self.task),
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
         let heard = |repo: &Repo| {
@@ -154,7 +238,26 @@ impl WaitAdd {
             }
             _ => "nothing tells when it is done: take it off with `co wait done`",
         };
-        Ok(format!("on the owner's list: {}\n{ends}\n", Shown(&item)))
+        Ok(format!(
+            "on the owner's list: {}\n{ends}\n{}",
+            Shown(&item),
+            Hinted(item.details.as_ref())
+        ))
+    }
+}
+
+impl From<WaitEdit> for Edit {
+    fn from(edit: WaitEdit) -> Edit {
+        let mut details = edit.details.draft(edit.task);
+        if edit.holds_nothing {
+            details.holds = Some(Vec::new());
+        }
+        Edit {
+            n: edit.n,
+            what: edit.what,
+            recommend: edit.recommend,
+            details,
+        }
     }
 }
 
@@ -212,12 +315,75 @@ impl fmt::Display for Shown<'_> {
             recommend,
             link,
             since,
+            details: _,
         } = self.0;
         write!(f, "{n}. {what} Recommended: {recommend}.")?;
         if let Some(link) = link {
             write!(f, " {link}")?;
         }
         write!(f, " Since {since}.")
+    }
+}
+
+/// A line for each thing that may make the owner ask back.
+pub(crate) struct Hinted<'a>(pub(crate) Option<&'a Details>);
+
+impl fmt::Display for Hinted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hints = self.0.map(Details::hints).unwrap_or_default();
+        hints.iter().try_for_each(|hint| writeln!(f, "hint: {hint}"))
+    }
+}
+
+/// An item with all the owner needs to decide on it, no newline at its end.
+struct Whole<'a>(&'a Item);
+
+impl fmt::Display for Whole<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let item = self.0;
+        write!(f, "{}", Shown(item))?;
+        let Some(details) = &item.details else {
+            return write!(
+                f,
+                "\nNo details yet: a manager gives them with `co wait edit {}`.",
+                item.n
+            );
+        };
+        let Details {
+            task,
+            step,
+            why,
+            act,
+            because,
+            choices,
+            takes,
+            by,
+            undo,
+            holds,
+        } = details;
+        if let Some(task) = task {
+            write!(f, "\nTask: {task}")?;
+        }
+        write!(f, "\nStep: {step}\nSituation: {why}\nWhat to do, {takes}:")?;
+        for (click, act) in (1..).zip(act) {
+            write!(f, "\n  {click}. {act}")?;
+        }
+        write!(f, "\nWhy it is advised: {because}\nWhat follows:")?;
+        for choice in choices {
+            write!(f, "\n  {choice}")?;
+        }
+        if let Some(by) = by {
+            write!(f, "\nBy when: {by}")?;
+        }
+        write!(f, "\nTo take it back: {undo}")?;
+        for (nth, hold) in holds.iter().enumerate() {
+            let before = match nth {
+                0 => "\nStands still until then: ",
+                _ => ", ",
+            };
+            write!(f, "{before}{hold}")?;
+        }
+        Ok(())
     }
 }
 
