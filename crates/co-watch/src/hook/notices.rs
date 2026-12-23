@@ -2,8 +2,9 @@
 //! and by what it may be news of, a workflow's run that is no PR's by its commit. A worker re-reads what GitHub holds
 //! now and tells the member who linked the PR, once per merge, per review, per comment, per person's commit on a PR of
 //! ours, and per head and CI outcome, a red one again once a rerun fails. A PR's state is read only where its event
-//! may have moved it: a push names its new head, and a title, a label or an asked review leaves the state as it was. A merge's notice rides; it wakes only a
-//! member whose own open PR was stacked on the merged one, as a close unmerged wakes that member.
+//! may have moved it: a push names its new head, and a title, a label or an asked review leaves the state as it was. A
+//! merge's notice rides; it wakes only a member whose own open PR was stacked on the merged one, as a close unmerged
+//! wakes that member.
 //! Passed CI rides too. A push is told to each reviewer whose verdict it left behind, in a notice that rides
 //! ([`Pushed`]). The end of a release's runs wakes the release operator who approved its commit ([`Approved`]). Of a PR
 //! no open task links it reads only, where its state moved, whether it requests the owner's review ([`Requests`]). A PR
