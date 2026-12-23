@@ -53,13 +53,17 @@
                                                 "__typename": "CheckRun",
                                                 "id": "run-5",
                                                 "name": "lints",
-                                                "conclusion": "FAILURE"
+                                                "conclusion": "FAILURE",
+                                                "startedAt": "2026-12-02T07:30:05Z",
+                                                "completedAt": "2026-12-02T07:32:40Z"
                                             },
                                             {
                                                 "__typename": "CheckRun",
                                                 "id": "run-6",
                                                 "name": "docs",
-                                                "conclusion": null
+                                                "conclusion": null,
+                                                "startedAt": "2026-12-02T07:33:10Z",
+                                                "completedAt": null
                                             },
                                             {
                                                 "__typename": "CheckRun",

@@ -1,6 +1,7 @@
 // What a look of the space is made of. The space knows no more of it than this.
 
 /** @import { Group, Object3D, PerspectiveCamera, WebGLRenderer } from 'three' */
+/** @import { Flier } from './members.js' */
 /** @import { Touch } from './touch.js' */
 
 /**
@@ -32,12 +33,22 @@
  */
 
 /**
+ * @typedef {object} Flock the members as they fly
+ * @property {Object3D} object
+ * @property {(fliers: Flier[], eye: PerspectiveCamera, height: number, seconds: number) => void} frame height: of the screen in px
+ * @property {() => void} close
+ */
+
+/**
  * @typedef {object} Look
  * @property {(of: { radius: number, seed: number }) => Planet} planet
  * @property {() => Far} far whole up to `FULL` px of radius, gone at `GONE`
  * @property {(of: { radius: number }) => Sky} sky
+ * @property {() => Flock} flock
  */
 
 /** From this radius on the screen a planet is drawn itself; at `GONE` its light from far has given way to it. */
 export const FULL = 5
 export const GONE = 12
+/** Half of a member's length; a planet's radius is 10. */
+export const MEMBER = 1.2

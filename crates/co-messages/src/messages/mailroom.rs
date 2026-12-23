@@ -1085,10 +1085,11 @@ impl Index {
                 let place = self.places;
                 self.sent.insert(sent.id, at);
                 self.traffic.add(sent);
-                let own = self.inbox(&sent.sender);
                 if let Some(reply) = sent.reply {
-                    own.resolved(reply);
+                    let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
+                    self.inbox(holder).resolved(reply);
                 }
+                let own = self.inbox(&sent.sender);
                 if sent.reaches(&sent.sender) {
                     own.got(sent, place);
                 }

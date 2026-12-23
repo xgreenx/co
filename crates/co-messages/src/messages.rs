@@ -22,6 +22,7 @@ use serde::Serialize;
 use record::{Awaited, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
+use crate::msg::moved::MovedFrom;
 
 pub use co_core::{PANEL, WATCHER};
 /// The watcher's word to every live session when the owner's hold starts.
@@ -65,6 +66,7 @@ impl WatcherNotice {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: Some(self.wake),
@@ -200,12 +202,17 @@ impl Sent {
         } else {
             ""
         };
+        let moved = self
+            .moved_from
+            .as_deref()
+            .map(|from| format!(" ({})", MovedFrom(&label(from))))
+            .unwrap_or_default();
         let reply = self
             .meeting
             .map(|_| format!("reply to its sender: {co} msg send {from} --body-file -\n"))
             .unwrap_or_default();
         format!(
-            "{} from {from} to {} ({}) at {}{kind}\n{}\n{reply}",
+            "{} from {from} to {} ({}) at {}{kind}{moved}\n{}\n{reply}",
             self.id,
             self.address,
             to.join(", "),
