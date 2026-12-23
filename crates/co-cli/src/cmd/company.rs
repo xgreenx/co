@@ -16,7 +16,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row,
+    At, Body, CompanySession, Config, Decision, DecisionId, HookRoom, MANAGER, PullRequestRef, Refusal, Routing, Row,
     SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};

@@ -803,7 +803,11 @@ impl Stands for Company<'_> {
 
     fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal> {
         let which = Which::InForce;
-        daemon::ask::<DecisionsRoute>(self.daemon()?, &DecisionsAsk { which, room }, ANSWER)
+        Ok(daemon::ask::<DecisionsRoute>(
+            self.daemon()?,
+            &DecisionsAsk { which, room },
+            ANSWER,
+        )?)
     }
 }
 
