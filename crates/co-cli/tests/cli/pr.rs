@@ -194,7 +194,7 @@ impl Case {
                 head_ref_oid: head,
                 base_ref_name: "main",
                 base_ref_oid: base,
-                author: Author { login: APP_LOGIN },
+                author: Author { login: &APP_LOGIN },
                 changed_files: 1,
                 state: "OPEN",
                 head_ref_name: BRANCH,

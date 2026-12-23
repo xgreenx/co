@@ -16,6 +16,7 @@ test = false
 co-core.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
+co-messages.workspace = true
 co-store.workspace = true
 indexmap.workspace = true
 # jiff: the days plan rows are due on.
