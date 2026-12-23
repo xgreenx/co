@@ -15,6 +15,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process, waitid};
 
 use super::Env;
+use crate::refusal::Refusal;
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -169,6 +170,12 @@ pub enum RunError {
         /// Why.
         source: io::Error,
     },
+}
+
+impl From<RunError> for Refusal {
+    fn from(error: RunError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// What runs commands: the system, or a double in a test.
