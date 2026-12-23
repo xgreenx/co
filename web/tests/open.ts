@@ -18,7 +18,7 @@ export class Company {
   /** What the page sent. */
   sent: Press[] = []
   /** Answers a press; none where nobody does. */
-  press: (sent: Press) => Stand | undefined = () => undefined
+  press: (sent: Press) => Stand | undefined | Promise<Stand | undefined> = () => undefined
   private asked: string[] = []
   private moved = Promise.withResolvers<void>()
 
@@ -44,8 +44,8 @@ export class Company {
       if (url.pathname === '/press') {
         const sent: Press = route.request().postDataJSON()
         this.sent.push(sent)
-        const json = this.press(sent)
-        return json ? route.fulfill({ json }) : route.fulfill({ status: 503 })
+        const json = await this.press(sent)
+        return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
       }
       const file = url.pathname === '/' ? '/index.html' : url.pathname
       const body = await readFile(new URL(`..${file}`, import.meta.url))

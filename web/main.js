@@ -10,7 +10,7 @@ import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Marks, Parts } from './answers.js' */
+/** @import { Marks, Parts, Press } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -30,10 +30,19 @@ const shape = map(byId('shape'), open)
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
+    old = began
     parts = { ...parts, waits: null }
     draw()
   })
-const acts = buttons(press, look, draw)
+/** How many reads began, and the last of them that is too old to be drawn. */
+let began = 0
+let old = 0
+/** Sends a press. A read that began before its answer may not know of it. @param {Press} sent */
+const send = (sent) =>
+  press(sent).finally(() => {
+    old = began
+  })
+const acts = buttons(send, look, draw)
 const list = waitsPage(byId('waits'), acts)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
@@ -135,14 +144,19 @@ addEventListener('popstate', () => {
 })
 
 /**
- * Reads a part and draws it.
+ * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
  * @param {string} route
  * @param {AbortSignal} signal
  */
 async function take(part, route, signal) {
+  const mine = ++began
   const answer = await read(route, signal).catch(() => null)
   signal.throwIfAborted()
+  if (part === 'waits') {
+    if (mine <= old) return take(part, route, signal)
+    old = mine
+  }
   parts = { ...parts, [part]: answer }
   draw()
 }
@@ -170,6 +184,7 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        old = began
         parts = {}
         marks = undefined
         draw()
