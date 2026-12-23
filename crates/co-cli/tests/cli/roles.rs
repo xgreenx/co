@@ -394,6 +394,26 @@ fn check_and_gen_take_the_checkout_they_are_called_in() -> Outcome {
     Ok(())
 }
 
+/// `co roles show` reads the checkout of its `bin/co` and names it on standard error to a caller who stands in another
+/// one, its output unchanged. Break: drop the line; the caller takes the file for its branch's.
+#[test]
+fn show_names_the_checkout_it_reads_to_a_caller_in_another() -> Outcome {
+    let world = World::open()?;
+    let tree = fs::canonicalize(world.dir.path())?.join("branch");
+    world
+        .root
+        .run(&["worktree", "add", "-q", "-b", "branch", &tree.display().to_string()]);
+    let show = ["roles", "show", "agents/developer.md"];
+    let here = world.co(&show)?;
+    assert_eq!((here.code, here.stderr.as_str()), (Some(0), ""), "{here}");
+    let there = world.co_in(&tree, &show)?;
+    assert_eq!((there.code, &there.stdout), (Some(0), &here.stdout), "{there}");
+    let (read, own) = (world.root.display(), tree.display());
+    let told = format!("co roles: this reads {read}; for {own}, where you stand, run {own}/bin/co\n");
+    assert_eq!(there.stderr, told);
+    Ok(())
+}
+
 /// Y1: the SessionStart hook is one call of the Rust binary, through the company's launcher, that starts no git when
 /// nothing is new, and tells the session what is wrong without failing it. Break: point the hook at another command,
 /// or run git in the launcher or the hook with nothing new.
