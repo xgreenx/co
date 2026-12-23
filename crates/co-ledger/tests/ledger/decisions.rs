@@ -1483,6 +1483,27 @@ fn a_cut_decision_still_says_how_it_stands() -> Outcome {
     Ok(())
 }
 
+/// A decision nobody has sorted yet reaches the task that records it alone. Break: take it for one that reaches
+/// everybody.
+#[test]
+fn an_unsorted_decision_is_its_tasks_alone() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0002", "Shed", &[]);
+    let source = "~/acme/app/reports/restarts.md:41";
+    records.add(row("2026-12-20", source, "the key", "behind the clock").task("T-0002"))?;
+    let door = row("2026-12-20", source, "the door", "lock it").task("T-0002");
+    records.add(door.reach(Reach::of("company".parse()?, Ends::Replaced)?))?;
+    records.add(row("2026-12-20", source, "the lamp", "leave it on"))?;
+    let shown = records.ledger()?.shown(|task| task != "T-0002");
+    let settled: Vec<&str> = shown
+        .newest()
+        .iter()
+        .map(|decision| decision.settles.as_str())
+        .collect();
+    assert_eq!(settled, ["the door", "the lamp"]);
+    Ok(())
+}
+
 /// A blank term counts for nothing, and a search with none is refused.
 #[test]
 fn recall_needs_a_term() {

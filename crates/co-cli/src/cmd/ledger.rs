@@ -14,7 +14,7 @@ use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, ask};
 use co_core::{
     At, Build, ClosedTasks, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson,
-    System, TaskId,
+    System,
 };
 use co_github::{Gh, GitHub};
 use co_ledger::Day;
@@ -300,8 +300,8 @@ impl Office<'_> {
     }
 
     /// Refused when `what` stays with the members of `task`, and the caller is none.
-    fn shown(&self, what: &str, task: &TaskId) -> Result<(), LedgerError> {
-        match Staffed::of(self.store, self.build)?.shows(task.as_str(), self.session) {
+    fn shown(&self, what: &str, task: &str) -> Result<(), LedgerError> {
+        match Staffed::of(self.store, self.build)?.shows(task, self.session) {
             true => Ok(()),
             false => Err(Refusal::new(format!("{what} stays with the members of {task}")).into()),
         }
@@ -413,7 +413,7 @@ impl RecallArgs {
             .transpose()?;
         let staffed = Staffed::of(office.store, office.build)?;
         let units = office.units(&staffed, mail.as_deref())?;
-        let ledger = Ledger::of(office.store)?.shown(|task| staffed.shows(task.as_str(), office.session));
+        let ledger = Ledger::of(office.store)?.shown(|task| staffed.shows(task, office.session));
         let hits = recall.search(&ledger, &units, &office.asker(&staffed)?, self.limit);
         let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
         let mut printed = notes.nearest + &hits.to_string();

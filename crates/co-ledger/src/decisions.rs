@@ -23,7 +23,7 @@ pub use said::{Said, SaidError};
 pub use source::{Source, SourceError};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, DecisionId, Refusal, TaskId};
+use co_core::{Approvals, At, DecisionId, Refusal};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -170,11 +170,13 @@ impl From<CheckError> for Refusal {
 }
 
 impl Decision {
-    /// The one task it holds for; none for one that reaches further or that nobody has sorted.
-    pub fn reaches_only(&self) -> Option<&TaskId> {
-        match self.reach.as_ref()?.level() {
-            Level::Task { task, .. } => Some(task),
-            Level::Repository(_) | Level::Project(_) | Level::Company => None,
+    /// The one task it holds for, which is the one that records it until somebody sorts it; none for one that reaches
+    /// further.
+    pub fn reaches_only(&self) -> Option<&str> {
+        match self.reach.as_ref().map(Reach::level) {
+            Some(Level::Task { task, .. }) => Some(task.as_str()),
+            Some(Level::Repository(_) | Level::Project(_) | Level::Company) => None,
+            None => self.task.as_deref(),
         }
     }
 
@@ -280,7 +282,7 @@ impl Ledger {
     }
 
     /// It without the decisions, current or replaced, that reach only a task `shows` refuses.
-    pub fn shown(mut self, shows: impl Fn(&TaskId) -> bool) -> Ledger {
+    pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Ledger {
         let kept = |decision: &Decision| decision.reaches_only().is_none_or(&shows);
         self.current.retain(|_, decision| kept(decision));
         for older in self.replaced.values_mut() {
