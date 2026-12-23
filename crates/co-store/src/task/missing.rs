@@ -40,6 +40,37 @@ impl<G> OwnChecks<'_, G> {
     }
 }
 
+impl<G: GitHub> OwnChecks<'_, G> {
+    /// The groups `pr` of `task` needs whatever it changes, without those a path of it or a tag asks for. None where
+    /// GitHub's list of its files may be cut short.
+    fn whatever_it_changes(&self, pr: &PullRequestRef, task: &Task) -> Result<Option<Vec<&Group>>, GitHubError> {
+        let files = match self.github.pr_files(pr) {
+            Err(GitHubError::Capped { .. }) => return Ok(None),
+            read => read?,
+        };
+        let paths = files
+            .into_iter()
+            .flat_map(|file| iter::once(file.filename).chain(file.previous_filename));
+        let (paths, tags): (Vec<String>, _) = (paths.collect(), task.tagged_groups(&pr.to_string()));
+        Ok(Some(self.config.whatever_it_changes(&pr.repo, &paths, &tags)))
+    }
+
+    /// The `missing` groups of `pr` in `task`, those a path of it or a tag asks for before those every PR needs.
+    pub fn asked_first(
+        &self,
+        pr: &PullRequestRef,
+        task: &Task,
+        mut missing: Vec<Group>,
+    ) -> Result<Vec<Group>, GitHubError> {
+        if missing.len() > 1
+            && let Some(every) = self.whatever_it_changes(pr, task)?
+        {
+            missing.sort_by_key(|group| every.contains(&group));
+        }
+        Ok(missing)
+    }
+}
+
 impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
     /// The review groups `pr` needs that no approve counted at `sha` meets: those recorded there, else those recorded
     /// where the last approve counted there was given, since a merge of the base records none. None while no approve
@@ -71,19 +102,9 @@ impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
         if !stands || missing.is_empty() {
             return Ok(Some(missing));
         }
-        let files = match own.github.pr_files(pr) {
-            // A list that may be cut short names not every path.
-            Err(GitHubError::Capped { .. }) => return Ok(Some(missing)),
-            read => read?,
-        };
-        let paths = files
-            .into_iter()
-            .flat_map(|file| iter::once(file.filename).chain(file.previous_filename));
-        let paths: Vec<String> = paths.collect();
-        let met = own
-            .config
-            .whatever_it_changes(&pr.repo, &paths, &task.tagged_groups(&url));
-        missing.retain(|group| !met.contains(&group));
+        if let Some(met) = own.whatever_it_changes(pr, task)? {
+            missing.retain(|group| !met.contains(&group));
+        }
         Ok(Some(missing))
     }
 }

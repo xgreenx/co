@@ -11,7 +11,7 @@ import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Life, Marks, Parts } from './answers.js' */
+/** @import { Life, Marks, Parts, Routes } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -269,7 +269,7 @@ addEventListener('popstate', () => {
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  * @param {AbortSignal} signal
  */
 async function take(part, route, signal) {
@@ -305,7 +305,7 @@ async function takeDay(signal, moved = true) {
   const own = AbortSignal.any([asking.signal, signal])
   // The server reads a moment in whole seconds, with its offset.
   const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
-  const answer = await read(`page.day?${new URLSearchParams({ since })}`, own).catch(() => null)
+  const answer = await read('page.day', own, { since }).catch(() => null)
   if (own.aborted) return
   day = answer
   play()
@@ -335,7 +335,7 @@ let asked
  * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
  * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  */
 function readBeside(part, route) {
   if (!running || (asked?.part === part && !asked.signal.aborted)) return

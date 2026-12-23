@@ -10,20 +10,27 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::Site;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_core::{PageLook, Site};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
 use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
+use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
+use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::look;
 use co_page::members::{Crew, MembersRoute};
+use co_page::notes::{Learned, NotesRoute};
+use co_page::roles::{RolesRoute, Setups};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
+use co_page::wishes::{Wishes, WishesRoute};
+use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, PAGES, Server};
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -643,8 +650,8 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
     assert!(company.asked::<KnockRoute>().is_empty());
 }
 
-/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; or answer a press that the daemon
-/// refused as one that is on its way.
+/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; answer a press that the daemon
+/// refused as one that is on its way; or read no more than 1 KB, and the owner's longest text does not arrive.
 #[test]
 fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let at = "2026-05-04T12:00:00+00:00".parse().expect("a moment");
@@ -656,7 +663,9 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let own = format!("{}Press-Pass: {pass}\r\n", cookie());
     let mark = "e".repeat(64);
     let end = r#"{"send":"end","list":3}"#;
+    let longest = "\u{1f3a8}".repeat(LONGEST);
     for body in [
+        &format!(r#"{{"send":"ask","word":{{"says":"task","text":"{longest}"}}}}"#),
         &format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#),
         end,
     ] {
@@ -845,6 +854,91 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     assert_eq!(company.asked::<TalkRoute>(), [ask]);
 }
 
+/// Break: leave the route of a view out of the questions, and the view opens empty.
+#[test]
+fn each_view_that_loads_by_itself_gets_its_answer() {
+    let learned = Learned {
+        notes: Vec::new(),
+        waiting: 1,
+        unread: 2,
+    };
+    let decided = Decisions {
+        decisions: Vec::new(),
+        next: Some("P-0007".parse().expect("a decision")),
+        unread: 3,
+    };
+    let setups = Setups {
+        roles: Vec::new(),
+        unread: 4,
+    };
+    let versions = Document {
+        report: None,
+        failed: Some(Failed { why: None }),
+    };
+    let look = PageLook {
+        creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+        orbits: BTreeMap::new(),
+    };
+    let wishes = Wishes {
+        wishes: Vec::new(),
+        unread: 5,
+    };
+    let company = Company::default()
+        .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
+        .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
+        .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
+        .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
+        .replies::<look::LookRoute>(&Reply::Answer(look.clone()))
+        .replies::<WishesRoute>(&Reply::Answer(wishes.clone()));
+    let page = Page::of(company.clone());
+
+    let answer = page.get("/answers/page.notes");
+    assert_eq!(
+        serde_json::from_str::<Learned>(&answer.body).expect("the answer"),
+        learned
+    );
+    assert_eq!(company.asked::<NotesRoute>(), [()]);
+
+    let answer = page.get("/answers/page.decisions?task=T-0001&before=P-0009");
+    assert_eq!(
+        serde_json::from_str::<Decisions>(&answer.body).expect("the answer"),
+        decided
+    );
+    let ask = decisions::Ask {
+        task: Some("T-0001".parse().expect("a task")),
+        before: Some("P-0009".parse().expect("a decision")),
+    };
+    assert_eq!(company.asked::<DecisionsRoute>(), [ask]);
+
+    let answer = page.get("/answers/page.roles");
+    assert_eq!(
+        serde_json::from_str::<Setups>(&answer.body).expect("the answer"),
+        setups
+    );
+    assert_eq!(company.asked::<RolesRoute>(), [()]);
+
+    let answer = page.get("/answers/versions.read");
+    assert_eq!(
+        serde_json::from_str::<Document>(&answer.body).expect("the answer"),
+        versions
+    );
+    assert_eq!(company.asked::<VersionsRoute>(), [()]);
+
+    let answer = page.get("/answers/page.look");
+    assert_eq!(
+        serde_json::from_str::<PageLook>(&answer.body).expect("the answer"),
+        look
+    );
+    assert_eq!(company.asked::<look::LookRoute>(), [()]);
+
+    let answer = page.get("/answers/page.wishes");
+    assert_eq!(
+        serde_json::from_str::<Wishes>(&answer.body).expect("the answer"),
+        wishes
+    );
+    assert_eq!(company.asked::<WishesRoute>(), [()]);
+}
+
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.
 #[test]
 fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
@@ -957,7 +1051,8 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 }
 
 /// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
-/// or copy what is read before a press, and one that was refused as changed is offered the same mark again.
+/// copy what is read before a press, and one that was refused as changed is offered the same mark again; or keep the
+/// copies when the page sent something, and it reads its own word as not there.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
     let standing = Standing {
@@ -979,6 +1074,8 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         company.asked::<TasksRoute>().len()
     };
     thread::scope(|scope| {
+        // Gone with a failed check too, so that no page waits on for a reply.
+        let reply = reply;
         assert_eq!(reads(), 3, "no marks yet, so nobody knows how old a copy is");
         let first = scope.spawn(|| page.get("/answers/page.follow"));
         asks.recv().expect("the ask");
@@ -991,6 +1088,10 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         page.get("/answers/press.ask?items=4");
         page.get("/answers/press.ask?items=4");
         assert_eq!(company.asked::<ReadListRoute>().len(), 2);
+        let own = format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64));
+        page.post("/press", &own, r#"{"send":"end","list":3}"#);
+        assert_eq!(company.asked::<PressRoute>().len(), 1);
+        assert_eq!(reads(), 1, "read again after the page sent something");
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
         woken.join().expect("a page");
         assert_eq!(reads(), 1, "read again after the change");
