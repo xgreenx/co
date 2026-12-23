@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use jiff::civil::Date;
 use regex::Regex;
 
+use crate::pattern;
 use crate::text::{PyLines, word};
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
@@ -17,29 +18,25 @@ const DONE: &str = "done";
 const DROPPED: &str = "dropped";
 
 /// A markdown table row, and the separator under its header.
-static ROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\|.*\|\s*$").expect("a valid pattern"));
-static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\|[\s:|]*-[\s:|-]*\|\s*$").expect("a valid pattern"));
+static ROW: LazyLock<Regex> = pattern!(r"^\s*\|.*\|\s*$");
+static RULE: LazyLock<Regex> = pattern!(r"^\s*\|[\s:|]*-[\s:|-]*\|\s*$");
 /// A fenced code block's opening or closing line: its run of three or more backticks or tildes, which a closing line
 /// matches in character and at least in length.
-static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s{0,3}(`{3,}|~{3,})").expect("a valid pattern"));
+static FENCE: LazyLock<Regex> = pattern!(r"^\s{0,3}(`{3,}|~{3,})");
 /// A markdown link with its text, or a bare URL: it points at a repository without saying the row works in it.
-static LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?").expect("a valid pattern"));
+static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?");
 /// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
-static PATHS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*").expect("a valid pattern"));
+static PATHS: LazyLock<Regex> = pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
 /// The owner cell of a row no member works on yet, for the role it names: `free (developer)`.
-static FREE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^free \(([\w-]+)\)$").expect("a valid pattern"));
+static FREE: LazyLock<Regex> = pattern!(r"^free \(([\w-]+)\)$");
 /// Parenthesised text in an owner cell, a note beside its owners.
-static PARENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^()]*\)").expect("a valid pattern"));
+static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
 /// The owner cell `co take` writes: the taker's name and the free cell it replaced, which an unassign puts back.
-static TOOK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([\w-]+) \(took; was (free \([\w-]+\))\)$").expect("a valid pattern"));
+static TOOK: LazyLock<Regex> = pattern!(r"^([\w-]+) \(took; was (free \([\w-]+\))\)$");
 /// A day a row is due on, `due 2026-12-24` in any case, bold and italic marks between the two passed over, or a day
 /// written short or wrong in its place, such as `due 12-24`.
-static DUE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b").expect("a valid pattern"));
-static ANY_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w").expect("a valid pattern"));
+static DUE: LazyLock<Regex> = pattern!(r"(?i)\bdue[\s*_]+((?:\d{4}-)?\d{1,2}-\d{1,2})\b");
+static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
 
 fn name_char(c: char) -> bool {
     word(c) || c == '-'

@@ -29,6 +29,7 @@ use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::lenient::Lenient;
+use crate::pattern;
 
 pub use launcher::{LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
 pub use own::{HoldError, Own, Owned};
@@ -40,9 +41,7 @@ pub use unwound::{Unwound, Waiting};
 use jiff::tz::TimeZone;
 
 /// The executable of Claude Code as installed: the desktop app's, the native build, or `claude`.
-static CLAUDE_EXE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"/\.claude/remote/ccd-cli/[^/]+$|/claude/versions/[^/]+$|/claude$").expect("a valid pattern")
-});
+static CLAUDE_EXE: LazyLock<Regex> = pattern!(r"/\.claude/remote/ccd-cli/[^/]+$|/claude/versions/[^/]+$|/claude$");
 
 /// The first bytes of bin/shims/gh and bin/shims/git carry this marker, so a PATH entry holding them is skipped.
 const SHIM_MARKER: &[u8] = b"co shim";
