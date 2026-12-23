@@ -270,10 +270,10 @@ impl From<WaitEdit> for Edit {
 
 /// The owner's list, followed.
 trait Follows {
-    /// Hands `print` the owner's list as its JSON line now and at each change, one poll of the daemon after another. It ends only when
-    /// the session is no manager's, or the daemon or `print` refuses. A poll answered late is asked again: it changes
-    /// nothing. One refused after an update started another daemon runs the binary that update built, in this one's
-    /// place.
+    /// Hands `print` the owner's list as its JSON line now and at each change, one poll of the daemon after another. It
+    /// ends only when the session is no manager's, or the daemon or `print` refuses. A poll answered late is asked
+    /// again: it changes nothing. One refused after an update started another daemon runs the binary that update built,
+    /// in this one's place.
     fn follow(&self, print: impl FnMut(Line) -> Result<(), Refusal>) -> Result<ExitCode, Refusal>;
 }
 
