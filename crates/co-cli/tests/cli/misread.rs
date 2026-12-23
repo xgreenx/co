@@ -30,7 +30,10 @@ fn a_path_after_a_variable_keeps_its_first_letter() {
             "echo \"$(git show \"$H:app/x\" | wc -l)\"",
             "echo \"$(git show \"${H}:app/x\" | wc -l)\"",
         ),
-        ("case $x in a) cat $H:app/b;; esac", "case $x in a) cat ${H}:app/b;; esac"),
+        (
+            "case $x in a) cat $H:app/b;; esac",
+            "case $x in a) cat ${H}:app/b;; esac",
+        ),
     ] {
         assert_eq!(ran(line), runs);
     }
@@ -97,49 +100,5 @@ fn a_line_that_does_not_read_to_its_end_stays() {
         "cat $H:crates; echo $((1 + 2)",
         "cat $H:crates; echo `ls",
         "cat $H:crates \\",
-    ]);
-}
-
-/// Break: the list left as one word.
-#[test]
-fn a_list_the_line_itself_sets_is_split() {
-    for (line, runs) in [
-        (
-            "L=\"a b c\"; for x in $L; do echo $x; done",
-            "L=\"a b c\"; for x in ${=L}; do echo $x; done",
-        ),
-        (
-            "L='a b' && for x in $L\ndo echo $x; done",
-            "L='a b' && for x in ${=L}\ndo echo $x; done",
-        ),
-        (
-            "L=\"a b\"; for i in 1 2; do for x in $L; do echo $x; done; done; echo \"$L\"",
-            "L=\"a b\"; for i in 1 2; do for x in ${=L}; do echo $x; done; done; echo \"$L\"",
-        ),
-    ] {
-        assert_eq!(ran(line), runs);
-    }
-}
-
-/// Break: any one of the conditions on the list, or on what else names the variable.
-#[test]
-fn a_list_that_may_hold_anything_else_stays() {
-    stays(&[
-        "for x in $L; do echo $x; done",
-        "L=$(ls); for x in $L; do echo $x; done",
-        "L=\"a $b\"; for x in $L; do echo $x; done",
-        "L=\"a *\"; for x in $L; do echo $x; done",
-        "L=\"a\"; for x in $L; do echo $x; done",
-        "L=\"a b\"; L=$1; for x in $L; do echo $x; done",
-        "L=\"a b\"; read L; for x in $L; do echo $x; done",
-        "L=\"a b\" ls; for x in $L; do echo $x; done",
-        "L=\"a b\" | cat; for x in $L; do echo $x; done",
-        "(L=\"a b\"); for x in $L; do echo $x; done",
-        "for x in $L; do echo $x; done; L=\"a b\"",
-        "L=\"a b\"; for x in \"$L\"; do echo $x; done",
-        "L=\"a b\"; for x in $L y; do echo $x; done",
-        "IFS=,; L=\"a b\"; for x in $L; do echo $x; done",
-        "setopt shwordsplit; L=\"a b\"; for x in $L; do echo $x; done",
-        "L=\"a b\"; ls $L",
     ]);
 }

@@ -1,14 +1,12 @@
 //! The places of a Bash line that zsh reads another way than bash, and the line with them put right.
 //!
-//! - **A path after a variable:** zsh takes the letter after `$NAME:` for a modifier, so `$REV:crates/a.rs` loses its
-//!   `c`. It becomes `${REV}:crates/a.rs`.
-//! - **A list in a variable:** zsh hands `for x in $LIST` the whole list as one word. It becomes `for x in ${=LIST}`.
+//! zsh takes the letter after `$NAME:` for a modifier, so `$REV:crates/a.rs` loses its `c`. It becomes
+//! `${REV}:crates/a.rs`.
 //!
 //! What may be meant as written stays: a lone modifier as in `$FILE:h`, a chain of them, text in single quotes, in a
 //! heredoc, behind a backslash, in a comment, or handed to another program. A line that does not read to its end stays
 //! whole.
 
-use std::collections::HashSet;
 use std::mem;
 use std::ops::Range;
 
@@ -41,10 +39,6 @@ const INTERPRETERS: [&str; 10] = [
 ];
 /// What ends a simple command.
 const ENDS: &str = ";|&\n()";
-/// What a list that splits into plain words never holds: more to expand, or a pattern.
-const NOT_PLAIN: &str = "$`\\*?[]{}~<>()'\"";
-/// The words that change how zsh splits a list.
-const SPLITTERS: [&str; 5] = ["IFS", "emulate", "setopt", "shwordsplit", "unsetopt"];
 
 /// One place put right.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,17 +62,7 @@ impl Misread {
         if reader.code(None).is_none() || !reader.heredocs.is_empty() {
             return Misread(Vec::new());
         }
-        let mut repairs = reader.repairs;
-        repairs.extend(reader.loops.into_iter().filter_map(|list| {
-            let name = &line[list.start + 1..list.end];
-            splits_alone(line, name).then(|| Repair {
-                written: line[list.clone()].to_owned(),
-                ran: format!("${{={name}}}"),
-                at: list,
-            })
-        }));
-        repairs.sort_by_key(|repair| repair.at.start);
-        Misread(repairs)
+        Misread(reader.repairs)
     }
 
     /// The places.
@@ -94,27 +78,6 @@ impl Misread {
         }
         whole
     }
-}
-
-/// Whether nothing else in `line` can give `name` another value, or split it another way: its one assignment is the
-/// only place that names it without reading it.
-fn splits_alone(line: &str, name: &str) -> bool {
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let words = |wanted: &str| {
-        line.match_indices(wanted)
-            .filter(|(at, found)| !line[..*at].ends_with(word) && !line[at + found.len()..].starts_with(word))
-            .map(|(at, _)| at)
-            .collect::<Vec<_>>()
-    };
-    let named = words(name)
-        .into_iter()
-        .filter(|at| {
-            let read =
-                line[..*at].ends_with('$') || line[..*at].ends_with("${") && line[at + name.len()..].starts_with('}');
-            !read
-        })
-        .count();
-    named == 1 && SPLITTERS.iter().all(|splitter| words(splitter).is_empty())
 }
 
 /// A heredoc whose body starts at the next line.
@@ -151,14 +114,8 @@ impl Simple {
 struct Reader<'l> {
     line: &'l str,
     at: usize,
-    /// How deep in substitutions and subshells it stands.
-    depth: usize,
     heredocs: Vec<Heredoc>,
     repairs: Vec<Repair>,
-    /// Each `$NAME` that is the whole list of a loop, `NAME` set to plain words before.
-    loops: Vec<Range<usize>>,
-    /// The variables the line itself sets to plain words.
-    lists: HashSet<String>,
 }
 
 impl<'l> Reader<'l> {
@@ -166,11 +123,8 @@ impl<'l> Reader<'l> {
         Reader {
             line,
             at: 0,
-            depth: 0,
             heredocs: Vec::new(),
             repairs: Vec::new(),
-            loops: Vec::new(),
-            lists: HashSet::new(),
         }
     }
 
@@ -243,8 +197,6 @@ impl<'l> Reader<'l> {
                     if word == "case" && close.is_some() {
                         return None;
                     }
-                    self.sets(&simple, word);
-                    self.loops_over(&simple, from);
                     simple.words.push(word.to_owned());
                 }
             }
@@ -261,10 +213,7 @@ impl<'l> Reader<'l> {
             return None;
         }
         self.at += 1;
-        self.depth += 1;
-        self.code(Some(')'))?;
-        self.depth -= 1;
-        Some(())
+        self.code(Some(')'))
     }
 
     /// Goes past `((…))`, which must end as it began.
@@ -464,50 +413,6 @@ impl<'l> Reader<'l> {
         }
         Some(())
     }
-
-    /// Notes the variable `word` sets to plain words, when it is a command of its own that always runs in this shell.
-    fn sets(&mut self, simple: &Simple, word: &str) {
-        let Some((name, value)) = word.split_once('=') else {
-            return;
-        };
-        let after = self.rest().trim_start_matches([' ', '\t']);
-        let alone = after.starts_with([';', '\n']) || after.starts_with("&&");
-        let quoted = ['"', '\'']
-            .into_iter()
-            .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote));
-        if self.depth == 0
-            && simple.words.is_empty()
-            && alone
-            && is_name(name)
-            && let Some(list) = quoted
-            && list.split_whitespace().nth(1).is_some()
-            && !list.contains(|c| NOT_PLAIN.contains(c))
-        {
-            self.lists.insert(name.to_owned());
-        }
-    }
-
-    /// Notes the word from `from` on when it is `$NAME` and the whole list of a `for`.
-    fn loops_over(&mut self, simple: &Simple, from: usize) {
-        if let [.., start, name, between] = &simple.words[..]
-            && start == "for"
-            && between == "in"
-            && is_name(name)
-        {
-            self.list(from);
-        }
-    }
-
-    /// Notes the `$NAME` from `from` to here, when nothing else follows it in the list.
-    fn list(&mut self, from: usize) {
-        let ends = self.rest().trim_start_matches([' ', '\t']).starts_with([';', '\n']);
-        let set = self.line[from..self.at]
-            .strip_prefix('$')
-            .is_some_and(|name| self.lists.contains(name));
-        if ends && set {
-            self.loops.push(from..self.at);
-        }
-    }
 }
 
 /// Whether zsh takes the first of `letters`, the ones after `$NAME:`, though more follow than a modifier has.
@@ -518,10 +423,4 @@ fn eaten(letters: &str) -> bool {
         (Some(first), Some(second), Some(_)) => SPREADERS.contains(first) && MODIFIERS.contains(second),
         _ => false,
     }
-}
-
-/// Whether `text` is a variable's name.
-fn is_name(text: &str) -> bool {
-    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
