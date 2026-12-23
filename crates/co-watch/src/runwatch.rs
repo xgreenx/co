@@ -504,7 +504,7 @@ impl FailedRun {
 /// What one read of a row tells.
 enum Due {
     /// A run failed.
-    Failed(FailedRun),
+    Failed(Box<FailedRun>),
     /// A run's tests got no machine.
     Untested(WorkflowRun),
     /// The first successful run of a held row's workflow after a failure it told.
@@ -655,7 +655,7 @@ impl<R: RunReads> Runs<R> {
                 one.asks = true;
                 asked = Start::of(run);
             }
-            due.push(Due::Failed(one));
+            due.push(Due::Failed(Box::new(one)));
         }
         let record = listed
             .iter()
