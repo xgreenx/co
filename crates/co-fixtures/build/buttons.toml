@@ -1,12 +1,11 @@
-# What the acts behind the buttons of the owner's page do. The page asks twice before each, unless its entry says `once`.
-# An act no entry covers is unknown, and asked twice too. An input's value `*` stands for each value.
+# What the acts behind the buttons of the owner's page do. An act no entry covers says that nobody wrote it down. An
+# input's value `*` stands for each value.
 [[act]]
 does = "merge"
 repository = "acme/site"
 branch = "main"
 paths = ["**"]
 says = "The site's next release has this change."
-once = true
 
 [[act]]
 does = "merge"
@@ -14,7 +13,6 @@ repository = "acme/deployment"
 branch = "main"
 paths = ["testnet/**"]
 says = "Testnet runs this a few minutes later."
-once = true
 
 [[act]]
 does = "merge"
@@ -30,7 +28,6 @@ workflow = "roll.yml"
 branch = "main"
 inputs = { network = ["*"], image = ["*"] }
 says = "The network named above gets the image named above."
-once = true
 
 [[act]]
 does = "rerun"
@@ -38,7 +35,6 @@ repository = "acme/site"
 workflow = "tests.yml"
 branch = "main"
 says = "The tests run once more, and nothing else."
-once = true
 
 [[act]]
 does = "approve_run"
@@ -47,4 +43,3 @@ workflow = "roll.yml"
 branch = "main"
 environment = "testnet"
 says = "Testnet gets the image."
-once = true

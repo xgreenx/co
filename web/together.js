@@ -1,25 +1,22 @@
-// Several buttons pressed at once: which ones, the question that names all, and how far each list came.
+// Several buttons pressed at once: which ones, what each does, and how far each list came.
 
 import { el, moment, once } from './dom.js'
-import { next, parts, said, same } from './stands.js'
+import { next, parts, refusal, said, same } from './stands.js'
 
-/** @import { Item, PressedList, Ready, ReadyList, Sent, Stand, Waits } from './answers.js' */
-/** @import { question } from './question.js' */
+/** @import { Item, PressedList, Ready, Refused, Sent, Stand, Waits } from './answers.js' */
 
 /** The most that one list takes. */
 const MOST = 32
 
 /**
  * @param {HTMLElement} place
- * @param {(items: number[]) => Promise<ReadyList>} read the question for these, in this order
- * @param {(sent: Exclude<Sent, { send: 'press' | 'ask' | 'word' }>) => Promise<PressedList>} send
+ * @param {(sent: Exclude<Sent, { send: 'press' | 'ask' | 'word' }>) => Promise<PressedList | Refused>} send
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} redraw draws the items and this again
- * @param {ReturnType<typeof question>} second
  * @param {Set<number>} sending the items with a press on its way
  * @param {(n: number) => Stand | null | undefined} standOf where an item stands, a press of it alone included
  */
-export function together(place, read, send, look, redraw, second, sending, standOf) {
+export function together(place, send, look, redraw, sending, standOf) {
   /** @type {Item[]} */
   let items = []
   /** @type {PressedList[]} */
@@ -43,14 +40,16 @@ export function together(place, read, send, look, redraw, second, sending, stand
 
   /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent */
   async function go(sent) {
-    const held = sent.send === 'press_list' ? sent.items : sent.send === 'go_on' ? [sent.press.item] : []
+    const held = sent.send === 'press_list' ? sent.items.map(({ item }) => item) : sent.send === 'go_on' ? [sent.press.item] : []
     if (busy || held.some((n) => sending.has(n))) return
     busy = true
     note = ''
     for (const n of held) sending.add(n)
     const before = lists
     redraw()
-    const answer = await send(sent).catch(() => null)
+    const told = await send(sent).catch(() => null)
+    const refused = told && 'refused' in told ? told.refused : ''
+    const answer = told && 'list' in told ? told : null
     if (answer) {
       const of = (/** @type {PressedList[]} */ all) => all.find(({ list }) => list === answer.list)
       const at = of(lists)
@@ -65,46 +64,26 @@ export function together(place, read, send, look, redraw, second, sending, stand
     busy = false
     if (answer && sent.send === 'press_list') chosen.clear()
     drop()
-    note = answer ? '' : 'The press had no answer. What started stands here.'
+    note = refused ? refusal(refused, what) : answer ? '' : 'The press had no answer. What started stands here.'
     redraw()
   }
 
-  async function ask() {
-    const order = items.map(({ n }) => n).filter((n) => chosen.has(n))
-    const marks = new Map(chosen)
-    busy = true
-    note = ''
-    draw()
-    const list = await read(order).catch(() => null)
-    busy = false
-    if (!list) note = 'The question for these has no answer now.'
-    draw()
-    // It was off while the question was read; from here the browser finds back to it once the question closes.
-    document.getElementById('press-chosen')?.focus({ preventScroll: true })
-    const holds = () => order.every((n) => marks.get(n) === markOf(n) && !sending.has(n))
-    if (!list || !holds()) return
-    const all = list.shown.items.map(({ item, shown }) =>
-      el(
-        'li',
-        '',
-        el('strong', '', what(item)),
-        ...parts(shown),
-        ...(shown.again ? [el('p', 'changed', shown.again)] : []),
-      ),
-    )
-    const yes = all.length === 1 ? 'Yes: run it' : `Yes: run all ${all.length}`
-    second.ask({ words: list.shown.again, yes, body: [el('ol', '', ...all)], holds }, () =>
-      void go({ send: 'press_list', items: order, mark: list.mark }),
-    )
+  /** Presses the chosen ones, each at the mark of what stands here in full. */
+  function pressAll() {
+    const each = items.flatMap(({ n }) => {
+      const mark = chosen.get(n)
+      return mark ? [{ item: n, mark }] : []
+    })
+    return go({ send: 'press_list', items: each })
   }
 
-  /** @param {string} id @param {string} words @param {(button: HTMLElement) => void} press @param {boolean} [advise] */
+  /** @param {string} id @param {string} words @param {() => void} press @param {boolean} [advise] */
   function button(id, words, press, advise = false) {
     const made = el('button', advise ? 'button advise' : 'button', words)
     made.type = 'button'
     made.id = id
     made.disabled = busy
-    made.addEventListener('click', ({ detail }) => detail < 2 && press(made))
+    made.addEventListener('click', ({ detail }) => detail < 2 && press())
     made.addEventListener('keydown', once)
     return made
   }
@@ -129,15 +108,17 @@ export function together(place, read, send, look, redraw, second, sending, stand
     /** @param {Item} item @param {boolean} on */
     const choose = ({ n }, on) => (on ? chosen.set(n, /** @type {string} */ (markOf(n))) : chosen.delete(n))
     const many = chosen.size
-    const press = button('press-chosen', many ? `Read ${many} and press once` : 'Choose some first', () => void ask(), true)
+    const press = button('press-chosen', many ? (many === 1 ? 'Run it' : `Run all ${many}`) : 'Choose some first', () => void pressAll(), true)
     press.disabled ||= !many || many > MOST || [...chosen.keys()].some((n) => sending.has(n))
     return [
       el('h2', '', 'Press several at once'),
       box('choose-all', 'All of them', open.every(({ n }) => chosen.has(n)), (on) => open.forEach((item) => choose(item, on))),
       ...open.map((item) => {
-        const words = /** @type {Ready} */ (next(standOf(item.n))).shown.words
-        return box(`choose-${item.n}`, `${item.what} (${words})`, chosen.has(item.n), (on) => choose(item, on))
+        const { shown } = /** @type {Ready} */ (next(standOf(item.n)))
+        const one = box(`choose-${item.n}`, `${item.what} (${shown.words})`, chosen.has(item.n), (on) => choose(item, on))
+        return chosen.has(item.n) ? el('div', 'chosen', one, ...(shown.failed ? [el('p', 'changed', `Its last press failed, ${moment(shown.failed)}.`)] : []), ...parts(shown)) : one
       }),
+      ...(many > 1 ? [el('p', 'quiet', 'They run one after the other, in this order; the first that fails stops the rest.')] : []),
       ...(many > MOST ? [el('p', 'quiet', `At most ${MOST} run in one list.`)] : []),
       el('div', 'buttons', press),
     ]
@@ -178,12 +159,9 @@ export function together(place, read, send, look, redraw, second, sending, stand
       button(
         `go-on-${list}-${item}-${now.mark}`,
         'Go on with it',
-        (beside) => {
-          const { shown, mark } = now
-          const press = (/** @type {boolean} */ again) => void go({ send: 'go_on', list, press: { item, mark, again } })
-          if (shown.again === null) return press(false)
-          const holds = () => next(standing().find((one) => one.list === list)?.items.find((one) => one.item === item)?.stand)?.mark === mark
-          second.ask({ words: shown.again, yes: `Yes: ${shown.words}`, beside, holds }, () => press(true))
+        () => {
+          const { mark } = now
+          void go({ send: 'go_on', list, press: { item, mark } })
         },
         true,
       )

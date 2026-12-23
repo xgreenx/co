@@ -649,6 +649,21 @@ fn a_prompt_and_a_post_each_read_the_company_once_however_many_lines() {
     assert_eq!(counting.looks.load(Ordering::SeqCst), 2, "one look for the post");
 }
 
+/// Break: ask for the view of the company before the unread messages, and every call of a member with nothing to read
+/// judges its stop from all the conversations.
+#[test]
+fn a_post_with_nothing_unread_never_looks_at_the_company() {
+    let desk = Desk::new(&[sent(1, LEAD, QUIET, "PR 9 is ready for you.")]);
+    let counting = Arc::new(Counting {
+        ear: desk.ear,
+        looks: AtomicU32::new(0),
+    });
+    assert_eq!(desk.post_heard(As(SECOND), now(), counting.clone()), [id(1)]);
+    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "one look for the message");
+    assert!(desk.post_heard(As(SECOND), now(), counting.clone()).is_empty());
+    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "none once it is on its way");
+}
+
 /// Python: `math.ceil(first prompting's sent_at + quiet - now)`; the mod sleeps it and asks again.
 #[test]
 fn a_quiet_window_still_running_is_waited_out_from_the_first_message_that_prompts() {
@@ -1421,14 +1436,10 @@ fn a_delivery_to_a_conversation_with_no_transcript_goes_again_after_a_while() {
     assert_eq!(desk.post_as(As(JOINED), past), [id(1)]);
 }
 
-/// A post looks for the member's new decisions before it reads its messages; a stop keeps them back with the messages.
-/// Break: look before the stop is read, and a stopped member is told them.
+/// A post looks for the member's new decisions once, also under a stop, where their notice waits unread.
 #[test]
-fn a_post_looks_for_the_new_decisions_unless_a_stop_holds() {
+fn a_post_looks_for_the_new_decisions() {
     let desk = Desk::new(&[]);
     desk.posted_now();
     assert_eq!(desk.decisions.0.load(Ordering::SeqCst), 1);
-    let stopped = desk.with(|ear| Ear { stopped: true, ..ear });
-    stopped.posted_now();
-    assert_eq!(stopped.decisions.0.load(Ordering::SeqCst), 1);
 }

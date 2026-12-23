@@ -97,11 +97,16 @@ impl Answer<HoldsRoute> for Sending {
 impl Room {
     /// The holds that stand on `prs`, in their order and then as they were set, each member by its name in `directory`.
     pub fn held(&self, directory: &Directory, prs: &[PullRequestRef]) -> Vec<HeldPr> {
-        self.read(|mailroom| {
-            prs.iter()
-                .flat_map(|pr| mailroom.pr_holds(pr))
-                .map(|hold| HeldPr::of(hold, directory.label(&hold.by)))
-                .collect()
-        })
+        self.read(|mailroom| mailroom.held(directory, prs))
+    }
+}
+
+impl Mailroom {
+    /// [`Room::held`], for a caller that reads the mailroom already.
+    pub(crate) fn held(&self, directory: &Directory, prs: &[PullRequestRef]) -> Vec<HeldPr> {
+        prs.iter()
+            .flat_map(|pr| self.pr_holds(pr))
+            .map(|hold| HeldPr::of(hold, directory.label(&hold.by)))
+            .collect()
     }
 }

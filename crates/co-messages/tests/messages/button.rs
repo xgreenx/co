@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use co_github::MergeMethod;
-use co_messages::button::list::{Chosen, ListPress, ListShown, MOST, NoList};
+use co_messages::button::list::{ListPress, MOST, NoList, Pick};
 use co_messages::button::{Act, Press, Ready, Sent, Shown, ShownPart, Stand, WorkflowFile};
 use serde::Deserialize;
 
@@ -48,12 +48,13 @@ fn publish(digest: &str, prerelease: bool) -> Act {
 
 /// `act` with nothing else to read.
 fn alone(act: Act) -> Shown {
-    Shown::of(act, Vec::new(), Vec::new(), None)
+    Shown::of(act, Vec::new(), None, Vec::new())
 }
 
-/// Break: leave any part out of the mark, and a press runs what the owner did not read.
+/// Break: leave any part of the act out of the mark, and a press runs what the owner did not read; or take a note into
+/// it, and a check that ends refuses the press.
 #[test]
-fn a_mark_is_another_one_as_soon_as_any_part_differs() {
+fn a_mark_is_another_one_as_soon_as_the_act_differs() {
     let act = || merge(HEAD, MergeMethod::Squash, true);
     let all = [
         alone(act()),
@@ -66,14 +67,16 @@ fn a_mark_is_another_one_as_soon_as_any_part_differs() {
         alone(publish("sha256:5c", false)),
         alone(publish("sha256:5d", false)),
         alone(publish("sha256:5c", true)),
-        Shown::of(act(), vec![ShownPart::new("Into", "main")], Vec::new(), None),
-        Shown::of(act(), vec![ShownPart::new("Into", "next")], Vec::new(), None),
-        Shown::of(act(), Vec::new(), vec!["A check is red.".to_owned()], None),
-        Shown::of(act(), Vec::new(), Vec::new(), Some("This changes the shop.".to_owned())),
     ];
     let marks = all.iter().map(|shown| shown.mark().expect("a mark").to_string());
     assert_eq!(marks.collect::<BTreeSet<String>>().len(), all.len());
-    assert_eq!(alone(act()).mark().expect("a mark"), all[0].mark().expect("a mark"));
+    let told = Shown::of(
+        act(),
+        vec![ShownPart::new("Files", 3)],
+        Some("This changes the shop.".to_owned()),
+        vec!["A check is red.".to_owned()],
+    );
+    assert_eq!(told.mark().expect("a mark"), all[0].mark().expect("a mark"));
 }
 
 /// Break: leave a part of an act out of its facts, and a page that knows no act does not show it.
@@ -83,8 +86,8 @@ fn the_facts_say_every_part_of_an_act() {
     let shown = Shown::of(
         publish("sha256:5c", true),
         vec![ShownPart::new("By", "ada")],
+        Some("The shop gets it.".to_owned()),
         Vec::new(),
-        None,
     );
     assert_eq!(shown.words, "Publish the release");
     let expected = [
@@ -97,9 +100,11 @@ fn the_facts_say_every_part_of_an_act() {
         "Seeds by weight.",
         "sha256:5c",
         "ada",
+        "The shop gets it.",
     ];
     assert_eq!(texts(&shown), expected);
-    let expected = ["acme/site", "release.yml", "main", HEAD, "a"];
+    let unknown = "Nobody wrote down what this does.";
+    let expected = ["acme/site", "release.yml", "main", HEAD, "a", unknown];
     assert_eq!(texts(&alone(start("env", "a"))), expected);
 }
 
@@ -155,43 +160,22 @@ fn a_workflow_s_file_is_a_bare_name() {
     assert!(serde_json::from_str::<WorkflowFile>(r#""../release.yml""#).is_err());
 }
 
-/// The start for each of `networks`, as items from 1 on.
-fn chosen(networks: &[&str]) -> Vec<Chosen> {
-    let items = (1..).zip(networks);
-    items
-        .map(|(item, network)| Chosen {
-            item,
-            shown: alone(start("network", network)),
-        })
-        .collect()
-}
-
-/// Break: leave an item or the order out of a list's mark, and a press runs what its question did not name.
-#[test]
-fn a_list_s_mark_is_another_one_as_soon_as_an_item_or_the_order_differs() {
-    let turned = chosen(&["test", "main"]).into_iter().rev().collect();
-    let mut renumbered = chosen(&["test", "main"]);
-    renumbered[1].item = 3;
-    let all = [
-        chosen(&["test", "main"]),
-        chosen(&["test", "side"]),
-        chosen(&["test"]),
-        turned,
-        renumbered,
-    ];
-    let mark = |items: &Vec<Chosen>| ListShown::of(items.clone()).expect("a list").mark().expect("a mark");
-    let marks: BTreeSet<String> = all.iter().map(|items| mark(items).to_string()).collect();
-    assert_eq!(marks.len(), all.len());
-}
-
 /// Break: take an item twice, and one press runs its act twice.
 #[test]
 fn a_list_holds_each_item_once_and_not_too_many() {
-    let twice = [chosen(&["test", "main"]), chosen(&["test"])].concat();
-    assert_eq!(ListShown::of(twice), Err(NoList::Twice(1)));
-    assert_eq!(ListShown::of(Vec::new()), Err(NoList::Empty));
-    assert!(ListShown::of(chosen(&["test"; MOST])).is_ok());
-    assert_eq!(ListShown::of(chosen(&["test"; MOST + 1])), Err(NoList::Many(MOST + 1)));
+    let mark = alone(start("network", "test")).mark().expect("a mark");
+    let list = |items: Vec<u32>| {
+        let picks = items.into_iter().map(|item| Pick {
+            item,
+            mark: mark.clone(),
+        });
+        ListPress { items: picks.collect() }.check()
+    };
+    let most = u32::try_from(MOST).expect("a small number");
+    assert_eq!(list(vec![1, 2, 1]), Err(NoList::Twice(1)));
+    assert_eq!(list(Vec::new()), Err(NoList::Empty));
+    assert_eq!(list((1..=most).collect()), Ok(()));
+    assert_eq!(list((0..=most).collect()), Err(NoList::Many(MOST + 1)));
 }
 
 /// Break: name the inner type on the wire, and a page finds no `shown` beside `is`.
@@ -217,24 +201,29 @@ fn a_page_sends_one_press_of_a_known_kind() {
     let press = Press {
         item: 4,
         mark: mark.clone(),
-        again: true,
+        again: false,
     };
-    let one = format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#);
+    let one = format!(r#"{{"send":"press","item":4,"mark":"{mark}"}}"#);
     assert_eq!(read(&one).expect("a press"), Sent::Press(press.clone()));
-    let list = format!(r#"{{"send":"press_list","items":[4,2],"mark":"{mark}"}}"#);
-    let expected = ListPress {
-        items: vec![4, 2],
+    let older = format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#);
+    assert!(matches!(read(&older).expect("a press"), Sent::Press(press) if press.item == 4));
+    let list =
+        format!(r#"{{"send":"press_list","items":[{{"item":4,"mark":"{mark}"}},{{"item":2,"mark":"{mark}"}}]}}"#);
+    let items = [4, 2].map(|item| Pick {
+        item,
         mark: mark.clone(),
-    };
+    });
+    let expected = ListPress { items: items.into() };
     assert_eq!(read(&list).expect("a list"), Sent::PressList(expected));
-    let on = format!(r#"{{"send":"go_on","list":1,"press":{{"item":4,"mark":"{mark}","again":true}}}}"#);
+    let on = format!(r#"{{"send":"go_on","list":1,"press":{{"item":4,"mark":"{mark}"}}}}"#);
     assert_eq!(read(&on).expect("a step"), Sent::GoOn { list: 1, press });
     let skip = r#"{"send":"skip","list":1,"item":4}"#;
     assert_eq!(read(skip).expect("a step"), Sent::Skip { list: 1, item: 4 });
     for wrong in [
-        format!(r#"{{"item":4,"mark":"{mark}","again":true}}"#),
-        format!(r#"{{"send":"press","item":4,"mark":"{mark}"}}"#),
-        format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true,"act":"merge"}}"#),
+        format!(r#"{{"item":4,"mark":"{mark}"}}"#),
+        r#"{"send":"press","item":4}"#.to_owned(),
+        r#"{"send":"press_list","items":[4,2]}"#.to_owned(),
+        format!(r#"{{"send":"press","item":4,"mark":"{mark}","act":"merge"}}"#),
         r#"{"send":"skip","list":1}"#.to_owned(),
         r#"{"send":"run","item":4}"#.to_owned(),
     ] {
