@@ -631,6 +631,7 @@ fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
 fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let day = Day {
         events: Vec::new(),
+        titles: BTreeMap::new(),
         next: Some("2026-05-04T10:00:00+00:00".parse().expect("a moment")),
         unread: 1,
     };
