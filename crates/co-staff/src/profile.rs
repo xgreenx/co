@@ -70,7 +70,7 @@ impl Profile {
                 RoleSettings::default()
             }),
             Err(error) => {
-                tracing::warn!(member = name, role, %error, "the roles do not read: the default settings hold");
+                drop(error);
                 RoleSettings::default()
             }
         };

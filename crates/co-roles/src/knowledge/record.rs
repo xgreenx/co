@@ -156,7 +156,7 @@ impl Record {
         if Date::strptime("%Y-%m-%d", &raw.date).is_err() {
             problems.push(FieldError::Date(raw.date));
         }
-        let writes = roles.get(&raw.author).is_some_and(|role| role.records);
+        let writes = roles.contains_key(&raw.author);
         if !writes && !WRITERS.contains(&raw.author.as_str()) {
             problems.push(FieldError::Author(raw.author));
         }

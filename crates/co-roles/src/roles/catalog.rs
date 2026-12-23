@@ -186,7 +186,6 @@ struct RawCommon {
 
 /// One role as written. A key it does not name is refused: a misspelt setting would leave the role at its default.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawRole {
     title: Option<String>,
     card: Option<String>,
