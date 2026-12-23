@@ -1,7 +1,7 @@
 // Several buttons pressed at once: which ones, what each does, and how far each list came.
 
 import { el, moment, once } from './dom.js'
-import { agreed, next, parts, said, same } from './stands.js'
+import { agreed, next, parts, refusal, said, same } from './stands.js'
 
 /** @import { Item, PressedList, Ready, Refused, Sent, Stand, Waits } from './answers.js' */
 
@@ -64,7 +64,7 @@ export function together(place, send, look, redraw, sending, standOf) {
     busy = false
     if (answer && sent.send === 'press_list') chosen.clear()
     drop()
-    note = refused ? `Nothing was pressed: ${refused}.` : answer ? '' : 'The press had no answer. What started stands here.'
+    note = refused ? refusal(refused, what) : answer ? '' : 'The press had no answer. What started stands here.'
     redraw()
   }
 

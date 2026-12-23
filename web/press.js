@@ -1,7 +1,7 @@
 // The buttons of what waits on the owner: all that one does, and what became of a press.
 
 import { el, onGitHub, once } from './dom.js'
-import { agreed, next, parts, said, same } from './stands.js'
+import { agreed, next, parts, refusal, said, same } from './stands.js'
 
 /** @import { Item, Press, Ready, Refused, Shown, Stand } from './answers.js' */
 
@@ -66,7 +66,7 @@ export function buttons(send, look, draw, sending) {
       ...parts(shown, changed),
       ...(changed ? [el('p', 'changed', `This changed while it was open${changed.size ? `: ${[...changed].join(', ')}` : ''}.`)] : []),
       ...(unanswered && !sending.has(n)
-        ? [el('p', 'changed', last.refused ? `Nothing was pressed: ${last.refused}.` : 'The press had no answer. By the list it did not start.')]
+        ? [el('p', 'changed', last.refused ? refusal(last.refused, (n) => items.get(n)?.what ?? 'this') : 'The press had no answer. By the list it did not start.')]
         : []),
       sending.has(n) ? el('p', 'quiet', 'Sent. Waiting for the answer…') : el('div', 'buttons', button),
     ]

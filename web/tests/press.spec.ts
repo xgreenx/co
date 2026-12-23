@@ -123,7 +123,7 @@ test('a refused press says why, and what stands there now can be pressed', async
   }
   await company.open('/#waits/2')
   await button(page).click()
-  await expect(open(page)).toContainText('Nothing was pressed: item 2 has changed since it was read.')
+  await expect(open(page)).toContainText('Nothing was pressed: “Merge the calendar” has changed since it was read.')
   await expect(open(page)).toContainText('This changed while it was open: Commit.')
   await expect(button(page)).toBeEnabled()
   expect(company.sent).toHaveLength(1)

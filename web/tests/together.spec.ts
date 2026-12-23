@@ -255,7 +255,7 @@ test('a refused list says why, and what changed is chosen no longer', async ({ c
   await company.open('/#waits')
   await several(page).getByLabel('All of them').check()
   await several(page).getByRole('button', { name: 'Run all 3' }).click()
-  await expect(several(page)).toContainText('Nothing was pressed: item 2 has changed since it was read.')
+  await expect(several(page)).toContainText('Nothing was pressed: “Merge the calendar” has changed since it was read.')
   await expect(several(page).getByLabel('Merge the calendar')).not.toBeChecked()
   await expect(several(page).getByRole('button', { name: 'Run all 2' })).toBeEnabled()
   expect(company.sent).toHaveLength(1)
