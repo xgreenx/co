@@ -8,6 +8,7 @@ mod alerts;
 mod approved;
 mod checks;
 mod deadline;
+mod deploys;
 mod diskspace;
 mod drillwatch;
 mod duerows;

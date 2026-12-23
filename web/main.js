@@ -3,7 +3,8 @@
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
-import { follow, lately, press, pressList, read } from './source.js'
+import { forms } from './say/say.js'
+import { askWord, follow, lately, press, pressList, read, say } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
@@ -17,6 +18,7 @@ const PARTS = /** @type {const} */ ([
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
+  ['switches', 'page.switches', ['store', 'quiet']],
   ['look', 'page.look', []],
 ])
 /** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
@@ -64,7 +66,9 @@ const sending = new Set()
 const acts = buttons((sent) => answered(press(sent)), look, draw, sending)
 const several = el('div', 'several')
 const lists = together(several, (sent) => answered(pressList(sent)), look, draw, sending, acts.stand)
-const list = waitsPage(byId('waits'), acts, several)
+const says = forms(askWord, (sent) => answered(say(sent)), draw)
+byId('say').append(...says.company)
+const list = waitsPage(byId('waits'), acts, several, says)
 
 /** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
 
@@ -92,7 +96,7 @@ const LATER = {
   missed: async (place) =>
     (await import('./missed.js')).missed(place, open, () => since, () => void readMissed()),
   notes: async (place) => (await import('./notes.js')).notes(place),
-  roles: async (place) => (await import('./roles.js')).roles(place),
+  roles: async (place) => (await import('./roles.js')).roles(place, says),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
@@ -146,6 +150,7 @@ function draw() {
   link.href = first ? `#waits/${first.key}` : ''
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
+  says.update(parts)
   acts.update(waits?.items ?? [])
   lists.update(waits)
   list.update(parts, named())
@@ -259,7 +264,7 @@ async function drawCard() {
     shown = undefined
     return
   }
-  shown ??= made(dialog, acts, close)
+  shown ??= made(dialog, acts, says, close)
   shown.show(task, parts)
   if (!dialog.open) dialog.showModal()
 }

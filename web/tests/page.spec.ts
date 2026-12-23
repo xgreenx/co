@@ -294,7 +294,7 @@ for (const [width, height] of [[390, 664], [360, 560], [1280, 800]]) {
     const [, merge] = items
     company.answers['page.waits']!.items = [merge, ...items.filter((item) => item !== merge)]
     merge.what = long
-    if (merge.stand?.is === 'ready') Object.assign(merge.stand.shown, { again: long, notes: [long, long, long] })
+    if (merge.stand?.is === 'ready') Object.assign(merge.stand.shown, { notes: [long, long, long] })
     await company.open('/#task/T-0001')
     const card = page.getByRole('dialog')
     await expect(card.locator('.needs .press')).toBeVisible()

@@ -3,6 +3,7 @@
 import { el, moment, prLink } from './dom.js'
 
 /** @import { Parts, PromptPart, RoleReview, RoleSetup } from './answers.js' */
+/** @import { forms } from './say/say.js' */
 
 /** @param {RoleReview} review */
 function asks({ asked, any_of, paths }) {
@@ -19,8 +20,8 @@ function prompt({ depth, title, text }) {
   return el('section', '', ...(title ? [el(level, '', title)] : []), el('div', 'text', text))
 }
 
-/** @param {RoleSetup} role */
-function whole(role) {
+/** @param {RoleSetup} role @param {HTMLElement} says the forms at it */
+function whole(role, says) {
   const { title, description, model, effort, tools, skills, opens, members, reviews, changed } = role
   /** @param {string} name @param {...(Node | string)} children */
   const fact = (name, ...children) => [el('dt', '', name), el('dd', '', ...children)]
@@ -46,13 +47,14 @@ function whole(role) {
           : ['not known']),
       ),
     ),
+    says,
     el('h2', '', 'Its prompt, in full'),
     ...role.prompt.map(prompt),
   ]
 }
 
-/** @param {HTMLElement} place */
-export function roles(place) {
+/** @param {HTMLElement} place @param {ReturnType<typeof forms>} says */
+export function roles(place, says) {
   /** @type {Parts['roles']} */
   let shown
   /** @type {string | undefined} */
@@ -98,7 +100,7 @@ export function roles(place) {
         }),
       )
       for (const link of list.querySelectorAll('a')) if (link.getAttribute('href') === at) link.focus({ preventScroll: true })
-      article.replaceChildren(...(role ? whole(role) : all.length ? [el('p', 'quiet', 'There is no such role.')] : []))
+      article.replaceChildren(...(role ? whole(role, says.role(role)) : all.length ? [el('p', 'quiet', 'There is no such role.')] : []))
       // It fills the window, so 'nearest' alone would leave the reader in its middle.
       if (fresh && named) article.scrollIntoView({ block: article.getBoundingClientRect().top < 0 ? 'start' : 'nearest' })
     },

@@ -82,6 +82,10 @@
 .acts .act:has(.buttons) > h4:has(+ ul) { display: none; }
 .acts li { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .acts .buttons { position: sticky; z-index: 2; bottom: 0; flex: 1 0 100%; }
+.acts .says { position: static; gap: 0.5rem; margin-top: 0.6rem; }
+.acts .says .button { flex: 1 0 8rem; min-height: 2.75rem; padding: 0.3rem 0.8rem; font-size: 0.9375rem; overflow-wrap: anywhere; }
+.status .some li > span { -webkit-line-clamp: 1; }
+.given { font-weight: 600; }
 .acts .button { flex: 1; }
 :is(.acts, .page .ask) .buttons > p { font-size: var(--t-small); }
 .acts > p { margin-top: 0.4rem; font-size: var(--t-small); }
@@ -143,11 +147,13 @@
 .log .over { border-color: var(--line); color: var(--quiet); font-weight: 400; }
 
 
-@container deck (max-height: 40rem) { .home { grid-template-rows: minmax(3.25rem, auto) minmax(4.6rem, 1fr) fit-content(60%) minmax(4.4rem, 0.8fr) 4.1rem; } .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; } .deck h2 { -webkit-line-clamp: 1; } .parts .quiet { display: none; } .tile { padding: 0.5rem 0.75rem 0.55rem; } .aim { display: none; } .now { font-size: 1.35rem; } .some li > span { -webkit-line-clamp: 1; } .say { font-size: 1.0625rem; -webkit-line-clamp: 2; } }
+@container deck (max-height: 40rem) { .home { grid-template-rows: minmax(3.25rem, auto) minmax(4.6rem, 1fr) fit-content(60%) minmax(4.4rem, 0.8fr) 4.1rem; } .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; } .parts .quiet { display: none; } .tile { padding: 0.5rem 0.75rem 0.55rem; } .aim { display: none; } .now { font-size: 1.35rem; } .some li > span { -webkit-line-clamp: 1; } .say { font-size: 1.0625rem; -webkit-line-clamp: 2; } }
 /* Half a laptop's screen */
 @container deck (min-width: 35rem) {
   .home { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1.2fr) "decisions decisions parts" minmax(0, 0.5fr) "decisions decisions team" minmax(0, 0.5fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
   .home.calm { grid-template: "top top top" 3.25rem "status status parts" minmax(0, 1fr) "decisions decisions team" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
+  /* More than two choices need the room of the tiles below. */
+  .home:has(.needs .says > :nth-child(5)) { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1fr) "decisions decisions needs" minmax(0, 0.55fr) "parts team team" 6.5rem / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
   .tile { padding: 1rem 1.1rem; }
   .now { font-size: 2rem; }
   .some li { padding: 0.5rem 0; }

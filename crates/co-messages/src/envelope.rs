@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, WATCHER, WordId};
+use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, RunRef, WATCHER, WordId};
 use co_session::session::SessionId;
 use co_store::publish::Stall;
 use jiff::Timestamp;
@@ -470,6 +470,9 @@ pub struct PostAsk {
     /// The numbers of the pull requests the tool call names, each of which begins the member's asks about it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub requests: BTreeSet<u64>,
+    /// The workflow runs the tool call started.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub runs: BTreeSet<RunRef>,
 }
 
 /// What `msg.post` answers: the messages it posted, and how far into its log the daemon read them, so a caller that

@@ -16,6 +16,31 @@ export function el(tag, className, ...children) {
   return made
 }
 
+/**
+ * Draws a place anew. The keyboard stays at the button or link with the same words; where that is gone it goes to one
+ * that starts nothing by itself, since the next key may fall on it.
+ * @param {Element} place @param {() => void} draw @param {(had: Element) => HTMLElement | null} calm
+ */
+function redraw(place, draw, calm) {
+  const had = place.contains(document.activeElement) && document.activeElement !== place ? document.activeElement : null
+  draw()
+  if (!had) return
+  const same = [...place.querySelectorAll(had.localName)].find((one) => one.textContent === had.textContent)
+  ;(same instanceof HTMLElement ? same : calm(had))?.focus({ preventScroll: true })
+}
+
+/**
+ * Puts what `fresh` holds into `body`; the same words stay as they are. The press button keeps the keyboard when its
+ * words change: it takes no held key.
+ * @param {HTMLElement} body
+ * @param {HTMLElement} fresh an element of the same kind
+ * @param {HTMLElement | null} [calm] what gets the keyboard where nothing is like the one that had it
+ */
+export function swap(body, fresh, calm = null) {
+  if (fresh.isEqualNode(body)) return
+  redraw(body, () => body.replaceChildren(...fresh.childNodes), (had) => (had.matches('.press') ? body.querySelector('button.press') : null) ?? calm)
+}
+
 const clockTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
 const dayMonth = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 
@@ -103,30 +128,4 @@ export function ending(address) {
 /** Takes the first press of a key that acts and none of its repeats. @param {KeyboardEvent} event */
 export function once(event) {
   if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
-}
-
-/**
- * Puts what `fresh` holds into `body`. The same words stay as they are, and with them the focus on a link.
- * @param {HTMLElement} body
- * @param {HTMLElement} fresh an element of the same kind
- * @param {HTMLElement | null} [other] what gets the focus where nothing is like the one that had it
- */
-export function swap(body, fresh, other) {
-  if (fresh.isEqualNode(body)) return
-  const focused = body.contains(document.activeElement) ? document.activeElement : null
-  body.replaceChildren(...fresh.childNodes)
-  if (focused) (like(focused, body) ?? other)?.focus({ preventScroll: true })
-}
-
-/**
- * What takes the focus from one drawn before: a button for a button, and the same link for a link. A link never gives
- * it to the button, which the space bar would press.
- * @param {Element} before
- * @param {HTMLElement} body
- * @returns {HTMLElement | null | undefined}
- */
-function like(before, body) {
-  if (before instanceof HTMLButtonElement) return body.querySelector('button')
-  if (!(before instanceof HTMLAnchorElement)) return undefined
-  return [...body.querySelectorAll('a')].find((one) => one.href === before.href && one.textContent === before.textContent)
 }

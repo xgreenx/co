@@ -15,7 +15,6 @@ const start = (network: string, mark: string): Ready => ({
       { name: 'Version', text: '1.4.0' },
     ],
     notes: [],
-    again: network === 'mainnet' ? 'This is what customers use. Start it?' : null,
   },
 })
 const READY: Record<number, Ready> = { 1: start('testnet', 'aa'), 2: start('mainnet', 'bb'), 3: start('backup', 'cc') }
@@ -50,7 +49,7 @@ test('all are chosen at once, stand there in full, and one press sends them', as
   await several(page).getByLabel('All of them').check()
   await expect(several(page).locator('.chosen')).toHaveText([
     /^ Offer delivery on Sundays\?.*Networktestnet/,
-    /^ Merge the calendar.*Networkmainnet.*Version1\.4\.0.*This is what customers use\./,
+    /^ Merge the calendar.*Networkmainnet.*Version1\.4\.0/,
     /^ Order new paper.*Networkbackup/,
   ])
   await page.screenshot({ path: info.outputPath('choice.png'), fullPage: true })
@@ -193,7 +192,7 @@ test('a list that stopped offers what its item allows, and each way names the it
   await ways.first().click()
   await expect(several(page)).toContainText('it runs')
   expect(company.sent).toEqual([
-    { send: 'go_on', list: 4, press: { item: 2, mark: 'bb', again: true } },
+    { send: 'go_on', list: 4, press: { item: 2, mark: 'bb' } },
     { send: 'end', list: 4 },
     { send: 'skip', list: 4, item: 2 },
   ])
@@ -214,7 +213,7 @@ test('the focus on a way to go on never passes to one for something else', async
   expect(company.sent).toEqual([])
   await on.click()
   await expect(several(page)).toContainText('it runs')
-  expect(company.sent).toEqual([{ send: 'go_on', list: 4, press: { item: 3, mark: 'cc', again: false } }])
+  expect(company.sent).toEqual([{ send: 'go_on', list: 4, press: { item: 3, mark: 'cc' } }])
 })
 
 test('without an answer the items say what started, and only what did not is offered again', async ({ company, page }) => {
@@ -233,6 +232,32 @@ test('without an answer the items say what started, and only what did not is off
   await expect(several(page)).toContainText('0 of 3 done, it runs')
   await expect(several(page).getByRole('checkbox')).toHaveCount(0)
   expect(company.sent).toHaveLength(2)
+})
+
+test('what failed before says so where several are chosen', async ({ company, page }) => {
+  three(company)
+  const again = start('testnet', 'dd')
+  again.shown.failed = AT
+  company.answers['page.waits']!.items[0].stand = { is: 'ready', ...again }
+  await company.open('/#waits')
+  await several(page).getByLabel('All of them').check()
+  await expect(several(page).locator('.chosen').filter({ hasText: 'Its last press failed, ' })).toHaveCount(1)
+  await expect(several(page).locator('.chosen').first()).toContainText('Its last press failed, ')
+})
+
+test('a refused list says why, and what changed is chosen no longer', async ({ company, page }) => {
+  three(company)
+  company.press = () => {
+    company.answers['page.waits']!.items[1].stand = { is: 'ready', ...start('mainnet', 'dd') }
+    return { refused: 'item 2 has changed since it was read' }
+  }
+  await company.open('/#waits')
+  await several(page).getByLabel('All of them').check()
+  await several(page).getByRole('button', { name: 'Run all 3' }).click()
+  await expect(several(page)).toContainText('Nothing was pressed: “Merge the calendar” has changed since it was read.')
+  await expect(several(page).getByLabel('Merge the calendar')).not.toBeChecked()
+  await expect(several(page).getByRole('button', { name: 'Run all 2' })).toBeEnabled()
+  expect(company.sent).toHaveLength(1)
 })
 
 test('what is chosen stays when one answer fails', async ({ company, page }) => {

@@ -2,16 +2,13 @@
 
 import { el, moment, onGitHub } from './dom.js'
 
-/** @import { Press, Ready, Shown, Stand } from './answers.js' */
+/** @import { Ready, Shown, Stand } from './answers.js' */
 
 /** What a press at this stand would do. @param {Stand | null | undefined} stand @returns {Ready | null} */
 export const next = (stand) => (stand?.is === 'ready' ? stand : stand?.is === 'failed' ? stand.next : null)
 
 /** @param {unknown} one @param {unknown} other */
 export const same = (one, other) => JSON.stringify(one) === JSON.stringify(other)
-
-/** What a press says of `again` to a daemon that asks for it. @param {Shown} shown @returns {Pick<Press, 'again'>} */
-export const agreed = ({ again }) => (again === undefined ? {} : { again: again !== null })
 
 /**
  * Every part of what a press does.
@@ -26,8 +23,7 @@ export const facts = ({ facts }, changed) =>
   )
 
 /** What is good to know before a press. @param {Shown} shown */
-export const notes = ({ notes, again }) => [
-  ...(again ? [el('p', 'changed', again)] : []),
+export const notes = ({ notes }) => [
   ...(notes.length ? [el('h4', '', 'Good to know'), lines(notes)] : []),
 ]
 
@@ -62,3 +58,11 @@ const link = (address) => (address ? onGitHub(address) : [])
 
 /** @param {string[]} texts */
 const lines = (texts) => el('ul', '', ...texts.map((text) => el('li', '', text)))
+
+/**
+ * Why a press was refused, with an item's words for the number that the daemon knows it by.
+ * @param {string} refused
+ * @param {(n: number) => string} what
+ */
+export const refusal = (refused, what) =>
+  `Nothing was pressed: ${refused.replace(/\.$/, '').replace(/\bitem (\d+)\b/g, (_, n) => `“${what(Number(n))}”`)}.`

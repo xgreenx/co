@@ -10,6 +10,7 @@ import { waiting, whole } from './waiting.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
 /** @import { buttons } from './press.js' */
+/** @import { forms } from './say/say.js' */
 /** @import { Wait } from './waiting.js' */
 
 /** Who has a piece, or what it waits for. @param {Row} row */
@@ -195,8 +196,8 @@ function finished() {
   }
 }
 
-/** One thing that waits on the owner. @param {ReturnType<typeof buttons>} acts @param {HTMLElement} title gets the focus of a button that is gone */
-function ask(acts, title) {
+/** One thing that waits on the owner. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says @param {HTMLElement} title gets the focus of a button that is gone */
+function ask(acts, says, title) {
   const what = el('h4', 'what')
   const why = el('p', '')
   const act = el('div', '')
@@ -214,14 +215,14 @@ function ask(acts, title) {
       const button = n === undefined ? undefined : acts.of(n, read, 'card')
       read = true
       const advice = recommend === null || button ? [] : [el('p', '', `We advise: ${recommend}`)]
-      swap(act, el('div', '', ...(button ?? [...advice, ...(link ? ending(link) : [])])), title)
+      swap(act, el('div', '', ...(button ?? [...advice, ...(link ? ending(link) : [])]), ...says.wait(wait)), title)
       all.fill('All about it', [...(n === undefined ? [] : acts.facts(n)), ...whole(wait, parts, [])])
     },
   }
 }
 
-/** The tile that waits on the owner: one question at a time, answered where it stands. @param {ReturnType<typeof tile>} one @param {ReturnType<typeof buttons>} acts */
-function urgent(one, acts) {
+/** The tile that waits on the owner: one question at a time, answered where it stands. @param {ReturnType<typeof tile>} one @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says */
+function urgent(one, acts, says) {
   one.place.append(edge())
   const what = el('p', 'say')
   const why = el('p', 'why')
@@ -234,7 +235,7 @@ function urgent(one, acts) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let next
   /** @param {Wait | undefined} wait */
-  const open = (wait) => !!wait && !(wait.n !== undefined && settled(acts.stand(wait.n)))
+  const open = (wait) => !!wait && !says.answered(wait) && !(wait.n !== undefined && settled(acts.stand(wait.n)))
 
   /** The next open one takes the place, and no press for a moment. */
   function turn() {
@@ -261,12 +262,12 @@ function urgent(one, acts) {
     const drawn = n === undefined ? undefined : acts.of(n, true, 'card')
     what.textContent = wait.what
     why.textContent = wait.details?.why ?? ''
-    const advice = recommend === null ? [] : [el('p', 'advice', `We advise: ${recommend}`)]
-    swap(act, el('div', '', ...(drawn ?? [...advice, ...(link ? ending(link) : [])])), one.opener)
+    const advice = recommend === null || says.answered(wait) ? [] : [el('p', 'advice', `We advise: ${recommend}`)]
+    swap(act, el('div', '', ...(drawn ?? [...advice, ...(link ? ending(link) : []), ...says.wait(wait, 'tile')])), one.opener)
     const more = own.filter((other) => other !== wait && open(other)).length
     one.more.textContent = more ? `${more} more` : ''
     one.place.classList.toggle('landed', !open(wait))
-    one.label.textContent = open(wait) ? TITLES.needs : 'You pressed'
+    one.label.textContent = open(wait) ? TITLES.needs : says.answered(wait) ? 'Answered' : 'You pressed'
   }
 
   return {
@@ -298,9 +299,10 @@ function urgent(one, acts) {
 /**
  * @param {HTMLElement} place
  * @param {ReturnType<typeof buttons>} acts
+ * @param {ReturnType<typeof forms>} says
  * @param {() => void} close
  */
-export function card(place, acts, close) {
+export function card(place, acts, says, close) {
   const title = el('h2', '')
   title.id = 'card-title'
   title.tabIndex = -1
@@ -323,10 +325,12 @@ export function card(place, acts, close) {
   const chat = button('bubble glass', 'Chat', () => open('chat'), icon('chat'), mark)
   const unread = el('p', 'tile glass unread', 'What waits on you has no answer now.')
   const home = el('div', 'home', top, ...[status, needs, decisions, pieces, team].map((one) => one.place), unread)
-  const first = urgent(needs, acts)
+  const first = urgent(needs, acts, says)
 
   const goal = el('p', 'goal')
+  const rules = el('div', 'rules')
   const holds = part('What holds it up', 'holds')
+  const turns = el('div', '')
   const prs = part('Pull requests', 'prs')
   const asking = el('div', 'asks')
   const decided = el('ul', 'decided')
@@ -336,7 +340,7 @@ export function card(place, acts, close) {
   const words = talk()
   /** What each page holds. @type {Record<Name, HTMLElement[]>} */
   const inside = {
-    status: [goal, holds.place, prs.place],
+    status: [goal, rules, holds.place, prs.place, turns],
     needs: [asking],
     decisions: [decided],
     parts: [rows.place, done.place],
@@ -415,6 +419,11 @@ export function card(place, acts, close) {
     const pieceName = (row) => row.label ?? row.id ?? 'A piece not shown here'
     swap(doing, el('ul', '', ...(working ? underWay : []).slice(0, SHOWN).map((row) => el('li', '', el('span', '', pieceName(row)), el('small', '', row.owners.join(', '))))))
 
+    swap(rules, el('div', '',
+      ...(task.paused ? [el('p', '', `Paused since ${moment(task.paused)}: nothing new starts in it.`)] : []),
+      ...(task.merges_without_owner ? [] : [el('p', '', 'Each of its requests waits for your yes.')]),
+    ))
+    swap(turns, el('div', '', says.task(task, parts)), back)
     first.show(own)
     const left = first.left()
     mark.textContent = left ? `${left}` : ''
@@ -422,7 +431,7 @@ export function card(place, acts, close) {
     chat.ariaLabel = left ? `Chat, ${left} ${left === 1 ? 'question waits' : 'questions wait'} on you` : 'Chat'
     unread.hidden = waits !== null
     home.classList.toggle('calm', !own.length && waits !== null)
-    const fresh = new Map(own.map((wait) => [wait.key, asks.get(wait.key) ?? ask(acts, back)]))
+    const fresh = new Map(own.map((wait) => [wait.key, asks.get(wait.key) ?? ask(acts, says, back)]))
     for (const [key, one] of asks) if (!fresh.has(key)) one.place.remove()
     asks = fresh
     own.forEach((wait, i) => {

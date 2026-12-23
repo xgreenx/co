@@ -1,12 +1,12 @@
 // The buttons of what waits on the owner: all that one does, and what became of a press.
 
 import { el, onGitHub, once, short } from './dom.js'
-import { agreed, facts, next, notes, parts, said, same } from './stands.js'
+import { facts, next, notes, parts, refusal, said, same } from './stands.js'
 
-/** @import { Item, Press, Ready, Shown, Stand } from './answers.js' */
+/** @import { Item, Press, Ready, Refused, Shown, Stand } from './answers.js' */
 
 /**
- * @param {(sent: Press) => Promise<Stand>} send
+ * @param {(sent: Press) => Promise<Stand | Refused>} send
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} draw draws the items again
  * @param {Set<number>} sending the items with a press on its way: none takes another, whatever the list says meanwhile
@@ -17,8 +17,9 @@ export function buttons(send, look, draw, sending) {
   /** What stood before the owner when he opened it, by the place he reads it at. @type {Map<string, Ready>} */
   const read = new Map()
   /**
-   * The answer to the last press of each, null when there was none, and the stand that the list had by then.
-   * @type {Map<number, { at: Stand | null | undefined, answer: Stand | null }>}
+   * The answer to the last press of each, null when none told a stand, why it was refused, and the stand that the list
+   * had by then.
+   * @type {Map<number, { at: Stand | null | undefined, answer: Stand | null, refused: string }>}
    */
   const pressed = new Map()
 
@@ -30,18 +31,20 @@ export function buttons(send, look, draw, sending) {
   }
 
   /** @param {number} n @param {Ready} ready */
-  async function go(n, { shown, mark }) {
+  async function go(n, { mark }) {
     if (sending.has(n)) return
     sending.add(n)
     const before = items.get(n)?.stand
     draw()
-    const answer = await send({ item: n, mark, ...agreed(shown) }).catch(() => null)
+    const told = await send({ item: n, mark }).catch(() => null)
+    const refused = told && 'refused' in told ? told.refused : ''
+    const answer = told && 'is' in told ? told : null
     // It may have started all the same, which the list says.
     if (!answer) await look()
     sending.delete(n)
     const at = items.get(n)?.stand
     // A list that knows of the press says more than its answer.
-    if (at?.is === 'ready' || same(at, before)) pressed.set(n, { at, answer })
+    if (at?.is === 'ready' || same(at, before)) pressed.set(n, { at, answer, refused })
     else pressed.delete(n)
     draw()
   }
@@ -62,7 +65,7 @@ export function buttons(send, look, draw, sending) {
       ...(where === 'list' ? [el('h4', '', 'What the button does'), ...parts(shown, changed)] : notes(shown)),
       ...(changed ? [el('p', 'changed', `This changed while it was open${changed.size ? `: ${[...changed].join(', ')}` : ''}.`)] : []),
       ...(unanswered && !sending.has(n)
-        ? [el('p', 'changed', 'The press had no answer. By the list it did not start.')]
+        ? [el('p', 'changed', last.refused ? refusal(last.refused, (n) => items.get(n)?.what ?? 'this') : 'The press had no answer. By the list it did not start.')]
         : []),
       sending.has(n) ? el('p', 'quiet', 'Sent. Waiting for the answer…') : el('div', 'buttons', button, ...beside),
     ]
@@ -113,11 +116,10 @@ export const settled = (stand) => !!stand && ['listed', 'pressed', 'done'].inclu
  */
 function differences(before, now) {
   /** @param {Shown} shown */
-  const texts = ({ words, facts, notes, again }) => [
+  const texts = ({ words, facts, notes }) => [
     ['the button', words],
     ...facts.map(({ name, text }) => [name, text]),
     ...notes.map((note) => ['a note', note]),
-    ['what it means', again ?? ''],
   ]
   /** @param {string[][]} some @param {string[][]} others */
   const missing = (some, others) =>
