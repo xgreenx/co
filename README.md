@@ -96,7 +96,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
    - **The owner's GitHub login,** `login` of `company.toml`: `creator` in `issues.toml`.
    - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`.
-   - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`.
+   - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`. Without an App, delete the file: `co` then asks for none of its settings. A member that runs another vendor's program (`harness.toml`) does not start without it.
    - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there.
    - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks.
    - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml` and `projects.toml`; keep the files.
@@ -128,19 +128,18 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    # bin/shims/gh: stands before the real gh on a session's PATH
    exec "$(dirname "$0")/../co" gh-app gh "$@"
    ```
-6. **Sessions:** `co hook settings` prints what ties a Claude Code session to `co`: the hooks, and git's settings for the App in `env`. Without the App, delete `env`. With a `.claude/settings.json` of your own there, add these keys to it in place of the command below. At each start of a session `co shims` names what is missing.
+6. **Role prompts:** they come from a second repository, `[personality] repo` in `roles.toml`, at the commit named there. `co roles gen` writes them to `.claude/agents`. Commit that folder to `main` and push it: a member reads its prompt from the commit its card names, never from the files beside it. That repository holds `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each role's `card`, and the files that `read` and `[[personality.start]]` name. `docs/org.md` has one row for each card, which goes into that role's prompt. A role with a `text` uses that file of yours instead of its card.
+7. **Sessions:** `co hook settings` prints what ties a Claude Code session to `co`: the hooks, and git's settings for the App in `env`. With a `.claude/settings.json` of your own there, add these keys to it in place of the command below. At each start of a session `co shims` names what is missing.
    ```sh
    mkdir -p .claude && bin/co hook settings > .claude/settings.json
    ```
-7. **A second member:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it:
+8. **A second member:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it:
    ```sh
    bin/co staff hire <its session id> developer --name dev-1
    bin/co assign T-0001 developer <its session id> --name dev-1
    echo "Say in one line that you are here." | bin/co msg send dev-1 --body-file -
    ```
    It gets both messages at its next prompt, and its card, `co staff card`, at each start.
-
-**The role prompts** come from a second repository, `[personality] repo` in `roles.toml`, at the commit named there. `co roles gen` writes them to `.claude/agents`. Commit that folder to `main` and push it: a member reads its prompt from the commit its card names, never from the files beside it. That repository holds `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each role's `card`, and the files that `read` and `[[personality.start]]` name. `docs/org.md` has one row for each card, which goes into that role's prompt. A role with a `text` uses that file of yours instead of its card.
 
 ## Test
 
