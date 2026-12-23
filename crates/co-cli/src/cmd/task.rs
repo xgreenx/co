@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{At, Home, Refusal, daemon};
+use co_core::{At, Home, Refusal, TaskId, daemon};
 use co_github::Carry;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
@@ -97,7 +97,7 @@ impl NewArgs {
             repos: &self.repos,
             pin: &pin,
         };
-        co.new_task(&new, head.gh(), &main)
+        co.new_task(&new, head.git(), &main)
             .map_err(|e| Refusal::new(e.to_string()))
     }
 }
@@ -106,7 +106,7 @@ impl NewArgs {
 #[derive(Debug, Args)]
 pub struct ReposArgs {
     /// the task
-    pub id: String,
+    pub id: TaskId,
     /// add or remove
     pub action: ReposAction,
     /// each `owner/name`
@@ -135,8 +135,8 @@ impl ReposArgs {
             carry: Box::new(None::<Carry<'_>>),
         };
         let task = match self.action {
-            ReposAction::Add => co.add_repos(&self.id, &self.repos),
-            ReposAction::Remove => co.remove_repos(&self.id, &self.repos),
+            ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
+            ReposAction::Remove => co.remove_repos(self.id.as_str(), &self.repos),
         }
         .map_err(|e| Refusal::new(e.to_string()))?;
         Ok(task.repos)

@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::Context;
 use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
 use crate::cmd::hook::post::{Event, GAP, Output, PostInput};
 use crate::cmd::hook::rules::{ToolCall, ToolInput};
@@ -91,7 +92,12 @@ impl FailedHook {
             let call = serde_json::from_str::<ToolCall>(&text).ok();
             let refused = lines.refused(&conversation, &text);
             let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-            added.extend(lines.added(ctx.company.build(), &conversation, &calls, home.path()));
+            added.extend(lines.added(
+                ctx.company.build(),
+                &conversation,
+                &calls,
+                &Mac::of(&ctx.company, &home),
+            ));
             let own = input.whose.step(call.as_ref());
             let steps: Vec<Brought<'_>> = own.into_iter().chain(refused.iter().map(Brought::refused)).collect();
             let mut room = HookRoom::hook();

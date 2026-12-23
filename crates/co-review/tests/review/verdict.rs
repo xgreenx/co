@@ -16,7 +16,7 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::store::repository;
+use co_fixtures::store::{command, repository};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
 use co_fixtures::{Prepared, Suite};
 use co_fixtures::{account, name};
@@ -25,7 +25,7 @@ use co_review::change::Checkout;
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::live::Live;
+use co_review::live::{AtHead, Live, Read};
 use co_review::verdict::Judgment;
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
@@ -41,7 +41,7 @@ const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// The PR's thread file.
 const THREAD: &str = concat!("threads/", account!(), "-", name!(), "-9.md");
 
-/// Python's `TaskCase` with the seats `reviews.toml` lists: the staffed task, the build and its config.
+/// A task with the seats `reviews.toml` lists staffed, the build and its config.
 struct Bench {
     folder: TaskFolder,
     build: Build,
@@ -170,7 +170,7 @@ impl Bench {
         Live::read(&self.github, &self.config, &pr(), Some(sha))
     }
 
-    /// `co verdict` by `key` with `asked`, GitHub answering for its sha, as test_flow.py's `cli.run` records it.
+    /// `co verdict` by `key` with `asked`, GitHub answering for its sha.
     fn verdict(&self, key: &str, asked: Judgment<'_>) -> Result<Task, CompanyError> {
         let live = asked.sha.and_then(|sha| self.live(sha));
         self.co(key).verdict(&Judgment {
@@ -255,6 +255,19 @@ impl OnPr9 for Task {
             .into_iter()
             .filter_map(|entry| entry.verdict().cloned())
             .collect()
+    }
+}
+
+/// The PR open at a head that requires no group, changing `files` over the base tip `base`.
+fn live_at(files: &[&str], base: Option<&str>) -> Live {
+    Live {
+        head: HEAD.to_owned(),
+        state: PrState::Open,
+        read: Read::Head(AtHead {
+            required: Vec::new(),
+            base_sha: base.map(str::to_owned),
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+        }),
     }
 }
 
@@ -454,7 +467,7 @@ fn a_where_outside_the_diff_is_refused() -> Outcome {
     );
     assert!(
         done.refused()
-            .contains("finding 1: where 'build/co/cli.py:40' names no file of the diff")
+            .contains("finding 1: where \"build/co/cli.py:40\" names no file of the diff")
     );
     Ok(())
 }
@@ -689,8 +702,7 @@ fn a_changes_from_an_older_head_gets_no_typed_agreement() -> Outcome {
     )?;
     let old = Live {
         head: OLD.into(),
-        files: vec!["build/co/task.py".into()],
-        ..Live::default()
+        ..live_at(&["build/co/task.py"], None)
     };
     bench.co("peer").verdict(&Judgment {
         sha: Some(OLD),
@@ -722,11 +734,7 @@ fn an_overrule_in_one_seat_lets_no_typed_verdict_in_another() -> Outcome {
     let bench = Bench::shipped()?;
     let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
     let approve = bench.typed(&Doc::of("approve", &[]))?;
-    let live = Live {
-        head: HEAD.into(),
-        files: vec!["build/co/task.py".into()],
-        ..Live::default()
-    };
+    let live = live_at(&["build/co/task.py"], None);
     let manager = bench.co("manager");
     let mut manager = manager;
     manager.verdict(&Judgment {
@@ -1192,7 +1200,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
 #[test]
 fn a_verdict_names_a_full_sha() -> Outcome {
     let bench = Bench::seated(&[])?;
-    for sha in [None, Some("abc"), Some("A".repeat(40).leak() as &str)] {
+    for sha in [None, Some("abc"), Some("g".repeat(40).leak() as &str)] {
         let done = bench.co("peer").verdict(&Judgment {
             decision: Some(Decision::Changes),
             sha,
@@ -1260,9 +1268,7 @@ impl Clone {
         let findings = self.bench.typed(&more.doc)?;
         let live = Live {
             head: sha.into(),
-            base_sha: self.base.clone(),
-            files: vec!["a.txt".into(), "b1.txt".into()],
-            ..Live::default()
+            ..live_at(&["a.txt", "b1.txt"], Some(&self.base))
         };
         let clone = more.clone.then_some(self.path.as_path());
         Ok(self.bench.co(key).verdict(&Judgment {
@@ -1422,7 +1428,7 @@ fn an_approve_agreeing_with_the_lead_neither_breaks_nor_starts_a_run_of_since_re
         note: "agree with the lead's drop",
         live: Some(&Live {
             head: clone.heads[2].clone(),
-            ..Live::default()
+            ..live_at(&[], None)
         }),
         ..clone.bench.ask()
     })?;
@@ -1520,22 +1526,13 @@ fn every_path_prints_as_the_tree_names_it() -> Outcome {
     ];
     for path in paths {
         let entry = OsString::from_vec([b"100644,", blob.as_bytes(), b",", path].concat());
-        let added = Command::new("git")
-            .current_dir(&clone.path)
+        let added = command(&clone.path)
             .args(["update-index", "--add", "--cacheinfo"])
             .arg(entry)
             .status()?;
         assert!(added.success(), "{}", String::from_utf8_lossy(path));
     }
-    clone.path.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-qm",
-        "paths the copy cannot hold",
-    ])?;
+    clone.path.git(&["commit", "-qm", "paths the copy cannot hold"])?;
     let head = clone.path.git(&["rev-parse", "HEAD"])?;
     clone.heads.push(head);
     let printed = clone.diff("peer", false, None)?;

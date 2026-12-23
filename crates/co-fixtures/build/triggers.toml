@@ -13,6 +13,27 @@ name = "cut-variable"
 when = ["cut_variable"]
 say = { live = true, line = "zsh cut the word after `$VAR:`. Write `${VAR}:` with braces." }
 
+# While the Mac runs on its battery, a conversation hears once at each of these percents, and once when power is back.
+[[rule]]
+name = "battery"
+when = [{ battery = [100, 90, 80, 70] }]
+say = { live = true, line = "The Mac runs on its battery." }
+
+[[rule]]
+name = "battery-half"
+when = [{ battery = [60, 50, 40] }]
+say = { live = true, line = "The Mac runs on its battery: start no long run." }
+
+[[rule]]
+name = "battery-low"
+when = [{ battery = [30, 20, 10] }]
+say = { live = true, line = "The Mac runs on its battery: push what is committed and stop." }
+
+[[rule]]
+name = "power-back"
+when = ["power_back"]
+say = { live = true, line = "The Mac has power again: go on as before." }
+
 [[rule]]
 name = "long-output"
 when = ["long_output"]
@@ -33,7 +54,10 @@ say = { live = true, line = "Write each pull request as its full link." }
 
 [[rule]]
 name = "refused-sed"
-when = [{ output = '(?s)^Permission to use Bash with command .*\bsed\s+-n\b.* has been denied\.' }]
+when = [
+  { output = '(?s)^Permission to use Bash with command .*\bsed\s+-n\b.* has been denied\.' },
+  { output = "^sed to '.*' was blocked by a deny rule\\.$" },
+]
 say = { live = true, line = "A rule refused the whole line. Read the file with Read, `cat` or `tail`." }
 
 [[rule]]

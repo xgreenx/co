@@ -280,6 +280,15 @@ impl Place {
         self.root.path().join("co-harness").join("ruby-9")
     }
 
+    /// Records the conversation `c-kept`, begun on `card`.
+    fn keep_conversation(&self, card: &str) {
+        fs::create_dir_all(self.folder()).expect("the launcher's folder");
+        let mut record = LauncherRecord::default();
+        record.bind(card);
+        record.conversation = "c-kept".to_owned();
+        record.save(&self.folder()).expect("the record written");
+    }
+
     fn state(&self, file: &str) -> String {
         fs::read_to_string(self.folder().join("state").join(file)).unwrap_or_default()
     }
@@ -463,11 +472,7 @@ fn a_conversation_named_as_its_turn_ends_is_resumed_and_the_turn_done() {
 fn a_conversation_started_on_another_card_is_not_resumed() {
     for (card, resumed) in [("the red team's card", "c-kept"), ("an older card", "")] {
         let place = Place::new();
-        fs::create_dir_all(place.folder()).expect("the launcher's folder");
-        let mut record = LauncherRecord::default();
-        record.bind(card);
-        record.conversation = "c-kept".to_owned();
-        record.save(&place.folder()).expect("the record written");
+        place.keep_conversation(card);
         let mailbox = Mailbox::holding(&[1]);
         let launcher = place.launch(DONE, &mailbox).open().expect("the launcher opens");
         let stop = StopOnDrop(launcher.stopper());
@@ -537,6 +542,7 @@ fn failed_summons_in_a_row_halt_the_member_with_one_notice() {
 #[test]
 fn a_summon_the_launcher_stops_counts_toward_no_crash_loop() {
     let place = Place::new();
+    place.keep_conversation("the red team's card");
     let mailbox = Mailbox::holding(&[1]);
     let quick = Timing {
         turn_quiet: Duration::from_millis(300),
@@ -561,16 +567,12 @@ fn a_summon_the_launcher_stops_counts_toward_no_crash_loop() {
     });
 
     assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
-    let conversation = LauncherRecord::read(&place.folder()).conversation;
     assert!(
-        place
-            .state("starts")
-            .lines()
-            .skip(1)
-            .all(|start| start == format!("resume={conversation}")),
-        "each summon after the first resumes the first's conversation: {}",
+        place.state("starts").lines().all(|start| start == "resume=c-kept"),
+        "each summon resumes the conversation the stopped ones kept: {}",
         place.state("starts")
     );
+    assert_eq!(LauncherRecord::read(&place.folder()).conversation, "c-kept");
 }
 
 #[test]

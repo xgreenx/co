@@ -5,6 +5,8 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER;
@@ -478,19 +480,25 @@ fn a_started_publisher_is_detached_and_logs_to_its_file() {
     let program = dir.join("co");
     program.script(
         &format!(
-            "#!/bin/sh\necho \"args $*\"\necho \"group $(ps -o pgid= -p $$ | tr -d ' ') $$\"\necho \"stdin $(cat)\"\nsleep 2\necho done > '{}'\n",
+            "#!/bin/sh\necho \"args $*\"\necho \"group $(ps -o pgid= -p $$ | tr -d ' ') $$\"\necho \"stdin $(cat)\"\necho done > '{}'\n",
             done.display()
         ),
     )
     .expect("the program");
     let log = dir.join("state").join("publish.log");
 
-    let started = Instant::now();
-    Spawn::new(program, log.clone()).start();
-    let returned = started.elapsed();
+    let (returned, writing) = mpsc::channel();
+    let spawn = Spawn::new(program, log.clone());
+    thread::spawn(move || {
+        spawn.start();
+        returned.send(()).expect("the test waits");
+    });
+    // The publisher ends only once the pipe below is read, so a write that waits for its end never returns.
+    writing
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the write returns while the publisher runs");
     let ended = fs::read_to_string(&done).expect("the publisher's end");
 
-    assert!(returned < Duration::from_secs(1), "the write waited {returned:?}");
     assert_eq!(ended, "done\n");
     let logged = fs::read_to_string(&log).expect("the log");
     let lines: Vec<&str> = logged.lines().collect();

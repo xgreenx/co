@@ -292,7 +292,11 @@ fn a_pr_whose_carry_github_does_not_tell_is_unread_and_the_others_wait() {
     let mut github = FakeGitHub::new();
     github.parents_fail = true;
     let known = Known::new(case.suite.root().join("known"));
-    known.keep_parents(REPO, NEW, &[OLD.to_owned()]);
+    known.keep_parents(
+        &REPO.parse().expect("a repo"),
+        &NEW.parse().expect("a sha"),
+        &[OLD.parse().expect("a sha")],
+    );
     let mut carry = Carry::new(&github, known, Carry::monotonic());
     let queue = case.queue(&Seating::default(), &mut carry);
     assert_eq!(queue.lines, [line("security-auditor", &[(SECOND, "10:40")], 0)]);

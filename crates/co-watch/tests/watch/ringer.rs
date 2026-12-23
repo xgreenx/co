@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt::Debug;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -98,22 +99,22 @@ impl Mailroom {
     }
 }
 
-/// The staff: each name's session, the members in another harness, the paused, the owner's hold, and whether the roster
-/// did not read. A tick reads the hold once, so `ticks` counts the ticks; `slow` is how long the next one takes;
-/// `reads` counts the reads.
+/// The staff: each name's session, the members in another harness, the owner's hold, and whether the roster
+/// did not read. A tick reads the hold once, so `ticks` counts the ticks; `meanwhile` is what happens during the next one;
+/// `reads` counts the reads. `done` counts the ticks once their `meanwhile` is over: the loop follows its files before
+/// a tick.
 #[derive(Default)]
 struct Roster {
     sessions: BTreeMap<String, String>,
     launchers: BTreeSet<String>,
     off: BTreeSet<String>,
-    paused: Mutex<BTreeSet<String>>,
-    pause_ended: Mutex<BTreeMap<String, At>>,
-    pause_ends: Mutex<Option<Timestamp>>,
     hold: Mutex<bool>,
     unread: Mutex<bool>,
     ticks: AtomicUsize,
-    slow: Mutex<Option<Duration>>,
+    meanwhile: Mutex<Option<Meanwhile>>,
     reads: AtomicUsize,
+    done: Mutex<usize>,
+    ticked: Condvar,
 }
 
 impl Staff for Roster {
@@ -137,23 +138,14 @@ impl Staffed for &Roster {
         self.off.contains(session.as_str())
     }
 
-    fn paused(&self, session: &CompanySession) -> bool {
-        self.paused.lock().unwrap().contains(session.as_str())
-    }
-
-    fn pause_ended(&self, session: &CompanySession) -> Option<At> {
-        self.pause_ended.lock().unwrap().get(session.as_str()).copied()
-    }
-
-    fn pause_ends(&self) -> Option<Timestamp> {
-        *self.pause_ends.lock().unwrap()
-    }
-
     fn held(&self) -> Option<bool> {
         self.ticks.fetch_add(1, Ordering::SeqCst);
-        if let Some(slow) = self.slow.lock().unwrap().take() {
-            thread::sleep(slow);
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
         }
+        *self.done.lock().unwrap() += 1;
+        self.ticked.notify_all();
         (!*self.unread.lock().unwrap()).then(|| *self.hold.lock().unwrap())
     }
 }
@@ -166,6 +158,7 @@ struct Machine {
     running: Mutex<BTreeMap<u32, String>>,
     cut: BTreeSet<String>,
     ended: Mutex<Vec<(u32, bool)>>,
+    ends: Condvar,
     cuts_read: AtomicUsize,
     /// The conversations whose last turn ended on the plan's usage limit.
     limited: Mutex<BTreeSet<String>>,
@@ -218,6 +211,7 @@ impl Processes for Machine {
 
     fn end(&self, pid: u32, hard: bool) -> io::Result<()> {
         self.ended.lock().unwrap().push((pid, hard));
+        self.ends.notify_all();
         Ok(())
     }
 
@@ -242,7 +236,7 @@ impl Cuts for &Machine {
     }
 }
 
-/// What happens on the machine while a wake's claude runs.
+/// What happens on the machine while a wake's claude or a tick runs.
 type Meanwhile = Box<dyn FnOnce() + Send>;
 
 /// The launch: each wake it ran, and how each ends, a clean end once the queue is empty. With a `pid` it reports
@@ -252,6 +246,7 @@ type Meanwhile = Box<dyn FnOnce() + Send>;
 #[derive(Default)]
 struct Launch {
     ran: Mutex<Vec<Wake>>,
+    runs: Condvar,
     ends: Mutex<VecDeque<Result<Option<SessionId>, WakeEnd>>>,
     pid: Mutex<Option<u32>>,
     peek: Mutex<Option<PathBuf>>,
@@ -270,6 +265,7 @@ impl Waker for Launch {
         launched: &mut dyn FnMut(u32) -> io::Result<()>,
     ) -> Result<Option<SessionId>, WakeEnd> {
         self.ran.lock().unwrap().push(wake.clone());
+        self.runs.notify_all();
         if let Some(pid) = *self.pid.lock().unwrap() {
             launched(pid).unwrap();
         }
@@ -838,9 +834,9 @@ fn a_member_that_is_off_is_neither_rung_nor_woken() {
 }
 
 /// `ring_launchers`: a member in another harness is rung, never woken, for the messages that summon it, once per new
-/// set, again once its pause ended, and never while paused.
+/// set.
 #[test]
-fn a_launcher_is_rung_once_per_new_summons_and_again_after_its_pause_ended() {
+fn a_launcher_is_rung_once_per_new_summons() {
     let staff = Roster {
         sessions: BTreeMap::from([("kimi".into(), "local_kimi".into())]),
         launchers: BTreeSet::from(["local_kimi".to_owned()]),
@@ -864,33 +860,12 @@ fn a_launcher_is_rung_once_per_new_summons_and_again_after_its_pause_ended() {
         [],
         "rung once for M-200002"
     );
-    bench.staff.paused.lock().unwrap().insert("local_kimi".into());
-    assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
-        [],
-        "a paused launcher starts no turn"
-    );
     bench.mail.owes("kimi", &[("M-200002", true), ("M-200003", true)]);
     assert_eq!(
         ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
-        [],
-        "not for a new message either"
-    );
-    bench.mail.owes("kimi", &[("M-200002", true)]);
-    bench.staff.paused.lock().unwrap().clear();
-    let ended: At = "2026-12-17T21:00:00+00:00".parse().unwrap();
-    bench
-        .staff
-        .pause_ended
-        .lock()
-        .unwrap()
-        .insert("local_kimi".into(), ended);
-    assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
         [member("local_kimi")],
-        "rung again once the pause ended"
+        "again for a new one"
     );
-    assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap().rung, [], "and once");
     assert_eq!(bench.launched(), []);
 }
 
@@ -1452,9 +1427,9 @@ fn a_woken_json_that_does_not_read_starts_the_ringer_with_no_conversation() {
     assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap().stranded, stranded);
 }
 
-/// The loop waits for the first timed rule ahead: a running wake's time limit, a failed wake's retry, a pause's end.
+/// The loop waits for the first timed rule ahead: a running wake's time limit.
 #[test]
-fn the_next_timed_rule_is_the_first_limit_retry_or_pause_end_ahead() {
+fn a_running_wakes_time_limit_is_the_next_timed_rule() {
     let bench = Bench::peer();
     assert_eq!(bench.ringer().next(), None, "nothing timed");
     bench.left(&launched_earlier());
@@ -1463,15 +1438,6 @@ fn the_next_timed_rule_is_the_first_limit_retry_or_pause_end_ahead() {
         bench.ringer().next(),
         Some(started + WAKE_LIMIT),
         "the wake's time limit"
-    );
-    let pause = started + SignedDuration::from_secs(60);
-    *bench.staff.pause_ends.lock().unwrap() = Some(pause);
-    assert_eq!(bench.ringer().next(), Some(pause), "a pause that ends first");
-    *bench.hands.0.lock().unwrap() = 61;
-    assert_eq!(
-        bench.ringer().next(),
-        Some(started + WAKE_LIMIT),
-        "a pause end passed is no rule ahead"
     );
 }
 
@@ -1539,17 +1505,9 @@ impl Appends {
     }
 
     /// Waits until `n` asks came.
+    #[track_caller]
     fn wait_for_asks(&self, n: usize) {
-        let asks = self.asks.lock().unwrap();
-        let (asks, _) = self
-            .asked
-            .wait_timeout_while(asks, ASKS_WITHIN, |asks| asks.len() < n)
-            .unwrap();
-        assert!(
-            asks.len() >= n,
-            "{} of {n} asks came within {ASKS_WITHIN:?}",
-            asks.len()
-        );
+        drop(self.asked.until(&self.asks, |asks| asks.len() >= n));
     }
 }
 
@@ -1574,11 +1532,26 @@ impl Daemon for Appends {
     }
 }
 
-/// How long a test waits for the loop's asks before it fails, rather than hang.
-const ASKS_WITHIN: Duration = Duration::from_secs(10);
+/// How soon the loop acts on an event it hears, on the slowest machine. One it does not hear costs it the rest of its
+/// ask, [`WaitRoute::POLL`].
+const HEARD_WITHIN: Duration = Duration::from_secs(30);
 
-/// How soon the loop hears an event.
-const HEARD_WITHIN: Duration = Duration::from_millis(100);
+/// Waiting for what a stand-in keeps.
+trait Until {
+    /// What `kept` holds once `came` is true of it; the test fails after [`HEARD_WITHIN`].
+    fn until<'k, T: Debug>(&self, kept: &'k Mutex<T>, came: impl Fn(&T) -> bool) -> MutexGuard<'k, T>;
+}
+
+impl Until for Condvar {
+    #[track_caller]
+    fn until<'k, T: Debug>(&self, kept: &'k Mutex<T>, came: impl Fn(&T) -> bool) -> MutexGuard<'k, T> {
+        let (kept, late) = self
+            .wait_timeout_while(kept.lock().unwrap(), HEARD_WITHIN, |kept| !came(kept))
+            .unwrap();
+        assert!(!late.timed_out(), "after {HEARD_WITHIN:?} still {:?}", *kept);
+        kept
+    }
+}
 
 impl Bench {
     /// The loop over this bench's ringer, asking `daemon`, hearing the changes of the staff log.
@@ -1597,6 +1570,14 @@ impl Bench {
         fs::rename(log.with_extension("new"), log).unwrap();
     }
 
+    /// Does `change` to the followed files while the loop waits; back once the loop heard it and followed them anew.
+    #[track_caller]
+    fn heard(&self, change: impl FnOnce()) {
+        let before = *self.staff.done.lock().unwrap();
+        change();
+        drop(self.staff.ticked.until(&self.staff.done, |done| *done > before));
+    }
+
     /// The staff log, where the owner's hold is appended.
     fn staff_log(&self) -> PathBuf {
         self.home.path().join("tasks").join("staff").join("events.jsonl")
@@ -1604,7 +1585,7 @@ impl Bench {
 
     /// An earlier ringer's wake of the peer, for one message, whose claude is a real child that runs until killed.
     fn adopts(&self) -> Child {
-        let claude = Command::new("sleep").arg("30").spawn().unwrap();
+        let claude = Command::new("sleep").arg("120").spawn().unwrap();
         let pid = claude.id();
         let mut earlier = launched_earlier();
         if let Some(waking) = earlier.wakes.get_mut(&member(PEER)) {
@@ -1656,54 +1637,50 @@ fn kill_after(asks: usize, daemon: &Arc<Appends>, machine: &Arc<Machine>, mut cl
 }
 
 /// `msg.due` refused after its ask waited: the fake clock moves `waited` while the ask is pending, as a long wait
-/// does, then the daemon refuses. Each ask is counted.
+/// does, then the daemon refuses. Each ask is kept.
 struct Refuses {
     hands: Arc<Hands>,
     waited: i64,
-    asks: AtomicUsize,
+    asks: Mutex<Vec<DueAsk>>,
 }
 
 impl Daemon for Refuses {
-    fn ask_line(&self, route: &str, _ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
         assert_eq!(route, "msg.due");
-        self.asks.fetch_add(1, Ordering::SeqCst);
+        let ask = serde_json::from_str(ask.get()).expect("a msg.due ask");
+        self.asks.lock().unwrap().push(ask);
         *self.hands.0.lock().unwrap() += self.waited;
         Err(Unanswered::Refused("the daemon refuses".into()))
     }
 }
 
 /// A due ask refused after a 59 s wait retries [`WaitRoute::POLL`] after the refusal, not after the
-/// ask was sent, so a minute after the ask went out, one second after its refusal, no second ask goes.
+/// ask was sent: a turn a minute after the ask went out, one second after its refusal, asks nothing.
 #[test]
 fn a_refused_due_ask_retries_a_minute_after_the_refusal_not_after_the_ask() {
     let bench = Bench::peer();
     let daemon = Arc::new(Refuses {
         hands: bench.hands.clone(),
         waited: 59,
-        asks: AtomicUsize::new(0),
+        asks: Mutex::default(),
     });
     let mut ringing = bench.ringing(&daemon);
     ringing.turn();
-    assert_eq!(daemon.asks.load(Ordering::SeqCst), 1);
     *bench.hands.0.lock().unwrap() += 1;
-    // The second turn waits for the retry; a save of the staff log wakes it.
-    let saver = {
-        let log = bench.staff_log();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(200));
-            fs::write(log.with_extension("new"), "").unwrap();
-            fs::rename(log.with_extension("new"), log).unwrap();
-        })
-    };
+    // The second turn waits for the retry; a save of the staff log ends it.
+    bench.staff_saves();
     ringing.turn();
-    saver.join().unwrap();
-    assert_eq!(daemon.asks.load(Ordering::SeqCst), 1, "the retry is 59 s away");
+    *bench.hands.0.lock().unwrap() += 59;
+    ringing.turn();
+    // An ask tells when it was made: it waits a minute from then.
+    let first = Timestamp::from(Bench::now()) + WaitRoute::POLL;
+    let untils: Vec<Timestamp> = daemon.asks.lock().unwrap().iter().map(|ask| ask.until).collect();
+    assert_eq!(untils, [first, first + Duration::from_secs(59) + WaitRoute::POLL]);
 }
 
-/// A turn reads the staff and the switch file once for its deadline and once for its tick, however
-/// many uses the deadline has before the wait.
+/// A turn reads the staff once, for its tick: the timed rules it waits by are the ringer's own.
 #[test]
-fn a_turn_reads_the_staff_once_before_its_wait_and_once_for_its_tick() {
+fn a_turn_reads_the_staff_once() {
     let bench = Bench::peer();
     // A live member is rung, not woken: a wake reads the hold again on its own thread, at any moment.
     bench.machine.runs(77, Some(PEER), CONVERSATION);
@@ -1712,7 +1689,7 @@ fn a_turn_reads_the_staff_once_before_its_wait_and_once_for_its_tick() {
     let mut ringing = bench.ringing(&daemon);
     let before = bench.staff.reads.load(Ordering::SeqCst);
     ringing.turn();
-    assert_eq!(bench.staff.reads.load(Ordering::SeqCst) - before, 2);
+    assert_eq!(bench.staff.reads.load(Ordering::SeqCst) - before, 1);
 }
 
 /// The messages a live member heard are kept as a set: the same ids again, reordered or fewer, ring
@@ -1741,9 +1718,9 @@ fn a_live_member_is_rung_again_only_for_an_id_it_has_not_heard() {
     assert_eq!(*bench.doorbell.rung.lock().unwrap(), [PEER, PEER], "one new id");
 }
 
-/// An append the daemon answers wakes the loop within 100 ms, and a down member is woken for it.
+/// An append the daemon answers wakes the loop, and a down member is woken for it.
 #[test]
-fn an_append_wakes_the_loop_within_100_ms() {
+fn an_append_wakes_the_loop() {
     let bench = Bench::peer();
     let daemon = Arc::new(Appends::default());
     let mut ringing = bench.ringing(&daemon);
@@ -1762,10 +1739,10 @@ fn an_append_wakes_the_loop_within_100_ms() {
     assert_eq!(bench.launched(), [(CONVERSATION.into(), vec![id("M-200001")])]);
 }
 
-/// A rename over the staff log wakes the loop within 100 ms, with no append: a member the owner's hold
+/// A rename over the staff log wakes the loop, with no append: a member the owner's hold
 /// kept is woken once the log no longer holds it.
 #[test]
-fn a_staff_log_rename_wakes_the_loop_within_100_ms() {
+fn a_staff_log_rename_wakes_the_loop() {
     let bench = Bench::peer();
     *bench.staff.hold.lock().unwrap() = true;
     let daemon = Arc::new(Appends::default());
@@ -1791,9 +1768,9 @@ fn a_staff_log_rename_wakes_the_loop_within_100_ms() {
 }
 
 /// A staff log missing when the loop starts is heard once it is written, as its folder is followed
-/// while it is missing: the member a hold kept is woken within a second of the lift.
+/// while it is missing: the member a hold kept is woken at the lift.
 #[test]
-fn a_staff_log_written_after_the_start_wakes_its_member_within_a_second() {
+fn a_staff_log_written_after_the_start_wakes_its_member() {
     let bench = Bench::peer();
     *bench.staff.hold.lock().unwrap() = true;
     let daemon = Arc::new(Appends::default());
@@ -1805,17 +1782,13 @@ fn a_staff_log_written_after_the_start_wakes_its_member_within_a_second() {
     assert_eq!(bench.launched(), [], "held");
     *bench.staff.hold.lock().unwrap() = false;
     bench.staff_saves();
-    let saved = Instant::now();
-    while bench.launched().is_empty() && saved.elapsed() < Duration::from_secs(1) {
-        thread::sleep(Duration::from_millis(10));
-    }
-    let launched = bench.launched();
+    drop(bench.launch.runs.until(&bench.launch.ran, |ran| !ran.is_empty()));
     turning.stop(|| bench.staff_saves());
-    assert_eq!(launched, [(CONVERSATION.into(), vec![id("M-200001")])]);
+    assert_eq!(bench.launched(), [(CONVERSATION.into(), vec![id("M-200001")])]);
 }
 
 /// The staff log removed and written again, as `git checkout` restores it after a cut write, is followed
-/// again, so a hold appended after it still asks a running wake to end within 2 s.
+/// again, so a hold appended after it still asks a running wake to end.
 #[test]
 fn a_staff_log_written_again_is_followed_again() {
     let bench = Bench::peer();
@@ -1826,27 +1799,52 @@ fn a_staff_log_written_again_is_followed_again() {
     let turning = Turning::start(bench.ringing(&daemon));
     daemon.wait_for_asks(2);
     let log = bench.staff_log();
-    fs::remove_file(&log).unwrap();
-    thread::sleep(Duration::from_millis(200));
-    fs::write(&log, "").unwrap();
-    thread::sleep(Duration::from_millis(200));
+    bench.heard(|| fs::remove_file(&log).unwrap());
+    bench.heard(|| fs::write(&log, "").unwrap());
     *bench.staff.hold.lock().unwrap() = true;
     let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
     writeln!(file, "{HELD_LINE}").unwrap();
-    let held = Instant::now();
-    while bench.machine.ended.lock().unwrap().is_empty() && held.elapsed() < Duration::from_secs(2) {
-        thread::sleep(Duration::from_millis(10));
-    }
-    let ended = bench.machine.ended.lock().unwrap().clone();
+    let machine = &bench.machine;
+    let ended = machine.ends.until(&machine.ended, |ended| !ended.is_empty()).clone();
     turning.stop(|| bench.staff_saves());
     claude.kill().unwrap();
     claude.wait().unwrap();
     assert_eq!(ended, [(pid, false)], "asked to end");
 }
 
+/// A line appended to a staff log written anew, while the tick that heard the writing runs, is heard. Break: follow the
+/// files after the tick, and the line waits for the next event, up to a minute.
+#[test]
+fn a_line_appended_during_the_tick_of_a_new_staff_log_is_heard() {
+    let bench = Bench::peer();
+    let daemon = Arc::new(Appends::default());
+    let turning = Turning::start(bench.ringing(&daemon));
+    daemon.wait_for_asks(1);
+    let log = bench.staff_log();
+    // A rename is one event, so no second tick of it runs what the next one is given.
+    bench.heard(|| fs::rename(&log, bench.home.path().join("old")).unwrap());
+    let (tell, told) = mpsc::channel();
+    let append = {
+        let (staff, log) = (bench.staff.clone(), log.clone());
+        move || {
+            *staff.meanwhile.lock().unwrap() = Some(Box::new(move || tell.send(()).unwrap()));
+            let mut file = fs::OpenOptions::new().append(true).open(log).unwrap();
+            writeln!(file, "{HELD_LINE}").unwrap();
+        }
+    };
+    *bench.staff.meanwhile.lock().unwrap() = Some(Box::new(append));
+    fs::write(&log, "").unwrap();
+    told.recv_timeout(HEARD_WITHIN).expect("the line is heard");
+    turning.stop(|| bench.staff_saves());
+}
+
 /// The events heard during a tick cost one more tick, not one each: a burst of saves of a followed file
 /// costs a tick, and a tick reads the tasks for each due member.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing tells that a save is queued, or that no tick is left"
+)]
 fn a_burst_heard_during_a_tick_costs_one_more_tick() {
     let bench = Bench::peer();
     let daemon = Arc::new(Appends::default());
@@ -1854,12 +1852,10 @@ fn a_burst_heard_during_a_tick_costs_one_more_tick() {
     daemon.wait_for_asks(1);
     // A tick reads the hold, so it lasts until the test lets go of it, however long the saves take.
     let hold = bench.staff.hold.lock().unwrap();
+    let (ticks, ticking) = mpsc::channel();
+    *bench.staff.meanwhile.lock().unwrap() = Some(Box::new(move || ticks.send(()).unwrap()));
     bench.staff_saves();
-    let saved = Instant::now();
-    while bench.staff.ticks.load(Ordering::SeqCst) == 0 {
-        assert!(saved.elapsed() < Duration::from_secs(10), "no tick");
-        thread::sleep(Duration::from_millis(10));
-    }
+    ticking.recv_timeout(HEARD_WITHIN).expect("a tick");
     for _ in 0..20 {
         bench.staff_saves();
         thread::sleep(Duration::from_millis(10));
@@ -1876,30 +1872,34 @@ fn a_burst_heard_during_a_tick_costs_one_more_tick() {
 /// woken, and the loop asks again.
 #[test]
 fn a_due_answer_heard_in_a_burst_is_applied() {
-    let bench = Bench::peer();
+    let bench = Arc::new(Bench::peer());
     let daemon = Arc::new(Appends::default());
     let turning = Turning::start(bench.ringing(&daemon));
     daemon.wait_for_asks(1);
-    *bench.staff.slow.lock().unwrap() = Some(Duration::from_secs(1));
+    let burst = {
+        let (bench, daemon) = (bench.clone(), daemon.clone());
+        // The tick leaves each event time to be queued; one that comes later is heard by a later turn, and the member is
+        // woken all the same.
+        #[expect(clippy::disallowed_methods, reason = "nothing tells that an event is queued")]
+        move || {
+            bench.staff_saves();
+            thread::sleep(Duration::from_millis(100));
+            daemon.append("peer", &["M-200001"]);
+            thread::sleep(Duration::from_millis(100));
+        }
+    };
+    *bench.staff.meanwhile.lock().unwrap() = Some(Box::new(burst));
     bench.staff_saves();
-    thread::sleep(Duration::from_millis(200));
-    bench.staff_saves();
-    thread::sleep(Duration::from_millis(200));
-    daemon.append("peer", &["M-200001"]);
-    let appended = Instant::now();
-    while bench.launched().is_empty() && appended.elapsed() < Duration::from_secs(3) {
-        thread::sleep(Duration::from_millis(10));
-    }
-    let launched = bench.launched();
+    drop(bench.launch.runs.until(&bench.launch.ran, |ran| !ran.is_empty()));
     daemon.wait_for_asks(2);
     turning.stop(|| bench.staff_saves());
-    assert_eq!(launched, [(CONVERSATION.into(), vec![id("M-200001")])]);
+    assert_eq!(bench.launched(), [(CONVERSATION.into(), vec![id("M-200001")])]);
 }
 
-/// The owner's hold, appended to the staff log while a wake runs, asks that wake to end within 2 s, with no
-/// append and no wake's end: the loop hears the staff log, as Python's 5 s poll reads it.
+/// The owner's hold, appended to the staff log while a wake runs, asks that wake to end, with no append and
+/// no wake's end: the loop hears the staff log.
 #[test]
-fn a_hold_appended_while_a_wake_runs_ends_it_within_2_s() {
+fn a_hold_appended_while_a_wake_runs_ends_it() {
     let bench = Bench::peer();
     let mut claude = bench.adopts();
     let pid = claude.id();
@@ -1920,7 +1920,7 @@ fn a_hold_appended_while_a_wake_runs_ends_it_within_2_s() {
     };
     ringing.turn();
     let heard = Instant::now();
-    assert!(heard.duration_since(holder.join().unwrap()) < Duration::from_secs(2));
+    assert!(heard.duration_since(holder.join().unwrap()) < HEARD_WITHIN);
     assert_eq!(*bench.machine.ended.lock().unwrap(), [(pid, false)], "asked to end");
     claude.kill().unwrap();
     claude.wait().unwrap();
@@ -1930,9 +1930,9 @@ fn a_hold_appended_while_a_wake_runs_ends_it_within_2_s() {
 const HELD_LINE: &str =
     r#"{"v": 1, "kind": "held", "at": "2026-12-18T05:30:00+00:00", "entry": "u-1", "words": "stop all"}"#;
 
-/// The exit of a wake an earlier ringer left settles it within 100 ms.
+/// The exit of a wake an earlier ringer left settles it.
 #[test]
-fn an_adopted_wakes_exit_settles_it_within_100_ms() {
+fn an_adopted_wakes_exit_settles_it() {
     let bench = Bench::peer();
     let claude = bench.adopts();
     let daemon = Arc::new(Appends::default());

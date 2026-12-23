@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use co_core::company::OWNER_WORD;
 use co_core::{At, Body, Build, Config, MergeTable, Refusal, ReposAdded};
@@ -37,11 +36,11 @@ pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 enum Place {
     /// co-fixtures' plain folder.
     Folder(Box<TaskFolder>),
-    /// A main checkout whose `.tasks` is the `tasks` branch, as test_gate.py's `Committed` writes it.
+    /// A main checkout whose `.tasks` is the `tasks` branch.
     Branch { store: Store, clones: Clones },
 }
 
-/// Python's `TaskCase`: a task, the config the company reads, and the build new tasks take their templates from.
+/// A task, the config the company reads, and the build new tasks take their templates from.
 pub(crate) struct Desk {
     place: Place,
     build: Build,
@@ -238,8 +237,7 @@ impl<T> Refused for Result<T, CompanyError> {
 
 /// git and files in a folder of the test's.
 pub(crate) trait Tree {
-    /// git with `args` in this folder's repository, whichever one the caller's `GIT_DIR` and `GIT_INDEX_FILE` name;
-    /// its standard output, trimmed.
+    /// [`co_fixtures::github::Repo::git`]'s output, trimmed.
     fn git(&self, args: &[&str]) -> Outcome<String>;
 
     /// Writes `name` with `text`.
@@ -251,17 +249,7 @@ pub(crate) trait Tree {
 
 impl Tree for Path {
     fn git(&self, args: &[&str]) -> Outcome<String> {
-        let done = Command::new("git")
-            .current_dir(self)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_INDEX_FILE")
-            .args(args)
-            .output()?;
-        if !done.status.success() {
-            let why = String::from_utf8_lossy(&done.stderr);
-            return Err(format!("git {args:?} in {}: {why}", self.display()).into());
-        }
-        Ok(String::from_utf8(done.stdout)?.trim().to_owned())
+        Ok(co_fixtures::github::Repo::git(self, args)?.trim().to_owned())
     }
 
     fn put(&self, name: &str, text: &str) -> Outcome {
@@ -271,7 +259,7 @@ impl Tree for Path {
 
     fn commit(&self, message: &str) -> Outcome<String> {
         self.git(&["add", "-A"])?;
-        self.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message])?;
+        self.git(&["commit", "-qm", message])?;
         self.git(&["rev-parse", "HEAD"])
     }
 }

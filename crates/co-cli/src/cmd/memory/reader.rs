@@ -139,7 +139,8 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         self.move_note(store, &asked, &judged, out)
     }
 
-    /// Moves the note `asked` about where `judged` puts it, and says so.
+    /// Moves the note `asked` about where `judged` puts it, and says so. One whose event stands keeps the reader's topic
+    /// beside it, so a question finds it too.
     fn move_note(
         &self,
         store: &Store,
@@ -161,7 +162,10 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                     whys => whys.join(" "),
                 };
                 let topic = turned.as_ref().map(|Turned { topic, .. }| topic.clone());
-                (Move::Live { topic, text }, because)
+                let given = &judged.answer.topic;
+                let whole = !given.topic.trim().is_empty() && !given.question.trim().is_empty();
+                let found = (asked.event && topic.is_none() && whole).then(|| given.clone());
+                (Move::Live { topic, found, text }, because)
             }
             Verdict::Refused { why, text } => {
                 let because = match text {

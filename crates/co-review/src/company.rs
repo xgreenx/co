@@ -7,12 +7,11 @@ use std::str::FromStr;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LearnedOwed, MANAGER, Pinned,
-    Plan, PullRequestRef, PythonText, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Taken, Unassigned,
+    Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha, Taken, Unassigned,
 };
-use co_github::github::gh::is_full_sha;
-use co_github::{GitHub, PinState};
+use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
-use co_store::roster::{Roster, RosterError, Session};
+use co_store::roster::{DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, Task, TaskFile, Tasks};
 use thiserror::Error;
@@ -41,6 +40,12 @@ pub enum CompanyError {
     /// A row of the notes log that does not read.
     #[error(transparent)]
     Log(#[from] LogError),
+    /// The members' names do not read.
+    #[error(transparent)]
+    Directory(#[from] DirectoryError),
+    /// GitHub did not answer.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
     /// GitHub did not tell which earlier verdicts count, and the action rests on one of them.
     #[error(transparent)]
     Carry(#[from] CarryError),
@@ -58,7 +63,7 @@ impl From<CompanyError> for Refusal {
 
 /// A task's pin: a full 40-character company commit, which the task reads its prompts from for life.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pin(String);
+pub struct Pin(Sha);
 
 /// A task to open.
 #[derive(Clone, Copy, Debug)]
@@ -74,7 +79,7 @@ pub struct NewTask<'a> {
 impl Pin {
     /// The commit.
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 
@@ -82,13 +87,9 @@ impl FromStr for Pin {
     type Err = Refusal;
 
     fn from_str(text: &str) -> Result<Pin, Refusal> {
-        match is_full_sha(text) {
-            true => Ok(Pin(text.to_owned())),
-            false => Err(Refusal::new(format!(
-                "a pin is a full 40-character company commit, not {}",
-                text.repr()
-            ))),
-        }
+        text.parse()
+            .map(Pin)
+            .map_err(|_| Refusal::new(format!("a pin is a full 40-character company commit, not {text:?}")))
     }
 }
 
@@ -193,8 +194,7 @@ impl Company<'_> {
         }
         if !name.is_empty() && !sidebar_name(name) {
             return Err(Refusal::new(format!(
-                "the name {} is not lowercase letters, digits and dashes.",
-                name.repr()
+                "the name {name:?} is not lowercase letters, digits and dashes."
             )));
         }
         let held = |position: &str| self.config.approvals.positions.iter().any(|held| held == position);
@@ -212,7 +212,7 @@ impl Company<'_> {
             ));
         }
         if !held(on_behalf) {
-            return Err(Refusal::new(format!("no position {}", on_behalf.repr())));
+            return Err(Refusal::new(format!("no position {on_behalf:?}")));
         }
         Ok(on_behalf)
     }
@@ -472,14 +472,15 @@ impl Company<'_> {
 
     /// Opens the task `new`, pinned for life; this session manages it. Only the manager of an open task opens one, since
     /// its creator manages it and its members' writes reach its repos; an empty store takes its first task from any
-    /// session. The pin is one `github` finds on origin's main in the `main` checkout: never a branch head or the
+    /// session. The pin is one `checkout` finds on origin's main in the `main` checkout: never a branch head or the
     /// personality sha, since only main's commits passed review.
-    pub fn new_task(&mut self, new: &NewTask<'_>, github: &impl GitHub, main: &Path) -> Result<Task, CompanyError> {
+    pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
         let NewTask { title, repos, pin } = *new;
         let names = named_repos(repos)?;
-        let pin = pin.as_str();
-        let state = github
-            .pin_state(main, pin)
+        let Pin(commit) = pin;
+        let pin = commit.as_str();
+        let state = checkout
+            .pin_state(main, commit)
             .map_err(|e| Refusal::new(format!("cannot read {pin} in {}: {e}", main.display())))?;
         match state {
             PinState::Merged => {}
@@ -540,19 +541,18 @@ impl Company<'_> {
                 None => String::new(),
             };
             if !Session::is_id(member) {
-                return Err(Refusal::new(format!("{} is no session id: {}", member.repr(), Session::ID_FORMS)).into());
+                return Err(Refusal::new(format!("{member:?} is no session id: {}", Session::ID_FORMS)).into());
             }
             if !sidebar_name(name) {
                 return Err(Refusal::new(format!(
-                    "session name {}: lowercase letters, digits and dashes, as in the sidebar",
-                    name.repr()
+                    "session name {name:?}: lowercase letters, digits and dashes, as in the sidebar"
                 ))
                 .into());
             }
             let repo = repo
                 .map(|repo| repo.parse::<Repo>().map(String::from))
                 .transpose()
-                .map_err(|e| Refusal::new(e.to_string()))?;
+                .map_err(Refusal::from)?;
             if role == CODE_OWNER && repo.is_none() {
                 return Err(Refusal::new("a code owner owns one repo: --repo <owner/name>").into());
             }
@@ -601,10 +601,8 @@ impl Company<'_> {
                 let mut names: Vec<&str> = linking.values().map(|name| name.as_str()).collect();
                 names.sort_unstable();
                 Err(Refusal::new(format!(
-                    "--reviews binds a peer developer to a member of {} that links PRs, by name; {} is none of [{}]",
+                    "--reviews binds a peer developer to a member of {} that links PRs, by name; {reviews:?} is none of {names:?}",
                     task.id,
-                    reviews.repr(),
-                    names.iter().map(|name| name.repr()).collect::<Vec<_>>().join(", ")
                 ))
                 .into())
             }
@@ -638,16 +636,7 @@ impl Company<'_> {
             true => String::new(),
             false => format!(", or a role on a company brief ({})", briefs.join(", ")),
         };
-        Err(Refusal::new(format!(
-            "no assignable role {}; roles: [{}]{tail}",
-            role.repr(),
-            positions
-                .iter()
-                .map(|position| position.repr())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))
-        .into())
+        Err(Refusal::new(format!("no assignable role {role:?}; roles: {positions:?}{tail}")).into())
     }
 
     /// Adds repos to a running task, after those named at intake: its PRs may link there and its members' gh and git
@@ -847,7 +836,7 @@ fn sidebar_name(name: &str) -> bool {
 fn named_repos(repos: &[String]) -> Result<Vec<String>, Refusal> {
     let mut names: Vec<String> = Vec::with_capacity(repos.len());
     for repo in repos {
-        let name = String::from(repo.parse::<Repo>().map_err(|e| Refusal::new(e.to_string()))?);
+        let name = String::from(repo.parse::<Repo>().map_err(Refusal::from)?);
         if names.contains(&name) {
             return Err(Refusal::new(format!("{name} is named twice")));
         }

@@ -1,6 +1,6 @@
-//! What the daemon's `msg.wait` and `msg.prompt` read beyond the mailroom, each fact read as Python's `Post.settled`
-//! and `Post.prompt` read it: the owner's hold from the roster, a member's quiet window from its roles, a person's stop
-//! from the members' transcripts, and a watcher's wake from the environment of the member's live claude.
+//! What the daemon's `msg.wait` and `msg.prompt` read beyond the mailroom: the owner's hold from the
+//! roster, a member's quiet window from its roles, a person's stop from the members' transcripts, and a watcher's wake
+//! from the environment of the member's live claude.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
@@ -26,7 +26,9 @@ use co_session::transcript::Transcript;
 use co_session::typed::Typed;
 use co_staff::wakes::Wakes;
 use co_watch::ring::RingState;
+use co_watch::state::StateError;
 use jiff::Timestamp;
+use thiserror::Error;
 
 /// A person's stop of a member, as one look judged it.
 enum Stop {
@@ -34,8 +36,19 @@ enum Stop {
     Free,
     /// One stands, with the company that names the members it names.
     Stands(Stopped, Arc<Members>),
-    /// It cannot be told, and why: a fact it is judged from does not read.
-    Unread(String),
+    /// It cannot be told: a fact it is judged from does not read.
+    Unread(Untold),
+}
+
+/// Why a person's stop cannot be told.
+#[derive(Debug, Error)]
+enum Untold {
+    /// The store in this folder does not read.
+    #[error("the store {} does not read", .0.display())]
+    Store(PathBuf),
+    /// The ringer's state does not read.
+    #[error(transparent)]
+    Ringer(#[from] StateError),
 }
 
 /// How long each part of one judgement of a person's stop took, so the daemon's log names the part that held a slow
@@ -93,8 +106,7 @@ impl fmt::Display for StopParts {
 }
 
 /// A wait's hearing over the company's store, Claude Code's session records and transcripts, and the watcher's
-/// state. A fact it cannot read keeps the member from its mail, with a warning naming the file:
-/// Python's wait stopped on the same error.
+/// state. A fact it cannot read keeps the member from its mail, with a warning naming the file.
 pub struct StoreHearing {
     staff: Arc<KeptStaff>,
     records: SessionRecords,
@@ -159,9 +171,8 @@ impl StoreHearing {
         self.wakes.runs(member.as_str(), records)
     }
 
-    /// What `msg.stands` says of a person's stop of `member`, as Python's `Messages.stands` words it: the stop's line,
-    /// each member named as the directory names it; a line saying so when the stop cannot be read; none while no stop
-    /// stands.
+    /// What `msg.stands` says of a person's stop of `member`: the stop's line, each member named as the
+    /// directory names it; a line saying so when the stop cannot be read; none while no stop stands.
     pub fn stop_line(&self, member: &CompanySession) -> Option<String> {
         match self.stop(member) {
             Stop::Free => None,
@@ -188,11 +199,11 @@ impl StoreHearing {
     }
 
     /// What a person typed into `member`'s current Claude conversation, oldest first, each prompt once: the whole of
-    /// its transcript and of those an app restart continued, as Python's `typed(conversations(claude))` reads them.
+    /// its transcript and of those an app restart continued.
     pub fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal> {
         let company = self
             .company()
-            .ok_or_else(|| Refusal::new(format!("the store {} does not read", self.staff.root().display())))?;
+            .ok_or_else(|| Refusal::new(Untold::Store(self.staff.root().to_owned()).to_string()))?;
         let state = RingState::read(&self.ringer).map_err(|e| Refusal::new(e.to_string()))?;
         let Some(claude) = state.current(&self.records.all(), &company.directory, member) else {
             return Ok(Vec::new());
@@ -215,14 +226,14 @@ impl StoreHearing {
     /// session as `records` name it; unread when `company` did not read.
     fn stop_in(&self, company: Option<Arc<Members>>, records: &Sessions, member: &CompanySession) -> Stop {
         let Some(company) = company else {
-            return Stop::Unread(format!("the store {} does not read", self.staff.root().display()));
+            return Stop::Unread(Untold::Store(self.staff.root().to_owned()));
         };
         let mut parts = StopParts::start();
         let state = match RingState::read(&self.ringer) {
             Ok(state) => state,
             Err(e) => {
                 tracing::warn!("co daemon: a stop of {member} cannot be told: {e}");
-                return Stop::Unread(e.to_string());
+                return Stop::Unread(e.into());
             }
         };
         let directory = &company.directory;

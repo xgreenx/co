@@ -3,20 +3,19 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::sync::mpsc::{self, Receiver};
-use std::thread;
 
 use co_cli::cmd::task::TaskArgs;
 use co_cli::{Company, Context};
-use co_core::daemon::{Reply, Request, Route, StoreId};
-use co_core::{Build, Env, Home, SystemClock};
+use co_core::daemon::{Request, Route as _};
+use co_core::{Build, Env, SystemClock};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::TaskFolder;
-use co_messages::envelope::{SentTo, UnpublishedAsk, UnpublishedRoute};
+use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_store::publish::Stall;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// A store, a home short enough for the daemon's socket, and a main checkout with no App settings, where the
 /// publisher refuses before its run.
@@ -45,23 +44,14 @@ impl Case {
 
     /// A daemon at the store's socket that refuses each ask, as one does a backlog not yet late: what it was asked.
     fn daemon(&self) -> Receiver<Request<UnpublishedAsk>> {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let (asked, asks) = mpsc::channel();
-        let reply = serde_json::to_string(&Reply::<SentTo>::Refused("not late".into())).expect("a reply");
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
-                    continue;
-                }
-                asked
-                    .send(serde_json::from_str(&line).expect("an unpublished ask"))
-                    .ok();
-                (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
-            }
+        stand_in.serve(move |request| {
+            asked.send(request).ok();
+            Answer::refused("not late")
         });
         asks
     }

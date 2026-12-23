@@ -36,7 +36,7 @@ impl Company<'_> {
 
     /// Refuses a note that is not in `notes` or that another member wrote.
     fn wrote(&self, notes: &Notes, id: NoteId) -> Result<(), CompanyError> {
-        let directory = Directory::load(self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let directory = Directory::load(self.store)?;
         let member = directory.member(&self.session).unwrap_or(&self.session.id);
         let by = &notes.note(id)?.note.by;
         if by != directory.label(member) {

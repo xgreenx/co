@@ -190,13 +190,24 @@ impl Records {
         }
     }
 
+    /// What duty `D` keeps, as its last whole pass saved it, for a command that only reads it; its default before one.
+    pub fn told<D: Duty>(&self) -> Result<D::Told, StateError> {
+        let file = self.file::<D>()?;
+        Ok(file.state().as_ref().map(|kept| kept.told.clone()).unwrap_or_default())
+    }
+
+    /// Duty `D`'s file.
+    fn file<D: Duty>(&self) -> Result<StateFile<Option<Kept<D::Told>>>, StateError> {
+        StateFile::open(self.folder.join(format!("{}.json", D::NAME)))
+    }
+
     /// Duty `D`'s record as a pass starts from it: its own once a pass saved one, else the default.
     fn open<D: Duty>(&self) -> Result<Record<D::Told>, StateError> {
         fs::create_dir_all(&self.folder).map_err(|error| StateError::Save {
             path: self.folder.clone(),
             error,
         })?;
-        let file = StateFile::<Option<Kept<D::Told>>>::open(self.folder.join(format!("{}.json", D::NAME)))?;
+        let file = self.file::<D>()?;
         let kept = file.state().clone().unwrap_or_else(|| Kept {
             told: D::Told::default(),
             posted: Vec::new(),

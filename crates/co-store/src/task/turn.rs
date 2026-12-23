@@ -7,7 +7,7 @@ use std::ptr;
 use std::str::FromStr;
 
 use co_core::{
-    ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PullRequestRef,
+    ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PullRequestRef, Refusal,
     SECURITY_AUDITOR, Scope, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use indexmap::{IndexMap, IndexSet};
@@ -563,7 +563,7 @@ impl Task {
     /// that run of reads, this one included, it reads the whole change again. A verdict that read nothing, as an
     /// approve agreeing with the team lead, neither breaks the run nor starts one. Counted from the verdict events
     /// alone.
-    pub fn since_refusal(&self, read: &SinceSize<'_>) -> Option<String> {
+    pub fn since_refusal(&self, read: &SinceSize<'_>) -> Option<Refusal> {
         let SinceSize {
             url,
             member,
@@ -579,10 +579,10 @@ impl Task {
             .take_while(|v| v.read == Some(Scope::Since))
             .collect();
         if links.len() >= SINCE_LINKS {
-            return Some(format!(
+            return Some(Refusal::new(format!(
                 "{} since-reads since your last read of the whole change: read the whole change",
                 links.len()
-            ));
+            )));
         }
         // A sum past u64 is past any share of a u64 patch.
         let read = links
@@ -590,11 +590,11 @@ impl Task {
             .fold(diff_bytes, |read, v| read.saturating_add(v.since_bytes));
         // An f64 holds every size below 2^53 bytes exactly.
         if read as f64 > SINCE_SHARE * patch_bytes as f64 {
-            return Some(format!(
+            return Some(Refusal::new(format!(
                 "the changes since your last read of the whole change pass {:.0}% of the PR's patch: read the whole \
                  change",
                 SINCE_SHARE * 100.0
-            ));
+            )));
         }
         None
     }

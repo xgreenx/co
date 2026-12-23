@@ -18,6 +18,7 @@ pub mod hook;
 pub mod kernel;
 pub mod next;
 pub mod notesources;
+pub mod pace;
 mod plain;
 pub mod power;
 pub mod prs;

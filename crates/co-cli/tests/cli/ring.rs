@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_cli::cmd::msg::ring::{Company, Machine};
-use co_core::{Clock, CompanySession, Home, Limit, MemberName, Never, SessionRecord, StaffLimits, SystemClock};
+use co_core::{CompanySession, Home, Limit, MemberName, Never, SessionRecord, StaffLimits, SystemClock};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_messages::members::KeptStaff;
@@ -21,10 +21,8 @@ use co_session::session::SessionId;
 use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::StoreError;
 use co_watch::ring::{Processes, Staff};
-use jiff::Timestamp;
 
 const HIRED: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_peer", "name": "dev-2", "role": "developer"}"#;
-const PAUSED: &str = r#"{"v": 1, "kind": "paused", "at": "2026-12-17T10:34:00+00:00", "name": "dev-2", "until": "2026-12-17T15:00:00+00:00", "reason": "limit", "asking": []}"#;
 const HELD: &str =
     r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:00+00:00", "entry": "u-1", "words": "stop all"}"#;
 
@@ -35,32 +33,22 @@ const RINGING: &str = "co msg ring: ringing for the store's daemon";
 /// How long a child may take to start: a loaded machine starts the debug binary in seconds.
 const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
-/// A clock stopped at one time.
-struct Stopped(Timestamp);
-
-impl Clock for Stopped {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
-
-/// A store whose staff log holds `lines`, and the company over it at `now`.
-fn company(lines: &[&str], now: &str) -> (GitStore, Company) {
-    limited(lines, now, StaffLimits::default())
+/// A store whose staff log holds `lines`, and the company over it.
+fn company(lines: &[&str]) -> (GitStore, Company) {
+    limited(lines, StaffLimits::default())
 }
 
 /// [`company`], whose members never take what `limits` lists.
-fn limited(lines: &[&str], now: &str, limits: StaffLimits) -> (GitStore, Company) {
+fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
     let git = GitStore::open();
     let store = git.store();
     let lines: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
     store
         .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines))
         .expect("the staff lines");
-    let now = Stopped(now.parse().expect("a time"));
     let store = Arc::new(store);
     let kept = Arc::new(KeptStaff::of(store.clone()));
-    (git, Company::of(store, kept, Arc::new(now), limits))
+    (git, Company::of(store, kept, limits))
 }
 
 fn session(id: &str) -> CompanySession {
@@ -70,7 +58,7 @@ fn session(id: &str) -> CompanySession {
 /// A standing member's session is a member; a session the tasks and the roster never named is none.
 #[test]
 fn a_standing_members_session_is_a_member_and_an_unknown_one_is_not() {
-    let (_git, company) = company(&[HIRED], "2026-12-17T12:00:00Z");
+    let (_git, company) = company(&[HIRED]);
     assert!(company.read().is_member(&session("local_peer")));
     assert!(!company.read().is_member(&session("local_other")));
 }
@@ -85,30 +73,17 @@ fn a_member_the_limits_keep_off_reads_as_off() {
             reason: "a test".into(),
         }],
     };
-    let (_git, off) = limited(&[HIRED], "2026-12-17T12:00:00Z", limits);
+    let (_git, off) = limited(&[HIRED], limits);
     assert!(off.read().off(&session("local_peer")));
-    let (_git, on) = company(&[HIRED], "2026-12-17T12:00:00Z");
+    let (_git, on) = company(&[HIRED]);
     assert!(!on.read().off(&session("local_peer")));
-}
-
-#[test]
-fn a_pause_stands_until_its_window_refreshes_and_that_end_is_the_next_rule() {
-    let (_git, during) = company(&[HIRED, PAUSED], "2026-12-17T12:00:00Z");
-    assert!(during.read().paused(&session("local_peer")));
-    assert_eq!(
-        during.read().pause_ends(),
-        Some("2026-12-17T15:00:00Z".parse().expect("a time"))
-    );
-    let (_git, after) = company(&[HIRED, PAUSED], "2026-12-17T16:00:00Z");
-    assert!(!after.read().paused(&session("local_peer")));
-    assert_eq!(after.read().pause_ends(), None);
 }
 
 /// A read answers every question from one look at the store, so a tick over every member reads
 /// the store once; a hold appended after the read shows in the next one.
 #[test]
 fn one_read_answers_from_one_look_at_the_store() {
-    let (_git, company) = company(&[HIRED], "2026-12-17T12:00:00Z");
+    let (_git, company) = company(&[HIRED]);
     let read = company.read();
     let mut log = fs::OpenOptions::new()
         .append(true)
@@ -124,7 +99,7 @@ fn one_read_answers_from_one_look_at_the_store() {
 /// that run.
 #[test]
 fn tasks_that_do_not_read_still_tell_the_owners_hold() {
-    let (git, company) = company(&[HIRED, HELD], "2026-12-17T12:00:00Z");
+    let (git, company) = company(&[HIRED, HELD]);
     git.store()
         .log("T-0001", "task", |_| Ok::<_, StoreError>(vec![HIRED.to_owned()]))
         .expect("a task log");
@@ -139,13 +114,10 @@ fn tasks_that_do_not_read_still_tell_the_owners_hold() {
 /// A roster with a line that does not parse, as a torn append leaves, reads as neither held nor free.
 #[test]
 fn a_roster_that_does_not_read_tells_no_hold() {
-    let (_git, torn) = company(
-        &[HIRED, r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#],
-        "2026-12-17T12:00:00Z",
-    );
+    let (_git, torn) = company(&[HIRED, r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#]);
     assert_eq!(torn.read().held(), None);
     assert!(!torn.read().is_claude(&session("local_peer")), "no Claude wake picked");
-    let (_git, read) = company(&[HIRED], "2026-12-17T12:00:00Z");
+    let (_git, read) = company(&[HIRED]);
     assert!(read.read().is_claude(&session("local_peer")));
 }
 
@@ -305,7 +277,7 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
     let (_dir, _git, machine) = machine();
     // The group's processes hold the pipe, so its end comes once the last of them is gone.
     let mut leader = Command::new("sh")
-        .args(["-c", "sleep 30 & echo started; wait"])
+        .args(["-c", "sleep 120 & echo started; wait"])
         .process_group(0)
         .stdout(Stdio::piped())
         .spawn()
@@ -315,8 +287,7 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
     machine.end(leader.id(), false).expect("the group ends");
     let status = leader.wait().expect("the leader's status");
     assert_eq!(status.signal(), Some(15), "the leader got SIGTERM");
-    said.rest(Duration::from_secs(5))
-        .expect("the group's child ends with it");
+    said.rest(STARTS_WITHIN).expect("the group's child ends with it");
 }
 
 /// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped.

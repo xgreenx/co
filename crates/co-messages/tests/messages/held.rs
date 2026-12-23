@@ -71,10 +71,9 @@ fn directory() -> Directory {
 struct Fixed;
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         Ok(Reach {
             directory: Arc::new(directory()),
-            paused: Default::default(),
         })
     }
 }

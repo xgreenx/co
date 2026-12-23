@@ -1,8 +1,8 @@
 //! What wakes the watcher: a file, a folder, a process, GitHub, a deadline or a message, each from its own source.
 
-use crate::hook::{Delivery, Kind, Sha};
+use crate::hook::{Delivery, Kind};
 use co_core::daemon::Route;
-use co_core::{MemberName, Refusal, Repo};
+use co_core::{MemberName, Refusal, Repo, Sha};
 use co_messages::envelope::MessageId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

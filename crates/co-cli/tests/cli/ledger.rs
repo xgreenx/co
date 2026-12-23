@@ -681,7 +681,7 @@ fn resting(text: &str, question: &str, source: Source) -> Form {
 /// A source no decision is.
 fn flow() -> Source {
     Source::File {
-        repository: "ada/company".into(),
+        repository: "ada/company".parse().expect("a repo"),
         path: "docs/flow.md".into(),
         quote: "a hold".into(),
     }
@@ -702,6 +702,7 @@ impl Desk {
             Moving {
                 to: Move::Live {
                     topic: None,
+                    found: None,
                     text: None,
                 },
                 because: "it holds",
@@ -806,8 +807,9 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     Ok(())
 }
 
-/// A live note answers whoever asks, nearest first, with its roles and its source, beside the owner's decisions; its topic
-/// stands in the list of its roles' members alone; one that waits answers nobody. Break: look at the asker's roles.
+/// A live note answers whoever asks, nearest first, with its roles and its source, before the owner's decisions; its topic
+/// stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at the asker's roles, or
+/// print the decisions first.
 #[test]
 fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
@@ -864,6 +866,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
                         Moving {
                             to: Move::Live {
                                 topic: None,
+                                found: None,
                                 text: None,
                             },
                             because: "read",
@@ -881,11 +884,13 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         })
         .map_err(Refusal::from)?;
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
-    let (_, answer) = printed.split_once("is no answer:\n").ok_or("no notes")?;
+    let notes = printed.strip_prefix("notes of members, nearest first; one that does not answer is no answer:\n");
+    let (answer, decisions) = notes.and_then(|notes| notes.split_once("\n\n")).ok_or("no notes")?;
+    assert!(!decisions.is_empty(), "{printed}");
     let source = "  source: D-004, docs/decisions.md";
     assert_eq!(
         answer,
-        format!("N-0001 (manager) {disk}\n{source}\nN-0002 A full disk stops every build.\n{source}\n"),
+        format!("N-0001 (manager) {disk}\n{source}\nN-0002 A full disk stops every build.\n{source}"),
         "the parser's note shares `disk` alone"
     );
     assert!(
@@ -916,7 +921,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";
     for (unknown, said) in [("kubernetes", again), ("P-0002", "No note names it.")] {
         let printed = desk.recall(&[unknown], false)?;
-        assert!(printed.ends_with(&format!("\n\n{said}\n")), "{printed}");
+        assert!(printed.starts_with(&format!("{said}\n\n")), "{printed}");
     }
     Ok(())
 }

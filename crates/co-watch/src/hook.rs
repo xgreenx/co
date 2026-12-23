@@ -21,7 +21,7 @@ mod requests;
 mod secret;
 
 pub use arrivals::Arrivals;
-pub use delivery::{Delivery, Kind, NotADelivery, NotASha, Sha, Unwatched};
+pub use delivery::{Delivery, Kind, NotADelivery, Unwatched};
 pub use listener::{CONNECTIONS, HEAD_DEADLINE, Listener, PORT, READ_DEADLINE};
 pub use notices::{
     Full, GitHubPorts, GitHubSettlements, Ledgers, Notices, Notify, RoomNotices, Settles, TaskSettles, Unlinked,

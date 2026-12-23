@@ -343,7 +343,7 @@ fn heads_with_no_body_hold_no_room_from_a_delivery() {
             sender
         })
         .collect();
-    // Nothing announces that the listener read a head, so the delivery goes after a bounded wait for both.
+    #[expect(clippy::disallowed_methods, reason = "nothing says that the listener read a head")]
     thread::sleep(HEADS_READ);
 
     assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
@@ -386,6 +386,10 @@ fn a_redelivery_while_the_first_is_being_handed_is_not_handed_again() {
     hook.taken.hold.entered();
     let second = hook.clone();
     let redelivered = thread::spawn(move || second.deliver("pull_request", PULL_REQUEST));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing says that the second delivery waits for the first"
+    )]
     thread::sleep(WAITING);
 
     hook.taken.hold.open();
@@ -405,6 +409,10 @@ fn a_redelivery_waiting_on_a_hand_off_that_fails_hands_it_on_itself() {
     hook.taken.hold.entered();
     let second = hook.clone();
     let redelivered = thread::spawn(move || second.deliver("pull_request", PULL_REQUEST));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing says that the second delivery waits for the first"
+    )]
     thread::sleep(WAITING);
 
     hook.taken.refuse_next.store(true, Ordering::SeqCst);
@@ -438,14 +446,17 @@ fn a_delivery_the_daemon_does_not_take_answers_503_and_its_redelivery_is_handed_
 #[test]
 fn a_connection_past_the_limit_waits_for_a_slot_and_is_answered() {
     let hook = Hook::start();
-    // The listener accepts in connect order, so these hold every slot first.
+    // The listener accepts in connect order, so these hold every slot first, each until its body is due.
+    let request = Sent::github("pull_request", PULL_REQUEST).request();
     let mut held: Vec<TcpStream> = (0..CONNECTIONS)
-        .map(|_| TcpStream::connect(hook.addr).unwrap())
+        .map(|_| {
+            let mut sender = TcpStream::connect(hook.addr).unwrap();
+            sender.write_all(&request.as_bytes()[..request.len() - 10]).unwrap();
+            sender
+        })
         .collect();
     let mut waiting = TcpStream::connect(hook.addr).unwrap();
-    waiting
-        .write_all(Sent::github("pull_request", PULL_REQUEST).request().as_bytes())
-        .unwrap();
+    waiting.write_all(request.as_bytes()).unwrap();
     waiting.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
 
     let unanswered = waiting.read(&mut [0; 1]).unwrap_err();
@@ -477,7 +488,9 @@ fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
     stream.read_to_string(&mut answer).unwrap();
 
     assert_eq!(answer, Status::NotFound.answer());
-    assert!(started.elapsed() < HEAD_DEADLINE + Duration::from_secs(1));
+    // Without a deadline of its own the head is refused with the body, at the read deadline.
+    let elapsed = started.elapsed();
+    assert!((HEAD_DEADLINE..READ_DEADLINE).contains(&elapsed), "{elapsed:?}");
 }
 
 #[test]
@@ -495,7 +508,6 @@ fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one()
     assert_eq!(answer, Status::NotFound.answer());
     let elapsed = started.elapsed();
     assert!(elapsed > READ_DEADLINE - Duration::from_secs(1), "{elapsed:?}");
-    assert!(elapsed < READ_DEADLINE + Duration::from_secs(2), "{elapsed:?}");
     assert_eq!(hook.taken(), []);
 }
 

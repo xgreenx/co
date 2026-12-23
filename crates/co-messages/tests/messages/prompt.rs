@@ -111,7 +111,7 @@ fn directory() -> Directory {
 struct Fixed(Reach);
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         Ok(self.0.clone())
     }
 }
@@ -313,7 +313,6 @@ impl Desk {
             room: Arc::clone(&self.room),
             staff: Arc::new(Fixed(Reach {
                 directory: Arc::new(directory()),
-                paused: BTreeMap::new(),
             })),
             hearing,
             deliveries: Arc::clone(&self.deliveries),
@@ -401,7 +400,6 @@ impl Desk {
             room: Arc::clone(&self.room),
             staff: Arc::new(Fixed(Reach {
                 directory: Arc::new(directory()),
-                paused: BTreeMap::new(),
             })),
             owing: Arc::new(OwesNone),
             deliveries: Arc::clone(&self.deliveries),
@@ -1052,7 +1050,7 @@ fn a_post_stalled_on_its_hearing_holds_no_other_sessions_post() {
         let desk = Arc::clone(&desk);
         thread::spawn(move || answer.send(desk.post_as(As(SECOND), now())))
     };
-    let answered = answers.recv_timeout(Duration::from_secs(5));
+    let answered = answers.recv_timeout(Duration::from_secs(30));
     gate.wait();
     assert_eq!(
         answered,

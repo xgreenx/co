@@ -72,6 +72,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | File | What it decides |
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders |
+| `company.words` | the names `co check` refuses in the code of `co`, a regular expression a line |
 | `roles.toml`, `templates`, `briefs` | the roles, and the texts their prompts are made from |
 | `routing.toml` | the triage questions, and which reviews a change needs |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
@@ -79,6 +80,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of |
 | `checks.toml`, `checks` | your own programs that the daemon runs on a timer, and who hears what they print |
+| `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `harness.toml` | the members that run another vendor's program |
@@ -107,6 +109,8 @@ cargo test --locked
 ```
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
+
+A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
 
 ## Layout
 

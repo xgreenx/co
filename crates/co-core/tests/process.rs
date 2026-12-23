@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -14,6 +14,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use co_core::{Command, CommandRunner, Exited, HoldError, Own, Pid, Proc, ProcessStart, RunError, System};
+use co_fixtures::ExitsWithin as _;
 use rustix::fs::{FlockOperation, flock};
 use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, waitid};
 
@@ -61,14 +62,7 @@ impl Helper {
 
     /// The signal that ended it, waiting at most ten seconds; none when it ran on.
     fn ended_by(&mut self) -> Option<i32> {
-        let pid = RawPid::from_child(&self.child);
-        let (send, exited) = mpsc::channel();
-        std::thread::spawn(move || {
-            // NOWAIT leaves the child for `wait` below; a receiver gone at its deadline wants no answer.
-            send.send(exited_unreaped(pid)).ok();
-        });
-        exited.recv_timeout(Duration::from_secs(10)).ok()?;
-        self.child.wait().expect("the child is ours").signal()
+        self.child.exits_within(Duration::from_secs(10))?.signal()
     }
 
     fn runs(&mut self) -> bool {
@@ -85,35 +79,32 @@ impl Drop for Helper {
     }
 }
 
-/// Waits until the child exits, leaving it for its parent to reap; whether it exited.
-fn exited_unreaped(pid: RawPid) -> bool {
-    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).is_ok()
-}
-
 fn argument() -> String {
     std::env::var(ARGUMENT).expect("started by a test of this file")
 }
 
-/// The child of the `Own` cases: records itself at the path it is given and sleeps until it is stopped.
+/// The child of the `Own` cases: records itself at the path it is given and runs until it is stopped or its parent is
+/// gone.
 #[test]
 #[ignore = "the child the Own cases start"]
 fn held_child() {
     let own = Own::new(argument());
     let held = own.hold().expect("the record is written");
     writeln!(std::io::stdout(), "ready:").expect("the parent reads");
-    std::thread::sleep(Duration::from_secs(60));
+    io::copy(&mut io::stdin(), &mut io::sink()).expect("its input reads");
     drop(held);
 }
 
 /// The child of the lock case: takes the lock on the file it is given, then runs a command holding it that writes to
-/// the pipe beside it and sleeps; it is killed while that command runs.
+/// one pipe beside it and runs until the other closes; it is killed while that command runs.
 #[test]
 #[ignore = "the child the lock case starts"]
 fn locking_child() {
     let lock = File::open(argument()).expect("the lock file");
     flock(&lock, FlockOperation::LockExclusive).expect("the lock");
-    let started = format!("{}.started", argument());
-    let argv = ["sh", "-c", "echo started > \"$1\"; exec sleep 3", "sh", &started].map(String::from);
+    let [started, end] = ["started", "end"].map(|pipe| format!("{}.{pipe}", argument()));
+    let script = "{ echo started > \"$1\"; read line; } < \"$2\"";
+    let argv = ["sh", "-c", script, "sh", &started, &end].map(String::from);
     let command = Command::new(argv, Duration::from_secs(30)).hold(lock.as_fd());
     writeln!(std::io::stdout(), "ready:").expect("the parent reads");
     System::default().run(&command).expect("it runs");
@@ -242,7 +233,7 @@ fn the_recorded_process_holds_again() {
 fn a_process_that_exited_is_gone_before_its_parent_waits_on_it() {
     let mut child = Spawn::new("/bin/sh").args(["-c", "exit 0"]).spawn().expect("it starts");
     let pid = RawPid::from_child(&child);
-    assert!(exited_unreaped(pid));
+    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).expect("it ended, not reaped");
     assert_eq!(Pid(pid.as_raw_nonzero().get()).read(), None);
     assert!(Pid::own().read().is_some());
     child.wait().expect("reaped");
@@ -257,8 +248,18 @@ fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
     let path = dir.path().join("lock");
     std::fs::write(&path, "").expect("the lock file");
     let started = dir.path().join("lock.started");
-    let made = Spawn::new("mkfifo").arg(&started).status().expect("mkfifo runs");
-    assert!(made.success(), "the pipe is made");
+    let end = dir.path().join("lock.end");
+    let made = Spawn::new("mkfifo")
+        .args([&started, &end])
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "the pipes are made");
+    // Open for both, it waits for no reader; the command ends once it is closed, by a test that failed too.
+    let end = File::options()
+        .read(true)
+        .write(true)
+        .open(end)
+        .expect("the end's pipe");
     let mut taker = Helper::start("locking_child", &path.display().to_string());
     taker.ready();
     let heard = within(Duration::from_secs(10), move || {
@@ -272,7 +273,7 @@ fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
         flock(&other, FlockOperation::NonBlockingLockExclusive).is_err(),
         "the lock went with its taker"
     );
-    // The command sleeps 3 s from its start; the lock is free once it ends.
+    drop(end);
     let freed = within(Duration::from_secs(10), move || {
         flock(&other, FlockOperation::LockExclusive).is_ok()
     });

@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
 use thiserror::Error;
 
 /// A git in the clone that runs this long is hung.
@@ -98,6 +98,18 @@ pub enum SinceError {
     /// A git that failed or ran past its deadline.
     #[error(transparent)]
     Change(ChangeError),
+}
+
+impl From<ChangeError> for Refusal {
+    fn from(error: ChangeError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
+impl From<SinceError> for Refusal {
+    fn from(error: SinceError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// The fetch that brings a since-read's commits into the clone: the reviewer's last head, the PR's head and the
@@ -279,7 +291,7 @@ impl Checkout {
         fs::create_dir_all(repo.join("info"))?;
         fs::write(repo.join("info/attributes"), ATTRIBUTES)?;
         let diff = Checkout::at(&repo).copy_diff(&commits);
-        // Removed as Python's `rmtree(ignore_errors=True)` does: a folder left in the temp folder costs nothing.
+        // Its error stops nothing: a folder left in the temp folder costs nothing.
         drop(root);
         diff
     }

@@ -57,6 +57,8 @@ pub struct Standing {
     pub state: State,
     /// The topic its reader gave it in place of what its writer named, for good: a better event is a note of its own.
     instead: Option<Needed>,
+    /// The topic its reader gave it beside its event, for a question to find it by.
+    found: Option<Topic>,
     /// Its last move; none for a note nobody judged yet, or one another note replaced.
     pub moved: Option<Moved>,
 }
@@ -128,6 +130,9 @@ pub enum Move {
         /// What it is needed for in place of what its writer named, such as an event that turned out poor.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         topic: Option<Topic>,
+        /// What a question finds it by beside its event, which stands.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found: Option<Topic>,
         /// Its text put right; none when it stands as its writer gave it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<Text>,
@@ -209,6 +214,14 @@ impl Standing {
     /// What the note is needed for now: its reader's topic, else what its writer named.
     pub fn needed(&self) -> &Needed {
         self.instead.as_ref().unwrap_or(&self.note.form.needed)
+    }
+
+    /// The question it is found by: the one it is needed for, else the one its reader gave it beside its event.
+    pub fn topic(&self) -> Option<&Topic> {
+        match self.needed() {
+            Needed::Topic(topic) => Some(topic),
+            Needed::Event(_) => self.found.as_ref(),
+        }
     }
 }
 
@@ -342,8 +355,8 @@ impl Notes {
                 State::from(&to)
             )));
         }
-        if let Move::Live { topic, text } = &to {
-            topic.iter().try_for_each(|topic| topic.check(approvals))?;
+        if let Move::Live { topic, found, text } = &to {
+            topic.iter().chain(found).try_for_each(|topic| topic.check(approvals))?;
             if let Some(text) = text {
                 let text = text.clone();
                 Form {
@@ -396,6 +409,7 @@ impl Notes {
                     note: *note,
                     state: State::Waiting,
                     instead: None,
+                    found: None,
                     moved: None,
                 };
                 self.held.insert(standing.note.id, standing);
@@ -411,7 +425,8 @@ impl Notes {
                     return Ok(());
                 };
                 standing.state = State::from(&to);
-                if let Move::Live { topic, text } = to {
+                if let Move::Live { topic, found, text } = to {
+                    standing.found = found.or_else(|| standing.found.take());
                     if let Some(topic) = topic {
                         standing.instead = Some(Needed::Topic(topic));
                     }

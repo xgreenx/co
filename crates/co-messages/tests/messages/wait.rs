@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -121,22 +121,25 @@ impl Message {
 }
 
 /// The developer's hearing: a quiet window, a scripted stop, and while `managers` is set only their messages heard. A
-/// wait asks the member's facts by the member, or the fake panics. Counts its looks; the next may sleep, after saying
-/// it started.
+/// wait asks the member's facts by the member, or the fake panics. Counts its looks and says each on `looking`; the
+/// first runs until `held` lets it go.
 #[derive(Default)]
 struct Ear {
     kept: Mutex<VecDeque<bool>>,
     managers: Option<Vec<String>>,
     looks: AtomicU32,
-    sleep: Mutex<Option<(Duration, Sender<()>)>>,
+    looking: Option<Sender<()>>,
+    held: Mutex<Option<Receiver<()>>>,
 }
 
 impl Hearing for Ear {
     fn look(&self) -> Box<dyn Heard + '_> {
         self.looks.fetch_add(1, Ordering::SeqCst);
-        if let Some((sleep, started)) = self.sleep.lock().unwrap_or_else(|e| panic!("{e}")).take() {
-            let _ = started.send(());
-            thread::sleep(sleep);
+        if let Some(looking) = &self.looking {
+            let _ = looking.send(());
+        }
+        if let Some(held) = self.held.lock().unwrap_or_else(|e| panic!("{e}")).take() {
+            let _ = held.recv_timeout(BOUND);
         }
         Box::new(self)
     }
@@ -189,7 +192,7 @@ impl Poller {
     }
 
     /// The developer's poll `ask`, run on its own thread.
-    fn aside(&self, ask: WaitAsk) -> mpsc::Receiver<(Option<Arrived>, Duration)> {
+    fn aside(&self, ask: WaitAsk) -> Receiver<(Option<Arrived>, Duration)> {
         let (answered, answer) = mpsc::channel();
         let poller = self.clone();
         thread::spawn(move || {
@@ -281,19 +284,8 @@ impl Desk {
         self.poller.poll(WaitAsk { poll, first: true })
     }
 
-    fn poll_aside(&self, poll: Duration) -> mpsc::Receiver<(Option<Arrived>, Duration)> {
+    fn poll_aside(&self, poll: Duration) -> Receiver<(Option<Arrived>, Duration)> {
         self.poller.aside(WaitAsk { poll, first: false })
-    }
-
-    /// [`Desk::poll_aside`], from when its first look has read the developer's messages.
-    fn poll_looking(&self, poll: Duration) -> mpsc::Receiver<(Option<Arrived>, Duration)> {
-        let (started, looking) = mpsc::channel();
-        *self.ear.sleep.lock().unwrap_or_else(|e| panic!("{e}")) = Some((Duration::ZERO, started));
-        let answer = self.poll_aside(poll);
-        looking
-            .recv_timeout(BOUND)
-            .unwrap_or_else(|e| panic!("the wait never looked: {e}"));
-        answer
     }
 
     fn append(&self, message: &Message) {
@@ -418,7 +410,7 @@ fn a_stop_lifted_answers_within_a_look() {
     let (answer, took) = desk.poll(BOUND);
     assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
     assert!(took >= LOOK - Duration::from_millis(100), "{took:?}");
-    assert!(took < LOOK + LOOK, "{took:?}");
+    assert!(took < BOUND, "{took:?}");
 }
 
 #[test]
@@ -463,41 +455,53 @@ fn a_zero_poll_looks_once() {
 /// Break: answer on any change of the mailroom and another member's message ends the developer's wait.
 #[test]
 fn the_caller_s_own_message_wakes_the_wait_and_another_s_does_not() {
-    let desk = Desk::new(Ear::default(), &[]);
+    let (looking, looks) = mpsc::channel();
+    let ear = Ear {
+        looking: Some(looking),
+        ..Ear::default()
+    };
+    let desk = Desk::new(ear, &[]);
     let poll = Duration::from_millis(1500);
-    let answer = desk.poll_looking(poll);
+    let answer = desk.poll_aside(poll);
+    looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
     desk.append(&Message::due(1).to(LEAD));
     let (answer, took) = answer.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer, None);
     assert!(took >= poll, "{took:?}");
-    assert_eq!(desk.looks(), 2, "a look at the start and one at the poll's end");
+    assert_eq!(
+        looks.try_iter().count(),
+        1,
+        "a look at the start and one at the poll's end"
+    );
 
-    let answer = desk.poll_looking(BOUND);
+    let answer = desk.poll_aside(BOUND);
+    looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
     let started = Instant::now();
     let message = Message::due(2);
     desk.append(&Message::due(2));
     let (answer, _) = answer.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
-    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    let took = started.elapsed();
+    assert!(took < LOOK, "waited for a look, not the message: {took:?}");
 }
 
 /// Break: look with the mailroom held and the append waits out the look.
 #[test]
 fn an_append_lands_while_a_wait_looks() {
-    let look = Duration::from_secs(10);
-    let (started, looking) = mpsc::channel();
+    let (looking, looks) = mpsc::channel();
+    let (go, held) = mpsc::channel();
     let ear = Ear {
-        sleep: Mutex::new(Some((look, started))),
+        looking: Some(looking),
+        held: Mutex::new(Some(held)),
         ..Ear::default()
     };
     let desk = Desk::new(ear, &[]);
     let _answer = desk.poll_aside(Duration::from_millis(300));
-    looking
-        .recv_timeout(BOUND)
-        .unwrap_or_else(|e| panic!("the wait never looked: {e}"));
+    looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
     let appending = Instant::now();
     desk.append(&Message::due(1).to(LEAD));
-    assert!(appending.elapsed() < look / 2, "{:?}", appending.elapsed());
+    assert!(appending.elapsed() < BOUND / 2, "{:?}", appending.elapsed());
+    drop(go);
 }
 
 /// Names any caller the developer.

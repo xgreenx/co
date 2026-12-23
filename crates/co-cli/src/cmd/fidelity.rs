@@ -3,19 +3,20 @@
 //! judge's gold cases.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fmt;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Subcommand, ValueEnum};
-use co_core::{Refusal, SessionRecords, System};
+use co_core::{Build, Refusal, SessionRecords, System};
 use co_fidelity::agents::{Agent, Cards, Roles};
 use co_fidelity::judge::{Case, Day, Folder, Gold, Judge, SAMPLE, VERSION};
 use co_fidelity::report::{Report, Sources};
 use co_messages::queue::QueueCheck;
 use co_roles::roles::Catalog;
 use co_store::roster::Roster;
+use co_store::store::Store;
 use co_store::task::Tasks;
 use jiff::SignedDuration;
 use jiff::civil::Date;
@@ -24,10 +25,6 @@ use jiff::tz::TimeZone;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
 
-/// The fidelity folder, when not `.fidelity` in the work folder.
-const FOLDER: &str = "FIDELITY_FOLDER";
-/// Claude Code's transcripts, when not `~/.claude/projects`.
-const PROJECTS: &str = "FIDELITY_PROJECTS";
 /// A day, in seconds.
 const DAY_S: f64 = 86_400.0;
 
@@ -94,47 +91,18 @@ impl Command for FidelityArgs {
         let out = &mut *ctx.out;
         let refused = |error: &dyn fmt::Display| Refusal::new(error.to_string());
         let home = company.home()?;
-        let var = |key: &str| {
-            company
-                .env()
-                .0
-                .get(OsStr::new(key))
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        };
-        let folder = Folder(var(FOLDER).unwrap_or_else(|| home.work().join(".fidelity")));
+        let folder = Folder(home.work().join(".fidelity"));
         let now = company.now();
         let today = now.to_zoned(TimeZone::UTC).date();
+        let mut shown = Shown {
+            folder: &folder,
+            today,
+            out: &mut *out,
+        };
         match &check {
-            Some(Check::Misses { since }) => {
-                for j in folder.misses(*since, today).map_err(|e| refused(&e))? {
-                    out.print(format_args!(
-                        "{} {} {} {}: {} ({})\n  > {}\n",
-                        j.case.at, j.case.role, j.case.task, j.rule, j.why, j.case.source, j.quote
-                    ))?;
-                }
-                return Ok(ExitCode::SUCCESS);
-            }
-            Some(Check::Spot) => {
-                for j in folder.spot(today).map_err(|e| refused(&e))? {
-                    let rule = if j.rule.is_empty() { "no rule" } else { &j.rule };
-                    out.print(format_args!(
-                        "- `{}` {} {} ({}): **{}** by {rule}. {}\n  > {}\n",
-                        j.case.id, j.case.role, j.case.task, j.case.source, j.label, j.why, j.quote
-                    ))?;
-                }
-                let agreement = folder.agreement().map_err(|e| refused(&e))?;
-                out.print(format_args!(
-                    "{agreement}; answer with `co fidelity mark <id> agree|disagree`\n"
-                ))?;
-                return Ok(ExitCode::SUCCESS);
-            }
-            Some(Check::Mark { id, answer }) => {
-                folder.mark(id, *answer == Answer::Agree).map_err(|e| refused(&e))?;
-                let agreement = folder.agreement().map_err(|e| refused(&e))?;
-                out.print(format_args!("{agreement}\n"))?;
-                return Ok(ExitCode::SUCCESS);
-            }
+            Some(Check::Misses { since }) => return shown.misses(*since),
+            Some(Check::Spot) => return shown.spot(),
+            Some(Check::Mark { id, answer }) => return shown.mark(id, *answer),
             Some(Check::Judge | Check::Gold) | None => {}
         }
         let store = company.store(&checked)?;
@@ -150,25 +118,7 @@ impl Command for FidelityArgs {
             folder: folder.0.clone(),
         };
         if matches!(check, Some(Check::Gold)) {
-            let judge = judge(main?);
-            let gold = Gold::all(company.build()).map_err(|e| refused(&e))?;
-            let mut cases = Vec::new();
-            for g in &gold {
-                let task = store.load(&g.task).map_err(|e| refused(&e))?;
-                cases.push(g.case(store, &task).map_err(|e| refused(&e))?);
-            }
-            let judged = judge.all(&cases).map_err(|e| refused(&e))?;
-            for (g, j) in gold.iter().zip(&judged) {
-                let mark = if j.label == g.expected { "ok  " } else { "MISS" };
-                let rule = if j.rule.is_empty() { "no rule" } else { &j.rule };
-                out.print(format_args!(
-                    "{mark} {}: expected {} by {}, judged {} by {rule}\n",
-                    g.name, g.expected, g.rule, j.label
-                ))?;
-            }
-            let same = gold.iter().zip(&judged).filter(|(g, j)| j.label == g.expected).count();
-            out.print(format_args!("gold {same}/{}\n", gold.len()))?;
-            return Ok(ExitCode::SUCCESS);
+            return shown.gold(&judge(main?), store, company.build());
         }
         let judging = matches!(check, Some(Check::Judge));
         if judging && let Some(stored) = folder.day(today).map_err(|e| refused(&e))? {
@@ -184,7 +134,7 @@ impl Command for FidelityArgs {
             out.print(format_args!("{}\n", stored.line()))?;
             return Ok(ExitCode::SUCCESS);
         }
-        let root = var(PROJECTS).unwrap_or_else(|| home.path().join(".claude").join("projects"));
+        let root = home.claude_projects();
         let roles = Roles::of(&Catalog::load(company.build()).map_err(|e| refused(&e))?);
         let window = SignedDuration::try_from_secs_f64(days * DAY_S).map_err(|e| refused(&e))?;
         let since = now.checked_sub(window).map_err(|e| refused(&e))?;
@@ -225,6 +175,78 @@ impl Command for FidelityArgs {
         };
         folder.save(&day).map_err(|e| refused(&e))?;
         out.print(format_args!("{}\n", day.line()))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// The judge's kept days, read or marked, and where the answer goes.
+struct Shown<'s> {
+    folder: &'s Folder,
+    today: Date,
+    out: &'s mut dyn Write,
+}
+
+impl Shown<'_> {
+    fn refused(error: &dyn fmt::Display) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+
+    /// The judgements since `since` that contradict the owner.
+    fn misses(&mut self, since: Date) -> Result<ExitCode, Refusal> {
+        for j in self.folder.misses(since, self.today).map_err(|e| Shown::refused(&e))? {
+            self.out.print(format_args!(
+                "{} {} {} {}: {} ({})\n  > {}\n",
+                j.case.at, j.case.role, j.case.task, j.rule, j.why, j.case.source, j.quote
+            ))?;
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// This week's judgements for the owner to check, then the agreement so far.
+    fn spot(&mut self) -> Result<ExitCode, Refusal> {
+        for j in self.folder.spot(self.today).map_err(|e| Shown::refused(&e))? {
+            let rule = if j.rule.is_empty() { "no rule" } else { &j.rule };
+            self.out.print(format_args!(
+                "- `{}` {} {} ({}): **{}** by {rule}. {}\n  > {}\n",
+                j.case.id, j.case.role, j.case.task, j.case.source, j.label, j.why, j.quote
+            ))?;
+        }
+        let agreement = self.folder.agreement().map_err(|e| Shown::refused(&e))?;
+        self.out.print(format_args!(
+            "{agreement}; answer with `co fidelity mark <id> agree|disagree`\n"
+        ))?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Keeps the owner's `answer` on the judgement `id`, then prints the agreement.
+    fn mark(&mut self, id: &str, answer: Answer) -> Result<ExitCode, Refusal> {
+        self.folder
+            .mark(id, answer == Answer::Agree)
+            .map_err(|e| Shown::refused(&e))?;
+        let agreement = self.folder.agreement().map_err(|e| Shown::refused(&e))?;
+        self.out.print(format_args!("{agreement}\n"))?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// The owner's corrections in `build`, each judged again beside the label it should get.
+    fn gold(&mut self, judge: &Judge<'_>, store: &Store, build: &Build) -> Result<ExitCode, Refusal> {
+        let gold = Gold::all(build).map_err(|e| Shown::refused(&e))?;
+        let mut cases = Vec::new();
+        for g in &gold {
+            let task = store.load(&g.task).map_err(|e| Shown::refused(&e))?;
+            cases.push(g.case(store, &task).map_err(|e| Shown::refused(&e))?);
+        }
+        let judged = judge.all(&cases).map_err(|e| Shown::refused(&e))?;
+        for (g, j) in gold.iter().zip(&judged) {
+            let mark = if j.label == g.expected { "ok  " } else { "MISS" };
+            let rule = if j.rule.is_empty() { "no rule" } else { &j.rule };
+            self.out.print(format_args!(
+                "{mark} {}: expected {} by {}, judged {} by {rule}\n",
+                g.name, g.expected, g.rule, j.label
+            ))?;
+        }
+        let same = gold.iter().zip(&judged).filter(|(g, j)| j.label == g.expected).count();
+        self.out.print(format_args!("gold {same}/{}\n", gold.len()))?;
         Ok(ExitCode::SUCCESS)
     }
 }

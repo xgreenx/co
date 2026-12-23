@@ -11,12 +11,13 @@ use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Lines, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{self, Child, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::{LazyLock, mpsc};
+use std::process::{self, Child, Command, ExitStatus, Stdio};
+use std::sync::LazyLock;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_cli::Company;
 use co_cli::cmd::daemon::Daemon;
@@ -26,7 +27,9 @@ use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
 use co_core::daemon::{Socket, StoreId, ask};
-use co_core::{At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, StaffRow, SystemClock, Unwound};
+use co_core::{
+    At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, StaffList, StaffRow, SystemClock, Unwound,
+};
 use co_fixtures::store::GitStore;
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
@@ -192,7 +195,8 @@ fn a_daemon_reads_every_table_from_the_build_folder_it_was_given() -> Result<(),
     let folder = TempDir::new()?;
     let build = folder.path().join("main").company()?;
     let lab = Lab::open();
-    let daemon = Daemon::over(&build, Home::at(lab.home.path()), Some(lab.store.root().to_owned()))?;
+    let tasks = Some(lab.store.root().to_owned());
+    let daemon = Daemon::over(&build, Home::at(lab.home.path()), tasks)?;
     let refused = daemon
         .start()
         .err()
@@ -247,49 +251,34 @@ fn a_tasks_work_tree_s_top_starts_its_log_from_its_commit() {
     assert_eq!(daemon.commit().unwrap_or_else(|e| panic!("{e}")), store.base);
 }
 
-/// A `co daemon` child over `tasks` under `home`, stopped when dropped.
-/// A daemon child, with its output: a closed pipe would end it at the next line its test harness prints, as the
-/// note on a test past 60 s.
+/// A daemon child, stopped when dropped. Its output is read to the end: a closed pipe would end it at the next line its
+/// test harness prints, as the note on a test past 60 s.
 struct Serving {
     child: Child,
-    _output: Lines<BufReader<ChildStdout>>,
+    /// Hears nothing more once the child is bound, and closes when its output ends.
+    output: Receiver<()>,
 }
 
 impl Serving {
-    /// Starts the child, its folders and socket under `home`, and returns once it says its socket is bound.
-    fn start(home: &Path, tasks: &Path) -> Serving {
-        Serving::spawn(
-            Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
-                .args(["--exact", RESTART, "--nocapture"])
-                .env(SERVE_HOME, home)
-                .env(SERVE_TASKS, tasks),
-        )
-    }
-
-    /// Starts the child through `Daemon::of` with `HOME` at `home`, and returns once it says its socket is bound.
-    fn of(home: &Path, tasks: &Path) -> Serving {
-        Serving::spawn(
-            Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
-                .args(["--exact", OWN_HOME, "--nocapture"])
-                .env("HOME", home)
-                .env(SERVE_TASKS, tasks),
-        )
-    }
-
+    /// Starts the child `command` runs and returns once it says its socket is bound.
     fn spawn(command: &mut Command) -> Serving {
         let mut child = command.stdout(Stdio::piped()).spawn().unwrap_or_else(|e| panic!("{e}"));
         let stdout = child.stdout.take().unwrap_or_else(|| panic!("the child's stdout"));
-        let (said, heard) = mpsc::channel();
+        let (said, output) = mpsc::channel();
         thread::spawn(move || {
-            let mut lines = BufReader::new(stdout).lines();
-            let bound = lines.by_ref().map_while(Result::ok).any(|line| line == SERVING);
-            // The receiver is gone only once the test panicked on its deadline.
-            let _ = said.send(bound.then_some(lines));
+            let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
+            if lines.any(|line| line == SERVING) {
+                // The receiver is gone only once the test panicked on its deadline.
+                let _ = said.send(());
+                lines.for_each(drop);
+            }
         });
-        match heard.recv_timeout(DEADLINE) {
-            Ok(Some(lines)) => Serving { child, _output: lines },
-            Ok(None) => panic!("the daemon child ended before it bound its socket"),
-            Err(_) => panic!("the daemon child did not bind its socket within {DEADLINE:?}"),
+        match output.recv_timeout(DEADLINE) {
+            Ok(()) => Serving { child, output },
+            Err(RecvTimeoutError::Disconnected) => panic!("the daemon child ended before it bound its socket"),
+            Err(RecvTimeoutError::Timeout) => {
+                panic!("the daemon child did not bind its socket within {DEADLINE:?}")
+            }
         }
     }
 
@@ -307,14 +296,10 @@ impl Serving {
 
     /// The child's exit, once it ends by itself within [`DEADLINE`]; none while it still runs then.
     fn ended(mut self) -> Option<ExitStatus> {
-        let until = Instant::now() + DEADLINE;
-        while Instant::now() < until {
-            if let Some(status) = self.child.try_wait().unwrap_or_else(|e| panic!("{e}")) {
-                return Some(status);
-            }
-            thread::sleep(Duration::from_millis(50));
+        match self.output.recv_timeout(DEADLINE) {
+            Err(RecvTimeoutError::Disconnected) => Some(self.child.wait().unwrap_or_else(|e| panic!("{e}"))),
+            Ok(()) | Err(RecvTimeoutError::Timeout) => None,
         }
-        None
     }
 }
 
@@ -322,6 +307,19 @@ impl Drop for Serving {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+impl Ran {
+    /// What the co child `command` starts did, as it printed it.
+    fn of(command: &mut Command) -> Ran {
+        let output = command.output().unwrap_or_else(|e| panic!("{e}"));
+        let stdout = String::from_utf8(output.stdout).unwrap_or_else(|e| panic!("{e}"));
+        let ran = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(RAN))
+            .unwrap_or_else(|| panic!("the co child printed no run: {stdout}"));
+        serde_json::from_str(ran).unwrap_or_else(|e| panic!("{e}: {ran}"))
     }
 }
 
@@ -338,18 +336,16 @@ static CLAUDE: LazyLock<PathBuf> = LazyLock::new(|| {
     claude
 });
 
-/// A store that hires dev-1 and dev-2, and the children that ask its daemon: each runs as a session from `claude`, the
-/// run's [`CLAUDE`].
+/// A store that hires dev-1, dev-2 and a manager, and a daemon's home and socket for it. The members' sessions are
+/// children of the test that run as the program [`CLAUDE`], each recorded under the home, where the daemon finds it.
 struct Lab {
     store: GitStore,
-    /// Under `/tmp`, short enough for a socket's path.
     home: TempDir,
-    claude: PathBuf,
-    /// Where the store's daemon listens.
     socket: PathBuf,
 }
 
 impl Lab {
+    /// The store, and a home under `/tmp`, short enough for a socket's path.
     fn open() -> Lab {
         let store = GitStore::open();
         fs::create_dir(store.root().join("staff")).unwrap_or_else(|e| panic!("{e}"));
@@ -362,101 +358,87 @@ impl Lab {
             .unwrap_or_else(|e| panic!("{e}"));
         let id = StoreId::of(store.root()).unwrap_or_else(|e| panic!("{e}"));
         let socket = Home::at(home.path()).daemon_socket(&id);
-        Lab {
-            store,
-            home,
-            claude: CLAUDE.clone(),
-            socket,
-        }
+        Lab { store, home, socket }
     }
 
-    /// The daemon of this lab's store, not started.
+    /// The daemon over the store, under the home.
     fn daemon(&self) -> Daemon {
-        let tasks = self.store.root().to_owned();
-        Daemon::at(&Build::compiled(), Home::at(self.home.path()), Some(tasks)).unwrap_or_else(|e| panic!("{e}"))
+        let tasks = Some(self.store.root().to_owned());
+        Daemon::at(&Build::compiled(), Home::at(self.home.path()), tasks).unwrap_or_else(|e| panic!("{e}"))
     }
 
-    /// The child that asks `route` as the session `local_dev`.
-    fn asking(&self, route: &str) -> Command {
-        let mut command = Command::new(&self.claude);
+    /// Starts a daemon child in the test `test`, its folders and socket under the home.
+    fn serving(&self, test: &str) -> Serving {
+        Serving::spawn(
+            Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
+                .args(["--exact", test, "--nocapture"])
+                .env(SERVE_HOME, self.home.path())
+                .env(SERVE_TASKS, self.store.root()),
+        )
+    }
+
+    /// Starts a daemon child through `Daemon::of`, with `HOME` at the home.
+    fn serving_by_home(&self) -> Serving {
+        Serving::spawn(
+            Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
+                .args(["--exact", OWN_HOME, "--nocapture"])
+                .env("HOME", self.home.path())
+                .env(SERVE_TASKS, self.store.root()),
+        )
+    }
+
+    /// The child that runs the test `test` as the session `session`.
+    fn claude(&self, session: &str, test: &str) -> Command {
+        let mut command = Command::new(&*CLAUDE);
         command
-            .args(["--exact", OPENING, "--nocapture"])
-            .env(SEND_HOME, self.home.path())
-            .env(SEND_SOCKET, &self.socket)
-            .env(ASK, route)
-            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
-            .stdout(Stdio::piped())
+            .args(["--exact", test, "--nocapture"])
+            .env("CLAUDE_CODE_HOST_SESSION_ID", session)
             .stderr(Stdio::inherit());
         command
     }
 
-    /// Asks who it is, then sends `text` to dev-2, as the session `local_dev`; the daemon's two answers.
-    fn send(&self, text: &str) -> (Asking, SentTo) {
-        let output = Command::new(&self.claude)
-            .args(["--exact", RESTART, "--nocapture"])
-            .env(SEND_HOME, self.home.path())
-            .env(SEND_SOCKET, &self.socket)
-            .env(SEND_TEXT, text)
-            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
-            .stderr(Stdio::inherit())
-            .output()
-            .unwrap_or_else(|e| panic!("{e}"));
-        let stdout = String::from_utf8(output.stdout).unwrap_or_else(|e| panic!("{e}"));
-        let line = |prefix: &str| {
-            stdout
-                .lines()
-                .find_map(|line| line.strip_prefix(prefix))
-                .unwrap_or_else(|| panic!("the sender printed no {prefix}: {stdout}"))
-                .to_owned()
-        };
-        let (whoami, sent) = (line(WHOAMI), line(SENT));
-        (
-            serde_json::from_str(&whoami).unwrap_or_else(|e| panic!("{e}: {whoami}")),
-            serde_json::from_str(&sent).unwrap_or_else(|e| panic!("{e}: {sent}")),
-        )
+    /// The child that runs the test `test` as the session `session`, told the home and the socket to ask through.
+    fn asker(&self, session: &str, test: &str) -> Command {
+        let mut command = self.claude(session, test);
+        command.env(SEND_HOME, self.home.path()).env(SEND_SOCKET, &self.socket);
+        command
     }
 
-    /// Runs the co binary with `args`, as dev-2's session: the daemon walks from co to the child.
+    /// Asks who it is, then sends `text` to dev-2, as dev-1's session; the daemon's two answers.
+    fn send(&self, text: &str) -> (Asking, SentTo) {
+        let output = self
+            .asker("local_dev", RESTART)
+            .env(SEND_TEXT, text)
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        (output.answer(WHOAMI), output.answer(SENT))
+    }
+
+    /// Runs the co binary with `args` as dev-2's session.
     fn run(&self, args: &[&str]) -> Ran {
         self.run_as("local_peer", args)
     }
 
     /// As [`Lab::run`], as the session `session`.
     fn run_as(&self, session: &str, args: &[&str]) -> Ran {
-        self.run_fed(session, "", args)
+        Ran::of(&mut self.co(session, "", args))
     }
 
-    /// As [`Lab::run_as`], co reading `stdin` on its standard input.
-    fn run_fed(&self, session: &str, stdin: &str, args: &[&str]) -> Ran {
-        Ran::of(&mut self.fed(session, stdin, args))
+    /// As [`Lab::run`], co reading `stdin` on its standard input.
+    fn run_fed(&self, stdin: &str, args: &[&str]) -> Ran {
+        Ran::of(&mut self.co("local_peer", stdin, args))
     }
 
-    /// The child that runs co for [`Lab::run_fed`].
-    fn fed(&self, session: &str, stdin: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(&self.claude);
+    /// The child that runs co with `args` as the session `session`, co reading `stdin` on its standard input.
+    fn co(&self, session: &str, stdin: &str, args: &[&str]) -> Command {
+        let mut command = self.claude(session, QUEUE);
         command
-            .args(["--exact", QUEUE, "--nocapture"])
             .env(RUN_STDIN, stdin)
             .env(RUN_HOME, self.home.path())
             .env(RUN_SOCKET, &self.socket)
             .env(RUN_TASKS, self.store.root())
-            .env(RUN_ARGS, serde_json::to_string(args).unwrap_or_else(|e| panic!("{e}")))
-            .env("CLAUDE_CODE_HOST_SESSION_ID", session)
-            .stderr(Stdio::inherit());
+            .env(RUN_ARGS, serde_json::to_string(args).unwrap_or_else(|e| panic!("{e}")));
         command
-    }
-}
-
-impl Ran {
-    /// What the co child `command` starts did, as it printed it.
-    fn of(command: &mut Command) -> Ran {
-        let output = command.output().unwrap_or_else(|e| panic!("{e}"));
-        let stdout = String::from_utf8(output.stdout).unwrap_or_else(|e| panic!("{e}"));
-        let ran = stdout
-            .lines()
-            .find_map(|line| line.strip_prefix(RAN))
-            .unwrap_or_else(|| panic!("the co child printed no run: {stdout}"));
-        serde_json::from_str(ran).unwrap_or_else(|e| panic!("{e}: {ran}"))
     }
 }
 
@@ -648,14 +630,14 @@ fn a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log(
     let turn = File::create(daemon.folder().join("start.lock")).unwrap_or_else(|e| panic!("{e}"));
     turn.lock().unwrap_or_else(|e| panic!("{e}"));
 
-    let serving = Serving::spawn(
-        Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
-            .args(["--exact", OPENING, "--nocapture"])
-            .env(SERVE_HOME, lab.home.path())
-            .env(SERVE_TASKS, lab.store.root()),
-    );
-    let mut reading = lab.asking("unread").spawn().unwrap_or_else(|e| panic!("{e}"));
-    let named = lab.asking("whoami").output().unwrap_or_else(|e| panic!("{e}"));
+    let serving = lab.serving(OPENING);
+    let asks = |route: &str| {
+        let mut command = lab.asker("local_dev", OPENING);
+        command.env(ASK, route).stdout(Stdio::piped());
+        command
+    };
+    let mut reading = asks("unread").spawn().unwrap_or_else(|e| panic!("{e}"));
+    let named = asks("whoami").output().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(named.answer::<Asking>(WHOAMI), dev());
     assert!(
         reading.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none(),
@@ -685,7 +667,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     let daemon = lab.daemon();
     let log = daemon.folder().join("events.jsonl");
 
-    let first = Serving::start(lab.home.path(), lab.store.root());
+    let first = lab.serving(RESTART);
     let (whoami, one) = lab.send("before the restart");
     assert_eq!(whoami, dev());
     let mut appending = OpenOptions::new()
@@ -705,7 +687,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     assert!(refused.contains("another co daemon writes this mailroom"), "{refused}");
 
     first.crash();
-    let second = Serving::start(lab.home.path(), lab.store.root());
+    let second = lab.serving(RESTART);
     let (_, two) = lab.send("after the restart");
     second.crash();
     let names = |sent: &SentTo| sent.to.iter().map(|to| to.name.0.clone()).collect::<Vec<_>>();
@@ -732,7 +714,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
 fn a_daemon_ended_by_sigterm_saves_its_transcript_reads() {
     let lab = Lab::open();
     let daemon = lab.daemon();
-    let ended = Serving::start(lab.home.path(), lab.store.root()).terminate();
+    let ended = lab.serving(RESTART).terminate();
     assert!(ended.success(), "the daemon ended by the signal's default: {ended}");
     let saved = fs::metadata(daemon.reads()).map(|saved| saved.is_file());
     assert!(
@@ -764,7 +746,7 @@ fn a_daemon_whose_log_does_not_open_ends() {
     log.write_all(b"{\"v\": 1, \"kind\": \"read\"}\n")
         .unwrap_or_else(|e| panic!("{e}"));
     drop(log);
-    let ended = Serving::start(lab.home.path(), lab.store.root()).ended();
+    let ended = lab.serving(RESTART).ended();
     assert!(
         ended.is_some_and(|status| !status.success()),
         "the daemon served on a log that does not open: {ended:?}"
@@ -782,7 +764,7 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
     let lab = Lab::open();
     let id = StoreId::of(lab.store.root()).unwrap_or_else(|e| panic!("{e}"));
     let user = Home::of_user().unwrap_or_else(|e| panic!("{e}"));
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let (whoami, sent) = lab.send("from the lab");
     serving.crash();
     assert_eq!(whoami, dev());
@@ -806,15 +788,9 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
         return Asker { home, socket }.delivers(&step);
     }
     let lab = Lab::open();
-    let daemon = lab.daemon();
     let step = |session: &str, step: &str| {
-        Command::new(&lab.claude)
-            .args(["--exact", DELIVERS, "--nocapture"])
-            .env(SEND_HOME, lab.home.path())
-            .env(SEND_SOCKET, daemon.socket())
+        lab.asker(session, DELIVERS)
             .env(DELIVER, step)
-            .env("CLAUDE_CODE_HOST_SESSION_ID", session)
-            .stderr(Stdio::inherit())
             .output()
             .unwrap_or_else(|e| panic!("{e}"))
     };
@@ -823,7 +799,7 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
     let projects = lab.home.path().join(".claude").join("projects");
     let peer: CompanySession = "local_peer".parse().unwrap_or_else(|e| panic!("{e}"));
 
-    let first = Serving::start(lab.home.path(), lab.store.root());
+    let first = lab.serving(RESTART);
     let asked: SentTo = step("local_boss", "ask").answer(SENT);
     let carried: Vec<MessageId> = step("local_peer", "post").answer(CARRIED);
     first.crash();
@@ -833,7 +809,7 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
         .get(&asked.id)
         .unwrap_or_else(|| panic!("the daemon kept no delivery of {}: {delivered:?}", asked.id));
 
-    let second = Serving::start(lab.home.path(), lab.store.root());
+    let second = lab.serving(RESTART);
     let again: Vec<MessageId> = step("local_peer", "post").answer(CARRIED);
     second.crash();
     assert_eq!(again, [], "it is still on its way");
@@ -860,7 +836,7 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
         return Asker { home, socket }.runs(tasks, args);
     }
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
 
@@ -923,9 +899,9 @@ struct AddedContext {
 #[test]
 fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
-    let hook = |stdin: &str| lab.run_fed("local_peer", stdin, &["hook", "stop"]);
+    let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "stop"]);
     let stop = r#"{"hook_event_name": "Stop", "stop_hook_active": false, "transcript_path": "/nowhere.jsonl"}"#;
     let again = r#"{"hook_event_name": "Stop", "stop_hook_active": true}"#;
     let ends = |stdin: &str| {
@@ -1015,9 +991,9 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
 #[test]
 fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let hook = |stdin: &str| {
-        let ran = lab.run_fed("local_peer", stdin, &["hook", "stop"]);
+        let ran = lab.run_fed(stdin, &["hook", "stop"]);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     };
     let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
@@ -1048,7 +1024,7 @@ fn the_stop_hook_counts_a_normal_turn_end_for_the_ringer() {
 #[test]
 fn under_the_gate_an_ask_holds_its_member_s_forward_step_until_answered_handed_on_or_parked() {
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let co = |session: &str, args: &[&str]| lab.run_as(session, args);
     let body = lab.home.path().join("body.md");
     fs::write(&body, "which base?\n").unwrap_or_else(|e| panic!("{e}"));
@@ -1149,8 +1125,8 @@ fn under_the_gate_an_ask_holds_its_member_s_forward_step_until_answered_handed_o
 #[test]
 fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted() {
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
-    let hook = |stdin: &str| lab.run_fed("local_peer", stdin, &["hook", "post"]);
+    let serving = lab.serving_by_home();
+    let hook = |stdin: &str| lab.run_fed(stdin, &["hook", "post"]);
     let silent = |stdin: &str| {
         let ran = hook(stdin);
         assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""));
@@ -1237,9 +1213,9 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
 #[test]
 fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let hook = |stdin: &str, args: &[&str]| {
-        let ran = lab.run_fed("local_peer", stdin, args);
+        let ran = lab.run_fed(stdin, args);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
         ran.out
     };
@@ -1275,11 +1251,11 @@ fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next
     fs::create_dir_all(rules.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&rules, "- No `unwrap`.\n".repeat(400)).unwrap_or_else(|e| panic!("{e}"));
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let start = r#"{"session_id": "5f1c-a7"}"#;
     let rust = r#"{"session_id": "5f1c-a7", "tool_name": "Read", "tool_input": {"file_path": "/w/a.rs"}}"#;
     let co = |stdin: &str, args: &[&str]| {
-        let ran = lab.run_fed("local_peer", stdin, args);
+        let ran = lab.run_fed(stdin, args);
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out
     };
@@ -1347,14 +1323,14 @@ fn a_forward_step_runs_once_the_transcript_holds_the_message_a_hook_added() {
     let transcript = project.join(format!("{conversation}.jsonl"));
     let mut lines = r#"{"type":"user","uuid":"u-1","message":{"role":"user","content":"go"}}"#.to_owned() + "\n";
     fs::write(&transcript, &lines).unwrap_or_else(|e| panic!("{e}"));
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let co = |args: &[&str]| lab.run(args);
     let forward = ["remind", "done", "R-9999"];
 
     let (_, sent) = lab.send("PR 9 is ready.");
     let prompt =
         format!(r#"{{"session_id": "{conversation}", "hook_event_name": "UserPromptSubmit", "prompt": "go on"}}"#);
-    let ran = lab.run_fed("local_peer", &prompt, &["hook", "prompt"]);
+    let ran = lab.run_fed(&prompt, &["hook", "prompt"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     let added: Added = serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}", ran.out));
     let added = added.hook_specific_output;
@@ -1411,11 +1387,11 @@ fn a_standing_member_s_conversation_reads_the_rust_rules_at_its_first_rust_call(
     fs::create_dir_all(skill.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&skill, "---\nname: rust-code-quality\n---\n- No `unwrap`.\n").unwrap_or_else(|e| panic!("{e}"));
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     // co in the session `session`, whose process walk finds a conversation no hook input names, as a resumed or
     // cleared conversation's process does.
     let co = |session: &str, stdin: &str, args: &[&str]| {
-        let mut command = lab.fed(session, stdin, args);
+        let mut command = lab.co(session, stdin, args);
         Ran::of(command.env("CLAUDE_CODE_SESSION_ID", "57a1e-00"))
     };
     let rust = |conversation: &str| {
@@ -1491,10 +1467,10 @@ fn a_standing_member_s_conversation_reads_the_rust_rules_at_its_first_rust_call(
 #[test]
 fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file() -> Result<(), Box<dyn Error>> {
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
+    let serving = lab.serving_by_home();
     let card = |session: &str, args: &[&str]| -> PathBuf {
         let file = lab.home.path().join(session);
-        let mut command = lab.fed(session, "", args);
+        let mut command = lab.co(session, "", args);
         let ran = Ran::of(command.env(EnvFile::VAR, &file));
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         file
@@ -1513,14 +1489,36 @@ fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file() -> Resul
     Ok(())
 }
 
+/// `co staff list --json` through a real daemon says when the ringer's last wake of a member ended, by the result the
+/// wake printed.
+/// Break: read another folder than the ringer's wakes print into; dev-2 reads as never woken.
+#[test]
+fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let wakes = Home::at(lab.home.path()).watcher().join("ring-wakes");
+    fs::create_dir_all(&wakes)?;
+    fs::write(wakes.join("local_peer.json"), r#"{"is_error": false}"#)?;
+    let serving = lab.serving_by_home();
+    let listed = lab.run(&["staff", "list", "--json"]);
+    serving.crash();
+    assert_eq!((listed.code, listed.err.as_str()), (Some(0), ""));
+    let list: StaffList = serde_json::from_str(&listed.out)?;
+    let woken: Vec<_> = list.staff.iter().filter(|row| row.woke.is_some()).collect();
+    assert_eq!(woken.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["dev-2"]);
+    Ok(())
+}
+
 /// `co prs --json` through a real daemon: it reads the board's PR links on standard input and prints the version-1
 /// document; input that is no list of PR links is refused. Break: no `prs.read` handler in `Daemon::server`; the daemon
 /// refuses the route.
 #[test]
 fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
-    let prs = |stdin: &str| lab.run_fed("local_peer", stdin, &["prs", "--json"]);
+    let serving = lab.serving_by_home();
+    let prs = |stdin: &str| {
+        let args = &["prs", "--json"];
+        lab.run_fed(stdin, args)
+    };
     let drawn = prs(r#"{"prs":[]}"#);
     let refused = prs(r#"{"prs":["https://github.com/ada/company/issues/9"]}"#);
     serving.crash();
@@ -1546,8 +1544,8 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
 #[test]
 fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
     let lab = Lab::open();
-    let serving = Serving::of(lab.home.path(), lab.store.root());
-    let usage = |stdin: &str, given: &[&str]| lab.run_fed("local_peer", stdin, &[&["usage", "--json"], given].concat());
+    let serving = lab.serving_by_home();
+    let usage = |stdin: &str, given: &[&str]| lab.run_fed(stdin, &[&["usage", "--json"], given].concat());
     let ask = Ask {
         tasks: Vec::new(),
         staff: Some(vec![StaffRow {
@@ -1557,7 +1555,6 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
             hired: String::new(),
             state: "idle".to_owned(),
             unread: 0,
-            paused: None,
             woke: None,
             limits: Vec::new(),
         }]),

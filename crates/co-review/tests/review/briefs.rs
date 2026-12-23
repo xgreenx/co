@@ -1,4 +1,4 @@
-//! test_flow.py's Briefs: what `co plan` tells the members a written row names, and to whom a row it frees goes.
+//! What `co plan` tells the members a written row names, and to whom a row it frees goes.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -69,8 +69,7 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
     Ok(())
 }
 
-/// test_an_assignment_briefs_the_member_with_its_plan_rows and test_an_assignment_before_the_plan_says_the_part_comes
-/// _in_it. Breaks: read no rows from plan.md, and an assigned member hears nothing of its row; name another member's
+/// An assignment briefs the member with its plan rows, and one before the plan says the part comes in it. Breaks: read no rows from plan.md, and an assigned member hears nothing of its row; name another member's
 /// rows, and it reads the developer's.
 #[test]
 fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome {
@@ -102,7 +101,7 @@ fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome 
     Ok(())
 }
 
-/// test_a_freed_row_naming_no_repo_of_a_multi_repo_task_is_offered_to_nobody_and_said. Break: drop `row_refusal`, and
+/// A freed row naming no repo of a multi repo task is offered to nobody and said. Break: drop `row_refusal`, and
 /// a row `co take` refuses to everyone is offered.
 #[test]
 fn a_freed_row_naming_no_repo_of_a_multi_repo_task_goes_to_nobody_with_its_reason() -> Outcome {
@@ -122,9 +121,9 @@ fn a_freed_row_naming_no_repo_of_a_multi_repo_task_goes_to_nobody_with_its_reaso
     Ok(())
 }
 
-/// test_a_freed_row_is_offered_only_to_members_co_take_accepts. Breaks: drop `take_refusal`, and an architect and a
-/// member of another harness are offered a developer's row; read the recent asks on a write that frees nothing, and
-/// each such write reads the ledger.
+/// A freed row is offered only to members co take accepts. Breaks: drop `take_refusal`, and an architect and a member of
+/// another harness are offered a developer's row; read the recent asks on a write that frees nothing, and each such write
+/// reads the ledger.
 #[test]
 fn a_freed_row_goes_to_the_members_co_take_accepts() -> Outcome {
     let desk = Desk::open()?;

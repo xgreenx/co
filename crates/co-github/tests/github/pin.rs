@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use co_fixtures::github::Repo;
 use co_fixtures::{Prepared, Suite};
-use co_github::{Gh, GitHub, PinState};
+use co_github::{Git, GitReads, PinState};
+
+use crate::sha;
 
 /// A clone whose HEAD is one commit ahead of origin's main, beside a second clone, `other`, at origin's main.
 struct MergedPin {
@@ -49,8 +51,8 @@ impl MergedPin {
     }
 
     fn state(&self, commit: &str) -> PinState {
-        Gh::new("gh", "git")
-            .pin_state(&self.clone, commit)
+        Git::new("git")
+            .pin_state(&self.clone, &sha(commit))
             .expect("a pin state")
     }
 }

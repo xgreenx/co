@@ -132,6 +132,28 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
     Ok(())
 }
 
+/// Break: hold an end against the machine's day, and the one that ends on the store's day is over too.
+#[test]
+fn a_decision_ends_by_the_day_the_store_tells() -> Outcome {
+    let desk = Desk::open()?;
+    let until = |day: &str| {
+        format!(
+            r#"{{"level": {{"task": {{"task": "{}", "rows": []}}}}, "ends": {{"on": "{day}"}}}}"#,
+            desk.task
+        )
+    };
+    desk.decided(&[
+        ("P-0001", "the lock is brass", Some(&until("2026-12-16"))),
+        ("P-0002", "the door is open", Some(&until("2026-12-17"))),
+    ])?;
+    let projects = desk.co("manager").build.projects()?;
+    assert_eq!(
+        holding_counts(desk.store(), &projects)?,
+        BTreeMap::from([(desk.task.clone(), 1)])
+    );
+    Ok(())
+}
+
 /// Break: let the log's error through, and one damaged line refuses every plan write and every brief.
 #[test]
 fn a_log_that_does_not_read_stops_no_plan_write_and_no_brief() -> Outcome {

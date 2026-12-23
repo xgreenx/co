@@ -3,7 +3,6 @@
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::LazyLock;
 
 use co_core::{Approvals, Build, Config};
@@ -44,26 +43,13 @@ pub(crate) struct Repo<'a>(pub(crate) &'a Path);
 impl Repo<'_> {
     /// git's trimmed standard output; a failing git fails the test.
     pub(crate) fn git(&self, args: &[&str]) -> Outcome<String> {
-        let done = Command::new("git").arg("-C").arg(self.0).args(args).output()?;
-        if !done.status.success() {
-            return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&done.stderr)).into());
-        }
-        Ok(String::from_utf8(done.stdout)?.trim().to_owned())
+        Ok(self.0.git(args)?.trim().to_owned())
     }
 
     /// Everything committed; the new commit.
     pub(crate) fn commit_all(&self, message: &str) -> Outcome<String> {
         self.git(&["add", "-A"])?;
-        self.git(&[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "-q",
-            "-m",
-            message,
-        ])?;
+        self.git(&["commit", "-q", "-m", message])?;
         self.git(&["rev-parse", "HEAD"])
     }
 }

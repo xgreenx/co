@@ -3,19 +3,17 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::process::Command;
-use std::thread;
 
-use co_core::Home;
-use co_core::daemon::{Reply, StoreId};
+use co_core::daemon::Request;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_messages::queue::Item;
 use co_store::rank::{Kind, Ranks};
 use co_store::task::Tasks;
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// A second repo the staffed task does not hold.
 const SECOND: &str = "acme/infra";
@@ -61,19 +59,11 @@ impl Case {
 
     /// A daemon at the store's socket that names an empty queue to every caller, for as long as the test runs.
     fn daemon(&self) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        let reply = serde_json::to_string(&Reply::Answer(Vec::<Item>::new())).expect("a reply");
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_ok() {
-                    (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
-                }
-            }
-        });
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
     }
 
     /// The ids of the tasks `names` names, first to last.

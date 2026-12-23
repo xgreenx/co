@@ -207,6 +207,7 @@ fn recipient(name: &str, rang: bool) -> Recipient {
         name: MemberName(name.to_owned()),
         session: session(&format!("local_{name}")),
         rang,
+        due: None,
         deaf: None,
     }
 }
@@ -234,10 +235,14 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
 }
 
 #[test]
-fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_and_whose_session_rang() {
+fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_rang_and_when_another_wakes() {
+    let later = Recipient {
+        due: Some("2026-12-17T16:31:38+00:00".parse().expect("a moment")),
+        ..recipient("dev-4", false)
+    };
     let sent = SentTo {
         id: id("M-74007"),
-        to: vec![recipient("dev-3", true), recipient("dev-4", false)],
+        to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
         passed_over: Vec::new(),
     };
@@ -254,7 +259,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_and_whose_session
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
         ran.out,
-        "sent M-74007 to developer: dev-3, dev-4; rang the session of dev-3\n"
+        "sent M-74007 to developer: dev-3, dev-4; rang the session of dev-3; wakes dev-4 at 16:31:38Z\n"
     );
     assert_eq!(ran.code, ExitCode::SUCCESS);
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -469,13 +474,13 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         )),
         ..recipient("dev-3", false)
     };
-    let paused = Recipient {
-        deaf: Some("paused until 2026-12-18 02:00 UTC: its codex usage limit".to_owned()),
+    let left = Recipient {
+        deaf: Some("off the staff: no member reads it".to_owned()),
         ..recipient("dev-5", false)
     };
     let sent = SentTo {
         id: id("M-74008"),
-        to: vec![stopped, recipient("dev-4", true), paused],
+        to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
         passed_over: Vec::new(),
     };
@@ -495,7 +500,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         format!(
             "sent M-74008 to developer: dev-3, dev-4, dev-5; rang the session of dev-4\
          ; dev-3 was stopped by a person at 20:10 UTC: it hears nothing before {OWNER}'s word\
-         ; dev-5 was paused until 2026-12-18 02:00 UTC: its codex usage limit\n"
+         ; dev-5 was off the staff: no member reads it\n"
         )
     );
 }
@@ -1053,6 +1058,7 @@ fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
         let (cut, one) = Played::take(&first);
         // The daemon's process ends: its socket's file stays until the next one replaces it.
         drop((cut, first));
+        #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
         let second = Played::bind(&path);
         let (stream, two) = Played::take(&second);

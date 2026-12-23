@@ -36,26 +36,15 @@ pub struct StaffRow {
     pub role: String,
     /// When it was hired.
     pub hired: String,
-    /// `working`, `idle`, `headless`, `down`, `paused until …`, or its launcher's state in another harness.
+    /// `working`, `idle`, `headless`, `down`, or its launcher's state in another harness.
     pub state: String,
     /// The messages waiting for it.
     pub unread: usize,
-    /// Its pause.
-    pub paused: Option<Paused>,
     /// When its last wake ended.
     pub woke: Option<String>,
     /// What it never takes and why, a limit each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
-}
-
-/// A standing member's pause: when its plan's window refreshes, and why.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Paused {
-    /// When the window refreshes.
-    pub until: String,
-    /// Why it paused.
-    pub reason: String,
 }
 
 impl StaffList {

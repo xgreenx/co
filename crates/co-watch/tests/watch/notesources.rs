@@ -62,7 +62,7 @@ impl Desk {
                 quote: "waited".into(),
             }),
             source: Source::File {
-                repository: REPO.into(),
+                repository: REPO.parse().expect("a repo"),
                 path: path.into(),
                 quote: QUOTE.into(),
             },
@@ -79,6 +79,7 @@ impl Desk {
             added.note.id,
             Move::Live {
                 topic: None,
+                found: None,
                 text: None,
             },
         )?;
@@ -174,6 +175,7 @@ fn a_note_its_reader_kept_goes_back_only_at_the_next_loss() -> Outcome {
         desk.note,
         Move::Live {
             topic: None,
+            found: None,
             text: None,
         },
     )?;
