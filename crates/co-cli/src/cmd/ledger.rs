@@ -21,7 +21,7 @@ use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
 use co_store::roster::{Directory, Session};
 use co_store::store::Store;
-use co_store::task::Tasks;
+use co_store::task::{TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -123,7 +123,12 @@ pub struct RemindDone {
 }
 
 /// The task files recall reads before meetings, in the order ties keep.
-const TASK_FILES: [&str; 4] = ["intake.md", "plan.md", "discovery.md", "questions.md"];
+const TASK_FILES: [TaskFile; 4] = [
+    TaskFile::Intake,
+    TaskFile::Plan,
+    TaskFile::Discovery,
+    TaskFile::Questions,
+];
 
 /// Python's messages log, which `recall --all` reads before the daemon's mail; nothing writes it now.
 const MESSAGES: &str = "messages";
@@ -294,7 +299,10 @@ impl Office<'_> {
             .collect();
         let mut titles = BTreeMap::new();
         for task in &tasks {
-            titles.insert(task.clone(), Unit::title(task, &self.store.text(task, "status.md")?));
+            titles.insert(
+                task.clone(),
+                Unit::title(task, &self.store.text(task, TaskFile::Status)?),
+            );
         }
         let mut units = match self.decisions_md.is_file() {
             true => Unit::of_decisions_md(
@@ -303,12 +311,12 @@ impl Office<'_> {
             ),
             false => Vec::new(),
         };
-        for (names, task) in [&TASK_FILES[..], &["meetings.md"]]
+        for (names, task) in [&TASK_FILES[..], &[TaskFile::Meetings]]
             .into_iter()
             .flat_map(|names| tasks.iter().map(move |task| (names, task)))
         {
-            for name in names {
-                units.extend(Unit::of_file(task, &titles[task], name, &self.store.text(task, name)?));
+            for &file in names {
+                units.extend(Unit::of_file(task, &titles[task], file, &self.store.text(task, file)?));
             }
         }
         if let Some(mail) = mail {
@@ -337,7 +345,7 @@ impl Office<'_> {
                 };
                 threads.sort();
                 for name in threads {
-                    let text = self.store.text(task, &format!("threads/{name}"))?;
+                    let text = self.store.text_at(&format!("{task}/threads/{name}"))?;
                     units.push(Unit::of_thread(task, &name, &text));
                 }
             }
