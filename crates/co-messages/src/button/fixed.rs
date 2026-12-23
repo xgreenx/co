@@ -3,9 +3,10 @@
 //! it stands is stopped.
 
 use std::collections::BTreeMap;
+use std::iter;
 
 use co_core::{Buttons, Doing, Meaning, Repo, Sha};
-use co_github::{ActionsRun, Asset, Gh, GitHubError, Release, RunEvent};
+use co_github::{ActionsRun, Asset, Gh, GitHubError, Placed, Release};
 
 use crate::button::{Act, Shown, ShownPart};
 
@@ -39,10 +40,15 @@ pub enum FixedError {
     GitHub(#[from] GitHubError),
 }
 
-/// What a read of GitHub says of an act: what more the owner reads, what it does, and what stops it.
+/// What a read of GitHub says of an act.
 struct Found {
+    /// What more the owner reads.
     more: Vec<ShownPart>,
+    /// What it does.
     meaning: Meaning,
+    /// What has it asked twice, whatever it does.
+    doubts: Vec<String>,
+    /// What stops it.
     stops: Vec<String>,
 }
 
@@ -83,15 +89,24 @@ impl Fixed<'_> {
         let Found {
             mut more,
             meaning,
+            doubts,
             stops,
         } = self.found(act)?;
         if !stops.is_empty() {
             return Ok(Look::Stopped(stops));
         }
-        let again = meaning.again().map(str::to_owned);
-        if let Meaning::Once(says) = meaning {
-            more.push(ShownPart::new("What it does", says));
-        }
+        let asked = match &meaning {
+            Meaning::Once(says) if doubts.is_empty() => {
+                more.push(ShownPart::new("What it does", says.as_str()));
+                None
+            }
+            Meaning::Once(says) => Some(says.as_str()),
+            Meaning::Unknown | Meaning::Twice(_) => meaning.again(),
+        };
+        let again = asked.map(|says| {
+            let whole: Vec<&str> = iter::once(says).chain(doubts.iter().map(String::as_str)).collect();
+            whole.join(" ")
+        });
         let shown = Shown::of(act.clone(), more, Vec::new(), again);
         Ok(Look::Ready(Box::new(shown)))
     }
@@ -107,8 +122,11 @@ impl Fixed<'_> {
                 head,
                 inputs,
             } => {
-                let now = self.github.branch_head(repo, branch)?;
-                let moved = (now != *head).then(|| format!("{branch} ends at {now} now, not at {head}."));
+                let stop = match self.github.branch_head(repo, branch)? {
+                    Some(now) if now == *head => None,
+                    Some(now) => Some(format!("{branch} ends at {now} now, not at {head}.")),
+                    None => Some(format!("There is no branch {branch} any more.")),
+                };
                 Ok(Found {
                     more: Vec::new(),
                     meaning: self.buttons.meaning(Doing::StartWorkflow {
@@ -117,7 +135,8 @@ impl Fixed<'_> {
                         branch,
                         inputs,
                     }),
-                    stops: moved.into_iter().collect(),
+                    doubts: Vec::new(),
+                    stops: stop.into_iter().collect(),
                 })
             }
             Act::Rerun { run, attempt, head } => {
@@ -128,7 +147,8 @@ impl Fixed<'_> {
                     stops.push("The run hasn't ended yet.".to_owned());
                 }
                 // GitHub doesn't tell the inputs a run was started with.
-                let told = origin.branch.filter(|_| now.event != RunEvent::WorkflowDispatch);
+                let (branch, doubts) = self.followed(&run.repo, &origin, head)?;
+                let told = branch.filter(|_| !now.event.hides_inputs());
                 let mut more = origin.facts(&now);
                 more.push(ShownPart::new("Ended as", now.state()));
                 Ok(Found {
@@ -140,6 +160,7 @@ impl Fixed<'_> {
                             branch,
                         })
                     }),
+                    doubts,
                     stops,
                 })
             }
@@ -162,9 +183,13 @@ impl Fixed<'_> {
                     }
                     Some(_) => {}
                 }
+                let (branch, mut doubts) = self.followed(&run.repo, &origin, head)?;
+                if now.event.hides_inputs() {
+                    doubts.push("GitHub doesn't tell what the run was started with.".to_owned());
+                }
                 Ok(Found {
                     more: origin.facts(&now),
-                    meaning: origin.branch.map_or(Meaning::Unknown, |branch| {
+                    meaning: branch.map_or(Meaning::Unknown, |branch| {
                         self.buttons.meaning(Doing::ApproveRun {
                             repo: &run.repo,
                             workflow: origin.workflow,
@@ -172,6 +197,7 @@ impl Fixed<'_> {
                             environment,
                         })
                     }),
+                    doubts,
                     stops,
                 })
             }
@@ -187,8 +213,18 @@ impl Fixed<'_> {
                 let draft = self.github.release(repo, *release)?;
                 let tagged = self.github.tag_head(repo, tag)?;
                 let mut stops = Self::redrafted(&draft, tag, *prerelease, text, files);
-                if let Some(now) = tagged.filter(|now| now != head) {
-                    stops.push(format!("The tag {tag} stands at {now}, not at {head}."));
+                match tagged {
+                    Some(now) if now == *head => {}
+                    Some(now) => stops.push(format!("The tag {tag} stands at {now}, not at {head}.")),
+                    // GitHub makes the tag where the draft says, and a branch there moves on.
+                    None => {
+                        let target = draft.target.as_str();
+                        if target != head.as_str() && self.github.branch_head(repo, target)?.as_ref() != Some(head) {
+                            stops.push(format!(
+                                "GitHub would make the tag {tag} at {target}, which is not {head}."
+                            ));
+                        }
+                    }
                 }
                 let becomes = match prerelease {
                     true => "as a pre-release",
@@ -202,10 +238,32 @@ impl Fixed<'_> {
                 Ok(Found {
                     more: title.map(|title| ShownPart::new("Title", title)).into_iter().collect(),
                     meaning: Meaning::Twice(says),
+                    doubts: Vec::new(),
                     stops,
                 })
             }
         }
+    }
+
+    /// The branch of ours whose workflow the run of `origin` at `head` follows, and what a newer commit there has the
+    /// owner asked. None for a fork's, and for a tag, whose name GitHub gives as a branch's.
+    fn followed<'r>(
+        &self,
+        repo: &Repo,
+        origin: &Origin<'r>,
+        head: &Sha,
+    ) -> Result<(Option<&'r str>, Vec<String>), FixedError> {
+        let Some(branch) = origin.branch else {
+            return Ok((None, Vec::new()));
+        };
+        Ok(match self.github.placed(repo, branch, head)? {
+            Placed::Last => (Some(branch), Vec::new()),
+            Placed::Behind(now) => {
+                let doubt = format!("{branch} has moved on to {now}, and this run is of {head}.");
+                (Some(branch), vec![doubt])
+            }
+            Placed::Elsewhere => (None, Vec::new()),
+        })
     }
 
     /// Why a run is no longer the one that was read.

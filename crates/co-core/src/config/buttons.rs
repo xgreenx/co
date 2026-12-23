@@ -25,9 +25,10 @@ pub struct Buttons {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "does", rename_all = "snake_case", deny_unknown_fields)]
 enum Entry {
-    /// A merge or an approval of a pull request that changes `paths`.
+    /// A merge into `branch`, or an approval, of a pull request that changes `paths`.
     Merge {
         repository: Repo,
+        branch: String,
         paths: Globs,
         says: String,
         #[serde(default)]
@@ -72,6 +73,8 @@ pub enum Doing<'a> {
     Merge {
         /// Its repository.
         repo: &'a Repo,
+        /// The branch it goes into.
+        branch: &'a str,
         /// Every path it changes, the old one of a rename too.
         paths: &'a [String],
     },
@@ -157,11 +160,12 @@ impl Entry {
             (
                 Entry::Merge {
                     repository,
+                    branch: base,
                     paths: held,
                     ..
                 },
-                Doing::Merge { repo, paths },
-            ) => repository == repo && paths.iter().any(|path| held.holds(path)),
+                Doing::Merge { repo, branch, paths },
+            ) => repository == repo && base == branch && paths.iter().any(|path| held.holds(path)),
             (
                 Entry::StartWorkflow {
                     repository,
@@ -218,6 +222,13 @@ impl Doing<'_> {
     /// Whether one of its parts names mainnet.
     fn on_mainnet(self) -> bool {
         let named = |text: &str| text.to_lowercase().contains(MAINNET);
+        let (Doing::Merge { repo, branch, .. }
+        | Doing::StartWorkflow { repo, branch, .. }
+        | Doing::Rerun { repo, branch, .. }
+        | Doing::ApproveRun { repo, branch, .. }) = self;
+        if named(repo.as_str()) || named(branch) {
+            return true;
+        }
         match self {
             Doing::Merge { paths, .. } => paths.iter().any(|path| named(path)),
             Doing::StartWorkflow { workflow, inputs, .. } => {
@@ -238,13 +249,14 @@ impl Buttons {
     }
 
     /// What `doing` does: the sentence of each entry that covers it, in the file's order. It is asked twice where one
-    /// of them is, or it names mainnet. A merge with a path that no entry holds is unknown whole.
+    /// of them is, or it or a sentence names mainnet. A merge with a path that no entry holds is unknown whole.
     pub fn meaning(&self, doing: Doing<'_>) -> Meaning {
         let entries: Vec<&Entry> = self.acts.iter().filter(|entry| entry.covers(doing)).collect();
         let whole = match doing {
-            Doing::Merge { repo, paths } => paths.iter().all(|path| {
+            Doing::Merge { repo, branch, paths } => paths.iter().all(|path| {
                 let path = Doing::Merge {
                     repo,
+                    branch,
                     paths: slice::from_ref(path),
                 };
                 entries.iter().any(|entry| entry.covers(path))
@@ -261,7 +273,8 @@ impl Buttons {
             }
         }
         let says = says.join(" ");
-        match doing.on_mainnet() || entries.iter().any(|entry| !entry.once()) {
+        let mainnet = doing.on_mainnet() || says.to_lowercase().contains(MAINNET);
+        match mainnet || entries.iter().any(|entry| !entry.once()) {
             true => Meaning::Twice(says),
             false => Meaning::Once(says),
         }

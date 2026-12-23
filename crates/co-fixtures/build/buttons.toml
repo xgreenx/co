@@ -3,6 +3,7 @@
 [[act]]
 does = "merge"
 repository = "acme/site"
+branch = "main"
 paths = ["**"]
 says = "The site's next release has this change."
 once = true
@@ -10,6 +11,7 @@ once = true
 [[act]]
 does = "merge"
 repository = "acme/deployment"
+branch = "main"
 paths = ["testnet/**"]
 says = "Testnet runs this a few minutes later."
 once = true
@@ -17,6 +19,7 @@ once = true
 [[act]]
 does = "merge"
 repository = "acme/deployment"
+branch = "main"
 paths = ["mainnet/**"]
 says = "Mainnet runs this a few minutes later."
 
