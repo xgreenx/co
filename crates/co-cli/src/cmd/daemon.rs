@@ -56,6 +56,7 @@ use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
+use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
@@ -176,6 +177,8 @@ pub struct Started {
     writer: Writer,
     /// The watcher's timed duties, the company's daemon's alone.
     duties: Option<Running>,
+    /// What counts the changes no message tells of.
+    moves: Moves,
     /// The judgements of members' stops, whose transcript reads it saves to `reads` as it ends.
     hearing: Arc<StoreHearing>,
     reads: PathBuf,
@@ -198,6 +201,7 @@ impl Started {
             socket,
             writer,
             duties,
+            moves,
             hearing,
             reads,
             tally,
@@ -260,6 +264,7 @@ impl Started {
             );
         }
         drop(duties);
+        drop(moves);
         drop(writer);
         served
     }
@@ -357,10 +362,12 @@ impl Daemon {
         let kept = Arc::new(KeptStaff::of(self.store.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
-        let screens = self.screens(Arc::clone(&kept));
+        let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
         let duties = self.duties(&room, kept, screens, &tally, routes.begun())?;
+        let moves = Moves::start(Arc::clone(&room), self.sources()?)
+            .map_err(|e| Refusal::new(format!("co daemon: what follows the company's changes: {e}")))?;
         let listener = self.listener()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -374,6 +381,7 @@ impl Daemon {
             socket: self.socket(),
             writer,
             duties,
+            moves,
             hearing: routes.hearing(),
             reads: self.reads(),
             tally,
@@ -557,6 +565,16 @@ impl Daemon {
         })
     }
 
+    /// Where the changes no message tells of show.
+    fn sources(&self) -> Result<Sources, Refusal> {
+        let journal = self.store.journal();
+        Ok(Sources {
+            journal: journal.map_err(|e| Refusal::new(format!("co daemon: the store's journal: {e}")))?,
+            list: Build::at(self.main.join(BUILD)).page_file(),
+            sessions: SessionRecords(self.home.claude_sessions()),
+        })
+    }
+
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
@@ -686,10 +704,10 @@ impl Daemon {
     }
 
     /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.
-    fn screens(&self, staff: Arc<KeptStaff>) -> Arc<StoreScreens> {
+    fn screens(&self, staff: Arc<KeptStaff>, room: Arc<Room>) -> Arc<StoreScreens> {
         let build = Build::at(self.main.join(BUILD));
         let approvals = self.config.approvals.clone();
-        Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone()))
+        Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone(), room))
     }
 
     /// GitHub through the main checkout's real `gh` and `git`, past the shims.

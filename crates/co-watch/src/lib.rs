@@ -22,6 +22,7 @@ pub mod duty;
 pub mod event;
 pub mod hook;
 pub mod kernel;
+pub mod moves;
 pub mod next;
 pub mod notesources;
 pub mod pace;
