@@ -10,7 +10,7 @@ use co_core::{Decision, Home, Verdict};
 use co_fixtures::github::{Asked, FakeGitHub, REPO, Repo, TRUNK};
 use co_fixtures::tasks::URL;
 use co_github::carry::{FRESH, KEPT_COMPARES};
-use co_github::{Carry, Compare, FileDiff, GitHubError, Known, Lines};
+use co_github::{Carry, CarryError, Compare, FileDiff, GitHubError, Known, Lines};
 use tempfile::TempDir;
 
 use crate::{repo, sha};
@@ -128,11 +128,17 @@ impl Case {
     }
 
     fn carried(&self, sha: &str) -> Vec<String> {
+        self.heads(sha).expect("GitHub answers")
+    }
+
+    fn heads(&self, sha: &str) -> Result<Vec<String>, CarryError> {
         Carry::new(&self.github, self.known(), Carry::monotonic()).heads(URL, sha)
     }
 
     fn kept(&self, sha: &str, verdict: &Verdict) -> bool {
-        Carry::new(&self.github, self.known(), Carry::monotonic()).kept(URL, sha, verdict)
+        Carry::new(&self.github, self.known(), Carry::monotonic())
+            .kept(URL, sha, verdict)
+            .expect("GitHub answers")
     }
 }
 
@@ -260,7 +266,7 @@ mod carries {
         let b2 = case.merge_base(&[]);
         case.head(&b2);
         case.github.fail_after = Some(7);
-        assert_eq!(case.carried(&b2), Vec::<String>::new());
+        case.heads(&b2).expect_err("the read for the second link failed");
         assert!(case.github.reads() > 7);
     }
 }
@@ -542,11 +548,11 @@ fn a_read_that_failed_is_asked_again_after_a_minute() {
     let clock = Cell::new(Duration::ZERO);
     let sha = "d".repeat(40);
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.heads(URL, &sha);
-    carry.heads(URL, &sha);
+    carry.heads(URL, &sha).expect_err("the read failed");
+    carry.heads(URL, &sha).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha.clone())), 1);
     clock.set(FRESH);
-    carry.heads(URL, &sha);
+    carry.heads(URL, &sha).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha)), 2);
 }
 
@@ -560,15 +566,15 @@ fn a_held_carry_reuses_an_answer_past_a_minute() {
     let clock = Cell::new(Duration::ZERO);
     let (sha, other) = ("d".repeat(40), "e".repeat(40));
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.heads(URL, &sha);
+    carry.heads(URL, &sha).expect_err("the read failed");
     carry.hold(true);
     clock.set(FRESH * 2);
-    carry.heads(URL, &sha);
-    carry.heads(URL, &other);
+    carry.heads(URL, &sha).expect_err("the read failed");
+    carry.heads(URL, &other).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha.clone())), 1);
     assert_eq!(github.count(&Asked::Parents(other)), 1);
     carry.hold(false);
-    carry.heads(URL, &sha);
+    carry.heads(URL, &sha).expect_err("the read failed");
     assert_eq!(github.count(&Asked::Parents(sha)), 2);
 }
 
@@ -583,13 +589,13 @@ fn a_held_carry_reuses_the_pr_s_base_past_a_minute() {
     let given = verdict(&given, Some(&tip));
     let clock = Cell::new(Duration::ZERO);
     let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
-    carry.kept(URL, &sha, &given);
+    carry.kept(URL, &sha, &given).expect("GitHub answers");
     carry.hold(true);
     clock.set(FRESH * 2);
-    carry.kept(URL, &sha, &given);
+    carry.kept(URL, &sha, &given).expect("GitHub answers");
     assert_eq!(github.pulls(), 1);
     carry.hold(false);
-    carry.kept(URL, &sha, &given);
+    carry.kept(URL, &sha, &given).expect("GitHub answers");
     assert_eq!(github.pulls(), 2);
 }
 
@@ -738,7 +744,9 @@ mod known {
         let (case, a, _, b) = merged("a_cache_it_cannot_read_or_write_carries_as_before");
         let blocked = case.cache.path().join("a file");
         fs::write(&blocked, "").expect("a file");
-        let carried = Carry::new(&case.github, Known::new(&blocked), Carry::monotonic()).heads(URL, &b);
+        let carried = Carry::new(&case.github, Known::new(&blocked), Carry::monotonic())
+            .heads(URL, &b)
+            .expect("GitHub answers");
         assert_eq!(carried, vec![a]);
     }
 
@@ -774,7 +782,8 @@ mod no_carry {
     #[test]
     fn carries_no_head_and_keeps_no_verdict() {
         let url = "https://github.com/acme/site/pull/1";
-        assert!(NoCarry.heads(url, "b").is_empty());
-        assert!(!NoCarry.kept(url, "b", &verdict("a", Some("m"))));
+        let Ok(heads) = NoCarry.heads(url, "b");
+        let Ok(kept) = NoCarry.kept(url, "b", &verdict("a", Some("m")));
+        assert!(heads.is_empty() && !kept);
     }
 }

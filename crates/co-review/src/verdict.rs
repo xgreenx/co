@@ -187,15 +187,19 @@ impl Company<'_> {
 
     /// Python's `Store.warm`: asks the carry, before the store lock, what a verdict on the PR at `url` at `sha` asks it
     /// under the lock: the PR's turn, which `status.md` shows, and its ballots at `sha`. The carry reads GitHub here,
-    /// and the write reuses its answers (`Carries::hold`), so no other co command waits on GitHub. A task that does
-    /// not read asks nothing: the write refuses it.
+    /// and the write reuses its answers, a failure among them (`Carries::hold`), so no other co command waits on
+    /// GitHub. A failure stops no verdict: only one that rests on an earlier verdict is refused. A task that does not
+    /// read asks nothing: the write refuses it.
     fn warm(&mut self, task_id: &str, url: &str, sha: Option<&str>) {
         let Ok(task) = self.store.load(task_id) else {
             return;
         };
         let mut turns = task.turns(self.carry.as_mut());
-        turns.turn(url);
-        turns.ballots(url, sha, None);
+        // Each is asked though the other failed, or the write would ask it under the lock.
+        let read = [turns.turn(url).map(drop), turns.ballots(url, sha, None).map(drop)];
+        for error in read.into_iter().filter_map(Result::err) {
+            tracing::warn!(%error, "co_review::Company::warm: the verdict is written without the PR's turn");
+        }
     }
 
     /// [`Company::verdict`] under the store lock, once the asked fields read: `decision` is the asked one or the typed
@@ -296,7 +300,7 @@ impl Company<'_> {
             let sha = sha.unwrap_or_default();
             seated = task
                 .turns(self.carry.as_mut())
-                .overruled(&key, sha, &member, &role)
+                .overruled(&key, sha, &member, &role)?
                 .is_none();
         }
         let mut text = asked.text.map(str::to_owned);

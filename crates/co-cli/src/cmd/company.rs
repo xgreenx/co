@@ -36,7 +36,7 @@ use co_review::verdict::Judgment;
 use co_staff::card::RECENT_ASK;
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
-use co_store::task::{Carries, Entry, NoCarry, Step, Task, Tasks};
+use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
 use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -302,6 +302,11 @@ impl Command for ForwardArgs {
                 let dated = planned.dated(today);
                 out.print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                 if file == HandFile::Plan && !diff.is_empty() {
+                    let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
+                    let task = store.load(&id).map_err(|e| unread(&e))?;
+                    let roster = Roster::of(store).map_err(|e| unread(&e))?;
+                    let undone = planned.undone(&task, &roster);
+                    out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let post = Post { place };
                     post.brief_changed(&co, &id, &planned, out)?;
                     post.offer_freed(&co, &id, &planned, None, out);
@@ -599,7 +604,7 @@ impl VerdictArgs {
             _ => None,
         };
         let mut co = Company {
-            carry: place.carry(github)?,
+            carry: Box::new(place.carry(github)?),
             ..place.acting(store)?
         };
         let task = co.verdict(&Judgment {
@@ -643,19 +648,10 @@ impl VerdictArgs {
                 format!("the answer to the ask for a review of {pr}"),
             );
         }
-        let carry = co.carry.as_mut();
-        let told = match written.send_back(carry)? {
-            Some((to, text)) => match post.tell(&to, text, Kind::Prompt, out) {
-                Ok(()) => vec![to],
-                Err(e) => {
-                    // The developer finds the findings in the thread, which `co next` names.
-                    Post::landed(Err(e), format!("the message to {to} that changes are asked"));
-                    Vec::new()
-                }
-            },
-            None => written.tell_leads(carry, &post, out)?,
-        };
-        written.notify(carry, &told, out)
+        // The verdict is recorded: what fails from here on is only said, so nobody gives it a second time.
+        let round = written.round(co.carry.as_mut(), &post, out);
+        Post::landed(round, format!("telling whose move {subject} is"));
+        Ok(())
     }
 }
 
@@ -770,7 +766,7 @@ impl Command for PrArgs {
         let github = place.github()?;
         let cwd = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let mut co = Company {
-            carry: place.carry(&github)?,
+            carry: Box::new(place.carry(&github)?),
             ..place.acting(place.store(&checked)?)?
         };
         self.act(&mut co, Post { place }, &github, &cwd, &mut *ctx.out)?;
@@ -930,7 +926,7 @@ impl crate::Company<'_> {
             build: self.build(),
             store,
             session: self.session()?.clone(),
-            carry: Box::new(NoCarry),
+            carry: Box::new(None::<Carry<'_>>),
         })
     }
 
@@ -955,10 +951,10 @@ impl crate::Company<'_> {
 
     /// Which earlier verdicts count at a PR's commit for the turns and notices: those a merge of its base
     /// carried, as `github` tells them and the gate counts them; none on a `COMPANY_TASKS` folder.
-    pub(crate) fn carry<'g>(&self, github: &'g impl GitHub) -> Result<Box<dyn Carries + 'g>, Refusal> {
+    pub(crate) fn carry<'g>(&self, github: &'g impl GitHub) -> Result<Option<Carry<'g>>, Refusal> {
         Ok(match self.var(crate::COMPANY_TASKS) {
-            Some(_) => Box::new(NoCarry),
-            None => Box::new(Carry::new(github, Known::home(self.home()?), Carry::monotonic())),
+            Some(_) => None,
+            None => Some(Carry::new(github, Known::home(self.home()?), Carry::monotonic())),
         })
     }
 }
@@ -1360,11 +1356,33 @@ impl Written<'_> {
         Task::fold(&self.task.id, self.task.events[..index].to_vec()).map_err(|e| Refusal::new(e.to_string()))
     }
 
+    /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
+    /// approvals are in; then prints whom the writer wakes.
+    fn round(
+        &self,
+        carry: &mut dyn Carries<Error = CarryError>,
+        post: &Post<'_, '_>,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        let told = match self.send_back(carry)? {
+            Some((to, text)) => match post.tell(&to, text, Kind::Prompt, out) {
+                Ok(()) => vec![to],
+                Err(e) => {
+                    // The developer finds the findings in the thread, which `co next` names.
+                    Post::landed(Err(e), format!("the message to {to} that changes are asked"));
+                    Vec::new()
+                }
+            },
+            None => self.tell_leads(carry, post, out)?,
+        };
+        self.notify(carry, &told, out)
+    }
+
     /// Once every seat has answered the head, the PR's developer and the prompt naming the PR, the head,
     /// each reviewer that asked for changes there and the thread, so no reviewer sends its findings itself: on
     /// another member's `changes` with no seat left to answer, or on the answer that left none while a `changes`
     /// stands. None while the team lead's approve at the head rules on them, and for the author's own verdict.
-    fn send_back(&self, carry: &mut dyn Carries) -> Result<Option<(String, String)>, Refusal> {
+    fn send_back(&self, carry: &mut dyn Carries<Error = CarryError>) -> Result<Option<(String, String)>, Refusal> {
         let (task, url) = (self.task, self.url);
         let Some(index) = task.events.iter().rposition(|e| matches!(e.body, Body::Verdict(_))) else {
             return Ok(None);
@@ -1374,21 +1392,21 @@ impl Written<'_> {
             return Ok(None);
         };
         let writer = task.member_id(&event.session);
-        if task.self_reviewer(url) == Some(writer) || !task.turns(carry).unanswered(url).is_empty() {
+        if task.self_reviewer(url) == Some(writer) || !task.turns(carry).unanswered(url)?.is_empty() {
             return Ok(None);
         }
-        if verdict.decision != Decision::Changes && self.before(index)?.turns(carry).unanswered(url).is_empty() {
+        if verdict.decision != Decision::Changes && self.before(index)?.turns(carry).unanswered(url)?.is_empty() {
             return Ok(None);
         }
         let entries = task.thread(url);
         let sha = Task::head(&entries);
         let mut turns = task.turns(carry);
-        let lead = turns.reviews(url, sha).get(TEAM_LEAD).map(|lead| lead.decision);
+        let lead = turns.reviews(url, sha)?.get(TEAM_LEAD).map(|lead| lead.decision);
         if lead == Some(Decision::Approve) {
             return Ok(None);
         }
-        let ballots = turns.ballots(url, sha, None);
-        let objecting = turns.objectors(url, sha, None);
+        let ballots = turns.ballots(url, sha, None)?;
+        let objecting = turns.objectors(url, sha, None)?;
         let Some(to) = task.developer(url, &self.roster.fired) else {
             return Ok(None);
         };
@@ -1459,7 +1477,7 @@ impl Written<'_> {
     /// nothing happened on it for a while.
     fn tell_leads(
         &self,
-        carry: &mut dyn Carries,
+        carry: &mut dyn Carries<Error = CarryError>,
         post: &Post<'_, '_>,
         out: &mut dyn Write,
     ) -> Result<Vec<String>, Refusal> {
@@ -1473,15 +1491,15 @@ impl Written<'_> {
             .iter()
             .position(|event| std::ptr::eq(event, last.event))
             .unwrap_or(task.events.len());
-        if !task.turns(carry).complete(url) || self.before(index)?.turns(carry).complete(url) {
+        if !task.turns(carry).complete(url)? || self.before(index)?.turns(carry).complete(url)? {
             return Ok(Vec::new());
         }
         let mut turns = task.turns(carry);
-        let sha = turns.turn(url).and_then(|turn| turn.sha).unwrap_or_default();
+        let sha = turns.turn(url)?.and_then(|turn| turn.sha).unwrap_or_default();
         let short: String = sha.chars().take(7).collect();
         let writer = task.member_id(&last.event.session);
         let mut told = Vec::new();
-        let leads = turns.leads(url).into_iter();
+        let leads = turns.leads(url)?.into_iter();
         for member in leads.filter(|member| *member != writer && !self.roster.fired.contains(*member)) {
             let unseen = self.unseen(&entries, member);
             let text = format!(
@@ -1504,9 +1522,14 @@ impl Written<'_> {
     /// Whom the writer wakes with one SendMessage, and the words; the thread is the record. A standing team
     /// lead the turn names is on no task, so its staff name labels it. A PR merged or closed wakes no one. `told` were
     /// messaged already.
-    fn notify(&self, carry: &mut dyn Carries, told: &[String], out: &mut dyn Write) -> Result<(), Refusal> {
+    fn notify(
+        &self,
+        carry: &mut dyn Carries<Error = CarryError>,
+        told: &[String],
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
         let (task, url) = (self.task, self.url);
-        let Some(turn) = task.turns(carry).turn(url) else {
+        let Some(turn) = task.turns(carry).turn(url)? else {
             return Ok(());
         };
         let settled = task.settled.contains_key(url);

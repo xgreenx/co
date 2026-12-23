@@ -16,7 +16,7 @@ pub use wait::{Timeout, Wait};
 use crate::Company;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{AskedMethod, Build, CompanySession, Env, Home, Refusal, Repo, System};
+use co_core::{Build, CompanySession, Env, Home, MergeTable, Refusal, System};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_staff::wake::CLAUDE_CHILD;
@@ -65,11 +65,11 @@ impl Command for MsgArgs {
                 let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
                 let company = &ctx.company;
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
-                let method = |repo: &Repo| company.config().map(|config| config.approvals.merge.method_of(repo));
+                let merges = || company.config().map(|config| config.approvals.merge.clone());
                 let filtered = company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered();
-                desk.run(msg, &github, &method, filtered, &mut *ctx.out)
+                desk.run(msg, &github, &merges, filtered, &mut *ctx.out)
             }
-            MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(),
+            MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
         }
     }
 }
@@ -133,13 +133,13 @@ impl Desk {
         Ok(Socket::of(&StoreId::of(&self.tasks)?, kind)?)
     }
 
-    /// Runs `msg` against the store's daemon, with the GitHub `github` opens and the merge method `method` names where it
+    /// Runs `msg` against the store's daemon, with the GitHub `github` opens and the merge table `merges` reads where it
     /// needs them, printing to `out`. `filtered` as [`Mail::filtered`] says.
     pub fn run(
         &self,
         msg: Msg,
         github: &Opener<'_>,
-        method: &Methods<'_>,
+        merges: &Merges<'_>,
         filtered: bool,
         out: &mut dyn Write,
     ) -> Result<ExitCode, Refusal> {
@@ -147,7 +147,7 @@ impl Desk {
         msg.run(&mut Mail {
             daemon: &daemon,
             github,
-            method,
+            merges,
             home: &self.home,
             session: &self.session,
             filtered,
@@ -188,17 +188,17 @@ pub enum Msg {
 /// Opens GitHub for a command that reads it.
 pub type Opener<'a> = dyn Fn() -> Result<Box<dyn GitHub>, Refusal> + 'a;
 
-/// How a repository's pull requests merge by approvals.toml, read only where a subcommand needs it.
-pub type Methods<'a> = dyn Fn(&Repo) -> Result<AskedMethod, Refusal> + 'a;
+/// Reads how each repository merges from approvals.toml, only where a subcommand needs it.
+pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {
     /// The co daemon.
     pub daemon: &'a dyn Daemon,
-    /// Opens GitHub, which a merge line reads for the main commit its head was tested on.
+    /// Opens GitHub, which a merge line reads for the main commit its head was tested on and the files it changes.
     pub github: &'a Opener<'a>,
-    /// Names the merge method a merge line quotes.
-    pub method: &'a Methods<'a>,
+    /// Reads the merge method a merge line quotes and the test runs it should name.
+    pub merges: &'a Merges<'a>,
     /// The member's home: its co command and its wait's record.
     pub home: &'a Home,
     /// The caller's session.

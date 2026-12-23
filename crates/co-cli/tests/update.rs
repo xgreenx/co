@@ -1782,7 +1782,8 @@ fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words
         .prefix("co")
         .tempdir_in("/tmp")
         .expect("a home");
-    let daemon = Daemon::at(Home::at(home.path()), Some(store.root().to_owned())).expect("a daemon");
+    let daemon =
+        Daemon::at(&Build::compiled(), Home::at(home.path()), Some(store.root().to_owned())).expect("a daemon");
     let socket = Socket::at(daemon.socket()).expect("its socket");
     let started = daemon.start().expect("started");
     let unwound = Unwound::hold().expect("the signals are held");

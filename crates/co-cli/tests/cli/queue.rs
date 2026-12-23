@@ -75,7 +75,11 @@ fn co_queue_json_reads_back_as_the_queue() {
         }],
         unheld: 0,
     };
-    assert_eq!(read, Queue { lines: vec![line] });
+    let queue = Queue {
+        lines: vec![line],
+        unread: Vec::new(),
+    };
+    assert_eq!(read, queue);
     assert!(ran.out.ends_with("}\n"), "{}", ran.out);
 }
 

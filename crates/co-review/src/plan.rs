@@ -367,6 +367,41 @@ impl Planned {
         said
     }
 
+    /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more
+    /// than `done` or `dropped`, and a member of `roster` it newly gives as an owner who is not on `task`, whom no
+    /// brief reaches.
+    pub fn undone(&self, task: &Task, roster: &Roster) -> Vec<String> {
+        if self.file != HandFile::Plan {
+            return Vec::new();
+        }
+        let (added, before) = (self.added(), Plan::from(self.before.as_str()).rows());
+        let mut said = Vec::new();
+        for row in Plan::from(self.after.as_str()).open_rows() {
+            if !added.contains(&row.line) {
+                continue;
+            }
+            let id = row.id();
+            let held = |same: &dyn Fn(&Row) -> bool| before.iter().any(|old| old.id() == id && same(old));
+            if row.half_closed() && !held(&|old| old.state == row.state) {
+                said.push(format!(
+                    "{id} stays open: write its state as `done` or `dropped` alone, and the rest into its text"
+                ));
+            }
+            let off_task = roster.members().iter().filter(|member| {
+                row.owned_by(&member.name)
+                    && !task.members.contains_key(&member.session)
+                    && !held(&|old| old.owned_by(&member.name))
+            });
+            said.extend(off_task.map(|Member { name, .. }| {
+                format!(
+                    "{id} names {name}, who is not on the task, so no brief reaches them: write `free (<role>)` for a take, or \
+                     ask the manager to `co assign` them"
+                )
+            }));
+        }
+        said
+    }
+
     /// The lines the write added or changed, trimmed.
     pub fn added(&self) -> BTreeSet<String> {
         let diff = self.diff();

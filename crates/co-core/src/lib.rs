@@ -18,6 +18,7 @@ mod ids;
 mod json;
 mod launchd;
 mod lenient;
+mod okapi;
 mod plan;
 mod process;
 mod realpath;
@@ -54,6 +55,7 @@ pub use ids::{CompanySession, IdError, MemberName, TaskId};
 pub use json::PythonJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
+pub use okapi::Okapi;
 pub use plan::{Plan, Row};
 pub use process::{
     Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HoldError, LauncherRecord, LauncherRoots,
