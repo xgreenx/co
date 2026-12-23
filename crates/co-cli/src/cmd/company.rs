@@ -87,7 +87,7 @@ pub enum ForwardArgs {
         #[arg(long)]
         reviews: Option<String>,
     },
-    /// Take an open plan row whose owner cell reads `free (<your role>)`.
+    /// Take an open plan row whose owner cell reads `free (<your role>)`. Your open asks never hold it.
     Take {
         /// The task.
         id: TaskId,
@@ -186,9 +186,11 @@ impl Command for CompanyArgs {
 
     fn passes(&self, item: &Item, company: &crate::Company<'_>) -> bool {
         match self {
+            CompanyArgs::Forward(args) => args.passes(item, company),
             CompanyArgs::Verdict(args) => args.passes(item, company),
             CompanyArgs::Pr(args) => args.passes(item, company),
-            _ => false,
+            CompanyArgs::Block(args) => args.passes(item, company),
+            CompanyArgs::Resolve(args) => args.passes(item, company),
         }
     }
 
@@ -206,6 +208,12 @@ impl Command for CompanyArgs {
 impl Command for ForwardArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Forward
+    }
+
+    /// An unanswered ask, to `take`: a free row waits for no answer its taker owes. What the taker has not read still
+    /// holds it, since that may be about the row.
+    fn passes(&self, item: &Item, _company: &crate::Company<'_>) -> bool {
+        matches!((self, item), (ForwardArgs::Take { .. }, Item::Ask { .. }))
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
