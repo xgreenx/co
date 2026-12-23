@@ -11,6 +11,7 @@ mod prose;
 mod public;
 mod text;
 mod timeout;
+mod upload;
 mod verbs;
 
 use std::io;

@@ -70,6 +70,7 @@ fn an_alias_fills_as_gh_fills_it() {
         ("pr $1", &["view --web", "9"], &["pr", "view", "--web", "9"]),
         ("pr 'a b'", &["c d"], &["pr", "a b", "c d"]),
         ("pr $1 $1", &["a"], &["pr", "a", "a"]),
+        ("pr view $1 # -R o/r", &["9"], &["pr", "view", "9"]),
     ] {
         assert_eq!(alias(text, args).expect("expanded"), words(expected), "{text}");
     }

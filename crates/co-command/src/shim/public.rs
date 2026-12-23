@@ -2,13 +2,14 @@
 //! its words and files before gh does, and any name, id or credential it finds stops the call. A search that cannot
 //! run stops it too.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Seek};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{Build, Command, CommandRunner, Repo, RepoError, System};
 
+use super::upload::{Content, Upload};
 use super::{GhCall, Shim, ShimError, Source, TIMEOUT};
 use crate::args::{API_VALUED, Flag};
 
@@ -31,81 +32,22 @@ const VALUED: &str = "abtncBHlpAqRT";
 
 /// The words of a gh call that gh may send, and the files and standard input it reads them from.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Sent<'a> {
+struct Sent {
     /// Every argument but a file's name.
     words: Vec<String>,
     /// What the call reads.
     files: Vec<Source>,
-    /// The words of a release, each of which may be a file it uploads.
-    uploads: Vec<Upload<'a>>,
 }
 
-/// A word of `gh release create` or `upload`, which may be a file it uploads: `file` or `file#label`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Upload<'a>(&'a str);
-
-impl<'a> Upload<'a> {
-    /// The words of `call`, a tag and a flag's value among them; none for a call that uploads nothing.
-    pub(crate) fn all(call: GhCall<'a>) -> Vec<Upload<'a>> {
-        if call.command() != Some("release") || !matches!(call.verb(), Some("create" | "new" | "upload")) {
-            return Vec::new();
-        }
-        let words = call.args().iter().filter(|arg| !arg.starts_with('-'));
-        words.map(|word| Upload(word)).collect()
-    }
-
-    /// The file's path.
-    fn file(self) -> &'a str {
-        self.0.split_once('#').map_or(self.0, |(file, _)| file)
-    }
-
-    /// What strangers read of it beside its content: the file's name, and the label after it.
-    fn name(self) -> &'a str {
-        let path = self.file().rfind('/').map_or(0, |slash| slash + 1);
-        &self.0[path..]
-    }
-
-    /// What it holds.
-    fn content(self, shim: &Shim<'_>) -> Content {
-        let Some(path) = shim.regular(self.file()) else {
-            return Content::NoFile;
-        };
-        let mut start = Vec::new();
-        let read = File::open(&path).and_then(|file| file.take(START).read_to_end(&mut start));
-        if read.is_ok() && start.contains(&0) {
-            return Content::NoText;
-        }
-        match fs::read_to_string(path) {
-            Ok(text) => Content::Text(text),
-            Err(_) => Content::NoText,
-        }
-    }
-}
-
-/// How much of a file is read to tell a program or an archive, which holds a zero byte there.
-const START: u64 = 8192;
-
-/// What a word of a release holds as a file.
-enum Content {
-    /// The word names no file.
-    NoFile,
-    /// A text.
-    Text(String),
-    /// Anything else, which no search reads.
-    NoText,
-}
-
-impl<'a> Sent<'a> {
+impl Sent {
     /// What `call` sends.
-    fn of(call: GhCall<'a>) -> Sent<'a> {
+    fn of(call: GhCall<'_>) -> Sent {
         let fields = matches!(call.command(), Some("api" | "workflow"));
-        let mut sent = Sent {
-            uploads: Upload::all(call),
-            ..Sent::default()
-        };
+        let uploads = Upload::in_call(call);
+        let mut sent = Sent::default();
         let mut rest = call.args().iter();
         while let Some(arg) = rest.next() {
-            if !arg.starts_with('-') && !sent.uploads.is_empty() {
+            if !arg.starts_with('-') && uploads {
                 // Searched with the uploads, by the name and label strangers read.
             } else if !arg.starts_with('-') || arg == "-" {
                 sent.words.push(arg.clone());
@@ -123,7 +65,7 @@ impl<'a> Sent<'a> {
 
     /// Takes a flag of `gh api` or `gh workflow run`, its value from `rest` where none is attached. `--input x` and
     /// `-F key=@x` read `x`.
-    fn field<'b>(&mut self, flag: Flag, rest: &mut impl Iterator<Item = &'b String>) {
+    fn field<'a>(&mut self, flag: Flag, rest: &mut impl Iterator<Item = &'a String>) {
         if !API_VALUED.contains(&flag.name.as_str()) {
             self.words.push(flag.name);
             return;
@@ -194,13 +136,13 @@ impl Shim<'_> {
     /// The line on the files `call` uploads where strangers read them and no search does, as they hold no text.
     pub(crate) fn unsearched(&self, call: GhCall<'_>) -> Option<String> {
         let public = self.public?;
-        let mut files = Upload::all(call);
+        let mut files = Upload::all(call, Path::new(self.cwd));
         files.retain(|upload| matches!(upload.content(self), Content::NoText));
         if files.is_empty() {
             return None;
         }
         let repo = call.repo(self.env).or_else(|| self.folder_repo().ok())?;
-        let names: Vec<&str> = files.iter().map(|upload| upload.name()).collect();
+        let names: Vec<&str> = files.iter().map(Upload::name).collect();
         public.takes(&repo, call).then(|| {
             format!(
                 "strangers read {repo}, and what is no text is not searched: {}",
@@ -220,14 +162,10 @@ impl Shim<'_> {
         mut input: Option<File>,
         stdin: &mut impl Read,
     ) -> Result<Option<File>, ShimError> {
-        let Sent {
-            mut words,
-            files,
-            uploads,
-        } = Sent::of(call);
-        for upload in uploads {
+        let Sent { mut words, files } = Sent::of(call);
+        for upload in Upload::all(call, Path::new(self.cwd)) {
             let (name, text) = match upload.content(self) {
-                Content::NoFile => (upload.0, None),
+                Content::NoFile => (upload.word(), None),
                 Content::Text(text) => (upload.name(), Some(text)),
                 Content::NoText => (upload.name(), None),
             };

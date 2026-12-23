@@ -49,6 +49,17 @@ static REPO_ROUTE: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"repos/([\w.
 /// The host and API prefix of a full `gh api` URL.
 static API_PREFIX: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"^https?://[^/]+/(?:api/v3/)?").plain(false));
 
+/// The flags of `gh pr merge` that take no value; `-d`, `-m`, `-r` and `-s` are the short ones.
+const MERGE_BARE: [&str; 7] = [
+    "--admin",
+    "--auto",
+    "--delete-branch",
+    "--disable-auto",
+    "--merge",
+    "--rebase",
+    "--squash",
+];
+
 /// A `$1` in a gh alias.
 static ALIAS_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"\$[0-9]").plain(false));
 
@@ -156,13 +167,20 @@ impl<'a> GhCall<'a> {
         })
     }
 
-    /// Whether a `-R` follows another flag and so may be that flag's value.
+    /// Whether a `-R` in a merge follows a flag whose value it may be.
     pub(crate) fn doubts_repo(self) -> bool {
         self.args.windows(2).any(|pair| {
             let [flag, repo] = pair else {
                 return false;
             };
-            flag.starts_with('-') && !flag.contains('=') && (repo.starts_with("-R") || repo.starts_with("--repo"))
+            let bare = MERGE_BARE.contains(&flag.as_str())
+                || flag
+                    .strip_prefix('-')
+                    .is_some_and(|run| run.chars().all(|c| "dmrs".contains(c)));
+            flag.starts_with('-')
+                && !flag.contains('=')
+                && !bare
+                && (repo.starts_with("-R") || repo.starts_with("--repo"))
         })
     }
 
@@ -340,7 +358,7 @@ impl GhAlias {
         if ALIAS_ARGUMENT.is_match(&text) {
             return Err(ShimError::NoArgument(text));
         }
-        let mut words = Lexer::split(&text).collect::<Result<Vec<String>, LexError>>()?;
+        let mut words = Lexer::commented(&text).collect::<Result<Vec<String>, LexError>>()?;
         words.extend(unnamed);
         Ok(words)
     }

@@ -101,7 +101,8 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
     folder.write("note.md", "a hidden word");
     folder.write("tool.txt", "a hidden tool");
     folder.write("plain.txt", "plain");
-    let calls: [&[&str]; 29] = [
+    folder.write("#tool.txt", "a hidden tool");
+    let calls: [&[&str]; 32] = [
         &["pr", "create", "-R", PUBLIC, "--title", "hidden", "--body", "x"],
         &["pr", "create", "-Rada/co", "--title=hidden"],
         &["pr", "create", "-R", LINK, "-t", "x", "-b", "hidden"],
@@ -132,6 +133,9 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
         &["release", "upload", "v1", "plain.txt", "tool.txt", "-R", PUBLIC],
         &["release", "upload", "v1", "tool.txt#A tool", "-R", PUBLIC],
         &["release", "upload", "v1", "plain.txt#hidden", "-R", PUBLIC],
+        &["release", "upload", "v1", "t*.txt", "-R", PUBLIC],
+        &["release", "upload", "v1", "./[s-u]?ol\\.txt", "-R", PUBLIC],
+        &["release", "upload", "v1", "#tool.txt", "-R", PUBLIC],
         &["release", "create", "hidden", "-R", PUBLIC],
         &[
             "pr",
@@ -182,6 +186,17 @@ fn a_call_that_names_no_repository_is_the_folders() {
     }
 }
 
+/// Break: take a merge's flag without a value for one that a `-R` may be the value of.
+#[test]
+fn a_merge_that_names_another_repository_is_not_searched() {
+    let folder = Folder::new(PUBLIC);
+    for flags in [&["--squash"][..], &["--rebase", "--delete-branch"], &["-sd"]] {
+        let call = [&["pr", "merge", "9"][..], flags, &["-R", "ada/hidden"]].concat();
+        folder.run(&call, "").expect("gh runs");
+    }
+    assert_eq!(folder.searched(), None);
+}
+
 /// Break: search the reads or another repository's writes, whose texts are full of our own names.
 #[test]
 fn reads_and_other_repositories_are_not_searched() {
@@ -219,6 +234,10 @@ fn a_release_s_file_that_is_no_text_is_told_and_sent() {
         ["strangers read ada/co, and what is no text is not searched: tool"]
     );
     assert_eq!(told("ada/other"), [] as [String; 0]);
+    assert_eq!(
+        folder.told(&["release", "upload", "v1", "t*", "/dev/null", "-R", PUBLIC]),
+        ["strangers read ada/co, and what is no text is not searched: tool, null"]
+    );
     folder
         .run(&["release", "upload", "v1", "tool", "-R", PUBLIC], "")
         .expect("gh runs");
