@@ -7,6 +7,7 @@ use std::fmt;
 use std::iter;
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use co_core::shlex::Lexer;
 use regex::{Captures, Regex};
 
@@ -19,21 +20,18 @@ const BEFORE: [&str; 13] = [
 /// The programs that run the command after them, past options of their own.
 const RUNNERS: [&str; 2] = ["nice", "env"];
 /// A heredoc's operator and its end word.
-static HEREDOC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?:^|[^<])<<-?\s*['"]?(\w+)['"]?"#).expect("a valid pattern"));
+static HEREDOC: LazyLock<Regex> = pattern!(r#"(?:^|[^<])<<-?\s*['"]?(\w+)['"]?"#);
 /// Standard error or output sent where the other goes, as in `2>&1`.
-static REDIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d?>&\d").expect("a valid pattern"));
+static REDIRECT: LazyLock<Regex> = pattern!(r"\d?>&\d");
 /// Output and errors sent to one file, as in `&> log`, and a file written over whatever the shell's options say, as in
 /// `>| log`: operators the lexer would split.
-static WHOLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&>|>\|").expect("a valid pattern"));
+static WHOLE: LazyLock<Regex> = pattern!(r"&>|>\|");
 /// A variable set before a program, as in `CI=1 cargo test`.
-static SET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w+=").expect("a valid pattern"));
+static SET: LazyLock<Regex> = pattern!(r"^\w+=");
 /// A variable set on a line, and its value.
-static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|[^\s;&|)]*)"#).expect("a valid pattern")
-});
+static ASSIGNED: LazyLock<Regex> = pattern!(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|[^\s;&|)]*)"#);
 /// A variable read, as `$NAME` or `${NAME}`.
-static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{?(\w+)\}?").expect("a valid pattern"));
+static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
 /// One command of a line.
 #[derive(Debug, PartialEq, Eq)]

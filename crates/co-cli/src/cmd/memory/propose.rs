@@ -225,7 +225,7 @@ impl From<Back> for Refusal {
             Back::Wrong(wrong) => {
                 let mut said = "Nothing is kept yet. Change these lines and send the note again:\n".to_owned();
                 for wrong in wrong {
-                    writeln!(said, "- {wrong}").expect("a string takes every write");
+                    said += &format!("- {wrong}\n");
                 }
                 Refusal::new(said.trim_end())
             }
