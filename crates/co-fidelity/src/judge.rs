@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, Build, Command, CommandRunner, Env, PythonJson, RunError};
+use co_core::{At, Build, Command, CommandRunner, Env, PythonJson, Refusal, RunError};
 use co_store::store::{Store, StoreError};
 use co_store::task::Task;
 use indexmap::IndexMap;
@@ -122,6 +122,12 @@ pub enum JudgeError {
         /// Why main's head did not show it.
         source: RunError,
     },
+}
+
+impl From<JudgeError> for Refusal {
+    fn from(error: JudgeError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// A judge's label on one decision.
