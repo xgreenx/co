@@ -102,6 +102,7 @@ fn publish() -> Act {
         release: 9,
         tag: "v1.4.0".into(),
         head: HEAD.parse().expect("a sha"),
+        title: "Spring".into(),
         prerelease: false,
         text: "Seeds by weight.".into(),
         files: BTreeMap::from([("site.tar.gz".to_owned(), "sha256:aa".to_owned())]),

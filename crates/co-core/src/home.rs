@@ -80,6 +80,11 @@ impl Home {
         self.0.join(".claude").join("projects")
     }
 
+    /// The skills every Claude session of the account can load, one folder each.
+    pub fn claude_skills(&self) -> PathBuf {
+        self.0.join(".claude").join("skills")
+    }
+
     /// The harness members' launchers, one folder each, named by the member: its lock and record.
     pub fn launchers(&self) -> PathBuf {
         self.0.join(".cache").join("co-harness")

@@ -1,6 +1,6 @@
 // The small map: every planet as a dot, and a frame round what is seen now. A press on it goes there.
 
-import { set, svg } from './svg.js'
+import { set, svg } from '../svg.js'
 
 /** @import { camera, Point } from './camera.js' */
 /** @import { Place } from './places.js' */
