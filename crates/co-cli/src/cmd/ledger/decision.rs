@@ -13,13 +13,14 @@ use std::fmt;
 
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::company::OWNER;
-use co_core::daemon::ask;
-use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId};
+use co_core::daemon::{Daemon, ask};
+use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId, WordId};
 use co_github::Carry;
 use co_ledger::Signature;
-use co_ledger::decisions::{self, Decision, Draft, Held, Ledger, Level, Said, WORDS_DECIDE};
+use co_ledger::decisions::{self, Decision, Draft, Held, Ledger, Level, Said, Spoken, WORDS_DECIDE};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
+use co_messages::word::ShowRoute;
 use co_review::company::Company;
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
@@ -64,14 +65,14 @@ pub enum DecisionCommand {
 /// missing it records nothing, and prints
 /// what each asks and the decisions nearest to it.
 #[derive(Debug, Args)]
-#[command(group(ArgGroup::new("words_from").required(true).args(["words", "words_file"])))]
+#[command(group(ArgGroup::new("words_from").required(true).args(["words", "words_file", "word"])))]
 pub struct DecisionAdd {
-    /// When the owner said it: 2026-11-26 or 2026-11-26T23:40Z.
-    #[arg(long)]
-    pub said: Said,
-    /// file:line; a .tasks/ line must quote the words.
-    #[arg(long)]
-    pub source: decisions::Source,
+    /// When the owner said it: 2026-11-26 or 2026-11-26T23:40Z. A --word knows its own time.
+    #[arg(long, required_unless_present = "word", conflicts_with = "word")]
+    pub said: Option<Said>,
+    /// file:line; a .tasks/ line must quote the words. A --word is its own source.
+    #[arg(long, required_unless_present = "word", conflicts_with = "word")]
+    pub source: Option<decisions::Source>,
     /// What was decided, in one line, in the words a re-ask would use.
     #[arg(long)]
     pub settles: String,
@@ -90,6 +91,18 @@ pub struct DecisionAdd {
     /// The owner's words, verbatim, from a file; - reads standard input.
     #[arg(long)]
     pub words_file: Option<BodyFile>,
+    /// The owner's word from the page, W-…: what the owner typed in it, as this Mac's own log holds it.
+    #[arg(long)]
+    pub word: Option<WordId>,
+}
+
+/// The owner's words a decision is recorded with, and where they stand.
+struct Given {
+    said: Said,
+    source: decisions::Source,
+    words: String,
+    /// The word from the page that holds them.
+    word: Option<Spoken>,
 }
 
 /// `co decision fix`.
@@ -156,16 +169,42 @@ impl fmt::Display for Recorded {
 }
 
 impl DecisionAdd {
+    /// The owner's words, as given or as `daemon` holds the word they stand in.
+    fn given(&self, daemon: &dyn Daemon) -> Result<Given, Refusal> {
+        if let Some(id) = &self.word {
+            let word = ask::<ShowRoute>(daemon, id, ANSWER)?;
+            return Ok(Given {
+                said: word.at.into(),
+                source: word.id.into(),
+                words: word.quote()?.to_owned(),
+                word: Some(Spoken {
+                    id: word.id,
+                    sentence: word.sentence,
+                }),
+            });
+        }
+        let words = match (&self.words, &self.words_file) {
+            (Some(words), _) => words.clone(),
+            (None, Some(file)) => file.read()?,
+            (None, None) => return Err(Refusal::new("a decision needs --words, --words-file or --word")),
+        };
+        match (self.said, &self.source) {
+            (Some(said), Some(source)) => Ok(Given {
+                said,
+                source: source.clone(),
+                words,
+                word: None,
+            }),
+            (None, _) | (_, None) => Err(Refusal::new("a decision needs --said and --source, or --word")),
+        }
+    }
+
     /// Records the decision under the store lock, the caller checked as the manager first, and sends each shown note
     /// that rests on the decision it replaces back to its reader; the others nearest to it are named. A line of the
     /// notes log that does not read is logged and keeps no decision out. While an answer is missing it records nothing
     /// and asks.
-    pub fn run(self, office: &Office<'_>) -> Result<Added, LedgerError> {
-        let words = match (&self.words, &self.words_file) {
-            (Some(words), _) => words.clone(),
-            (None, Some(file)) => file.read()?,
-            (None, None) => return Err(Refusal::new("a decision needs --words or --words-file").into()),
-        };
+    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<Added, LedgerError> {
+        let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
         let reach = self.reach.reach(self.task.as_ref())?;
         let projects = office.build.projects()?;
@@ -176,18 +215,19 @@ impl DecisionAdd {
             }
             let answered = reach.is_some() && self.replaces.is_some();
             let draft = Draft {
-                said: self.said,
-                words: words.clone(),
+                said: given.said,
+                words: given.words.clone(),
                 settles: self.settles.clone(),
                 task: self.task.as_ref().map(ToString::to_string),
-                source: self.source.clone(),
+                source: given.source.clone(),
                 supersedes: self.replaces.and_then(Replaces::decision),
                 reach,
+                word: given.word.clone(),
             };
             let checked = draft.checked(&office.config.approvals, &*write)?;
             let ledger = write.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
             if !answered {
-                return Ok(Added::Asked(self.asks(&words, &ledger, office)?));
+                return Ok(Added::Asked(self.asks(&given.words, &ledger, office)?));
             }
             let (decision, line) = ledger.add(checked, office.now)?;
             write.add_lines(decisions::LOG.folder, &[line], "decision")?;
