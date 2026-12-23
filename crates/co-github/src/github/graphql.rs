@@ -52,12 +52,31 @@ enum AuthorKind {
     Person,
 }
 
-/// An author with its kind, which GraphQL names `__typename` and the REST API `type`.
+/// An author, a bot or not.
 #[derive(Debug, Deserialize)]
+#[serde(from = "AuthorRaw")]
 pub(crate) struct Author {
     pub(crate) login: Login,
+    bot: bool,
+}
+
+/// An author with its kind, which GraphQL names `__typename` and the REST API `type`.
+#[derive(Debug, Deserialize)]
+struct AuthorRaw {
+    login: Login,
     #[serde(rename = "__typename", alias = "type")]
     kind: AuthorKind,
+}
+
+impl From<AuthorRaw> for Author {
+    /// GraphQL names an app without the mark of one, so its type gives it.
+    fn from(AuthorRaw { login, kind }: AuthorRaw) -> Self {
+        let bot = kind == AuthorKind::Bot;
+        Self {
+            login: if bot { login.of_app() } else { login },
+            bot,
+        }
+    }
 }
 
 impl Author {
@@ -65,16 +84,16 @@ impl Author {
     fn ghost() -> Self {
         Self {
             login: Login::ghost(),
-            kind: AuthorKind::Person,
+            bot: false,
         }
     }
 
     pub(crate) fn bot(&self) -> bool {
-        self.kind == AuthorKind::Bot
+        self.bot
     }
 }
 
-/// An author by login alone.
+/// An account by login alone: a commit's user, whose login marks an app, or who merged.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Named {
     login: Login,
@@ -84,7 +103,7 @@ pub(crate) struct Named {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ActivityRaw {
-    author: Option<Named>,
+    author: Option<Author>,
     author_association: Association,
     commits: Nodes<CommitNode>,
     comments: Nodes<CommentRaw>,
@@ -239,7 +258,7 @@ pub(crate) struct ChecksRaw {
     head_ref_name: String,
     base_ref_name: String,
     is_cross_repository: bool,
-    author: Option<Named>,
+    author: Option<Author>,
     is_draft: bool,
     head: Nodes<CheckedNode>,
 }
@@ -408,7 +427,7 @@ pub(crate) struct HeadRaw {
     changed_files: u64,
     state: PrState,
     is_draft: bool,
-    author: Option<Named>,
+    author: Option<Author>,
     author_association: Association,
     base_ref_name: String,
     timeline_items: Nodes<BaseMove>,

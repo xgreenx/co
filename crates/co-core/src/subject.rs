@@ -1,12 +1,14 @@
 //! What a verdict judges: a PR, a release, a push, or the task's route.
 
 use std::fmt;
+use std::iter;
 use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex::Regex;
 
+use crate::company::{BOARD_ACCOUNTS, OWNER_LOGIN};
 use crate::pattern;
 use crate::process::{Command, CommandRunner, Env};
 use crate::refusal::Refusal;
@@ -55,6 +57,13 @@ impl Repo {
     /// The account it belongs to.
     pub fn owner(&self) -> &str {
         &self.text[..self.slash]
+    }
+
+    /// Whether the company's owner or one of its accounts holds it.
+    pub fn ours(&self) -> bool {
+        iter::once(&OWNER_LOGIN)
+            .chain(BOARD_ACCOUNTS)
+            .any(|account| self.owner().eq_ignore_ascii_case(account))
     }
 
     /// Its name, without the owner.
