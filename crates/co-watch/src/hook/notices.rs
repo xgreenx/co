@@ -436,6 +436,7 @@ impl Serves for Notices {
 
 /// What an event may be news of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 enum News {
     /// The PR may have moved in any way: it merged, closed, opened again or was pushed to.
     Moved,

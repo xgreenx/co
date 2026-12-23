@@ -169,6 +169,7 @@ struct Told {
 
 /// How much of a PR is read from GitHub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(dead_code)]
 enum Extent {
     /// The checks of an open PR, whose state and title stand.
     Checks,
