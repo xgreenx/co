@@ -17,3 +17,4 @@ pub mod members;
 pub mod notes;
 mod reader;
 pub mod tasks;
+pub mod waits;

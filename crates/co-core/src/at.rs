@@ -1,5 +1,6 @@
 //! A moment co records in its task and message logs, such as an event's `at`.
 
+use jiff::civil::DateTime;
 use jiff::fmt::strtime;
 use jiff::tz::{Offset, TimeZone};
 use jiff::{Error as TimeError, RoundMode, Timestamp, TimestampRound, Unit};
@@ -62,6 +63,11 @@ impl At {
             offset: Offset::UTC,
         }
         .at(moment, Unit::Microsecond)
+    }
+
+    /// The day and the time of day at the offset it is written at.
+    pub fn civil(self) -> DateTime {
+        self.offset.to_datetime(self.instant)
     }
 
     /// `instant` rounded down to `unit`, at this moment's offset.
