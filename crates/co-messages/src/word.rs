@@ -13,10 +13,12 @@ use crate::button::Mark;
 mod change;
 mod log;
 mod said;
+mod tell;
 
 pub use change::{Changes, NotChanged};
 pub use log::LogError;
 pub use said::{Company, NotSaid, Words};
+pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

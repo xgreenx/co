@@ -1,13 +1,17 @@
 //! What the owner's words change in a task's log, each once, and what takes them back.
 
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use co_core::{Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
-use co_fixtures::tasks::{Stopped, TaskFolder, session, step};
+use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
-use co_messages::word::{Changes, Company, NotChanged, Said, Word, Words};
+use co_messages::envelope::SentTo;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::room::Room;
+use co_messages::word::{Changes, Company, NotChanged, PauseNotices, Said, Word, Words};
 use co_store::task::{Step, Task, Tasks as _};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::word::Press;
@@ -38,6 +42,7 @@ struct Desk {
     tasks: TaskFolder,
     task: TaskId,
     words: Words,
+    room: Arc<Room>,
     _log: TempDir,
 }
 
@@ -46,11 +51,18 @@ impl Desk {
         let tasks = TaskFolder::open();
         let task = tasks.staffed().id.parse().expect("a task's id");
         let log = tempfile::tempdir().expect("a folder");
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let start = AT.parse::<Timestamp>().expect("a moment");
+        let mailroom = Mailroom::start(&log.path().join("messages"), &history, start.into()).expect("a mailroom");
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         Desk {
             tasks,
             task,
             words: Words::open(log.path(), Arc::new(Open), approvals, Arc::new(Stopped)),
+            room: Arc::new(Room::of(mailroom)),
             _log: log,
         }
     }
@@ -67,6 +79,24 @@ impl Desk {
             words: &self.words,
         };
         changes.apply(said).map(|task| task.expect("a word about a task"))
+    }
+
+    /// Tells the members what `said` did to the task's pause; each notice's text and who got it.
+    fn tell(&self, said: &Said) -> Vec<(String, Vec<String>)> {
+        let notices = PauseNotices {
+            room: Arc::clone(&self.room),
+            staff: self.tasks.shared().clone(),
+            store: self.tasks.shared().clone(),
+            clock: Arc::new(Stopped),
+            turn: Mutex::new(()),
+        };
+        let sent = notices.tell(said, &self.stands()).expect("the notices");
+        let logged = |sent: &SentTo| {
+            let line = self.room.read(|mailroom| mailroom.line(sent.id)).expect("a line");
+            line.message().expect("a message").text
+        };
+        let to = |sent: &SentTo| sent.to.iter().map(|to| to.session.clone()).collect();
+        sent.iter().map(|sent| (logged(sent), to(sent))).collect()
     }
 
     /// A lead of the task moves it, by a command.
@@ -240,4 +270,49 @@ fn a_closed_task_changes_no_more() {
 
     assert!(matches!(refused, Err(NotChanged::Closed(task)) if task == desk.task));
     assert_eq!(log(&desk).expect("the log"), before);
+}
+
+/// Break: ask the log for nobody, and each try tells everybody again; or tell the leads no rows, and those freed during
+/// the pause are offered to nobody.
+#[test]
+fn a_pause_and_its_end_are_told_once_and_the_leads_hear_the_free_rows() {
+    let desk = Desk::open();
+    let leads = ["local_manager", "local_team-lead"];
+    let others = [
+        "local_architect",
+        "local_developer",
+        "local_peer",
+        "local_security-auditor",
+    ];
+    let plan =
+        "| Row | Owner | State |\n|---|---|---|\n| Cart | free (developer) | open |\n| Till | dry-peer | open |\n";
+    fs::write(desk.tasks.root().join(desk.task.to_string()).join("plan.md"), plan).expect("a plan");
+    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+
+    let paused = say(1, desk.pause(true));
+    desk.apply(&paused).expect("the pause");
+    let told = desk.tell(&paused);
+    let [(text, to_leads), (same, to_others)] = told.as_slice() else {
+        panic!("two notices: {told:?}");
+    };
+    assert!(text.contains("T-0001 (W-0001)") && text == same, "{told:?}");
+    assert_eq!(
+        (to_leads.as_slice(), to_others.as_slice()),
+        (&leads.map(String::from)[..], &others.map(String::from)[..])
+    );
+    assert_eq!(desk.tell(&paused), []);
+
+    let ended = say(2, desk.pause(false));
+    desk.apply(&ended).expect("the end of the pause");
+    let told = desk.tell(&ended);
+    let [(to_the_leads, _), (to_the_others, _)] = told.as_slice() else {
+        panic!("two notices: {told:?}");
+    };
+    assert!(to_the_leads.contains("Free in it: Cart."), "{to_the_leads}");
+    assert!(!to_the_others.contains("Cart"), "{to_the_others}");
+    assert_eq!(desk.tell(&ended), []);
+
+    let moved = say(3, desk.orbit(Orbit::Next));
+    desk.apply(&moved).expect("the move");
+    assert_eq!(desk.tell(&moved), []);
 }
