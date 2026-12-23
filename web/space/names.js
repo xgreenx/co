@@ -1,4 +1,4 @@
-// The name of each member that he sees large enough.
+// The name of each member seen large enough.
 
 import { el } from '../dom.js'
 import { MEMBER } from './look.js'
