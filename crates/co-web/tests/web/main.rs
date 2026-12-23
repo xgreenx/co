@@ -14,6 +14,7 @@ use co_messages::envelope::Seq;
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_web::{PAGES, Server};
@@ -94,13 +95,14 @@ fn marks(moves: u64) -> Marks {
         waits: 3,
         prs: 0,
         unnamed: 1,
+        quiet: 0,
     }
 }
 
 /// The question of a page that holds the marks after `moves` changes.
 fn follows(moves: u64) -> String {
     format!(
-        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1"
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0"
     )
 }
 
@@ -355,7 +357,12 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         messages: Vec::new(),
         more: true,
     };
+    let switches = Switches {
+        stopped: day.next,
+        quiet: Some(Quiet { since: None }),
+    };
     let company = Company::default()
+        .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
         .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
         .replies::<DayRoute>(&Reply::Answer(day.clone()))
@@ -396,6 +403,10 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let answer = page.get("/answers/msg.traffic?since=2026-05-04T09:30:00%2B00:00");
     assert_eq!(serde_json::from_str::<Moves>(&answer.body).expect("the answer"), moves);
     assert_eq!(company.asked::<TrafficRoute>(), [Start::Since(since)]);
+
+    let answer = page.get("/answers/page.switches");
+    let read: Switches = serde_json::from_str(&answer.body).expect("the answer");
+    assert_eq!(read, switches);
 }
 
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.
@@ -416,8 +427,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&poll=9",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(

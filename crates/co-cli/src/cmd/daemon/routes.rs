@@ -34,6 +34,7 @@ use co_page::day::Days;
 use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::roles::RoleSetups;
+use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_review::company::CompanyError;
@@ -335,6 +336,10 @@ impl<'d> Routes<'d> {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
             screens: self.screens.clone(),
         };
+        let switched = Switched {
+            staff: self.staff.clone(),
+            quiet: self.daemon.quiet_file(),
+        };
         vec![
             Arc::new(setups),
             Arc::new(boards),
@@ -344,6 +349,7 @@ impl<'d> Routes<'d> {
             Arc::new(follows),
             Arc::new(crews),
             Arc::new(open),
+            Arc::new(switched),
             Arc::new(waits),
         ]
     }
