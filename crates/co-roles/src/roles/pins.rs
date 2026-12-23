@@ -14,6 +14,7 @@ use std::{process, slice};
 
 use co_core::{At, Refusal, pattern};
 use co_github::{GitHubError, PinState};
+use jiff::Timestamp;
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
@@ -26,8 +27,8 @@ use super::personality::{Checkout, EXPORT, Object, PROMPTS, PersonalityError, ST
 const ENTRY: char = '\u{1}';
 /// Ends each of a commit's fields there.
 const FIELD: char = '\u{2}';
-/// `git log`'s format: a commit's time, subject and body, then the files it changed.
-const LOG: &str = "--format=%x01%cI%x02%s%x02%b%x02";
+/// `git log`'s format: a commit's time in seconds, subject and body, then the files it changed.
+const LOG: &str = "--format=%x01%ct%x02%s%x02%b%x02";
 
 /// `browser: close the tabs of an ended session (#1232)`
 static SQUASH: LazyLock<Regex> = pattern!(r"^(?P<title>.+) \(#(?P<number>[0-9]+)\)$");
@@ -256,13 +257,18 @@ impl TaskPin {
             Some(&self.root),
             None,
         )?;
+        let unread = |entry: &str| PersonalityError::Git {
+            command: "log".to_owned(),
+            why: format!("{:?} is no commit", entry.lines().next().unwrap_or_default()),
+        };
         let mut changes = BTreeMap::new();
         for entry in String::from_utf8_lossy(&out).split(ENTRY).skip(1) {
             let [at, subject, body, files] = entry.splitn(4, FIELD).collect::<Vec<_>>()[..] else {
-                continue;
+                return Err(unread(entry));
             };
-            let Ok(at) = at.parse() else { continue };
-            let change = Change::of(at, subject, body);
+            let at = at.parse().ok().and_then(|at| Timestamp::from_second(at).ok());
+            let at = at.ok_or_else(|| unread(entry))?;
+            let change = Change::of(at.into(), subject, body);
             let folder = files
                 .lines()
                 .filter_map(|file| file.strip_prefix(AGENTS)?.strip_prefix('/'));
