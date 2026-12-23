@@ -6,7 +6,9 @@ use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList
 use co_core::daemon::Unanswered;
 use co_core::details::{Details, Draft};
 use co_core::{Build, Refusal};
-use co_messages::awaited::{Add, AddRoute, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link};
+use co_messages::awaited::{
+    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, OwnersBlocker,
+};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -233,34 +235,63 @@ fn a_done_item_is_printed_as_it_stood() {
 fn the_list_prints_as_text_or_as_one_json_line() {
     let list = |json| WaitCommand::List(WaitList { json, follow: false });
     let items = vec![item(4, Some(PR)), item(5, None)];
+    let unblocked: Vec<OwnersBlocker> = Vec::new();
     let text = format!(
         "Waits now\n4. Merge the menu. Recommended: yes. {PR} Since {SINCE}.\n5. Merge the menu. Recommended: yes. \
          Since {SINCE}.\n"
     );
     assert_eq!(
-        Scripted::new().then(&items).printed(list(false)),
+        Scripted::new().then(&items).then(&unblocked).printed(list(false)),
         Ok((ExitCode::SUCCESS, text))
     );
     let line = format!(
         concat!(
             r#"{{"v":1,"items":[{{"n":4,"what":"Merge the menu.","recommend":"yes","link":"{pr}","since":"{since}"}},"#,
-            r#"{{"n":5,"what":"Merge the menu.","recommend":"yes","since":"{since}"}}]}}"#,
+            r#"{{"n":5,"what":"Merge the menu.","recommend":"yes","since":"{since}"}}],"blockers":[]}}"#,
             "\n"
         ),
         pr = PR,
         since = SINCE,
     );
     assert_eq!(
-        Scripted::new().then(&items).printed(list(true)),
+        Scripted::new().then(&items).then(&unblocked).printed(list(true)),
         Ok((ExitCode::SUCCESS, line))
     );
 
     let none: Vec<Item> = Vec::new();
     let empty = "the owner's list is empty\n".to_owned();
     assert_eq!(
-        Scripted::new().then(&none).printed(list(false)),
+        Scripted::new().then(&none).then(&unblocked).printed(list(false)),
         Ok((ExitCode::SUCCESS, empty))
     );
+}
+
+/// An open blocker to the owner.
+fn blocker() -> OwnersBlocker {
+    OwnersBlocker {
+        blocker: BlockerRef {
+            task: "T-0001".parse().expect("a task"),
+            id: "B2".to_owned(),
+        },
+        what: "Which menu?".to_owned(),
+        recommend: "the first".to_owned(),
+        since: SINCE.parse().expect("a moment"),
+        details: None,
+    }
+}
+
+/// Break: call a list empty by its items alone, and a blocker to the owner is not shown.
+#[test]
+fn a_blocker_to_the_owner_stands_in_the_list() {
+    let list = WaitCommand::List(WaitList {
+        json: false,
+        follow: false,
+    });
+    let daemon = Scripted::new().then(&Vec::<Item>::new()).then(&vec![blocker()]);
+    let line = format!(
+        "T-0001 B2. Which menu? Recommended: the first. Since {SINCE}. `co resolve T-0001 B2 \"<answer>\"` ends it.\n"
+    );
+    assert_eq!(daemon.printed(list), Ok((ExitCode::SUCCESS, line)));
 }
 
 /// Break: ask each poll as the first, and the line prints again each minute.
@@ -270,12 +301,14 @@ fn a_follower_prints_the_list_at_each_change_and_leaves_with_3_once_its_session_
         .then(&Followed::List {
             changes: 7,
             items: Vec::new(),
+            blockers: Vec::new(),
         })
         .then(&Followed::Unchanged)
         .then_unanswered(Unanswered::Late(Duration::from_secs(70)))
         .then(&Followed::List {
             changes: 8,
             items: vec![item(4, None)],
+            blockers: vec![blocker()],
         })
         .then(&Followed::NotManager);
     let follow = WaitCommand::List(WaitList {
@@ -293,12 +326,13 @@ fn a_follower_prints_the_list_at_each_change_and_leaves_with_3_once_its_session_
         })
         .collect();
     assert_eq!(numbers, [vec![], vec![4]]);
-    let known: Vec<Option<u64>> = (0..5)
+    let known: Vec<(Option<u64>, Option<usize>)> = (0..5)
         .map(|nth| {
-            let (Follow { known, poll }, _) = daemon.asked::<FollowRoute>(nth);
+            let (Follow { known, blockers, poll }, _) = daemon.asked::<FollowRoute>(nth);
             assert_eq!(poll, FollowRoute::POLL);
-            known
+            (known, blockers.map(|held| held.len()))
         })
         .collect();
-    assert_eq!(known, [None, Some(7), Some(7), Some(7), Some(8)]);
+    let first = (Some(7), Some(0));
+    assert_eq!(known, [(None, Some(0)), first, first, first, (Some(8), Some(1))]);
 }

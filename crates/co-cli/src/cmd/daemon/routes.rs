@@ -15,6 +15,7 @@ use co_messages::envelope::{
 };
 use co_messages::members::{KeptStaff, Walk};
 use co_messages::messages::room::Room;
+use co_messages::msg::awaited::Following;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
@@ -147,6 +148,10 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
             limits: self.limits.clone(),
         };
+        let following = Following {
+            sending: sending.clone(),
+            blockers: self.staff.clone(),
+        };
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -175,7 +180,11 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
-            Arc::new(Served::<awaited::FollowRoute, _>::of(sending, identify.clone())),
+            Arc::new(Served::<awaited::BlockersRoute, _>::of(
+                following.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
