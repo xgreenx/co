@@ -275,9 +275,12 @@ impl Form {
         texts.chain(self.source.link()).chain(said).collect()
     }
 
-    /// The repositories it is for that read as one: a bare `#7` in its texts is a pull request of one of them.
+    /// The repositories it is for, was learned in and rests on, as far as they read as one: a bare `#7` in its texts is
+    /// a pull request of one of them.
     pub fn repos(&self) -> Vec<Repo> {
-        self.repositories.iter().filter_map(|repo| repo.parse().ok()).collect()
+        let named = self.repositories.iter().chain(&self.learned_in);
+        let source = self.source.repo().cloned();
+        named.filter_map(|repo| repo.parse().ok()).chain(source).collect()
     }
 
     /// Every text of the form.
