@@ -7,8 +7,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # One run goes on and the newest push waits; GitHub drops the runs between them.
-  group: macos
+  # One run of a branch goes on and its newest push waits; GitHub drops the runs between them.
+  group: macos-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
