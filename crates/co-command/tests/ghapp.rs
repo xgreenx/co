@@ -943,7 +943,7 @@ struct Deliveries {
     asked: RefCell<Vec<u64>>,
     /// When each ask read the first page.
     asks: RefCell<Vec<Instant>>,
-    /// Signals that events were missed at each of the first so many asks.
+    /// Told that events were missed at each of the first so many asks.
     missing: RefCell<(usize, Option<SyncSender<()>>)>,
 }
 
