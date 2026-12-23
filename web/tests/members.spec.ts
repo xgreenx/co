@@ -68,6 +68,29 @@ test('six fly at once, and the others follow', () => {
   for (const one of Object.values(after(all, 14))) expect(far(one, 'T-0002')).toBeLessThan(25)
 })
 
+test('each of nine sent by an act gets there', () => {
+  const names = Array.from({ length: 9 }, (_, i) => `M${i}`)
+  const all = crowd(...names.map((name) => stands(name, 'T-0001')))
+  all.play(names.map((name) => fly(name, 'T-0002')), NOW)
+  const there = new Set<string>()
+  for (let i = 0; i < 20 * 20; i++) for (const one of all.step(1 / 20)) if (one.state !== 'way' && far(one, 'T-0002') < 25) there.add(one.name)
+  expect([...there].sort()).toEqual(names)
+})
+
+test('a visitor whose planet goes flies home from where it was', () => {
+  const own = new Map(planets)
+  const all = members((task) => (task && !own.has(task) ? undefined : spot(task)))
+  all.stand([stands('Ada', 'T-0001')])
+  all.play([], NOW)
+  all.play([fly('Ada', 'T-0002')], NOW)
+  const { at } = after(all, 8).Ada!
+  own.delete('T-0002')
+  const [next] = all.step(1 / 20)
+  expect(next!.state).toBe('way')
+  expect(Math.abs(next!.at.x - at.x)).toBeLessThan(10)
+  expect(far(after(all, 7).Ada!, 'T-0001')).toBeLessThan(25)
+})
+
 test('who waits looks at the one it waits for, and who speaks to the owner at the sun', () => {
   const all = crowd(stands('Ada', 'T-0001', { state: 'wait', to: 'Bo' }), stands('Bo', 'T-0002'))
   all.play([{ id: 'say', at: new Date(NOW).toISOString(), act: 'say', from: 'Bo', to: [null], what: 'ask', task: null }], NOW)
