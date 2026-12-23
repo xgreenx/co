@@ -4,6 +4,7 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::Command;
 use std::sync::mpsc::{self, Sender};
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Request};
 use co_messages::server::{Limits, Server};
+use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, socket};
 use serde_json::value::RawValue;
 
 /// Set in the child this test runs itself in, under a soft limit of 64 descriptors.
@@ -80,13 +82,15 @@ fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     let server = Arc::new(Server::of([echo], Limits::DAEMON).unwrap_or_else(|e| panic!("{e}")));
     thread::spawn(move || server.serve(&listener));
 
-    // Every descriptor taken, then one let go for the client's end: the server's accept finds none.
+    // The client's end is open before every other descriptor is taken: one freed for it later could go to the server's
+    // accept instead.
+    let lost = socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None).unwrap_or_else(|e| panic!("{e}"));
     let mut held = Vec::new();
     while let Ok(file) = File::open("/dev/null") {
         held.push(file);
     }
-    held.pop();
-    let lost = UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}"));
+    let address = UnixAddr::new(&path).unwrap_or_else(|e| panic!("{e}"));
+    connect(lost.as_raw_fd(), &address).unwrap_or_else(|e| panic!("{e}"));
     let warned = logged
         .recv_timeout(Duration::from_secs(10))
         .unwrap_or_else(|e| panic!("no warning from the server: {e}"));

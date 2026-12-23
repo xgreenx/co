@@ -741,6 +741,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         link: Some(Link::PullRequest(URL.parse()?)),
         since: NOW.parse()?,
         details: None,
+        button: None,
     };
     desk.mail.listed = Some(vec![item.clone()]);
 
