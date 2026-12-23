@@ -880,14 +880,28 @@ impl Store {
             self.make_tree(Remake::Yes)?;
             return Ok(());
         }
+        let first = self.first_commit(&main)?;
         self.exclude()?;
         let root = self.root.display().to_string();
         self.git_in(&main)
-            .run(&["worktree", "add", "-q", "--orphan", "-b", BRANCH, &root], None)?;
-        fs::write(self.root.join(".gitignore"), ".lock\n").map_err(|e| self.io(".gitignore", e))?;
-        self.run(&["add", ".gitignore"], None)?;
-        self.run(&["commit", "-q", "-m", "Start the task store"], None)?;
+            .run(&["worktree", "add", "-q", "-b", BRANCH, &root, &first], None)?;
         Ok(())
+    }
+
+    /// The commit a new store starts from, on no branch yet: when git refuses it, as it does without a user name, no
+    /// branch and no work tree stand.
+    fn first_commit(&self, main: &Path) -> Result<String, StoreError> {
+        let git = self.git_in(main);
+        let object = |args: &[&str], input: String| -> Result<String, RunError> {
+            let made = git.bytes(args, input.into_bytes())?;
+            Ok(String::from_utf8_lossy(&made).trim().to_owned())
+        };
+        let ignored = object(&["hash-object", "-w", "--stdin"], ".lock\n".to_owned())?;
+        let tree = object(&["mktree"], format!("100644 blob {ignored}\t.gitignore\n"))?;
+        Ok(object(
+            &["commit-tree", &tree, "-m", "Start the task store"],
+            String::new(),
+        )?)
     }
 
     /// Whether the store's work tree stands: only "not found" means that it does not, so a store this process may not

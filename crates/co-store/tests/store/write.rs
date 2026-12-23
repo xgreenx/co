@@ -1606,6 +1606,32 @@ fn the_company_store_is_written_from_the_named_checkout_alone() {
     assert!(error.to_string().contains("written from"), "{error}");
 }
 
+/// Breaks: make the work tree before its first commit, and the second start finds a store with no commit; count a dot
+/// file as an entry, and the started store looks used.
+#[test]
+fn a_store_whose_first_commit_git_refuses_is_started_by_the_next_write() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Only(Some(main.clone())));
+    git(&main, &["config", "user.name", ""]);
+    let error = store.start().expect_err("git commits for nobody");
+    assert!(error.to_string().contains("empty ident name"), "{error}");
+    assert!(!main.join(".tasks").exists());
+    git(&main, &["config", "--unset", "user.name"]);
+    store.start().expect("a store");
+    assert_eq!(
+        git(&main, &["ls-tree", "-r", "--name-only", "tasks"]).trim(),
+        ".gitignore"
+    );
+    assert!(
+        store.is_new().expect("the store's folder"),
+        "its own files are no first task"
+    );
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect("a write");
+}
+
 /// It reads what another store writes. Break: let `Writers::Nobody` through `may_write`, or check it after `start`, and
 /// the refused write makes the store's folder.
 #[test]
