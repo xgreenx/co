@@ -317,9 +317,11 @@ impl Look<'_> {
     fn code(&self, code: &str) -> Option<Named> {
         let named = QUOTED.captures_iter(code).find_map(|path| self.path(&path[1], false));
         named.or_else(|| {
-            let code = HOMES.is_match(code).then(|| JOINT.replace_all(code, "/"))?;
-            let mut texts = TEXT.captures_iter(&code);
-            texts.find_map(|text| self.path(&format!("~/{}", text[1].trim_start_matches('/')), false))
+            // What follows a path in a call may be a part of it or, as in `open(path, "r")`, none.
+            let joined = HOMES.is_match(code).then(|| JOINT.replace_all(code, "/"))?;
+            let texts = |code| TEXT.captures_iter(code).map(|text| text.extract::<1>().1[0]);
+            let mut texts = texts(code).chain(texts(&*joined));
+            texts.find_map(|text| self.path(&format!("~/{}", text.trim_start_matches('/')), false))
         })
     }
 
@@ -348,9 +350,10 @@ impl Look<'_> {
 }
 
 /// The arguments of a searcher that name a file: all but its pattern. `valued` are its short options that take a value.
-fn searched<'r>(mut args: impl Iterator<Item = &'r str>, valued: &str) -> Vec<&'r str> {
+fn searched<'r>(mut args: impl Iterator<Item = &'r str> + Clone, valued: &str) -> Vec<&'r str> {
     let mut files = Vec::new();
-    let mut pattern = false;
+    // `rg --files` lists files and takes no pattern.
+    let mut pattern = args.clone().any(|arg| arg == "--files");
     while let Some(arg) = args.next() {
         // The option that takes a value, by its letter, and the value where it stands in the same word.
         let option = if arg.starts_with("--") {

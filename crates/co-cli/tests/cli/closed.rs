@@ -19,7 +19,8 @@ use tempfile::TempDir;
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// One path closed to reading and one to a change alone, beside a rule that closes no path.
-const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
+const SETTINGS: &str =
+    r#"{"permissions":{"deny":["Read(~/.vault/**)","Read(~/.keyrc)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
 
 /// A home, a company's checkout and a store of one developer.
 struct Desk {
@@ -207,11 +208,14 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "grep -f ~/.vault/a notes",
         "grep --file=$HOME/.vault/a notes",
         "rg -g '*.md' key ~/.vault",
+        "rg --files ~/.vault | xargs cat",
         "git log -S key -- ~/.vault/a",
         "python3 -c \"from pathlib import Path; print((Path.home()/'.vault/a').read_text())\"",
         "python3 - <<E\nfrom pathlib import Path\np = Path.home() / \".vault\" / \"a\"\nE",
         "python3 - <<E\nimport os\nopen(os.path.join(os.environ[\"HOME\"], \".vault/a\"))\nE",
         "node -e \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "node -e \"fs.readFileSync(os.homedir()+'/.keyrc','utf8')\"",
+        "python3 -c \"open(Path.home()/'.keyrc', 'r')\"",
         "gh pr comment 5 --body-file - <<E\nhi\nE\ncat ~/.vault/a",
         "cat <<-'E'\nhi\nE\ncat ~/.vault/a",
         "echo \"1 << n\"\ncat $HOME/.vault/a",
