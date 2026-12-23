@@ -80,9 +80,12 @@ pub struct Presses {
 }
 
 impl Presses {
-    /// Goes on with what was pressed: reads again what became of each press that more is to come of, then runs the list as
-    /// far as that lets it go.
+    /// Goes on with what came from the page: sends each word that has no message yet, reads again what became of each
+    /// press that more is to come of, then runs the list as far as that lets it go.
     pub fn tend(&self) {
+        if let Err(error) = self.words.deliver() {
+            tracing::error!(%error, "a word of the owner's waits: it did not go out as a message");
+        }
         self.pressing.read_again();
         self.run_list();
     }

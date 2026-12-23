@@ -3,7 +3,7 @@
 
 use co_core::company::OWNER;
 use co_core::{Buttons, Critical, Doing, PullRequestRef, Refusal, Ruling, Sha};
-use co_github::{FileDiff, Gh, GitHub, GitHubError, MergeMethod};
+use co_github::{Carry, FileDiff, Gh, GitHub, GitHubError, MergeMethod};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Shown, ShownPart};
 
@@ -28,7 +28,7 @@ impl State {
     }
 }
 
-impl Company<'_> {
+impl<'a> Company<'a> {
     /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
     /// `approves` the owner's approval goes first.
     pub fn merge_of(&mut self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
@@ -37,7 +37,7 @@ impl Company<'_> {
             pr: pr.clone(),
             sha: Self::head(pr, &standing.ci.head)?,
             joint: false,
-            read: true,
+            read: None,
         };
         Ok(Act::Merge {
             how: self.method(&request, &standing.merge)?,
@@ -74,8 +74,16 @@ impl Company<'_> {
             .map_err(|e| Refusal::new(format!("GitHub names no commit {pr} ends at: {e}")))
     }
 
-    /// Any act as the owner reads it before a press, from what `github` tells now.
-    pub fn look_at(&mut self, github: &Gh, buttons: &Buttons, act: &Act) -> Result<Look, CompanyError> {
+    /// Any act as the owner reads it before a press, from what `github` tells now. `carry` says which approves count
+    /// there; none where the store's pull requests are not GitHub's.
+    pub fn look_at(
+        &mut self,
+        github: &'a Gh,
+        carry: Option<Carry<'a>>,
+        buttons: &Buttons,
+        act: &Act,
+    ) -> Result<Look, CompanyError> {
+        self.carry = Box::new(carry);
         match self.before_press(github, buttons, act)? {
             Some(look) => Ok(look),
             None => Ok(Fixed { github, buttons }.look(act)?),
@@ -113,7 +121,7 @@ impl Company<'_> {
             pr: pr.clone(),
             sha: head.clone(),
             joint: false,
-            read: true,
+            read: None,
         };
         let stops = match self.stops(github, &request, &state) {
             Err(CompanyError::Unsettled(pr)) => vec![Stop {
@@ -122,11 +130,15 @@ impl Company<'_> {
             }],
             told => told?,
         };
-        let (approval, blocks): (Vec<Stop>, Vec<Stop>) =
-            stops.into_iter().partition(|stop| stop.kind == StopKind::Approval);
-        let (reviews, blocks): (Vec<Stop>, Vec<Stop>) =
-            blocks.into_iter().partition(|stop| stop.kind == StopKind::Review);
-        let blocks = blocks.into_iter().map(|stop| stop.why);
+        let (mut approval, mut reviews, mut blocks) = (Vec::new(), Vec::new(), Vec::new());
+        for Stop { kind, why } in stops {
+            match kind {
+                StopKind::Approval => approval.push(why),
+                StopKind::Review => reviews.push(why),
+                StopKind::ToRead => {} // a note below, also while GitHub works the merge out
+                StopKind::ForGood => blocks.push(why),
+            }
+        }
 
         let files = match github.pr_files(pr) {
             Err(GitHubError::Capped { .. }) => {
@@ -141,9 +153,9 @@ impl Company<'_> {
         if approvers.is_empty() {
             notes.push("No reviewer approved this commit.".to_owned());
         } else {
-            notes.extend(reviews.into_iter().map(|stop| stop.why));
+            notes.extend(reviews);
         }
-        notes.extend(state.unread());
+        notes.extend(state.unread(None));
         let mut why = Vec::new();
         match merges {
             Some((base, how)) => {
@@ -154,7 +166,7 @@ impl Company<'_> {
                     ));
                 }
                 why.extend(blocks);
-                why.extend(approval.into_iter().filter(|_| !approves).map(|stop| stop.why));
+                why.extend(approval.into_iter().filter(|_| !approves));
                 why.extend(state.refuses(pr, how));
                 if approves && by_itself {
                     why.push(format!(

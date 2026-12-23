@@ -34,7 +34,7 @@ impl Office {
         Presses {
             door: self.desk.door.clone(),
             pressing: self.page.pressing.clone(),
-            words: Arc::new(self.post.mail.clone()),
+            words: Arc::clone(&self.post.mail),
         }
     }
 
@@ -164,6 +164,22 @@ fn a_word_goes_out_from_the_pass_for_presses_alone() {
     // The network dropped the answer, and the page sends the same form again.
     assert_eq!(office.takes(&press, form(&asked, 1, word)), said);
     assert_eq!(office.post.messages(*id).len(), 2);
+}
+
+/// Break: send only as a word comes in, and one whose message failed waits for the next word or a restart.
+#[test]
+fn a_word_that_did_not_go_out_goes_with_the_next_look() {
+    let office = Office::new();
+    let word = line("me", "is the oven off?");
+    let words = &office.post.mail.words;
+    let asked = words.ask(word.clone()).expect("a sentence");
+    let number = "1".repeat(32).parse().expect("a form's number");
+    let said = words.say("Safari", number, &asked.mark, word).expect("it is written");
+    assert_eq!(office.post.messages(said.id), []);
+    for _ in 0..2 {
+        office.presses().tend();
+        assert_eq!(office.post.messages(said.id).len(), 2);
+    }
 }
 
 /// Break: write it down, and the page says "paused" of a task that goes on.

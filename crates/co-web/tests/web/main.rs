@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -19,6 +19,7 @@ use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::members::{Crew, MembersRoute};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
@@ -111,35 +112,57 @@ impl Daemon for Company {
     }
 }
 
-/// A daemon whose wait for a change ends when the test says so.
+/// A daemon whose wait for a change ends when the test says so. The rest it answers as its company does.
 struct Waits {
-    door: Door,
+    company: Company,
     asked: Sender<Follow>,
     replies: Mutex<Receiver<Reply<Followed>>>,
 }
 
 impl Waits {
     /// The daemon, what it is asked, and where the test replies.
-    fn new() -> (Waits, Receiver<Follow>, Sender<Reply<Followed>>) {
+    fn new(company: Company) -> (Waits, Receiver<Follow>, Sender<Reply<Followed>>) {
         let (asked, asks) = mpsc::channel();
         let (reply, replies) = mpsc::channel();
         let replies = Mutex::new(replies);
-        let door = Door::default();
-        (Waits { door, asked, replies }, asks, reply)
+        let waits = Waits {
+            company,
+            asked,
+            replies,
+        };
+        (waits, asks, reply)
     }
 }
 
 impl Daemon for Waits {
-    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
-        if route == LookRoute::NAME {
-            return self.door.answer(ask);
+    fn ask_line(&self, route: &str, ask: &RawValue, deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+        if route != FollowRoute::NAME {
+            return self.company.ask_line(route, ask, deadline);
         }
-        assert_eq!(route, FollowRoute::NAME);
         let ask = serde_json::from_str(ask.get()).expect("the route's own ask");
         self.asked.send(ask).map_err(|_| Unanswered::NotRunning)?;
         let replies = self.replies.lock().expect("the replies");
         let reply = replies.recv().map_err(|_| Unanswered::NotRunning)?;
         let reply = serde_json::to_string(&reply).expect("a reply is JSON");
+        Ok(RawValue::from_string(reply)?)
+    }
+}
+
+/// A daemon client that fails the first waits for a change with a panic, then has marks.
+#[derive(Default)]
+struct Breaks {
+    door: Door,
+    waits: AtomicUsize,
+}
+
+impl Daemon for Breaks {
+    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+        if route == LookRoute::NAME {
+            return self.door.answer(ask);
+        }
+        let waited = self.waits.fetch_add(1, Ordering::Relaxed);
+        assert!(waited >= PAGES, "the test breaks this ask");
+        let reply = serde_json::to_string(&Reply::Answer(Followed::Marks(marks(1)))).expect("a reply is JSON");
         Ok(RawValue::from_string(reply)?)
     }
 }
@@ -213,10 +236,7 @@ impl Page {
 
     /// The answer to `request`, sent as it stands.
     fn send(&self, request: &str) -> Answered {
-        let mut stream = UnixStream::connect(&self.socket).expect("a connection");
-        stream.write_all(request.as_bytes()).expect("the request is sent");
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).expect("the answer is text");
+        let answer = self.exchange(request);
         let (head, body) = answer.split_once("\r\n\r\n").expect("a whole head");
         let mut lines = head.lines();
         let status = lines.next().expect("a status line").to_owned();
@@ -228,6 +248,15 @@ impl Page {
                 .collect(),
             body: body.to_owned(),
         }
+    }
+
+    /// What the server wrote until it closed the connection.
+    fn exchange(&self, request: &str) -> String {
+        let mut stream = UnixStream::connect(&self.socket).expect("a connection");
+        stream.write_all(request.as_bytes()).expect("the request is sent");
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).expect("the answer is text");
+        answer
     }
 
     /// What the browser that is let in gets.
@@ -487,8 +516,8 @@ fn a_wait_ends_with_another_look() {
         (Door::shut as fn(&Door), "HTTP/1.1 403 Forbidden"),
         (Door::falls_silent, "HTTP/1.1 502 Bad Gateway"),
     ] {
-        let (daemon, asks, reply) = Waits::new();
-        let door = daemon.door.clone();
+        let (daemon, asks, reply) = Waits::new(Company::default());
+        let door = daemon.company.door.clone();
         let page = Page::of(daemon);
         thread::scope(|scope| {
             let waits = scope.spawn(|| page.get("/answers/page.follow"));
@@ -504,7 +533,8 @@ fn a_wait_ends_with_another_look() {
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
-/// Break: take the browser's name from `User-Agent` alone, and Chrome passes for Brave.
+/// Breaks, each in turn: take the browser's name from `User-Agent` alone, and Chrome passes for Brave; or read the brands
+/// of what calls itself Chrome alone, and a script in Chrome that writes another `User-Agent` gets a code.
 #[test]
 fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
     let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
@@ -531,7 +561,8 @@ fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
     }
     let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     let driven = format!("{CHROME}Sec-CH-UA: \"Chromium\";v=\"143\"\r\n");
-    for headers in [CHROME, &chrome, &driven] {
+    let renamed = format!("{SAFARI}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
+    for headers in [CHROME, &chrome, &driven, &renamed] {
         assert_eq!(
             at_door(&page.post("/door/knock", headers, "")),
             AtDoor::Driven,
@@ -728,6 +759,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         tasks: Vec::new(),
         unread: 2,
     };
+    let crew = Crew { members: Vec::new() };
     let waits = OnOwner {
         items: Vec::new(),
         blockers: Vec::new(),
@@ -752,6 +784,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
         .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
+        .replies::<MembersRoute>(&Reply::Answer(crew.clone()))
         .replies::<DayRoute>(&Reply::Answer(day.clone()))
         .replies::<TrafficRoute>(&Reply::Answer(moves.clone()));
     let page = Page::of(company.clone());
@@ -771,6 +804,10 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         waits
     );
     assert_eq!(company.asked::<WaitsRoute>(), [()]);
+
+    let answer = page.get("/answers/page.members");
+    assert_eq!(serde_json::from_str::<Crew>(&answer.body).expect("the answer"), crew);
+    assert_eq!(company.asked::<MembersRoute>(), [()]);
 
     let since = "2026-05-04T09:30:00+00:00".parse().expect("a moment");
     let answer = page.get("/answers/page.day?since=2026-05-04T09%3A30%3A00%2B00%3A00&task=T-0001");
@@ -845,7 +882,7 @@ fn a_daemon_without_an_answer_is_told_apart_and_not_quoted() {
 /// Break: ask the daemon for each page, and the second page takes a place there of its own.
 #[test]
 fn all_pages_wait_behind_one_ask_and_changes_come_at_a_pace() {
-    let (daemon, asks, reply) = Waits::new();
+    let (daemon, asks, reply) = Waits::new(Company::default());
     let page = Page::of(daemon);
     let poll = FollowRoute::POLL;
     let read = |path: &str| {
@@ -883,7 +920,7 @@ fn all_pages_wait_behind_one_ask_and_changes_come_at_a_pace() {
 /// Break: let every page wait, and those that wait take each connection there is.
 #[test]
 fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
-    let (daemon, asks, reply) = Waits::new();
+    let (daemon, asks, reply) = Waits::new(Company::default());
     let page = Page::of(daemon);
     let (tell, answers) = mpsc::channel();
     thread::scope(|scope| {
@@ -908,4 +945,60 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
         reply.send(Reply::Answer(Followed::Marks(marks(1)))).expect("a reply");
         assert_eq!(after.join().expect("a page").status, "HTTP/1.1 200 OK");
     });
+}
+
+/// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
+/// copy what is read before a press, and one that was refused as changed is offered the same mark again; or keep the
+/// copies when the page sent something, and it reads its own word as not there.
+#[test]
+fn what_one_page_read_serves_the_others_until_something_changes() {
+    let standing = Standing {
+        tasks: Vec::new(),
+        unread: 0,
+    };
+    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
+    let company = Company::default()
+        .replies::<TasksRoute>(&Reply::Answer(standing))
+        .replies::<ReadListRoute>(&refused);
+    let (daemon, asks, reply) = Waits::new(company.clone());
+    let page = Page::of(daemon);
+    let reads = || {
+        for _ in 0..3 {
+            assert_eq!(page.get("/answers/page.tasks").status, "HTTP/1.1 200 OK");
+        }
+        // Another ask of the same route has an answer of its own.
+        assert_eq!(page.get("/answers/page.tasks?a=1").status, "HTTP/1.1 400 Bad Request");
+        company.asked::<TasksRoute>().len()
+    };
+    thread::scope(|scope| {
+        assert_eq!(reads(), 3, "no marks yet, so nobody knows how old a copy is");
+        let first = scope.spawn(|| page.get("/answers/page.follow"));
+        asks.recv().expect("the ask");
+        reply.send(Reply::Answer(Followed::Marks(marks(1)))).expect("a reply");
+        first.join().expect("a page");
+
+        let woken = scope.spawn(|| page.get(&follows(1)));
+        asks.recv().expect("the next ask");
+        assert_eq!(reads(), 1);
+        page.get("/answers/press.ask?items=4");
+        page.get("/answers/press.ask?items=4");
+        assert_eq!(company.asked::<ReadListRoute>().len(), 2);
+        let own = format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64));
+        page.post("/press", &own, r#"{"send":"end","list":3}"#);
+        assert_eq!(reads(), 1, "read again after the page sent something");
+        reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
+        woken.join().expect("a page");
+        assert_eq!(reads(), 1, "read again after the change");
+    });
+}
+
+/// Break: free a page's place only after its ask came back, and each panic takes one place for good.
+#[test]
+fn an_ask_that_panics_gives_its_place_back() {
+    let page = Page::of(Breaks::default());
+    for _ in 0..PAGES {
+        let lost = page.exchange(&format!("GET /answers/page.follow HTTP/1.1\r\n{OWNER}{}\r\n", cookie()));
+        assert_eq!(lost, "");
+    }
+    assert_eq!(page.get("/answers/page.follow").status, "HTTP/1.1 200 OK");
 }

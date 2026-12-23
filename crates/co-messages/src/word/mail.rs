@@ -13,7 +13,6 @@ use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::messages::room::Room;
 
 /// Sends the owner's words to who reads them.
-#[derive(Clone)]
 pub struct WordMail {
     /// The owner's words.
     pub words: Arc<Words>,

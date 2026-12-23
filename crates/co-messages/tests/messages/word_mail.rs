@@ -39,7 +39,7 @@ impl Company for Everybody {
 /// The desk's mailroom, and the owner's words that go into it.
 pub(crate) struct Post {
     desk: Desk,
-    pub(crate) mail: WordMail,
+    pub(crate) mail: Arc<WordMail>,
     folder: TempDir,
 }
 
@@ -56,6 +56,7 @@ impl Post {
             limits: Arc::clone(&desk.sending.limits),
             clock,
         };
+        let mail = Arc::new(mail);
         Post { desk, mail, folder }
     }
 
@@ -149,7 +150,10 @@ fn a_word_the_last_daemon_wrote_down_goes_out_with_the_next() {
     let words = Words::open(post.folder.path(), Arc::new(Everybody), approvals, clock);
     let next = WordMail {
         words: Arc::new(words),
-        ..post.mail
+        room: Arc::clone(&post.mail.room),
+        staff: Arc::clone(&post.mail.staff),
+        limits: Arc::clone(&post.mail.limits),
+        clock: post.mail.clock.clone(),
     };
     next.deliver().expect("it goes");
     let to = next

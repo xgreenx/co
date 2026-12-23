@@ -237,7 +237,8 @@ pub struct Press {
     pub again: bool,
 }
 
-/// All a page can send: one press each, or one word. It names the item it is about, so a press on an old page moves no other one.
+/// All a page can send: one press each, or one word. A press names the item it is about, so one on an old page moves no
+/// other item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "send", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Sent {

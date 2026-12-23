@@ -829,31 +829,39 @@ const STATUSES: &str = include_str!("../checks/statuses-failed-apart.json");
 /// CI is red since the first of its failing checks ended: a check that fails after it leaves that time, a rerun moves
 /// it. Break: read the last one's end, and each check that fails beside the first is a new failure; count the runs
 /// GitHub refused for billing, and a rerun beside one of them ends at the same time; ask the annotation of a run that
-/// passed, and it costs a connection.
+/// passed, and it costs a connection. Beside it stands the last one's end: break it as the first's.
 #[test]
 fn ci_is_red_since_the_first_check_that_ran_and_failed() {
     let tools = "https://github.com/acme/tools/pull/48";
     let core = "https://github.com/acme-labs/engine/pull/35";
     let billed = "https://github.com/acme/site/pull/64";
     let first_ended = |said| annotated(&[("run-1", None), ("run-4", Some(EXITED)), ("run-5", Some(said))]);
-    for (answers, pr, failed) in [
+    for (answers, pr, failed, last) in [
         (
             vec![Answer::ok(RUNS), first_ended(EXITED)],
             tools,
             Some("2026-11-09T10:14:58+00:00"),
+            Some("2026-11-09T10:15:42+00:00"),
         ),
         (
             vec![Answer::ok(RUNS), first_ended(UNPAID)],
             tools,
             Some("2026-11-09T10:15:11+00:00"),
+            Some("2026-11-09T10:15:42+00:00"),
         ),
-        (vec![Answer::ok(STATUSES)], core, Some("2026-12-02T07:30:05+00:00")),
-        (vec![Answer::ok(REFUSED), unpaid()], billed, None),
+        (
+            vec![Answer::ok(STATUSES)],
+            core,
+            Some("2026-12-02T07:30:05+00:00"),
+            Some("2026-12-02T07:31:50+00:00"),
+        ),
+        (vec![Answer::ok(REFUSED), unpaid()], billed, None, None),
     ] {
         let script = ScriptedGh::new(&answers);
         let checks = script.gh().checks(&[reference(pr)]).expect("the checks");
-        let ended = failed.map(|at| at.parse::<At>().expect("co's form of a time"));
-        assert_eq!(checks[&reference(pr)].failed, ended, "{pr}");
+        let [first, last] = [failed, last].map(|at| at.map(|at| at.parse::<At>().expect("co's form of a time")));
+        let ci = &checks[&reference(pr)];
+        assert_eq!((ci.failed, ci.last_owed), (first, last), "{pr}");
         let query = asked(&script, 0);
         assert!(query.contains("completedAt") && query.contains("createdAt"), "{query}");
         if pr == tools {
@@ -871,7 +879,8 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
-/// run or not. Break: drop `baseRef` from checks.graphql, or count a check that also failed as cancelled.
+/// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
+/// checks.graphql; count a check that also failed as cancelled; or take the time of the failed ones alone.
 #[test]
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
@@ -880,6 +889,8 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
     assert_eq!(ci.running, ["docs"]);
+    let started = "2026-12-02T07:33:10+00:00".parse().expect("co's form of a time");
+    assert_eq!(ci.last_owed, Some(started));
     assert_eq!(ci.required, ["ci", "sign-off"]);
     let query = script.calls()[0].last().cloned().expect("the query");
     assert!(query.contains("requiredStatusChecks { context }"), "{query}");

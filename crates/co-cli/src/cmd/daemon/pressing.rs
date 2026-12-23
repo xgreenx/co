@@ -98,10 +98,10 @@ impl Looks for LiveLooks {
                 id: WATCHER.to_owned(),
                 claude: None,
             },
-            // A verdict at an earlier commit counts here as it does for a merge line.
-            carry: Box::new(Carry::new(&*self.github, self.known.clone(), Carry::monotonic())),
+            carry: Box::new(None::<Carry<'_>>),
         };
-        Ok(company.look_at(&self.github, &self.build.buttons()?, act)?)
+        let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        Ok(company.look_at(&self.github, Some(carry), &self.build.buttons()?, act)?)
     }
 
     fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
@@ -149,6 +149,7 @@ impl Daemon {
         };
         Ok(Pressing {
             room: Arc::clone(room),
+            store: Arc::clone(&self.store),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
             looks: Arc::new(looks),

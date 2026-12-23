@@ -265,6 +265,9 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether the pull requests of a task merge without the owner before somebody sets it.
+    pub const MERGES_WITHOUT_OWNER: bool = true;
+
     /// Whether `name` is spelt as a task's id and folder are: `T-` and four digits or more.
     pub fn is_id(name: &str) -> bool {
         name.strip_prefix("T-")
@@ -424,6 +427,7 @@ impl Task {
                     since: event.at,
                 });
             }
+            Body::Unplaced(_) => self.moved = None,
             Body::Paused(paused) => {
                 self.paused.get_or_insert(Pause {
                     since: event.at,
@@ -469,7 +473,7 @@ impl Task {
 
     /// Whether its pull requests merge without the owner, which they do until somebody sets it otherwise.
     pub fn merges_without_owner(&self) -> bool {
-        self.without_owner.unwrap_or(true)
+        self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
     /// Why nothing new starts in it: the owner's pause that stands. What runs goes on to its end, its reviews and merges
