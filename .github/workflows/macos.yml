@@ -1,9 +1,9 @@
 name: macOS
 
 on:
-  # `co update` builds a commit of main only once this workflow passed at it.
+  # No merge waits for it. A change that may break on macOS alone is pushed to a branch `macos/<name>` to be tried.
   push:
-    branches: [main]
+    branches: [main, 'macos/**']
   workflow_dispatch:
 
 concurrency:
@@ -89,11 +89,11 @@ jobs:
           ${{ matrix.run }}
 
       - name: Leave the workspace's own output out of the cache
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         run: cargo clean --workspace
 
       - name: Save the dependencies' build
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -132,10 +132,10 @@ jobs:
     strategy: *macos
     steps: *steps
 
-  # Says what the three tries came to. It runs whatever became of them.
+  # Says what the three tries came to; skipped where none got a machine.
   passed:
     name: macos
-    if: always()
+    if: ${{ always() && (needs.macos.outputs.machine || needs.macos-again.outputs.machine || needs.macos-last.outputs.machine) }}
     needs: [macos, macos-again, macos-last]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
