@@ -10,8 +10,10 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Assigned, Body, Created, Event, Learned, LearnedOwed, StepTaken, Unassigned};
+use co_core::company::OWNER_WORD;
+use co_core::{Assigned, Blocker, Body, Created, Event, Learned, LearnedOwed, Resolved, StepTaken, Unassigned};
 use co_messages::members::{KeptStaff, Staff};
+use co_messages::msg::awaited::Blockers as _;
 use co_messages::queue::Owing;
 use co_store::index::Index;
 use co_store::roster::{Roster, Session};
@@ -195,6 +197,20 @@ impl Logs {
         Ok(tasks.iter().map(ToString::to_string).collect())
     }
 
+    /// The blocker `id` of `task`, addressed to `to`.
+    fn block(&self, task: &str, id: &str, to: &str) {
+        let blocker = Blocker {
+            id: id.into(),
+            role: "manager".into(),
+            what: "Which menu?".into(),
+            to: to.into(),
+            options: Vec::new(),
+            recommend: "the first".into(),
+            details: None,
+        };
+        self.event(task, blocker.into());
+    }
+
     /// `session` hired onto the standing staff as `name`.
     fn hire(&self, session: &str, name: &str) {
         self.append(
@@ -204,6 +220,33 @@ impl Logs {
             ),
         );
     }
+}
+
+/// Break: list each blocker of a task, or those of a closed one, and the owner is asked what waits on nobody.
+#[test]
+fn an_open_blocker_to_the_owner_is_read_until_it_is_resolved_or_its_task_closes() {
+    let logs = Logs::open();
+    for task in ["T-0001", "T-0002"] {
+        logs.task(task, "local_dev");
+        logs.block(task, "B1", OWNER_WORD);
+    }
+    logs.block("T-0001", "B2", "team-lead");
+    logs.block("T-0001", "B3", OWNER_WORD);
+    let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let read = || {
+        let blockers = kept.to_owner().unwrap_or_else(|e| panic!("{e}"));
+        let named = blockers.iter().map(|blocker| blocker.blocker.to_string());
+        named.collect::<Vec<_>>()
+    };
+    assert_eq!(read(), ["T-0001 B1", "T-0001 B3", "T-0002 B1"]);
+
+    let resolved = Resolved {
+        blocker: "B1".into(),
+        decision: "the first".into(),
+    };
+    logs.event("T-0001", resolved.into());
+    logs.step("T-0002", "done");
+    assert_eq!(read(), ["T-0001 B3"]);
 }
 
 /// Break: `KeptStaff::members` that reads no task the journal names; the member the write to T-0001 assigns is missed.
