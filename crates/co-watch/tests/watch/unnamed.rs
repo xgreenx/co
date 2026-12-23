@@ -1,7 +1,8 @@
 //! What the owner's page never shows over a store on disk: when the judge is made anew, when it refuses, and what the
 //! manager is told of an entry the store holds nothing for.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -111,8 +112,7 @@ fn a_listed_task_whose_log_does_not_read_refuses() {
 fn a_listed_task_whose_log_does_not_open_refuses() {
     let page = Page::hiding("");
     let log = page.folder.root().join(&page.task.id).join("events.jsonl");
-    fs::remove_file(&log).expect("the log goes");
-    fs::create_dir(&log).expect("a folder in its place");
+    fs::set_permissions(&log, Permissions::from_mode(0o000)).expect("nobody may read it");
     let refused = page.screens.screen().expect_err("a refusal").to_string();
     assert!(!refused.contains(&page.task.id), "{refused}");
 }
