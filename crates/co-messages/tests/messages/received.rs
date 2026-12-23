@@ -76,6 +76,7 @@ fn the_owner_s_word_names_its_number_and_how_it_is_proved_and_answered() {
     let session: CompanySession = "local_dev".parse().unwrap_or_else(|e| panic!("{e}"));
     let shown = |kind| {
         let received = Received {
+            moved_from: None,
             at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
             message: Message {
                 envelope: Envelope {
