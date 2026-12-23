@@ -269,6 +269,32 @@ fn a_rule_for_a_tool_leaves_the_others_alone() {
     assert_eq!((said("Write"), said("Read")), (1, 0));
 }
 
+/// Break: look for the pattern in the whole command line; the read of the file fires, and the script's test does not.
+#[test]
+fn a_wrote_pattern_finds_the_file_a_call_wrote() {
+    let table = rules(&[("rule", r#"when = [{ wrote = "(^|/)tests/" }]"#)]);
+    for (command, fires) in [
+        ("cat > tests/a.rs <<'EOF'\nfn a() {}\nEOF", true),
+        ("cd /w && cp /tmp/a.rs /w/tests/a.rs", true),
+        ("sed -i '' 's/a/b/' /w/tests/a.rs", true),
+        ("python3 - <<'EOF'\nopen('/w/tests/a.rs', 'w').write(text)\nEOF", true),
+        ("cat /w/tests/a.rs", false),
+        ("cat > /w/notes.md <<'EOF'\nsee /w/tests/a.rs\nEOF", false),
+        ("cargo test --test tests/a.rs 2>/dev/null", false),
+    ] {
+        let said = table.said_on(&shell(command, ""), Path::new("/")).count();
+        assert_eq!(said == 1, fires, "{command}");
+    }
+    let said = |tool: &str| {
+        let mut call = shell("", "");
+        call.tool_name = tool.to_owned();
+        call.tool_input.command = None;
+        call.tool_input.file_path = Some("/w/tests/a.rs".to_owned());
+        table.said_on(&call, Path::new("/")).count()
+    };
+    assert_eq!((said("Write"), said("Edit"), said("Read")), (1, 1, 0));
+}
+
 /// Break: let a rule for a role speak where the role is unknown.
 #[test]
 fn a_rule_for_a_role_speaks_to_it_alone() {
