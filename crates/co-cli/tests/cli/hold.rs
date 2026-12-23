@@ -295,6 +295,7 @@ fn a_lift_clears_the_hold() {
                 name: MemberName(name.to_owned()),
                 session: session.parse().expect("a session"),
                 rang,
+                due: None,
                 deaf: None,
             })
             .to_vec(),
