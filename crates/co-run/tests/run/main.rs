@@ -2,6 +2,8 @@
 //! tests, and a run taken out. Each command says over a named pipe that it started and goes on when a second one says
 //! so, so no test waits for a time.
 
+mod answer;
+
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::os::unix::process::CommandExt as _;

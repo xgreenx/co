@@ -56,7 +56,7 @@ pub use config::{
     PathRule, ProgramFile, ProjectName, ProjectNameError, Projects, Question, RoleSettings, Route, Routing, Ruling,
     Screens, StaffLimits, Stored, UnknownWord, Unnamed, UnnamedError, VersionsReport, WakeServers, Work,
 };
-pub use config::{Front, Lane, Lanes};
+pub use config::{Ci, Front, Lane, Lanes, NamedTests};
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
     Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, Message, Moved, Pinned, PrHeld, PrLinked,

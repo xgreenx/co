@@ -19,6 +19,7 @@ co-ledger.workspace = true
 co-messages.workspace = true
 # co-reader: a visitor's report, summed up by a session with no tool.
 co-reader.workspace = true
+co-run.workspace = true
 co-session.workspace = true
 co-store.workspace = true
 # co-sys: the space a file has for itself; the notification macOS posts at a change of the power.

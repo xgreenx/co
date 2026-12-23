@@ -51,7 +51,26 @@ pub struct Front {
 #[serde(deny_unknown_fields)]
 struct RepoRun {
     /// The script that lays out the tree and runs the command, in the company's checkout.
-    run: PathBuf,
+    run: Option<PathBuf>,
+    /// The check on GitHub that answers some of its runs.
+    ci: Option<Ci>,
+}
+
+/// The jobs on GitHub that answer a repository's runs, and the programs whose runs they answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ci {
+    /// The job that sums up the others.
+    pub check: String,
+    /// The job whose log lists each test with its result.
+    pub tests: Option<String>,
+    covers: Vec<Program>,
+}
+
+impl Program {
+    fn starts(&self, command: &[String]) -> bool {
+        !self.0.is_empty() && command.starts_with(&self.0)
+    }
 }
 
 /// Which runs take turns with each other.
@@ -100,47 +119,112 @@ const VALUED: &[&str] = &[
     "-Z",
 ];
 
+/// The options of `cargo test` that change neither which tests run nor what they do.
+const QUIET: &[&str] = &[
+    "--locked",
+    "--offline",
+    "--no-fail-fast",
+    "--nocapture",
+    "-q",
+    "--quiet",
+];
+
 impl Lane {
     /// The lane of a command.
     pub fn of(command: &[String]) -> Lane {
-        match command {
-            [cargo, verb, rest @ ..] if cargo == "cargo" => Lane::of_cargo(verb, rest),
+        match Cargo::of(command) {
+            Some(cargo) if cargo.whole => Lane::Main,
+            Some(Cargo {
+                verb, crates, names, ..
+            }) if crates.len() == 1 && (verb == "check" || verb == "test" && !names.is_empty()) => Lane::Short,
             _ => Lane::Main,
         }
     }
+}
 
-    fn of_cargo(verb: &str, rest: &[String]) -> Lane {
-        let (mut crates, mut names) = (0, 0);
-        let mut words = rest.iter().map(String::as_str);
+/// A `cargo` command, read as far as the queue needs it.
+#[derive(Debug)]
+struct Cargo<'c> {
+    verb: &'c str,
+    /// Whether it names the whole workspace.
+    whole: bool,
+    crates: Vec<&'c str>,
+    /// The words that are neither options nor an option's value: for a test, the names it looks for.
+    names: Vec<&'c str>,
+    /// Its other options, each with its value where that is the next word.
+    options: Vec<(&'c str, Option<&'c str>)>,
+}
+
+impl<'c> Cargo<'c> {
+    fn of(command: &'c [String]) -> Option<Cargo<'c>> {
+        let mut words = command.iter().map(String::as_str);
+        if words.next() != Some("cargo") {
+            return None;
+        }
+        let mut cargo = Cargo {
+            verb: words.next()?,
+            whole: false,
+            crates: Vec::new(),
+            names: Vec::new(),
+            options: Vec::new(),
+        };
         while let Some(word) = words.next() {
             match word {
-                "--workspace" | "--all" => return Lane::Main,
-                "-p" | "--package" => {
-                    words.next();
-                    crates += 1;
+                "--workspace" | "--all" => cargo.whole = true,
+                "-p" | "--package" => cargo.crates.extend(words.next()),
+                "--" => {}
+                _ if let Some(named) = word.strip_prefix("--package=") => cargo.crates.push(named),
+                _ if let Some(named) = word.strip_prefix("-p") => cargo.crates.push(named),
+                _ if word.starts_with('-') => {
+                    let value = if VALUED.contains(&word) { words.next() } else { None };
+                    cargo.options.push((word, value));
                 }
-                _ if word.starts_with("-p") || word.starts_with("--package=") => crates += 1,
-                _ if VALUED.contains(&word) => drop(words.next()),
-                _ if word.starts_with('-') => {}
-                _ => names += 1,
+                _ => cargo.names.push(word),
             }
         }
-        match verb {
-            "check" if crates == 1 => Lane::Short,
-            "test" if crates == 1 && names > 0 => Lane::Short,
-            _ => Lane::Main,
+        Some(cargo)
+    }
+}
+
+/// The tests of one crate that a command calls by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedTests {
+    /// The crate.
+    pub package: String,
+    /// The test program it names, where it names one.
+    pub suite: Option<String>,
+    /// The parts of names it looks for; a test with any of them runs.
+    pub names: Vec<String>,
+}
+
+impl NamedTests {
+    /// The tests `command` names; none when it names none, or an option changes which tests run or how.
+    pub fn of(command: &[String]) -> Option<NamedTests> {
+        let cargo = Cargo::of(command)?;
+        let [package] = cargo.crates[..] else {
+            return None;
+        };
+        let mut suites = Vec::new();
+        for (option, value) in &cargo.options {
+            match (*option, value) {
+                ("--test", Some(suite)) => suites.push(*suite),
+                (option, _) if QUIET.contains(&option) => {}
+                _ => return None,
+            }
         }
+        let plain = cargo.verb == "test" && !cargo.whole && suites.len() < 2;
+        (plain && !cargo.names.is_empty()).then(|| NamedTests {
+            package: package.to_owned(),
+            suite: suites.first().map(|suite| (*suite).to_owned()),
+            names: cargo.names.iter().map(|name| (*name).to_owned()).collect(),
+        })
     }
 }
 
 impl Lanes {
     /// Refuses a command the settings do not list, by its program and first word.
     pub fn admits(&self, command: &[String]) -> Result<(), Refusal> {
-        if self
-            .programs
-            .iter()
-            .any(|program| !program.0.is_empty() && command.starts_with(&program.0))
-        {
+        if self.programs.iter().any(|program| program.starts(command)) {
             return Ok(());
         }
         let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();
@@ -164,6 +248,13 @@ impl Lanes {
 
     /// The script that starts the runs of `repo`, relative to the company's checkout; none runs them in their clone.
     pub fn script(&self, repo: &Repo) -> Option<&PathBuf> {
-        self.repo.get(repo).map(|repo| &repo.run)
+        self.repo.get(repo)?.run.as_ref()
+    }
+
+    /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.
+    pub fn ci(&self, repo: &Repo, command: &[String]) -> Option<&Ci> {
+        let ci = self.repo.get(repo)?.ci.as_ref()?;
+        let covers = ci.covers.iter().any(|program| program.starts(command));
+        covers.then_some(ci)
     }
 }

@@ -175,6 +175,7 @@ mod jobs {
         )]);
         let attempts = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
         let attempt = |attempt, machine, conclusion| JobAttempt {
+            id: 10 + attempt,
             name: "Tests on macOS".into(),
             attempt,
             machine,

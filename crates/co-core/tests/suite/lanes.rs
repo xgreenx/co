@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::{Build, Front, Lane, Lanes};
+use co_core::{Build, Front, Lane, Lanes, NamedTests};
 use tempfile::TempDir;
 
 const SETTINGS: &str = r#"
@@ -16,6 +16,7 @@ alone = true
 
 [repo."ada/engine"]
 run = "build/run.sh"
+ci = { check = "ci", covers = ["cargo test"] }
 "#;
 
 fn lanes() -> Lanes {
@@ -90,5 +91,40 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
         "all-tests -p engine a_name",
     ] {
         assert_eq!(Lane::of(&words(line)), Lane::Main, "{line}");
+    }
+}
+
+#[test]
+fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
+    let lanes = lanes();
+    let check = |repo: &str, line: &str| {
+        let repo = repo.parse().expect("a repository");
+        lanes.ci(&repo, &words(line)).map(|ci| ci.check.clone())
+    };
+    assert_eq!(check("ada/engine", "cargo test -p engine"), Some("ci".to_owned()));
+    assert_eq!(check("ada/engine", "cargo check"), None);
+    assert_eq!(check("ada/other", "cargo test -p engine"), None);
+}
+
+#[test]
+fn tests_are_named_where_no_option_changes_what_runs() {
+    let named = NamedTests::of(&words("cargo test --locked -p engine turns -- --nocapture stops"));
+    let named = named.expect("tests");
+    assert_eq!(named.package, "engine");
+    assert_eq!(named.names, ["turns", "stops"]);
+    let named = NamedTests::of(&words("cargo test -p engine --test suite turns")).expect("tests");
+    assert_eq!(named.suite.as_deref(), Some("suite"));
+    for line in [
+        "cargo test -p engine",
+        "cargo test turns",
+        "cargo test -p engine -p wheel turns",
+        "cargo check -p engine turns",
+        "cargo test -p engine turns -- --ignored",
+        "cargo test -p engine turns -- --exact",
+        "cargo test -p engine --features slow turns",
+        "cargo test -p engine --release turns",
+        "cargo test -p engine --test suite --test other turns",
+    ] {
+        assert_eq!(NamedTests::of(&words(line)), None, "{line}");
     }
 }

@@ -3,11 +3,13 @@
 #![deny(dead_code)]
 #![deny(missing_docs)]
 
+mod answer;
 mod entry;
 mod runs;
 mod tree;
 mod turn;
 
+pub use answer::Results;
 pub use entry::{End, Entry, Out, State, What};
 pub use runs::{Place, Runs, RunsError, Seen};
 pub use tree::{Files, TreeError};

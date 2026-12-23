@@ -87,6 +87,8 @@ impl ActionsRun {
 /// One attempt at a job of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobAttempt {
+    /// GitHub's id of this attempt, which its log is read by.
+    pub id: u64,
     /// The job's name.
     pub name: String,
     /// The run's attempt it belongs to, from 1. A re-run lists a job it kept again, as it ended.

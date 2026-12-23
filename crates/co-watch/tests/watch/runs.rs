@@ -688,6 +688,7 @@ mod held {
             watch.pass();
             watch.hour(20, conclusion);
             let attempts = jobs.iter().map(|(name, machine, how)| JobAttempt {
+                id: 1,
                 name: (*name).into(),
                 attempt: 1,
                 machine: *machine,

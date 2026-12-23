@@ -329,6 +329,7 @@ pub(crate) struct RunJob {
 impl From<RunJob> for JobAttempt {
     fn from(job: RunJob) -> Self {
         Self {
+            id: job.id,
             name: job.name,
             attempt: job.run_attempt,
             machine: job.runner_id.is_some_and(|runner| runner != 0),
