@@ -50,12 +50,16 @@ export function buttons(send, look, draw) {
   async function go(n, mark, again) {
     if (sending.has(n)) return
     sending.add(n)
+    const before = items.get(n)?.stand
     draw()
     const answer = await send({ send: 'press', item: n, mark, again }).catch(() => null)
     // It may have started all the same, which the list says.
     if (!answer) await look()
     sending.delete(n)
-    pressed.set(n, { at: items.get(n)?.stand, answer })
+    const at = items.get(n)?.stand
+    // A list that knows of the press says more than its answer.
+    if (at?.is === 'ready' || same(at, before)) pressed.set(n, { at, answer })
+    else pressed.delete(n)
     draw()
   }
 
