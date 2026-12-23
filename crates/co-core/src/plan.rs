@@ -78,19 +78,31 @@ fn whole(text: &str, name: &str, beside: fn(char) -> bool) -> Option<usize> {
         .map(|(at, _)| at)
 }
 
-/// The names of the rows that the cell under `name` says the row comes after, one text a clause; links and notes in
-/// parentheses name none.
-fn clauses(name: &str, cell: &str) -> Vec<String> {
+/// What the cell under `name` says the row comes after.
+fn clauses(name: &str, cell: &str) -> Vec<After> {
     let cell = LINK.replace_all(cell, "");
     let cell = match WAITED_FOR.contains(&name) {
         true => format!("after {cell}"),
         false => cell.into_owned(),
     };
-    let named = |found: Captures<'_>| {
-        let clause = PARENS.replace_all(found.get(1)?.as_str(), "");
-        NAMED.find(&clause).map(|names| names.as_str().to_owned())
+    let clause = |found: Captures<'_>| {
+        let text = found.get(1)?.as_str();
+        let clause = PARENS.replace_all(text, "");
+        NAMED.find(&clause).map(|names| After {
+            names: names.as_str().to_owned(),
+            text: text.trim().to_owned(),
+        })
     };
-    AFTER.captures_iter(&cell).filter_map(named).collect()
+    AFTER.captures_iter(&cell).filter_map(clause).collect()
+}
+
+/// One clause of a row's cells on what it comes after, links left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct After {
+    /// The names it starts with, notes in parentheses left out.
+    names: String,
+    /// The whole of it, to its `;`.
+    pub text: String,
 }
 
 /// How many characters of a row's label a list of rows shows.
@@ -111,8 +123,8 @@ pub struct Row {
     pub files: String,
     /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
     pub beside: String,
-    /// The names its cells, but for the first and the files, say it comes after, one text a clause.
-    pub after: Vec<String>,
+    /// What its cells, but for the first and the files, say it comes after.
+    pub after: Vec<After>,
 }
 
 impl Row {
@@ -174,7 +186,7 @@ impl Row {
 
     /// Whether it says that it comes after `other`, another row of its plan.
     fn comes_after(&self, other: &Row) -> bool {
-        let named = |clause: &String| whole(clause, other.id(), name_char).is_some();
+        let named = |clause: &After| whole(&clause.names, other.id(), name_char).is_some();
         self.id() != other.id() && self.after.iter().any(named)
     }
 
@@ -286,12 +298,19 @@ impl Row {
 
     /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: the row stays open.
     pub fn half_closed(&self) -> bool {
+        CLOSED.iter().any(|closed| self.opens_with(closed))
+    }
+
+    /// Whether it is half closed as done.
+    pub fn half_done(&self) -> bool {
+        self.opens_with(DONE)
+    }
+
+    /// Whether its state opens with `closed` and holds more.
+    fn opens_with(&self, closed: &str) -> bool {
         let state = self.standing();
-        CLOSED.iter().any(|closed| {
-            state
-                .strip_prefix(closed)
-                .is_some_and(|more| more.starts_with(|c| !name_char(c)))
-        })
+        let more = state.strip_prefix(closed);
+        more.is_some_and(|more| more.starts_with(|c| !name_char(c)))
     }
 
     /// Whether it is closed as done.
@@ -351,6 +370,32 @@ struct Table {
     rule: usize,
     header: Vec<String>,
     body: Vec<(usize, String)>,
+}
+
+/// A line of a table, its cells by the heading of their column.
+#[derive(Clone, Debug)]
+pub struct TableLine<'p> {
+    table: &'p Table,
+    text: &'p str,
+    cells: Vec<String>,
+}
+
+impl TableLine<'_> {
+    /// The cell under `heading`, in lower case; none in a table without that column.
+    pub fn cell(&self, heading: &str) -> Option<&str> {
+        let at = self.table.header.iter().position(|name| name == heading)?;
+        self.cells.get(at).map(String::as_str)
+    }
+
+    /// The heading its table stands under, as written; empty above the first.
+    pub fn under(&self) -> &str {
+        self.table.under.as_deref().unwrap_or_default()
+    }
+
+    /// The whole line.
+    pub fn text(&self) -> &str {
+        self.text
+    }
 }
 
 /// A plan's text, its tables read.
@@ -414,6 +459,17 @@ impl From<&str> for Plan {
 }
 
 impl Plan {
+    /// Every line of its tables, in order.
+    pub fn lines(&self) -> impl Iterator<Item = TableLine<'_>> {
+        self.tables.iter().flat_map(|table| {
+            table.body.iter().map(move |(_, text)| TableLine {
+                table,
+                text,
+                cells: cells(text),
+            })
+        })
+    }
+
     /// Every row of its tables that have an `owner` column.
     pub fn rows(&self) -> Vec<Row> {
         let mut found = Vec::new();

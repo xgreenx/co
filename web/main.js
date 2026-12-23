@@ -165,7 +165,11 @@ function drawView() {
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
-    byId(link).ariaCurrent = place === view ? 'page' : null
+    const tab = byId(link)
+    const opens = place === view && !tab.ariaCurrent
+    tab.ariaCurrent = place === view ? 'page' : null
+    // On a phone the tabs are one row wider than the screen.
+    if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
