@@ -4,6 +4,7 @@ description = "The tokens each company task used and what for, per UTC day and p
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]

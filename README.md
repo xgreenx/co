@@ -248,7 +248,7 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 
 ## The owner's page
 
-`web/` is a page for the owner's browser: the open tasks, who is on them, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
+`web/` is a page for the owner's browser: the open tasks, who is on them, who works with whom, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
 
 ```sh
 cd web
@@ -257,3 +257,9 @@ npm run check
 npx playwright install chromium webkit
 npm test
 ```
+
+## Licence
+
+`co` is source-available under the [Functional Source License 1.1](LICENSE.md) (`FSL-1.1-ALv2`). You may use it, also at work, read it, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place or does much the same. Pass the licence and the copyright notices on with each copy, a changed one too. Two years after a version comes out, that version is also under Apache 2.0.
+
+These sentences are a summary; `LICENSE.md` decides.
