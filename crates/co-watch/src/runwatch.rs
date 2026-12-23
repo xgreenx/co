@@ -44,6 +44,8 @@ static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?"
 static FAILURE: LazyLock<Regex> = pattern!(
     r"^\s*(?:FAIL|TIMEOUT|ABORT|SIG[A-Z]+) \[[^\]]*\] (?:\([\d/ ]+\) )?(\S+ [\w:]+)$|^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$"
 );
+/// A crate cargo gave up on, as its last line of it names it.
+static UNBUILT: LazyLock<Regex> = pattern!(r"^error: could not compile `([\w-]+)`");
 /// The colour codes a step printed.
 static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
 /// What a held row compares between failures: a count that moved is the same alert.
@@ -390,17 +392,18 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
 pub struct JobLog<'a>(pub &'a str);
 
 impl JobLog<'_> {
-    /// Each test and lint the log names as failed: by nextest, by cargo's own test runner, or by clippy's link to the
-    /// lint.
+    /// What failed, by name: the tests and lints, or, where it names none, the crates that do not compile.
     pub fn failures(&self) -> BTreeSet<String> {
-        let mut failures = BTreeSet::new();
+        let (mut failures, mut unbuilt) = (BTreeSet::new(), BTreeSet::new());
         for raw in self.0.every_line() {
             let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
             if let Some(found) = FAILURE.captures(&line) {
                 failures.extend(found.iter().skip(1).flatten().map(|name| name.as_str().to_owned()));
+            } else if let Some(found) = UNBUILT.captures(&line) {
+                unbuilt.insert(format!("{} does not compile", &found[1]));
             }
         }
-        failures
+        if failures.is_empty() { unbuilt } else { failures }
     }
 
     /// The last [`STEP_LINES`] output lines of each step that ended in `##[error]`, without GitHub's timestamps,

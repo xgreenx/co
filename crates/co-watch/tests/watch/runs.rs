@@ -602,6 +602,23 @@ mod held {
         assert_eq!(JobLog(log).failures(), named.map(str::to_owned).into());
     }
 
+    /// Cargo's last line of a crate stands under a lint's too, where the lint says more. Break: name no crate, and two
+    /// changes that each break the build look like one failure.
+    #[test]
+    fn a_log_without_a_test_or_lint_names_the_crates_that_do_not_compile() {
+        let unbuilt = "2026-12-23T19:42:10.1234567Z \u{1b}[1m\u{1b}[91merror\u{1b}[0m: could not compile `co-review` \
+            (test \"review\") due to 1 previous error\n";
+        assert_eq!(
+            JobLog(unbuilt).failures(),
+            ["co-review does not compile".to_owned()].into()
+        );
+        let lint = "2026-12-23T19:42:09.1234567Z https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unused_self\n";
+        assert_eq!(
+            JobLog(&format!("{lint}{unbuilt}")).failures(),
+            ["unused_self".to_owned()].into()
+        );
+    }
+
     /// Break: quote every failing line.
     #[test]
     fn a_run_quotes_twenty_failing_lines_at_most() {
