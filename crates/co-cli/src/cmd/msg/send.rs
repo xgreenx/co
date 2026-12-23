@@ -1,6 +1,8 @@
 //! `co msg send`: a message's text, its addresses and its merge line, and what the send prints.
 
-use super::{ANSWER, Mail, Opener, Print as _, asks::Unexpected};
+use super::asking::asks;
+use super::asks::Unexpected;
+use super::{ANSWER, Mail, Opener, Print as _};
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, MergeTable, PullRequestRef, Refusal};
@@ -136,6 +138,7 @@ impl Send {
         let mut told = None;
         let sent = match self.re {
             Some(item) => {
+                let unheld = !self.notice && !self.ask && asks(&text);
                 let answer = Resolve::Re {
                     item,
                     to: self.to.clone(),
@@ -146,7 +149,7 @@ impl Send {
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
                 told = match &resolved {
                     Resolved::Plain(_) => Some(Told::New { item, to: &self.to }),
-                    Resolved::Sent(_) if !self.notice && !self.ask => Some(Told::Closes),
+                    Resolved::Sent(_) if unheld => Some(Told::Unheld),
                     Resolved::Sent(_) | Resolved::Parked(_) => None,
                 };
                 resolved.sent().map_err(Unexpected::Parked)?
@@ -208,8 +211,8 @@ impl Send {
 
 /// What the sender of an answer reads under the line of its send.
 enum Told<'a> {
-    /// It closes as it is read.
-    Closes,
+    /// It asks something, and its reader owes it no answer.
+    Unheld,
     /// `to` never sent the sender `item`.
     New { item: MessageId, to: &'a str },
 }
@@ -217,10 +220,7 @@ enum Told<'a> {
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Told::Closes => writeln!(
-                f,
-                "no answer comes back to it, and it starts no harness member's turn; new work or a question goes with --ask"
-            ),
+            Told::Unheld => writeln!(f, "this answer asks; its reader is not held to it without --ask"),
             Told::New { item, to } => writeln!(f, "{item} is no message of {to}'s to you, so it went as a new message"),
         }
     }
