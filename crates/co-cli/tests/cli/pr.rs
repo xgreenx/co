@@ -456,7 +456,7 @@ fn a_check_answers_as_state_does() {
     let calls = case.gh_calls();
     assert!(!calls.is_empty(), "{state:?}");
     assert_eq!(asked("check"), state);
-    assert_eq!(case.gh_calls(), calls.repeat(2));
+    assert_eq!(case.gh_calls(), [calls.clone(), calls].concat());
 }
 
 /// The stand-in `gh` writes each call it gets, and a refused merge makes none.
