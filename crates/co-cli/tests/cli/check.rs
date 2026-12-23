@@ -307,6 +307,116 @@ fn a_check_of_nothing_is_refused() {
     assert!(ran.err.contains(told), "{}", ran.err);
 }
 
+/// A word of the sample's `company.words`, in two parts so that this file holds none.
+const NAME: &str = concat!("Love", "lace");
+
+/// Break: search the whole file, and the name that stood there before is told too; or leave out a new file, and its
+/// name passes.
+#[test]
+fn a_change_that_names_the_company_is_refused_before_any_step() {
+    let checkout = Checkout::open();
+    checkout.library("top", &SOUND.replace("A library.", &format!("The library of {NAME}.")));
+    checkout.commit();
+    git(checkout.root(), &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    checkout.library(
+        "top",
+        &SOUND.replace("A library.", &format!("The library of {NAME}.\n//!\n//! It counts.")),
+    );
+    let before = checkout.check(&[]);
+    assert_eq!(before.code, Some(0), "{}{}", before.out, before.err);
+
+    checkout.library("base", &SOUND.replace("Its number.", &format!("The number of {NAME}.")));
+    checkout.held("crates/base/src/new.rs", "//! As decided in P-0042.\n");
+    checkout.write("README.md", &format!("The company of {NAME}.\n"));
+    let ran = checkout.check(&[]);
+
+    assert_ne!(ran.code, Some(0));
+    assert_eq!(ran.out, "");
+    let told = format!(
+        "nothing ran:\n  build/rust/crates/base/src/lib.rs:3: {NAME}\n  build/rust/crates/base/src/new.rs:1: P-0042\n\
+         A name belongs"
+    );
+    assert!(ran.err.contains(&told), "{}", ran.err);
+}
+
+/// Break: search only a change git can tell, and a clone without origin/main passes with a name in it.
+#[test]
+fn without_a_merge_base_every_file_is_searched_for_names() {
+    let checkout = Checkout::open();
+    checkout.library("base", &SOUND.replace("Its number.", &format!("The number of {NAME}.")));
+    checkout.commit();
+    git(checkout.root(), &["update-ref", "-d", "refs/remotes/origin/main"]);
+
+    let ran = checkout.check(&[]);
+
+    assert_ne!(ran.code, Some(0));
+    assert!(ran.err.contains(&format!("lib.rs:3: {NAME}\n")), "{}", ran.err);
+}
+
+mod names {
+    use std::path::Path;
+
+    use co_cli::cmd::check::names::Names;
+    use co_cli::cmd::check::rules::Added;
+
+    /// What a new file at `path` with `text` names, for a company of the words `ada` and `acme(?:-labs)?`.
+    fn told(path: &str, text: &str) -> Vec<String> {
+        let names = Names::of("ada\nacme(?:-labs)?\n", "ada/co").expect("the words");
+        let found = names.read(Path::new(path), text, &Added::Every);
+        found.iter().map(ToString::to_string).collect()
+    }
+
+    /// Break: search without the words' ends, and `adapter` is a name.
+    #[test]
+    fn a_name_is_a_whole_word() {
+        let text = "ada, adapter, canada, ada_1\nacme-labs/site and acme\n";
+        assert_eq!(
+            told("src/a.rs", text),
+            ["src/a.rs:1: ada", "src/a.rs:2: acme-labs", "src/a.rs:2: acme"]
+        );
+    }
+
+    /// Break: read a line only as it stands, and the `n` of a line's end hides the word after it.
+    #[test]
+    fn a_name_after_an_escape_is_found() {
+        assert_eq!(told("a.rs", r#""one\nada\u0020acme""#), ["a.rs:1: ada", "a.rs:1: acme"]);
+    }
+
+    /// Break: pass each repository of the owner's.
+    #[test]
+    fn the_programs_own_repository_may_be_named() {
+        assert_eq!(
+            told("README.md", "https://github.com/ada/co and Ada/co.git\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(told("README.md", "ada/co-private, ada/company\n"), ["README.md:1: ada"]);
+    }
+
+    /// Break: count an example's id, or a test's.
+    #[test]
+    fn an_id_of_a_record_is_found_outside_the_tests() {
+        let text = "P-0001 T-0010 M-231000 P-42 X-1234\n";
+        assert_eq!(told("src/a.rs", text), ["src/a.rs:1: T-0010", "src/a.rs:1: M-231000"]);
+        assert_eq!(
+            told("crates/a/tests/a.rs", "T-0010 ada\n"),
+            ["crates/a/tests/a.rs:1: ada"]
+        );
+    }
+
+    #[test]
+    fn a_files_path_may_hold_no_name() {
+        assert_eq!(told("src/ada.rs", ""), ["src/ada.rs: ada"]);
+    }
+
+    /// Break: take a blank line for a pattern, and it matches every line; take none, and nothing is refused.
+    #[test]
+    fn a_word_file_that_searches_for_nothing_is_refused() {
+        for words in ["", "ada\n\n", "ada\n(\n"] {
+            assert!(Names::of(words, "ada/co").is_err(), "{words:?}");
+        }
+    }
+}
+
 /// Break: read only the working tree's changes, and a committed or an untracked one is not checked.
 #[test]
 fn committed_and_untracked_changes_are_checked() {

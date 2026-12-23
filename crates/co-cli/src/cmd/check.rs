@@ -1,6 +1,6 @@
 //! `co check`: rustfmt, clippy and the tests of the Rust workspace of `co` in one call, in the lane every checkout's
-//! cargo runs share. It prints what failed, the hints of the Rust rules no lint tells, and one last line, and exits with
-//! the first failure's code.
+//! cargo runs share. A change that adds a name or a record id of the company is refused before that. It prints what
+//! failed, the hints of the Rust rules no lint tells, and one last line, and exits with the first failure's code.
 
 use std::collections::{BTreeSet, HashSet};
 use std::env;
@@ -17,16 +17,19 @@ use std::time::{Duration, Instant};
 
 use cargo_metadata::Metadata;
 use clap::Args;
-use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
+use co_core::company::PROGRAM_REPOSITORY;
+use co_core::{Build, Command, CommandRunner, Done, Env, Refusal, RunError, System};
 use co_messages::queue::QueueCheck;
 use jiff::SignedDuration;
 use thiserror::Error;
 
 use crate::{Checked, Command as CliCommand, Context};
 
+pub mod names;
 mod output;
 pub mod rules;
 
+use names::{Named, Names};
 use output::{Counts, Output, Program};
 use rules::{Added, Hint, Rules, UnreadHunk};
 
@@ -59,8 +62,13 @@ const TEST_THREADS: &str = "6";
 /// changed brings only those whose tests read a file of them.
 ///
 /// It prints what failed, then one line, and exits with the first failure's code. Between them stands a hint for each
-/// added line that breaks a Rust rule no lint tells; a hint fails nothing. It waits for the lane by itself. It builds
-/// and runs the checkout's code: check an outside author's commit only in the credential-free container.
+/// added line that breaks a Rust rule no lint tells; a hint fails nothing.
+///
+/// Nothing runs while an added line holds a word of the build folder's `company.words` or the id of a decision, a task
+/// or a message: the code serves any company. A test's ids are made up and count as none.
+///
+/// It waits for the lane by itself. It builds and runs the checkout's code: check an outside author's commit only in the
+/// credential-free container.
 #[derive(Debug, Args)]
 pub struct CheckArgs {
     /// Crates to check, and no other.
@@ -85,6 +93,7 @@ impl CliCommand for CheckArgs {
         // Before the lane too, so a check of nothing is refused without a wait.
         let changed = checkout.changed(env)?;
         let scope = checkout.scope(&self.crates, self.all, changed.as_ref(), env)?;
+        checkout.names_nobody(ctx.company.build(), changed.as_ref(), env)?;
         if !Lane::is_held(env)
             && let Some(lane) = Lane::of(&ctx.company.main_checkout()?)
         {
@@ -286,6 +295,54 @@ impl Checkout {
             new: files(&["ls-files", "--others", "--exclude-standard", "-z"])?,
             base,
         }))
+    }
+
+    /// Refused while a line the change adds to the workspace names the company or a record of its; every line counts
+    /// where git names no commit the branch shares with origin/main.
+    fn names_nobody(&self, build: &Build, changed: Option<&Changed>, env: &Env) -> Result<(), Refusal> {
+        let unread = |e: &dyn fmt::Display| Refusal::new(format!("co check: the company's names: {e}, nothing ran"));
+        let words = build.text(names::FILE).map_err(|e| unread(&e))?;
+        let names = Names::of(&words, PROGRAM_REPOSITORY).map_err(|e| unread(&e))?;
+        let mut found: Vec<Named> = Vec::new();
+        let mut read = |file: &Path, added: Result<Added, Unread>| -> Result<(), Refusal> {
+            let told = |e: Unread| unread(&format!("{}: {e}", file.display()));
+            let added = added.map_err(told)?;
+            if !file.starts_with(self.workspace) || added.is_empty() {
+                return Ok(());
+            }
+            match fs::read(self.root.join(file)) {
+                Ok(text) => found.extend(names.read(file, &String::from_utf8_lossy(&text), &added)),
+                // Deleted, and git still lists it.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(told(e.into())),
+            }
+            Ok(())
+        };
+        match changed {
+            Some(changed) => {
+                for file in &changed.tracked {
+                    read(file, self.added(file, &changed.base, env))?;
+                }
+                for file in &changed.new {
+                    read(file, Ok(Added::Every))?;
+                }
+            }
+            None => {
+                let args = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"];
+                let files = git(&self.root, env, &args).map_err(|e| unread(&e))?;
+                for file in files.split('\0').filter(|file| !file.is_empty()) {
+                    read(Path::new(file), Ok(Added::Every))?;
+                }
+            }
+        }
+        if found.is_empty() {
+            return Ok(());
+        }
+        let found = found.iter().map(|named| format!("  {named}\n")).collect::<String>();
+        Err(Refusal::new(format!(
+            "co check: this change names the company or one of its records, nothing ran:\n{found}A name belongs in the \
+             company's settings, an id in the company's own records."
+        )))
     }
 
     /// What to check: the crates the caller named, or all of them, else those the files changed since origin/main
