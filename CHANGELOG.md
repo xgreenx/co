@@ -20,6 +20,7 @@ The first version with a number of its own. "Before" means a program built from 
 - **Say in `roles.toml` what a role may do.** `records = true` for each role that writes a knowledge record, `effort` where `medium` is not enough, `user_servers = true` for a role whose sessions load your own MCP servers.
 - **Place your tasks anew.** `co task rank` is gone, and old ranks are read no more. A task stands on one of three orbits: `co task move <task> now|next|later`. In `co task list --json`, `orbit` and `placed` stand in place of `rank`.
 - **Leave these commands out of your scripts,** they are gone: `co fidelity`, `co check`, `co live`, `co lessons`, `co curate`, `co pr hold`, `co pr untag`, `co knowledge status`, `co roles lessons`, `co roles outdated`, and of `co memory`: `queue`, `store`, `write`, `check`, `flag` and `flags`. `co memory propose` takes a lesson. `live.toml` is read no more.
+- **Change scripts that read an exit code.** 3 now says that the answer is no, or that nothing came. `co cut`, `co knowledge check` and `co roles check` ended with 1 for a no, and `co msg wait` with 2 when its time ran out. 1 still says that `co` refused or failed, and 2 that the call was wrong.
 - **Delete two prompts from your `build` folder,** nothing uses them now: `templates/shared/lessons.md` and `templates/task/lessons.md`.
 
 **What you may add,** each with an example in the sample's `build` folder
@@ -30,8 +31,14 @@ The first version with a number of its own. "Before" means a program built from 
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
 - `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.
-- `shell.toml`: the members whose Bash commands are put right where zsh would misread them.
+- `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
 - `recall.toml`: the texts of your own that `co recall` searches.
-- `page.toml`: what the owner's page never shows. Without it the page gets no answer.
+- `page.toml`: what the owner's page never shows. Without it the page gets no answer. It may also hold:
+  - `platforms`: sites and words beside which a person's name stands; a text with one stays off the page
+  - `wishes`: the file among your tasks that lists the owner's wishes
+  - `quiet`: the file that keeps this Mac's builds quiet while it stands
+  - `[creatures]` and `[orbits]`: how each role looks on the page, and what each orbit is called
+  - `[versions]`: the check that reports the versions pinned for testnet and mainnet
+  - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
 - `buttons.toml`: what each button of that page does, in a sentence.
 - No file, but a command: `co browser let-in` lets the owner's browser onto that page, by the code it shows.
