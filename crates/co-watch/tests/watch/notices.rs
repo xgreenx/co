@@ -402,6 +402,7 @@ fn event_on(kind: Kind, number: Option<u64>) -> Box<RawValue> {
         number,
         head: None,
         outside: None,
+        going: false,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -418,6 +419,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
             posted: PostId::Comment(id),
             by,
         }),
+        going: false,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -431,6 +433,7 @@ fn run_ended(sha: &str) -> Box<RawValue> {
         number: None,
         head: Some(sha.parse().expect("a sha")),
         outside: None,
+        going: false,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -1802,6 +1805,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         number: Some(20),
         head: None,
         outside: None,
+        going: false,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -2686,10 +2690,41 @@ fn passed_ci_is_told_in_a_riding_notice() {
     };
     let watched = Watched::of(github);
 
-    watched.event(Kind::WorkflowRun, Some(9));
+    watched.event(Kind::CheckSuite, Some(9));
 
     let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
     assert_eq!(watched.next(), ("local_developer".to_owned(), passed, Wake::Ride));
+}
+
+/// Each read of a PR's checks takes from GitHub's hourly limit. Break: take every event of a run as news of CI, and the
+/// checks are read at each start of a job.
+#[test]
+fn ci_that_goes_on_reads_no_checks() {
+    let watched = Watched::of(FakeGitHub {
+        ci: [(URL.to_owned(), ci(RollupState::Failure, &["test"]))].into(),
+        ..open_at(HEAD)
+    });
+    for kind in [Kind::CheckSuite, Kind::CheckRun, Kind::WorkflowRun] {
+        let event = GitHubEvent {
+            delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+            kind,
+            repo: REPO.parse().expect("a repo"),
+            number: Some(9),
+            head: None,
+            outside: None,
+            going: true,
+        };
+        assert_eq!(
+            watched.ask(&to_raw_value(&event).expect("an event's JSON")),
+            Reply::Answer(())
+        );
+    }
+    watched.event(Kind::WorkflowRun, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed(), "the red CI is told to nobody yet");
+    watched.event(Kind::CheckSuite, Some(9));
+    let red = format!("{}: {URL}: CI red at 0123456: test", watched.task);
+    assert_eq!(watched.next(), watched.to_developer(red));
 }
 
 #[test]
@@ -3415,6 +3450,7 @@ impl Merges for Watched {
             number: Some(pr.number),
             head: None,
             outside: None,
+            going: false,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));
