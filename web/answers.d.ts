@@ -223,7 +223,7 @@ export interface Moved {
 /** How a member stands: at work, waiting for `to`, or at rest; `task` is where. */
 export interface Standing {
   name: string
-  role: string
+  role: string | null
   state: 'work' | 'wait' | 'rest'
   task: string | null
   to: string | null
