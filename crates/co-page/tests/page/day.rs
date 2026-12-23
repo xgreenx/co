@@ -17,8 +17,8 @@ use co_store::store::{CURRENT, Store};
 use tempfile::TempDir;
 
 /// A pull request the page may show, and one a listed task links.
-const OPEN: &str = "https://github.com/acme/shop/pull/9";
-const HIDDEN: &str = "https://github.com/acme/shop/pull/71";
+pub(crate) const OPEN: &str = "https://github.com/acme/shop/pull/9";
+pub(crate) const HIDDEN: &str = "https://github.com/acme/shop/pull/71";
 /// What the page never shows here: a task, a row of another, a pull request and a decision.
 const LIST: &str = r#"unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0008/P-0012"]"#;
 
@@ -45,14 +45,14 @@ impl Screens for Listed {
 }
 
 /// The task logs of a company, its list, and the route over both.
-struct Page {
-    home: TempDir,
-    days: Days,
+pub(crate) struct Page {
+    pub(crate) home: TempDir,
+    pub(crate) days: Days,
 }
 
 impl Page {
     /// A company whose manager opened T-0001 and the listed T-0008, which links [`HIDDEN`].
-    fn open() -> Page {
+    pub(crate) fn open() -> Page {
         let page = Page::unlisted();
         fs::write(page.home.path().join("build/page.toml"), LIST).expect("a list");
         page
@@ -86,7 +86,7 @@ impl Page {
     }
 
     /// `body` in the log of `task`, by `session`, `second` seconds into the day.
-    fn log(&self, task: &str, second: u32, session: &str, body: Body) {
+    pub(crate) fn log(&self, task: &str, second: u32, session: &str, body: Body) {
         let event = Event {
             at: at(second),
             session: session.into(),
@@ -108,7 +108,7 @@ impl Page {
 }
 
 /// The moment `second` seconds into the day.
-fn at(second: u32) -> At {
+pub(crate) fn at(second: u32) -> At {
     let (hour, minute) = (second / 3600, second / 60 % 60);
     let text = format!("2026-12-18T{hour:02}:{minute:02}:{:02}+00:00", second % 60);
     text.parse().expect("a moment")
@@ -121,7 +121,7 @@ fn since(second: u32) -> Ask {
     }
 }
 
-fn created() -> Body {
+pub(crate) fn created() -> Body {
     Created {
         title: "Shop".into(),
         repos: vec!["acme/shop".into()],
@@ -129,7 +129,7 @@ fn created() -> Body {
     .into()
 }
 
-fn assigned(role: &str, member: &str, name: &str) -> Body {
+pub(crate) fn assigned(role: &str, member: &str, name: &str) -> Body {
     Assigned {
         role: role.into(),
         member: member.into(),
@@ -140,7 +140,7 @@ fn assigned(role: &str, member: &str, name: &str) -> Body {
     .into()
 }
 
-fn linked(url: &str) -> Body {
+pub(crate) fn linked(url: &str) -> Body {
     PrLinked {
         url: url.into(),
         author: String::new(),
@@ -148,11 +148,11 @@ fn linked(url: &str) -> Body {
     .into()
 }
 
-fn settled(url: &str, state: PrState) -> Body {
+pub(crate) fn settled(url: &str, state: PrState) -> Body {
     PrSettled { url: url.into(), state }.into()
 }
 
-fn step(step: &str, note: &str) -> Body {
+pub(crate) fn step(step: &str, note: &str) -> Body {
     StepTaken {
         step: step.into(),
         note: note.into(),
@@ -171,7 +171,7 @@ fn taken(row: &str) -> Body {
     .into()
 }
 
-fn blocker(what: &str, options: &[&str]) -> Blocker {
+pub(crate) fn blocker(what: &str, options: &[&str]) -> Blocker {
     Blocker {
         id: "B1".into(),
         role: "developer".into(),
@@ -183,7 +183,7 @@ fn blocker(what: &str, options: &[&str]) -> Blocker {
     }
 }
 
-fn resolved(decision: &str) -> Body {
+pub(crate) fn resolved(decision: &str) -> Body {
     Resolved {
         blocker: "B1".into(),
         decision: decision.into(),
@@ -191,7 +191,7 @@ fn resolved(decision: &str) -> Body {
     .into()
 }
 
-fn verdict(subject: &str) -> Verdict {
+pub(crate) fn verdict(subject: &str) -> Verdict {
     Verdict {
         subject: subject.into(),
         sha: None,
