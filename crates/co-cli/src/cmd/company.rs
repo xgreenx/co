@@ -15,8 +15,8 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords, System,
-    TEAM_LEAD, Verdict,
+    Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords,
+    Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{Carry, Gh, GitHub, GitHubError, Known, Merger};
 use co_ledger::decisions::Ledger;
@@ -69,7 +69,7 @@ pub enum ForwardArgs {
     /// Give a session a role on a task (manager).
     Assign {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The role.
         role: String,
         /// The session: a local_… id from the desktop app, or a headless session's id.
@@ -87,7 +87,7 @@ pub enum ForwardArgs {
     /// Take an open plan row whose owner cell reads `free (<your role>)`.
     Take {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
         #[arg(required = true, num_args = 1..)]
         row: Vec<String>,
@@ -95,7 +95,7 @@ pub enum ForwardArgs {
     /// End one member's role on a running task (manager).
     Unassign {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The member's session id or name.
         member: String,
     },
@@ -110,7 +110,7 @@ pub enum ForwardArgs {
     /// owner's words (its manager).
     Plan {
         /// The task.
-        id: String,
+        id: TaskId,
         /// plan.md, discovery.md, threat-model.md or intake.md.
         file: HandFile,
         /// The whole text; - reads standard input.
@@ -123,7 +123,7 @@ pub enum ForwardArgs {
     /// Record the triage answers (manager).
     Route {
         /// The task.
-        id: String,
+        id: TaskId,
         /// Comma-separated keys answered yes; the rest are no.
         #[arg(long, default_value = "")]
         yes: Keys,
@@ -131,7 +131,7 @@ pub enum ForwardArgs {
     /// Move the task to its next step (manager, team lead).
     Step {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The step it moves to.
         step: Step,
         /// With done: closes a stopped or finished task from any step; after `stopped: …` nobody is
@@ -145,7 +145,7 @@ pub enum ForwardArgs {
 #[derive(Debug, Args)]
 pub struct BlockArgs {
     /// The task.
-    id: String,
+    id: TaskId,
     /// What blocks.
     what: String,
     /// An option to choose from; once per option.
@@ -163,7 +163,7 @@ pub struct BlockArgs {
 #[derive(Debug, Args)]
 pub struct ResolveArgs {
     /// The task.
-    id: String,
+    id: TaskId,
     /// The blocker, B1, B2, ….
     blocker: String,
     /// The decision.
@@ -219,7 +219,7 @@ impl Command for ForwardArgs {
                 reviews,
             } => {
                 let assignment = Assignment {
-                    task_id: &id,
+                    task_id: id.as_str(),
                     role: &role,
                     member: &session,
                     name: &name,
@@ -234,7 +234,7 @@ impl Command for ForwardArgs {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
                 let roster = Roster::of(store).map_err(|e| Refusal::new(e.to_string()))?;
-                let (task, row) = co.take(&id, &row.join(" "))?;
+                let (task, row) = co.take(id.as_str(), &row.join(" "))?;
                 let questions = Question::open(store, &[&task]).map_err(|e| Refusal::new(e.to_string()))?;
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
                 out.print(BeforeCode {
@@ -249,7 +249,7 @@ impl Command for ForwardArgs {
                 Post::landed(Post { place }.taken(&co, &task, &row, taker, out), what);
             }
             ForwardArgs::Unassign { id, member } => {
-                let task = store.load(&id).map_err(|e| Refusal::new(e.to_string()))?;
+                let task = store.load(id.as_str()).map_err(|e| Refusal::new(e.to_string()))?;
                 let named = task
                     .names
                     .iter()
@@ -257,9 +257,9 @@ impl Command for ForwardArgs {
                 let gone = named
                     .map_or(member.as_str(), |(session, _)| session.as_str())
                     .to_owned();
-                let (said, planned) = co.unassign(&id, &member)?;
+                let (said, planned) = co.unassign(id.as_str(), &member)?;
                 out.print(format_args!("{said}\n"))?;
-                Post { place }.offer_freed(&co, &id, &planned, Some(&gone), out);
+                Post { place }.offer_freed(&co, id.as_str(), &planned, Some(&gone), out);
             }
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
@@ -279,7 +279,7 @@ impl Command for ForwardArgs {
             } => {
                 let (text, base) = (body_file.read()?, base_file.read()?);
                 let rewrite = Rewrite {
-                    task_id: &id,
+                    task_id: id.as_str(),
                     file,
                     text: &text,
                     base: Some(&base),
@@ -303,19 +303,19 @@ impl Command for ForwardArgs {
                 out.print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                 if file == HandFile::Plan && !diff.is_empty() {
                     let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
-                    let task = store.load(&id).map_err(|e| unread(&e))?;
+                    let task = store.load(id.as_str()).map_err(|e| unread(&e))?;
                     let roster = Roster::of(store).map_err(|e| unread(&e))?;
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let post = Post { place };
-                    post.brief_changed(&co, &id, &planned, out)?;
-                    post.offer_freed(&co, &id, &planned, None, out);
-                    let ended = post.rows_ended(&co, &id, &planned, out);
+                    post.brief_changed(&co, id.as_str(), &planned, out)?;
+                    post.offer_freed(&co, id.as_str(), &planned, None, out);
+                    let ended = post.rows_ended(&co, id.as_str(), &planned, out);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                 }
             }
             ForwardArgs::Route { id, yes } => {
-                let task = co.route(&id, &yes.set())?;
+                let task = co.route(id.as_str(), &yes.set())?;
                 let route = task
                     .route
                     .as_ref()
@@ -327,7 +327,7 @@ impl Command for ForwardArgs {
                 out.print(format_args!("{}: {}{agree}\n", task.id, route.name))?;
             }
             ForwardArgs::Step { id, step, note } => {
-                co.step(&id, step, &note)?;
+                co.step(id.as_str(), step, &note)?;
             }
         }
         Ok(ExitCode::SUCCESS)
@@ -349,7 +349,7 @@ impl Command for BlockArgs {
             recommend,
             topic,
         } = self;
-        let task = co.block(&id, &what, &options, &recommend, topic.as_deref())?;
+        let task = co.block(id.as_str(), &what, &options, &recommend, topic.as_deref())?;
         let blocker = task
             .blockers
             .values()
@@ -369,7 +369,7 @@ impl Command for ResolveArgs {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let mut co = place.acting(place.store(&checked)?)?;
-        co.resolve(&self.id, &self.blocker, &self.decision)?;
+        co.resolve(self.id.as_str(), &self.blocker, &self.decision)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -393,13 +393,13 @@ impl Command for VerdictArgs {
         let Item::Ask { review: Some(ask), .. } = item else {
             return false;
         };
-        if self.subject.parse().ok() != Some(ask.pr.clone()) {
+        if !matches!(&self.subject, Subject::PullRequest(pr) if *pr == ask.pr) {
             return false;
         }
         let Ok(store) = company.reader() else {
             return false;
         };
-        store.load(&self.id).is_ok_and(|task| {
+        store.load(self.id.as_str()).is_ok_and(|task| {
             let asked = Asked {
                 task: &task,
                 pr: &ask.pr,
@@ -537,9 +537,9 @@ impl fmt::Display for BeforeCode<'_> {
 #[derive(Debug, Args)]
 pub struct VerdictArgs {
     /// The task.
-    pub id: String,
+    pub id: TaskId,
     /// PR link, `release:<owner/repo>@<tag>`, `push:<owner/repo>@<branch>`, or `route`.
-    pub subject: String,
+    pub subject: Subject,
     /// approve or changes; none with --findings, which holds it.
     pub decision: Option<Decision>,
     /// The judged commit, full 40 characters.
@@ -587,19 +587,13 @@ impl VerdictArgs {
             None => None,
         };
         let text = self.body_file.as_ref().map(BodyFile::read).transpose()?;
-        let pr = match self.subject.starts_with("https://") {
-            true => Some(
-                self.subject
-                    .parse::<PullRequestRef>()
-                    .map_err(|e| Refusal::new(e.to_string()))?,
-            ),
-            false => None,
+        let pr = match &self.subject {
+            Subject::PullRequest(pr) => Some(pr),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         };
-        let subject = pr
-            .as_ref()
-            .map_or_else(|| self.subject.clone(), PullRequestRef::to_string);
+        let subject = self.subject.to_string();
         let config = place.config()?;
-        let live = match (&pr, &self.sha) {
+        let live = match (pr, &self.sha) {
             (Some(pr), Some(sha)) => Live::read(github, config, pr, Some(sha)),
             _ => None,
         };
@@ -608,7 +602,7 @@ impl VerdictArgs {
             ..place.acting(store)?
         };
         let task = co.verdict(&Judgment {
-            task_id: &self.id,
+            task_id: self.id.as_str(),
             subject: &subject,
             decision: self.decision,
             sha: self.sha.as_deref(),
@@ -686,7 +680,7 @@ pub enum PrArgs {
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
     Link {
         /// The task.
-        id: String,
+        id: TaskId,
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
         /// The checkout's commit, with --branch, as a harness member's client reads them inside its sandbox; read from
@@ -694,14 +688,14 @@ pub enum PrArgs {
         #[arg(long)]
         head: Option<String>,
         /// The checkout's branch, empty when detached; goes with --head.
-        #[arg(long, default_value = "")]
+        #[arg(long, requires = "head", default_value = "")]
         branch: String,
     },
     /// Hold an approved PR back from its merge until another PR settles (team lead, manager): a landing order across
     /// repos or onto a base only the owner retargets, which stacking one branch on the other cannot express.
     Hold {
         /// The task.
-        id: String,
+        id: TaskId,
         /// The PR held back.
         url: PullRequestRef,
         /// The PR that lands first; an open task links it.
@@ -729,7 +723,7 @@ pub enum PrArgs {
 #[derive(Debug, Args)]
 pub struct DiffArgs {
     /// PR link.
-    pr: String,
+    pr: PullRequestRef,
     /// A clone of the PR's repository holding its head; default: the current directory.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
@@ -803,14 +797,13 @@ impl PrArgs {
                 out.print(format_args!("merged {url} at {at} by {method}\n"))?;
             }
             PrArgs::Link { id, url, head, branch } => {
-                let linking = co.may_link(&id, &url)?;
+                let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     out.print(format_args!("{url} is linked to {id} already, by you.\n"))?;
                     return Ok(());
                 }
                 let checkout = match head {
                     Some(head) => link::Checkout { branch, head },
-                    None if !branch.is_empty() => return Err(Refusal::new("--branch goes with --head")),
                     None => link::Checkout {
                         branch: github.current_branch(cwd).map_err(read)?,
                         head: github.commit(cwd, "HEAD").map_err(read)?.unwrap_or_default(),
@@ -828,7 +821,7 @@ impl PrArgs {
                     pr,
                     checkout,
                 };
-                let linked = co.link(&id, &linked)?;
+                let linked = co.link(id.as_str(), &linked)?;
                 let task = &linked.task;
                 if linked.routed {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
@@ -853,7 +846,7 @@ impl PrArgs {
                 }
             }
             PrArgs::Hold { id, url, until } => {
-                let task = co.hold(&id, &url, &until)?;
+                let task = co.hold(id.as_str(), &url, &until)?;
                 let then = task
                     .holds
                     .get(&url.to_string())
@@ -883,7 +876,7 @@ impl DiffArgs {
             on_behalf,
         } = self;
         let pull = github
-            .pull_request(Some(&pr), None, cwd)
+            .pull_request(Some(&pr.to_string()), None, cwd)
             .map_err(|e| Refusal::new(e.to_string()))?;
         let asked = DiffAsk {
             pr: &pull,

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, Refusal};
+use co_core::{Build, PullRequestRef, Refusal, TaskId};
 use co_github::{Gh, GitHub, PinState};
 use co_messages::queue::QueueCheck;
 use co_roles::roles::{
@@ -87,7 +87,7 @@ pub enum CatalogAction {
         role: String,
         /// Task id: `T-` and its number.
         #[arg(long)]
-        task: String,
+        task: TaskId,
         /// The session's name, also its clone folder.
         #[arg(long)]
         name: String,
@@ -104,7 +104,7 @@ pub enum CatalogAction {
     /// Print the brief for one review of a ready PR.
     Review {
         /// The PR's full link.
-        pr: String,
+        pr: PullRequestRef,
         /// The reviewing session's name.
         #[arg(long)]
         name: String,
@@ -305,7 +305,7 @@ impl Run<'_, '_> {
             } => {
                 let role = self.catalog.role(&role).map_err(Run::refuse)?;
                 let members = self.members()?;
-                let task = members.store.load(&task_id).map_err(Run::refuse)?;
+                let task = members.store.load(task_id.as_str()).map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self.pins(&states).of(&session.pin, Some(&task)).map_err(Run::refuse)?;
                 pin.require(&[&role.key]).map_err(Run::refuse)?;
@@ -315,7 +315,7 @@ impl Run<'_, '_> {
                     .map_err(Run::refuse)?
                     .unwrap_or_else(|| manager.clone());
                 let member = Member {
-                    task: &task_id,
+                    task: task_id.as_str(),
                     name: &name,
                     manager: &manager,
                     reports: &reports,
@@ -337,13 +337,13 @@ impl Run<'_, '_> {
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self
                     .pins(&states)
-                    .of(&session.pin, listing.task_of(&pr))
+                    .of(&session.pin, listing.task_of(&pr.to_string()))
                     .map_err(Run::refuse)?;
                 pin.require(&[&role.key, "reviewer"]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
                 let personality = pin.personality().map_err(Run::refuse)?;
                 let reviewer = Reviewer {
-                    pr: &pr,
+                    pr: &pr.to_string(),
                     name: &name,
                     manager: &manager,
                     runs: session.runs,

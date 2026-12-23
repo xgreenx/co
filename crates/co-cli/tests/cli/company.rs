@@ -1594,17 +1594,48 @@ fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_read
     .expect("findings");
     let typed = changes.display().to_string();
     let cases: [(&[&str], QueueCheck); 5] = [
-        (&["verdict", "T-1", URL, "approve"], QueueCheck::Forward),
-        (&["verdict", "T-1", URL, "changes"], QueueCheck::Stop(Stop::Changes)),
+        (&["verdict", "T-0001", URL, "approve"], QueueCheck::Forward),
+        (&["verdict", "T-0001", URL, "changes"], QueueCheck::Stop(Stop::Changes)),
         (
-            &["verdict", "T-1", URL, "--findings", &typed],
+            &["verdict", "T-0001", URL, "--findings", &typed],
             QueueCheck::Stop(Stop::Changes),
         ),
-        (&["verdict", "T-1", "route", "approve"], QueueCheck::Forward),
+        (&["verdict", "T-0001", "route", "approve"], QueueCheck::Forward),
         (&["pr", "diff", URL], QueueCheck::Read),
     ];
     for (args, check) in cases {
         assert_eq!(action(args).queue(), check, "{args:?}");
+    }
+}
+
+/// A misspelt task, link or subject is refused as the command line is read, before any store is opened.
+///
+/// Break: take one of them as text, and its misspelling reaches the store.
+#[test]
+fn a_misspelt_task_or_link_is_no_command() {
+    let cases: [(&[&str], &str); 7] = [
+        (&["verdict", "t-0001", URL, "approve"], "not a task id"),
+        (
+            &["verdict", "T-0001", "http://github.com/o/r/pull/9", "approve"],
+            "not a PR link, a release",
+        ),
+        (
+            &["verdict", "T-0001", "release:one", "approve"],
+            "not a PR link, a release",
+        ),
+        (&["take", "T-0001/..", "Core"], "not a task id"),
+        (&["pr", "link", "T-1", URL], "not a task id"),
+        (&["pr", "diff", "9"], "not a PR link"),
+        (&["pr", "link", "T-0001", URL, "--branch", "b"], "--head <HEAD>"),
+    ];
+    for (args, why) in cases {
+        let refused = Line::try_parse_from(["co"].iter().chain(args))
+            .err()
+            .map(|e| e.to_string());
+        assert!(
+            refused.as_ref().is_some_and(|said| said.contains(why)),
+            "{args:?}: {refused:?}"
+        );
     }
 }
 

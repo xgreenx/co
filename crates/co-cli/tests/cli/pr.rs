@@ -376,25 +376,6 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
     assert_eq!(sent, [("local_developer", Kind::Notice, replaced.as_str())]);
 }
 
-/// Python's check: --branch alone names no commit. Break: accept --branch without --head.
-#[test]
-fn a_branch_without_a_head_is_refused() {
-    let case = Case::new();
-    let checkout = Checkout::on(BRANCH);
-    let head = checkout.commit("a.txt", "one\n");
-    case.gh(&head, &"b".repeat(40));
-    let ran = case.co(
-        "developer",
-        &["pr", "link", &case.task, NEW, "--branch", BRANCH],
-        &checkout.path(),
-    );
-    assert_eq!(
-        (ran.code, ran.err.as_str()),
-        (Some(1), "co: --branch goes with --head\n")
-    );
-    assert!(!case.task().prs.contains_key(NEW));
-}
-
 /// A harness member's client names the checkout itself: --head and --branch stand in for the working folder's.
 /// Break: read the working folder even when --head is given.
 #[test]
