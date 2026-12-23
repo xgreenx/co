@@ -843,6 +843,7 @@ dependencies = [
 name = "co-web"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "co-core",
  "co-messages",
  "co-page",
