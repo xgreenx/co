@@ -20,7 +20,9 @@ use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, Ending, Merge, MergeLine, Parked, Recommend, Record, Sent, Until, Wake};
+use co_messages::messages::record::{
+    Awaited, AwaitedDone, Ending, Merge, MergeLine, Parked, Recommend, Record, Sent, Until, Wake,
+};
 use co_messages::messages::room::Room;
 use co_reader::ReportReader;
 use co_store::roster::{Change, FOLDER};
@@ -205,8 +207,12 @@ impl Settles for NoParks {
         None
     }
 
-    fn unlisted(&self, pr: &PullRequestRef, _: &Ending, _: Option<At>) -> Result<Vec<String>, Refusal> {
+    fn unlisted(&self, pr: &PullRequestRef, _: &Ending, _: Option<At>) -> Result<(), Refusal> {
         Err(Refusal::new(format!("no item waits on {pr}")))
+    }
+
+    fn merge_told(&self, _: &PullRequestRef) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -3279,6 +3285,14 @@ fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
         assert_eq!(room.listed(), Vec::<u32>::new());
     }
     let folder = tempfile::tempdir().expect("a folder");
+    let room = after(&folder, &items, None, twelve_settled(PrState::Merged));
+    assert_eq!(
+        room.listed(),
+        Vec::<u32>::new(),
+        "the start's read failed, the next event reads again"
+    );
+
+    let folder = tempfile::tempdir().expect("a folder");
     let room = after(&folder, &items, None, answering_at_start(twelve_settled(PrState::Open)));
     assert_eq!(room.listed(), [1], "open and not approved");
 }
@@ -3361,6 +3375,17 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
     assert_eq!(
         manager_hears(INFRA, OWNER_LOGIN, &[item(1, "local_boss", INFRA)]),
         (vec![], vec![format!("{merge} Off the owner's list:\n- 1: Do 1.")])
+    );
+    // The item's end stands in the log and the worker, just started, told of nothing yet.
+    let ended = Record::AwaitedDone(AwaitedDone {
+        n: 1,
+        at: AT.parse().expect("a moment"),
+        ending: Ending::Merged(OWNER_LOGIN.into()),
+    });
+    assert_eq!(
+        manager_hears(INFRA, OWNER_LOGIN, &[item(1, "local_boss", INFRA), ended]),
+        (vec![], vec![]),
+        "told by the item's end before the worker started"
     );
     assert_eq!(manager_hears(INFRA, "bo", &[]), (vec![], vec![]), "a colleague's merge");
     assert_eq!(

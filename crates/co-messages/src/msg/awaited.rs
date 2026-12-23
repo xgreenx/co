@@ -34,7 +34,7 @@ impl Sending {
                 let at: At = self.clock.now().into();
                 self.room.end_items(pr, &ending, at).map_err(|e| e.to_string())
             }
-            None => Ok(Vec::new()),
+            None => Ok(()),
         });
         if let Err(error) = logged {
             tracing::warn!(%pr, %error, "wait.add: a PR was not read again after its item logged");
@@ -54,7 +54,7 @@ impl Answer<AddRoute> for Sending {
         self.managers_alone(asking)?;
         let what = add.what.trim();
         self.check(what)?;
-        if what.contains(char::is_control) {
+        if what.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
             return Err(Refusal::new(
                 "an item is one line: say in one sentence what the owner is to do",
             ));

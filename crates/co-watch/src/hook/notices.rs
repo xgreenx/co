@@ -10,9 +10,9 @@
 //! to their queues; the same read, and an approval by the owner, takes the items that wait on the PR off the owner's
 //! list. A PR the owner merged where he alone merges is told to the managers too. The same read records the PR's merge,
 //! close or reopening in each open task linking it, and the worker's start takes as moved each PR that merged or closed
-//! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said. News a failed read or notice left untold is kept, each once, and told
-//! first at the next event the worker takes. A panic while telling drops the news it held, and the worker goes on to
-//! the next.
+//! with an ask or an item still waiting on it or its task still holding it open, for what no webhook said. News a
+//! failed read or notice left untold is kept, each once, and told first at the next event the worker takes. A panic
+//! while telling drops the news it held, and the worker goes on to the next.
 
 use crate::event::{GitHubEvent, GitHubRoute};
 use crate::hook::delivery::Kind;
@@ -85,8 +85,11 @@ pub trait Settles: Send + Sync {
     fn listed_since(&self, pr: &PullRequestRef) -> Option<At>;
 
     /// Logs that `ending` of `pr` came, at `at` as GitHub gives it, else now, and takes the items that wait on it off the
-    /// owner's list; the managers who added them, each told by it.
-    fn unlisted(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<Vec<String>, Refusal>;
+    /// owner's list, each manager who added one told in the same write.
+    fn unlisted(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<(), Refusal>;
+
+    /// The members whose items' end told them that `pr` merged.
+    fn merge_told(&self, pr: &PullRequestRef) -> Vec<String>;
 }
 
 /// A settlement, as the mailroom logs it.
@@ -173,7 +176,12 @@ impl Settles for RoomNotices {
             .read(|mailroom| mailroom.items_on(pr).map(|item: &Awaited| item.at).min())
     }
 
-    fn unlisted(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<Vec<String>, Refusal> {
+    fn merge_told(&self, pr: &PullRequestRef) -> Vec<String> {
+        self.room
+            .read(|mailroom| mailroom.merge_told(pr).map(str::to_owned).collect())
+    }
+
+    fn unlisted(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<(), Refusal> {
         let at = at.unwrap_or_else(|| self.clock.now().into());
         self.room
             .end_items(pr, ending, at)
@@ -604,6 +612,11 @@ impl<G: GitHub> Teller<G> {
             Ok(read) => read,
             Err(e) => {
                 tracing::warn!(prs = prs.len(), error = %e, "co watch.github: the PRs waited on or linked were not read");
+                // No event comes again for one that merged meanwhile, so each item's pull request is read at the next.
+                for pr in listed {
+                    self.kept.push_back(Item::Pr(pr.clone(), News::Moved));
+                    self.kept.push_back(Item::Pr(pr, News::Review));
+                }
                 return;
             }
         };
@@ -637,8 +650,8 @@ impl<G: GitHub> Teller<G> {
         Ok(())
     }
 
-    /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`; the managers told by it.
-    fn unlist(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<Vec<String>, Untold> {
+    /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
+    fn unlist(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<(), Untold> {
         self.settles.unlisted(pr, ending, at).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: a listed PR ended and its item stays");
             Untold
@@ -670,17 +683,7 @@ impl<G: GitHub> Teller<G> {
             return Ok(());
         };
         if listed && let Some(ending) = settlement.ending() {
-            for to in self.unlist(pr, &ending, settlement.at)? {
-                // The item's message names the merge, so no other tells this manager of it.
-                self.told.put(
-                    Once {
-                        to,
-                        url: pr.to_string(),
-                        what: Topic::Merged(Vec::new()),
-                    },
-                    (),
-                );
-            }
+            self.unlist(pr, &ending, settlement.at)?;
         }
         let mut answered = Vec::new();
         if parked && settlement.state != PrState::Open {
@@ -689,6 +692,9 @@ impl<G: GitHub> Teller<G> {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: a parked ask's PR settled unlogged");
                 Vec::new()
             });
+        }
+        if settlement.state == PrState::Merged {
+            answered.extend(self.settles.merge_told(pr));
         }
         if settlement.state != PrState::Open && !recorded(&linking, settlement.state) {
             self.settled(pr, &settlement, linked, &answered)?;

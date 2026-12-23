@@ -542,9 +542,14 @@ impl Mailroom {
         self.awaited_items().filter(move |item| item.link.as_ref() == Some(pr))
     }
 
+    /// The members who read that `pr` merged from the end of their item on the owner's list.
+    pub fn merge_told(&self, pr: &PullRequestRef) -> impl Iterator<Item = &str> {
+        self.index.merge_told.get(pr).into_iter().flatten().map(String::as_str)
+    }
+
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
     /// one message to each manager who added one; those managers. An approval ends no item added after it.
-    pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> (Vec<Record>, Vec<String>) {
+    pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
         let over = |item: &&Awaited| !matches!(ending, Ending::Approved(_)) || item.at <= at;
         let mut records = Vec::new();
         let mut adders: BTreeMap<&str, Vec<&Awaited>> = BTreeMap::new();
@@ -561,7 +566,7 @@ impl Mailroom {
             records.push(Record::Sent(Awaited::ended(by, items, pr, ending, at).sent(id)));
             id = id.next();
         }
-        (records, adders.into_keys().map(str::to_owned).collect())
+        records
     }
 
     /// Each member with asks in its queue at `now`, and those asks in the order logged, by member.
@@ -871,6 +876,8 @@ struct Index {
     last_item: u32,
     /// How many records changed the owner's list.
     list_changes: u64,
+    /// Who read that a pull request merged from the end of its item on the owner's list.
+    merge_told: HashMap<PullRequestRef, BTreeSet<String>>,
     /// How many messages are folded: the place in the log of the last one.
     places: u64,
     /// How many records are folded, of every kind: each append and each read mark moves it.
@@ -966,9 +973,13 @@ impl Index {
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());
             }
-            Record::AwaitedDone(AwaitedDone { n, .. }) => {
+            Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
                 self.list_changes += 1;
-                self.items.remove(n);
+                if let Some(Awaited { by, link: Some(pr), .. }) = self.items.remove(n)
+                    && matches!(ending, Ending::Merged(_))
+                {
+                    self.merge_told.entry(pr).or_default().insert(by);
+                }
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.

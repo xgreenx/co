@@ -241,6 +241,7 @@ fn an_item_nothing_would_end_or_of_more_than_one_line_is_not_added() {
         ("Merge it.", Some(pr(13)), "was merged by ada already"),
         ("Merge it.", Some(pr(14)), "did not read on GitHub"),
         ("Merge it.\nThen rest.", None, "one line"),
+        ("Merge it.\u{2028}Then rest.", None, "one line"),
         ("  ", None, "empty"),
     ] {
         let refused = desk.add(BOSS, what, on.as_deref()).expect_err("a refusal");

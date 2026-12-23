@@ -135,9 +135,9 @@ impl Room {
     }
 
     /// Logs that `ending` of `pr` came at `at`, which takes each item waiting on it off the owner's list and tells the
-    /// managers who added them; those managers. A pull request no item waits on logs nothing.
-    pub fn end_items(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Result<Vec<String>, MailroomError> {
-        self.append(|mailroom| Ok(mailroom.ending(pr, ending, at)), |_, told| told)
+    /// managers who added them. A pull request no item waits on logs nothing.
+    pub fn end_items(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Result<(), MailroomError> {
+        self.append(|mailroom| Ok((mailroom.ending(pr, ending, at), ())), |_, ()| ())
             .map_err(Unappended::flat)
     }
 
