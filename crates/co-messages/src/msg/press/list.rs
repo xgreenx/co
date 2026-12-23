@@ -71,7 +71,7 @@ impl Pressing {
             }
             let mut by = BTreeSet::new();
             for item in &items {
-                Self::takes_a_press(mailroom, item)?;
+                self.takes_a_press(mailroom, item)?;
                 by.extend(mailroom.adder(item.n).map(str::to_owned));
             }
             let kept = KeptList {
@@ -104,7 +104,7 @@ impl Pressing {
         let n = press.item;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
         let from = self.room.read(|mailroom| Self::numbered(mailroom, list))?;
-        let item = self.room.read(|mailroom| Self::item(mailroom, n))?;
+        let item = self.room.read(|mailroom| self.item(mailroom, n))?;
         let now = self.at_its_turn(&item);
         let ready = match &now {
             Stand::Ready(ready) => Some(ready.clone()),
@@ -151,7 +151,7 @@ impl Pressing {
             return Err(NoList::Many(numbers.len()).into());
         }
         let items = self.room.read(|mailroom| {
-            let items = numbers.iter().map(|n| Self::item(mailroom, *n));
+            let items = numbers.iter().map(|n| self.item(mailroom, *n));
             items.collect::<Result<Vec<_>, _>>()
         })?;
         let mut chosen = Vec::with_capacity(items.len());
@@ -203,7 +203,7 @@ impl Pressing {
     /// where it is done already or can't be started, which is written down.
     fn take_turn(&self, from: KeptList, n: u32, held: Held) -> Result<Option<Begun>, NotPressed> {
         let read_at = from.list.turn().map(|listed| listed.mark.clone());
-        let (item, now) = match self.room.read(|mailroom| Self::item(mailroom, n)) {
+        let (item, now) = match self.room.read(|mailroom| self.item(mailroom, n)) {
             Ok(item) => {
                 let now = match self.may_start() {
                     Ok(()) => self.at_its_turn(&item),

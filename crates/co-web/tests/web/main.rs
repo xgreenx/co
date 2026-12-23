@@ -686,6 +686,8 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         items: Vec::new(),
         blockers: Vec::new(),
         hidden: 3,
+        later: Vec::new(),
+        later_hidden: 0,
         unread: 4,
     };
     let moves = Moves {

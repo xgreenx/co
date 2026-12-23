@@ -5,7 +5,7 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, Hold};
-use co_core::{At, Blocker, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
+use co_core::{At, Blocker, Clock, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
 use co_messages::awaited::{Item, Link};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Awaited;
@@ -34,6 +34,10 @@ pub struct OnOwner {
     pub blockers: Vec<WaitingBlocker>,
     /// How many more items and blockers wait.
     pub hidden: usize,
+    /// The items the owner put off, the next to come back first. None of them waits, so none is in `items` or `hidden`.
+    pub later: Vec<PutOff>,
+    /// How many more items are put off.
+    pub later_hidden: usize,
     /// How many tasks have a log that cannot be read, whose blockers are in none of these.
     pub unread: usize,
 }
@@ -57,6 +61,16 @@ pub struct WaitingItem {
     /// What the owner needs to decide on it; none on an item older than the details.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<WaitingDetails>,
+}
+
+/// An item that the owner put off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutOff {
+    /// It.
+    #[serde(flatten)]
+    pub item: WaitingItem,
+    /// When it comes back.
+    pub until: At,
 }
 
 /// An open blocker to the owner.
@@ -148,6 +162,8 @@ pub struct OwnerWaits {
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
+    /// What tells which items put off are back.
+    pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl Serves for OwnerWaits {
@@ -157,9 +173,15 @@ impl Serves for OwnerWaits {
     /// The items and the blockers. One that names what the list holds is in `hidden` alone.
     fn serve(&self, (): ()) -> Result<OnOwner, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let awaited: Vec<Awaited> = self.room.read(|mailroom| mailroom.awaited_items().cloned().collect());
+        let now = self.clock.now();
+        let listed: Vec<(Awaited, Item)> = self.room.read(|mailroom| {
+            let items = mailroom.awaited_items().cloned();
+            items.zip(mailroom.items()).collect()
+        });
+        let (awaited, mut later): (Vec<_>, Vec<_>) = listed.into_iter().partition(|(_, item)| item.waits(now));
+        later.sort_by_key(|(_, item)| item.until);
         self.staff.read(|index, _| {
-            let items = awaited.iter().map(|item| {
+            let read = |item: &Awaited| {
                 let named = item.details.as_ref().and_then(|details| details.task.as_ref());
                 let task = named.and_then(|id| index.tasks().find(|task| task.id == id.as_str()));
                 // A bare `#7` may be a pull request of any repository where no task that reads says which.
@@ -168,8 +190,12 @@ impl Serves for OwnerWaits {
                     None => index.tasks().flat_map(repos).collect(),
                 };
                 reader.awaited(item, repos)
-            });
-            let (items, hidden_items) = shown(items);
+            };
+            let (items, hidden_items) = shown(awaited.iter().map(|(item, _)| read(item)));
+            let (later, later_hidden) = shown(later.iter().filter_map(|(item, Item { until, .. })| {
+                let until = (*until)?;
+                Some(read(item).map(|item| PutOff { item, until }))
+            }));
             let (blockers, hidden_blockers) = shown(index.open().flat_map(|task| reader.to_owner(task)));
             let broken = index.broken().keys();
             let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
@@ -177,6 +203,8 @@ impl Serves for OwnerWaits {
                 items,
                 blockers,
                 hidden: hidden_items + hidden_blockers,
+                later,
+                later_hidden,
                 unread: unread.count(),
             }
         })

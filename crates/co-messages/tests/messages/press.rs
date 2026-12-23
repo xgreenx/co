@@ -10,12 +10,12 @@ use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Press, Ready, Shown, Stand};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, PressSeen, Record};
+use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedLater, Ending, PressSeen, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
 use co_store::store::Store;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
@@ -246,6 +246,19 @@ impl Page {
         self.pressing.room.add(records).expect("the edit");
     }
 
+    /// The owner puts the item off for `hours`; none takes it back.
+    fn is_put_off(&self, hours: Option<i64>) {
+        let now = Noon.now();
+        let later = AwaitedLater {
+            n: 1,
+            at: now.into(),
+            until: hours.map(|hours| (now + SignedDuration::from_hours(hours)).into()),
+            word: "W-0001".parse().expect("a word's number"),
+        };
+        let records = vec![Record::AwaitedLater(later)];
+        self.pressing.room.add(records).expect("the time");
+    }
+
     /// What the owner reads from now on, besides the act.
     fn reads(&self, notes: &[&str]) {
         *self.world.notes.lock().expect("the notes") = notes.iter().map(|note| (*note).to_owned()).collect();
@@ -324,6 +337,23 @@ fn a_press_on_what_has_changed_starts_nothing() {
     *page.world.stops.lock().expect("the stops") = vec!["It is a draft.".to_owned()];
     assert!(matches!(page.refused(&old), NotPressed::Stopped(1, why) if why == "It is a draft."));
     assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
+}
+
+/// Break: press an item without a look at whether it waits, and what the owner put off runs all the same.
+#[test]
+fn an_item_put_off_takes_no_press_until_it_is_taken_back() {
+    let page = Page::with(merge(false), vec![done()]);
+    let press = page.read();
+    page.is_put_off(Some(2));
+    let refused = page.refused(&press);
+    assert_eq!(refused.to_string(), "item 1 is put off: take it back first");
+    let listed = page.pressing.read_list(&[1]).expect_err("a list of it");
+    assert_eq!(listed.to_string(), refused.to_string());
+    assert_eq!(page.started(), []);
+
+    page.is_put_off(None);
+    page.press();
+    assert_eq!(page.started(), [(merge(false), true)]);
 }
 
 /// The second press carries another mark, as one of a page that has read more since. Break: judge a press by its mark

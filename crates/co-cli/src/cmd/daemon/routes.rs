@@ -390,6 +390,7 @@ impl<'d> Routes<'d> {
             room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            clock: self.clock.clone(),
         };
         let words = OwnerWords {
             words: self.words.clone(),
