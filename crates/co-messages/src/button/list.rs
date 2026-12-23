@@ -1,7 +1,7 @@
 //! Several buttons pressed at once: what the owner reads before, the press, and how far the list came.
 //!
 //! The daemon runs a list, so a page that closes changes nothing. One item runs at a time, in the order of the press.
-//! At its turn an item is read from GitHub anew and runs only if its mark is still the one in the list. At the first
+//! At its turn an item is read from GitHub anew and runs only if its mark is still the one it was chosen with. At the first
 //! one that is not done the list stops until the owner says how it goes on.
 
 use std::collections::BTreeSet;
@@ -96,6 +96,8 @@ pub struct ListItem {
     pub item: u32,
     /// The words of its button.
     pub words: String,
+    /// The mark it was read at; at its turn it runs only if it still has this one.
+    pub mark: Mark,
     /// Where it stands: `listed` until its turn, and for good where the list ended before; `ready` where it has changed
     /// since the owner read it, with what it is now.
     pub stand: Stand,
@@ -106,7 +108,10 @@ pub struct ListItem {
 #[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ListStand {
     /// It runs.
-    Runs,
+    Runs {
+        /// The item whose turn it is. One the owner skipped may still run beside it.
+        item: u32,
+    },
     /// It waits until the owner says how it goes on.
     Stopped {
         /// Since when.
