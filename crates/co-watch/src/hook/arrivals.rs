@@ -1,4 +1,4 @@
-//! What hears the listener beside the route that tells GitHub's events: the board's PRs, what waits for the next event,
+//! What hears the listener beside the route that tells GitHub's events: the board's PRs, the owner's buttons, what waits for the next event,
 //! as each delivery handed on proves the network is up, and what asks GitHub again for the deliveries that failed.
 
 use crate::event::{GitHubEvent, MissedRoute};
@@ -10,13 +10,13 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 
-/// The `watch.github` route, handing each event it is asked to take to `prs` and announcing it on a channel of one
+/// The `watch.github` route, handing each event it is asked to take to `hears` and announcing it on a channel of one
 /// place, so events nobody waits for yet are heard as one.
 pub struct Arrivals<H = Notices> {
     /// What takes the events.
     pub route: H,
-    /// The PRs an event may move.
-    pub prs: Arc<dyn Hears>,
+    /// What an event may move: the board's PRs, the buttons of the owner's list.
+    pub hears: Vec<Arc<dyn Hears>>,
     /// Where each is announced.
     pub arrived: SyncSender<()>,
 }
@@ -31,7 +31,7 @@ impl<H: Handler> Handler for Arrivals<H> {
         let _ = self.arrived.try_send(());
         // The route refuses an ask that is no event.
         if let Ok(event) = serde_json::from_str::<GitHubEvent>(ask.get()) {
-            self.prs.hear(&event);
+            self.hears.iter().for_each(|one| one.hear(&event));
         }
         self.route.handle(caller, route, ask)
     }

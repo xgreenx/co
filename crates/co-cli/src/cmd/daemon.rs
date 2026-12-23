@@ -3,6 +3,7 @@
 pub mod hearing;
 pub mod managers;
 pub mod now;
+mod pressing;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
@@ -70,6 +71,7 @@ use co_watch::weekly::WeeklyRuns;
 
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
+use pressing::Tended;
 use routes::Routes;
 use spent::TallySpending;
 use staffed::StoreStaffed;
@@ -186,6 +188,8 @@ pub struct Started {
     missed: Option<Missed>,
     /// What sends the owner's words that no message carries yet, once the log is open.
     word_mail: WordMail,
+    /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
+    tended: Option<Tended>,
 }
 
 impl Started {
@@ -207,6 +211,7 @@ impl Started {
             tally,
             missed,
             word_mail,
+            tended,
         } = self;
         let (ended, end) = mpsc::channel();
         let unopened = ended.clone();
@@ -221,6 +226,11 @@ impl Started {
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
                     if let Err(error) = word_mail.deliver() {
                         tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
+                    }
+                    if let Some(tended) = tended {
+                        tended
+                            .follow()
+                            .map_err(|e| Refusal::new(format!("co daemon: the presses' thread: {e}")))?;
                     }
                     if let Some(missed) = missed {
                         thread::Builder::new()
@@ -368,7 +378,7 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
-        let server = routes.server(Arc::clone(&tally), arriving, missing)?;
+        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
         let duties = self.duties(&room, kept, screens, &tally)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
             .map_err(|e| Refusal::new(format!("co daemon: what follows the company's changes: {e}")))?;
@@ -391,6 +401,7 @@ impl Daemon {
             tally,
             missed: self.missed(Signals { arrived, missed }),
             word_mail: routes.word_mail(),
+            tended,
         })
     }
 
