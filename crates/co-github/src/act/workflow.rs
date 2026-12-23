@@ -213,8 +213,15 @@ impl OnGitHub for OnRun<'_> {
                 });
                 Ok(match (new.next(), new.next()) {
                     (None, _) => waits(self.stops(github, before)?),
-                    // Nothing but its start's answer ties a run to its inputs.
-                    (Some(run), None) => OnRun::started(run, head, true),
+                    // Nothing but its start's answer ties a run to its inputs, so its link is told in words alone: given
+                    // back as the act's, its success would count.
+                    (Some(run), None) => match OnRun::started(run, head, true) {
+                        Stood::Runs { link, .. } if !before.program => Stood::Unclear {
+                            why: format!("{link} goes on, and GitHub doesn't tell the inputs it was started with"),
+                            again: true,
+                        },
+                        stood => stood,
+                    },
                     (Some(_), Some(_)) => Stood::Unclear {
                         why: format!("several new runs of {workflow} were started since"),
                         again: false,
@@ -243,13 +250,7 @@ impl OnGitHub for OnRun<'_> {
                 }
                 answers.retain(|answer| answer.environment == environment);
                 Ok(match answers.as_slice() {
-                    [] => {
-                        let stops = self.stops(github, before)?;
-                        match stops.is_empty() {
-                            true => Stood::Waits(None),
-                            false => Stood::Never(stops.join(" ")),
-                        }
-                    }
+                    [] => waits(self.stops(github, before)?),
                     [answer] if answer.approved && before.names(&answer.by) => Stood::Done {
                         link: run.to_string(),
                         by: Some(answer.by.clone()),

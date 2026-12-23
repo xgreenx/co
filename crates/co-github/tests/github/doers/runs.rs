@@ -118,12 +118,13 @@ fn a_branch_that_moved_starts_nothing() {
 }
 
 /// Without GitHub's answer to the start nothing says what a run was given. Break: call one new run's success the act's,
-/// pick one of two, or count a run that was there before.
+/// give the link of one that goes on, pick one of two, or count a run that was there before.
 #[test]
 fn a_run_found_in_the_list_is_never_done() {
     let ended = |id| run(id, HEAD, 1, OWNER_LOGIN, Some("success"));
     for (runs, again) in [
         (vec![ended(41)], false),
+        (vec![run(41, HEAD, 1, OWNER_LOGIN, None)], true),
         (vec![ended(42), ended(41)], false),
         (vec![ended(40)], true),
     ] {
@@ -184,7 +185,7 @@ fn approvals(given: &[(&str, bool)]) -> Answer {
     Answer::ok(format!("[{}]", given.collect::<Vec<_>>().join(",")))
 }
 
-/// Break: count an approval from before the start, somebody else's, or a no.
+/// Break: count an approval from before the start, somebody else's or a no, or call an answer that isn't shown yet a no.
 #[test]
 fn a_run_is_let_on_by_one_new_yes_of_ours() {
     let before = Before {
@@ -207,7 +208,11 @@ fn a_run_is_let_on_by_one_new_yes_of_ours() {
         seen(&[("ada", true)], waits),
         Seen::Unknown { until: Some(_), .. }
     ));
-    assert!(matches!(seen(&[("ada", true)], "[]"), Seen::NotDone { .. }));
+    // GitHub shows the end of the wait before the answer.
+    assert!(matches!(
+        seen(&[("ada", true)], "[]"),
+        Seen::Unknown { until: Some(_), .. }
+    ));
     assert!(matches!(
         seen(&[("bea", true), ("ada", true)], "[]"),
         Seen::NotDone { .. }
