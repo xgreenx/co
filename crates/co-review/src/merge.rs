@@ -281,12 +281,11 @@ impl Company<'_> {
                 ));
             }
         }
-        let methods = github.merge_methods(repo)?;
         let (asked, by) = match joint {
             true => (AskedMethod::Merge, "a joint request"),
             false => (self.config.approvals.merge.method_of(repo), "build/approvals.toml"),
         };
-        match methods.choose(asked, merge.rebaseable) {
+        match merge.methods.choose(asked, merge.rebaseable) {
             Some(method) => Ok(Mergeable { request, method }),
             None => refused(format!("{repo} allows no {asked}; {by} asks for one.")),
         }

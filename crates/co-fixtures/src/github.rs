@@ -24,6 +24,12 @@ use crate::{Prepared, Program, store, tasks};
 pub const REPO: &str = tasks::REPO;
 /// The branch the fake's PRs are based on, as GitHub names a repository's default branch.
 pub const TRUNK: &str = "trunk";
+/// The merge methods of a repository that allows each.
+pub const ALL_METHODS: MergeMethods = MergeMethods {
+    rebase: true,
+    merge: true,
+    squash: true,
+};
 
 /// An open PR the App opened against `main`, at `head`, with nothing else read.
 pub fn opened(reference: PullRequestRef, head: impl Into<String>) -> PullRequest {
@@ -89,8 +95,6 @@ pub struct FakeGitHub {
     pub by_insiders: BTreeMap<PostId, bool>,
     /// How often one post was asked for its writer.
     pub writer_reads: AtomicUsize,
-    /// Each repository's merge methods, lowercase; others allow all three.
-    pub methods: BTreeMap<String, MergeMethods>,
     /// Each merge asked for: the PR's link, the head and the method.
     pub merged: Mutex<Vec<(String, String, MergeMethod)>>,
     /// Each PR's state by its link.
@@ -308,17 +312,9 @@ impl Repo for Path {
 }
 
 impl FakeGitHub {
-    /// A fake whose two core repositories allow a squash only, as on GitHub.
+    /// A fake that holds nothing yet.
     pub fn new() -> Self {
-        let squash = MergeMethods {
-            rebase: false,
-            merge: false,
-            squash: true,
-        };
-        Self {
-            methods: ["acme-labs/engine"].map(|r| (r.to_owned(), squash)).into(),
-            ..Self::default()
-        }
+        Self::default()
     }
 
     /// A fake whose parents, compares and containment are read from the local repository at `repo`.
@@ -752,15 +748,6 @@ impl GitHub for FakeGitHub {
             texts.add(note.member || (note.bot && note.author.is_app()), &note.text);
         }
         Ok(texts)
-    }
-
-    fn merge_methods(&self, repo: &RepoName) -> Result<MergeMethods> {
-        let all = MergeMethods {
-            rebase: true,
-            merge: true,
-            squash: true,
-        };
-        Ok(self.methods.get(&repo.to_string()).copied().unwrap_or(all))
     }
 
     fn repo_default_branch(&self, _repo: &RepoName) -> Result<String> {

@@ -22,8 +22,8 @@ use crate::github::pull_request::{
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository,
-    Review, Runs, Side, Standing, Written,
+    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Repository, Review, Runs,
+    Side, Standing, Written,
 };
 use crate::github::{ByPr, GitHub, Merger, Result};
 
@@ -197,6 +197,7 @@ impl GitHub for Gh {
                 state: raw.state,
                 stacked_on,
                 into_default,
+                methods: MergeMethods::from(&raw.base_repository),
             };
             found.insert(pr, state);
         }
@@ -381,10 +382,6 @@ impl GitHub for Gh {
             }
         }
         Ok(texts)
-    }
-
-    fn merge_methods(&self, repo: &Repo) -> Result<MergeMethods> {
-        Ok(self.api.rest::<MergeSettings>(&format!("repos/{repo}"))?.into())
     }
 
     fn repo_default_branch(&self, repo: &Repo) -> Result<String> {

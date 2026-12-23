@@ -6,7 +6,7 @@ use std::slice;
 
 use co_core::company::OWNER;
 use co_core::{AskedMethod, At, Decision, PrState, PullRequestRef, Verdict};
-use co_fixtures::github::{FakeGitHub, ci_at};
+use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
 use co_github::{
@@ -35,6 +35,7 @@ fn github() -> FakeGitHub {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        methods: ALL_METHODS,
     };
     let activity = Activity {
         pushed: None,
@@ -533,7 +534,7 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
     };
     let tried = |merge| -> Outcome<Result<MergeMethod, String>> {
         let mut github = github();
-        github.methods.insert(REPO.to_owned(), methods(merge));
+        github.merge_state.get_mut(URL).ok_or("the merge state")?.methods = methods(merge);
         let co = desk.co("manager");
         let attempt = co
             .merge(&github, slice::from_ref(&request))
@@ -556,7 +557,7 @@ fn a_repo_that_allows_no_squash_its_row_asks_for_is_refused() -> Outcome {
         merge: true,
         squash: false,
     };
-    github.methods.insert(REPO.to_owned(), methods);
+    github.merge_state.get_mut(URL).ok_or("the merge state")?.methods = methods;
     let why = Merge {
         desk: &desk,
         github: &github,
