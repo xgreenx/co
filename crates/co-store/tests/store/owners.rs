@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
     Assigned, Blocker, Body, Created, Decision, Dispatched, Event, Group, MANAGER, Plan, PrHeld, PrLinked, PrOutside,
-    PrSettled, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
+    PrSettled, PrState, Resolved, RouteName, Routed, Row, Standing, StepTaken, Verdict,
 };
 use co_github::{MergeStatus, ReviewDecision};
-use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, PrState, Staffing, Step, Task};
+use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
 use indexmap::IndexMap;
 
 const REPO: &str = "ada/company";
@@ -330,7 +330,7 @@ fn a_step_of_a_task_with_no_team_lead_falls_to_the_managers() {
 fn merged() -> Vec<(&'static str, Body)> {
     let settled = PrSettled {
         url: URL.into(),
-        state: "merged".into(),
+        state: PrState::Merged,
     };
     vec![(MGR, settled.into())]
 }

@@ -11,12 +11,11 @@ use std::time::Duration;
 
 use co_core::{
     At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, MemberName, Never, PrHeld, PrLinked,
-    PrSettled, PythonJson, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, Verdict,
+    PrSettled, PrState, PythonJson, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
-use co_github::github::pull_request::PrState;
 use co_store::board::{Board, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::publish::LOG;
 use co_store::rank::{Kind, Rank};
@@ -580,11 +579,8 @@ fn the_table_asks_github_only_for_prs_the_store_does_not_hold_as_merged() -> Out
         };
         folder.append(&task, "manager", linked, None)?;
     }
-    for (url, state) in [(URL, "merged"), (FIRST, "closed")] {
-        let settled = PrSettled {
-            url: url.into(),
-            state: state.into(),
-        };
+    for (url, state) in [(URL, PrState::Merged), (FIRST, PrState::Closed)] {
+        let settled = PrSettled { url: url.into(), state };
         folder.append(&task, "manager", settled, None)?;
     }
     let mut github = FakeGitHub::new();

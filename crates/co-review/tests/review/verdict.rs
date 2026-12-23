@@ -12,15 +12,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_core::{
-    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PullRequestRef, Scope, Tags, Trigger,
-    Verdict,
+    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrState, PullRequestRef, Scope, Tags,
+    Trigger, Verdict,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::{command, repository};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
 use co_fixtures::{Prepared, Suite};
 use co_fixtures::{account, name};
-use co_github::{Carry, CarryError, Known, PrState, PullRequest};
+use co_github::{Carry, CarryError, Known, PullRequest};
 use co_review::change::Checkout;
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
@@ -391,15 +391,15 @@ fn a_verdict_on_a_pr_github_reports_closed_records_the_settle_once() -> Outcome 
     };
     bench.verdict("developer", plain(Decision::Approve, "self"))?;
     let task = bench.verdict("team-lead", plain(Decision::Changes, "read"))?;
-    let settles: Vec<&str> = task
+    let settles: Vec<PrState> = task
         .events
         .iter()
         .filter_map(|event| match &event.body {
-            Body::PrSettled(settled) => Some(settled.state.as_str()),
+            Body::PrSettled(settled) => Some(settled.state),
             _ => None,
         })
         .collect();
-    assert_eq!(settles, ["closed"]);
+    assert_eq!(settles, [PrState::Closed]);
     Ok(())
 }
 

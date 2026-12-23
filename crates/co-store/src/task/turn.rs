@@ -7,8 +7,8 @@ use std::ptr;
 use std::str::FromStr;
 
 use co_core::{
-    ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PullRequestRef,
-    SECURITY_AUDITOR, Scope, Subject, TEAM_LEAD, Tags, Verdict,
+    ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError,
+    PullRequestRef, SECURITY_AUDITOR, Scope, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -153,7 +153,7 @@ impl<'v> Cast<'v> {
 
 /// Who must act next on a PR.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
+#[serde(try_from = "String", into = "String")]
 pub enum Who {
     /// Its author.
     Author,
@@ -161,28 +161,30 @@ pub enum Who {
     Reviewers,
     /// Whoever merges it.
     Merge,
-    /// No one: GitHub reported it merged or closed, in this state.
-    Settled(String),
+    /// No one: GitHub reported it merged or closed.
+    Settled(PrState),
 }
 
 impl fmt::Display for Who {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Who::Author => "author",
-            Who::Reviewers => "reviewers",
-            Who::Merge => "merge",
-            Who::Settled(state) => state,
-        })
+        match self {
+            Who::Author => f.write_str("author"),
+            Who::Reviewers => f.write_str("reviewers"),
+            Who::Merge => f.write_str("merge"),
+            Who::Settled(state) => state.fmt(f),
+        }
     }
 }
 
-impl From<String> for Who {
+impl TryFrom<String> for Who {
+    type Error = PrStateError;
+
     /// The mover `text` names: any text but a mover's name is the state GitHub reported.
-    fn from(text: String) -> Who {
+    fn try_from(text: String) -> Result<Who, PrStateError> {
         [Who::Author, Who::Reviewers, Who::Merge]
             .into_iter()
             .find(|who| who.to_string() == text)
-            .unwrap_or(Who::Settled(text))
+            .map_or_else(|| text.parse().map(Who::Settled), Ok)
     }
 }
 
@@ -839,12 +841,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     pub fn turn(&mut self, url: &str) -> Result<Option<Turn>, C::Error> {
         let task = self.task;
         if let Some(settled) = task.settled.get(url) {
-            return Ok(Some(Turn::new(
-                Who::Settled(settled.body.state.clone()),
-                settled.at,
-                None,
-                &[],
-            )));
+            return Ok(Some(Turn::new(Who::Settled(settled.body.state), settled.at, None, &[])));
         }
         let Some(author) = task.prs.get(url).map(String::as_str) else {
             return Ok(None);

@@ -1,10 +1,10 @@
 //! `prs.read`: which PRs GitHub is asked about, in how many reads and when, and what is answered when it does not.
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock, PrSettled, PullRequestRef};
+use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
-use co_github::{Ci, PrState, RollupState, Settlement};
+use co_github::{Ci, RollupState, Settlement};
 use co_messages::members::KeptStaff;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -173,7 +173,7 @@ fn a_pr_its_task_records_as_merged_is_not_read() {
     let board = Board::open();
     let merged = PrSettled {
         url: URL.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     };
     let settled = board
         .folder

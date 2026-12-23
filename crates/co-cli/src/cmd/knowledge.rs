@@ -6,8 +6,8 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
-use co_core::{PullRequestRef, Refusal};
-use co_github::{GitHub, PrState};
+use co_core::{PrState, PullRequestRef, Refusal};
+use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_roles::knowledge::{
     Check, Checkout, Checkouts, Finding, Gate, Knowledge, Named, Outside, Playbooks, PrVerdicts, State, Verdict,

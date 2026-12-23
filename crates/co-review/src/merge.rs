@@ -4,10 +4,8 @@
 use std::fmt::{self, Display, Formatter};
 
 use co_core::company::OWNER;
-use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal, Sha};
-use co_github::{
-    FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrState, RollupState,
-};
+use co_core::{Decision, GateName, MANAGER, MergedBy, PrState, PullRequestRef, Refusal, Sha};
+use co_github::{FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 

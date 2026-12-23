@@ -5,8 +5,8 @@
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, PullRequestRef, Refusal};
-use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome, PrState};
+use co_core::{At, Clock, PrState, PullRequestRef, Refusal};
+use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome};
 use co_messages::members::KeptStaff;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -160,7 +160,7 @@ impl<G: GitHub> Prs<G> {
         self.staff.read(|index, _| {
             let settled = index.tasks().flat_map(|task| &task.settled);
             settled
-                .filter_map(|(url, settled)| Some((url.parse().ok()?, settled.body.state.parse().ok()?)))
+                .filter_map(|(url, settled)| Some((url.parse().ok()?, settled.body.state)))
                 .filter(|(_, state)| *state != PrState::Open)
                 .collect()
         })

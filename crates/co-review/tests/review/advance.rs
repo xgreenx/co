@@ -5,10 +5,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{Assigned, Blocker, Decision, Learned, PrLinked, Resolved, RouteName, Standing, Verdict};
+use co_core::{Assigned, Blocker, Decision, Learned, PrLinked, PrState, Resolved, RouteName, Standing, Verdict};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, verdict_of};
-use co_github::PrState;
 use co_review::step::Seen;
 use co_review::verdict::Judgment;
 use co_store::task::{Step, Task, Tasks};
@@ -209,12 +208,12 @@ fn the_last_pr_reported_merged_moves_a_task_whose_others_it_records_settled() ->
     let seen = Seen::reported(&task, [(OTHER, PrState::Closed)]);
     let task = desk.co("manager").advance(&desk.task, &seen)?;
     assert_eq!(task.step(), Step::Done);
-    let settled: Vec<(&str, &str)> = task
+    let settled: Vec<(&str, PrState)> = task
         .settled
         .iter()
-        .map(|(url, settled)| (url.as_str(), settled.body.state.as_str()))
+        .map(|(url, settled)| (url.as_str(), settled.body.state))
         .collect();
-    assert_eq!(settled, [(URL, "merged"), (OTHER, "closed")]);
+    assert_eq!(settled, [(URL, PrState::Merged), (OTHER, PrState::Closed)]);
     Ok(())
 }
 

@@ -2,11 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::str::FromStr;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PullRequestRef, Sha, company};
-use serde::{Deserialize, Serialize};
+use co_core::{AskedMethod, At, PrState, PullRequestRef, Sha, company};
+use serde::Deserialize;
 
 use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
 use crate::github::stamp::Stamp;
@@ -21,47 +20,6 @@ const MEMBERS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 /// Whether an author association is one of the repo's own people's.
 pub(crate) fn member(association: &str) -> bool {
     MEMBERS.contains(&association)
-}
-
-/// Where a PR stands: open, merged or closed. GitHub spells it in capitals; co keeps it lowercase.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum PrState {
-    /// Open.
-    #[default]
-    Open,
-    /// Merged: its head and file list are final.
-    Merged,
-    /// Closed unmerged.
-    Closed,
-}
-
-impl fmt::Display for PrState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Open => "open",
-            Self::Merged => "merged",
-            Self::Closed => "closed",
-        })
-    }
-}
-
-/// A text that names no [`PrState`].
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is no PR state: open, merged or closed")]
-pub struct PrStateError(String);
-
-impl FromStr for PrState {
-    type Err = PrStateError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text.to_lowercase().as_str() {
-            "open" => Ok(Self::Open),
-            "merged" => Ok(Self::Merged),
-            "closed" => Ok(Self::Closed),
-            _ => Err(PrStateError(text.to_owned())),
-        }
-    }
 }
 
 /// A pull request as the gate reads it.

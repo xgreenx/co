@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, At, Decision, PrHeld, PullRequestRef, Sha, Verdict};
+use co_core::{AskedMethod, At, Decision, PrHeld, PrState, PullRequestRef, Sha, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
 use co_github::{
-    Activity, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PrState, ReviewState,
+    Activity, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, ReviewState,
     RollupState,
 };
 use co_review::merge::MergeRequest;

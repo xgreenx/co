@@ -5,7 +5,8 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::{
-    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, Routing, StaffLimits, StepTaken, Verdict,
+    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, Routing, StaffLimits, StepTaken,
+    Verdict,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::FakeGitHub;
@@ -200,11 +201,8 @@ impl Case {
     }
 
     /// GitHub's word that `url` is now `state`.
-    fn settled(&self, url: &str, state: &str) -> &Case {
-        let settled = PrSettled {
-            url: url.into(),
-            state: state.into(),
-        };
+    fn settled(&self, url: &str, state: PrState) -> &Case {
+        let settled = PrSettled { url: url.into(), state };
         self.by("manager", settled)
     }
 
@@ -344,9 +342,9 @@ fn a_new_head_after_changes_waits_from_its_own_first_entry() {
 fn a_merged_pr_leaves_the_queue_and_a_reopened_one_returns() {
     let case = Case::new();
     case.at("10:01").reviewed(URL, OLD, AUDITOR);
-    case.at("10:20").settled(URL, "merged");
+    case.at("10:20").settled(URL, PrState::Merged);
     assert_eq!(case.now(), Queue::default());
-    case.at("10:40").settled(URL, "open");
+    case.at("10:40").settled(URL, PrState::Open);
     assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
 }
 

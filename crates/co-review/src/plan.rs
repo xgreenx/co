@@ -6,9 +6,10 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    DecisionId, HookRoom, MANAGER, PassedOver, Plan, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD, Work,
+    DecisionId, HookRoom, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD,
+    Work,
 };
-use co_github::{GitHub, PrState};
+use co_github::GitHub;
 use co_store::roster::{Member, Roster, Session};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::Date;

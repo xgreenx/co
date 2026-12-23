@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{At, PullRequestRef};
+use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{
-    Asked, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note, PrState, PullRequest,
+    Asked, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note, PullRequest,
     ReviewDecision, ReviewState, RollupState,
 };
 

@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use co_core::{Config, Decision, GateName, Group, PrSettled, PullRequestRef, Refusal};
-use co_github::{GitHub, PrState};
+use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal};
+use co_github::GitHub;
 use co_store::task::Task;
 
 /// A PR as GitHub has it while a record on it is written.
@@ -62,11 +62,10 @@ impl Live {
     /// The settle `task` lacks for the PR at `url`: GitHub reports it merged or closed, and the task records it open
     /// or settled otherwise.
     pub(crate) fn unrecorded_settle(&self, task: &Task, url: &str) -> Option<PrSettled> {
-        let state = self.state.to_string();
-        let recorded = task.settled.get(url).map(|settled| settled.body.state.as_str());
-        (self.state != PrState::Open && recorded != Some(state.as_str())).then(|| PrSettled {
+        let recorded = task.settled.get(url).map(|settled| settled.body.state);
+        (self.state != PrState::Open && recorded != Some(self.state)).then(|| PrSettled {
             url: url.to_owned(),
-            state,
+            state: self.state,
         })
     }
 }

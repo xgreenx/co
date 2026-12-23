@@ -3,14 +3,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::At;
+use co_core::{At, PrState};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::github::actions::Annotation;
 use crate::github::login::{FirstLine, Login};
-use crate::github::pull_request::{Activity, Asked, Ci, Head, LinkState, Note, PrState, Settlement, member};
+use crate::github::pull_request::{Activity, Asked, Ci, Head, LinkState, Note, Settlement, member};
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
 

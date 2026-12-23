@@ -12,8 +12,8 @@ pub use item::{Asked, Blocked, Item, Owner, Priority};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
-use co_core::{At, PullRequestRef, PythonJson, SubjectError};
-use co_github::{GitHub, GitHubError, PrState, SearchKind};
+use co_core::{At, PrState, PullRequestRef, PythonJson, SubjectError};
+use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
 use co_store::task::{NoCarry, Task, Tasks};
