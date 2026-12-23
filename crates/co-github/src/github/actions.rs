@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::{At, Sha};
+use co_core::{At, PullRequestRef, Sha};
 use serde::{Deserialize, Deserializer};
 
 use crate::github::stamp::Stamp;
@@ -53,9 +53,26 @@ impl ActionsRun {
         self.status == RunStatus::Completed
     }
 
+    /// Whether its latest attempt waits for somebody's approval.
+    pub fn waits(&self) -> bool {
+        matches!(&self.status, RunStatus::Open(status) if status == "waiting")
+    }
+
     /// Whether its latest attempt completed with a conclusion that fails nothing.
     pub fn passed(&self) -> bool {
         self.completed() && self.conclusion.as_ref().is_some_and(Conclusion::passed)
+    }
+
+    /// Why it is no longer the run at `head` that was read at `attempt`.
+    pub fn moved(&self, attempt: u32, head: &Sha) -> Vec<String> {
+        let mut stops = Vec::new();
+        if self.attempt != u64::from(attempt) {
+            stops.push(format!("The run is at attempt {} now, not {attempt}.", self.attempt));
+        }
+        if self.head_sha != *head {
+            stops.push(format!("The run is of {}, not of {head}.", self.head_sha));
+        }
+        stops
     }
 
     /// How it stands, as a refusal or a notice names it: its conclusion once completed, else its status.
@@ -70,6 +87,8 @@ impl ActionsRun {
 /// One attempt at a job of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobAttempt {
+    /// GitHub's id, which its log and its check run have.
+    pub id: u64,
     /// The job's name.
     pub name: String,
     /// The run's attempt it belongs to, from 1. A re-run lists a job it kept again, as it ended.
@@ -87,6 +106,8 @@ pub struct WorkflowRun {
     pub id: u64,
     /// The workflow file.
     pub workflow: String,
+    /// Its commit.
+    pub head: Sha,
     /// Its page.
     pub url: String,
     /// When its latest attempt started.
@@ -95,6 +116,25 @@ pub struct WorkflowRun {
     pub conclusion: Option<Conclusion>,
     /// Its latest attempt, from 1.
     pub attempt: u64,
+}
+
+/// A commit of a branch and the pull request that brought it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landed {
+    /// The commit.
+    pub commit: Sha,
+    /// The pull request; none for a commit pushed without one.
+    pub pr: Option<PullRequestRef>,
+}
+
+impl fmt::Display for Landed {
+    /// The pull request's link, else the commit.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.pr {
+            Some(pr) => pr.fmt(f),
+            None => self.commit.fmt(f),
+        }
+    }
 }
 
 /// One annotation of a check run.

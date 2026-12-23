@@ -46,7 +46,7 @@ impl Company<'_> {
         };
         let head = clone.resolve(&pr.head_sha).map_err(unfetched)?;
         let tip = clone.resolve(&pr.base_sha).map_err(unfetched)?;
-        let mut start = clone.merge_base(&tip, &head).map_err(unfetched)?;
+        let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
         let mut lines = vec![
             format!("base: {} {}", pr.base, pr.base_sha),
             format!("head: {head}"),
@@ -57,6 +57,7 @@ impl Company<'_> {
             Err(CompanyError::Refused(_)) if !since && on_behalf.is_none() => None,
             Err(other) => return Err(other),
         };
+        let mut step = None;
         if since && let Some(Reviewer { task, member, role }) = &reviewer {
             let read = Since {
                 url: &url,
@@ -67,8 +68,14 @@ impl Company<'_> {
             };
             match read.measure(task, clone) {
                 Ok(base) => {
-                    start = base.sha;
-                    lines.push(format!("since: {start}, the head of your last {role} verdict"));
+                    lines.push(format!("since: {}, the head of your last {role} verdict", base.sha));
+                    if let Some(merged) = &base.step.merged {
+                        lines.push(format!(
+                            "merged since: {merged} of {}; shown is only what differs from git's own merge",
+                            pr.base
+                        ));
+                    }
+                    step = Some(base.step);
                 }
                 Err(why) if why.leaves_the_whole() => {
                     lines.insert(
@@ -79,7 +86,18 @@ impl Company<'_> {
                 Err(failed) => return Err(Refusal::from(failed).into()),
             }
         }
-        let files = clone.files(&start, &head).map_err(Refusal::from)?;
+        let (files, diff) = match step {
+            Some(step) => (step.files, step.diff),
+            None => {
+                let diff = clone.tree_diff(&start, &head).map_err(|why| {
+                    Refusal::new(format!(
+                        "{} cannot give the change {start}..{head}: {why}",
+                        clone.path().display()
+                    ))
+                })?;
+                (clone.files(&start, &head).map_err(Refusal::from)?, diff)
+            }
+        };
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
         if let Some(Reviewer { task, member, role }) = &reviewer {
             let before = task.prior(&url, member, role);
@@ -91,12 +109,6 @@ impl Company<'_> {
                 lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
             }
         }
-        let diff = clone.tree_diff(&start, &head).map_err(|why| {
-            Refusal::new(format!(
-                "{} cannot give the change {start}..{head}: {why}",
-                clone.path().display()
-            ))
-        })?;
         lines.push(String::new());
         lines.push(String::from_utf8_lossy(&diff).into_owned());
         Ok(lines.join("\n"))

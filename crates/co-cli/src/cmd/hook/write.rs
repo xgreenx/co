@@ -13,8 +13,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::Refusal;
-use co_memory::{MemoryToml, ToolUseId};
+use co_core::{Refusal, ToolUseId};
+use co_memory::MemoryToml;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -22,7 +22,7 @@ use crate::Context;
 use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::post::Event;
 use crate::cmd::hook::repaired::{self, Repaired};
-use crate::cmd::hook::shell::Ran;
+use co_core::shell::Ran;
 
 /// The Claude projects' folder under a home.
 const PROJECTS: &str = ".claude/projects";

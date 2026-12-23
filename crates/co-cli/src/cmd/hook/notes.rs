@@ -5,11 +5,9 @@
 
 use std::path::Path;
 
-use co_core::{At, Clock as _, GitDir, Home, HookRoom, NoteId, Repo, SystemClock};
-use co_ledger::notes::{LOG, Needed, Note, Notes, Standing};
-use co_memory::ToolUseId;
+use co_core::{At, Clock as _, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
+use co_ledger::notes::{LOG, Needed, Note, Notes, Showing, Standing};
 use co_store::roster::Roster;
-use serde::{Deserialize, Serialize};
 
 use crate::Company;
 use crate::cmd::hook::call::ToolCall;
@@ -96,22 +94,6 @@ impl<'c> Brought<'c> {
                 !self.touched[..at].ends_with(word) && !after.starts_with(word)
             })
     }
-}
-
-/// One showing of a note, a line of the log at [`Home::notes_shown`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Showing {
-    /// When.
-    pub at: At,
-    /// The note.
-    pub note: NoteId,
-    /// The member it was shown to.
-    pub member: String,
-    /// The Claude conversation.
-    pub conversation: String,
-    /// The tool call it was shown beside; none beside a prompt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call: Option<ToolUseId>,
 }
 
 /// The hook call that may show a note.

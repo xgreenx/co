@@ -1,0 +1,414 @@
+//! `co run`: the machine's one queue of builds and tests.
+
+use std::cell::Cell;
+use std::fmt;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::sync::Arc;
+use std::sync::mpsc;
+
+use clap::{Args, Subcommand};
+use co_core::{At, Clock, Lane, Refusal, Repo, Sha, SystemClock, TEAM_LEAD, TaskId};
+use co_messages::queue::QueueCheck;
+use co_run::{End, Entry, Files, Out, Place, Runs, Seen, State, Stop, Turn, What};
+use co_store::roster::{Directory, FOLDER, Roster};
+use co_store::store::Store;
+use co_watch::kernel::Kernel;
+use jiff::Timestamp;
+
+use crate::{Checked, Command as CliCommand, Company, Context};
+
+/// The queue's folder, among the members' clones.
+const RUNS: &str = "runs";
+/// The hidden command a run's own process is started with.
+const TURN: &str = "turn";
+
+/// `co run`'s subcommands.
+#[derive(Debug, Subcommand)]
+pub enum RunCommand {
+    /// Add a build or a test to the queue; it runs by itself once its turn comes, on the files as they are now.
+    ///
+    /// Everybody who may list the queue reads the command's words, so put no secret in them, and run no outsider's
+    /// code here.
+    Add(AddArgs),
+    /// The queue: what runs, what waits, and how the last ones ended.
+    List(ListArgs),
+    /// Take a run out: your own, or anybody's as the manager or a team lead.
+    Out(OutArgs),
+    /// Let nothing start until a time, or until the hold is taken out (manager, team lead).
+    Hold(HoldArgs),
+    /// What a run's own process does.
+    #[command(name = TURN, hide = true)]
+    Turn(TurnArgs),
+}
+
+/// `co run add`.
+#[derive(Debug, Args)]
+pub struct AddArgs {
+    /// The task it is for.
+    #[arg(long)]
+    task: Option<TaskId>,
+    /// Go ahead of the runs that wait, for one of the reasons `lanes.toml` lists.
+    #[arg(long)]
+    front: Option<String>,
+    /// Why only this machine can answer it.
+    #[arg(long)]
+    mac: Option<String>,
+    /// The command, after `--`: its program and words, read by no shell.
+    #[arg(last = true, required = true)]
+    command: Vec<String>,
+}
+
+/// `co run list`.
+#[derive(Debug, Args)]
+pub struct ListArgs {
+    /// Every run the folder has, the ended ones too.
+    #[arg(long)]
+    all: bool,
+}
+
+/// `co run out`.
+#[derive(Debug, Args)]
+pub struct OutArgs {
+    /// The run's number.
+    id: u64,
+    /// Why, in one line.
+    #[arg(long)]
+    because: String,
+}
+
+/// `co run hold`.
+#[derive(Debug, Args)]
+pub struct HoldArgs {
+    /// Why, in one line.
+    #[arg(long)]
+    because: String,
+    /// When it ends, such as 2026-12-17T18:00:00+00:00.
+    #[arg(long)]
+    until: Option<At>,
+}
+
+/// `co run turn`.
+#[derive(Debug, Args)]
+pub struct TurnArgs {
+    /// The run, as its file said when it was added.
+    entry: String,
+}
+
+/// Who asks.
+struct Caller {
+    name: String,
+    /// Whether it is the manager or a team lead, who may act on the runs of others.
+    leads: bool,
+}
+
+impl Caller {
+    fn of(company: &Company<'_>) -> Result<Caller, Refusal> {
+        let store = company.reader()?;
+        let directory = Directory::load(store)?;
+        let manages = directory
+            .member(company.session()?)
+            .is_some_and(|member| directory.is_manager(member));
+        let leads = company
+            .staff_member(store)
+            .is_some_and(|member| member.role == TEAM_LEAD);
+        Ok(Caller {
+            name: company.caller(store)?,
+            leads: manages || leads,
+        })
+    }
+}
+
+/// The owner's stop of all work, as the staff log of the store tells it.
+struct StaffHold {
+    store: Arc<Store>,
+    /// Whether the run's log says already why it waits.
+    said: Cell<bool>,
+}
+
+impl StaffHold {
+    /// Waits for the next write to the staff log.
+    fn changed(&self) -> Result<(), Refusal> {
+        let (inputs, heard) = mpsc::channel();
+        let unheard = |error: &dyn fmt::Display| Refusal::new(format!("the staff log is not followed: {error}"));
+        let kernel = Kernel::start(inputs).map_err(|error| unheard(&error))?;
+        let folder = self.store.root().join(FOLDER);
+        kernel.follow(&folder).map_err(|error| unheard(&error))?;
+        kernel
+            .follow(&folder.join("events.jsonl"))
+            .map_err(|error| unheard(&error))?;
+        // A lift written before the log was followed is seen here, a later one is heard.
+        if self.holds() {
+            heard.recv().map_err(|error| unheard(&error))?;
+        }
+        Ok(())
+    }
+}
+
+impl Stop for StaffHold {
+    fn holds(&self) -> bool {
+        Roster::of(&self.store)
+            .inspect_err(|error| tracing::warn!(%error, "co run: the staff log did not read, so the queue holds"))
+            .map_or(true, |roster| roster.hold.is_some())
+    }
+
+    fn lifted(&self) -> Result<(), Refusal> {
+        // The run's log says why nothing happens. A roster that does not read has its warning there.
+        if !self.said.get()
+            && let Some(hold) = Roster::of(&self.store).ok().and_then(|roster| roster.hold)
+        {
+            self.said.set(true);
+            writeln!(io::stdout(), "{hold}; the run starts by itself after the lift")
+                .map_err(|error| Refusal::new(format!("the run's log: {error}")))?;
+        }
+        self.changed()
+    }
+}
+
+/// The company's queue, its settings beside it.
+struct Queue<'c, 'e> {
+    company: &'c Company<'e>,
+    runs: Runs,
+}
+
+impl<'c, 'e> Queue<'c, 'e> {
+    fn of(company: &'c Company<'e>) -> Result<Queue<'c, 'e>, Refusal> {
+        Ok(Queue {
+            company,
+            runs: Runs::at(company.home()?.work().join(RUNS))?,
+        })
+    }
+
+    /// Adds a run and starts its process, which waits for the turn.
+    fn start(&self, what: What) -> Result<u64, Refusal> {
+        let place = self.runs.add(what, SystemClock.now().into())?;
+        let id = place.id();
+        self.process(place)
+            .map_err(|error| Refusal::new(format!("run {id} did not start: {error}")))?;
+        Ok(id)
+    }
+
+    fn process(&self, place: Place) -> io::Result<()> {
+        let entry = serde_json::to_string(place.entry())?;
+        let mut command = Command::new(std::env::current_exe()?);
+        place.hand_to(command.args(["run", TURN]).arg(entry))
+    }
+
+    /// The script that starts the runs of `repo`, in the company's main checkout.
+    fn script(&self, repo: Option<&Repo>) -> Result<Option<PathBuf>, Refusal> {
+        let lanes = self.company.build().lanes()?;
+        let Some(script) = repo.and_then(|repo| lanes.script(repo)) else {
+            return Ok(None);
+        };
+        Ok(Some(self.company.main_checkout()?.join(script)))
+    }
+}
+
+impl AddArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let lanes = queue.company.build().lanes()?;
+        lanes.admits(&self.command)?;
+        let front = self.front.as_deref().map(|reason| lanes.front(reason)).transpose()?;
+        let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
+        let files = Files::of(&folder)?;
+        let lane = Lane::of(&self.command);
+        // A repository's own script says where its runs start: at the top of the tree.
+        let starts = match files.repo.as_ref().and_then(|repo| lanes.script(repo)) {
+            Some(_) => files.clone.clone(),
+            None => files.clone.join(&files.folder),
+        };
+        let id = queue.start(What {
+            owner: Caller::of(queue.company)?.name,
+            task: self.task,
+            repo: files.repo,
+            clone: files.clone,
+            folder: files.folder,
+            commit: files.commit,
+            tree: Some(files.tree),
+            command: self.command,
+            lane,
+            front: self.front,
+            alone: front.is_some_and(|front| front.alone),
+            mac: self.mac,
+            until: None,
+        })?;
+        let log = queue.runs.log(id);
+        Ok(format!(
+            "run {id} waits in the {lane} lane, on the files as they are now, in {}; its output: {}\n",
+            starts.display(),
+            log.display()
+        ))
+    }
+}
+
+impl ListArgs {
+    fn run(&self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let now: At = SystemClock.now().into();
+        let mut seen = queue.runs.all()?;
+        seen.retain(|seen| self.all || seen.state.open());
+        // What runs, then what waits, in the order the turns come.
+        seen.sort_by_key(|seen| {
+            let Entry { id, started, what, .. } = &seen.entry;
+            (!seen.state.open(), started.is_none(), what.front.is_none(), *id)
+        });
+        if seen.is_empty() {
+            return Ok("the queue is empty\n".to_owned());
+        }
+        Ok(seen
+            .iter()
+            .map(|seen| {
+                Listed {
+                    seen,
+                    now,
+                    log: queue.runs.log(seen.entry.id),
+                }
+                .to_string()
+            })
+            .collect())
+    }
+}
+
+/// A run on a line of the list.
+struct Listed<'s> {
+    seen: &'s Seen,
+    now: At,
+    log: PathBuf,
+}
+
+impl fmt::Display for Listed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Entry {
+            id,
+            what,
+            added,
+            started,
+            ended,
+            ..
+        } = &self.seen.entry;
+        let since = ended.or(*started).unwrap_or(*added);
+        let minutes = (Timestamp::from(self.now).as_second() - Timestamp::from(since).as_second()) / 60;
+        write!(
+            f,
+            "{id} {} {minutes} min, {} lane, {}",
+            self.seen.state, what.lane, what.owner
+        )?;
+        if let Some(task) = &what.task {
+            write!(f, ", {task}")?;
+        }
+        if let Some(reason) = &what.front {
+            write!(f, ", in front: {reason}")?;
+        }
+        if what.alone {
+            f.write_str(", alone")?;
+        }
+        if what.command.is_empty() {
+            return f.write_str("\n");
+        }
+        let place = what.clone.file_name().map(Path::new).unwrap_or(&what.clone);
+        write!(f, ", {}", place.display())?;
+        if let Some(commit) = what.commit.as_ref().map(Sha::as_str) {
+            write!(f, " at {}", &commit[..commit.len().min(8)])?;
+        }
+        write!(f, ": {}", what.command.join(" "))?;
+        if !matches!(
+            self.seen.state,
+            State::Waiting | State::Running | State::Ended(End::Passed)
+        ) {
+            write!(f, "; its output: {}", self.log.display())?;
+        }
+        f.write_str("\n")
+    }
+}
+
+impl OutArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let caller = Caller::of(queue.company)?;
+        let owner = queue.runs.one(self.id)?.entry.what.owner;
+        if owner != caller.name && !caller.leads {
+            return Err(Refusal::new(format!(
+                "run {} is {owner}'s: they, the manager or a team lead take it out",
+                self.id
+            )));
+        }
+        let out = Out {
+            by: caller.name,
+            why: self.because,
+            at: SystemClock.now().into(),
+        };
+        let id = self.id;
+        Ok(match queue.runs.take_out(id, &out)? {
+            true => format!("run {id} is out\n"),
+            false => format!("run {id} is out, but something it started goes on and keeps its turn: end it by hand\n"),
+        })
+    }
+}
+
+impl HoldArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+        let caller = Caller::of(queue.company)?;
+        if !caller.leads {
+            return Err(Refusal::new("the manager or a team lead holds the queue"));
+        }
+        let id = queue.start(What {
+            owner: caller.name,
+            task: None,
+            repo: None,
+            clone: queue.company.main_checkout()?,
+            folder: PathBuf::new(),
+            commit: None,
+            tree: None,
+            command: Vec::new(),
+            lane: Lane::Main,
+            front: Some(self.because),
+            alone: true,
+            mac: None,
+            until: self.until,
+        })?;
+        Ok(format!(
+            "hold {id} starts once what runs now has ended; `co run out {id} --because …` ends it\n"
+        ))
+    }
+}
+
+impl TurnArgs {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<ExitCode, Refusal> {
+        let entry: Entry =
+            serde_json::from_str(&self.entry).map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
+        let what = entry.what.clone();
+        if !what.command.is_empty() {
+            queue.company.build().lanes()?.admits(&what.command)?;
+        }
+        let stop = StaffHold {
+            store: Arc::clone(queue.company.reader()?),
+            said: Cell::new(false),
+        };
+        let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
+        if turn.wait(&stop, &SystemClock)? {
+            turn.run(queue.script(what.repo.as_ref())?, &SystemClock)?;
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl CliCommand for RunCommand {
+    /// It writes no store, so it never waits on the caller's open items.
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let queue = Queue::of(&ctx.company)?;
+        let said = match self {
+            RunCommand::Add(args) => args.run(&queue)?,
+            RunCommand::List(args) => args.run(&queue)?,
+            RunCommand::Out(args) => args.run(&queue)?,
+            RunCommand::Hold(args) => args.run(&queue)?,
+            RunCommand::Turn(args) => return args.run(&queue),
+        };
+        ctx.out
+            .write_all(said.as_bytes())
+            .map_err(|error| Refusal::new(format!("co run: {error}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}

@@ -642,10 +642,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// for two subagents' positions both count; the last one given comes last. `until`: only the thread's entries
     /// before that index, the ballots as they stood then.
     ///
-    /// A verdict counts at its commit, and on a PR at each later commit that carries it. A `changes` on a PR
+    /// A verdict counts at its commit, and on a PR at each later commit that carries it; an approve there only where the
+    /// PR's base branch now holds the base it was given on ([`Carries::on_base`]). A `changes` on a PR
     /// counts too at each commit the thread held when it was given, so one at an older commit takes back its member's
     /// approve. A since-read counts only while its `since_base` is the head of the member's typed verdict
-    /// in that position just before it. One given as the PR's author by a member another has replaced counts nowhere:
+    /// in that position just before it, and as an approve only where each step from the whole read on stayed on the base
+    /// ([`Carries::reads_on`]). One given as the PR's author by a member another has replaced counts nowhere:
     /// it was no review then, and is no self-review now.
     pub fn ballots(&mut self, subject: &str, sha: Option<&str>, until: Option<usize>) -> Result<Ballots<'t>, C::Error> {
         let task = self.task;
@@ -664,24 +666,45 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let mut latest = IndexMap::new();
         let mut held = BTreeSet::new();
         let mut last: HashMap<(&str, &str), &Verdict> = HashMap::new();
+        let mut steps: HashMap<(&str, &str), Vec<(&Verdict, &Verdict)>> = HashMap::new();
         for entry in thread {
             held.insert(entry.sha());
             let Some(verdict) = entry.verdict() else {
                 continue;
             };
             let key = (task.member_id(&entry.event.session), verdict.role.as_str());
-            let follows = |before: &&Verdict| verdict.since_base.is_some() && before.sha == verdict.since_base;
-            if verdict.read == Some(Scope::Since) && !last.get(&key).is_some_and(follows) {
-                continue;
-            }
-            if verdict.read.is_some() {
-                last.insert(key, verdict);
+            let steps = steps.entry(key).or_default();
+            match verdict.read {
+                Some(Scope::Since) => {
+                    let follows = |before: &&Verdict| verdict.since_base.is_some() && before.sha == verdict.since_base;
+                    let Some(before) = last.get(&key).copied().filter(follows) else {
+                        continue;
+                    };
+                    steps.push((before, verdict));
+                    last.insert(key, verdict);
+                }
+                Some(Scope::Whole) => {
+                    steps.clear();
+                    last.insert(key, verdict);
+                }
+                None => {}
             }
             if task.replaced(entry) {
                 continue;
             }
             let late = verdict.decision == Decision::Changes && linked && !held.is_disjoint(&at);
-            if at.contains(&verdict.sha.as_deref()) || late || kept.contains(&verdict) {
+            let asks = linked && verdict.decision == Decision::Approve;
+            let stands = at.contains(&verdict.sha.as_deref()) && (!asks || self.carry.on_base(subject, verdict)?);
+            if !(stands || late || kept.contains(&verdict)) {
+                continue;
+            }
+            let mut whole = true;
+            if asks && verdict.read == Some(Scope::Since) {
+                for (before, after) in &*steps {
+                    whole = whole && self.carry.reads_on(subject, before, after)?;
+                }
+            }
+            if whole {
                 latest.shift_remove(&key);
                 latest.insert(key, verdict);
             }

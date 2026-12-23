@@ -2,14 +2,15 @@
 
 use super::{ANSWER, Mail, Print as _};
 use clap::Args;
-use co_core::Refusal;
-use co_core::daemon::{Unanswered, ask};
+use co_core::daemon::{Daemon, Unanswered, ask};
+use co_core::{Home, Refusal};
 use co_messages::envelope::{Delivery, InboxAsk, InboxRoute, MessageId, PromptRoute, ReadRoute, Received, ShowRoute};
 use co_messages::messages::Prompt as Delivered;
 use co_messages::msg::shown::{Footer, Header, Shown as Carried};
 use co_messages::queue::QueueCheck;
 use co_session::summon::Summon;
 use std::fmt;
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -155,16 +156,22 @@ impl Show {
 
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
-        let message = ask::<ShowRoute>(mail.daemon, &self.id, ANSWER)?;
-        let co = mail.home.co();
-        mail.out.print(Shown {
+        self.print(mail.daemon, mail.home, &mut *mail.out)?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Prints the message to `out`, then marks it read.
+    pub(crate) fn print(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Write) -> Result<(), Refusal> {
+        let message = ask::<ShowRoute>(daemon, &self.id, ANSWER)?;
+        let co = home.co();
+        out.print(Shown {
             message: &message,
             co: &co,
         })?;
         // Marked once printed: a message whose print failed stays unread. One the caller sent, or read before, is none
         // of its unread messages, so nothing is marked.
-        ask::<ReadRoute>(mail.daemon, &vec![self.id], ANSWER)?;
-        Ok(ExitCode::SUCCESS)
+        ask::<ReadRoute>(daemon, &vec![self.id], ANSWER)?;
+        Ok(())
     }
 }
 
