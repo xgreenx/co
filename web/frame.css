@@ -91,6 +91,7 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 :is(.act, .again, .several) .changed { color: var(--you); font-weight: 600; }
 
 /* Several pressed at once, over the list */
+:is(.ask, .several) { overflow-wrap: anywhere; }
 .several:not(:empty) { margin-bottom: 1.6rem; }
 .several h2 { margin: 0 0 0.6rem; font-size: var(--t-ask); }
 .several label { display: flex; align-items: center; gap: 0.6rem; min-height: 2.2rem; cursor: pointer; }
