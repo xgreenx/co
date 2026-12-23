@@ -84,7 +84,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `harness.toml` | the members that run another vendor's program |
 | `live.toml` | the running systems that `co live` checks |
 
-1. **Settings:** in `company.toml`, set `sample = false` and your own values. In `approvals.toml`, `[store] writer` names the one checkout that writes the tasks. `roles.toml` names a second repository, which holds the role cards. A role with a `text` uses that file of yours instead of its card.
+1. **Settings:** in `company.toml`, set `sample = false` and your own values. In `approvals.toml`, `[store] writer` names the one checkout that writes the tasks. `roles.toml` names a second repository, which holds the role cards. A role with a `text` uses that file of yours instead of its card. `co` knows nine roles by name, so keep them in `roles.toml`: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name.
 2. **Program:** build it with your settings. It reads the other files from the folder `CO_BUILD` at run time, so keep that folder in place.
    ```sh
    export CO_SETTINGS=/path/to/company/build/company.toml CO_BUILD=/path/to/company/build

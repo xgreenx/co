@@ -230,9 +230,9 @@ fn session(who: &str) -> Session {
 }
 
 /// The line of the seat type `group`, its PRs waiting since each time, `unheld` of them with no holder.
-fn line(group: &str, waiting: &[(&str, &str)], unheld: usize) -> Line {
+fn line(role: &str, waiting: &[(&str, &str)], unheld: usize) -> Line {
     Line {
-        group: vec![group.to_owned()],
+        roles: vec![role.to_owned()],
         waiting: waiting
             .iter()
             .map(|(url, time)| Wait {

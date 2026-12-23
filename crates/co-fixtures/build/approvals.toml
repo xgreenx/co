@@ -1,8 +1,8 @@
-# The sample company's positions, gated actions and the shapes of a credential.
+# The sample company's roles, gated actions and the shapes of a credential.
 # `made-up-key-…` is no program's credential: a test that needs one writes it.
 clones = "~/company-work"
 
-positions = [
+roles = [
   "manager", "team-lead", "architect", "developer", "code-owner",
   "security-auditor", "performance-engineer", "release-operator", "on-call",
 ]
