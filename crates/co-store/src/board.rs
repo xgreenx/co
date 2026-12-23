@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, PrState, PullRequestRef, PythonJson, RouteName, StaffLimits};
+use co_core::{At, Body, Group, PrState, PullRequestRef, PythonJson, Refusal, RouteName, StaffLimits};
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -252,6 +252,12 @@ pub enum BoardError {
     /// The board does not write as JSON.
     #[error("the board writes as no JSON: {0}")]
     Json(#[from] serde_json::Error),
+}
+
+impl From<BoardError> for Refusal {
+    fn from(error: BoardError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// The store's tasks in the order `co task list` prints them: the open ones by rank, then the closed ones by id.

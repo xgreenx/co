@@ -206,13 +206,7 @@ mod gate {
         pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
             let level = command.queue();
             // A store that holds nothing holds no item either, and its first write may come before its daemon.
-            if level == QueueCheck::Forward
-                && !self
-                    .company
-                    .writer()?
-                    .is_new()
-                    .map_err(|e| Refusal::new(e.to_string()))?
-            {
+            if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
                 let look = || -> Result<Vec<Item>, Refusal> {
                     let mut open = self.company.queue()?;
                     open.retain(|item| !command.settles(item, &self.company));
@@ -264,7 +258,7 @@ mod gate {
                 return Ok(store);
             }
             let store = self.open()?;
-            store.start().map_err(|e| Refusal::new(e.to_string()))?;
+            store.start()?;
             let publish = match self.copy()? {
                 Some(_) => None,
                 None => self.publish(store.root()),

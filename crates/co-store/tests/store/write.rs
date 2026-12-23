@@ -1632,6 +1632,19 @@ fn a_store_whose_first_commit_git_refuses_is_started_by_the_next_write() {
         .expect("a write");
 }
 
+/// Break: make the folder before asking whether the store may write.
+#[test]
+fn a_store_open_to_read_starts_no_folder() {
+    let suite = Suite::open().expect("a folder");
+    let root = suite.root().join("tasks");
+    let error = Store::folder(&root).read_only().start().expect_err("open to read");
+    assert!(
+        matches!(&error, StoreError::ReadOnly { root: at } if *at == root),
+        "{error:?}"
+    );
+    assert!(!root.exists(), "the refused start made nothing");
+}
+
 /// It reads what another store writes. Break: let `Writers::Nobody` through `may_write`, or check it after `start`, and
 /// the refused write makes the store's folder.
 #[test]
