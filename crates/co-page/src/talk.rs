@@ -150,7 +150,7 @@ pub struct TaskTalk {
     /// The company's settings, for the repositories of a project.
     pub build: Build,
     /// The clock that says which asks are still put off.
-    pub clock: Arc<dyn Clock>,
+    pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl Serves for TaskTalk {
