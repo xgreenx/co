@@ -1,31 +1,33 @@
-//! `msg.decisions`: the owner's decisions that hold for a member's open rows, each shown to it once, and the line of
-//! the message log that keeps how far it was shown them.
+//! `msg.decisions`: the owner's decisions that hold for a member's open rows. A new one reaches the member once, as a
+//! notice of the watcher's, and a line of the message log keeps how far it was told.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::fs;
-use std::io::ErrorKind;
+use std::collections::{BTreeSet, HashMap};
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
+use std::{fmt, fs};
 
 use co_core::company::OWNER;
 use co_core::daemon::Route;
 use co_core::{At, Clock, CompanySession, HookRoom, Plan, Refusal, TaskId};
-use co_ledger::decisions::{Held, LOG, Ledger, Level, Moment, OwnRows, WORDS_DECIDE};
+use co_ledger::decisions::{Held, LOG, Ledger, Level, Moment, OwnRows, Since, WORDS_DECIDE};
 use co_store::store::{CURRENT, Store};
 use co_store::task::{TaskFile, Tasks};
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::answer::{Answer, Asking};
 use crate::members::KeptStaff;
-use crate::messages::record::Record;
+use crate::messages::WatcherNotice;
+use crate::messages::record::{Record, Wake};
 use crate::messages::room::Room;
 use crate::messages::shown::DecisionsShown;
 
 /// `msg.decisions`: the text of the decisions that hold for the caller's open rows, which counts as shown; none when
-/// there is none to show.
+/// there is none, or for the new ones, which come as a message.
 pub struct DecisionsRoute;
 
 impl Route for DecisionsRoute {
@@ -40,7 +42,7 @@ impl Route for DecisionsRoute {
 pub struct DecisionsAsk {
     /// Which of them.
     pub which: Which,
-    /// The room left for them in the caller's text.
+    /// The room for them in the caller's text.
     pub room: HookRoom,
 }
 
@@ -48,21 +50,10 @@ pub struct DecisionsAsk {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Which {
-    /// Those it was not shown. A member nothing was ever shown to starts at the end of the log.
+    /// Those it was not shown: all that hold, for a member nothing was ever shown to. They come as a message.
     New,
     /// All that hold, for a session that starts without its earlier context.
     InForce,
-}
-
-/// The decisions one look found for a member.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Found {
-    /// Their text; none when there is none to show.
-    pub text: Option<String>,
-    /// Whether some did not fit the room and wait for the next look.
-    pub left: bool,
-    /// The log they were read from; none while there is none.
-    pub log: Option<LogEnd>,
 }
 
 /// A log file and how much of it was read.
@@ -76,11 +67,14 @@ pub struct LogEnd {
 
 /// Where the daemon finds the decisions for its members.
 pub trait Decisions: Send + Sync {
-    /// What `member` is shown now, recorded as shown.
-    fn show(&self, member: &CompanySession, ask: DecisionsAsk) -> Result<Found, Refusal>;
+    /// Sends `member` a notice of those it was not shown, if there is any, recorded as shown with it; the decisions log
+    /// as far as it was read, none while there is none.
+    fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal>;
+    /// The text of all that hold for `member`'s open rows, within `room`, recorded as shown; none when there is none.
+    fn in_force(&self, member: &CompanySession, room: HookRoom) -> Result<Option<String>, Refusal>;
 }
 
-/// The decisions of the company's store, their log read again only once it changed.
+/// The decisions of the company's store, their log and each plan read again only once it changed.
 pub struct StoreDecisions {
     /// The store, for the log and the plans.
     store: Arc<Store>,
@@ -90,6 +84,8 @@ pub struct StoreDecisions {
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
     read: Mutex<Option<Read>>,
+    /// The plans of the open tasks as last read.
+    plans: Mutex<HashMap<TaskId, KeptPlan>>,
 }
 
 /// The log as one read found it.
@@ -98,12 +94,41 @@ struct Read {
     ledger: Arc<Ledger>,
 }
 
-/// A log file's identity and length: every line grows it, and another file is another log.
+/// A plan as one read found it.
+struct KeptPlan {
+    stamp: Stamp,
+    plan: Arc<Plan>,
+}
+
+/// A file's identity, length and last write: another one means that its text may differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stamp {
     device: u64,
     inode: u64,
     length: u64,
+    written: SystemTime,
+}
+
+impl Stamp {
+    /// How the file at `path` stands.
+    fn of(path: &Path) -> io::Result<Stamp> {
+        let meta = fs::metadata(path)?;
+        Ok(Stamp {
+            device: meta.dev(),
+            inode: meta.ino(),
+            length: meta.len(),
+            written: meta.modified()?,
+        })
+    }
+}
+
+/// What a member is shown now, and the line that records it.
+struct Look {
+    ledger: Arc<Ledger>,
+    log: Option<LogEnd>,
+    /// The line of the last time; none for a member nothing was ever shown to.
+    last: Option<DecisionsShown>,
+    shown: DecisionsShown,
 }
 
 impl StoreDecisions {
@@ -120,6 +145,7 @@ impl StoreDecisions {
             room,
             clock,
             read: Mutex::default(),
+            plans: Mutex::default(),
         }
     }
 
@@ -127,15 +153,10 @@ impl StoreDecisions {
     /// is read, so a line written meanwhile has the next look read it again.
     fn ledger(&self) -> Result<(Arc<Ledger>, Option<LogEnd>), Refusal> {
         let file = self.store.root().join(LOG.folder).join(CURRENT);
-        let meta = match fs::metadata(&file) {
-            Ok(meta) => meta,
+        let stamp = match Stamp::of(&file) {
+            Ok(stamp) => stamp,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok((Arc::default(), None)),
             Err(error) => return Err(Refusal::new(format!("the decisions log does not read: {error}"))),
-        };
-        let stamp = Stamp {
-            device: meta.dev(),
-            inode: meta.ino(),
-            length: meta.len(),
         };
         let end = Some(LogEnd {
             file,
@@ -161,22 +182,36 @@ impl StoreDecisions {
                 .filter_map(|task| Some((task.id.parse().ok()?, task.names.get(member.as_str())?.clone())));
             named.collect()
         })?;
+        let mut plans = self.plans.lock().unwrap_or_else(PoisonError::into_inner);
         let mut rows = OwnRows::default();
         for (task, name) in named {
-            match self.store.text(task.as_str(), TaskFile::Plan) {
-                Ok(text) => rows.add(&task, &Plan::from(text.as_str()), &name),
+            match self.plan(&mut plans, &task) {
+                Ok(plan) => rows.add(&task, &plan, &name),
                 Err(error) => tracing::warn!(%task, %error, "co daemon: a plan does not read; its decisions wait"),
             }
         }
         Ok(rows)
     }
-}
 
-impl Decisions for StoreDecisions {
-    /// Of two looks at one moment only one shows what is new.
-    fn show(&self, member: &CompanySession, DecisionsAsk { which, room }: DecisionsAsk) -> Result<Found, Refusal> {
+    /// `task`'s plan, by its last read in `plans` while its file stands as it stood. The file is stamped before it is
+    /// read, so one written meanwhile is read again.
+    fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> io::Result<Arc<Plan>> {
+        let stamp = Stamp::of(&self.store.root().join(task.as_str()).join(TaskFile::Plan.name()))?;
+        if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
+            return Ok(Arc::clone(&kept.plan));
+        }
+        let plan = Arc::new(Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str()));
+        let kept = KeptPlan {
+            stamp,
+            plan: Arc::clone(&plan),
+        };
+        plans.insert(task.clone(), kept);
+        Ok(plan)
+    }
+
+    /// `member`'s look at `now`.
+    fn look(&self, member: &CompanySession, now: Timestamp) -> Result<Look, Refusal> {
         let (ledger, log) = self.ledger()?;
-        let now = self.clock.now();
         let last = self
             .room
             .read(|mailroom| mailroom.decisions_shown(member.as_str()).cloned());
@@ -186,52 +221,98 @@ impl Decisions for StoreDecisions {
             rows: self.rows(member)?,
             at: At::exact(now),
         };
-        let since = match which {
-            Which::New => Some(last.as_ref().unwrap_or(&shown).since()),
-            Which::InForce => None,
-        };
+        Ok(Look {
+            ledger,
+            log,
+            last,
+            shown,
+        })
+    }
+
+    /// Of `look`'s decisions those that hold at `now` and were not shown by `since`.
+    fn held<'l>(&self, look: &'l Look, since: Option<Since<'_>>, now: Timestamp) -> Vec<Held<'l>> {
         let moment = Moment::at(&*self.store, now.to_zoned(TimeZone::UTC).date());
-        let held = ledger.unseen(&shown.rows, since, &moment);
-        if held.is_empty() && last.is_some() {
-            return Ok(Found {
-                log,
-                ..Found::default()
-            });
-        }
-        let list = List { which, held: &held };
-        let Some(text) = list.within(room) else {
-            return Ok(Found {
-                text: None,
-                left: true,
-                log,
-            });
-        };
-        let first = self
-            .room
+        look.ledger.unseen(&look.shown.rows, since, &moment)
+    }
+
+    /// Logs `shown`, and with it a notice of `text`, unless another look recorded one since `last`.
+    fn record(
+        &self,
+        shown: DecisionsShown,
+        last: Option<&DecisionsShown>,
+        text: Option<String>,
+    ) -> Result<(), Refusal> {
+        self.room
             .append(
                 |mailroom| {
-                    let first = mailroom.decisions_shown(member.as_str()) == last.as_ref();
-                    let records = first.then_some(Record::DecisionsShown(shown));
-                    Ok::<_, Refusal>((records.into_iter().collect(), first))
+                    if mailroom.decisions_shown(&shown.member) != last {
+                        return Ok::<_, Refusal>((Vec::new(), ()));
+                    }
+                    let notice = text.map(|text| WatcherNotice {
+                        address: shown.member.clone(),
+                        to: vec![shown.member.clone()],
+                        text,
+                        at: shown.at,
+                        wake: Wake::Ride,
+                    });
+                    let mut records: Vec<Record> = notice
+                        .map(|notice| Record::Sent(notice.sent(mailroom.next_id())))
+                        .into_iter()
+                        .collect();
+                    records.push(Record::DecisionsShown(shown));
+                    Ok((records, ()))
                 },
-                |_, first| first,
+                |_, ()| (),
             )
-            .map_err(|unappended| unappended.or(|error| Refusal::new(error.to_string())))?;
-        Ok(Found {
-            text: Some(text).filter(|text| !text.is_empty() && (first || which == Which::InForce)),
-            left: false,
-            log,
-        })
+            .map_err(|unappended| unappended.or(|error| Refusal::new(error.to_string())))
+    }
+}
+
+impl Decisions for StoreDecisions {
+    /// Of two looks at one moment only one sends the notice.
+    fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
+        let now = self.clock.now();
+        let look = self.look(member, now)?;
+        let held = self.held(&look, look.last.as_ref().map(DecisionsShown::since), now);
+        // A row given up is no news, but a row that comes back to its owner is.
+        let list = List {
+            which: Which::New,
+            held: &held,
+        };
+        let text = list.within(HookRoom::hook().half());
+        let rows_kept = look.last.as_ref().is_some_and(|last| last.rows == look.shown.rows);
+        if text.is_some() || !rows_kept {
+            self.record(look.shown, look.last.as_ref(), text)?;
+        }
+        Ok(look.log)
+    }
+
+    fn in_force(&self, member: &CompanySession, room: HookRoom) -> Result<Option<String>, Refusal> {
+        let now = self.clock.now();
+        let look = self.look(member, now)?;
+        let held = self.held(&look, None, now);
+        let list = List {
+            which: Which::InForce,
+            held: &held,
+        };
+        let text = list.within(room);
+        if text.is_some() {
+            self.record(look.shown, look.last.as_ref(), None)?;
+        }
+        Ok(text)
     }
 }
 
 impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
     fn answer(&self, asking: &Asking, ask: DecisionsAsk) -> Result<Option<String>, Refusal> {
-        Ok(self.show(&asking.member, ask)?.text)
+        match ask.which {
+            Which::New => self.tell(&asking.member).map(|_| None),
+            Which::InForce => self.in_force(&asking.member, ask.room),
+        }
     }
 }
 
-/// Decisions under their heading, a line each; empty when there is none.
+/// Decisions under their heading, a line each.
 struct List<'l> {
     which: Which,
     held: &'l [Held<'l>],
@@ -239,8 +320,11 @@ struct List<'l> {
 
 impl List<'_> {
     /// Its text whole where `room` takes it; else with those for the whole task counted, or all of them, each count
-    /// with the commands that print them; none when no such text fits.
+    /// with the commands that print them; none when there is none, or no such text fits.
     fn within(&self, mut room: HookRoom) -> Option<String> {
+        if self.held.is_empty() {
+            return None;
+        }
         let whole = self.to_string();
         if room.take(&whole) {
             return Some(whole);
@@ -295,9 +379,6 @@ impl List<'_> {
 
 impl fmt::Display for List<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.held.is_empty() {
-            return Ok(());
-        }
         write!(f, "{}. {}", self.heading(), *WORDS_DECIDE)?;
         self.held.iter().try_for_each(|held| write!(f, "\n- {}", held.line()))
     }

@@ -265,7 +265,6 @@ impl Desk {
                 .map(|message| Received::of(&message.sent(), str::to_owned).unwrap_or_else(|e| panic!("{e}")))
                 .collect(),
             named: Vec::new(),
-            decided: None,
         };
         let unread = shown.ids().collect();
         let delivered = Delivered {

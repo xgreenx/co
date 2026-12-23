@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -24,7 +24,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Switch};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
-use co_messages::msg::decisions::{Decisions, DecisionsAsk, Found, Which};
+use co_messages::msg::decisions::{Decisions, LogEnd};
 use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
 use co_messages::msg::prompt::{DELIVERED, Prompting, WAKE_HOLD};
 use co_messages::msg::reads::Reading;
@@ -131,19 +131,19 @@ impl Owing for OwesNone {
     }
 }
 
-/// The decisions new to the developer: a text that a look shows where the room takes it, and its log's end.
+/// Counts the looks for new decisions of the developer.
 #[derive(Clone, Default)]
-struct New(Option<&'static str>);
+struct Looks(Arc<AtomicUsize>);
 
-impl Decisions for New {
-    fn show(&self, member: &CompanySession, mut ask: DecisionsAsk) -> Result<Found, Refusal> {
-        assert_eq!((member.as_str(), ask.which), (DEV, Which::New));
-        let text = self.0.filter(|text| ask.room.take(text));
-        Ok(Found {
-            left: text != self.0,
-            text: text.map(str::to_owned),
-            log: None,
-        })
+impl Decisions for Looks {
+    fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
+        assert_eq!(member.as_str(), DEV);
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(None)
+    }
+
+    fn in_force(&self, _: &CompanySession, _: HookRoom) -> Result<Option<String>, Refusal> {
+        Err(Refusal::new("a post asks for the new ones alone"))
     }
 }
 
@@ -277,7 +277,7 @@ struct Desk {
     deliveries: Arc<Deliveries>,
     begun: Arc<Begun>,
     ear: Ear,
-    decisions: New,
+    decisions: Looks,
 }
 
 impl Desk {
@@ -304,7 +304,7 @@ impl Desk {
                 stopped: false,
                 waking: false,
             },
-            decisions: New::default(),
+            decisions: Looks::default(),
             folder,
         }
     }
@@ -1411,29 +1411,14 @@ fn a_delivery_to_a_conversation_with_no_transcript_goes_again_after_a_while() {
     assert_eq!(desk.post_as(As(JOINED), past), [id(1)]);
 }
 
-/// The decisions new to the member stand under its messages, alone where there is none, and mark no message; a stop
-/// keeps them back with the messages. Breaks: print the messages' heading over decisions alone; ask for the decisions
-/// before the stop is read, and a stopped member is shown them.
+/// A post looks for the member's new decisions before it reads its messages; a stop keeps them back with the messages.
+/// Break: look before the stop is read, and a stopped member is told them.
 #[test]
-fn a_post_brings_the_new_decisions_after_the_messages() {
-    let new = "1 of the decisions:\n- the page is blue";
-    let desk = Desk {
-        decisions: New(Some(new)),
-        ..Desk::new(&[sent(1, LEAD, Duration::ZERO, "Ready.")])
-    };
-    let posted = desk.posted_now();
-    assert_eq!(posted.shown.ids().collect::<Vec<_>>(), [id(1)]);
-    let text = posted.shown.to_string();
-    assert!(text.ends_with(&format!("\n> Ready.\n\n{new}")), "{text}");
-
-    let quiet = Desk {
-        decisions: New(Some(new)),
-        ..Desk::new(&[])
-    };
-    let posted = quiet.posted_now();
-    assert_eq!((posted.shown.to_string().as_str(), posted.pending), (new, false));
-    assert_eq!(quiet.recorded(), BTreeSet::new());
-
-    let stopped = quiet.with(|ear| Ear { stopped: true, ..ear });
-    assert!(stopped.posted_now().shown.is_empty());
+fn a_post_looks_for_the_new_decisions_unless_a_stop_holds() {
+    let desk = Desk::new(&[]);
+    desk.posted_now();
+    assert_eq!(desk.decisions.0.load(Ordering::SeqCst), 1);
+    let stopped = desk.with(|ear| Ear { stopped: true, ..ear });
+    stopped.posted_now();
+    assert_eq!(stopped.decisions.0.load(Ordering::SeqCst), 1);
 }

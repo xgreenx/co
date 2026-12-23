@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{At, Clock, HookRoom, Refusal};
+use co_core::{At, Clock, CompanySession, HookRoom, Refusal};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 
@@ -17,7 +17,7 @@ use crate::members::Staff;
 use crate::messages::record::Sent;
 use crate::messages::room::Room;
 use crate::msg::begun::Begun;
-use crate::msg::decisions::{Decisions, DecisionsAsk, Which};
+use crate::msg::decisions::{Decisions, LogEnd};
 use crate::msg::delivered::{Delivered, Deliveries, Seen};
 use crate::msg::reads::Reading;
 use crate::msg::shown::Shown;
@@ -145,6 +145,8 @@ impl Prompting {
         parts.wake = parts.lap();
         let kept_back = woken || company.stopped(member);
         parts.stop = parts.lap();
+        let decisions = if kept_back { None } else { self.decided(member) };
+        parts.decided = parts.lap();
         let held = self.deliveries.of(&asking.session);
         parts.delivered = parts.lap();
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
@@ -161,7 +163,7 @@ impl Prompting {
                 pending: !held.marks.is_empty(),
                 log: mailroom.file().to_owned(),
                 end: mailroom.end(),
-                decisions: None,
+                decisions,
             };
             (locked, unread, posted)
         });
@@ -172,63 +174,39 @@ impl Prompting {
         // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
         posted.pending |= !waiting.is_empty();
         parts.heard = parts.lap();
-        if !fresh.is_empty() {
-            let (shown, left) = self.carry(asking, ask, &fresh, parts)?;
-            posted.pending |= left || !shown.is_empty();
-            posted.shown = shown;
+        if fresh.is_empty() {
+            return Ok(posted);
         }
-        if !kept_back {
-            self.decide(asking, ask, &mut posted);
-        }
-        parts.decided = parts.lap();
-        Ok(posted)
-    }
-
-    /// As many of `fresh`, messages the calling session holds no delivery of, as fit `ask`'s room, recorded as posted to
-    /// it, and whether some are left.
-    fn carry(
-        &self,
-        asking: &Asking,
-        ask: &PostAsk,
-        fresh: &[Sent],
-        parts: &mut PostParts,
-    ) -> Result<(Shown, bool), Refusal> {
         let reach = self.staff.reach()?;
-        let received = Reading::received(&reach, fresh)?;
+        let received = Reading::received(&reach, &fresh)?;
         let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
         parts.shaped = parts.lap();
-        if shown.is_empty() {
-            return Ok((shown, left > 0));
+        posted.pending |= left > 0 || !shown.is_empty();
+        posted.shown = shown;
+        if posted.shown.is_empty() {
+            return Ok(posted);
         }
         let delivered = Delivered {
             to: asking,
             conversation: ask.conversation.as_ref(),
-            shown: &shown,
-            at: At::exact(self.clock.now()),
+            shown: &posted.shown,
+            at: At::exact(now),
         };
         self.record(delivered, &reach.directory);
         parts.recorded = parts.lap();
-        Ok((shown, left > 0))
+        Ok(posted)
     }
 
-    /// Adds to `posted` the owner's decisions that are new for the member's open rows, where they fit beside the
-    /// messages. Decisions that do not read are warned of and hold back no message.
-    fn decide(&self, asking: &Asking, ask: &PostAsk, posted: &mut Posted) {
-        let mut room = ask.room;
-        if !posted.shown.is_empty() {
-            room.take(&format!("{}{}", posted.shown, Shown::GAP));
-        }
-        let which = Which::New;
-        match self.decisions.show(&asking.member, DecisionsAsk { which, room }) {
-            Ok(found) => {
-                posted.pending |= found.left;
-                posted.decisions = found.log;
-                posted.shown.decided = found.text;
-            }
-            Err(error) => {
-                tracing::warn!(member = %asking.member, %error, "co daemon: the decisions of a member were not read");
-            }
-        }
+    /// Sends `member` the owner's decisions that are new for its open rows, so that this post finds them unread; the
+    /// decisions log as far as it was read. Decisions that do not read are warned of and hold back no message.
+    fn decided(&self, member: &CompanySession) -> Option<LogEnd> {
+        self.decisions
+            .tell(member)
+            .inspect_err(|error| {
+                tracing::warn!(%member, %error, "co daemon: the decisions of a member were not read");
+            })
+            .ok()
+            .flatten()
     }
 }
 
