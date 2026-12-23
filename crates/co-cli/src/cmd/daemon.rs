@@ -270,6 +270,17 @@ impl Started {
     }
 }
 
+/// What the duties hold together with the routes.
+struct Shared {
+    /// The store's one fold of the members and their plans.
+    kept: Arc<KeptStaff>,
+    /// The judge of the page's entries.
+    screens: Arc<StoreScreens>,
+    tally: Arc<Tally>,
+    /// Which asks their members have begun, as the routes mark them.
+    begun: Arc<Begun>,
+}
+
 /// A store and the folders its daemon keeps for it. Its state, its socket, and the session records and transcripts it
 /// knows its callers by, are all under the home [`StoreKind::home`] names for the store, where every client looks.
 pub struct Daemon {
@@ -365,7 +376,13 @@ impl Daemon {
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
-        let duties = self.duties(&room, kept, screens, &tally, routes.begun())?;
+        let shared = Shared {
+            kept,
+            screens,
+            tally: Arc::clone(&tally),
+            begun: routes.begun(),
+        };
+        let duties = self.duties(&room, shared)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
             .map_err(|e| Refusal::new(format!("co daemon: what follows the company's changes: {e}")))?;
         let listener = self.listener()?;
@@ -578,19 +595,17 @@ impl Daemon {
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
-    /// the members and their plans through `kept`, the store's one fold, and the lost entries come from
-    /// `screens`, the routes' own judge. `begun` holds which asks their members have begun, as the routes mark them.
-    fn duties(
-        &self,
-        room: &Arc<Room>,
-        kept: Arc<KeptStaff>,
-        screens: Arc<StoreScreens>,
-        tally: &Arc<Tally>,
-        begun: Arc<Begun>,
-    ) -> Result<Option<Running>, Refusal> {
+    /// the members and their plans through what the routes hold too, `shared`.
+    fn duties(&self, room: &Arc<Room>, shared: Shared) -> Result<Option<Running>, Refusal> {
         if !self.company {
             return Ok(None);
         }
+        let Shared {
+            kept,
+            screens,
+            tally,
+            begun,
+        } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
         let duties = Arc::new(Duties {
@@ -637,7 +652,7 @@ impl Daemon {
             }) => {
                 let limits = self.limits()?;
                 let spending = TallySpending {
-                    tally: Arc::clone(tally),
+                    tally,
                     standings: self.standings(room, limits.clone()),
                     limits,
                 };
