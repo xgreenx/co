@@ -401,7 +401,7 @@ impl Task {
                 self.pin.get_or_insert_with(|| pinned.commit.clone());
             }
             Body::Standing(_) => self.standing = true,
-            Body::Moved(moved) => {
+            Body::Moved(_) if self.moved.is_some() => {} Body::Moved(moved) => {
                 self.moved = Some(Place {
                     orbit: moved.to,
                     since: event.at,
@@ -446,7 +446,7 @@ impl Task {
     /// a place, then the closed ones. Tasks that tie go by id.
     pub fn by_orbit(&self, other: &Task) -> Ordering {
         let key = |task: &Task| (!task.open(), task.place().is_none(), task.place());
-        self.id.cmp(&other.id).then_with(|| key(self).cmp(&key(other)))
+        key(self).cmp(&key(other)).then_with(|| self.id.cmp(&other.id))
     }
 
     /// The link of each PR of it that neither merged nor closed.

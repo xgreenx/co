@@ -270,7 +270,7 @@ impl Lineup {
     /// The tasks of `store`, read without its lock.
     fn of(store: &Store) -> Result<Lineup, BoardError> {
         let mut listing = store.tasks()?;
-        listing.tasks.sort_by(Task::by_orbit);
+        
         Ok(Lineup {
             tasks: listing.tasks,
             broken: listing.broken,
