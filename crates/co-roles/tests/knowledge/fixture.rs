@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use co_core::{Approvals, Build, Config};
 use co_fixtures::github::Repo as _;
+use co_fixtures::knowledge::LIB;
 use co_fixtures::{Prepared, Suite};
 use co_roles::knowledge::{
     Check, Checkout, Checkouts, Finding, Gate, Knowledge, Level, Outside, Playbook, PrVerdicts, Sentence, State,
@@ -18,8 +19,6 @@ pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 pub(crate) const REPO: &str = "acme/station";
 pub(crate) const OTHER: &str = "acme/gateway";
-pub(crate) const LIB: &str = include_str!("../fixtures/knowledge/lib.rs.txt");
-pub(crate) const BOOK: &str = include_str!("../fixtures/knowledge/playbook.md");
 pub(crate) const README: &str = "# Station\n\nAll report books open by a red ribbon; numbers are refused with a 400.\n";
 
 pub(crate) const READS: &str =

@@ -6,10 +6,10 @@ use co_cli::cmd::msg::{BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Sen
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
 use co_core::{Build, CompanySession, Config, Home, MergeTable, PullRequestRef, Refusal};
-use co_fixtures::github::{FakeGitHub, REPO, Repo as _};
+use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
 use co_fixtures::{Program, member_name};
-use co_github::GitHub;
+use co_github::{Ci, GitHub, RollupState};
 use co_messages::envelope::{
     Arrived, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing, ReadRoute,
     Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
@@ -342,15 +342,20 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         passed_over: Vec::new(),
     };
     let clone = repo.path().to_owned();
+    let checked = head.clone();
     let member = Member::with(Scripted::new().then(&sent)).reading(move || {
         let mut github = FakeGitHub::cloned(&clone);
-        github.add(&format!("https://github.com/{REPO}/pull/7"), "", &["src/main.rs"]);
+        let url = format!("https://github.com/{REPO}/pull/7");
+        github.add(&url, "", &["src/main.rs"]);
+        github
+            .ci
+            .insert(url, ci_at(&checked, Some(RollupState::Success), "feature", "main"));
         github
     });
     let pr: PullRequestRef = format!("https://github.com/{REPO}/pull/7").parse().expect("a PR");
     let send = Send {
         to: "manager".to_owned(),
-        body_file: body("merge", "Checks pass.\n"),
+        body_file: body("merge", "Reviewed.\n"),
         notice: false,
         no_deadline: false,
         re: None,
@@ -362,12 +367,14 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     assert_eq!(ran.code, ExitCode::SUCCESS);
     assert_eq!(
         ran.out,
-        format!("sent M-74010 to manager: manager; rang the session of manager\ntested on {x}\nmerges by squash\n")
+        format!(
+            "sent M-74010 to manager: manager; rang the session of manager\ntested on {x}\nmerges by squash\nchecks: passed\n"
+        )
     );
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
     let want = Outgoing {
         address: "manager".to_owned(),
-        text: format!("merge {pr} at {head}\ntested on {x}\nmerges by squash\nChecks pass.\n"),
+        text: format!("merge {pr} at {head}\ntested on {x}\nmerges by squash\nchecks: passed\nReviewed.\n"),
         kind: Kind::Ask,
         no_deadline: false,
         merge: Some(MergeAsk {
@@ -379,9 +386,9 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     assert_eq!(outgoing, want);
 }
 
-/// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, GitHub listing `files` as what it changes, or
-/// refusing the list for none; answers what the manager and the author read after `merges by`.
-fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> (String, String) {
+/// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, with `fill` giving GitHub what it shows of the
+/// link at the head; answers what the manager and the author read after `merges by`.
+fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
     let (repo, head, _) = merged_main_then_main_moved();
     let sent = SentTo {
         id: id("M-74012"),
@@ -392,11 +399,10 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
     let clone = repo.path().to_owned();
     let url = format!("https://github.com/{REPO}/pull/7");
     let pr = url.parse().expect("a PR");
+    let shown = head.clone();
     let member = Member::with(Scripted::new().then(&sent)).reading(move || {
         let mut github = FakeGitHub::cloned(&clone);
-        if let Some(files) = files {
-            github.add(&url, "", files);
-        }
+        fill(&mut github, &url, &shown);
         github
     });
     let send = Send {
@@ -416,6 +422,76 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
         rest.to_owned()
     };
     (after(&outgoing.text), after(&ran.out))
+}
+
+/// What the manager and the author read after the checks, which passed, with GitHub listing `files` as what the pull
+/// request changes, or refusing the list for none.
+fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> (String, String) {
+    let (manager, author) = line_told(name, text, move |github, url, head| {
+        if let Some(files) = files {
+            github.add(url, "", files);
+        }
+        let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+        github.ci.insert(url.to_owned(), ci);
+    });
+    let after = |all: String| all.strip_prefix("checks: passed\n").expect("the checks").to_owned();
+    (after(manager), after(author))
+}
+
+/// A merge line says how the head's required checks stand, to the manager and its author alike, and goes out however
+/// they stand; the author reads that it can't merge yet, but for a head no rule asks a check of. Break: print the
+/// checks to the author alone, or read those of another head as this one's.
+#[test]
+fn a_merge_line_says_how_the_required_checks_stand() {
+    /// What a case changes in the checks of a head whose checks run.
+    type Change = fn(&mut Ci);
+    const HELD: &str = "the manager can't merge this yet\n";
+    let told = |name: &str, change: Change| {
+        line_told(name, "Reviewed.\n", move |github, url, head| {
+            github.add(url, "", &["src/main.rs"]);
+            let mut ci = ci_at(head, Some(RollupState::Pending), "feature", "main");
+            change(&mut ci);
+            github.ci.insert(url.to_owned(), ci);
+        })
+    };
+    let cases: [(&str, Change, &str, &str); 5] = [
+        (
+            "checks-red",
+            |ci| ci.failing = vec!["ci".to_owned()],
+            "FAILED: ci",
+            HELD,
+        ),
+        (
+            "checks-run",
+            |ci| ci.running = vec!["ci".to_owned()],
+            "still running: ci",
+            HELD,
+        ),
+        (
+            "checks-absent",
+            |ci| (ci.state, ci.required) = (None, vec!["ci".to_owned()]),
+            "none at this head",
+            HELD,
+        ),
+        ("checks-unasked", |ci| ci.state = None, "none at this head", ""),
+        (
+            "checks-moved",
+            |ci| "77aa".clone_into(&mut ci.head),
+            "not read: the pull request is at 77aa",
+            HELD,
+        ),
+    ];
+    for (name, change, stands, held) in cases {
+        let (manager, author) = told(name, change);
+        assert_eq!(manager, format!("checks: {stands}\nReviewed.\n"));
+        assert_eq!(author, format!("checks: {stands}\n{held}"));
+    }
+    let (manager, author) = line_told("checks-unread", "Reviewed.\n", |github, url, _| {
+        github.add(url, "", &["src/main.rs"]);
+        github.failing.insert(Batch::Checks);
+    });
+    assert!(manager.starts_with("checks: not read: "), "{manager}");
+    assert!(author.ends_with(HELD), "{author}");
 }
 
 /// A merge line whose files ask a run its text does not name goes out, and tells the manager and its author so.

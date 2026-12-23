@@ -2,10 +2,11 @@
 
 use std::fs;
 
+use co_fixtures::roles::ORG;
 use co_roles::roles::Member;
 
 use super::fixture::Outcome;
-use super::pinned::{Files, ORG, Pinned};
+use super::pinned::{Files, Pinned};
 
 /// The pin a brief names.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";

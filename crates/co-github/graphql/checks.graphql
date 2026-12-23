@@ -1,11 +1,16 @@
 # How CI ended on a PR's head commit: who opened the PR, its branch and base, whether a fork holds it, whether it is a
 # draft, the head's checks rolled up, and each check's outcome and end, so a failure is named, one of a rerun told from
-# the one before it, and a passed check counted. A check run's first annotation tells a job GitHub never started for the
+# the one before it, and a passed check counted; and the checks the base branch's rules ask. A check run's first annotation tells a job GitHub never started for the
 # account's billing from one that failed. `co msg watch` asks it every 30 s for the open PRs of open tasks, one aliased
 # repository per PR, and sends how CI ended to whoever moves the PR next.
 fragment Checks on PullRequest {
   headRefName
   baseRefName
+  baseRef {
+    rules(first: 30) {
+      nodes { parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } }
+    }
+  }
   isCrossRepository
   author { login __typename }
   isDraft
