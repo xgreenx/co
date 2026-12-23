@@ -410,3 +410,28 @@ fn the_time_of_who_reads_last_begins_with_the_last_verdict_before_it() {
     asks.told("2026-12-17T10:10:00Z");
     assert_eq!(asks.queues(), vec![holding(OTHER_ARCHITECT, AUTHOR, Some(ARCHITECT))]);
 }
+
+#[test]
+fn trial_more_than_ten_reviews_stay_on_the_next_pass() {
+    let mut asks = Asks::new();
+    asks.desk.hire(LEAD, &name(LEAD), TEAM_LEAD);
+    for _ in 0..11 {
+        asks.ask(AUTHOR, &[FIRST], &review());
+    }
+    asks.told("2026-12-18T10:00:00Z");
+    let told = asks.told("2026-12-18T10:10:00Z");
+    let before = asks.queues();
+    asks.told("2026-12-18T10:11:00Z");
+    assert_eq!((told, asks.queues()), (vec![LEAD.to_owned()], before));
+}
+
+#[test]
+fn trial_a_review_open_at_the_first_look_stays() {
+    let mut asks = Asks::unlooked();
+    asks.desk.at("2026-12-18T09:00:00Z");
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    let before = asks.queues();
+    asks.told("2026-12-18T10:10:00Z");
+    assert_eq!(asks.queues(), before);
+}
