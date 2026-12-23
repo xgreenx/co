@@ -1,5 +1,6 @@
 //! `co check`: rustfmt, clippy and the tests of the Rust workspace of `co` in one call, in the lane every checkout's
-//! cargo runs share. It prints what failed and one last line, and exits with the first failure's code.
+//! cargo runs share. It prints what failed, the hints of the Rust rules no lint tells, and one last line, and exits with
+//! the first failure's code.
 
 use std::collections::{BTreeSet, HashSet};
 use std::env;
@@ -19,12 +20,15 @@ use clap::Args;
 use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
 use co_messages::queue::QueueCheck;
 use jiff::SignedDuration;
+use thiserror::Error;
 
 use crate::{Checked, Command as CliCommand, Context};
 
 mod output;
+pub mod rules;
 
 use output::{Counts, Output, Program};
+use rules::{Added, Hint, Rules, UnreadHunk};
 
 /// Where a checkout holds the Cargo workspace, from its root: in the company's folder of it, or the root itself.
 const WORKSPACES: [&str; 2] = ["build/rust", ""];
@@ -54,8 +58,9 @@ const TEST_THREADS: &str = "6";
 /// else over each crate with a file changed since origin/main and the crates that depend on it. A crate whose tests alone
 /// changed brings only those whose tests read a file of them.
 ///
-/// It prints what failed, then one line, and exits with the first failure's code. It waits for the lane by itself. It
-/// builds and runs the checkout's code: check an outside author's commit only in the credential-free container.
+/// It prints what failed, then one line, and exits with the first failure's code. Between them stands a hint for each
+/// added line that breaks a Rust rule no lint tells; a hint fails nothing. It waits for the lane by itself. It builds
+/// and runs the checkout's code: check an outside author's commit only in the credential-free container.
 #[derive(Debug, Args)]
 pub struct CheckArgs {
     /// Crates to check, and no other.
@@ -78,7 +83,8 @@ impl CliCommand for CheckArgs {
         let of = env.0.get(OsStr::new(LANE_CHECKOUT)).filter(|_| Lane::is_held(env));
         let checkout = Checkout::of(of.map_or(cwd.as_path(), Path::new), &cwd, env)?;
         // Before the lane too, so a check of nothing is refused without a wait.
-        let scope = checkout.scope(&self.crates, self.all, env)?;
+        let changed = checkout.changed(env)?;
+        let scope = checkout.scope(&self.crates, self.all, changed.as_ref(), env)?;
         if !Lane::is_held(env)
             && let Some(lane) = Lane::of(&ctx.company.main_checkout()?)
         {
@@ -88,7 +94,7 @@ impl CliCommand for CheckArgs {
                 lane.exec()
             )));
         }
-        let report = checkout.check(scope, env, ctx.out)?;
+        let report = checkout.check(scope, changed.as_ref(), env, ctx.out)?;
         writeln!(ctx.out, "{report}").map_err(|e| Refusal::new(format!("co check: {e}")))?;
         Ok(report.exit())
     }
@@ -159,6 +165,26 @@ struct Member {
     folder: PathBuf,
     /// The crates its manifest names, those of its tests and build script included.
     needs: BTreeSet<String>,
+}
+
+/// The files changed since the commit this branch shares with origin/main, from the checkout's root.
+struct Changed {
+    /// That commit.
+    base: String,
+    tracked: Vec<PathBuf>,
+    /// Those git does not track.
+    new: Vec<PathBuf>,
+}
+
+/// Why the rules did not read a file.
+#[derive(Debug, Error)]
+enum Unread {
+    #[error(transparent)]
+    Git(#[from] RunError),
+    #[error(transparent)]
+    Hunk(#[from] UnreadHunk),
+    #[error(transparent)]
+    Text(#[from] io::Error),
 }
 
 /// Which crates a check covers.
@@ -243,9 +269,28 @@ impl Checkout {
             .find(|folder| root.join(folder).join("Cargo.toml").is_file())
     }
 
+    /// The files changed since origin/main; none where git names no commit the branch shares with it.
+    fn changed(&self, env: &Env) -> Result<Option<Changed>, Refusal> {
+        let Ok(base) = git(&self.root, env, &["merge-base", MAIN, "HEAD"]) else {
+            return Ok(None);
+        };
+        let base = base.trim().to_owned();
+        let files = |args: &[&str]| {
+            let files =
+                git(&self.root, env, args).map_err(|e| Refusal::new(format!("co check: the changed files: {e}")))?;
+            let files = files.split('\0').filter(|file| !file.is_empty());
+            Ok::<_, Refusal>(files.map(PathBuf::from).collect())
+        };
+        Ok(Some(Changed {
+            tracked: files(&["diff", "--name-only", "--no-renames", "-z", &base])?,
+            new: files(&["ls-files", "--others", "--exclude-standard", "-z"])?,
+            base,
+        }))
+    }
+
     /// What to check: the crates the caller named, or all of them, else those the files changed since origin/main
     /// touch. Refused when a name is no crate's, and when nothing changed: a check that ran nothing is no pass.
-    fn scope(&self, named: &[String], all: bool, env: &Env) -> Result<Scope, Refusal> {
+    fn scope(&self, named: &[String], all: bool, changed: Option<&Changed>, env: &Env) -> Result<Scope, Refusal> {
         if all {
             return Ok(Scope::Whole(Whole::Asked));
         }
@@ -259,18 +304,13 @@ impl Checkout {
             }
             return Ok(Scope::Named(named.iter().cloned().collect()));
         }
-        let Ok(base) = git(&self.root, env, &["merge-base", MAIN, "HEAD"]) else {
+        let Some(changed) = changed else {
             return Ok(Scope::Whole(Whole::NoBase));
         };
-        let unread = |e: RunError| Refusal::new(format!("co check: the changed files: {e}"));
-        let tracked = ["diff", "--name-only", "--no-renames", "-z", base.trim()];
-        let untracked = ["ls-files", "--others", "--exclude-standard", "-z"];
-        let changed =
-            git(&self.root, env, &tracked).map_err(unread)? + &git(&self.root, env, &untracked).map_err(unread)?;
         let mut touched = BTreeSet::new();
         let mut tested = BTreeSet::new();
         let mut outside = Outside(0);
-        for file in changed.split('\0').filter(|file| !file.is_empty()).map(Path::new) {
+        for file in changed.tracked.iter().chain(&changed.new) {
             let Ok(held) = file.strip_prefix(self.workspace) else {
                 outside.0 += 1;
                 continue;
@@ -281,7 +321,7 @@ impl Checkout {
                     let crates = if tests { &mut tested } else { &mut touched };
                     crates.insert(member.name.clone());
                 }
-                None => return Ok(Scope::Whole(Whole::Shared(file.to_path_buf()))),
+                None => return Ok(Scope::Whole(Whole::Shared(file.clone()))),
             }
         }
         if touched.is_empty() && tested.is_empty() {
@@ -344,8 +384,15 @@ impl Checkout {
     }
 
     /// Runs the steps over `scope`, each whatever an earlier one found, and prints to `out` what each found as it ends.
-    /// Each step's whole output replaces its last one in the logs' folder. One that gave no answer ends the check.
-    fn check(&self, scope: Scope, env: &Env, out: &mut dyn io::Write) -> Result<Report, Refusal> {
+    /// Each step's whole output replaces its last one in the logs' folder. One that gave no answer ends the steps. What
+    /// the rules say of the lines `changed` adds comes last.
+    fn check(
+        &self,
+        scope: Scope,
+        changed: Option<&Changed>,
+        env: &Env,
+        out: &mut dyn io::Write,
+    ) -> Result<Report, Refusal> {
         let logs = self.git.join(LOGS);
         fs::create_dir_all(&logs).map_err(|e| Refusal::new(format!("co check: {}: {e}", logs.display())))?;
         let started = Instant::now();
@@ -373,12 +420,57 @@ impl Checkout {
             }
             steps.push(ended);
         }
+        let hints = changed.map_or_else(Vec::new, |changed| self.hints(&scope, changed, env));
+        for hint in &hints {
+            writeln!(out, "hint: {hint}").map_err(|e| Refusal::new(format!("co check: {e}")))?;
+        }
         Ok(Report {
             steps,
+            hints: hints.len(),
             scope,
             took: started.elapsed(),
             logs,
         })
+    }
+
+    /// What the rules say of each line `changed` adds in the crates of `scope`, and each file they could not read.
+    fn hints(&self, scope: &Scope, changed: &Changed, env: &Env) -> Vec<String> {
+        let rules = Rules::of(self.members.iter().map(|member| member.name.as_str()));
+        let covered = |file: &Path| {
+            file.extension().is_some_and(|kind| kind == "rs")
+                && self.member(file).is_some_and(|member| match scope {
+                    Scope::Named(crates) => crates.contains(&member.name),
+                    Scope::Changed { .. } | Scope::Whole(_) => true,
+                })
+        };
+        let read = |file: &PathBuf, added: Result<Added, Unread>| match added
+            .and_then(|added| self.read(&rules, file, &added))
+        {
+            Ok(hints) => hints.iter().map(Hint::to_string).collect(),
+            Err(e) => vec![format!("{}: no rule read this file: {e}", file.display())],
+        };
+        let tracked = changed.tracked.iter().filter(|file| covered(file));
+        let tracked = tracked.flat_map(|file| read(file, self.added(file, &changed.base, env)));
+        let new = changed.new.iter().filter(|file| covered(file));
+        tracked
+            .chain(new.flat_map(|file| read(file, Ok(Added::Every))))
+            .collect()
+    }
+
+    /// The lines added to `file` since `base`.
+    fn added(&self, file: &Path, base: &str, env: &Env) -> Result<Added, Unread> {
+        let file = file.to_string_lossy();
+        let options = ["diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff"];
+        let diff: Vec<&str> = options.into_iter().chain([base, "--", &file]).collect();
+        Ok(git(&self.root, env, &diff)?.parse()?)
+    }
+
+    /// The hints on the lines `added` to `file`; a deleted one adds none.
+    fn read(&self, rules: &Rules, file: &Path, added: &Added) -> Result<Vec<Hint>, Unread> {
+        if added.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(rules.read(file, &fs::read_to_string(self.root.join(file))?, added))
     }
 
     /// Runs `cargo <args>` over `scope` in the workspace, `rest` its last arguments.
@@ -562,6 +654,8 @@ impl fmt::Display for Ended {
 /// A whole check, which prints as its last line.
 struct Report {
     steps: Vec<Ended>,
+    /// How many hints it printed.
+    hints: usize,
     scope: Scope,
     took: Duration,
     logs: PathBuf,
@@ -586,6 +680,9 @@ impl fmt::Display for Report {
             if failed { "FAILED" } else { "passed" },
             self.scope,
         )?;
+        if self.hints > 0 {
+            write!(f, "; {} hints above", self.hints)?;
+        }
         match failed {
             true => write!(f, "; whole output: {}", self.logs.display()),
             false => Ok(()),

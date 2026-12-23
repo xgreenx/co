@@ -229,6 +229,18 @@ fn a_pr_pushed_since_its_approve_is_not_told() {
     assert_eq!(merges.told(DUE), vec![]);
 }
 
+/// GitHub does not tell what the merged head carries: the turn runs on and tells nobody, and the next one asks again.
+///
+/// Break: fail the turn with the read, or count the failed read as told.
+#[test]
+fn a_pr_whose_carry_github_does_not_tell_is_told_at_a_later_turn() {
+    let mut merges = Merges::approved();
+    merges.github().parents_fail = true;
+    assert_eq!(merges.told(DUE), vec![]);
+    merges.github().parents_fail = false;
+    assert_eq!(merges.told(DUE).len(), 1);
+}
+
 /// Break: take the log's word that it is open.
 #[test]
 fn a_pr_github_closed_is_not_told() {

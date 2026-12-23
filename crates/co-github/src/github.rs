@@ -8,6 +8,7 @@ mod graphql;
 pub mod login;
 mod process;
 pub mod pull_request;
+mod rest;
 mod stamp;
 pub mod state;
 
@@ -24,7 +25,7 @@ use crate::github::pull_request::{
 };
 
 /// A result of a GitHub or git read.
-pub type Result<T> = std::result::Result<T, GitHubError>;
+pub type Result<T, E = GitHubError> = std::result::Result<T, E>;
 
 /// Each PR's answer.
 pub type ByPr<T> = BTreeMap<PullRequestRef, T>;

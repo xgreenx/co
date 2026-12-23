@@ -42,11 +42,11 @@ pub(crate) struct Count {
     pub(crate) total_count: u64,
 }
 
-/// An author with its type: `User`, `Bot`, `Organization`…
+/// An author with its type, `User`, `Bot`, `Organization`…, which the REST API names `type`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Author {
-    login: Login,
-    #[serde(rename = "__typename")]
+    pub(crate) login: Login,
+    #[serde(rename = "__typename", alias = "type")]
     kind: String,
 }
 
@@ -59,7 +59,7 @@ impl Author {
         }
     }
 
-    fn bot(&self) -> bool {
+    pub(crate) fn bot(&self) -> bool {
         self.kind == "Bot"
     }
 }
@@ -101,10 +101,10 @@ struct GitActor {
     user: Option<Named>,
 }
 
-/// A comment on a PR's conversation, as GraphQL spells it and as `co`'s REST read shapes it.
+/// A comment on a PR's conversation.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CommentRaw {
+struct CommentRaw {
     author: Option<Author>,
     author_association: String,
     created_at: Stamp,
@@ -130,13 +130,13 @@ impl Fragment for ActivityRaw {
 }
 
 /// A comment or a review as a note reads it.
-struct Post {
-    author: Option<Author>,
-    association: String,
-    at: Stamp,
-    url: String,
-    says: bool,
-    body: String,
+pub(crate) struct Post {
+    pub(crate) author: Option<Author>,
+    pub(crate) association: String,
+    pub(crate) at: Stamp,
+    pub(crate) url: String,
+    pub(crate) says: bool,
+    pub(crate) body: String,
 }
 
 impl From<Post> for Note {

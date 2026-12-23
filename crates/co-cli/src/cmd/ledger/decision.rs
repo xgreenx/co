@@ -14,12 +14,13 @@ use clap::{ArgGroup, Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId};
+use co_github::Carry;
 use co_ledger::decisions::{self, Decision, Draft, Held, Ledger, Level, Said, WORDS_DECIDE};
 use co_ledger::notes::{self, Move, Notes, Source, State};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_review::company::Company;
 use co_store::store::Write;
-use co_store::task::{NoCarry, TaskFile, Tasks as _};
+use co_store::task::{TaskFile, Tasks as _};
 
 pub use asked::Asked;
 pub use flags::{FlagError, ForRows, ReachFlags, Replaces, Until, Whom};
@@ -302,7 +303,7 @@ impl Office<'_> {
             build: self.build,
             store: self.store,
             session: self.session.clone(),
-            carry: Box::new(NoCarry),
+            carry: Box::new(None::<Carry<'_>>),
         };
         let mut tasks = BTreeSet::new();
         for decision in decisions {

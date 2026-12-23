@@ -9,7 +9,7 @@ use co_core::{Decision, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::carry::FRESH;
-use co_github::{Carry, Compare, Known};
+use co_github::{Carry, CarryError, Compare, Known};
 use co_review::verdict::Judgment;
 use co_store::store::{Store, StoreError};
 use co_store::task::Carries;
@@ -55,11 +55,13 @@ impl<'g> Watched<'g> {
 }
 
 impl Carries for Watched<'_> {
-    fn heads(&mut self, url: &str, sha: &str) -> Vec<String> {
+    type Error = CarryError;
+
+    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
         self.read(|carry| carry.heads(url, sha))
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> bool {
+    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         self.read(|carry| carry.kept(url, sha, verdict))
     }
 

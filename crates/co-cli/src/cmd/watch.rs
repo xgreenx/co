@@ -4,7 +4,6 @@ use clap::Subcommand;
 use co_core::Refusal;
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
-use co_store::task::{Carries, NoCarry};
 use co_watch::hook::{Listener, PORT, Secret};
 use co_watch::next::{Next, Reads};
 use std::io::Write;
@@ -58,17 +57,14 @@ impl Company<'_> {
     /// folder's PRs are not on.
     fn print_next(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let github = self.pr_states()?;
-        let mut carry: Box<dyn Carries + '_> = match &github {
-            Some(github) => self.carry(github)?,
-            None => Box::new(NoCarry),
-        };
+        let mut carry = github.as_ref().map(|github| self.carry(github)).transpose()?;
         let config = self.config()?;
         let reads = Reads {
             store: self.reader()?,
             merge: &config.approvals.merge,
             github: github.as_ref().map(|github| github as &dyn GitHub),
         };
-        let next = Next::of(&self.session()?.id, &reads, &mut *carry, self.queue()?)
+        let next = Next::of(&self.session()?.id, &reads, &mut carry, self.queue()?)
             .map_err(|error| Refusal::new(format!("co next: {error}")))?;
         out.print(next)?;
         Ok(ExitCode::SUCCESS)

@@ -11,7 +11,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Env, PullRequestRef, System};
 use co_github::github::Result;
 use co_github::{
-    ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, GitHub, GitHubError, GitHubReview, Head, Issue,
+    ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, Head, Issue,
     IssueText, Job, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged, Merger,
     Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
@@ -849,6 +849,11 @@ impl ScriptedGh {
     /// The program's path.
     pub fn path(&self) -> PathBuf {
         self.dir.path().join("gh")
+    }
+
+    /// The live reads through this `gh`, and through the machine's `git`.
+    pub fn gh(&self) -> Gh {
+        Gh::new(self.path(), "git")
     }
 
     /// The arguments of each call, in order.

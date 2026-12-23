@@ -3,15 +3,17 @@
 //! built from the fields of agy's stream-json reference.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor, Written};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Vendor, Written};
 use co_core::company::OWNER;
 use co_core::{LimitWindow, MemberName, PlanLimit};
 use co_fixtures::Program;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use yaml_rust2::{Yaml, YamlLoader};
+
+use crate::heard::{Got, Recorded};
 
 const MODEL: &str = "gemini-4-neon-high";
 const CARD: &str = "You are moss-1.\nYour loop: \"read\", then act.";
@@ -37,30 +39,6 @@ fn card() -> Card {
         role: "red-team".to_owned(),
         name: MemberName("moss-1".to_owned()),
         text: CARD.to_owned(),
-    }
-}
-
-/// What the launcher heard, as tests compare it.
-#[derive(Debug, PartialEq)]
-enum Got {
-    Started(String),
-    Ended(Ended),
-    Finished(String),
-    Halt(String),
-    Unread(String),
-    Lost,
-}
-
-impl Got {
-    fn of(heard: Heard) -> Got {
-        match heard {
-            Heard::Started(conversation) => Got::Started(conversation.0),
-            Heard::Ended(ended) => Got::Ended(ended),
-            Heard::Finished(conversation) => Got::Finished(conversation.0),
-            Heard::Halt(error) => Got::Halt(error.to_string()),
-            Heard::Unread(line) => Got::Unread(line),
-            Heard::Lost => Got::Lost,
-        }
     }
 }
 
@@ -132,24 +110,6 @@ impl Installed {
     fn adapter(&self) -> Box<dyn Adapter> {
         Vendor::Antigravity.adapter(self.install()).expect("an adapter")
     }
-}
-
-/// Every line of each recorded file, in turn, as the launcher hears it.
-fn hear(adapter: &mut dyn Adapter, files: &[(Output, &str)]) -> Vec<Got> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/antigravity");
-    let mut got = Vec::new();
-    for (from, file) in files {
-        let text = fs::read_to_string(folder.join(file)).expect("a recording");
-        got.extend(text.lines().filter_map(|line| adapter.heard(*from, line)).map(Got::of));
-    }
-    got
-}
-
-fn argv(turn: &Turn) -> Vec<String> {
-    turn.argv
-        .iter()
-        .map(|arg| arg.to_str().expect("UTF-8").to_owned())
-        .collect()
 }
 
 /// Break: write the front matter with `format!`.
@@ -234,7 +194,7 @@ fn a_new_conversation_reads_the_prompt_as_one_stream_json_line() {
     let exe = installed.executable().display().to_string();
     let mut expected = vec![exe.as_str()];
     expected.extend(FLAGS);
-    assert_eq!(argv(&turn), expected);
+    assert_eq!(turn.argv, expected);
     let text = String::from_utf8(turn.stdin).expect("UTF-8");
     let (line, rest) = text.split_once('\n').expect("one line");
     assert_eq!(rest, "");
@@ -261,7 +221,7 @@ fn a_summon_resumes_the_conversation_it_names() {
     let exe = installed.executable().display().to_string();
     let mut expected = vec![exe.as_str(), "--conversation", CONVERSATION];
     expected.extend(FLAGS);
-    assert_eq!(argv(&turn), expected);
+    assert_eq!(turn.argv, expected);
 }
 
 #[test]
@@ -347,10 +307,7 @@ fn a_conversation_agy_no_longer_has_is_heard_lost() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let got = hear(
-        adapter.as_mut(),
-        &[(Output::Stdout, "lost.stdout"), (Output::Stderr, "lost.stderr")],
-    );
+    let got = adapter.hear(&[(Output::Stdout, "lost.stdout"), (Output::Stderr, "lost.stderr")]);
 
     assert_eq!(got, [Got::Lost]);
 }
@@ -360,13 +317,10 @@ fn an_agy_with_no_sign_in_halts_the_member_on_the_owners_step() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let got = hear(
-        adapter.as_mut(),
-        &[
-            (Output::Stdout, "signed-out.stdout"),
-            (Output::Stderr, "signed-out.stderr"),
-        ],
-    );
+    let got = adapter.hear(&[
+        (Output::Stdout, "signed-out.stdout"),
+        (Output::Stderr, "signed-out.stderr"),
+    ]);
 
     assert_eq!(
         got,

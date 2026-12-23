@@ -9,7 +9,7 @@ use co_github::{ByPr, GitHub};
 use co_messages::queue::Item;
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
-use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who};
+use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _};
 use thiserror::Error;
 
 /// A move a member owes on an open task, on one of its PRs or on the task itself.
@@ -30,6 +30,8 @@ pub enum Unknown {
     Merge,
     /// How CI stands at its head.
     Ci,
+    /// Which earlier verdicts count at its head, which says whose move it is.
+    Carry,
 }
 
 impl fmt::Display for Unknown {
@@ -37,6 +39,7 @@ impl fmt::Display for Unknown {
         f.write_str(match self {
             Unknown::Merge => "GitHub did not tell its merge state, so its move may be another's",
             Unknown::Ci => "GitHub did not tell how CI stands at its head",
+            Unknown::Carry => "GitHub did not tell which earlier verdicts count, so whose move it is is not known",
         })
     }
 }
@@ -98,7 +101,12 @@ impl Next {
     /// counting the verdicts a merge of main carried; the asks and owed answers of its `queue`; and its
     /// move PRs whose CI at their head failed on a check that ran. A PR GitHub did not tell of is unread, never passed
     /// or nobody's move.
-    pub fn of(member: &str, reads: &Reads<'_>, carry: &mut dyn Carries, queue: Vec<Item>) -> Result<Next, NextError> {
+    pub fn of<C: Carries + ?Sized>(
+        member: &str,
+        reads: &Reads<'_>,
+        carry: &mut C,
+        queue: Vec<Item>,
+    ) -> Result<Next, NextError> {
         let around = Around {
             roster: Roster::of(reads.store)?,
             snapshot: reads.store.snapshot()?,
@@ -135,6 +143,11 @@ impl Next {
             }));
             if joined(task) {
                 next.unread.extend(merging.unread(task));
+                next.unread.extend(owners.unread.iter().map(|pr| Unread {
+                    task: task.id.clone(),
+                    pr: pr.clone(),
+                    unknown: Unknown::Carry,
+                }));
             }
         }
         if let Some(github) = reads.github {
@@ -184,7 +197,7 @@ impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
         if none && self.red.is_empty() && self.unread.is_empty() {
-            return writeln!(f, "nothing waits on you");
+            return writeln!(f, "nothing waits on you; the watcher wakes you when something does");
         }
         for m in &self.moves {
             let on = if m.pr.is_empty() {
@@ -250,8 +263,9 @@ struct Merging<'r> {
 }
 
 impl<'r> Merging<'r> {
-    /// The merge states of `open`'s PRs at their merge turn, as `reads.github` tells them; none without GitHub.
-    fn read(reads: &Reads<'r>, open: &[&Task], carry: &mut dyn Carries) -> Merging<'r> {
+    /// The merge states of `open`'s PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
+    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread.
+    fn read<C: Carries + ?Sized>(reads: &Reads<'r>, open: &[&Task], carry: &mut C) -> Merging<'r> {
         let mut merging = Merging {
             table: reads.merge,
             states: ByPr::new(),
@@ -263,7 +277,7 @@ impl<'r> Merging<'r> {
             let mut turns = task.turns(carry);
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
                 merging.open.insert(url.clone());
-                if turns.turn(url).is_some_and(|turn| turn.who == Who::Merge) {
+                if turns.complete(url).unwrap_or(false) {
                     at_merge.push(url.clone());
                 }
             }

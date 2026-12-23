@@ -433,6 +433,234 @@ fn a_checkout_of_another_repository_is_refused() {
     }
 }
 
+/// Break: tell a hit on any line, and the committed one shows; fail the check for a hint, and its code is 1.
+#[test]
+fn a_rules_hits_are_told_on_the_added_lines_alone_and_fail_nothing() {
+    let checkout = Checkout::open();
+    let part = |name: &str| {
+        format!(
+            "\nmod {name} {{\n    pub(super) fn two() -> u32 {{\n        2\n    }}\n}}\n\n/// Two.\npub fn {name}() -> u32 {{\n    {name}::two()\n}}\n"
+        )
+    };
+    let old = format!("{SOUND}{}", part("old"));
+    checkout.library("base", &old);
+    checkout.commit();
+    git(checkout.root(), &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    checkout.library("base", &format!("{old}{}", part("new")));
+    checkout.write("build/rust/crates/top/tests/other.rs", "fn one_of(text: &str) -> &str {\n    text\n}\n\n#[test]\nfn one() {\n    assert_eq!(one_of(\"1\"), \"1\");\n}\n");
+
+    let ran = checkout.check(&[]);
+
+    assert_eq!(ran.code, Some(0), "{}{}", ran.out, ran.err);
+    let hints: Vec<&str> = ran.out.lines().filter(|line| line.starts_with("hint: ")).collect();
+    assert_eq!(
+        hints,
+        [
+            "hint: build/rust/crates/base/src/lib.rs:28: visible to a part of the crate: `pub` or `pub(crate)`",
+            "hint: build/rust/crates/top/tests/other.rs:1: fn one_of converts: a method, or `From`",
+        ],
+        "{}",
+        ran.out
+    );
+    assert!(ran.last().ends_with("; 2 hints above"), "{}", ran.out);
+
+    let ran = checkout.check(&["co-cli"]);
+
+    assert_eq!(ran.holds("hint"), 0, "{}", ran.out);
+}
+
+/// The rules over one new file, in a workspace whose one crate is `co-core`.
+mod rules {
+    use co_cli::cmd::check::rules::{Added, Rules};
+
+    use super::*;
+
+    const SOURCE: &str = "crates/base/src/lib.rs";
+    const TEST: &str = "crates/base/tests/base.rs";
+
+    /// Each hint on the file at `path` as `<line>: <its first words>`, up to the colon.
+    fn told(path: &str, text: &str) -> Vec<String> {
+        let hints = Rules::of(["co-core"]).read(Path::new(path), text, &Added::Every);
+        let hints = hints.iter().map(ToString::to_string);
+        hints
+            .map(|hint| hint.trim_start_matches(path).trim_start_matches(':').to_owned())
+            .collect()
+    }
+
+    /// Break: take any macro of that name, and `tracing::warn!` shows too.
+    #[test]
+    fn a_log_names_tracing() {
+        let text = "use tracing::Level;\nfn a() {\n    warn!(\"a\");\n    tracing::warn!(\"b\");\n}\n";
+        assert_eq!(told(SOURCE, text), ["3: warn! logs without its path: `tracing::warn!`"]);
+    }
+
+    /// Break: read a path in a crate's own code, or leave a macro's words unread.
+    #[test]
+    fn a_test_reads_no_file_outside_its_crate() {
+        let text = "fn a() {\n    b(\"../../../bin/co\");\n    assert_eq!(include_str!(\"../../../README.md\"), \"\");\n    b(\"../src\");\n}\n";
+        let words = "a test reads a file of the repository: a fixture, or a generator's `--check`";
+        assert_eq!(told(TEST, text), [format!("2: {words}"), format!("3: {words}")]);
+        assert_eq!(told(SOURCE, text), Vec::<String>::new());
+    }
+
+    /// Break: read a crate's own code, whose fixture prepares the repository, or take git's name for its command.
+    #[test]
+    fn a_test_makes_no_repository() {
+        let text = "fn a() {\n    git(&[\"init\", \"-q\"]);\n    run([\"git\", \"clone\", \"a\"]);\n    git(&[\"add\", \"init\"]);\n}\n";
+        assert_eq!(
+            told(TEST, text),
+            [
+                "2: a test runs `git init`: a copy of a prepared repository",
+                "3: a test runs `git clone`: a copy of a prepared repository",
+            ]
+        );
+        assert_eq!(told(SOURCE, text), Vec::<String>::new());
+    }
+
+    /// Break: take a constant for a type, or read an attribute's words.
+    #[test]
+    fn a_type_is_imported() {
+        let text = "\
+use std::sync::Arc;
+
+#[serde(with = \"a::b::C\")]
+#[a::b::C]
+struct A(std::sync::Mutex<Arc<u8>>, std::fs::File);
+
+fn b() -> f64 {
+    tracing::field::Empty;
+    std::env::var(\"a::b::C\");
+    std::f64::consts::PI
+}
+";
+        assert_eq!(
+            told(SOURCE, text),
+            [
+                "5: `std::fs::File` by its whole path: import `File`",
+                "5: `std::sync::Mutex` by its whole path: import `Mutex`",
+            ]
+        );
+    }
+
+    /// Break: read a trait's methods, whose names it fixes, or a test's name.
+    #[test]
+    fn a_text_is_read_by_from_str() {
+        let text = "\
+struct A;
+
+impl A {
+    fn parse(text: &str) -> Option<A> {
+        None
+    }
+}
+
+impl B for A {
+    fn parse(text: &str) -> Option<A> {
+        None
+    }
+}
+
+fn number_of(text: &str) -> u8 {
+    0
+}
+
+#[test]
+fn the_number_of() {}
+";
+        assert_eq!(
+            told(SOURCE, text),
+            [
+                "4: fn parse reads a text: the type's `FromStr`",
+                "15: fn number_of converts: a method, or `From`",
+            ]
+        );
+    }
+
+    /// Break: take any borrowed type, or only those the file declares.
+    #[test]
+    fn a_function_of_an_own_type_is_its_method() {
+        let text = "\
+use std::path::{Path, PathBuf};
+use co_core::{Command, env::Env as Variables};
+
+enum A {}
+
+fn a(a: &mut A) {}
+fn b(command: &Command) {}
+fn c(env: &Variables, n: u8) {}
+fn d(path: &Path) {}
+fn e(command: Command) {}
+";
+        assert_eq!(
+            told(SOURCE, text),
+            [
+                "6: fn a takes a `&A` first: a method of `A`",
+                "7: fn b takes a `&Command` first: a method of `Command`",
+                "8: fn c takes a `&Variables` first: a method of `Variables`",
+            ]
+        );
+    }
+
+    /// Break: count a method's `self`, or what a framework takes apart; share by name without the type.
+    #[test]
+    fn parameters_that_go_together_make_a_struct() {
+        let text = "\
+impl A {
+    fn four(&self, a: u8, b: u8, c: u8, d: u8) {}
+    fn five(&self, a: u8, b: u8, c: u8, d: u8, e: u8) {}
+}
+
+fn handler(State(a): State<A>, b: u8, c: u8, d: u8, e: u8) {}
+
+fn first(root: &Path, at: Vec<u8>) {}
+fn second(
+    at:   Vec<u8>,
+    root: &Path,
+) {}
+fn third(root: &Path, at: u8) {}
+";
+        assert_eq!(
+            told(SOURCE, text),
+            [
+                "3: fn five takes 5 parameters: those that go together make a struct",
+                "8: fn first shares `at: Vec<u8>, root: &Path` with fn second: a struct, and both its methods",
+                "9: fn second shares `at: Vec<u8>, root: &Path` with fn first: a struct, and both its methods",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_no_rust_says_where_it_breaks() {
+        assert_eq!(
+            told(SOURCE, "fn a() {}\nfn 1() {}\n"),
+            ["2: no rule read this file: expected identifier"]
+        );
+    }
+
+    /// Break: read a hunk's lines as its header, or a count that is left out as none.
+    #[test]
+    fn a_diff_names_the_lines_it_adds() {
+        let diff = "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +0,0 @@\n-a\n-b\n@@ -4 +2 @@ fn a() {\n-c\n+@@ -1 +9 @@\n@@ -9,0 +8,2 @@\n+d\n+e\n";
+        let added: Added = diff.parse().expect("the diff");
+        let text = "pub(super) type A = u8;\n".repeat(10);
+        let hints = Rules::of([]).read(Path::new(SOURCE), &text, &added);
+        let lines: Vec<String> = hints.iter().map(ToString::to_string).collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        for (hint, line) in lines.iter().zip([2, 8, 9]) {
+            assert!(hint.starts_with(&format!("{SOURCE}:{line}: ")), "{hint}");
+        }
+
+        let deleted: Added = "@@ -1,2 +0,0 @@\n-a\n-b\n".parse().expect("a deletion");
+        assert!(deleted.is_empty());
+
+        let unread = "@@ -1,2 @@\n".parse::<Added>().expect_err("no added lines");
+        assert_eq!(
+            unread.to_string(),
+            "git's hunk header \"@@ -1,2 @@\" names no added lines"
+        );
+    }
+}
+
 /// Break: look for the workspace in `build/rust` alone, and a clone that is the workspace is refused. Break: compare a
 /// changed file with the crates' folders from the root, and the clone in the lane's folder names no crate.
 #[test]
