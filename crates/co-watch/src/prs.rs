@@ -10,6 +10,7 @@ use co_core::{At, Clock, Line, PageScreen, PrState, PullRequestRef, Refusal, Scr
 use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
+use co_messages::msg::buttons::KeptButtons;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap};
@@ -154,6 +155,13 @@ impl Standing {
 pub trait Hears: Send + Sync {
     /// Takes `event` in.
     fn hear(&self, event: &GitHubEvent);
+}
+
+impl Hears for KeptButtons {
+    /// Has each button read again soon whose act is on the PR or the commit `event` names.
+    fn hear(&self, event: &GitHubEvent) {
+        KeptButtons::hear(self, &event.repo, event.number, event.head.as_ref());
+    }
 }
 
 /// What GitHub last told of a PR.
