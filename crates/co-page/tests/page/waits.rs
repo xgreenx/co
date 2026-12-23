@@ -6,7 +6,7 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Blocker, Line};
+use co_core::{Blocker, Created, Line};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Room;
@@ -50,6 +50,7 @@ fn item(n: u32, what: &str) -> Awaited {
         link: None,
         run: None,
         details: None,
+        button: None,
     }
 }
 
@@ -177,11 +178,21 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
         link: Some("https://github.com/acme/shop/pull/71".parse().expect("a link")),
         ..item(0, "Pick a name")
     };
-    let bare = Awaited {
-        // A bare number is a pull request of the linked repository.
+    // A bare number is a pull request of the linked repository, and of any where no task says which.
+    let of_other = Created {
+        title: "Menu".into(),
+        repos: vec!["acme/menu".into()],
+    };
+    page.log("T-0002", 0, "local_manager", of_other.into());
+    let numbered = Awaited {
         link: Some("https://github.com/acme/shop/pull/9".parse().expect("a link")),
+        details: Some(Details {
+            task: Some("T-0002".parse().expect("a task")),
+            ..details("Close it again.")
+        }),
         ..item(0, "Merge after #71")
     };
+    let bare = item(0, "Merge after #71");
     let secret = item(0, &format!("Use npm_{}", "a1B2c3D4e5F6".repeat(3)));
     let hidden = [
         held("T-0008/Till"),
@@ -189,6 +200,7 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
         of_task,
         undone,
         link,
+        numbered,
         bare,
         secret,
     ];
@@ -204,7 +216,7 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
     assert_eq!(waits.items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
     let told: Vec<&str> = waits.blockers.iter().map(|raised| raised.what.as_str()).collect();
     assert_eq!(told, ["Which till?"]);
-    assert_eq!(waits.hidden, 7 + 3);
+    assert_eq!(waits.hidden, 8 + 3);
 }
 
 /// Break: show the name, which is the listed task's.

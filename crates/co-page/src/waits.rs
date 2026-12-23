@@ -1,6 +1,5 @@
 //! `page.waits`: what waits on the owner as it stands now.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
@@ -160,11 +159,12 @@ impl Serves for OwnerWaits {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let awaited: Vec<Awaited> = self.room.read(|mailroom| mailroom.awaited_items().cloned().collect());
         self.staff.read(|index, _| {
-            let of_task: HashMap<&str, Vec<Repo>> = index.tasks().map(|task| (task.id.as_str(), repos(task))).collect();
             let items = awaited.iter().map(|item| {
                 let task = item.details.as_ref().and_then(|details| details.task.as_ref());
-                let known = task.and_then(|task| of_task.get(task.as_str()));
-                reader.awaited(item, known.map_or(&[], Vec::as_slice))
+                // A bare `#7` of an item without a task may be a pull request of any repository.
+                let of = |known: &&Task| task.is_none_or(|task| known.id == task.as_str());
+                let repos: Vec<Repo> = index.tasks().filter(of).flat_map(repos).collect();
+                reader.awaited(item, repos)
             });
             let (items, hidden_items) = shown(items);
             let open = index.tasks();
@@ -208,16 +208,15 @@ impl Reader {
         }
     }
 
-    /// `item`, whose task has `repos`.
-    fn awaited(&self, item: &Awaited, repos: &[Repo]) -> Result<WaitingItem, Held> {
+    /// `item`, whose bare `#7` is a pull request of one of `repos` or of what it links.
+    fn awaited(&self, item: &Awaited, mut repos: Vec<Repo>) -> Result<WaitingItem, Held> {
         let by = self.member(&item.by);
         let link = Item::from(item).link;
         let linked = link.as_ref().map(Link::to_string);
-        let of_link = link.as_ref().map(|link| match link {
+        repos.extend(link.as_ref().map(|link| match link {
             Link::PullRequest(pr) => pr.repo.clone(),
             Link::Run(run) => run.repo.clone(),
-        });
-        let repos: Vec<Repo> = repos.iter().cloned().chain(of_link).collect();
+        }));
         let texts = [item.what.as_str(), item.recommend.as_str()]
             .into_iter()
             .chain(by.as_ref().map(MemberName::as_str))
