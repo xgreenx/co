@@ -197,6 +197,58 @@ fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> 
         let (before, after) = (plan("done", "open"), plan("done", state).replace("lock", "the lock"));
         assert_eq!(ended(&before, &after).len(), usize::from(state == "done"), "{state}");
     }
+    let shared = format!("{}| A. a later lock | dev-a | open |\n", plan("done", "open"));
+    assert_eq!(
+        ended(&shared, &shared),
+        [],
+        "an old done row beside an open one of its name"
+    );
+    Ok(())
+}
+
+/// Rows of one name are said once, by the write that adds one of them, while either is open.
+#[test]
+fn a_write_names_both_lines_of_the_rows_that_share_a_name() -> Outcome {
+    let desk = Desk::open()?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
+    let head = "| task | owner | state |\n|---|---|---|\n| **Waits: one per session** | dev-1 | done |\n";
+    let both = format!("{head}| **Waits: the longest** | free (developer) | open |\n");
+    assert_eq!(
+        said(head, &both),
+        [
+            "rows share the name Waits: line 3 \"**Waits: one per session**\", line 4 \"**Waits: the longest**\". A free \
+             one is offered to nobody until its label starts with another word"
+        ]
+    );
+    assert_eq!(
+        said(&both, &both.replace("longest", "ten longest")),
+        Vec::<String>::new()
+    );
+    assert_eq!(said(head, &both.replace("open", "done")), Vec::<String>::new());
+    Ok(())
+}
+
+/// Two free rows of one name are offered to nobody; once one is renamed, both are offered, and an edit after that offers
+/// neither again.
+#[test]
+fn renaming_one_of_two_free_rows_of_a_name_offers_both() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-a", "developer", "claude")?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let freed = |before: &str, after: &str| {
+        let freed = planned(before, after).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
+        freed.into_iter().map(|one| one.row.label).collect::<Vec<_>>()
+    };
+    let head = "| task | owner | state |\n|---|---|---|\n";
+    let shared = format!("{head}| PR 1 one | free (developer) | open |\n| PR 2 two | free (developer) | open |\n");
+    let renamed = shared.replace("PR 2", "PR2");
+    assert_eq!(freed(head, &shared), Vec::<String>::new());
+    assert_eq!(freed(&shared, &renamed), ["PR 1 one", "PR2 two"]);
+    assert_eq!(
+        freed(&renamed, &renamed.replace("one", "one, edited")),
+        Vec::<String>::new()
+    );
     Ok(())
 }
 

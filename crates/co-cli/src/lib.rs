@@ -42,7 +42,6 @@ pub use {co_adapters, co_command, co_core, co_fidelity, co_memory, co_reader, co
 
 mod landing;
 pub mod main_head;
-pub mod retired;
 pub mod wake;
 
 use std::cell::OnceCell;
@@ -105,8 +104,8 @@ pub trait Command: Sized {
     /// item, and a `Read` gets a store open to read only.
     fn queue(&self) -> QueueCheck;
 
-    /// Whether running this forward step settles `item`, an open item of its caller's, so that it does not wait on it.
-    fn settles(&self, _item: &Item, _company: &Company<'_>) -> bool {
+    /// Whether this forward step does not wait on `item`, an open item of its caller's: one it settles, for example.
+    fn passes(&self, _item: &Item, _company: &Company<'_>) -> bool {
         false
     }
 
@@ -205,7 +204,7 @@ mod gate {
 
     impl Context<'_> {
         /// Runs `command` as its caller's queue allows: a forward step only while the daemon names no open item of
-        /// the caller's that holds a step but those it settles, and refused when the daemon cannot say; the first
+        /// the caller's that holds a step but those it passes, and refused when the daemon cannot say; the first
         /// write of a new store, a stop, a resolution or a read at once. While only messages its transcript holds are
         /// open, the step waits for the model's line there.
         pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
@@ -214,7 +213,7 @@ mod gate {
             if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
                 let look = || -> Result<Vec<Item>, Refusal> {
                     let mut open = self.company.queue()?;
-                    open.retain(|item| item.holds_a_step() && !command.settles(item, &self.company));
+                    open.retain(|item| item.holds_a_step() && !command.passes(item, &self.company));
                     Ok(open)
                 };
                 let mut open = look()?;
@@ -672,7 +671,7 @@ pub enum Area {
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
-    /// `memory`: company memory, and the queue of memories flagged wrong or out of date.
+    /// `memory`: the notes members write for each other.
     #[command(flatten)]
     Memory(MemoryArgs),
 }
@@ -705,9 +704,9 @@ impl Command for Area {
         }
     }
 
-    fn settles(&self, item: &Item, company: &Company<'_>) -> bool {
+    fn passes(&self, item: &Item, company: &Company<'_>) -> bool {
         match self {
-            Area::Company(args) => args.settles(item, company),
+            Area::Company(args) => args.passes(item, company),
             _ => false,
         }
     }

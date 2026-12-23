@@ -6,15 +6,14 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Group, StaffLimits};
-use co_github::github::GitHub;
-use co_github::{Carry, Known};
+use co_github::KeptCarry;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{Store, StoreError};
-use crate::task::{Carries, Seated, Tasks};
+use crate::task::{Carries, Seated, Task, Tasks};
 
 /// `store.queue`: `co queue` in either form.
 pub struct QueueRoute;
@@ -83,14 +82,16 @@ impl Queue {
         let listing = store.tasks()?;
         let mut lines: IndexMap<Group, Line> = IndexMap::new();
         let mut unread = Vec::new();
-        for task in listing.tasks.iter().filter(|task| task.open()) {
+        let open = || listing.tasks.iter().filter(|task| task.open());
+        carry.expect(&open().flat_map(Task::unsettled).collect::<Vec<_>>());
+        for task in open() {
             let mut turns = task.turns(carry);
-            for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
+            for url in task.unsettled() {
                 let seats = match turns.seats(url, standing) {
                     Ok(seats) => seats,
                     Err(error) => {
                         tracing::warn!(%error, "co_store::queue::Queue::of: the seats the PR waits on are not known");
-                        unread.push(url.clone());
+                        unread.push(url.to_owned());
                         continue;
                     }
                 };
@@ -105,7 +106,7 @@ impl Queue {
                     });
                     line.unheld += usize::from(seat.holders.is_empty());
                     line.waiting.push(Wait {
-                        url: url.clone(),
+                        url: url.to_owned(),
                         since: seat.since,
                     });
                 }
@@ -144,23 +145,20 @@ impl fmt::Display for Queue {
     }
 }
 
-/// The daemon's answer to [`QueueRoute`]: its store folded at each ask, with a carry of its own that reads GitHub.
+/// The daemon's answer to [`QueueRoute`]: its store folded at each ask, with the daemon's one carry.
 pub struct Queues {
     /// The store.
     pub store: Arc<Store>,
-    /// Where the carry reads each PR's merges.
-    pub github: Arc<dyn GitHub + Send + Sync>,
-    /// The parents the carry keeps between asks.
-    pub known: Known,
+    /// What the daemon has read of GitHub to tell which earlier verdicts count.
+    pub carry: Arc<KeptCarry>,
     /// What the standing members never take.
     pub limits: StaffLimits,
 }
 
 impl Queues {
-    /// The queue now, read with a carry of this ask's own.
+    /// The queue now.
     pub fn queue(&self) -> Result<Queue, QueueError> {
-        let mut carry = Carry::new(self.github.as_ref(), self.known.clone(), Carry::monotonic());
-        Queue::read(&self.store, &self.limits, &mut carry)
+        self.carry.lend(|carry| Queue::read(&self.store, &self.limits, carry))
     }
 }
 

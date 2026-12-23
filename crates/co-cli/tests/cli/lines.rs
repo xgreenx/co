@@ -42,7 +42,14 @@ impl Desk {
     /// The line `call` adds to `conversation`.
     fn take(&self, conversation: &str, call: &ToolCall) -> Vec<String> {
         let conversation: Conversation = conversation.parse().expect("a conversation");
-        let line = self.lines().take(&self.table, &conversation, call, self.home.path());
+        self.take_in(&conversation, call, HookRoom::hook())
+    }
+
+    /// The line `call` adds to `conversation` in what is left of `room`.
+    fn take_in(&self, conversation: &Conversation, call: &ToolCall, mut room: HookRoom) -> Vec<String> {
+        let lines = self.lines();
+        lines.read(&self.table, conversation, call);
+        let line = lines.take(conversation, self.table.said_on(call, self.home.path()), &mut room);
         line.into_iter().collect()
     }
 
@@ -95,7 +102,7 @@ fn fired(call: &ToolCall) -> Vec<String> {
     let table = Table::of(&Build::compiled()).expect("the build's table");
     table
         .said_on(call, Path::new("/no/such/disk"))
-        .map(|(rule, _)| rule.to_owned())
+        .map(|said| said.rule.to_owned())
         .collect()
 }
 
@@ -224,6 +231,152 @@ fn one_result_brings_one_line_the_first_not_said_yet() {
     assert_eq!(desk.take(CONVERSATION, &sed), Vec::<String>::new());
 }
 
+/// A rule that says the file `skills/rust/SKILL.md` at a call on Rust.
+const RULE: &str = "[[rule]]\nname = \"rust\"\nwhen = [\"rust\"]\n\
+                    say = { live = true, line = \"The rules:\", file = \"~/skills/rust/SKILL.md\" }\n";
+
+/// A home whose file `skills/rust/SKILL.md` holds `text`, and the table of [`RULE`].
+fn with_file(text: &str) -> Desk {
+    let desk = Desk::open(RULE.parse().expect("a table"));
+    let folder = desk.home.path().join("skills/rust");
+    fs::create_dir_all(&folder).expect("the file's folder");
+    fs::write(folder.join("SKILL.md"), text).expect("the file");
+    desk
+}
+
+/// Break: say the line alone, or the file at each call; the first lacks the text, the second brings it again.
+#[test]
+fn a_rule_says_a_file_whole_once_a_conversation_and_again_after_a_compaction() {
+    let desk = with_file("---\nname: rust\n---\n\n- No `unwrap`.\n");
+    let cargo = shell("cargo check", "");
+    let whole = ["The rules:\n\n- No `unwrap`.\n"];
+    assert_eq!(desk.take(CONVERSATION, &cargo), whole);
+    assert_eq!(desk.take(CONVERSATION, &cargo), Vec::<String>::new());
+    desk.lines().renew(CONVERSATION, None).expect("it starts over");
+    assert_eq!(desk.take(CONVERSATION, &cargo), whole);
+}
+
+/// Break: mark the rule before its text is known to fit; the next call, with room for it, says nothing.
+#[test]
+fn a_file_that_does_not_fit_waits_for_the_next_call() {
+    let desk = with_file(&"x".repeat(HookRoom::KEPT / 2));
+    let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+    let cargo = shell("cargo check", "");
+    assert!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()).is_empty());
+    assert_eq!(desk.take(CONVERSATION, &cargo).len(), 1);
+}
+
+/// Break: say the text whatever its length, and the session reads its first 2 KB.
+#[test]
+fn a_file_no_hook_can_hold_is_named() {
+    let desk = with_file(&"x".repeat(HookRoom::KEPT));
+    let file = desk.home.path().join("skills/rust/SKILL.md");
+    let said = desk.take(CONVERSATION, &shell("cargo check", ""));
+    assert_eq!(said, [format!("The rules: Read it whole: {}", file.display())]);
+}
+
+/// Break: leave the rule unmarked where its file is missing; each call says so.
+#[test]
+fn a_missing_file_is_told_once() {
+    let desk = Desk::open(RULE.parse().expect("a table"));
+    let cargo = shell("cargo check", "");
+    let said = desk.take(CONVERSATION, &cargo);
+    assert!(
+        said.len() == 1 && said[0].ends_with("SKILL.md did not read."),
+        "{said:?}"
+    );
+    assert_eq!(desk.take(CONVERSATION, &cargo), Vec::<String>::new());
+}
+
+/// Break: leave the rule unmarked at a read of its file; the next call brings a second copy. Mark it at a read that
+/// failed, and the conversation holds none.
+#[test]
+fn a_conversation_that_read_the_file_itself_gets_no_second_copy() {
+    let desk = with_file("- No `unwrap`.\n");
+    let cat = shell("cat ~/skills/rust/SKILL.md", "- No `unwrap`.\n");
+    let refused = ToolCall {
+        error: Some("Exit code 1".to_owned()),
+        ..cat.clone()
+    };
+    let cargo = shell("cargo check", "");
+    assert!(desk.take("a", &refused).is_empty());
+    assert_eq!(desk.take("a", &cargo).len(), 1);
+    assert!(desk.take("b", &cat).is_empty());
+    assert!(desk.take("b", &cargo).is_empty());
+}
+
+/// Break: take any path, or a trigger that brings no file; the table reads a file outside the home folder, or holds a
+/// rule that never says its file.
+#[test]
+fn a_file_outside_the_home_folder_or_never_said_is_refused() {
+    let reads = |when: &str, file: &str| {
+        let text = format!(
+            "[[rule]]\nname = \"a\"\nwhen = [{when}]\nsay = {{ live = true, line = \"b\", file = {file:?} }}\n"
+        );
+        text.parse::<Table>().is_ok()
+    };
+    assert!(reads("\"rust\"", "~/rust/SKILL.md"));
+    assert!(reads("{ message = \"a\" }", "~/rust/SKILL.md"));
+    for file in [
+        "rust/SKILL.md",
+        "/etc/passwd",
+        "~/../a",
+        "~/a/../../b",
+        "~/",
+        "~//etc/passwd",
+        "",
+    ] {
+        assert!(!reads("\"rust\"", file), "{file:?}");
+    }
+    for when in [
+        "\"bare_number\"",
+        "\"power_back\"",
+        "{ battery = [50] }",
+        "{ prompt = \"a\" }",
+    ] {
+        assert!(!reads(when, "~/rust/SKILL.md"), "{when}");
+        assert!(
+            !reads(&format!("\"rust\", {when}"), "~/rust/SKILL.md"),
+            "{when} beside another"
+        );
+    }
+}
+
+/// Break: stop at the first rule that fires; one that waits for room holds back the next one's line.
+#[test]
+fn a_file_that_waits_lets_the_next_rule_speak() {
+    let mut desk = with_file(&"x".repeat(HookRoom::KEPT / 2));
+    let table =
+        format!("{RULE}[[rule]]\nname = \"next\"\nwhen = [\"rust\"]\nsay = {{ live = true, line = \"next\" }}\n");
+    desk.table = table.parse().expect("a table");
+    let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+    let cargo = shell("cargo check", "");
+    assert_eq!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()), ["next"]);
+}
+
+/// Names: the rule and the fixed code never speak both. Break: leave the fixed code speaking beside the rule.
+#[test]
+fn a_rule_that_says_the_file_is_known_for_its_role_alone() {
+    let desk = Desk::open(RULE.parse().expect("a table"));
+    let build = tempfile::tempdir().expect("a build");
+    fs::write(
+        build.path().join("triggers.toml"),
+        "[[rule]]\nname = \"rust\"\nroles = [\"developer\"]\nwhen = [\"rust\"]\n\
+         say = { live = true, line = \"The rules:\", file = \"~/skills/rust/SKILL.md\" }\n",
+    )
+    .expect("the table");
+    let build = Build::at(build.path());
+    let file = desk.home.path().join("skills/rust/SKILL.md");
+    let says = |role: &str, file: &Path| {
+        desk.lines().renew(CONVERSATION, Some(role)).expect("it starts over");
+        let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+        desk.lines().says(&build, &conversation, file)
+    };
+    assert!(says("developer", &file));
+    assert!(!says(MANAGER, &file));
+    assert!(!says("developer", &file.with_file_name("OTHER.md")));
+}
+
 /// Break: leave `also` or `unless` unread; the text without the second word, or the one with the barred word, fires.
 #[test]
 fn a_pattern_holds_with_all_it_needs_and_none_of_what_it_bars() {
@@ -269,6 +422,90 @@ fn a_rule_for_a_tool_leaves_the_others_alone() {
     assert_eq!((said("Write"), said("Read")), (1, 0));
 }
 
+/// Break: look for the pattern in the whole command line; the read of the file fires, and the script's test does not.
+#[test]
+fn a_wrote_pattern_finds_the_file_a_call_wrote() {
+    let table = rules(&[("rule", r#"when = [{ wrote = "(^|/)tests/" }]"#)]);
+    for (command, fires) in [
+        ("cat > tests/a.rs <<'EOF'\nfn a() {}\nEOF", true),
+        ("cd /w && cp /tmp/a.rs /w/tests/a.rs", true),
+        ("sed -i '' 's/a/b/' /w/tests/a.rs", true),
+        ("python3 - <<'EOF'\nopen('/w/tests/a.rs', 'w').write(text)\nEOF", true),
+        ("cat /w/tests/a.rs", false),
+        ("cat > /w/notes.md <<'EOF'\nsee /w/tests/a.rs\nEOF", false),
+        ("cargo test --test tests/a.rs 2>/dev/null", false),
+    ] {
+        let said = table.said_on(&shell(command, ""), Path::new("/")).count();
+        assert_eq!(said == 1, fires, "{command}");
+    }
+    let said = |tool: &str| {
+        let mut call = shell("", "");
+        call.tool_name = tool.to_owned();
+        call.tool_input.command = None;
+        call.tool_input.file_path = Some("/w/tests/a.rs".to_owned());
+        table.said_on(&call, Path::new("/")).count()
+    };
+    assert_eq!((said("Write"), said("Edit"), said("Read")), (1, 1, 0));
+}
+
+/// Break: match the text of any file a call writes, a note's too.
+#[test]
+fn a_program_pattern_finds_the_text_of_a_program() {
+    let table = rules(&[(
+        "rule",
+        r#"when = [{ program = { find = "import torch", unless = ["cuda"] } }]"#,
+    )]);
+    for (command, fires) in [
+        ("cat > /w/run.py <<'EOF'\nimport torch\nEOF\npython3 /w/run.py", true),
+        ("python3 - <<'EOF'\nimport torch\nEOF", true),
+        ("python3 -c 'import torch'", true),
+        (
+            "cat > /w/a.txt <<'A'\nplain\nA\npython3.12 - <<'B'\nimport torch\nB",
+            true,
+        ),
+        (
+            "cat > /w/run.py <<'EOF'\nimport torch\ntorch.device('cuda')\nEOF",
+            false,
+        ),
+        ("cat > /w/python/notes.md <<'EOF'\nimport torch\nEOF", false),
+        ("grep -rn 'import torch' /w/run.py", false),
+        ("grep -e 'import torch' /w/run.py", false),
+        ("sh <<'E'\npython3 -c 'import torch'\nE", true),
+        ("zsh -c \"python3 -c 'import torch'\"", true),
+        (
+            "cat <<'A' > /w/a.md && python3 - <<'B'\nplain\nA\nimport torch\nB",
+            true,
+        ),
+        (
+            "cat <<'A' > /w/a.md && python3 - <<'B'\nimport torch\nA\nplain\nB",
+            false,
+        ),
+        ("cat <<'E' | tee /w/log | python3 -\nimport torch\nE", true),
+        ("python3 x.py; cat > /w/notes.md <<'E'\nimport torch\nE", false),
+        ("python3 x.py | tail; git commit -F - <<'E'\nimport torch\nE", false),
+        ("cat > /w/notes.md <<'E'; python3 x.py\nimport torch\nE", false),
+    ] {
+        let said = table.said_on(&shell(command, ""), Path::new("/")).count();
+        assert_eq!(said == 1, fires, "{command}");
+    }
+    let said = |tool: &str, path: &str| {
+        let text = Some("import torch\n".to_owned());
+        let call = ToolCall {
+            tool_name: tool.to_owned(),
+            tool_input: ToolInput {
+                file_path: Some(path.to_owned()),
+                content: text.clone().filter(|_| tool == "Write"),
+                new_string: text.filter(|_| tool == "Edit"),
+                ..ToolInput::default()
+            },
+            ..ToolCall::default()
+        };
+        table.said_on(&call, Path::new("/")).count()
+    };
+    assert_eq!((said("Write", "/w/run.py"), said("Edit", "/w/run.py")), (1, 1));
+    assert_eq!(said("Write", "/w/notes.md"), 0);
+}
+
 /// Break: let a rule for a role speak where the role is unknown.
 #[test]
 fn a_rule_for_a_role_speaks_to_it_alone() {
@@ -283,7 +520,7 @@ fn a_rule_for_a_role_speaks_to_it_alone() {
         .for_role(role);
         let call = shell("ls", "");
         let said = table.said_on(&call, Path::new("/"));
-        said.map(|(rule, _)| rule.to_owned()).collect::<Vec<_>>()
+        said.map(|said| said.rule.to_owned()).collect::<Vec<_>>()
     };
     assert_eq!(said(Some("developer")), ["developers", "all"]);
     assert_eq!(said(Some("team-lead")), ["all"]);
@@ -763,7 +1000,7 @@ fn a_command_that_works_after_two_failures_asks_for_a_note_once() -> Result<(), 
     Ok(())
 }
 
-/// Claude Code drops what a hook adds to a mod's own call, so a call of the board's or of title-status's takes nothing
+/// Claude Code drops what a hook adds to a mod's own call, so a call of the board's or of a rename's takes nothing
 /// that the model's next result owes. Break: take a mod's call for the model's; the line goes to it and is lost.
 #[test]
 fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {

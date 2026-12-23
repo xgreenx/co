@@ -1,4 +1,4 @@
-//! `co pr link`, `merge`, `hold`, `tag` and `diff` as `co` takes them on its command line: what each prints and
+//! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
 use std::fs;
@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
+use clap::Parser;
+use co_cli::cmd::company::MergeArgs;
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
 use co_core::{Assigned, PrLinked};
@@ -13,7 +15,11 @@ use co_fixtures::github::Repo;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
 use co_fixtures::{Program, account, name};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
+use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
+use co_review::merge::MergeRequest;
+use co_store::roster::{Change, FOLDER};
+use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use serde::Serialize;
 use tempfile::TempDir;
@@ -22,7 +28,7 @@ use crate::stand_in::{Answer, StandIn};
 
 /// A PR no task links yet.
 const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
-/// Another PR the staffed task links, which the fixture's PR 9 can wait on.
+/// Another PR a merge line names.
 const FIRST: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/30");
 /// A PR from the same branch, linked after PR 31.
 const LATER: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/32");
@@ -308,6 +314,39 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
     assert_eq!(case.inbox("team-lead"), [told]);
 }
 
+/// Break: tell the linker or the manager beside the lead, or drop the notice from the link. The staffed task holds one
+/// open PR of the developer already.
+#[test]
+fn a_link_for_a_members_last_row_tells_its_team_lead() {
+    let case = Case::new();
+    let hired = Change::Hired {
+        at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+        session: "local_developer".into(),
+        name: "dry-developer".into(),
+        role: "developer".into(),
+        harness: "claude".into(),
+    };
+    let line = hired.line().expect("a roster line");
+    let store = case.folder.store();
+    store
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+        .expect("the staff's log");
+    let plan = "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
+    fs::write(store.root().join(&case.task).join("plan.md"), plan).expect("the plan");
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let last = format!(
+        "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
+         fit: none.",
+        case.task
+    );
+    assert_eq!(case.inbox("team-lead"), [last]);
+    assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
+}
+
 /// A refusal the store decides reads nothing from GitHub. Break: read the PR before the store's checks.
 #[test]
 fn a_link_the_store_refuses_makes_no_github_call() {
@@ -393,21 +432,6 @@ fn a_link_takes_the_checkout_a_harness_member_names() {
     assert!(case.task().prs.contains_key(NEW));
 }
 
-/// Break: print nothing, or write no hold.
-#[test]
-fn a_hold_prints_what_the_pr_waits_on() {
-    let case = Case::new();
-    case.linked(FIRST);
-    let ran = case.co(
-        "team-lead",
-        &["pr", "hold", &case.task, URL, "--until", FIRST],
-        case.home.path(),
-    );
-    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    assert_eq!(ran.out, format!("{URL} waits on {FIRST}\n"));
-    assert_eq!(case.task().holds.get(URL).map(String::as_str), Some(FIRST));
-}
-
 /// Each prints every tag the PR carries after its write, in order. Break: print the importance named rather than the
 /// PR's tags, or print no tags as "".
 #[test]
@@ -469,4 +493,76 @@ fn a_merge_from_a_copy_of_the_store_asks_github_nothing() {
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(ran.err.contains("the company's own store"), "{}", ran.err);
     assert!(!case.tools.path().join("gh.calls").exists());
+}
+
+/// `co pr merge`'s arguments, on their own.
+#[derive(Debug, Parser)]
+struct Merging {
+    #[command(flatten)]
+    args: MergeArgs,
+}
+
+impl Merging {
+    fn of(words: &[&str]) -> Result<MergeArgs, clap::Error> {
+        let words = ["merge"].iter().chain(words);
+        Merging::try_parse_from(words).map(|merging| merging.args)
+    }
+}
+
+/// The merge line `id` for `url` at `sha`.
+fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
+    MergeLine {
+        id: id.parse().expect("an id"),
+        by: "local_developer".to_owned(),
+        pr: url.parse().expect("a PR"),
+        sha: sha.to_owned(),
+        tested_on: None,
+        joint,
+    }
+}
+
+/// Break: end at the first id that is no merge line, and the good ones do not merge; take a short sha, and the head
+/// that merges is not the one its author named; keep a PR two lines name twice, and its second merge fails.
+#[test]
+fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
+    let head = "a".repeat(40);
+    let request = |url: &str, joint| MergeRequest {
+        pr: url.parse().expect("a PR"),
+        sha: head.parse().expect("a sha"),
+        joint,
+        read: false,
+    };
+    let lines = [
+        line("M-0001", URL, &head, false),
+        line("M-0002", FIRST, &head, true),
+        line("M-0003", URL, &head, false),
+        line("M-0004", NEW, "abc1234", false),
+    ];
+    let args = Merging::of(&["--re", "M-0009", "M-0001", "M-0002", "M-0003", "M-0004"]).expect("merge lines");
+    let (requests, refused) = args.requests(&lines);
+    assert_eq!(requests, [request(URL, false), request(FIRST, true)]);
+    let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
+    let [unknown, short] = refused.as_slice() else {
+        panic!("{refused:?}");
+    };
+    assert!(unknown.starts_with("M-0009 is no merge line"), "{unknown}");
+    assert!(short.starts_with("M-0004 names no full commit"), "{short}");
+
+    let args = Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
+    assert_eq!(args.requests(&[]).0, [request(URL, true)]);
+}
+
+/// Break: drop a `requires`, and a call without a head reaches GitHub.
+#[test]
+fn a_merge_names_its_lines_or_one_pr_at_its_head() {
+    let head = "a".repeat(40);
+    for words in [
+        &[][..],
+        &[URL],
+        &["--at", &head],
+        &["--re", "M-0001", "--joint"],
+        &["--re", "M-0001", "--at", &head],
+    ] {
+        assert!(Merging::of(words).is_err(), "{words:?}");
+    }
 }

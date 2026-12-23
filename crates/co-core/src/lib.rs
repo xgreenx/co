@@ -51,9 +51,9 @@ pub use config::{
 };
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
-    Granted, Joined, Learned, LearnedError, LearnedOwed, Merged, Message, Pinned, PrHeld, PrLinked, PrOutside,
-    PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved, Resolved, RouteName, Routed, RunGranted, Scope,
-    Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Verdict, WindowGranted, json_lines,
+    Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, Message, Pinned, PrHeld, PrLinked,
+    PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved, Resolved, RouteName, Routed, RunGranted,
+    Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Verdict, WindowGranted, json_lines,
 };
 pub use git_dir::GitDir;
 pub use globs::Globs;
@@ -83,7 +83,7 @@ pub use role::{
 pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError};
 pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
-pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, Subject, SubjectError};
+pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
 pub use text::{EveryLine, Fold, STOPWORDS};
 pub use verdict::VerdictText;

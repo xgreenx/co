@@ -83,7 +83,7 @@ impl Changed {
 
 impl Freed {
     /// Whether `co take` gives `member` the free `row` of `task`.
-    fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
+    pub(crate) fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
         let session = Session {
             id: member.session.clone(),
             claude: None,
@@ -366,15 +366,26 @@ impl Planned {
     }
 
     /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more
-    /// than `done` or `dropped`, a free row that names none of the task's repositories, and a member of `roster` it newly gives as an owner who is not on `task`, whom no
-    /// brief reaches.
+    /// than `done` or `dropped`, a free row that names none of the task's repositories, a member of `roster` it newly
+    /// gives as an owner who is not on `task`, whom no brief reaches, and a name it gives to a further row, whose free
+    /// rows are then offered to nobody.
     pub fn undone(&self, task: &Task, roster: &Roster) -> Vec<String> {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
-        let (added, before) = (self.added(), Plan::from(self.before.as_str()).rows());
-        let mut said = Vec::new();
-        for row in Plan::from(self.after.as_str()).open_rows() {
+        let (after, held) = (Plan::from(self.after.as_str()), Plan::from(self.before.as_str()));
+        let (added, before) = (self.added(), held.rows());
+        let mut said: Vec<String> = after
+            .repeated_since(&held)
+            .iter()
+            .map(|rows| {
+                format!(
+                    "rows share the name {rows}. A free one is offered to nobody until its label starts with another \
+                     word"
+                )
+            })
+            .collect();
+        for row in after.open_rows() {
             if !added.contains(&row.line) {
                 continue;
             }
@@ -406,6 +417,24 @@ impl Planned {
             }));
         }
         said
+    }
+
+    /// What each row the write opened needs from the open rows it waits for ([`Plan::waiting_since`]), one question a
+    /// row.
+    pub fn waits(&self) -> Vec<String> {
+        if self.file != HandFile::Plan {
+            return Vec::new();
+        }
+        let waiting = Plan::from(self.after.as_str()).waiting_since(&Plan::from(self.before.as_str()));
+        let asked = waiting.iter().map(|(row, first)| {
+            format!(
+                "`{}` waits for `{}`. What does it need from it: a type, a trait, an endpoint? Make that a small first \
+                 row with the simplest working body, and start both now. If it must wait, write why.",
+                row.id(),
+                first.iter().map(String::as_str).collect::<Vec<_>>().join("`, `")
+            )
+        });
+        asked.collect()
     }
 
     /// The lines the write added or changed, trimmed.

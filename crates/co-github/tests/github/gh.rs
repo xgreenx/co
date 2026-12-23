@@ -66,6 +66,24 @@ mod reads {
         assert!(script.calls()[0].contains(&format!("repos/o/r/git/commits/{HEAD}")));
     }
 
+    /// Break: any compare GitHub answers read as contained, and a pin that is not on main passes for one that is.
+    #[test]
+    fn a_head_contains_a_commit_only_where_it_lacks_none_of_its_history() {
+        for (status, held) in [
+            ("ahead", true),
+            ("identical", true),
+            ("behind", false),
+            ("diverged", false),
+        ] {
+            let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"status": "{status}"}}"#))]);
+            let contains = script
+                .gh()
+                .contains(&repo("o/r"), &sha(MERGE), "main")
+                .expect("an answer");
+            assert_eq!(contains, held, "{status}");
+        }
+    }
+
     #[test]
     fn a_compare_keeps_each_files_patch_and_old_path() {
         let answer = format!(

@@ -2,12 +2,13 @@
 //! PR lines read as they are at a later commit.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Decision, Home, Verdict};
-use co_fixtures::github::{Asked, FakeGitHub, REPO, Repo, TRUNK};
+use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Repo, TRUNK};
 use co_fixtures::tasks::URL;
 use co_github::carry::{FRESH, KEPT_COMPARES};
 use co_github::{Carry, CarryError, Compare, FileDiff, GitHubError, Known, Lines};
@@ -596,6 +597,74 @@ fn a_held_carry_reuses_the_pr_s_base_past_a_minute() {
     carry.hold(false);
     carry.kept(URL, &sha, &given).expect("GitHub answers");
     assert_eq!(github.pulls(), 2);
+}
+
+/// The first question that needs a base reads those of all expected PRs in one query, and each answers its own PR's
+/// questions; a question that needs none reads none, and a PR nobody expected is read as well. Break: read the asked
+/// PR's base alone, or read them in `expect`.
+#[test]
+fn the_bases_of_the_expected_prs_are_read_once_at_the_first_need() {
+    let cache = TempDir::new().expect("a folder");
+    let known = Known::new(cache.path());
+    let [second, third] = [10, 11].map(|n| format!("https://github.com/{REPO}/pull/{n}"));
+    let (sha, given, tip) = ("d".repeat(40), "e".repeat(40), "f".repeat(40));
+    let mut github = FakeGitHub::new();
+    for url in [URL, &second, &third] {
+        github.add(url, &sha, &[GATE_PY]);
+    }
+    let (repo, own) = (REPO.parse().expect("a repo"), sha.parse().expect("a sha"));
+    known.keep_parents(&repo, &own, &[given.parse().expect("a sha")]);
+    let mut carry = Carry::new(&github, known, Carry::monotonic());
+    carry.expect(&[URL, &second]);
+    assert_eq!(carry.heads(URL, &sha).expect("no merge"), Vec::<String>::new());
+    assert_eq!(github.pulls(), 0, "a head that is no merge needs no base");
+
+    let given = verdict(&given, Some(&tip));
+    for (url, reads) in [(URL, 1), (&second, 1), (&third, 2)] {
+        carry.kept(url, &sha, &given).expect("GitHub answers");
+        assert_eq!(github.pulls(), reads, "{url}");
+    }
+}
+
+/// Break: keep the bases GitHub named alone, and each expected PR sends the whole query again while it is refused or
+/// leaves one out.
+#[test]
+fn a_base_query_that_fails_or_leaves_a_pr_out_is_sent_once_a_minute() {
+    let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
+    let (sha, second) = ("d".repeat(40), format!("https://github.com/{REPO}/pull/10"));
+    for (failing, whys) in [(BTreeSet::from([Batch::Bases]), 1), (BTreeSet::new(), 2)] {
+        let cache = TempDir::new().expect("a folder");
+        let github = FakeGitHub {
+            failing,
+            ..FakeGitHub::new()
+        };
+        let clock = Cell::new(Duration::ZERO);
+        let mut carry = Carry::new(&github, Known::new(cache.path()), Box::new(|| clock.get()));
+        carry.expect(&[URL, &second]);
+        for (at, queries) in [(Duration::ZERO, 1), (FRESH, 2)] {
+            clock.set(at);
+            let told = [URL, &second].map(|url| {
+                let error = carry.kept(url, &sha, &given).expect_err("GitHub names no base");
+                error.source.to_string()
+            });
+            assert_eq!(
+                BTreeSet::from(told).len(),
+                whys,
+                "a refused query's own error is every PR's"
+            );
+            assert_eq!(github.pulls(), queries);
+        }
+    }
+}
+
+/// Break: take a PR GitHub names no base of for one that carries nothing, and a verdict that may count reads as gone.
+#[test]
+fn a_pr_with_no_base_named_is_not_read() {
+    let cache = TempDir::new().expect("a folder");
+    let github = FakeGitHub::new();
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+    let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
+    carry.kept(URL, &"d".repeat(40), &given).expect_err("no base is named");
 }
 
 mod compares {

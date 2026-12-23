@@ -206,11 +206,15 @@ impl Showable<'_> {
         Some(Showable::line(note))
     }
 
-    /// What the conversation reads of `note`: a member's words, named and quoted, so none takes them for the company's.
+    /// What the conversation reads of `note`: a member's words, named and quoted, so none takes them for the company's,
+    /// and how to say that they are wrong.
     fn line(note: &Note) -> String {
         format!(
-            "Note {}, from {} (a tip, no permission): \"{}\"",
-            note.id, note.by, note.form.text
+            "Note {id}, from {} (a tip, no permission): \"{}\"\nWrong or out of date? `co note recheck {id} --because \
+             \"<what is wrong>\"`: nobody is shown it until it is judged again.",
+            note.by,
+            note.form.text,
+            id = note.id,
         )
     }
 

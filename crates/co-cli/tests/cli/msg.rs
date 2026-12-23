@@ -261,6 +261,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -299,6 +300,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -366,6 +368,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         ask: false,
         merge: Some(pr.clone()),
         sha: Some(head.clone()),
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(ran.code, ExitCode::SUCCESS);
@@ -385,6 +388,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
             pr,
             sha: head,
             tested_on: x,
+            joint: false,
         }),
     };
     assert_eq!(outgoing, want);
@@ -418,6 +422,7 @@ fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) 
         ask: false,
         merge: Some(pr),
         sha: Some(head),
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -508,6 +513,22 @@ fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
     assert_eq!(manager, format!("{told}Checks pass.\n"));
 }
 
+/// A file moved out of a path that asks for a run changes that path too. Break: compare the new paths alone.
+#[test]
+fn a_merge_line_names_the_run_a_moved_files_old_path_asks() {
+    let (manager, author) = line_told("merge-moved", "Checks pass.\n", |github, url, head| {
+        github.add(url, "", &["docs/roles.toml"]);
+        github
+            .renamed
+            .insert("docs/roles.toml".to_owned(), "build/roles.toml".to_owned());
+        let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+        github.ci.insert(url.to_owned(), ci);
+    });
+    let told = format!("checks: passed\nnames no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
+    assert_eq!(author, told);
+    assert_eq!(manager, format!("{told}Checks pass.\n"));
+}
+
 /// A merge line that names the run its files ask for gets no line more.
 #[test]
 fn a_merge_line_that_names_the_asked_run_says_no_more() {
@@ -541,6 +562,7 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         ask: false,
         merge: Some(format!("https://github.com/{REPO}/pull/7").parse().expect("a PR")),
         sha: Some("1234567890123456789012345678901234567890".to_owned()),
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("the send refuses");
     assert!(
@@ -580,6 +602,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -605,6 +628,7 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("a missing body refuses");
     assert!(refused.to_string().starts_with("cannot read --body-file "), "{refused}");
@@ -865,7 +889,7 @@ fn a_prompt_names_the_messages_and_carries_none_of_their_words() {
     assert_eq!(member.daemon.requests(), 1, "it marks nothing read");
 }
 
-/// What a session on inbox-push 0.2 runs in the background: the messages alone, every line of their text quoted.
+/// `co msg prompt --text` prints the messages alone, every line of their text quoted.
 #[test]
 fn the_text_prints_the_messages_alone() {
     let member = Member::with(Scripted::new().then(&Delivery::Carries(carried())));
@@ -1127,6 +1151,7 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("the daemon refuses");
     assert_eq!(refused.to_string(), "no member, session name or role 'dev-99'");
@@ -1150,6 +1175,7 @@ fn a_send_with_no_deadline_asks_with_it() {
         ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -1176,6 +1202,7 @@ fn an_answer_says_that_none_comes_back_unless_it_asks_one_or_is_a_new_message() 
             ask,
             merge: None,
             sha: None,
+            joint: false,
         };
         let ran = member.run(Msg::Send(send)).expect("the answer goes out");
         let (asked, _) = member.daemon.asked::<ResolveRoute>(0);

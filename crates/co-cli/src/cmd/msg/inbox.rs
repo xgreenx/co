@@ -102,7 +102,7 @@ impl Unread {
 /// `co msg prompt`.
 #[derive(Debug, Args)]
 pub struct Prompt {
-    /// Print the messages themselves: what a session on inbox-push 0.2 runs in the background.
+    /// Print the messages themselves, for a session that runs this in the background.
     #[arg(long)]
     pub text: bool,
 }

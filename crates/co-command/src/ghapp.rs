@@ -312,6 +312,12 @@ impl AppConfig {
         })
     }
 
+    /// Whether the company of `build` has an App: only a folder without `app.toml` says no, one that does not read
+    /// stays a company with an App.
+    pub fn named(build: &Build) -> bool {
+        !matches!(build.path().join("app.toml").try_exists(), Ok(false))
+    }
+
     /// The config in `build`'s `app.toml`, as pinned where it pinned it.
     pub fn load(build: &Build) -> Result<AppConfig, AppError> {
         AppConfig::of(&build.text("app.toml")?)

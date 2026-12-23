@@ -21,9 +21,10 @@ use co_core::{
 use co_github::{Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
-use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo, StandsRoute};
+use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, SentTo, StandsRoute};
 use co_messages::members::KeptStaff;
-use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop};
+use co_messages::messages::record::MergeLine;
+use co_messages::queue::{Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop};
 use co_review::block::Block;
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
@@ -31,13 +32,14 @@ use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::MergeRequest;
+use co_review::merge::{Attempt, MergeRequest};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::Judgment;
 use co_staff::card::RECENT_ASK;
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
+use co_watch::event::{GitHubEvent, GitHubRoute};
 use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -182,9 +184,10 @@ impl Command for CompanyArgs {
         }
     }
 
-    fn settles(&self, item: &Item, company: &crate::Company<'_>) -> bool {
+    fn passes(&self, item: &Item, company: &crate::Company<'_>) -> bool {
         match self {
-            CompanyArgs::Verdict(args) => args.settles(item, company),
+            CompanyArgs::Verdict(args) => args.passes(item, company),
+            CompanyArgs::Pr(args) => args.passes(item, company),
             _ => false,
         }
     }
@@ -310,8 +313,17 @@ impl Command for ForwardArgs {
                     let mut post = Post { place, out };
                     post.brief_changed(&co, id.as_str(), &planned)?;
                     post.offer_freed(&co, id.as_str(), &planned, None);
-                    let ended = post.rows_ended(&co, id.as_str(), &planned);
+                    let ended = post.rows_ended(&mut co, id.as_str(), &planned);
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
+                    if co.config.routing.ask_waits {
+                        out.print(
+                            planned
+                                .waits()
+                                .iter()
+                                .map(|line| format!("{line}\n"))
+                                .collect::<String>(),
+                        )?;
+                    }
                 }
             }
             ForwardArgs::Route { id, yes } => {
@@ -397,7 +409,7 @@ impl Command for VerdictArgs {
 
     /// The author's ask for this review, which the verdict answers once recorded at the PR's live head. One that cannot
     /// be told stays open.
-    fn settles(&self, item: &Item, company: &crate::Company<'_>) -> bool {
+    fn passes(&self, item: &Item, company: &crate::Company<'_>) -> bool {
         let Item::Ask { review: Some(ask), .. } = item else {
             return false;
         };
@@ -419,7 +431,11 @@ impl Command for VerdictArgs {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?;
-        self.record(place, place.store(&checked)?, &github, &mut *ctx.out)?;
+        let reads = VerdictReads {
+            github: &github,
+            carry: place.carry(&github)?,
+        };
+        self.record(place, place.store(&checked)?, reads, &mut *ctx.out)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -578,18 +594,26 @@ pub struct VerdictArgs {
     pub name: String,
 }
 
+/// What a verdict reads on GitHub.
+pub struct VerdictReads<'g, G> {
+    /// Answers for the PR's live head.
+    pub github: &'g G,
+    /// Tells which earlier verdicts a merge of the PR's base carried; none where the store is a copy.
+    pub carry: Option<Carry<'g>>,
+}
+
 impl VerdictArgs {
-    /// Records the verdict through `store` as `place`'s session, reading `github` for the PR's live head and for the
-    /// verdicts a merge of its base carried, and prints what it recorded. On a linked PR it prints the thread,
-    /// then sends the round's findings back to the developer once every seat has answered the head, or tells the team
-    /// lead the approvals are complete, and names whom the writer wakes.
+    /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
+    /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
+    /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
     pub fn record(
         self,
         place: &crate::Company<'_>,
         store: &Store,
-        github: &impl GitHub,
+        reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
+        let VerdictReads { github, carry } = reads;
         let typed = match &self.findings {
             Some(path) => Some(Findings::load(path).map_err(|e| Refusal::new(format!("--findings {e}")))?),
             None => None,
@@ -606,7 +630,7 @@ impl VerdictArgs {
             _ => None,
         };
         let mut co = Company {
-            carry: Box::new(place.carry(github)?),
+            carry: Box::new(carry),
             ..place.acting(store)?
         };
         let task = co.verdict(&Judgment {
@@ -672,21 +696,13 @@ pub enum PrArgs {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
     },
-    /// Merge a PR of a task at the head you name (an owner of the merge gate), by its repo's method in
-    /// build/approvals.toml. It stops until --read on what the repo's people wrote since the last approval, a
-    /// reviewer's changes, a failed or running check and a change of .github/ or CODEOWNERS; and always at a moved
-    /// head, on a hold, a conflict, a person's changes request, a base that is not the default branch, or in a repo
-    /// the owner merges.
-    Merge {
-        /// https://github.com/<owner>/<repo>/pull/<n>
-        url: PullRequestRef,
-        /// The head to merge, in full.
-        #[arg(long)]
-        at: Sha,
-        /// You read what a call without it stopped on.
-        #[arg(long)]
-        read: bool,
-    },
+    /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or one
+    /// at the head you name. Each merges by its repo's method in build/approvals.toml, a joint request by a merge
+    /// commit, and its merge answers its line. It stops until --read on what the repo's people wrote since the last
+    /// approval, a reviewer's changes, a failed or running check and a change of .github/ or CODEOWNERS; and always at
+    /// a moved head, a conflict, a person's changes request, a base that is not the default branch, or in a repo the
+    /// owner merges. Your open asks never hold it, nor does an unread notice; any other unread message does.
+    Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
     Link {
@@ -701,17 +717,6 @@ pub enum PrArgs {
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
-    },
-    /// Hold an approved PR back from its merge until another PR settles (team lead, manager): a landing order across
-    /// repos or onto a base only the owner retargets, which stacking one branch on the other cannot express.
-    Hold {
-        /// The task.
-        id: TaskId,
-        /// The PR held back.
-        url: PullRequestRef,
-        /// The PR that lands first; an open task links it.
-        #[arg(long)]
-        until: PullRequestRef,
     },
     /// Add an importance's review groups to a PR, by what it touches (team lead): security for auth, proofs, keys or
     /// outside input; design for several modules or a public interface; performance for a hot path or a limit table.
@@ -745,20 +750,131 @@ pub struct DiffArgs {
     on_behalf: Option<String>,
 }
 
+/// `co pr merge`: which PRs, at which heads.
+#[derive(Debug, Args)]
+pub struct MergeArgs {
+    /// https://github.com/<owner>/<repo>/pull/<n>, for a PR without a merge line.
+    #[arg(required_unless_present = "re", requires = "at")]
+    url: Option<PullRequestRef>,
+    /// With a link: the head to merge, in full.
+    #[arg(long, requires = "url")]
+    at: Option<Sha>,
+    /// With a link: it is a joint request, which merges by a merge commit. A merge line says so itself.
+    #[arg(long, requires = "url")]
+    joint: bool,
+    /// The merge lines, `M-…`, whose PRs merge at the heads they name.
+    #[arg(long, num_args = 1.., conflicts_with_all = ["url", "at", "joint"])]
+    re: Vec<MessageId>,
+    /// You read what a call without it stopped on: for one PR a call.
+    #[arg(long)]
+    read: bool,
+}
+
+impl MergeArgs {
+    /// The merges asked, each once, `lines` holding the merge lines of the ids named; and why an id gives none.
+    pub fn requests(&self, lines: &[MergeLine]) -> (Vec<MergeRequest>, Vec<Refusal>) {
+        let MergeArgs {
+            url,
+            at,
+            joint,
+            re,
+            read,
+        } = self;
+        let named = url.clone().zip(at.clone()).map(|(pr, sha)| MergeRequest {
+            pr,
+            sha,
+            joint: *joint,
+            read: *read,
+        });
+        let mut requests: Vec<MergeRequest> = named.into_iter().collect();
+        let mut refused = Vec::new();
+        for &id in re {
+            let Some(line) = lines.iter().find(|line| line.id == id) else {
+                refused.push(Refusal::new(format!(
+                    "{id} is no merge line, or its PR merged already."
+                )));
+                continue;
+            };
+            let Ok(sha) = line.sha.parse() else {
+                let (pr, sha) = (&line.pr, &line.sha);
+                refused.push(Refusal::new(format!(
+                    "{id} names no full commit of {pr}: {sha}. Merge it as `co pr merge {pr} --at <head>`."
+                )));
+                continue;
+            };
+            let request = MergeRequest {
+                pr: line.pr.clone(),
+                sha,
+                joint: line.joint,
+                read: *read,
+            };
+            if !requests.contains(&request) {
+                requests.push(request);
+            }
+        }
+        (requests, refused)
+    }
+
+    /// Merges each PR asked in `co`, printing where each stood and the merges through `post`; refused with why each of
+    /// the others did not merge. The daemon hears of each merge at once and answers its line.
+    fn act(self, co: &Company<'_>, post: Post<'_, '_>, github: &(impl GitHub + Merger)) -> Result<(), Refusal> {
+        if self.read && self.re.len() > 1 {
+            return Err(Refusal::new(
+                "--read is for what one PR stopped on: name its merge line alone.",
+            ));
+        }
+        let lines = match self.re.is_empty() {
+            true => Vec::new(),
+            false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
+        };
+        let (requests, mut refused) = self.requests(&lines);
+        for Attempt { request, state, merged } in co.merge(github, &requests) {
+            if let Some(state) = state {
+                post.out.print(state)?;
+            }
+            let MergeRequest { pr, sha, .. } = request;
+            match merged {
+                Ok(method) => post.out.print(format_args!("merged {pr} at {sha} by {method}\n"))?,
+                Err(why) => {
+                    refused.push(why);
+                    continue;
+                }
+            }
+            let news = GitHubEvent::merged(pr, sha);
+            if let Err(e) = ask::<GitHubRoute>(post.place.daemon()?, &news, ANSWER) {
+                post.out.print(format_args!(
+                    "its merge line is answered once GitHub reports the merge: {e}\n"
+                ))?;
+            }
+        }
+        match refused.is_empty() {
+            true => Ok(()),
+            false => {
+                let why: Vec<String> = refused.iter().map(Refusal::to_string).collect();
+                Err(Refusal::new(why.join("\n")))
+            }
+        }
+    }
+}
+
 impl Command for PrArgs {
     /// `diff` and `state` read; merging, linking, holding and tagging a PR step forward.
     fn queue(&self) -> QueueCheck {
         match self {
             PrArgs::Diff(_) | PrArgs::State { .. } => QueueCheck::Read,
-            PrArgs::Merge { .. } | PrArgs::Link { .. } | PrArgs::Hold { .. } | PrArgs::Tag { .. } => {
-                QueueCheck::Forward
-            }
+            PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } => QueueCheck::Forward,
         }
+    }
+
+    /// A merge waits on no ask of its merger's: its merge line is one, and the merge answers it. A message they have not
+    /// read may say that the PR must not merge.
+    fn passes(&self, item: &Item, _company: &crate::Company<'_>) -> bool {
+        matches!(self, PrArgs::Merge(_)) && !matches!(item, Item::Unread { .. })
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        if matches!(self, PrArgs::Merge { .. }) && place.copy_folder().is_some() {
+        if matches!(self, PrArgs::Merge(_)) && place.copy_folder().is_some() {
             return Err(Refusal::new(
                 "a merge reads the company's own store, never a CO_STORE folder.",
             ));
@@ -788,19 +904,7 @@ impl PrArgs {
         match self {
             PrArgs::Diff(diff) => post.out.print(diff.diff(co, github, cwd)?)?,
             PrArgs::State { url } => post.out.print(co.state(github, &url)?)?,
-            PrArgs::Merge { url, at, read } => {
-                let state = co.state(github, &url)?;
-                post.out.print(&state)?;
-                let request = MergeRequest {
-                    pr: &url,
-                    sha: &at,
-                    read,
-                };
-                let mergeable = co.mergeable(github, request, &state)?;
-                let method = mergeable.method();
-                mergeable.merge(github)?;
-                post.out.print(format_args!("merged {url} at {at} by {method}\n"))?;
-            }
+            PrArgs::Merge(merge) => merge.act(co, post, github)?,
             PrArgs::Link { id, url, head, branch } => {
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
@@ -840,6 +944,8 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
+                let author = co.session.id.clone();
+                post.last_row(co, id.as_str(), &author, &[]);
                 if let Linking::Corrects(before) = linking {
                     let name = |member: &str| task.names.get(member).cloned().unwrap_or_else(|| member.to_owned());
                     let (was, author) = (name(&before), name(task.member_id(&co.session.id)));
@@ -857,14 +963,6 @@ impl PrArgs {
                         format!("the notice to {before}"),
                     );
                 }
-            }
-            PrArgs::Hold { id, url, until } => {
-                let task = co.hold(id.as_str(), &url, &until)?;
-                let then = task
-                    .holds
-                    .get(&url.to_string())
-                    .map_or(until.to_string(), String::clone);
-                post.out.print(format_args!("{url} waits on {then}\n"))?;
             }
             PrArgs::Tag { url, importance, off } => {
                 let task = match off {
@@ -1097,21 +1195,56 @@ impl Post<'_, '_> {
     /// `row`.
     fn taken(&mut self, co: &Company<'_>, task: &Task, row: &Row, taker: &str) -> Result<(), Refusal> {
         let directory = Directory::load(co.store)?;
-        let holding = |role: &str| -> Vec<&str> {
+        let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
+        for member in Post::above(task, &directory, taker) {
+            self.tell(member, text.clone(), Kind::Notice)?;
+        }
+        Ok(())
+    }
+
+    /// The team leads of `task` but `writer`, else its managers, without those who have left.
+    fn above<'t>(task: &'t Task, directory: &Directory, writer: &str) -> Vec<&'t str> {
+        let holding = |role: &str| -> Vec<&'t str> {
             let members = task
                 .members
                 .iter()
-                .filter(|(member, held)| *held == role && *member != taker && !directory.former.contains_key(*member));
+                .filter(|(member, held)| *held == role && *member != writer && !directory.former.contains_key(*member));
             members.map(|(member, _)| member.as_str()).collect()
         };
         let leads = holding(TEAM_LEAD);
-        let to = match leads.is_empty() {
+        match leads.is_empty() {
             true => holding(MANAGER),
             false => leads,
+        }
+    }
+
+    /// Tells the team leads of `id`, else its managers, that `member` has no row left to start, once for its rows: in
+    /// a notice, or in a line of this command's output for a lead who writes. The write before it has landed, so a
+    /// failure is only said.
+    fn last_row(&mut self, co: &mut Company<'_>, id: &str, member: &str, ended: &[String]) {
+        let told = self.tell_last_row(co, id, member, ended);
+        Post::landed(
+            told,
+            format!("the word to the leads of {id} that {member} has no row left"),
+        );
+    }
+
+    fn tell_last_row(&mut self, co: &mut Company<'_>, id: &str, member: &str, ended: &[String]) -> Result<(), Refusal> {
+        let task = co.store.load(id)?;
+        let writer = task.member_of(&co.session).unwrap_or(&co.session.id).to_owned();
+        let leads = matches!(task.members.get(&writer).map(String::as_str), Some(TEAM_LEAD | MANAGER));
+        if leads && writer == member {
+            return Ok(());
+        }
+        let Some(last) = co.last_row(id, member, ended)? else {
+            return Ok(());
         };
-        for member in to {
-            let text = format!("{}: {} took row {}.", task.id, directory.label(taker), row.id());
-            self.tell(member, text, Kind::Notice)?;
+        let text = format!("{id}: {last}");
+        if leads {
+            return self.out.print(format_args!("{text}\n"));
+        }
+        for lead in Post::above(&task, &Directory::load(co.store)?, &writer) {
+            self.tell(lead, text.clone(), Kind::Notice)?;
         }
         Ok(())
     }
@@ -1180,8 +1313,8 @@ impl Post<'_, '_> {
     }
 
     /// Asks each owner of a row the write closed as done for a note and its clean-up, and names the rows free for it:
-    /// in a notice, or in a line of this command's output for the writer.
-    fn rows_ended(&mut self, co: &Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
+    /// in a notice, or in a line of this command's output for the writer. The leads of one left without a row hear it.
+    fn rows_ended(&mut self, co: &mut Company<'_>, id: &str, planned: &Planned) -> Result<(), Refusal> {
         let task = co.store.load(id)?;
         let roster = Roster::of(co.store)?;
         let limits = co.build.limits()?;
@@ -1191,6 +1324,7 @@ impl Post<'_, '_> {
                 true => self.out.print(format_args!("{text}\n"))?,
                 false => self.tell(&ended.member, text, Kind::Notice)?,
             }
+            self.last_row(co, id, &ended.member, &ended.rows);
         }
         Ok(())
     }
@@ -1358,7 +1492,11 @@ impl Written<'_> {
     /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
     /// approvals are in; then prints whom the writer wakes.
     fn round(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<(), Refusal> {
-        let told = match self.send_back(carry)? {
+        let sent_back = self.send_back(carry).or_else(|e| {
+            self.untold(post.out)?;
+            Err(e)
+        });
+        let told = match sent_back? {
             Some((to, text)) => match post.tell(&to, text, Kind::Prompt) {
                 Ok(()) => vec![to],
                 Err(e) => {
@@ -1370,6 +1508,23 @@ impl Written<'_> {
             None => self.tell_leads(carry, post)?,
         };
         self.notify(carry, &told, post.out)
+    }
+
+    /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
+    /// after another verdict, or the developer's own.
+    fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+        let Some(verdict) = self.task.verdicts.last() else {
+            return Ok(());
+        };
+        let writer = self.task.member_id(&verdict.session);
+        let developer = self.task.developer(self.url, &self.roster.fired);
+        if let Some(to) = developer.filter(|to| *to != writer && verdict.body.decision == Decision::Changes) {
+            let label = self.label(to);
+            out.print(format_args!(
+                "{to} ({label}) was not told of your changes: write to it with `co msg send {to} --body-file -`\n"
+            ))?;
+        }
+        Ok(())
     }
 
     /// Once every seat has answered the head, the PR's developer and the prompt naming the PR, the head,
@@ -1512,6 +1667,17 @@ impl Written<'_> {
         Ok(told)
     }
 
+    /// `member`'s name on the task, else its role there, else its staff name, else its id.
+    fn label<'m>(&'m self, member: &'m str) -> &'m str {
+        let labels = [
+            self.task.names.get(member).map(String::as_str),
+            self.task.members.get(member).map(String::as_str),
+            self.roster.by_session(member).map(|staff| staff.name.as_str()),
+        ];
+        let mut named = labels.into_iter().flatten().filter(|label| !label.is_empty());
+        named.next().unwrap_or(member)
+    }
+
     /// Whom the writer wakes with one SendMessage, and the words; the thread is the record. A standing team
     /// lead the turn names is on no task, so its staff name labels it. A PR merged or closed wakes no one. `told` were
     /// messaged already.
@@ -1541,16 +1707,7 @@ impl Written<'_> {
         }
         let short: String = turn.sha.as_deref().unwrap_or_default().chars().take(7).collect();
         for member in wake.into_iter().filter(|member| !told.iter().any(|t| t == member)) {
-            let staff = self.roster.by_session(member).map(|staff| staff.name.as_str());
-            let label = [
-                task.names.get(member).map(String::as_str),
-                task.members.get(member).map(String::as_str),
-                staff,
-            ]
-            .into_iter()
-            .flatten()
-            .find(|label| !label.is_empty())
-            .unwrap_or(member);
+            let label = self.label(member);
             out.print(format_args!(
                 "notify {member} ({label}): your turn: {} at {short}\n",
                 self.thread.display()

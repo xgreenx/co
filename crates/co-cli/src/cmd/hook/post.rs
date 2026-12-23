@@ -3,8 +3,7 @@
 //! working session reads next, so a message reaches a busy session with no wake of its own. A call that finds the
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
 //! nothing, unless that ask left a delivery on its way. A standing member's first call on a `.rs` file also adds the
-//! Rust rules, once a conversation ([`Rules`]). While the curator's intake is live, a Write or Edit of a memory file
-//! sends the file to the curator.
+//! Rust rules, once a conversation ([`Rules`]).
 
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read as _, Write as _};
@@ -17,7 +16,7 @@ use std::time::Duration;
 use clap::Args;
 use co_core::daemon::{Unanswered, ask};
 use co_core::{Home, HookRoom, Refusal, Replace as _};
-use co_memory::{MemoryFile, ToolUseId};
+use co_memory::ToolUseId;
 use co_messages::envelope::{PostAsk, PostRoute, Posted};
 use co_messages::msg::shown::Shown;
 use rustix::fs::{Mode, OFlags};
@@ -29,7 +28,6 @@ use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
 use crate::cmd::hook::rules::{Rules, ToolCall};
-use crate::cmd::memory::intake::Intake;
 use crate::cmd::msg::Desk;
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
@@ -68,15 +66,21 @@ pub(crate) struct PostInput {
 }
 
 /// What Claude Code runs a hook for.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub(crate) enum Event {
+    /// A session starts, resumes, clears or compacts.
+    SessionStart,
+    /// A prompt came in, a person's or a mod's: the text goes beside it.
+    UserPromptSubmit,
+    /// A tool call is about to run.
+    PreToolUse,
     /// A tool returned: the text goes with its result.
     #[default]
     PostToolUse,
     /// A tool call failed: the text goes beside its error.
     PostToolUseFailure,
-    /// A prompt came in, a person's or a mod's: the text goes beside it.
-    UserPromptSubmit,
+    /// A turn would end.
+    Stop,
 }
 
 impl PostInput {
@@ -263,10 +267,8 @@ impl PostHook {
         self.answer(ctx, &text)
     }
 
-    /// Sends a memory file the call wrote to the curator while the intake is live, then prints what to add to the
-    /// prompt or tool result for the hook's input `text`: where the messages the call
-    /// read are when its output went to a
-    /// file, the Rust rules when the conversation is due them and the call touched a `.rs` file, the line of the
+    /// Prints what to add to the prompt or tool result for the hook's input `text`: where the messages the call read
+    /// are when its output went to a file, the Rust rules when the conversation is due them and the call touched a `.rs` file, the line of the
     /// trigger rule it fires, the messages with the line of the rule they fire, then the note the step needs; or
     /// nothing. A part that fails adds nothing, with one line on standard
     /// error, so the hook never holds a prompt or a tool's result.
@@ -277,7 +279,6 @@ impl PostHook {
         // call it does not fit adds no rules and leaves the mark for a later one.
         let call = serde_json::from_str::<ToolCall>(text).ok();
         if let Some(call) = &call {
-            self.memory_file(ctx, call);
             added.extend(call.messages_in_file());
         }
         let placed = serde_json::from_str::<PostInput>(text)
@@ -294,15 +295,21 @@ impl PostHook {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
                 let rules = Rules::of(&home);
+                let lines = Lines::of(&home);
+                // A trigger rule that says the same file speaks in their place.
                 if rules.is_due(&conversation)
+                    && !lines.says(ctx.company.build(), &conversation, &home.rust_rules())
                     && let Some(call) = &call
                 {
                     added.extend(rules.take(&conversation, call));
                 }
-                let lines = Lines::of(&home);
                 let refused = lines.refused(&conversation, text);
                 let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-                added.extend(lines.added(
+                let mut room = HookRoom::hook();
+                for part in &added {
+                    room.take(&format!("{part}{GAP}"));
+                }
+                added.extend(Lines::of(&home).within(room).added(
                     ctx.company.build(),
                     &conversation,
                     &calls,
@@ -353,27 +360,6 @@ impl PostHook {
             Output::of(event, added.join(GAP)).print(ctx)?;
         }
         Ok(ExitCode::SUCCESS)
-    }
-
-    /// Sends the memory file `call` wrote, a Write or Edit of a `.md` file in a Claude
-    /// project's `memory` folder, to the
-    /// curator while the intake is live; a send that fails is said on standard error, as the tool result never waits
-    /// on it.
-    fn memory_file(&self, ctx: &Context<'_>, call: &ToolCall) {
-        let Some(path) = call.written() else {
-            return;
-        };
-        let sent = ctx.company.home().and_then(|home| {
-            let Some(file) = MemoryFile::at(home.path(), path) else {
-                return Ok(None);
-            };
-            let Some(intake) = Intake::live(&ctx.company)? else {
-                return Ok(None);
-            };
-            let who = ctx.company.reader().and_then(|store| ctx.company.caller(store)).ok();
-            intake.memory_file(&file, who).map(Some)
-        });
-        Intake::said("hook post", sent);
     }
 
     /// The messages to add, within `room`; none when nothing is new. The cursor saves the log's

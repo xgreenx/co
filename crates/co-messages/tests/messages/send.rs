@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::slice;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -11,14 +12,14 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{At, Clock, CompanySession, Limit, Never, PullRequestRef, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanySession, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits};
 use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, Merge, MessageId, Record, Sent, Wake};
+use co_messages::messages::record::{Ending, Merge, MergeLine, MessageId, Record, RunNow, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
@@ -115,6 +116,10 @@ struct OpenPrs;
 impl Settlements for OpenPrs {
     fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
         Ok(None)
+    }
+
+    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
+        Ok(RunNow::default())
     }
 }
 
@@ -751,19 +756,25 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
             pr: pr.clone(),
             sha: "abc".to_owned(),
             tested_on: "fed".to_owned(),
+            joint: true,
         }),
     };
     let refused = desk.send_as(&merge(Kind::Notice));
     assert!(refused.is_err(), "a merge line sent as a notice: {refused:?}");
 
     let sent = desk.send_as(&merge(Kind::Ask)).unwrap_or_else(|e| panic!("{e}"));
-    let lines: Vec<(MessageId, String, Option<String>)> = desk.room.read(|mailroom| {
-        mailroom
-            .merge_lines(&pr)
-            .map(|line| (line.id, line.sha.clone(), line.tested_on.clone()))
-            .collect()
-    });
-    assert_eq!(lines, [(sent.id, "abc".to_owned(), Some("fed".to_owned()))]);
+    let line = || desk.room.read(|mailroom| mailroom.merge_line(sent.id).cloned());
+    let lines: Vec<MergeLine> = desk.room.read(|mailroom| mailroom.merge_lines(&pr).cloned().collect());
+    let logged = MergeLine {
+        id: sent.id,
+        by: ME.to_owned(),
+        pr: pr.clone(),
+        sha: "abc".to_owned(),
+        tested_on: Some("fed".to_owned()),
+        joint: true,
+    };
+    assert_eq!(lines, slice::from_ref(&logged));
+    assert_eq!(line(), Some(logged));
     assert!(desk.room.read(|mailroom| mailroom.waits_on(&pr)));
     assert_eq!(desk.room.read(|mailroom| mailroom.waited()), vec![pr.clone()]);
 
@@ -779,6 +790,7 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
     );
     assert!(!desk.room.read(|mailroom| mailroom.waits_on(&pr)));
     assert!(desk.room.read(|mailroom| mailroom.answered(sent.id)));
+    assert_eq!(line(), None, "its pull request merged");
 }
 
 /// `name` never takes `never`.

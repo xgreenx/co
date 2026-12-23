@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
 use co_core::{LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
-use co_github::{Gh, Known};
+use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
 use co_messages::envelope::{
@@ -24,7 +24,7 @@ use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::wait::Wait;
 use co_messages::msg::whoami::Whoami;
-use co_messages::queue::{GateRoute, OpenRoute, ResolveRoute};
+use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_review::company::CompanyError;
@@ -35,6 +35,7 @@ use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_usage::Tally;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
+use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::Prs;
 
 use super::Daemon;
@@ -54,6 +55,8 @@ pub struct Routes<'d> {
     /// The judgements of members' stops.
     hearing: Arc<StoreHearing>,
     limits: Arc<StaffLimits>,
+    /// What the routes have read of GitHub to tell which earlier verdicts count.
+    carry: Arc<KeptCarry>,
 }
 
 impl<'d> Routes<'d> {
@@ -61,10 +64,12 @@ impl<'d> Routes<'d> {
     pub fn of(daemon: &'d Daemon, room: Arc<Room>, staff: Arc<KeptStaff>) -> Result<Routes<'d>, Refusal> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
+        let github = daemon.github();
         Ok(Routes {
             room,
             staff,
-            github: daemon.github(),
+            carry: Arc::new(KeptCarry::new(github.clone(), Known::home(&daemon.home))),
+            github,
             clock,
             hearing: Arc::new(hearing),
             limits: Arc::new(daemon.limits()?),
@@ -147,6 +152,13 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             clock: self.clock.clone(),
         };
+        let nexts = Nexts {
+            store: store.clone(),
+            merge: self.daemon.config.approvals.merge.clone(),
+            github: self.github.clone(),
+            carry: self.carry.clone(),
+            items: Arc::new(reading.clone()),
+        };
         vec![
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(ringing),
@@ -168,7 +180,9 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<UnreadRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<OpenRoute, _>::of(reading, identify)),
+            Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<NextRoute, _>::of(nexts, identify)),
         ]
     }
 
@@ -217,8 +231,7 @@ impl<'d> Routes<'d> {
         };
         let queues = Queues {
             store: store.clone(),
-            github: self.github.clone(),
-            known: Known::home(home),
+            carry: self.carry.clone(),
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));

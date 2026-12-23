@@ -73,12 +73,18 @@ pub struct ToolCall {
     pub error: Option<String>,
 }
 
-/// A tool's input, the fields that can name a file: each absent for a tool that takes none.
+/// A tool's input, the fields that name a file or hold what goes into one: each absent for a tool that takes none.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolInput {
     /// Read, Edit, Write and MultiEdit's file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
+    /// The text Write puts into its file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// The text Edit puts in place of another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_string: Option<String>,
     /// Grep and Glob's folder or file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -248,9 +254,13 @@ impl Rules {
         }
     }
 
-    /// Marks the conversation `claude` due: an empty `0600` file in a `0700` folder, created never through a link.
+    /// Marks the conversation `claude` due: an empty `0600` file in a `0700` folder, created never through a link. A
+    /// home without the skill has no rules, so it marks none.
     pub fn due(&self, claude: &str) -> Result<(), RulesError> {
         let conversation: Conversation = claude.parse().map_err(|_| RulesError::Named(claude.to_owned()))?;
+        if matches!(self.skill.try_exists(), Ok(false)) {
+            return Ok(());
+        }
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -332,11 +342,11 @@ impl Rules {
 }
 
 /// A skill file's text.
-struct Skill(String);
+pub(crate) struct Skill(pub(crate) String);
 
 impl Skill {
     /// The text past its frontmatter, the `---` block that names and describes the skill for a listing.
-    fn body(&self) -> &str {
+    pub(crate) fn body(&self) -> &str {
         self.0
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))

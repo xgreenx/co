@@ -27,7 +27,7 @@ co-core.workspace = true
 co-fidelity.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
-# co-memory: the queue of memories flagged wrong or out of date, the fact store, and the search of `co recall`.
+# co-memory: the search of `co recall`, and the settings of a member's note.
 co-memory.workspace = true
 co-messages.workspace = true
 co-reader.workspace = true

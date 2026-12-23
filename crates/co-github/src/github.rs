@@ -18,12 +18,12 @@ pub mod state;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use co_core::{PrState, PullRequestRef, Repo, Sha};
+use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
@@ -52,6 +52,8 @@ pub trait GitHub {
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
     /// Each PR's state and opener.
     fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>>;
+    /// The base branch of each PR, with its tip.
+    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>>;
     /// How each PR merged or closed.
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>>;
     /// Every path the PR changes at its head, with the old path of each rename.
@@ -83,6 +85,8 @@ pub trait GitHub {
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>>;
+    /// Whether a run waits for a person's approval, who approved or rejected it, and how it ended.
+    fn run_stand(&self, run: &RunRef) -> Result<RunStand>;
     /// The id of each job of a run's latest attempt, which is its check run's.
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>>;
     /// Every attempt at every job of a run.

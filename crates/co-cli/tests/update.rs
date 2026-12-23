@@ -26,14 +26,14 @@ use co_cli::cmd::update::{
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, Unwound, WATCHER};
+use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, RunRef, Sha, SystemClock, Unwound, WATCHER};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
 use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, Sent};
+use co_messages::messages::record::{Ending, RunNow, Sent};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard as Hears, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
@@ -1295,6 +1295,25 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     assert_eq!(checkout.builds(), 1);
 }
 
+/// Break: ask the index for the settings, and the services restart for a change nobody committed.
+#[test]
+fn staged_settings_restart_nothing_until_they_are_committed() {
+    let checkout = Checkout::open();
+    checkout.limit("one");
+    checkout.update(&[]);
+    fs::write(checkout.root.join("build").join("limits.toml"), "two").expect("the limits");
+    checkout.git(&["add", "build/limits.toml"]);
+
+    let ran = checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+
+    checkout.limit("two");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks().len(), 4);
+}
+
 /// Break: restart before the settings are read, and one bad line leaves every member without the daemon.
 #[test]
 fn settings_that_do_not_read_restart_nothing_until_they_do() {
@@ -1622,6 +1641,10 @@ struct OpenPrs;
 impl Settlements for OpenPrs {
     fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
         Ok(None)
+    }
+
+    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
+        Ok(RunNow::default())
     }
 }
 

@@ -249,7 +249,10 @@ fn a_signed_delivery_reaches_the_daemon_as_its_kind_repo_number_and_head() {
     let taken = hook.taken();
     assert_eq!(taken.len(), 1);
     let event = &taken[0];
-    assert_eq!(event.delivery.to_string(), DELIVERY);
+    assert_eq!(
+        event.delivery.as_ref().map(ToString::to_string).as_deref(),
+        Some(DELIVERY)
+    );
     assert_eq!(event.kind, Kind::PullRequest);
     assert_eq!(event.repo.as_str(), "ada/company");
     assert_eq!(event.number, Some(67));
@@ -273,6 +276,34 @@ fn a_check_suite_names_its_commit_and_its_one_pull_request() {
         taken[0].head.as_ref().map(ToString::to_string).as_deref(),
         Some("2688d8a0328d986d3391677e5d50014e0e3b2ef8")
     );
+}
+
+/// A suite's or a run's end is news of CI, and so is a check's as it fails, minutes before its suite may end; nothing
+/// else of theirs is. Break: leave `action` unread, and each start of a job reads the checks.
+#[test]
+fn ci_goes_on_until_a_suite_or_a_run_ends_or_a_check_fails() {
+    for (kind, action, conclusion, going) in [
+        ("check_suite", "completed", r#""success""#, false),
+        ("check_suite", "requested", "null", true),
+        ("workflow_run", "completed", r#""success""#, false),
+        ("workflow_run", "in_progress", "null", true),
+        ("check_run", "completed", r#""failure""#, false),
+        ("check_run", "completed", r#""success""#, true),
+        ("check_run", "created", "null", true),
+    ] {
+        let body = CHECK_SUITE
+            .replacen("completed", action, 1)
+            .replace(r#""check_suite""#, &format!(r#""{kind}""#))
+            .replace(r#""conclusion": "failure""#, &format!(r#""conclusion": {conclusion}"#));
+        let hook = Hook::start();
+        assert_eq!(hook.deliver(kind, &body), Status::Accepted.answer());
+        let taken = hook.taken();
+        assert_eq!(
+            taken.iter().map(|event| event.going).collect::<Vec<_>>(),
+            [going],
+            "{kind} {action}"
+        );
+    }
 }
 
 #[test]
@@ -730,12 +761,13 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
     assert_eq!(*prs.0.lock().expect("an unpoisoned list"), [], "a text is no event");
 
     let event = GitHubEvent {
-        delivery: DELIVERY.parse().expect("a delivery id"),
+        delivery: Some(DELIVERY.parse().expect("a delivery id")),
         kind: Kind::PullRequest,
         repo: "ada/company".parse().expect("a repo"),
         number: Some(9),
         head: None,
         outside: None,
+        going: false,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(*prs.0.lock().expect("an unpoisoned list"), [event]);

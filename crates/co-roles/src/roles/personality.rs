@@ -20,7 +20,7 @@ use co_core::{Command, CommandRunner, Env, Replace as _, RunError, StoreJson, Sy
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha1::{Digest, Sha1};
 use thiserror::Error;
 
@@ -52,9 +52,6 @@ pub enum PersonalityError {
         /// What it said, trimmed, or that it did not answer.
         why: String,
     },
-    /// `gh` comparing the pin with the personality repository's main.
-    #[error("gh api compare: {0}")]
-    Compare(String),
     /// The export folder is a link or a file.
     #[error("{} is a symlink or a file, not the export folder; remove it", .0.display())]
     NotAFolder(PathBuf),
@@ -475,19 +472,6 @@ struct Stamp<'p> {
     paths: &'p [String],
 }
 
-/// How `gh api compare` answers, the fields read.
-#[derive(Deserialize)]
-struct Compare {
-    ahead_by: u64,
-    files: Vec<Changed>,
-}
-
-/// One file a comparison changes.
-#[derive(Deserialize)]
-struct Changed {
-    filename: String,
-}
-
 /// One personality commit: its cache objects and its export. Nothing runs git until a read needs a file the export
 /// does not hold, or a sync finds the export missing.
 #[derive(Debug)]
@@ -634,29 +618,6 @@ impl Personality {
             .find(|&i| ends(lines[i]))
             .unwrap_or(lines.len());
         Ok(format!("{}\n", lines[start..end].join("\n").trim()))
-    }
-
-    /// Commits by which the personality repo's main is ahead of the pin, and the files they change.
-    pub fn behind(&self) -> Result<(u64, Vec<String>), PersonalityError> {
-        let api = format!("repos/{}/compare/{}...main", self.pin.repo, self.pin.commit);
-        let argv = ["gh", "api", &api].map(str::to_owned);
-        let done = System::default()
-            .run(&Command::new(argv, DEADLINE))
-            .map_err(|e| match e {
-                RunError::Timeout { .. } => PersonalityError::Compare(format!("no answer in {} s", DEADLINE.as_secs())),
-                e => PersonalityError::Compare(e.to_string()),
-            })?;
-        if !done.succeeded() {
-            return Err(PersonalityError::Compare(
-                String::from_utf8_lossy(&done.stderr).trim().to_owned(),
-            ));
-        }
-        let compare: Compare =
-            serde_json::from_slice(&done.stdout).map_err(|e| PersonalityError::Compare(e.to_string()))?;
-        Ok((
-            compare.ahead_by,
-            compare.files.into_iter().map(|f| f.filename).collect(),
-        ))
     }
 
     /// The stamp an export at the pin holds, in the layout of Python's `json.dumps`.

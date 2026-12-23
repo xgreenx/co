@@ -72,6 +72,8 @@ pub struct Routing {
     pub next: IndexMap<String, String>,
     /// Whom each topic escalates to.
     pub topic: IndexMap<String, String>,
+    /// Whether a plan's save asks what each row it opens needs from the open rows it waits for.
+    pub ask_waits: bool,
 }
 
 impl Routing {
@@ -141,6 +143,9 @@ impl Routing {
 
 #[derive(Deserialize)]
 pub(crate) struct RoutingFile {
+    /// Off where the file does not hold it.
+    #[serde(default)]
+    ask_waits: bool,
     triage: Triage,
     review: Review,
     escalation: Escalation,
@@ -201,6 +206,7 @@ impl TryFrom<RoutingFile> for Routing {
             rounds: raw.escalation.rounds,
             next: raw.escalation.next,
             topic: raw.escalation.topic,
+            ask_waits: raw.ask_waits,
         })
     }
 }

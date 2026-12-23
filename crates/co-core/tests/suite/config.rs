@@ -55,6 +55,21 @@ impl Rewritten {
     }
 }
 
+/// Break: default to on, or need the line.
+#[test]
+fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
+    let company = Rewritten::new();
+    let asks = || {
+        Config::load(&company.build())
+            .expect("the tables load")
+            .routing
+            .ask_waits
+    };
+    assert!(!asks());
+    company.rewrite("routing.toml", "", "ask_waits = true\n");
+    assert!(asks());
+}
+
 /// Break: let one of the two keys win, and a list somebody edits decides nothing.
 #[test]
 fn a_list_of_roles_reads_under_its_former_key_but_not_under_both() {

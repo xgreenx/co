@@ -5,7 +5,7 @@ use std::fmt;
 
 use co_core::{Home, HookRoom, Repo};
 use co_ledger::notes::{LOG, Notes, Source, Standing};
-use co_memory::{Backend, FactId, Passage, PassageOf, Search, SearchError, SearchFiles, Searcher as _};
+use co_memory::{Backend, Passage, Search, SearchError, SearchFiles, Searcher as _};
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
 
@@ -106,9 +106,9 @@ impl<'k> Known<'k> {
     ) -> Result<Vec<&'n Standing>, SearchError> {
         let passages: Vec<Passage> = seen
             .iter()
-            .zip(0..)
-            .map(|(standing, place)| Passage {
-                of: PassageOf::Fact(FactId(place)),
+            .enumerate()
+            .map(|(number, standing)| Passage {
+                number,
                 text: standing.searched(),
             })
             .collect();
@@ -120,9 +120,7 @@ impl<'k> Known<'k> {
         let search = Search::open(&passages, files, backend)?;
         let found = search.search(&[question.to_owned()], limit)?;
         let places = found.iter().flat_map(|ranked| &ranked.0);
-        Ok(places
-            .filter_map(|scored| seen.get(scored.fact.0 as usize).copied())
-            .collect())
+        Ok(places.filter_map(|scored| seen.get(scored.number).copied()).collect())
     }
 
     /// The topics the member may ask, as a session's start prints them, within one hook's output; empty when there are

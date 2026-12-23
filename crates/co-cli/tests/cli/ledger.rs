@@ -22,7 +22,7 @@ use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
 use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
 use co_ledger::{Day, Signature};
-use co_messages::awaited::{Item, ListRoute, Recommend};
+use co_messages::awaited::{Item, Link, ListRoute, Recommend};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_store::store::Writer;
 use co_store::task::{LoadError, NoCarry};
@@ -671,7 +671,7 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
         n: 3,
         what: "Merge the menu.".to_owned(),
         recommend: Recommend::Yes,
-        link: Some(URL.parse()?),
+        link: Some(Link::PullRequest(URL.parse()?)),
         since: NOW.parse()?,
     };
     desk.mail.listed = Some(vec![item.clone()]);

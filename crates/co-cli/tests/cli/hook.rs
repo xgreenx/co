@@ -1,7 +1,8 @@
 //! `co hook stop`'s check of its input against the conversation the process walk finds, and the Rust rules `co hook
 //! post` adds once to a due conversation's first tool call on a `.rs` file, and `co hook failed`'s line
-//! beside a cut output.
+//! beside a cut output. The settings `co hook settings` prints.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::io::Write as _;
@@ -9,12 +10,69 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
+use clap::Parser as _;
+use co_cli::Cli;
 use co_cli::cmd::hook::failed::LIMIT;
 use co_cli::cmd::hook::post::Conversation;
 use co_cli::cmd::hook::rules::{Heading, Rules, RulesError, ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::hook::{Allowed, StopInput};
-use co_core::Home;
+use co_command::git::GitSettings;
+use co_core::company::CHECKOUT;
+use co_core::{Env, Home};
+use serde::Deserialize;
 use tempfile::TempDir;
+
+/// `.claude/settings.json` as Claude Code reads it.
+#[derive(Deserialize)]
+struct Settings {
+    hooks: BTreeMap<String, Vec<Group>>,
+    env: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    hooks: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    command: String,
+}
+
+/// A session with the printed settings gets the git variables `co shims` wants, and each hook's command is one of
+/// co's, run from the main checkout. Break: misspell a subcommand in the table.
+#[test]
+fn the_printed_settings_call_co_s_own_commands_with_its_git_settings() -> Result<(), Box<dyn Error>> {
+    let out = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["hook", "settings"])
+        .output()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let settings: Settings = serde_json::from_slice(&out.stdout)?;
+    let env = settings
+        .env
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()));
+    assert_eq!(GitSettings::SESSION.first_difference(&Env(env.collect())), None);
+    let events: Vec<&str> = settings.hooks.keys().map(String::as_str).collect();
+    assert_eq!(
+        events,
+        [
+            "PostToolUse",
+            "PostToolUseFailure",
+            "PreToolUse",
+            "SessionStart",
+            "Stop",
+            "UserPromptSubmit"
+        ]
+    );
+    let co = format!("\"$HOME/{CHECKOUT}/bin/co\" ");
+    for hook in settings.hooks.values().flatten().flat_map(|group| &group.hooks) {
+        let args = hook.command.strip_prefix(&co).ok_or(hook.command.as_str())?;
+        let args = args.strip_suffix(" || true").unwrap_or(args);
+        Cli::try_parse_from(["co"].into_iter().chain(args.split(' '))).map_err(|e| format!("{args}: {e}"))?;
+    }
+    Ok(())
+}
 
 fn input(session: Option<&str>) -> StopInput {
     StopInput {
@@ -195,8 +253,8 @@ fn an_unread_skill_keeps_the_mark_and_a_mark_follows_no_link() {
     let desk = Desk::open();
     let rust = read("/w/src/a.rs");
     let skill = Home::at(desk.home.path()).rust_rules();
-    fs::remove_file(&skill).expect("the skill goes");
     desk.rules.due(CONVERSATION).expect("marked");
+    fs::remove_file(&skill).expect("the skill goes");
     assert_eq!(desk.take(&rust), None);
     assert!(desk.is_due(), "the mark stays for a later call");
     fs::write(&skill, SKILL).expect("the skill is back");
@@ -208,6 +266,17 @@ fn an_unread_skill_keeps_the_mark_and_a_mark_follows_no_link() {
     assert!(matches!(desk.rules.due(CONVERSATION), Err(RulesError::Io { .. })));
     assert_eq!(fs::read_to_string(&target).expect("the target"), "kept");
     assert!(matches!(desk.rules.due("../../.ssh/id"), Err(RulesError::Named(_))));
+}
+
+/// A home without the skill marks no conversation, so no call on a `.rs` file warns of it. Break: mark it all the same.
+#[test]
+fn a_home_without_the_skill_marks_no_conversation() {
+    let desk = Desk::open();
+    fs::remove_file(Home::at(desk.home.path()).rust_rules()).expect("the skill goes");
+
+    desk.rules.due(CONVERSATION).expect("nothing to mark");
+
+    assert!(!desk.is_due());
 }
 
 /// A due conversation that reads the skill itself, by Read, by a command or by the Skill tool, takes the mark and

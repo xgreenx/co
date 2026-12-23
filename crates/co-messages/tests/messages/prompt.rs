@@ -1,4 +1,4 @@
-//! `msg.prompt` through its served route: what the inbox-push mod delivers, and the record it leaves for the calling
+//! `msg.prompt` through its served route: what a mod delivers, and the record it leaves for the calling
 //! session in the daemon's memory and state file, a daemon restart included. `msg.post`: what a hook adds to a working
 //! session's tool result, once per session, and that the mod leaves it to that turn. A delivery the conversation's
 //! transcript holds is read, with no command; one the model answered without goes again.

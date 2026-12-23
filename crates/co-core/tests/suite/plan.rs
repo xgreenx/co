@@ -143,3 +143,106 @@ fn a_row_names_a_branch_whole() {
         [true, false, false]
     );
 }
+
+/// Break: read any name in the cell as a wait, though rows that run side by side name each other, a row it goes before
+/// waits for it, and a note in parentheses or the one row it cannot run beside says no order.
+#[test]
+fn a_row_waits_for_the_rows_it_names_beside_it_and_that_do_not_name_it() {
+    let rows = [
+        ("Mark", "any"),
+        ("Runs", "Mark"),
+        ("Bell", "after Mark and Runs"),
+        ("G1", "G2"),
+        ("G2", "G1"),
+        ("First", "before Bell"),
+        ("Alone", "every row but Mark"),
+        ("Free", "any (Mark waits for 501)"),
+        ("Apart", "not with Mark"),
+        ("Marker", "Mar"),
+    ];
+    let table = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n".to_owned();
+    let lines = rows.map(|(id, beside)| format!("| **{id}: work** | dev-1 | a.rs | {beside} | open |\n"));
+    let rows = Plan::from((table + &lines.concat()).as_str()).open_rows();
+    let first = rows.iter().map(|row| (row.id(), row.first_of(&rows)));
+    let waiting: Vec<_> = first.filter(|(_, first)| !first.is_empty()).collect();
+    assert_eq!(waiting, [("Runs", vec!["Mark"]), ("Bell", vec!["Mark", "Runs"])]);
+}
+
+/// Break: read a release's wait, a wait of the files cell or the name, a closed row's name, a row named as running
+/// beside, or a row the plan held open already; stop at a link or a note between two names; take a row for another of
+/// its id.
+#[test]
+fn a_new_or_reopened_row_waits_for_the_open_rows_it_says_it_comes_after() {
+    let header = "| task | owner | files it owns | runs in parallel with | state |\n|---|---|---|---|---|\n";
+    let plan = |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
+    let before = plan(&[
+        "| Core: the types | dev-1 | a.rs | any | open |",
+        "| Held | dev-1 | b.rs | after Core | open |",
+        "| Again | dev-1 | c.rs | after Core | done |",
+        "| Gone | dev-1 | d.rs | any | done |",
+        "| Twin: the first | dev-1 | d.rs | any | open |",
+    ]);
+    let after = plan(&[
+        "| Core: the types | dev-1 | a.rs | any | open |",
+        "| Held | dev-1 | b.rs | after Core, still | open |",
+        "| Again | dev-1 | c.rs | after Core | open |",
+        "| Gone | dev-1 | d.rs | any | done |",
+        "| Api | dev-1 | a.rs | after Core and Again; parallel with Held | open |",
+        "| State | dev-1 | e.rs | any | open (waits on **Core**) |",
+        "| Owner | dev-1, after Core merges | e.rs | any | open |",
+        "| Prose | dev-1 | e.rs | after a day, when Core is in use | open |",
+        "| Linked | dev-1 | e.rs | after Core [7](https://github.com/acme/app/pull/7) and Held | open |",
+        "| Noted | dev-1 | e.rs | after Core (merged) and Held | open |",
+        "| Twin: the first | dev-1 | d.rs | any | open |",
+        "| Twin: the second | dev-1 | d.rs | after Core | open |",
+        "| Closed | dev-1 | e.rs | after Gone | open |",
+        "| Beside | dev-1 | e.rs | parallel with Core | open |",
+        "| Bare | dev-1 | e.rs | Core | open |",
+        "| Turned | dev-1 | e.rs | after Gone, not Core | open |",
+        "| Files | dev-1 | e.rs, after Core | any | open |",
+        "| Named after Core | dev-1 | e.rs | any | open |",
+        "| **R. Release 1.2** | dev-1 | e.rs | after Core | open |",
+        "| Report: the numbers | dev-1 | e.rs | after Core | open |",
+        "| Reporter | dev-1 | e.rs | after Core | open |",
+    ]);
+    let waiting = after.waiting_since(&before);
+    let waiting: Vec<_> = waiting
+        .iter()
+        .map(|(row, first)| (row.id(), first.iter().map(String::as_str).collect::<Vec<_>>().join(" ")))
+        .collect();
+    assert_eq!(
+        waiting,
+        [
+            ("Again", "Core"),
+            ("Api", "Again Core"),
+            ("State", "Core"),
+            ("Owner", "Core"),
+            ("Linked", "Core Held"),
+            ("Noted", "Core Held"),
+            ("Twin", "Core"),
+            ("Reporter", "Core")
+        ]
+        .map(|(row, first)| (row, first.to_owned()))
+    );
+    assert!(after.waiting_since(&after).is_empty());
+}
+
+/// Break: read one name of the column alone, or a cell under `waits for` without the word.
+#[test]
+fn the_rows_that_come_first_stand_under_any_name_of_their_column() {
+    let first = |column: &str, cell: &str| {
+        let text = format!(
+            "| task | owner | {column} | state |\n|---|---|---|---|\n| Core | dev-1 | | open |\n| Api | dev-1 | {cell} | \
+             open |\n"
+        );
+        let waiting = Plan::from(text.as_str()).waiting_since(&Plan::from(""));
+        waiting.into_iter().flat_map(|(_, first)| first).collect::<Vec<_>>()
+    };
+    for column in ["waits for", "after", "starts after"] {
+        assert_eq!(first(column, "Core"), ["Core"], "{column}");
+    }
+    for column in ["runs in parallel with", "parallel with"] {
+        assert_eq!(first(column, "after Core"), ["Core"], "{column}");
+        assert!(first(column, "Core").is_empty(), "{column}");
+    }
+}

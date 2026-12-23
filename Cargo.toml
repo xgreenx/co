@@ -53,7 +53,9 @@ memmap2 = "0.9.12"
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
 nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
 percent-encoding = "2.3.2"
-rand = "0.10.3"
+# rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
+# `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.
+rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 regex = "1.13.2"
 rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }
