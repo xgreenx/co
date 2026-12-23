@@ -55,6 +55,10 @@ dialog.card { max-height: calc(100dvh - 2rem); overflow: auto; color: var(--ink)
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
 .card .head { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
 .card a { color: inherit; }
+.card .ask li { display: list-item; }
+.card .ask li > :first-child { color: inherit; }
+.card .pieces li { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); }
+.card .pieces li > :first-child { color: inherit; }
 
 /* On a phone the card rises from the thumb's side. */
 @media (max-width: 37.5rem) {
