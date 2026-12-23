@@ -96,7 +96,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
    - **The owner's GitHub login,** `login` of `company.toml`: `creator` in `issues.toml`.
    - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`.
-   - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`. Without an App, delete the file: `co` then asks for none of its settings.
+   - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`. Without an App, delete the file: `co` then asks for none of its settings. A member that runs another vendor's program (`harness.toml`) does not start without it.
    - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there.
    - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks.
    - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml` and `projects.toml`; keep the files.
