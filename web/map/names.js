@@ -1,0 +1,84 @@
+// The orbits: a line for each, and its name where the line is seen and nothing lies on it.
+
+import { el } from '../dom.js'
+import { ORBITS } from '../orbits.js'
+import { point } from './places.js'
+import { svg, set } from './svg.js'
+
+/** @import { camera, Point } from './camera.js' */
+/** @import { Places } from './places.js' */
+/** @typedef {{ x: number, y: number, width: number, height: number }} Box from its middle, half as wide and high */
+
+const TURN = Math.PI / 60
+const ROUND = Math.PI / TURN
+const GAP = 8
+/** Up and to the right of the sun. */
+const FIRST = -1.2
+
+/** @param {ReturnType<typeof camera>} view */
+export function names(view) {
+  const lines = svg('g', {})
+  const drawing = svg('svg', { class: 'map-ground', width: 1, height: 1, 'aria-hidden': 'true' }, lines)
+  const layer = el('div', 'map-names')
+  const orbits = [...ORBITS, /** @type {const} */ ([null, 'Not placed yet'])].map(([orbit, words]) => {
+    const line = svg('ellipse', { class: orbit ? 'map-orbit' : 'map-orbit map-unplaced' })
+    const name = el('div', orbit ? 'map-name' : 'map-name quiet')
+    lines.append(line)
+    layer.append(name)
+    return { orbit, words, line, name, ring: 0, angle: FIRST, size: { width: 0, height: 0 } }
+  })
+  let wide = 1
+
+  return {
+    drawing,
+    layer,
+    /** @param {Places} places */
+    update({ at, rings, wide: ratio }) {
+      wide = ratio
+      for (const one of orbits) {
+        one.ring = rings.get(one.orbit) ?? 0
+        set(one.line, { rx: one.ring * wide, ry: one.ring })
+        const count = [...at.values()].filter((place) => place.orbit === one.orbit).length
+        one.name.textContent = count ? `${one.words} · ${count}` : one.words
+        one.name.hidden = false
+        one.size = { width: one.name.offsetWidth / 2, height: one.name.offsetHeight / 2 }
+      }
+    },
+    /**
+     * @param {(Point & { radius: number })[]} round the sun and the planets, on the screen
+     * @param {Box[]} covered what lies over the map
+     */
+    draw(round, covered) {
+      const taken = [...covered]
+      for (const one of orbits) {
+        const { width, height } = one.size
+        /** @param {Point} point */
+        const free = ({ x, y }) =>
+          x > width + GAP &&
+          y > height + GAP &&
+          x < 2 * view.half.x - width - GAP &&
+          y < 2 * view.half.y - height - GAP &&
+          round.every(
+            (other) =>
+              Math.hypot(Math.max(0, Math.abs(other.x - x) - width), Math.max(0, Math.abs(other.y - y) - height)) >
+              other.radius + GAP / 2,
+          ) &&
+          taken.every(
+            (box) => Math.abs(box.x - x) > box.width + width + GAP || Math.abs(box.y - y) > box.height + height + GAP,
+          )
+        const found = turns(one.angle)
+          .map((angle) => ({ angle, ...view.onScreen(point(angle, one.ring, wide)) }))
+          .find(free)
+        one.name.hidden = !found
+        if (!found) continue
+        one.angle = found.angle
+        taken.push({ x: found.x, y: found.y, width, height })
+        one.name.style.transform = `translate(${Math.round(found.x - width)}px, ${Math.round(found.y - height)}px)`
+      }
+    },
+  }
+}
+
+/** Every direction, the nearest first. @param {number} from */
+const turns = (from) =>
+  Array.from({ length: 2 * ROUND }, (_, i) => from + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * TURN)

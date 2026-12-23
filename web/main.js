@@ -2,8 +2,8 @@
 
 import { fill } from './card.js'
 import { clock, el } from './dom.js'
+import { map } from './map/map.js'
 import { priorities } from './priorities.js'
-import { bubbles } from './shapes/bubbles.js'
 import { follow, read } from './source.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
@@ -23,7 +23,7 @@ const AGAIN_MS = 5_000
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
-const shape = bubbles(byId('shape'), open)
+const shape = map(byId('shape'), open)
 const list = waitsPage(byId('waits'))
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
