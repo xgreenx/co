@@ -174,6 +174,7 @@ impl Branch {
             head: commit(*n),
             url: link(*n),
             started: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
+            changed: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
             conclusion: Some(jobs.conclusion()),
             attempt,
         };
