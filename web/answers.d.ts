@@ -90,24 +90,74 @@ export interface Waits {
   blockers: OwnersBlocker[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** How many tasks have a log that cannot be read: more may wait there. */
+  unread: number
 }
 
 /** An item of the owner's list. */
 export interface Item {
   n: number
+  /** Who asks. */
+  by: string | null
   what: string
   recommend: string
   since: string
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** Where its button stands; none for an item that no press ends. */
+  stand?: Stand | null
+}
+
+/** Where a button stands. */
+export type Stand =
+  | ({ is: 'ready' } & Ready)
+  /** Pressed in a list, where it waits for its turn. */
+  | { is: 'listed'; list: number }
+  | { is: 'stopped'; why: string[] }
+  | { is: 'pressed'; at: string; link: string | null }
+  | { is: 'done'; at: string; link: string }
+  | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }
+  /** Pressed, and nothing says what became of it. */
+  | { is: 'unanswered'; at: string; link: string }
+
+/** What can be pressed now. */
+export interface Ready {
+  shown: Shown
+  /** The digest of `shown`: a press on anything that has changed since carries another one. */
+  mark: string
+}
+
+/** All that is read before a press. */
+export interface Shown {
+  /** The button's words. */
+  words: string
+  /** Every part of what the press does. */
+  facts: { name: string; text: string }[]
+  /** What still has to be read, as a red check. */
+  notes: string[]
+  /** The second question, where one press isn't enough. */
+  again: string | null
+}
+
+/** What the page sends. */
+export interface Press {
+  send: 'press'
+  item: number
+  /** The mark of what was read. */
+  mark: string
+  /** Whether the second question had a yes. */
+  again: boolean
 }
 
 /** An open blocker to the owner. */
 export interface OwnersBlocker {
   blocker: { task: string; id: string }
+  /** Who asks. */
+  by: string | null
   what: string
-  recommend: string
+  /** None where its asker recommends none. */
+  recommend: string | null
   since: string
   details?: Details
 }
