@@ -31,7 +31,7 @@ impl Pairs for Env {
     }
 }
 
-/// A folder with a fake gh whose aliases are `mm: pr merge`, a shell alias `sh` and `v: pr view`.
+/// A folder with a fake gh whose aliases are `mm: pr merge`, `m: mm`, a shell alias `sh`, `v: pr view` and `self: self`.
 struct Judge {
     dir: TempDir,
     gh: PathBuf,
@@ -41,7 +41,7 @@ impl Judge {
     fn new() -> Judge {
         let dir = tempfile::tempdir().expect("a folder");
         let gh = dir.path().join("gh");
-        let aliases = r"mm: pr merge\nsh: '!gh pr merge 9'\nv: pr view\n";
+        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\n";
         gh.script(&format!(
             "#!/bin/sh\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
         ))
@@ -87,9 +87,16 @@ fn gh_alias_arguments_fill_as_python_fills_them() {
 /// Judge.test_reads_are_a_list_and_everything_else_writes
 #[test]
 fn reads_are_a_list_and_everything_else_writes() {
-    let reads: [&[&str]; 11] = [
+    let reads: [&[&str]; 18] = [
         &["pr", "view", "9"],
         &["pr", "-R", "o/r", "list"],
+        &["-R", "o/r", "pr", "list"],
+        &["pr", "--repo=o/r", "view", "9"],
+        &["pr", "--help"],
+        &["pr", "--help", "view"],
+        &["api", "--method", "GET", "repos/o/r"],
+        &["api", "--paginate", "repos/o/r"],
+        &["status", "--org", "o"],
         &["issue", "status"],
         &["run", "watch", "1"],
         &["api", "repos/o/r"],
@@ -101,10 +108,10 @@ fn reads_are_a_list_and_everything_else_writes() {
         &["auth", "status"],
     ];
     for args in reads {
-        assert!(GhCall(&words(args)).reads(), "{args:?}");
+        assert!(GhCall::of(&words(args)).expect("a call").reads(), "{args:?}");
     }
-    assert!(GhCall(&words(&["--version"])).reads());
-    let writes: [&[&str]; 16] = [
+    assert!(GhCall::of(&words(&["--version"])).expect("a call").reads());
+    let writes: [&[&str]; 17] = [
         &["pr", "create"],
         &["pr", "edit", "9"],
         &["pr", "close", "9"],
@@ -117,20 +124,21 @@ fn reads_are_a_list_and_everything_else_writes() {
         &["release", "upload", "v1", "f"],
         &["api", "repos/o/r/issues", "-f", "title=x"],
         &["api", "graphql", "-f", "query=x"],
+        &["api", "-t", "-R", "-X", "PUT", "repos/o/r"],
         &["browse"],
         &["pr"],
         &["cache", "delete", "x"],
         &["variable", "set", "X"],
     ];
     for args in writes {
-        assert!(!GhCall(&words(args)).reads(), "{args:?}");
+        assert!(!GhCall::of(&words(args)).expect("a call").reads(), "{args:?}");
     }
 }
 
 /// Judge.test_the_repo_comes_from_the_command_or_the_folder: the repository a write names
 #[test]
 fn the_repo_comes_from_the_command_or_none() {
-    let repo = |args: &[&str], env: &Env| GhCall(&words(args)).repo(env);
+    let repo = |args: &[&str], env: &Env| GhCall::of(&words(args)).expect("a call").repo(env);
     let none = Env::default();
     assert_eq!(
         repo(&["issue", "create", "-R", "Ada/Company", "-t", "x"], &none).as_deref(),
@@ -157,6 +165,11 @@ fn the_repo_comes_from_the_command_or_none() {
         Some("user/repos")
     );
     assert_eq!(repo(&["api", "graphql", "-f", "query=x"], &none), None);
+    assert_eq!(
+        repo(&["api", "-t", "-R", "-X", "PUT", &route], &none).as_deref(),
+        Some(REPO),
+        "gh api has no -R: here it is the template"
+    );
 }
 
 /// Judge.test_a_members_gh_write_runs_with_the_apps_token_for_that_repo: the environment the real gh gets
@@ -208,6 +221,8 @@ fn gh_expands_its_own_commands_aliases_and_extensions() {
     assert_eq!(expand(&["pr", "view"]), Expanded::Args(words(&["pr", "view"])));
     assert_eq!(expand(&["--help"]), Expanded::Args(words(&["--help"])));
     assert_eq!(expand(&["mm", "9"]), Expanded::Args(words(&["pr", "merge", "9"])));
+    assert_eq!(expand(&["m", "9"]), Expanded::Args(words(&["pr", "merge", "9"])));
+    assert_eq!(expand(&["self"]), Expanded::Extension("self".to_owned()));
     assert_eq!(expand(&["sh"]), Expanded::Shell);
     assert_eq!(
         expand(&["copilot-x", "run"]),
