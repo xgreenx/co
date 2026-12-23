@@ -575,6 +575,23 @@ mod approved_ours {
         Ok(())
     }
 
+    /// Break: read the approvals from the store alone, and the parked one stays the lead's to merge.
+    #[test]
+    fn a_parked_one_is_not_listed() -> Outcome {
+        let mut case = Case::new();
+        case.to_merge()?;
+        case.github.states.insert(URL.into(), PrState::Open);
+        for (labels, listed) in [(vec![], 1), (vec!["parked"], 0)] {
+            case.found(
+                SearchKind::Prs,
+                &format!("--author={APP_LOGIN}"),
+                hits([hit(URL, 30.0, 28.0).labelled(&labels)]),
+            );
+            assert_eq!(after(&case, 60)?.approved.len(), listed, "{labels:?}");
+        }
+        Ok(())
+    }
+
     /// test_the_leads_merges_list_oldest_first_with_their_wait
     ///
     /// Breaks: `Approved::listed` newest first, or no hours in the wait, and A, B and C swap or lose their wait.

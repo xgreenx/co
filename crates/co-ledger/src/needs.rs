@@ -294,9 +294,10 @@ impl Needs {
 
         let roster = Roster::of(reads.store)?;
         // A PR of an account the board does not search is asked for by its link.
+        let parked = |pr: &PullRequestRef| ours.get(pr).is_some_and(Item::parked);
         let mut unmerged: Vec<Approved> = Approved::listed(&tasks, &roster)?
             .into_iter()
-            .filter(|done| !waiting.contains(&done.pr) && age(&done.since) >= LEAD)
+            .filter(|done| !waiting.contains(&done.pr) && !parked(&done.pr) && age(&done.since) >= LEAD)
             .collect();
         let listed: Vec<PullRequestRef> = unmerged.iter().map(|done| done.pr.clone()).collect();
         let open = reads.github.pr_states(&listed)?;
