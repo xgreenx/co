@@ -289,6 +289,7 @@ fn a_missing_or_broken_list_is_refused() {
         "unnamed = [\"P-0009\"]",
         "unnamed = [\"http://github.com/acme/shop/pull/70\"]",
         "unnamed = []\nshown = []",
+        "unnamed = []\n[versions]\nrepository = \"acme/deployment\"",
     ] {
         fs::write(folder.path().join("page.toml"), text).expect("the file");
         assert!(matches!(build.unnamed(), Err(ConfigError::Toml { .. })), "{text}");

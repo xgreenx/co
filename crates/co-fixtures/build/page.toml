@@ -1,3 +1,9 @@
 # What the owner's page never shows: a task with every pull request it links, a row of a plan, a pull request, or a
 # decision. A record that names one of them stays out whole.
 unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0005/P-0009"]
+
+# The check whose runs on main report the versions pinned for testnet and mainnet.
+[versions]
+repository = "acme/deployment"
+workflow = "versions.yml"
+artifact = "versions"

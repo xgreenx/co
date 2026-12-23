@@ -35,6 +35,19 @@ const AFTER: &str = r"(?:(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?#?[0-9]+)*";
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageFile {
     pub(crate) unnamed: Vec<Unnamed>,
+    pub(crate) versions: Option<VersionsReport>,
+}
+
+/// Where a repository's own check keeps its report of the versions pinned for testnet and mainnet.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersionsReport {
+    /// The repository.
+    pub repository: Repo,
+    /// The check's workflow file.
+    pub workflow: String,
+    /// The artifact of its runs that holds the report.
+    pub artifact: String,
 }
 
 /// One thing the page never shows, as `page.toml` spells it.
