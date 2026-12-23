@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, At, Decision, PrLinked, PrState, PullRequestRef, Verdict};
+use co_core::{AskedMethod, At, Decision, PrLinked, PrState, PrTagged, PullRequestRef, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, step, verdict_of};
@@ -513,7 +513,8 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
     Ok(())
 }
 
-/// Breaks, each in turn: lift the reviews by any approve; in any task; lift every group; lift those a path asks for.
+/// Breaks, each in turn: lift the reviews by any approve; in any task; lift every group; lift those a path
+/// or a tag asks for, or those alone that equal one of them.
 #[test]
 fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_names_its_task() -> Outcome {
     let every = ["developer", "team-lead"];
@@ -532,11 +533,26 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
     }
     let workflow = [".github/workflows/ci.yaml"];
     let needs = ["developer", "team-lead", "security-auditor"];
-    let desk = Desk::open()?.on_own_checks(vec![&task])?;
+    let mut desk = Desk::open()?.on_own_checks(vec![&task])?;
     desk.write_as("developer", approve(URL, "developer", &needs))?;
     assert_eq!(stops(&desk, None, &workflow)?, lacks("security-auditor"));
-    let desk = desk.with_the_leads_workflows();
-    assert_eq!(stops(&desk, None, &workflow)?, lacks("team-lead, security-auditor"));
+    for roles in [&["architect", "team-lead"][..], &["team-lead"]] {
+        desk = desk.with_workflows_of(roles);
+        assert_eq!(
+            stops(&desk, None, &workflow)?,
+            lacks("team-lead, security-auditor"),
+            "{roles:?}"
+        );
+    }
+    let desk = Desk::open()?.on_own_checks(vec![&task])?;
+    desk.write_as("developer", approve(URL, "developer", &every))?;
+    let tagged = PrTagged {
+        url: URL.to_owned(),
+        importance: "design".to_owned(),
+        groups: vec![vec!["architect".to_owned(), "team-lead".to_owned()]],
+    };
+    desk.write_as("team-lead", tagged)?;
+    assert_eq!(stops(&desk, None, &docs)?, lacks("team-lead"));
     Ok(())
 }
 

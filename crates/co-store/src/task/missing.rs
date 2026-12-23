@@ -43,7 +43,7 @@ impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
     /// The review groups `pr` needs that no approve counted at `sha` meets: those recorded there, else those recorded
     /// where the last approve counted there was given, since a merge of the base records none. None while no approve
     /// counts there or none names a group. Where `own` allows it, the author's approve meets the groups every PR
-    /// needs, but for those a path it changes or a tag names too.
+    /// needs, but for those a path it changes or a tag asks for too.
     pub fn missing<G: GitHub>(
         &mut self,
         pr: &PullRequestRef,
@@ -78,9 +78,11 @@ impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
         let paths = files
             .into_iter()
             .flat_map(|file| iter::once(file.filename).chain(file.previous_filename));
-        let met = own.config.whatever_it_changes(&pr.repo, &paths.collect::<Vec<_>>());
-        let tagged = task.tagged_groups(&url);
-        missing.retain(|group| !met.contains(&group) || tagged.contains(&group));
+        let paths: Vec<String> = paths.collect();
+        let met = own
+            .config
+            .whatever_it_changes(&pr.repo, &paths, &task.tagged_groups(&url));
+        missing.retain(|group| !met.contains(&group));
         Ok(Some(missing))
     }
 }

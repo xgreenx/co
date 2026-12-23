@@ -137,10 +137,10 @@ impl Desk {
         Ok(self)
     }
 
-    /// The same desk where a change of a workflow needs the team lead's approve too.
-    pub(crate) fn with_the_leads_workflows(mut self) -> Desk {
+    /// The same desk where a change of a workflow needs an approve of one of `roles` too.
+    pub(crate) fn with_workflows_of(mut self, roles: &[&str]) -> Desk {
         let security = self.config.routing.importance.entry("security".to_owned()).or_default();
-        security.push(vec!["team-lead".to_owned()]);
+        security.push(roles.iter().map(|role| (*role).to_owned()).collect());
         self
     }
 

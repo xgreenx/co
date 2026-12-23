@@ -55,7 +55,7 @@ pub struct State {
 /// What the approves that count at a PR's head come to.
 #[derive(Clone, Debug, Default)]
 pub struct Approved {
-    /// Each check one of them carries, by its reviewer's role.
+    /// Each check that a role's last verdict there says, where it approves, by the role.
     checks: Vec<(String, String)>,
     /// The review groups the PR needs that none of them meets; none while they do not name what it needs.
     pub missing: Option<Vec<Group>>,
