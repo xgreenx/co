@@ -7,11 +7,15 @@
 #[cfg(feature = "test-helpers")]
 pub mod github;
 #[cfg(feature = "test-helpers")]
+pub mod knowledge;
+#[cfg(feature = "test-helpers")]
 pub mod logs;
 #[cfg(feature = "test-helpers")]
 mod prepared;
 #[cfg(feature = "test-helpers")]
 mod program;
+#[cfg(feature = "test-helpers")]
+pub mod roles;
 #[cfg(feature = "test-helpers")]
 pub mod store;
 #[cfg(feature = "test-helpers")]

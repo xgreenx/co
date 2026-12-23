@@ -7,14 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use co_fixtures::github::Repo as _;
+use co_fixtures::knowledge::{BOOK, LIB};
 use co_fixtures::{Prepared, Suite};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-const LIB: &str = include_str!("../../../co-roles/tests/fixtures/knowledge/lib.rs.txt");
-const BOOK: &str = include_str!("../../../co-roles/tests/fixtures/knowledge/playbook.md");
 /// A record superseding one that does not exist: an error for `check`.
-const SUPERSEDES_UNKNOWN: &str = include_str!("../../../co-roles/tests/fixtures/knowledge/supersedes-unknown.json");
+const SUPERSEDES_UNKNOWN: &str = include_str!("../fixtures/knowledge/supersedes-unknown.json");
 const GATEWAY_BOOK: &str = "# acme/gateway\n\nServes the gateway.\n\n## Style\n\n- **Quiet:** no logs [LT-15].\n";
 const NO_BASE: &str = "`nosuch`: no such ref here, or no commit shared with HEAD";
 

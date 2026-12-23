@@ -5,11 +5,11 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
+use co_fixtures::knowledge::{BOOK, LIB};
 use co_roles::knowledge::{Check, Finding, Level, Outside, Scope, Sentence, Verdict};
 
 use crate::fixture::{
-    BOOK, GATEWAY_BOOK, LIB, LISTENS, OTHER, Opts, Outcome, PAGES, READS, REPO, Repo, RuleLine, World, outside,
-    problems, record,
+    GATEWAY_BOOK, LISTENS, OTHER, Opts, Outcome, PAGES, READS, REPO, Repo, RuleLine, World, outside, problems, record,
 };
 
 #[test]
