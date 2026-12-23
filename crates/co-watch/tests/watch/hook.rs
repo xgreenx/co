@@ -756,9 +756,10 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
     let (arrived, heard) = mpsc::sync_channel(1);
     let caller = Caller { pid: 1, pid_version: 1 };
     let prs = Arc::new(Heard::default());
+    let buttons = Arc::new(Heard::default());
     let route = Arrivals {
         route: Echo,
-        prs: prs.clone(),
+        hears: vec![prs.clone(), buttons.clone()],
         arrived,
     };
     let hand = |ask: Box<RawValue>| {
@@ -790,5 +791,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         change: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
-    assert_eq!(*prs.0.lock().expect("an unpoisoned list"), [event]);
+    for one in [prs, buttons] {
+        assert_eq!(*one.0.lock().expect("an unpoisoned list"), std::slice::from_ref(&event));
+    }
 }

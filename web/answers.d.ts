@@ -381,7 +381,7 @@ export interface Marks {
 
 /**
  * Every route the page asks, with its answer. The page's server answers one only where `Question` in
- * `crates/co-web/src/question.rs` names it too, and has none for `press.ask` yet.
+ * `crates/co-web/src/question.rs` names it too.
  */
 export interface Routes {
   'page.tasks': Tasks
@@ -389,6 +389,7 @@ export interface Routes {
   'page.members': Members
   'page.notes': Notes
   'page.roles': Roles
+  'page.look': PageLook
   'versions.read': Versions
   'msg.traffic': Moves
   'page.day': Day
@@ -408,6 +409,13 @@ export interface Parts {
   missed?: Missed | null
   notes?: Notes | null
   roles?: Roles | null
+  look?: PageLook | null
+}
+
+/** `page.look`: how the page draws the company. The page looks each word up in a list of its own. */
+export interface PageLook {
+  /** The kind of creature the members of a role are, by role. */
+  creatures: Record<string, string>
 }
 
 /** `page.roles`: how each role is set up, in the company's order. */

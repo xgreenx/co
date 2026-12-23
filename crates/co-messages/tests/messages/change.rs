@@ -2,26 +2,30 @@
 
 use std::fs;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use co_core::{Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
+use co_core::company::OWNER;
+use co_core::{At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
 use co_messages::envelope::SentTo;
 use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;
-use co_messages::word::{Changes, Company, NotChanged, PauseNotices, Said, Word, Words};
+use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, PauseNotices, Said, Word, Words};
+use co_store::roster::Roster;
 use co_store::task::{Step, Task, Tasks as _};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::word::Press;
 
-/// A company where every task is open and nothing else is.
-struct Open;
+/// A company where every task is open, with the owner's list and nothing else.
+struct Open(Arc<Room>);
 
 impl Company for Open {
-    fn item(&self, _: u32) -> Option<Item> {
-        None
+    fn item(&self, n: u32) -> Option<Item> {
+        self.0.read(|mailroom| mailroom.items().find(|item| item.n == n))
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -57,12 +61,18 @@ impl Desk {
         };
         let start = AT.parse::<Timestamp>().expect("a moment");
         let mailroom = Mailroom::start(&log.path().join("messages"), &history, start.into()).expect("a mailroom");
+        let room = Arc::new(Room::of(mailroom));
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         Desk {
             tasks,
             task,
-            words: Words::open(log.path(), Arc::new(Open), approvals, Arc::new(Stopped)),
-            room: Arc::new(Room::of(mailroom)),
+            words: Words::open(
+                log.path(),
+                Arc::new(Open(Arc::clone(&room))),
+                approvals,
+                Arc::new(Stopped),
+            ),
+            room,
             _log: log,
         }
     }
@@ -73,12 +83,50 @@ impl Desk {
     }
 
     fn apply(&self, said: &Said) -> Result<Task, NotChanged> {
+        match self.applied(said)? {
+            Applied::Task(task) => Ok(*task),
+            other => panic!("a word about a task: {other:?}"),
+        }
+    }
+
+    /// Says `word` about the builds with the form `form`; whether they go slowly then.
+    fn builds(&self, form: u8, word: Word) -> Result<bool, NotChanged> {
+        match self.applied(&self.words.press("this Mac, Safari", form, word)?)? {
+            Applied::Builds { slow } => Ok(slow),
+            other => panic!("a word about the builds: {other:?}"),
+        }
+    }
+
+    /// Appends `record` to the messages log.
+    fn logs(&self, record: Record) {
+        let logged = self.room.append(|_| Ok::<_, Refusal>((vec![record], ())), |_, ()| ());
+        logged.unwrap_or_else(|_| panic!("a record in the log"));
+    }
+
+    /// Says `word` about item 1 of the list with the form `form`; the item then.
+    fn listed(&self, form: u8, word: Word) -> Result<Item, NotChanged> {
+        match self.applied(&self.words.press("this Mac, Safari", form, word)?)? {
+            Applied::Item(item) => Ok(*item),
+            other => panic!("a word about an item: {other:?}"),
+        }
+    }
+
+    /// What the watcher told the manager, in the order sent.
+    fn told(&self) -> Vec<String> {
+        self.room.read(|mailroom| {
+            let unread = mailroom.inbox("local_manager").unread();
+            unread.into_iter().map(|sent| sent.text.clone()).collect()
+        })
+    }
+
+    fn applied(&self, said: &Said) -> Result<Applied, NotChanged> {
         let changes = Changes {
             store: self.tasks.store(),
             routing: self.tasks.routing(),
+            room: &self.room,
             words: &self.words,
         };
-        changes.apply(said).map(|task| task.expect("a word about a task"))
+        changes.apply(said)
     }
 
     /// Tells the members what `said` did to the task's pause; each notice's text and who got it.
@@ -358,4 +406,113 @@ fn a_pause_and_its_end_are_told_once_and_the_leads_hear_the_free_rows() {
     let moved = say(3, desk.orbit(Orbit::Next));
     desk.apply(&moved).expect("the move");
     assert_eq!(desk.tell(&moved), []);
+}
+
+/// Break: keep it from the log as nothing new, and a file somebody set by hand slows the builds on; or take the word
+/// before the named one for what stood.
+#[test]
+fn a_word_on_the_builds_is_written_once_and_taken_back() {
+    let desk = Desk::open();
+    let quiet = |on| Word::Quiet { on };
+    let log = || Roster::of(desk.tasks.store()).expect("the staff log").quiet;
+
+    assert!(!desk.builds(1, quiet(false)).expect("full speed"));
+    let [first] = log().try_into().expect("one line");
+    assert_eq!(
+        (first.on, first.by.as_str(), first.word),
+        (false, &*OWNER, Some(id("W-0001")))
+    );
+
+    let said = desk.words.press("this Mac, Safari", 2, quiet(true)).expect("a word");
+    for _ in 0..2 {
+        assert_eq!(desk.applied(&said).expect("slowly"), Applied::Builds { slow: true });
+    }
+    assert_eq!(log().len(), 2);
+
+    assert!(!desk.builds(3, undo("W-0002")).expect("taken back"));
+    let refused = desk.builds(4, undo("W-0002")).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0003) changed it after W-0002"),
+        "{refused}"
+    );
+}
+
+/// Break: write the older word, and the builds go slowly though the owner said full speed after it.
+#[test]
+fn a_word_on_the_builds_that_comes_after_a_newer_one_is_refused() {
+    let desk = Desk::open();
+    let quiet = |on| Word::Quiet { on };
+    let late = desk.words.press("this Mac, Safari", 1, quiet(true)).expect("a word");
+    assert!(!desk.builds(2, quiet(false)).expect("full speed"));
+
+    let refused = desk.applied(&late).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        "{refused}"
+    );
+}
+
+/// Break: leave the time out of the item's reading, and nothing leaves the list; count the time into its mark, and an
+/// item that comes back unchanged reads as changed; take a word back to the list as it is now, and an item put off
+/// twice comes back too early; or write a word that comes after a newer one.
+#[test]
+fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
+    let desk = Desk::open();
+    desk.logs(Record::Awaited(Awaited {
+        n: 1,
+        by: "local_manager".to_owned(),
+        at: at(0),
+        what: "Pick a colour.".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        run: None,
+        details: None,
+        button: None,
+    }));
+    let stands = || {
+        let item = desk.room.read(|mailroom| mailroom.items().next());
+        item.expect("item 1")
+    };
+    let mark = stands().mark().expect("a mark");
+    let later = |hours| Word::Later {
+        item: 1,
+        until: at(hours),
+    };
+
+    let said = desk.words.press("this Mac, Safari", 1, later(2)).expect("a word");
+    for _ in 0..2 {
+        desk.applied(&said).expect("put off");
+    }
+    let away = stands();
+    assert_eq!(away.until, Some(at(2)));
+    assert!(!away.waits(at(1).into()));
+    assert!(away.waits(at(2).into()));
+    assert_eq!(away.mark().expect("a mark"), mark);
+    assert_eq!(desk.told().len(), 1, "the same word again tells nobody");
+
+    assert_eq!(desk.listed(2, later(5)).expect("put off").until, Some(at(5)));
+    let refused = desk.listed(3, undo("W-0001")).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        "{refused}"
+    );
+    assert_eq!(desk.listed(4, undo("W-0002")).expect("taken back").until, Some(at(2)));
+
+    let late = desk.words.press("this Mac, Safari", 6, later(3)).expect("a word");
+    assert_eq!(desk.listed(7, later(4)).expect("put off").until, Some(at(4)));
+    let refused = desk.applied(&late).expect_err("a refusal");
+    assert!(refused.to_string().contains("changed it after"), "{refused}");
+
+    desk.logs(Record::AwaitedDone(AwaitedDone {
+        n: 1,
+        at: at(1),
+        ending: Ending::Closed,
+    }));
+    let refused = desk.listed(5, undo("W-0001")).expect_err("a refusal");
+    assert!(matches!(refused, NotChanged::Word(NotSaid::Gone(_))), "{refused}");
+}
+
+/// `hours` after [`AT`].
+fn at(hours: u64) -> At {
+    AT.parse::<At>().expect("a moment") + Duration::from_secs(3600 * hours)
 }

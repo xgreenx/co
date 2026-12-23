@@ -3,7 +3,7 @@
 use std::fs;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Build, Meaning, PrState, PullRequestRef};
+use co_core::{Build, Meaning, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, RollupState};
@@ -11,7 +11,7 @@ use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Shown};
 
 use crate::fixture::{Desk, Outcome, approve};
-use crate::merge::{github, with};
+use crate::merge::{MainMerge, OLD, github, with};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
 fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
@@ -92,6 +92,34 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     let shown = desk.ready(&running, &act)?;
     assert!(fact(&shown, "Approved by").is_some(), "{shown:?}");
     assert_eq!(shown.notes, ["checks still running"]);
+    Ok(())
+}
+
+/// An approve counts here as it does for the merge command. Breaks: name those at the head alone, and the owner reads that
+/// nobody approved what a merge of `main` carried on; or count one given on another base, and nothing tells of a review
+/// that the command would miss.
+#[test]
+fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
+    for (sha, on_base, by, notes) in [
+        (OLD, true, Some("dry-team-lead"), &[][..]),
+        (HEAD, false, None, &["No reviewer approved this commit."]),
+    ] {
+        let desk = Desk::open()?;
+        let given = Verdict {
+            sha: Some(sha.to_owned()),
+            ..approve(URL, "team-lead", &["team-lead"])
+        };
+        desk.write_as("team-lead", given)?;
+        let mut co = desk.co("manager");
+        co.carry = Box::new(MainMerge { on_base });
+        let buttons = co.build.buttons()?;
+        let look = co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?)?;
+        let Some(Look::Ready(shown)) = look else {
+            return Err(format!("{look:?}").into());
+        };
+        assert_eq!(shown.notes, notes);
+        assert_eq!(fact(&shown, "Approved by"), by);
+    }
     Ok(())
 }
 

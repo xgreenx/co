@@ -73,3 +73,20 @@ test('a browser that is taken out sees the door at its next question', async ({ 
   company.move('store')
   await expect(page.getByRole('button', { name: 'Ask for a code' })).toBeVisible()
 })
+
+// Break: load the page anew instead, and a browser that lost its pass for presses never gets another.
+test('a browser without its pass for presses is let in anew', async ({ company, page }) => {
+  company.door = (step) =>
+    step === 'knock' ? CODE : { is: 'in', name: 'Safari at home', press: company.pass }
+  await company.open()
+  await page.evaluate(async () => {
+    localStorage.removeItem('press')
+    const { press } = await import('/source.js' as string)
+    await press({ item: 1, mark: 'a', again: false }).catch(() => {})
+  })
+  await page.getByRole('button', { name: 'Ask for a code' }).click()
+  await expect(page.getByRole('navigation', { name: 'Views' })).toBeVisible()
+  expect(company.sent).toEqual([])
+  expect(new URL(page.url()).pathname).toBe('/')
+  expect(await page.evaluate(() => localStorage.getItem('press'))).toBe(company.pass)
+})
