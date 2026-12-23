@@ -63,7 +63,7 @@ pub enum PinError {
 struct Checks {
     /// Its file.
     path: &'static str,
-    /// Its job that passes when every other one did, so it fails too where a job got no machine.
+    /// Its job that passes when the tests did. macOS skips it where no job got a machine.
     gate: &'static str,
 }
 
@@ -162,19 +162,20 @@ impl Pin {
     /// What `checks` say of this commit's files, from the newest of their `runs` on main back: the first that passed or
     /// has a red job tells.
     fn outcome(&self, checks: &Checks, runs: &[ActionsRun], github: &dyn GitHub) -> Result<Outcome, GitHubError> {
-        let own = checks.among(runs, self);
-        for run in &own {
+        let mut newest = None;
+        for run in checks.among(runs, self) {
             let attempts = github.job_attempts(&self.repo, run.id)?;
             if let Some(job) = checks.red(&attempts) {
                 return Ok(Outcome::Red(job.to_owned()));
             }
-            if checks.passed(run, &attempts) {
+            if checks.gate_ended(run, &attempts, &Conclusion::Success) {
                 return Ok(Outcome::Passed);
             }
+            // The run itself may end as a success with nothing tested.
+            let untested = run.completed() && checks.gate_ended(run, &attempts, &Conclusion::Skipped);
+            newest.get_or_insert_with(|| if untested { "no machine".to_owned() } else { run.state() });
         }
-        Ok(Outcome::Open(
-            own.first().map_or_else(|| "none".to_owned(), |run| run.state()),
-        ))
+        Ok(Outcome::Open(newest.unwrap_or_else(|| "none".to_owned())))
     }
 }
 
@@ -190,12 +191,12 @@ impl Checks {
         found
     }
 
-    /// Whether the gate passed in the newest attempt of `run`. The run's own conclusion does not tell: GitHub ends it as
-    /// cancelled where one job got no machine, though another try at that job passed.
-    fn passed(&self, run: &ActionsRun, attempts: &[JobAttempt]) -> bool {
-        attempts.iter().any(|job| {
-            job.name == self.gate && job.attempt == run.attempt && job.conclusion == Some(Conclusion::Success)
-        })
+    /// Whether the gate ended as `how` in the newest attempt of `run`. The run's own conclusion does not tell: GitHub
+    /// ends it as cancelled where one job got no machine, though another try at that job passed.
+    fn gate_ended(&self, run: &ActionsRun, attempts: &[JobAttempt], how: &Conclusion) -> bool {
+        attempts
+            .iter()
+            .any(|job| job.name == self.gate && job.attempt == run.attempt && job.conclusion.as_ref() == Some(how))
     }
 
     /// A job that failed: one whose last ended attempt on a machine neither passed nor was skipped. A later attempt
