@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
+use crate::entry::What;
 use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refusal, Repo, RunError, Sha, System};
 
 /// How long git has for each step.
@@ -45,6 +46,21 @@ pub enum TreeError {
 impl From<TreeError> for Refusal {
     fn from(error: TreeError) -> Refusal {
         Refusal::new(error.to_string())
+    }
+}
+
+impl What {
+    /// The commit whose files these are; none when some are not committed.
+    pub fn committed(&self) -> Result<Option<&Sha>, TreeError> {
+        let (Some(commit), Some(tree)) = (&self.commit, &self.tree) else {
+            return Ok(None);
+        };
+        let of = Files::git(
+            &self.clone,
+            None,
+            &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+        )?;
+        Ok((of.trim() == tree.as_str()).then_some(commit))
     }
 }
 

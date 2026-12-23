@@ -148,6 +148,23 @@ impl GitHubError {
     }
 }
 
+impl GitHubError {
+    /// Whether GitHub does not show what was asked, or does not know the login that asked: it says neither which of
+    /// the two, nor whether another login would see it.
+    pub(crate) fn hidden(&self) -> bool {
+        matches!(self, Self::Failed { stderr, .. } if ["(HTTP 401)", "(HTTP 404)"].iter().any(|no| stderr.contains(no)))
+    }
+
+    /// Whether a rate limit is used up, as GitHub said just now or a moment ago.
+    pub(crate) fn limited(&self) -> bool {
+        match self {
+            Self::Failed { stderr, .. } => stderr.contains("rate limit"),
+            Self::Paused { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 impl From<GitHubError> for Refusal {
     fn from(error: GitHubError) -> Refusal {
         Refusal::new(error.to_string())

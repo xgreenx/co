@@ -6,6 +6,7 @@ import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { question } from './question.js'
 import { askList, follow, lately, press, pressList, read } from './source.js'
+import { arrive, leave, readTo } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -18,7 +19,11 @@ const PARTS = /** @type {const} */ ([
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
+  ['look', 'page.look', []],
 ])
+/** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
+const PACE_MS = 10_000
+const BEHIND_MS = 60_000
 /** So far back a shape that shows the members asks for what happened: nothing older is played. */
 const DAY_MS = 60_000
 /** The wait after a lost connection, which nothing announces the end of. */
@@ -62,6 +67,7 @@ const VIEWS = /** @type {const} */ ([
   ['priorities', 'to-priorities'],
   ['ring', 'to-ring'],
   ['versions', 'to-versions'],
+  ['missed', 'to-missed'],
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
 ])
@@ -74,6 +80,8 @@ const LATER = {
   priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
+  missed: async (place) =>
+    (await import('./missed.js')).missed(place, open, () => since, () => void readMissed()),
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place),
 }
@@ -103,6 +111,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** When the visit before this one ended. @type {string | undefined} */
+let since
 /** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
 let day
 /** @type {string | undefined} */
@@ -208,6 +218,7 @@ function drawView() {
   void load(view)
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
+  if (view === 'missed' && parts.missed) readTo(parts.missed.next ?? parts.missed.until)
 }
 
 function drawCard() {
@@ -244,9 +255,10 @@ card.addEventListener('cancel', (event) => {
 })
 card.addEventListener('click', (event) => event.target === card && close())
 addEventListener('popstate', () => {
+  const before = view
   drawView()
   drawRole()
-  readOpened()
+  readOpened(view !== before)
   drawCard()
   const key = named()
   if (key) list.show(key)
@@ -266,7 +278,9 @@ async function take(part, route, signal) {
     if (mine <= old) return take(part, route, signal)
     old = mine
   }
-  parts = { ...parts, [part]: answer }
+  // An equal answer leaves the long text, and what is marked in it, as it is.
+  const same = part === 'roles' && JSON.stringify(answer) === JSON.stringify(parts.roles)
+  if (!same) parts = { ...parts, [part]: answer }
   draw()
   if (part === 'traffic') play()
 }
@@ -296,40 +310,106 @@ async function takeDay(signal, moved = true) {
 }
 
 /**
- * Reads what is asked for only when its view is open. The roles are long and change seldom, so one answer stays until
- * the page is opened anew.
+ * Reads what is asked for only when its view is open. The roles are long, so they are read when their view opens and
+ * when the staff has changed since.
+ * @param {boolean} [opens]
  */
-function readOpened() {
+function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
-  if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+  if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
+  if (view === 'missed' && !parts.missed) void readMissed()
 }
 
-/** The last ask beside the others. @type {AbortController | undefined} */
+/** The newest marks, whose parts may still be on their way. @type {Marks | undefined} */
+let told
+/** The staff's mark when the roles were last asked. @type {Marks['staff'] | undefined} */
+let staffAsked
+/** The ask under way beside the others. @type {{ part: keyof Parts, stop: AbortController, signal: AbortSignal } | undefined} */
 let asked
 
 /**
  * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
- * view asks along with the others, and the daemon keeps its answer.
+ * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
  * @param {string} route
  */
 function readBeside(part, route) {
-  asked?.abort()
-  if (!running) return
-  asked = new AbortController()
-  take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
+  if (!running || (asked?.part === part && !asked.signal.aborted)) return
+  asked?.stop.abort()
+  const stop = new AbortController()
+  const mine = { part, stop, signal: AbortSignal.any([stop.signal, running.signal]) }
+  const then = told
+  asked = mine
+  if (part === 'roles') staffAsked = told?.staff
+  take(part, route, mine.signal)
+    .catch(() => {})
+    .finally(() => {
+      if (asked !== mine) return
+      asked = undefined
+      // What a mark told of while the answer was on its way may not be in it.
+      if (told !== then) readOpened()
+    })
+}
+
+/** When the tasks were last read for a change, and whether they changed since. */
+let paced = -Infinity
+let late = false
+/** Ends the wait of late tasks early. @type {AbortController | undefined} */
+let rest
+
+const left = () => Math.max(0, paced + (document.hasFocus() ? PACE_MS : BEHIND_MS) - performance.now())
+addEventListener('focus', () => rest?.abort())
+
+/** The next marks; those held once more when late tasks may be read. @param {AbortSignal} signal */
+async function moves(signal) {
+  if (!late || !marks) return follow(marks, signal)
+  const over = new AbortController()
+  rest = over
+  const timer = setTimeout(() => over.abort(), left())
+  try {
+    return await follow(marks, AbortSignal.any([signal, over.signal]))
+  } catch (error) {
+    if (signal.aborted || !over.signal.aborted) throw error
+    return marks
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** The reading of what the owner missed that is on its way. @type {AbortController | undefined} */
+let missing
+
+/** Reads what happened since the last visit, up to now. */
+async function readMissed() {
+  if (missing || !running || !since) return
+  const mine = (missing = new AbortController())
+  const signal = AbortSignal.any([mine.signal, running.signal])
+  try {
+    const { happened } = await import('./missed.js')
+    const answer = await happened(since, signal).catch(() => null)
+    signal.throwIfAborted()
+    parts = { ...parts, missed: answer }
+    draw()
+  } catch {
+    // The next move asks again.
+  } finally {
+    if (missing === mine) missing = undefined
+  }
 }
 
 /** @param {AbortSignal} signal */
 async function live(signal) {
   while (!signal.aborted) {
     try {
-      const next = await follow(marks, signal)
+      const next = await moves(signal)
       const held = marks
+      told = next
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
-        asked?.abort()
+        asked?.stop.abort()
+        missing?.abort()
+        missing = undefined
         asking?.abort()
         old = began
         parts = {}
@@ -341,9 +421,13 @@ async function live(signal) {
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
+      const changed = !!parts.tasks && (late || moved.some(([part]) => part === 'tasks'))
+      late = changed && left() > 0
+      if (changed && !late) paced = performance.now()
+      const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
       readOpened()
       await Promise.all([
-        ...moved.map(([part, route]) => take(part, route, signal)),
+        ...now.map(([part, route]) => take(part, route, signal)),
         takeDay(signal, marks?.store !== next.store),
       ])
       marks = next
@@ -361,7 +445,13 @@ let running
 function visible() {
   running?.abort()
   running = undefined
-  if (document.hidden) return
+  missing = undefined
+  if (document.hidden) return leave()
+  const from = arrive()
+  if (from !== since) {
+    since = from
+    parts = { ...parts, missed: undefined }
+  }
   running = new AbortController()
   void live(running.signal)
 }

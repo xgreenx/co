@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route, Unanswered};
@@ -21,6 +22,7 @@ use serde::de::DeserializeOwned;
 
 use crate::copies::Copies;
 use crate::follow::Follower;
+use crate::text::Text;
 
 /// How long the daemon has for one answer.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
@@ -99,13 +101,22 @@ impl Question {
     }
 
     /// The daemon's answer as JSON to the ask that `query` holds, the text behind the address's `?`.
-    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, shared: &Shared) -> Result<String, NoAnswer> {
-        let read = || self.read(Fields::read(query)?, daemon, &shared.follower);
+    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, shared: &Shared) -> Result<Arc<Text>, NoAnswer> {
+        let read = || {
+            let json = self.read(Fields::read(query)?, daemon, &shared.follower)?;
+            Ok(Arc::new(Text::from(json)))
+        };
         match self {
             // What is read before a press is read anew: a copy could carry the mark that a press was just refused for.
             Question::Follow | Question::ReadList => read(),
             _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
         }
+    }
+
+    /// Whether its answer goes out packed. The length of a packed answer tells whether what somebody outside wrote stands
+    /// in it twice, so an answer that also holds a secret never joins these.
+    pub(crate) fn packs(self) -> bool {
+        matches!(self, Question::Tasks)
     }
 
     fn read(self, fields: Fields, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
