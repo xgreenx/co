@@ -9,11 +9,11 @@ import { waits as waitsPage } from './waits.js'
 
 /** @import { Marks, Parts } from './answers.js' */
 
-/** Each part, its route and the mark that moves with it; the first is read first. */
+/** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
-  ['waits', 'page.waits', 'waits'],
-  ['tasks', 'page.tasks', 'store'],
-  ['members', 'page.members', 'staff'],
+  ['waits', 'page.waits', ['waits']],
+  ['tasks', 'page.tasks', ['store', 'prs']],
+  ['members', 'page.members', ['staff']],
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
@@ -75,7 +75,7 @@ function drawCard() {
   const focused = card.contains(document.activeElement) && document.activeElement !== card
   fill(card, task, parts, close)
   if (!card.open) card.showModal()
-  else if (focused) card.querySelector('button')?.focus()
+  else if (focused) card.querySelector('button')?.focus({ preventScroll: true })
 }
 
 /** @param {string} task */
@@ -115,7 +115,9 @@ async function live(signal) {
         marks = undefined
         draw()
       }
-      const moved = PARTS.filter(([part, , mark]) => parts[part] == null || marks?.[mark] !== next[mark])
+      const moved = PARTS.filter(
+        ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
+      )
       await Promise.all(
         moved.map(async ([part, route]) => {
           const answer = await read(route, signal).catch(() => null)

@@ -22,12 +22,16 @@ export function level(share) {
   return (1 - low) / 2
 }
 
-/** @param {Task} task */
-function tone(task) {
+/**
+ * @param {Task} task
+ * @param {number} asks how many of it wait on the owner
+ */
+function tone(task, asks) {
   if (!task.filled) return 'pending'
   if (task.filled.done >= task.filled.all) return 'idle'
-  if (!task.rows.some((row) => row.owners.length)) return 'stale'
-  return task.step === 'review' ? 'review' : 'work'
+  if (task.prs.some((pr) => pr.move === 'reviewers')) return 'review'
+  const stands = !asks && !task.prs.length && !task.rows.some((row) => row.owners.length)
+  return stands ? 'stale' : 'work'
 }
 
 /**
@@ -78,7 +82,7 @@ export function bubbles(place, open) {
         const on = [...new Set(task.rows.flatMap((row) => row.owners))]
         const share = task.filled && task.filled.all ? task.filled.done / task.filled.all : undefined
 
-        button.className = `bubble ${tone(task)}`
+        button.className = `bubble ${tone(task, asks)}`
         button.style.setProperty('--full', level(share ?? 0).toFixed(3))
         percent.hidden = share === undefined
         percent.replaceChildren(`${Math.floor((share ?? 0) * 100)}`, el('small', '', '%'))

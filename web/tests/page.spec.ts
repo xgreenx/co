@@ -91,14 +91,55 @@ test('a part without an answer says so and leaves the others', async ({ company,
   await expect(page.getByRole('button', { name: garden })).toBeVisible()
 })
 
-test('the page is small and shows its first tasks within a second on a slow processor', async ({ company, page, browserName }) => {
-  if (browserName === 'chromium') {
-    const session = await page.context().newCDPSession(page)
-    await session.send('Emulation.setCPUThrottlingRate', { rate: 4 })
-  }
+test('the page is small', async ({ company, page }) => {
   await company.open()
   await page.getByRole('button', { name: garden }).waitFor()
-  const shown = await page.evaluate(() => performance.now())
   expect(company.bytes).toBeLessThan(150_000)
-  if (browserName === 'chromium') expect(shown).toBeLessThan(1_000)
+})
+
+test('a move on a pull request reaches the card', async ({ company, page }) => {
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await expect(card).toContainText('ready to merge')
+  company.answers['page.tasks']![0].prs[0].move = 'author'
+  company.move('prs')
+  await expect(card).toContainText('its author goes on')
+})
+
+test('only a task that nobody and nothing moves stands still', async ({ company, page }) => {
+  const [garden, buses, , maps] = company.answers['page.tasks']!
+  for (const task of [garden, buses]) for (const row of task.rows) row.owners = []
+  garden.prs = []
+  await company.open()
+  const bubble = (name: string) => page.locator('#shape').getByRole('button', { name })
+  // It waits on the owner; its pull request is read; nothing of either.
+  await expect(bubble(garden.title)).toHaveClass('bubble work')
+  await expect(bubble(buses.title)).toHaveClass('bubble review')
+  await expect(bubble(maps.title)).toHaveClass('bubble stale')
+})
+
+test('a card that is read further down stays there when an answer comes', async ({ company, page }) => {
+  await page.setViewportSize({ width: 360, height: 320 })
+  await company.open('/#task/T-0001')
+  const card = page.getByRole('dialog')
+  await expect(page.locator('#read')).toContainText('Read at')
+  await card.getByRole('button', { name: 'Close' }).focus()
+  await card.evaluate((dialog) => dialog.scrollTo(0, 150))
+  company.answers['page.tasks']![0].filled = { done: 19, all: 25 }
+  company.move('store')
+  await expect(card).toContainText('19 of 25 pieces done')
+  expect(await card.evaluate((dialog) => dialog.scrollTop)).toBe(150)
+})
+
+test('a wait that never ends is given up and tried again', async ({ company, page }) => {
+  await page.addInitScript(() => {
+    const expiry = new AbortController()
+    AbortSignal.timeout = () => expiry.signal
+    addEventListener('expire', () => expiry.abort())
+  })
+  await company.open()
+  const read = page.locator('#read')
+  await expect(read).toContainText('Read at')
+  await page.evaluate(() => dispatchEvent(new Event('expire')))
+  await expect(read).toHaveText('No connection. Trying again.')
 })

@@ -1,5 +1,8 @@
 // The only file that asks for data.
 
+/** The server ends its wait after 60 s; a longer one hangs on a network that is gone. */
+const LONGEST_WAIT_MS = 75_000
+
 /** @import { Marks } from './answers.js' */
 
 /**
@@ -21,5 +24,5 @@ export async function read(route, signal) {
  */
 export function follow(held, signal) {
   const query = held ? `?${new URLSearchParams(Object.entries(held).map(([k, v]) => [k, `${v}`]))}` : ''
-  return read(`page.follow${query}`, signal)
+  return read(`page.follow${query}`, AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]))
 }

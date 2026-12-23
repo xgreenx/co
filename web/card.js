@@ -5,6 +5,9 @@ import { waiting, whole } from './waiting.js'
 
 /** @import { Member, Parts, Task } from './answers.js' */
 
+/** Who moves next on a pull request, in words. */
+const MOVES = { author: 'its author goes on', reviewers: 'under review', merge: 'ready to merge' }
+
 /**
  * @param {string} name
  * @param {Task} task
@@ -63,7 +66,7 @@ export function fill(card, task, all, close) {
     parts.push(el('h3', '', 'On it, and what each did last'), el('ul', '', ...lines))
   }
   if (task.prs.length) {
-    const lines = task.prs.map((pr) => el('p', '', prLink(pr), el('span', 'quiet', ` ${pr.move}`)))
+    const lines = task.prs.map((pr) => el('p', '', prLink(pr), el('span', 'quiet', ` ${MOVES[pr.move]}`)))
     parts.push(el('h3', '', 'Pull requests'), ...lines)
   }
   card.replaceChildren(...parts)
