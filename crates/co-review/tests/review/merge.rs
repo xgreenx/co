@@ -499,7 +499,7 @@ impl Unsettled {
     /// The link of the second PR.
     const OTHER: &str = pr!(10);
 
-    /// GitHub knows of neither PR whether it merges for its first `reads` answers, then of both.
+    /// GitHub knows whether PR 9 merges only after its first `reads` answers, and of the second PR after two.
     fn open(reads: usize) -> Outcome<Unsettled> {
         let desk = Desk::open()?;
         desk.write_as(
@@ -521,9 +521,13 @@ impl Unsettled {
             status: MergeStatus::Unknown,
             ..merge.clone()
         };
-        github.merge_state.insert(Self::OTHER.to_owned(), merge);
+        github.merge_state.insert(Self::OTHER.to_owned(), merge.clone());
         let first = BTreeMap::from([(URL.to_owned(), unknown.clone()), (Self::OTHER.to_owned(), unknown)]);
-        github.merge_states_first = Mutex::new(vec![first; reads].into());
+        let mut firsts = vec![first; reads];
+        for asked in firsts.iter_mut().skip(2) {
+            asked.insert(Self::OTHER.to_owned(), merge.clone());
+        }
+        github.merge_states_first = Mutex::new(firsts.into());
         Ok(Unsettled { desk, github })
     }
 
@@ -546,11 +550,11 @@ impl Unsettled {
     }
 }
 
-/// Break: ask GitHub once, and both are refused.
+/// Break: ask GitHub once, or until it knows of any PR, and PR 9 is refused.
 #[test]
 fn prs_github_works_out_merge_once_it_answers() -> Outcome {
-    // The two first reads, and the first ask after them.
-    assert_eq!(Unsettled::open(3)?.refusals()?, [None, None]);
+    // The two first reads, and both asks after them.
+    assert_eq!(Unsettled::open(4)?.refusals()?, [None, None]);
     Ok(())
 }
 
