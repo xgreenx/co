@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs::{self, DirEntry};
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::Mutex;
 use std::time::Duration;
 use std::{io, iter};
@@ -17,13 +18,13 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, MergedBelowRaw, SettledRaw, StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState,
+    Merged, Note, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::rest::{
     self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
@@ -372,6 +373,11 @@ impl GitHub for Gh {
             .api
             .list(&format!("repos/{}/pulls/{}/commits?per_page=100", pr.repo, pr.number))?;
         Ok(commits.into_iter().map(|commit| commit.sha).collect())
+    }
+
+    fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>> {
+        let mut read = self.api.pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?;
+        Ok(read.remove(pr).map(|raw| raw.others(pr)).unwrap_or_default())
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {

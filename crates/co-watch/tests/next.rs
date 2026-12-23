@@ -138,6 +138,10 @@ impl Carries for MainMerged {
         Ok(sha == MERGED)
     }
 
+    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&str]) {}
@@ -370,13 +374,8 @@ impl Answer<OpenRoute> for Items {
 #[test]
 fn a_second_ask_makes_no_compare() {
     let desk = Desk::open();
-    let tip = "c".repeat(40);
     for role in REQUIRED {
-        let read = Verdict {
-            base_sha: Some(tip.clone()),
-            ..verdict_of(role, Decision::Approve)
-        };
-        desk.write(role, read);
+        desk.verdict(role, Decision::Approve);
     }
     desk.self_review(MERGED);
     let mut github = FakeGitHub {
@@ -387,7 +386,6 @@ fn a_second_ask_makes_no_compare() {
         ..github(ci(MERGED, RollupState::Success, &[]))
     };
     github.add(URL, MERGED, &[]);
-    github.prs.get_mut(URL).expect("PR 9").base_sha = tip;
     let github = Arc::new(github);
     let cache = TempDir::new().expect("a folder");
     let known = Known::new(cache.path());

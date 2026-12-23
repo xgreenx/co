@@ -5,6 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
+license = "FSL-1.1-ALv2"
 publish = false
 
 # A crate's `[package.metadata.co] layer` is its place in the layer table: it and its tests depend only on crates of a
