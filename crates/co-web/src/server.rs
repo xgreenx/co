@@ -6,6 +6,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::Site;
 use co_core::daemon::Daemon;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
@@ -13,9 +14,8 @@ use co_watch::slots::Slots;
 use crate::answer::Answer;
 use crate::door::{Door, PAGE};
 use crate::files::File;
-use crate::follow::Follower;
-use crate::question::Question;
-use crate::site::Site;
+use crate::question::{Question, Shared};
+use crate::site::Admits as _;
 
 /// The most connections served at once; past them the next waits in the kernel's queue until one ends.
 pub const CONNECTIONS: usize = 16;
@@ -36,7 +36,7 @@ pub struct Server<D> {
     bodies: Bodies,
     slots: Slots,
     daemon: D,
-    follower: Follower,
+    shared: Shared,
 }
 
 impl<D: Daemon + Sync> Server<D> {
@@ -47,7 +47,7 @@ impl<D: Daemon + Sync> Server<D> {
             bodies: Bodies::new(CONNECTIONS * BODY_MAX),
             slots: Slots::new(CONNECTIONS),
             daemon,
-            follower: Follower::default(),
+            shared: Shared::default(),
         }
     }
 
@@ -130,7 +130,7 @@ impl<D: Daemon + Sync> Server<D> {
         if let Some(shut) = door.shut()? {
             return Ok(shut);
         }
-        let answer = question.ask(query, &self.daemon, &self.follower);
+        let answer = question.ask(query, &self.daemon, &self.shared);
         // A wait for a change is long enough for the browser to be taken out meanwhile.
         if matches!(question, Question::Follow)
             && let Some(shut) = door.shut()?

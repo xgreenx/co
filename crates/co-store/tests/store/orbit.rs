@@ -23,7 +23,7 @@ fn task(id: &str, bodies: &[(&str, Body)]) -> Result<Task, Box<dyn Error>> {
 }
 
 fn to(orbit: Orbit) -> Body {
-    Moved { to: orbit }.into()
+    Moved { to: orbit, word: None }.into()
 }
 
 fn step(name: &str) -> Body {

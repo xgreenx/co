@@ -6,9 +6,9 @@ import { day, el, linked } from './dom.js'
 
 /** The ways a note reaches a member, each with the notes that go it. @type {[string, (note: LiveNote) => boolean][]} */
 const WAYS = [
-  ['Shown by itself', ({ event, shown }) => !!event && shown.times > 0],
-  ['Never shown by itself yet', ({ event, shown }) => !!event && !shown.times],
-  ['Found by a question', ({ event }) => !event],
+  ['Came up when needed', ({ event, shown }) => !!event && shown.times > 0],
+  ['Not needed yet', ({ event, shown }) => !!event && !shown.times],
+  ['Found by asking', ({ event }) => !event],
 ]
 
 /** What happens before a note comes up. @type {Record<Trigger['on'], string>} */
@@ -75,11 +75,11 @@ function drawn(note) {
 /** The newest first. @param {LiveNote} a @param {LiveNote} b */
 const newest = (a, b) => Date.parse(b.since) - Date.parse(a.since)
 
-/** The notes of one way under their topics, the topic with the newest note first. @param {LiveNote[]} notes */
+/** The notes of one way under their topics, the topic with the newest note first and those without one last. @param {LiveNote[]} notes */
 function topics(notes) {
   const by = Map.groupBy(notes, ({ question }) => question?.topic ?? '')
-  return [...by].flatMap(([topic, its]) => [
-    el('h3', '', topic || 'No topic'),
+  return [...by].sort(([a], [b]) => Number(!a) - Number(!b)).flatMap(([topic, its]) => [
+    el('h3', '', topic || 'Other'),
     el('ul', '', ...its.map(drawn)),
   ])
 }
