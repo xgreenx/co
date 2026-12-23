@@ -151,7 +151,7 @@ impl Case {
             .env_clear()
             .env("PATH", std::env::join_paths(paths).expect("a PATH"))
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
             .output()

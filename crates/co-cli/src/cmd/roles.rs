@@ -19,7 +19,7 @@ use co_staff::wake::HOST;
 use co_store::task::Tasks;
 
 use crate::cmd::msg::Print;
-use crate::{Checked, Command, Company, Context};
+use crate::{Checked, Command, Company, Context, NO};
 
 /// The variable `bin/co` sets to the checkout it runs from, whose role files `co roles` serves.
 pub(crate) const CHECKOUT: &str = "CO_CHECKOUT";
@@ -334,7 +334,7 @@ impl Run<'_, '_> {
                 out.print(format_args!(
                     "{lines}Fix: co roles sync; if .claude/agents/ differs, co roles gen and commit it.\n"
                 ))?;
-                Ok(ExitCode::FAILURE)
+                Ok(ExitCode::from(NO))
             }
             CatalogAction::Show { path, personality } => {
                 let other = personality.map(|commit| self.personality.at(&commit));

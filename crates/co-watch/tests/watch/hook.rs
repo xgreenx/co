@@ -1,4 +1,4 @@
-//! `co hook-listen`: deliveries sent over TCP to a listener on an ephemeral port, signed with a secret written to a
+//! `co webhook`: deliveries sent over TCP to a listener on an ephemeral port, signed with a secret written to a
 //! temp folder, handed to a daemon that records each event it takes.
 
 use std::fs::{self, Permissions};

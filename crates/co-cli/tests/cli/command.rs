@@ -112,7 +112,7 @@ impl Case {
             .tempdir_in("/tmp")
             .expect("a short home");
         let env = Env(BTreeMap::from([
-            (OsString::from("COMPANY_TASKS"), folder.root().as_os_str().to_owned()),
+            (OsString::from("CO_STORE"), folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.path().as_os_str().to_owned()),
             (OsString::from("CLAUDE_CODE_HOST_SESSION_ID"), OsString::from(session)),
         ]));
@@ -523,9 +523,9 @@ struct Words {
 
 /// Each served command meets the queue as its own `queue` says. A msg send and `co memory learned`, which clears a closed
 /// task's owed row, resolve, and the other msg commands read; gh-app, staff card, recall and needs read; the
-/// daemon, hook-listen and msg ring, servers launchd starts, never wait on one; a decision or reminder written to the
+/// daemon, webhook and msg ring, servers launchd starts, never wait on one; a decision or reminder written to the
 /// ledger, every `pr` task action, an approve and the manager's task order are forward steps. Break: answer
-/// `Forward` for the msg area, `co memory learned`, the daemon, hook-listen, msg ring or staff card, or `Read` for the
+/// `Forward` for the msg area, `co memory learned`, the daemon, webhook, msg ring or staff card, or `Read` for the
 /// ledger's writes, `pr` or `task rank`.
 #[test]
 fn each_served_command_meets_the_queue_as_it_says() {
@@ -547,6 +547,7 @@ fn each_served_command_meets_the_queue_as_it_says() {
             QueueCheck::Read,
         ),
         (&["co", "daemon"][..], QueueCheck::Read),
+        (&["co", "webhook"][..], QueueCheck::Read),
         (&["co", "hook-listen"][..], QueueCheck::Read),
         (&["co", "staff", "card", "--hook"][..], QueueCheck::Read),
         (&["co", "staff", "list", "--json"][..], QueueCheck::Read),

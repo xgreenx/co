@@ -1,6 +1,7 @@
 //! `co msg wait`: ends when a message comes, one wait per session.
 
 use super::{Mail, Print as _};
+use crate::NO;
 use crate::cmd::update::CURRENT;
 use clap::Args;
 use co_core::daemon::{Daemon, Unanswered, ask};
@@ -121,7 +122,7 @@ impl Wait {
                     "no message within {:.0} s; run co msg wait again\n",
                     self.timeout.map_or(0.0, |timeout| timeout.0.as_secs_f64())
                 ),
-                ExitCode::from(2),
+                ExitCode::from(NO),
             ),
         };
         mail.out.print(line)?;

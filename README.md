@@ -12,9 +12,18 @@ Each member is a [Claude Code](https://code.claude.com/docs) session with a name
 | Decisions | the owner's words, found again before somebody asks twice | `co decision`, `co recall`, `co needs` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
-| Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co hook-listen` |
+| Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |
 
 `co --help` lists every command, and `co <command> --help` explains one.
+
+| Exit code | What it says |
+|---|---|
+| 0 | yes, or done |
+| 1 | `co` refused or failed, and says why |
+| 2 | a wrong call: no such command or flag |
+| 3 | the answer is no, or nothing came |
+
+`co timeout` and `co check` pass on the code of the program they run.
 
 ## Build
 
@@ -34,21 +43,21 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+fp16
 
 ## Try it
 
-The sample's `co` works on a separate folder, named in `COMPANY_TASKS`. It knows who calls it by the Claude Code session it runs in, so start Claude Code in your clone and have it run these commands. Its shell keeps no variable from one call to the next: set `COMPANY_TASKS` in each.
+The sample's `co` works on a separate folder, named in `CO_STORE`. It knows who calls it by the Claude Code session it runs in, so start Claude Code in your clone and have it run these commands. Its shell keeps no variable from one call to the next: set `CO_STORE` in each.
 
 Make the folder and its first task, which your session manages:
 
 ```sh
-export COMPANY_TASKS="$PWD/target/store"
-git init -q -b tasks "$COMPANY_TASKS"
+export CO_STORE="$PWD/target/store"
+git init -q -b tasks "$CO_STORE"
 target/debug/co task new --repo acme/site "Set up the company"
-git -C "$COMPANY_TASKS" add . && git -C "$COMPANY_TASKS" commit -q -m "The first task"
+git -C "$CO_STORE" add . && git -C "$CO_STORE" commit -q -m "The first task"
 ```
 
 Start the daemon in the background:
 
 ```sh
-target/debug/co daemon --tasks "$COMPANY_TASKS"
+target/debug/co daemon --tasks "$CO_STORE"
 ```
 
 Then open a task, move it on and look at it:
@@ -58,7 +67,7 @@ target/debug/co task new --repo acme/site "The sign-in page"
 target/debug/co step T-0002 triage
 target/debug/co route T-0002 --yes unknown
 target/debug/co task list
-cat "$COMPANY_TASKS/T-0002/status.md"
+cat "$CO_STORE/T-0002/status.md"
 ```
 
 `route` answers the sample's triage questions. "Yes" to `unknown` sends the task to discovery before anybody plans it.

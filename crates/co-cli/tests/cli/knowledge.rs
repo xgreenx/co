@@ -240,10 +240,10 @@ fn load_says_when_there_is_no_playbook() -> Outcome {
 
 /// test_cli_check_exits_non_zero_on_an_error
 #[test]
-fn check_exits_1_on_an_error() -> Outcome {
+fn check_exits_3_on_an_error() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/a", SUPERSEDES_UNKNOWN)?;
-    assert_eq!(w.co(&["check"], None)?.code, Some(1));
+    assert_eq!(w.co(&["check"], None)?.code, Some(3));
     Ok(())
 }
 
@@ -253,7 +253,7 @@ fn check_prints_every_finding_beside_a_base_it_lacks() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/a", SUPERSEDES_UNKNOWN)?;
     let done = w.co(&["check", "--base", "nosuch"], None)?;
-    assert_eq!(done.code, Some(1));
+    assert_eq!(done.code, Some(3));
     assert!(
         done.stdout.contains("supersedes unknown repos/acme/station/x"),
         "{}",
@@ -272,7 +272,7 @@ fn check_prints_every_finding_beside_a_base_it_lacks() -> Outcome {
 fn pairs_refuses_a_base_it_lacks() -> Outcome {
     let w = World::new()?;
     let done = w.co(&["pairs", "--base", "nosuch"], None)?;
-    assert_eq!((done.code, done.stdout.as_str()), (Some(2), ""));
+    assert_eq!((done.code, done.stdout.as_str()), (Some(1), ""));
     assert!(done.stderr.contains(NO_BASE), "{}", done.stderr);
     Ok(())
 }
