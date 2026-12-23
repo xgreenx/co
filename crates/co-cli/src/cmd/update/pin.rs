@@ -4,8 +4,8 @@
 use std::cmp::Reverse;
 use std::fmt;
 
-use co_core::Repo;
 use co_core::company::PROGRAM_REPOSITORY;
+use co_core::{Repo, Sha};
 use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, Merged};
 use serde::Deserialize;
 
@@ -63,8 +63,8 @@ pub enum PinError {
 pub struct Pin {
     /// The repository.
     repo: Repo,
-    /// The commit's 40 characters.
-    rev: String,
+    /// The commit.
+    rev: Sha,
 }
 
 /// The manifest's part that names the commit.
@@ -106,20 +106,19 @@ impl Pin {
             (Some(git), Some(rev), None) => (git, rev),
             _ => return Err(PinError::Line),
         };
-        let whole = rev.len() == 40 && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         let repo = git
             .strip_prefix("https://github.com/")
             .and_then(|name| name.parse::<Repo>().ok());
-        match repo {
-            Some(repo) if whole && repo.as_str() != PROGRAM_REPOSITORY => Err(PinError::Elsewhere(repo)),
-            Some(repo) if whole => Ok(Some(Pin { repo, rev })),
+        match (repo, rev.parse()) {
+            (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY => Err(PinError::Elsewhere(repo)),
+            (Some(repo), Ok(rev)) => Ok(Some(Pin { repo, rev })),
             _ => Err(PinError::Line),
         }
     }
 
     /// The commit's 40 characters.
     pub fn rev(&self) -> &str {
-        &self.rev
+        self.rev.as_str()
     }
 
     /// Its repository's address.
@@ -172,7 +171,7 @@ impl Pin {
         let Some(before) = parents.first() else {
             return Ok(false);
         };
-        if !github.contains(repo, before, head)? {
+        if !github.contains(repo, before, head.as_str())? {
             return Ok(false);
         }
         let runs = github.head_runs(repo, head)?;
@@ -186,12 +185,12 @@ impl Pin {
     fn checks<'a>(
         &self,
         runs: &'a [ActionsRun],
-        sha: &str,
+        sha: &Sha,
         which: impl Fn(&ActionsRun) -> bool,
     ) -> Vec<&'a ActionsRun> {
         let mut checks: Vec<_> = runs
             .iter()
-            .filter(|run| run.path == CHECKS && run.head_repo == self.repo.as_str() && run.head_sha == sha)
+            .filter(|run| run.path == CHECKS && run.head_repo == self.repo.as_str() && run.head_sha == *sha)
             .filter(|run| which(run))
             .collect();
         checks.sort_by_key(|run| Reverse(run.id));

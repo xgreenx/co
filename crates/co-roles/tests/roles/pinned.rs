@@ -31,7 +31,10 @@ const THINKING: &str = include_str!("../fixtures/roles/THINKING.md");
 
 /// Whether a task pin is on origin's main, as `co roles` reads it.
 pub(crate) fn merged(root: &Path, commit: &str) -> Result<PinState, PinStateError> {
-    Ok(Gh::new("gh", "git").pin_state(root, commit)?)
+    match commit.parse() {
+        Ok(commit) => Ok(Gh::new("gh", "git").pin_state(root, &commit)?),
+        Err(_) => Ok(PinState::Unknown),
+    }
 }
 
 /// A personality remote and a company checkout pinned to it.

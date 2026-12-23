@@ -12,7 +12,7 @@ use co_github::{
     ReviewDecision, ReviewState, RollupState,
 };
 
-use crate::repo;
+use crate::{repo, sha};
 
 const READABLE: &str = "https://github.com/acme/tools/pull/114";
 const HIDDEN: &str = "https://github.com/acme/site/pull/7";
@@ -398,7 +398,7 @@ fn a_merge_base_is_the_compares_merge_base_commit_and_no_commit_is_refused() {
     let base = gh
         .merge_base(&repo("o/r"), "refs/heads/main", HEAD)
         .expect("the merge base");
-    assert_eq!(base, OLD);
+    assert_eq!(base, sha(OLD));
     let refused = gh
         .merge_base(&repo("o/r"), "refs/heads/main", HEAD)
         .expect_err("null is no commit");
@@ -439,9 +439,10 @@ fn a_prs_text_holds_what_our_app_and_the_repos_people_wrote_there() {
         comment("eve", "User", "NONE", "from outside"),
         comment(namesake, "User", "NONE", "from a namesake"),
     ];
-    let pull = r#"{"title": "the title", "body": null, "head": {"sha": "h"}, "base": {"ref": "main"}}"#;
+    let pull =
+        format!(r#"{{"title": "the title", "body": null, "head": {{"sha": "{HEAD}"}}, "base": {{"ref": "main"}}}}"#);
     let answers = [
-        pull.to_owned(),
+        pull,
         "the change".to_owned(),
         format!("[{}]", comments.join(", ")),
         r#"[{"user": null, "author_association": "MEMBER", "body": null}]"#.to_owned(),
@@ -458,7 +459,7 @@ fn a_prs_commits_come_whole_from_every_page() {
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"[{{"sha": "{OLD}"}}][{{"sha": "{HEAD}"}}]"#))]);
     assert_eq!(
         script.gh().pr_commits(&reference(READABLE)).expect("the commits"),
-        [OLD, HEAD]
+        [sha(OLD), sha(HEAD)]
     );
     let call = &script.calls()[0];
     let repo = &reference(READABLE).repo;
@@ -485,7 +486,7 @@ fn a_compare_route_encodes_its_branch() {
     let script = ScriptedGh::new(&[Answer::failed("HTTP 404"), Answer::failed("HTTP 404")]);
     let github = script.gh();
     let _ = github.compare(&repo("o/r"), "refs/heads/fix#1?x", HEAD);
-    let _ = github.contains(&repo("o/r"), HEAD, "refs/heads/a%b");
+    let _ = github.contains(&repo("o/r"), &sha(HEAD), "refs/heads/a%b");
     let calls = script.calls();
     assert!(
         calls[0].contains(&format!("repos/o/r/compare/refs/heads/fix%231%3Fx...{HEAD}")),
@@ -715,7 +716,7 @@ fn a_repos_newest_prs_carry_their_paths_and_when_each_merged() {
     let pr = |url: &str, state, merged: Option<&str>| ListedPr {
         reference: reference(url),
         author: Login::from("app/dependabot"),
-        head_sha: HEAD.into(),
+        head_sha: sha(HEAD),
         files: vec!["a".into(), "b/c".into()],
         state,
         opened: at("2026-12-14T06:46:16+00:00"),

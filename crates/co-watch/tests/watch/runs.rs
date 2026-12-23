@@ -929,9 +929,10 @@ mod reads {
     /// Break: read every run as its first attempt.
     #[test]
     fn runs_read_newest_first() {
+        let sha = "a".repeat(40);
         let run = |id: u64, started: &str, status: &str, conclusion: &str, attempt: u64| {
             format!(
-                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "a", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}"}}"#
+                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}"}}"#
             )
         };
         let failed = run(46000000101, "2026-11-30T13:58:27Z", "completed", r#""failure""#, 2);

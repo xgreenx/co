@@ -15,7 +15,7 @@ pub mod state;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use co_core::{PullRequestRef, Repo};
+use co_core::{PullRequestRef, Repo, Sha};
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobAttempt, WorkflowRun};
 use crate::github::error::GitHubError;
@@ -56,19 +56,19 @@ pub trait GitHub {
     /// The PR's own file list, at most 3000; a list at that cap is an error.
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>>;
     /// A commit's parents, first parent first.
-    fn parents(&self, repo: &Repo, sha: &str) -> Result<Vec<String>>;
+    fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>>;
     /// The tree of a commit: two commits of one tree hold the same files.
-    fn tree(&self, repo: &Repo, sha: &str) -> Result<String>;
+    fn tree(&self, repo: &Repo, sha: &Sha) -> Result<Sha>;
     /// The merged PRs GitHub names for a commit.
-    fn merged_with(&self, repo: &Repo, sha: &str) -> Result<Vec<Merged>>;
+    fn merged_with(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Merged>>;
     /// GitHub's compare of `base...head`; a file list at GitHub's cap is an error.
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare>;
     /// Whether `head`'s history holds commit `ancestor`.
-    fn contains(&self, repo: &Repo, ancestor: &str, head: &str) -> Result<bool>;
+    fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool>;
     /// The newest commit `base` and `head` share, as GitHub's compare names it.
-    fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<String>;
+    fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha>;
     /// The PR's commits, oldest first; GitHub lists at most 250.
-    fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<String>>;
+    fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>>;
     /// The PR's GitHub reviews, oldest first.
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>>;
     /// The comments on the PR's conversation, oldest first.
@@ -79,15 +79,15 @@ pub trait GitHub {
     /// The merge methods the repo's settings allow.
     fn merge_methods(&self, repo: &Repo) -> Result<MergeMethods>;
     /// The commit a revision names in the checkout, or None.
-    fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<String>>;
+    fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<Sha>>;
     /// Whether `commit` is on origin's main, read again after a fetch where it is not.
-    fn pin_state(&self, cwd: &Path, commit: &str) -> Result<PinState>;
+    fn pin_state(&self, cwd: &Path, commit: &Sha) -> Result<PinState>;
     /// The checkout's current branch; empty when detached.
     fn current_branch(&self, cwd: &Path) -> Result<String>;
     /// The repo's default branch on GitHub.
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.
-    fn head_runs(&self, repo: &Repo, sha: &str) -> Result<Vec<ActionsRun>>;
+    fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>>;
     /// The jobs of a run's latest attempt.
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<Job>>;
     /// Every attempt at every job of a run.
@@ -118,5 +118,5 @@ pub trait GitHub {
 pub trait Merger {
     /// Merges `pr` by `method`, which GitHub refuses once its head is no longer `sha`. An error past its deadline
     /// leaves open whether it merged.
-    fn merge(&self, pr: &PullRequestRef, sha: &str, method: MergeMethod) -> Result<()>;
+    fn merge(&self, pr: &PullRequestRef, sha: &Sha, method: MergeMethod) -> Result<()>;
 }

@@ -10,9 +10,14 @@ mod pin;
 mod queries;
 mod runs;
 
-use co_core::Repo;
+use co_core::{Repo, Sha};
 
 /// The repository `name` names.
 fn repo(name: &str) -> Repo {
     name.parse().expect("a repo")
+}
+
+/// The commit `text` names.
+fn sha(text: &str) -> Sha {
+    text.parse().expect("a sha")
 }

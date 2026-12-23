@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, Refusal};
+use co_core::{Build, Refusal, Sha};
 use co_github::{Gh, GitHub, PinState};
 use co_messages::queue::QueueCheck;
 use co_roles::roles::{
@@ -175,6 +175,9 @@ struct Merged<'r, 'c> {
 
 impl Merged<'_, '_> {
     fn pin_state(&self, root: &Path, commit: &str) -> Result<PinState, PinStateError> {
+        let Ok(commit) = commit.parse::<Sha>() else {
+            return Ok(PinState::Unknown);
+        };
         let gh = match self.gh.get() {
             Some(gh) => gh,
             None => {
@@ -182,7 +185,7 @@ impl Merged<'_, '_> {
                 self.gh.get_or_init(|| gh)
             }
         };
-        Ok(gh.pin_state(root, commit)?)
+        Ok(gh.pin_state(root, &commit)?)
     }
 }
 

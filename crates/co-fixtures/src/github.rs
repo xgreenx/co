@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PullRequestRef, Repo as RepoName, System};
+use co_core::{Command, CommandRunner, Env, PullRequestRef, Repo as RepoName, Sha, System};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, Head, Issue,
@@ -437,6 +437,14 @@ impl FakeGitHub {
         }
     }
 
+    /// The commit `text` names, which a suite set or git printed.
+    fn sha(text: &str) -> Result<Sha> {
+        text.parse().map_err(|_| GitHubError::Shape {
+            what: "a sha".into(),
+            answer: text.to_owned(),
+        })
+    }
+
     fn none(what: String) -> GitHubError {
         GitHubError::NotFound(what)
     }
@@ -478,11 +486,11 @@ impl FakeGitHub {
 }
 
 impl Merger for FakeGitHub {
-    fn merge(&self, pr: &PullRequestRef, sha: &str, method: MergeMethod) -> Result<()> {
+    fn merge(&self, pr: &PullRequestRef, sha: &Sha, method: MergeMethod) -> Result<()> {
         self.merged
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((pr.to_string(), sha.to_owned(), method));
+            .push((pr.to_string(), sha.to_string(), method));
         Ok(())
     }
 }
@@ -578,32 +586,38 @@ impl GitHub for FakeGitHub {
             .collect())
     }
 
-    fn parents(&self, _repo: &RepoName, sha: &str) -> Result<Vec<String>> {
+    fn parents(&self, _repo: &RepoName, sha: &Sha) -> Result<Vec<Sha>> {
         if self.parents_fail {
-            self.read(Asked::Parents(sha.to_owned()))?;
+            self.read(Asked::Parents(sha.to_string()))?;
             return Err(GitHubError::Failed {
                 command: "gh api".into(),
                 stderr: "HTTP 502".into(),
             });
         }
-        match self.read(Asked::Parents(sha.to_owned()))? {
-            Some(repo) if !self.parents_of.contains_key(sha) => {
-                let line = repo.git(&["rev-list", "--parents", "-n", "1", sha])?;
-                Ok(line.split_whitespace().skip(1).map(str::to_owned).collect())
+        match self.read(Asked::Parents(sha.to_string()))? {
+            Some(repo) if !self.parents_of.contains_key(sha.as_str()) => {
+                let line = repo.git(&["rev-list", "--parents", "-n", "1", sha.as_str()])?;
+                line.split_whitespace().skip(1).map(Self::sha).collect()
             }
-            _ => Ok(self.parents_of.get(sha).cloned().unwrap_or_default()),
+            _ => self
+                .parents_of
+                .get(sha.as_str())
+                .into_iter()
+                .flatten()
+                .map(|sha| Self::sha(sha))
+                .collect(),
         }
     }
 
-    fn tree(&self, repo: &RepoName, sha: &str) -> Result<String> {
+    fn tree(&self, repo: &RepoName, sha: &Sha) -> Result<Sha> {
         match &self.clone {
-            Some(local) => Self::rev(local, &format!("{sha}^{{tree}}")),
+            Some(local) => Self::sha(&Self::rev(local, &format!("{sha}^{{tree}}"))?),
             None => Err(Self::none(format!("no tree of {sha} in {repo}"))),
         }
     }
 
-    fn merged_with(&self, _repo: &RepoName, sha: &str) -> Result<Vec<Merged>> {
-        Ok(self.merged_as.get(sha).cloned().unwrap_or_default())
+    fn merged_with(&self, _repo: &RepoName, sha: &Sha) -> Result<Vec<Merged>> {
+        Ok(self.merged_as.get(sha.as_str()).cloned().unwrap_or_default())
     }
 
     fn compare(&self, repo: &RepoName, base: &str, head: &str) -> Result<Compare> {
@@ -621,45 +635,45 @@ impl GitHub for FakeGitHub {
         }
     }
 
-    fn contains(&self, repo: &RepoName, ancestor: &str, head: &str) -> Result<bool> {
-        let local = self.read(Asked::Contains(repo.to_string(), ancestor.to_owned(), head.to_owned()))?;
+    fn contains(&self, repo: &RepoName, ancestor: &Sha, head: &str) -> Result<bool> {
+        let local = self.read(Asked::Contains(repo.to_string(), ancestor.to_string(), head.to_owned()))?;
         if self
             .holds
-            .contains(&(repo.to_string(), ancestor.to_owned(), head.to_owned()))
+            .contains(&(repo.to_string(), ancestor.to_string(), head.to_owned()))
         {
             return Ok(true);
         }
         match local {
             Some(local) => Ok(Self::ancestor(
                 local,
-                &Self::rev(local, ancestor)?,
+                &Self::rev(local, ancestor.as_str())?,
                 &Self::rev(local, head)?,
             )),
             None => Err(Self::none(format!("no compare of {ancestor} with {head} in {repo}"))),
         }
     }
 
-    fn merge_base(&self, repo: &RepoName, base: &str, head: &str) -> Result<String> {
+    fn merge_base(&self, repo: &RepoName, base: &str, head: &str) -> Result<Sha> {
         let local = self.read(Asked::MergeBase(repo.to_string(), base.to_owned(), head.to_owned()))?;
         if let Some(compare) = self
             .compares
             .get(&(base.to_owned(), head.to_owned()))
             .or(self.compare_any.as_ref())
         {
-            return Ok(compare.merge_base.clone());
+            return Self::sha(&compare.merge_base);
         }
         match local {
-            Some(local) => Ok(local.git(&["merge-base", base, head])?.trim().to_owned()),
+            Some(local) => Self::sha(local.git(&["merge-base", base, head])?.trim()),
             None => Err(Self::none(format!("no compare of {base} with {head} in {repo}"))),
         }
     }
 
-    fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<String>> {
+    fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>> {
         let url = pr.to_string();
         let head = self.prs.get(&url).ok_or_else(|| Self::none(format!("no PR {url}")))?;
         let mut commits = self.older.get(&url).cloned().unwrap_or_default();
         commits.push(head.head_sha.clone());
-        Ok(commits)
+        commits.iter().map(|sha| Self::sha(sha)).collect()
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
@@ -690,16 +704,21 @@ impl GitHub for FakeGitHub {
         Ok(self.methods.get(&repo.to_string()).copied().unwrap_or(all))
     }
 
-    fn commit(&self, _cwd: &Path, rev: &str) -> Result<Option<String>> {
-        Ok(self.commits.get(rev).cloned())
+    fn commit(&self, _cwd: &Path, rev: &str) -> Result<Option<Sha>> {
+        self.commits.get(rev).map(|sha| Self::sha(sha)).transpose()
     }
 
-    fn pin_state(&self, _cwd: &Path, commit: &str) -> Result<PinState> {
-        Ok(match (self.commits.contains_key(commit), self.main.contains(commit)) {
-            (false, _) => PinState::Unknown,
-            (true, true) => PinState::Merged,
-            (true, false) => PinState::Unmerged,
-        })
+    fn pin_state(&self, _cwd: &Path, commit: &Sha) -> Result<PinState> {
+        Ok(
+            match (
+                self.commits.contains_key(commit.as_str()),
+                self.main.contains(commit.as_str()),
+            ) {
+                (false, _) => PinState::Unknown,
+                (true, true) => PinState::Merged,
+                (true, false) => PinState::Unmerged,
+            },
+        )
     }
 
     fn current_branch(&self, _cwd: &Path) -> Result<String> {
@@ -710,10 +729,10 @@ impl GitHub for FakeGitHub {
         Ok(TRUNK.into())
     }
 
-    fn head_runs(&self, repo: &RepoName, sha: &str) -> Result<Vec<ActionsRun>> {
+    fn head_runs(&self, repo: &RepoName, sha: &Sha) -> Result<Vec<ActionsRun>> {
         Ok(self
             .head_runs_at
-            .get(&(repo.to_string(), sha.to_owned()))
+            .get(&(repo.to_string(), sha.to_string()))
             .cloned()
             .unwrap_or_default())
     }

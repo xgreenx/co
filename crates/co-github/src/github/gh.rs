@@ -3,12 +3,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::iter;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::{Command, Env, PullRequestRef, Repo, System};
+use co_core::{Command, Env, PullRequestRef, Repo, Sha, System};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use regex::Regex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -43,17 +42,10 @@ const RUNS: usize = 30;
 /// origin's main as last fetched, by its full name: git reads `origin/main` as a tag or a local branch first.
 pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 
-/// A full commit sha.
-static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}$").expect("a valid pattern"));
 /// Every ASCII character but letters, digits and `-._~`.
 const ANY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 /// `ANY` without `/`.
 const PATH: &AsciiSet = &ANY.remove(b'/');
-
-/// Whether `text` is a full commit sha.
-pub fn is_full_sha(text: &str) -> bool {
-    SHA.is_match(text)
-}
 
 /// `text` percent-encoded whole.
 fn quoted(text: &str) -> String {
@@ -103,7 +95,7 @@ struct GhAuthor {
 struct NewestPr {
     url: String,
     author: GhAuthor,
-    head_ref_oid: String,
+    head_ref_oid: Sha,
     files: Vec<PathOnly>,
     state: PrState,
     created_at: Stamp,
@@ -322,15 +314,15 @@ impl Gh {
     /// The head GitHub holds for the PR now.
     fn pr_head(&self, pr: &PullRequestRef) -> Result<String> {
         let route = format!("repos/{}/pulls/{}", pr.repo, pr.number);
-        Ok(self.rest::<Pull>(&route)?.head.sha)
+        Ok(self.rest::<Pull>(&route)?.head.sha.into())
     }
 
-    fn pin_once(&self, cwd: &Path, commit: &str) -> Result<PinState> {
-        if self.commit(cwd, commit)?.as_deref() != Some(commit) {
+    fn pin_once(&self, cwd: &Path, commit: &Sha) -> Result<PinState> {
+        if self.commit(cwd, commit.as_str())?.as_ref() != Some(commit) {
             return Ok(PinState::Unknown);
         }
         let done = self
-            .git_command(cwd, &["merge-base", "--is-ancestor", commit, ORIGIN_MAIN])
+            .git_command(cwd, &["merge-base", "--is-ancestor", commit.as_str(), ORIGIN_MAIN])
             .within(&self.process)?;
         Ok(if done.ok() {
             PinState::Merged
@@ -372,15 +364,22 @@ fn head(text: &str) -> String {
 }
 
 impl Merger for Gh {
-    fn merge(&self, pr: &PullRequestRef, sha: &str, method: MergeMethod) -> Result<()> {
+    fn merge(&self, pr: &PullRequestRef, sha: &Sha, method: MergeMethod) -> Result<()> {
         let method = match method {
             MergeMethod::Rebase => "--rebase",
             MergeMethod::Merge => "--merge",
             MergeMethod::Squash => "--squash",
         };
-        self.gh_command(&["pr", "merge", &pr.to_string(), method, "--match-head-commit", sha])
-            .env(self.env.clone().without_tokens())
-            .answer(&self.process)?;
+        self.gh_command(&[
+            "pr",
+            "merge",
+            &pr.to_string(),
+            method,
+            "--match-head-commit",
+            sha.as_str(),
+        ])
+        .env(self.env.clone().without_tokens())
+        .answer(&self.process)?;
         Ok(())
     }
 }
@@ -545,17 +544,17 @@ impl GitHub for Gh {
         Ok(files)
     }
 
-    fn parents(&self, repo: &Repo, sha: &str) -> Result<Vec<String>> {
+    fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
         let commit: GitCommit = self.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
         Ok(commit.parents.into_iter().map(|parent| parent.sha).collect())
     }
 
-    fn tree(&self, repo: &Repo, sha: &str) -> Result<String> {
+    fn tree(&self, repo: &Repo, sha: &Sha) -> Result<Sha> {
         let commit: GitCommit = self.rest(&format!("repos/{repo}/git/commits/{sha}"))?;
         Ok(commit.tree.sha)
     }
 
-    fn merged_with(&self, repo: &Repo, sha: &str) -> Result<Vec<Merged>> {
+    fn merged_with(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Merged>> {
         let prs: Vec<Pull> = self.list(&format!("repos/{repo}/commits/{sha}/pulls?per_page=100"))?;
         Ok(prs.into_iter().filter_map(Pull::merged).collect())
     }
@@ -572,17 +571,17 @@ impl GitHub for Gh {
         Ok(compare)
     }
 
-    fn contains(&self, repo: &Repo, ancestor: &str, head: &str) -> Result<bool> {
-        let standing: Standing = self.compared(repo, ancestor, head)?;
+    fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
+        let standing: Standing = self.compared(repo, ancestor.as_str(), head)?;
         Ok(matches!(standing.status.as_str(), "ahead" | "identical"))
     }
 
-    fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<String> {
+    fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha> {
         let shared: MergeBase = self.compared(repo, base, head)?;
         Ok(shared.merge_base_commit.sha)
     }
 
-    fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<String>> {
+    fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>> {
         let commits: Vec<CommitName> =
             self.list(&format!("repos/{}/pulls/{}/commits?per_page=100", pr.repo, pr.number))?;
         Ok(commits.into_iter().map(|commit| commit.sha).collect())
@@ -620,17 +619,24 @@ impl GitHub for Gh {
         Ok(self.rest::<MergeSettings>(&format!("repos/{repo}"))?.into())
     }
 
-    fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<String>> {
+    fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<Sha>> {
         let named = format!("{rev}^{{commit}}");
         let done = self
             .git_command(cwd, &["rev-parse", "--verify", "--quiet", &named])
             .within(&self.process)?;
-        Ok(done.ok().then(|| done.stdout.trim().to_owned()))
+        if !done.ok() {
+            return Ok(None);
+        }
+        let printed = done.stdout.trim();
+        printed.parse().map(Some).map_err(|_| GitHubError::Shape {
+            what: format!("the commit {rev} names in {}", cwd.display()),
+            answer: head(printed),
+        })
     }
 
     /// Checked in the clone, then once more after fetching main, so a commit merged since the last fetch counts and a
     /// branch head never does.
-    fn pin_state(&self, cwd: &Path, commit: &str) -> Result<PinState> {
+    fn pin_state(&self, cwd: &Path, commit: &Sha) -> Result<PinState> {
         let state = self.pin_once(cwd, commit)?;
         if state == PinState::Merged {
             return Ok(state);
@@ -655,7 +661,7 @@ impl GitHub for Gh {
         Ok(self.rest::<Repository>(&format!("repos/{repo}"))?.default_branch)
     }
 
-    fn head_runs(&self, repo: &Repo, sha: &str) -> Result<Vec<ActionsRun>> {
+    fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>> {
         let pages: Vec<Runs> = self.pages(&format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"))?;
         let runs = pages.into_iter().flat_map(|page| page.workflow_runs);
         Ok(runs.map(ActionsRun::from).collect())

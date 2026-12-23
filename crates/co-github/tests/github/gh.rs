@@ -7,7 +7,7 @@ use co_core::{At, RunError};
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PrState, PullRequest, SearchKind};
 
-use crate::repo;
+use crate::{repo, sha};
 
 const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const MERGE: &str = "dddddddddddddddddddddddddddddddddddddddd";
@@ -60,8 +60,8 @@ mod reads {
             "b".repeat(40)
         ))]);
         assert_eq!(
-            script.gh().parents(&repo("o/r"), HEAD).expect("the parents"),
-            vec!["a".repeat(40), "b".repeat(40)]
+            script.gh().parents(&repo("o/r"), &sha(HEAD)).expect("the parents"),
+            [sha(&"a".repeat(40)), sha(&"b".repeat(40))]
         );
         assert!(script.calls()[0].contains(&format!("repos/o/r/git/commits/{HEAD}")));
     }
@@ -235,7 +235,7 @@ fn a_hung_call_ends_at_its_deadline() {
     let found = script
         .gh()
         .with_deadline(Duration::from_millis(300))
-        .parents(&repo("o/r"), HEAD);
+        .parents(&repo("o/r"), &sha(HEAD));
     assert!(
         matches!(
             found,
@@ -253,7 +253,7 @@ fn a_hung_call_ends_at_its_deadline() {
 #[test]
 fn a_failing_call_is_an_error_with_its_stderr() {
     let script = ScriptedGh::new(&[Answer::failed("HTTP 502")]);
-    let found = script.gh().parents(&repo("o/r"), HEAD);
+    let found = script.gh().parents(&repo("o/r"), &sha(HEAD));
     assert!(
         matches!(&found, Err(GitHubError::Failed { stderr, .. }) if stderr.contains("HTTP 502")),
         "{found:?}"
@@ -303,7 +303,7 @@ mod times {
         ] {
             let script = ScriptedGh::new(&[Answer::ok("")]);
             let pr = URL.parse().expect("a PR link");
-            script.gh().merge(&pr, HEAD, method).expect("the merge");
+            script.gh().merge(&pr, &sha(HEAD), method).expect("the merge");
             assert_eq!(
                 script.calls(),
                 [["pr", "merge", URL, flag, "--match-head-commit", HEAD]]

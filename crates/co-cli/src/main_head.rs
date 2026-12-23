@@ -38,10 +38,10 @@ impl<'m> MainHead<'m> {
     /// files answer it, and git only where they do not.
     pub fn pin(&self) -> Result<String, Refusal> {
         if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(ORIGIN_MAIN)) {
-            return Ok(head);
+            return Ok(head.into());
         }
         if let Ok(Some(head)) = self.gh.commit(self.main, ORIGIN_MAIN) {
-            return Ok(head);
+            return Ok(head.into());
         }
         self.fetched()
     }
@@ -58,7 +58,8 @@ impl<'m> MainHead<'m> {
                     "cannot fetch origin main: {e}; fetch it, or pass --pin <commit>"
                 ))
             })?;
-        self.gh.commit(self.main, ORIGIN_MAIN).ok().flatten().ok_or_else(|| {
+        let head = self.gh.commit(self.main, ORIGIN_MAIN).ok().flatten();
+        head.map(String::from).ok_or_else(|| {
             Refusal::new("origin/main is unreadable in the main checkout: fetch it, or pass --pin <commit>")
         })
     }

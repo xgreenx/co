@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, At, Decision, PrHeld, PullRequestRef, Verdict};
+use co_core::{AskedMethod, At, Decision, PrHeld, PullRequestRef, Sha, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
@@ -99,10 +99,18 @@ impl Merge<'_> {
     /// The method GitHub was asked to merge by when the member `key` asks, or why it was refused.
     fn by(&self, key: &str) -> Outcome<Result<MergeMethod, String>> {
         let Merge { desk, github, read } = *self;
-        let (pr, sha): (PullRequestRef, &str) = (URL.parse()?, HEAD);
+        let (pr, sha): (PullRequestRef, Sha) = (URL.parse()?, HEAD.parse()?);
         let co = desk.co(key);
         let state = co.state(github, &pr)?;
-        let refused = match co.mergeable(github, MergeRequest { pr: &pr, sha, read }, &state) {
+        let refused = match co.mergeable(
+            github,
+            MergeRequest {
+                pr: &pr,
+                sha: &sha,
+                read,
+            },
+            &state,
+        ) {
             Ok(mergeable) => {
                 mergeable.merge(github)?;
                 None
@@ -453,7 +461,7 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         let state = co.state(&github, &pr)?;
         let request = MergeRequest {
             pr: &pr,
-            sha: HEAD,
+            sha: &HEAD.parse()?,
             read: true,
         };
         let why = co.mergeable(&github, request, &state).err().ok_or("a refusal")?;

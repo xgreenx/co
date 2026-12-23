@@ -10,11 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use co_core::{Home, PullRequestRef, Replace as _, Repo, Verdict};
+use co_core::{Home, NotASha, PullRequestRef, Replace as _, Repo, Sha, Verdict};
 use lru::LruCache;
 
 use crate::github::error::GitHubError;
-use crate::github::gh::is_full_sha;
 use crate::github::pull_request::Compare;
 use crate::github::{GitHub, Result};
 
@@ -27,10 +26,10 @@ pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero"
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
 /// carries, or None. It holds for good, and stays in this process: the merge gate reads it, so no file any session can
 /// write decides it.
-static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// A merge judged: its repository, base branch and merge commit.
-type Judged = (Repo, String, String);
+type Judged = (Repo, String, Sha);
 
 /// What a `Carry` reads the time from, monotonic.
 pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
@@ -54,35 +53,28 @@ impl Known {
         Self::new(home.path().join(".cache").join("co-carry"))
     }
 
-    /// None unless `sha` is a full sha, so it names no path outside the cache.
-    fn path(&self, repo: &Repo, sha: &str) -> Option<PathBuf> {
-        is_full_sha(sha).then(|| self.root.join("parents").join(repo.as_str()).join(sha))
+    fn path(&self, repo: &Repo, sha: &Sha) -> PathBuf {
+        self.root.join("parents").join(repo.as_str()).join(sha.as_str())
     }
 
     /// The parents kept for `sha`, or None. Any session can write the file, so an entry with a word that is no full
     /// sha is none: only shas reach GitHub's routes. An empty entry is a root commit's.
-    pub fn parents(&self, repo: &Repo, sha: &str) -> Option<Vec<String>> {
-        let path = self.path(repo, sha)?;
+    pub fn parents(&self, repo: &Repo, sha: &Sha) -> Option<Vec<Sha>> {
+        let path = self.path(repo, sha);
         let text = fs::read_to_string(&path).ok()?;
-        let parents: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
-        let shas = parents.iter().all(|p| is_full_sha(p));
-        if !shas {
-            tracing::warn!(path = %path.display(), "the carry reads a kept parents entry that is no list of shas as none");
-        }
-        shas.then_some(parents)
+        let parents: std::result::Result<Vec<Sha>, NotASha> = text.split_whitespace().map(str::parse).collect();
+        parents
+            .inspect_err(|_| {
+                tracing::warn!(path = %path.display(), "the carry reads a kept parents entry that is no list of shas as none");
+            })
+            .ok()
     }
 
     /// Keeps `parents` for `sha`, whole or not at all: a reader in another process never sees half a file.
-    pub fn keep_parents(&self, repo: &Repo, sha: &str, parents: &[String]) {
-        let Some(path) = self.path(repo, sha) else {
-            tracing::warn!(%repo, sha, "the carry keeps no parents for a malformed sha");
-            return;
-        };
-        if !parents.iter().all(|p| is_full_sha(p)) {
-            tracing::warn!(path = %path.display(), "the carry keeps no parents that are no shas");
-            return;
-        }
-        let kept = Self::write(&path, &parents.join("\n"));
+    pub fn keep_parents(&self, repo: &Repo, sha: &Sha, parents: &[Sha]) {
+        let path = self.path(repo, sha);
+        let lines: Vec<&str> = parents.iter().map(Sha::as_str).collect();
+        let kept = Self::write(&path, &lines.join("\n"));
         if let Err(e) = kept {
             tracing::warn!(path = %path.display(), error = %e, "the carry keeps no parents");
         }
@@ -236,16 +228,16 @@ impl<'a> Carry<'a> {
     }
 
     fn chain(&mut self, url: &str, sha: &str) -> Vec<String> {
-        let Ok(pr) = url.parse::<PullRequestRef>() else {
+        let (Ok(pr), Ok(tip)) = (url.parse::<PullRequestRef>(), sha.parse::<Sha>()) else {
             return Vec::new();
         };
-        let mut heads: Vec<String> = Vec::new();
+        let mut heads: Vec<Sha> = Vec::new();
         loop {
-            let merge = heads.last().map_or(sha, String::as_str).to_owned();
+            let merge = heads.last().unwrap_or(&tip).clone();
             match self.carried(url, &pr.repo, &merge) {
-                Ok(None) => return heads,
+                Ok(None) => return heads.into_iter().map(String::from).collect(),
                 // Only forged parents entries name a sha twice, and they carry nothing.
-                Ok(Some(earlier)) if earlier == sha || heads.contains(&earlier) => return Vec::new(),
+                Ok(Some(earlier)) if earlier == tip || heads.contains(&earlier) => return Vec::new(),
                 Ok(Some(earlier)) => heads.push(earlier),
                 Err(error) => {
                     tracing::warn!(
@@ -261,23 +253,11 @@ impl<'a> Carry<'a> {
     }
 
     /// The head `merge` carries, or None.
-    fn carried(&mut self, url: &str, repo: &Repo, merge: &str) -> Result<Option<String>> {
+    fn carried(&mut self, url: &str, repo: &Repo, merge: &Sha) -> Result<Option<Sha>> {
         let parents = match self.known.parents(repo, merge) {
             Some(parents) => parents,
             None => {
                 let parents = self.github.parents(repo, merge)?;
-                // A garbled answer is a failed read: no word of it reaches a route or the cache.
-                if !parents.iter().all(|p| is_full_sha(p)) {
-                    tracing::warn!(
-                        %repo,
-                        merge,
-                        "GitHub answers parents that are no shas; the carry carries nothing"
-                    );
-                    return Err(GitHubError::Shape {
-                        what: format!("the parents of {merge}"),
-                        answer: parents.join(" ").chars().take(80).collect(),
-                    });
-                }
                 self.known.keep_parents(repo, merge, &parents);
                 parents
             }
@@ -286,15 +266,17 @@ impl<'a> Carry<'a> {
             return Ok(None);
         };
         let (base, _) = self.base(url)?;
-        let key = (repo.to_owned(), base.clone(), merge.to_owned());
+        let key = (repo.to_owned(), base.clone(), merge.clone());
         if let Some(judged) = JUDGED.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
             return Ok(judged.clone());
         }
         if !self.github.contains(repo, merged, &format!("refs/heads/{base}"))? {
             return Ok(None);
         }
-        let kept = self.lines(repo, merged, merge, false)? == self.lines(repo, merged, head, false)?
-            && self.lines(repo, head, merge, false)? == self.lines(repo, head, merged, false)?;
+        let kept = self.lines(repo, merged.as_str(), merge.as_str(), false)?
+            == self.lines(repo, merged.as_str(), head.as_str(), false)?
+            && self.lines(repo, head.as_str(), merge.as_str(), false)?
+                == self.lines(repo, head.as_str(), merged.as_str(), false)?;
         let judged = kept.then(|| head.clone());
         JUDGED
             .lock()
@@ -375,7 +357,7 @@ impl<'a> Carry<'a> {
 
     /// A compare between two commits never changes, so it is kept; one naming a branch is read each time.
     fn compare(&mut self, repo: &Repo, base: &str, head: &str) -> Result<Compare> {
-        if !(is_full_sha(base) && is_full_sha(head)) {
+        if base.parse::<Sha>().is_err() || head.parse::<Sha>().is_err() {
             return self.github.compare(repo, base, head);
         }
         let key = (repo.to_owned(), base.to_owned(), head.to_owned());

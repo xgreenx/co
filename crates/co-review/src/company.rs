@@ -7,9 +7,9 @@ use std::str::FromStr;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LearnedOwed, MANAGER, Pinned,
-    Plan, PullRequestRef, PythonText, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Taken, Unassigned,
+    Plan, PullRequestRef, PythonText, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha, Taken,
+    Unassigned,
 };
-use co_github::github::gh::is_full_sha;
 use co_github::{GitHub, PinState};
 use co_ledger::LogError;
 use co_store::roster::{Roster, RosterError, Session};
@@ -55,12 +55,12 @@ impl From<CompanyError> for Refusal {
 
 /// A task's pin: a full 40-character company commit, which the task reads its prompts from for life.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pin(String);
+pub struct Pin(Sha);
 
 impl Pin {
     /// The commit.
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 
@@ -68,13 +68,12 @@ impl FromStr for Pin {
     type Err = Refusal;
 
     fn from_str(text: &str) -> Result<Pin, Refusal> {
-        match is_full_sha(text) {
-            true => Ok(Pin(text.to_owned())),
-            false => Err(Refusal::new(format!(
+        text.parse().map(Pin).map_err(|_| {
+            Refusal::new(format!(
                 "a pin is a full 40-character company commit, not {}",
                 text.repr()
-            ))),
-        }
+            ))
+        })
     }
 }
 
@@ -465,9 +464,10 @@ impl Company<'_> {
         main: &Path,
     ) -> Result<Task, CompanyError> {
         let names = named_repos(repos)?;
-        let pin = pin.as_str();
+        let Pin(commit) = pin;
+        let pin = commit.as_str();
         let state = github
-            .pin_state(main, pin)
+            .pin_state(main, commit)
             .map_err(|e| Refusal::new(format!("cannot read {pin} in {}: {e}", main.display())))?;
         match state {
             PinState::Merged => {}

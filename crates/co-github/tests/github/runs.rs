@@ -3,17 +3,15 @@
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt};
 
-use crate::repo;
+use crate::{repo, sha};
 
-fn sha() -> String {
-    "a".repeat(40)
-}
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// GitHub's page of one run, `id` at its `attempt`, of the branch `t9`.
 fn listed(id: &str, attempt: &str) -> String {
     format!(
         r#"{{"total_count": 1, "workflow_runs": [{{"id": {id}, "html_url": "https://github.com/o/r/actions/runs/5", "path": ".github/workflows/ci.yml", "head_repository": {{"full_name": "O/r"}}, "head_branch": "t9", "head_sha": "{}", "event": "pull_request", "status": "completed", "conclusion": "success", "run_attempt": {attempt}, "run_started_at": "2026-12-18T10:00:00Z"}}]}}"#,
-        sha()
+        sha(HEAD)
     )
 }
 
@@ -24,12 +22,12 @@ mod head_runs {
     #[test]
     fn each_row_reads_as_a_run_with_its_event_and_id() {
         let script = ScriptedGh::new(&[Answer::ok(listed("47239864426", "2"))]);
-        let runs = script.gh().head_runs(&repo("o/r"), &sha()).expect("the runs");
+        let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD)).expect("the runs");
         let run = ActionsRun {
             path: ".github/workflows/ci.yml".into(),
             head_repo: "o/r".into(),
             head_branch: "t9".into(),
-            head_sha: sha(),
+            head_sha: sha(HEAD),
             status: "completed".into(),
             conclusion: Some(Conclusion::Success),
             event: "pull_request".into(),
@@ -39,14 +37,14 @@ mod head_runs {
         assert_eq!(runs, vec![run]);
         let argv = &script.calls()[0];
         assert!(argv.contains(&"--paginate".to_owned()));
-        assert!(argv.contains(&format!("repos/o/r/actions/runs?head_sha={}&per_page=100", sha())));
+        assert!(argv.contains(&format!("repos/o/r/actions/runs?head_sha={}&per_page=100", sha(HEAD))));
     }
 
     #[test]
     fn an_answer_of_another_shape_raises() {
         for answer in ["", "[]", r#"{"total_count": 1}"#, r#"{"workflow_runs": [{"id": 5}]}"#] {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
-            let runs = script.gh().head_runs(&repo("o/r"), &sha());
+            let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD));
             assert!(matches!(runs, Err(GitHubError::Shape { .. })), "{answer}: {runs:?}");
         }
     }
@@ -56,7 +54,7 @@ mod head_runs {
     fn the_runs_of_every_page_are_read() {
         let pages = listed("5", "1") + &listed("6", "1");
         let script = ScriptedGh::new(&[Answer::ok(pages)]);
-        let runs = script.gh().head_runs(&repo("o/r"), &sha()).expect("the runs");
+        let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD)).expect("the runs");
         assert_eq!(runs.iter().map(|run| run.id).collect::<Vec<_>>(), [5, 6]);
     }
 
@@ -69,7 +67,7 @@ mod head_runs {
             .replace(r#""completed""#, r#""in_progress""#)
             .replace(r#""success""#, "null");
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let runs = script.gh().head_runs(&repo("o/r"), &sha()).expect("the runs");
+        let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD)).expect("the runs");
         let run = &runs[0];
         assert_eq!((run.head_repo.as_str(), run.head_branch.as_str()), ("", ""));
         assert_eq!((run.conclusion.clone(), run.completed()), (None, false));
@@ -158,7 +156,7 @@ mod numbers {
     fn a_run_id_or_attempt_past_its_range_fails_the_head_runs() {
         for (id, attempt) in [(PAST, "1"), ("5", PAST)] {
             let script = ScriptedGh::new(&[Answer::ok(listed(id, attempt))]);
-            let runs = script.gh().head_runs(&repo("o/r"), &sha());
+            let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD));
             assert!(matches!(runs, Err(GitHubError::Shape { .. })), "{runs:?}");
         }
     }

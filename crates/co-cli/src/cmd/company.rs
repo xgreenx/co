@@ -16,7 +16,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Body, CompanySession, Decision, DecisionId, Home, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords,
-    System, SystemClock, TEAM_LEAD, Verdict,
+    Sha, System, SystemClock, TEAM_LEAD, Verdict,
 };
 use co_github::{Carry, Gh, GitHub, GitHubError, Known, Merger};
 use co_ledger::decisions::Ledger;
@@ -681,7 +681,7 @@ pub enum PrArgs {
         url: PullRequestRef,
         /// The head to merge, in full.
         #[arg(long)]
-        at: String,
+        at: Sha,
         /// You read what a call without it stopped on.
         #[arg(long)]
         read: bool,
@@ -817,7 +817,10 @@ impl PrArgs {
                     None if !branch.is_empty() => return Err(Refusal::new("--branch goes with --head")),
                     None => link::Checkout {
                         branch: github.current_branch(cwd).map_err(read)?,
-                        head: github.commit(cwd, "HEAD").map_err(read)?.unwrap_or_default(),
+                        head: github
+                            .commit(cwd, "HEAD")
+                            .map_err(read)?
+                            .map_or_else(String::new, String::from),
                     },
                 };
                 let pr = github.pull_request(Some(&url.to_string()), None, cwd).map_err(read)?;
