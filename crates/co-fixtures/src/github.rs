@@ -135,6 +135,8 @@ pub struct FakeGitHub {
     pub failing: BTreeSet<Batch>,
     /// The batched reads whose next one fails, each answering again from the one after.
     pub failing_once: Mutex<BTreeSet<Batch>>,
+    /// What the first read of the PRs' states answers, in place of `settled`.
+    pub settled_first: Mutex<Option<BTreeMap<String, Settlement>>>,
     /// Each commit's parents, answered before `clone`'s for every sha it names.
     pub parents_of: BTreeMap<String, Vec<String>>,
     /// Whether every parents read fails.
@@ -611,7 +613,8 @@ impl GitHub for FakeGitHub {
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
-        self.by_pr(Batch::Settlements, &self.settled, prs)
+        let first = self.settled_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.by_pr(Batch::Settlements, first.as_ref().unwrap_or(&self.settled), prs)
     }
 
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>> {

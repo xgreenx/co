@@ -885,11 +885,11 @@ fn finding<const N: usize>(numbers: [u64; N], github: FakeGitHub) -> FakeGitHub 
     }
 }
 
-/// A GitHub on which PR 9 merged, by the owner, Bo asked for changes on it, and the company never pushed to it. It did
-/// not answer the worker's start, which so tells of no merge before the test's first event.
+/// A GitHub on which PR 9 merged, by the owner, Bo asked for changes on it, and the company never pushed to it. The
+/// worker's start read no merge, which so is news with the test's first event.
 fn merged() -> FakeGitHub {
     FakeGitHub {
-        failing_once: Mutex::new([Batch::Settlements].into()),
+        settled_first: Mutex::new(Some(BTreeMap::new())),
         settled: [(URL.to_owned(), settlement(PrState::Merged))].into(),
         posted: [(URL.to_owned(), vec![review("bo", 7, ReviewState::ChangesRequested)])].into(),
         activities: activity(None),
@@ -909,11 +909,19 @@ fn open_at(head: &str) -> FakeGitHub {
     }
 }
 
-/// `github`, answering the worker's start.
+/// `github`, answering the worker's start as every later read.
 fn answering_at_start(github: FakeGitHub) -> FakeGitHub {
     FakeGitHub {
-        failing_once: Mutex::default(),
+        settled_first: Mutex::default(),
         ..github
+    }
+}
+
+/// `github`, giving the worker's start no answer.
+fn silent_at_start(github: FakeGitHub) -> FakeGitHub {
+    FakeGitHub {
+        failing_once: Mutex::new([Batch::Settlements].into()),
+        ..answering_at_start(github)
     }
 }
 
@@ -1267,7 +1275,7 @@ fn a_merge_a_verdict_recorded_is_told_at_its_event() {
     };
     // The start reads no PR its task holds settled, so the event's read is the first.
     let github = FakeGitHub {
-        failing_once: Mutex::default(),
+        settled_first: Mutex::default(),
         ..merged()
     };
     let watched = Watched::with(github, false, recorded);
@@ -2020,7 +2028,7 @@ fn a_linked_pr_the_starts_search_finds_tells_no_lead() {
 #[test]
 fn a_starts_search_that_failed_runs_again_at_the_next_event() {
     let github = FakeGitHub {
-        failing_once: Mutex::new([Batch::Heads, Batch::Settlements].into()),
+        failing_once: Mutex::new([Batch::Heads].into()),
         ..finding([12], heads([(pr(12), asking())]))
     };
     let watched = Watched::reviewing(github);
@@ -3370,7 +3378,8 @@ fn release_item() -> Record {
         link: None,
         run: Some(AwaitedRun {
             link: RELEASE.parse().expect("a run"),
-            before: Some(Answers::default()),
+            before: Answers::default(),
+            waited: true,
         }),
     })
 }
@@ -3500,7 +3509,7 @@ fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
         assert_eq!(room.listed(), Vec::<u32>::new());
     }
     let folder = tempfile::tempdir().expect("a folder");
-    let room = after(&folder, &items, None, twelve_settled(PrState::Merged));
+    let room = after(&folder, &items, None, silent_at_start(twelve_settled(PrState::Merged)));
     assert_eq!(
         room.listed(),
         Vec::<u32>::new(),
@@ -3510,6 +3519,16 @@ fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
     let folder = tempfile::tempdir().expect("a folder");
     let room = after(&folder, &items, None, answering_at_start(twelve_settled(PrState::Open)));
     assert_eq!(room.listed(), [1], "open and not approved");
+}
+
+/// No webhook says again what merged while no daemon ran. Break: forget the start's read once it failed, and the merge
+/// is told to nobody until the next start.
+#[test]
+fn a_merge_the_start_could_not_read_is_told_at_the_next_event() {
+    let watched = Watched::of(silent_at_start(merged()));
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.merged());
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// Merges in any repo, told to the route.

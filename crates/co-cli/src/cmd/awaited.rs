@@ -41,7 +41,7 @@ pub struct WaitAdd {
     /// The pull request it is about: its merge, its close or the owner's approval takes the item off and tells you.
     #[arg(long)]
     pub pr: Option<PullRequestRef>,
-    /// The workflow run it is about: its approval, for one that waits for it, else its end takes the item off. After an
+    /// The workflow run it is about: its approval, once it waits for no other, else its end takes the item off. After an
     /// approval you hear of the run's end too.
     #[arg(long, conflicts_with = "pr")]
     pub run: Option<RunRef>,
@@ -150,7 +150,7 @@ impl WaitAdd {
                 "it ends with the pull request's merge, close or approval by the owner"
             }
             Some(Link::Run(run)) if heard(&run.repo) => {
-                "it ends once the run waits for no approval, or with the run when it waits for none now"
+                "it ends once the run is approved and waits for no other approval, or with the run"
             }
             _ => "nothing tells when it is done: take it off with `co wait done`",
         };

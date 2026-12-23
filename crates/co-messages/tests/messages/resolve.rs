@@ -431,6 +431,26 @@ fn a_run_that_waited_for_nobody_leaves_the_list_with_its_end() {
     );
 }
 
+/// The item was added while the run's first jobs still ran, and no event says that a run waits. Break: end it with the
+/// run alone, and it stays on the list after the approval.
+#[test]
+fn an_item_added_before_its_run_waits_ends_with_the_approval() {
+    for seen in [None, Some(waiting(&["bo"], &[]))] {
+        let desk = Desk::on_run(going(&["bo"], &[]));
+        for now in seen {
+            assert_eq!(desk.moved(now), (vec![1], vec![]));
+        }
+        let text = format!(
+            "{RUN} was approved by ada, seen at {}. Off the owner's list:\n- 1: Start it.",
+            desk.at()
+        );
+        assert_eq!(
+            desk.moved(going(&["bo", "ada"], &[])),
+            (vec![], vec![(text, Wake::Ride)])
+        );
+    }
+}
+
 /// Break: answer a poll by the list's length, and an item taken off as another came shows no change.
 #[test]
 fn a_follower_gets_the_list_at_once_and_again_only_when_it_changed() {
