@@ -26,7 +26,7 @@ const LOOK_MS = 10_000
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
-const shape = map(byId('shape'), open)
+let shape = map(byId('shape'), open)
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
@@ -88,6 +88,43 @@ function draw() {
   drawCard()
 }
 
+/** The button between the flat map and the space. */
+const depth = byId('depth')
+/** Where the choice between them is kept. */
+const CHOICE = 'shape'
+/** Whether this browser draws in 3D. */
+let deep = !!document.createElement('canvas').getContext('webgl2')
+
+/** @param {'map' | 'space'} name */
+async function choose(name) {
+  const next = name === 'space' ? await import('./space/space.js').catch(() => null) : null
+  shape.close()
+  try {
+    if (name === 'space' && !next) throw new Error('the space did not load')
+    shape = next ? next.space(byId('shape'), open, flat) : map(byId('shape'), open)
+  } catch {
+    return flat()
+  }
+  depth.textContent = next ? 'Flat map' : 'In 3D'
+  shape.update(parts)
+}
+
+/** Where 3D fails, the flat map stands in for good. */
+function flat() {
+  deep = false
+  shape.close()
+  shape = map(byId('shape'), open)
+  shape.update(parts)
+  drawView()
+}
+
+depth.textContent = 'In 3D'
+depth.addEventListener('click', () => {
+  const name = depth.textContent === 'In 3D' ? 'space' : 'map'
+  localStorage.setItem(CHOICE, name)
+  void choose(name)
+})
+
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
 
@@ -99,6 +136,7 @@ function drawView() {
     byId(place).hidden = place !== view
     byId(link).ariaCurrent = place === view ? 'page' : null
   }
+  depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
 }
 
@@ -215,4 +253,5 @@ function visible() {
 }
 document.addEventListener('visibilitychange', visible)
 draw()
+if (deep && localStorage.getItem(CHOICE) === 'space') void choose('space')
 visible()
