@@ -47,6 +47,14 @@ test('versions without a report or an answer say so', async ({ company, page }) 
   await expect(page.locator('#versions')).toHaveText('The versions have no answer now.')
 })
 
+test.describe('far in the west', () => {
+  test.use({ timezoneId: 'America/New_York' })
+  test('the last day of a leave is the same day', async ({ company, page }) => {
+    await company.open('/#versions')
+    await expect(page.locator('#versions')).toContainText('may stay so until 1 Jun')
+  })
+})
+
 test('versions that take long hold nothing else up, and do not come after the list has changed', async ({ company, page }) => {
   const slow = Promise.withResolvers<void>()
   company.held['versions.read'] = slow.promise

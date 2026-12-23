@@ -1,0 +1,117 @@
+import type { Page } from '@playwright/test'
+import { expect, test } from './open.js'
+
+const planet = (page: Page, id: string) => page.locator(`.map-planet[data-task="${id}"]`)
+
+/** Whether the buttons of the map lie on a part of it. */
+const covered = (page: Page, id: string) =>
+  planet(page, id).evaluate((button) => {
+    const one = button.getBoundingClientRect()
+    const corner = document.querySelector('.map-corner')!.getBoundingClientRect()
+    return one.right > corner.left && one.left < corner.right && one.bottom > corner.top && one.top < corner.bottom
+  })
+
+/** Whether the middle of it is seen and nothing lies on it. */
+const free = (page: Page, id: string) =>
+  planet(page, id).evaluate((button) => {
+    const { x, y, width, height } = button.getBoundingClientRect()
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+  })
+
+const middle = async (page: Page, id: string) => {
+  const box = (await planet(page, id).boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+test('the first view shows what is on now, and the sun counts what waits', async ({ company, page }, info) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  await expect(planet(page, 'T-0001')).toBeVisible()
+  for (const id of ['T-0001', 'T-0002']) {
+    expect(await free(page, id)).toBe(true)
+    const height = await planet(page, id).locator('b').evaluate((percent) => percent.getBoundingClientRect().height)
+    expect(height).toBeGreaterThan(20)
+    expect(await covered(page, id)).toBe(false)
+  }
+  await expect(page.locator('.map-sun')).toHaveText('5wait on you')
+  await expect(page.locator('.map-name:visible').first()).toHaveText('Now · 2')
+  const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  expect(wider).toBe(false)
+  await page.screenshot({ path: info.outputPath('map.png') })
+  await page.getByRole('button', { name: 'Whole map' }).click()
+  await expect(page.locator('.map-edge:visible')).toHaveCount(0)
+  for (const id of ['T-0003', 'T-0004', 'T-0005']) await expect(planet(page, id)).toBeInViewport()
+  await page.screenshot({ path: info.outputPath('whole.png') })
+})
+
+test('a drag moves the map and presses nothing', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  const from = await middle(page, 'T-0001')
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 30, from.y - 20)
+  await page.mouse.move(from.x + 60, from.y - 40)
+  // A hand that rests before it lets go leaves the map where it is.
+  await page.waitForTimeout(100)
+  await page.mouse.up()
+  const to = await middle(page, 'T-0001')
+  expect(Math.round(to.x - from.x)).toBe(60)
+  expect(Math.round(to.y - from.y)).toBe(-40)
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.mouse.click(to.x, to.y)
+  await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+})
+
+test('an arrow at the edge leads to what lies outside', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'Larger' }).click()
+  const arrow = page.locator('.map-edge.map-asks').first()
+  await expect(arrow).toContainText('on you')
+  await arrow.click()
+  await expect.poll(async () => (await free(page, 'T-0001')) || (await free(page, 'T-0002'))).toBe(true)
+})
+
+test('the keyboard walks over the map and opens a planet that was outside', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  await planet(page, 'T-0002').focus()
+  for (const id of ['T-0003', 'T-0004', 'T-0005']) {
+    await page.keyboard.press('Tab')
+    await expect(planet(page, id)).toBeFocused()
+    await expect.poll(() => free(page, id)).toBe(true)
+  }
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Choir plan' })).toBeVisible()
+})
+
+test('a new answer leaves the view and the planets where they are', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  await page.getByRole('button', { name: 'Larger' }).click()
+  await page.waitForTimeout(100)
+  const before = await middle(page, 'T-0001')
+  company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
+  company.move('prs')
+  await expect(planet(page, 'T-0001').locator('b')).toHaveText('76%')
+  expect(await middle(page, 'T-0001')).toEqual(before)
+  await page.goto('http://page.test/#versions')
+  await expect(page.locator('#shape')).toBeHidden()
+  await page.goto('http://page.test/#')
+  expect(await middle(page, 'T-0001')).toEqual(before)
+})
+
+test('a task that comes to another orbit is reached there by the keyboard, and keeps the focus', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  await planet(page, 'T-0005').focus()
+  const { tasks } = company.answers['page.tasks']!
+  const choir = tasks.pop()!
+  tasks.unshift({ ...choir, orbit: 'now' })
+  company.move('prs')
+  await expect(planet(page, 'T-0005')).toHaveAccessibleName(/on Now/)
+  await expect(planet(page, 'T-0005')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(planet(page, 'T-0001')).toBeFocused()
+})

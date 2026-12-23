@@ -2,4 +2,5 @@
 
 mod day;
 mod notes;
+mod parts;
 mod tasks;

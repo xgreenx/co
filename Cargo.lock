@@ -598,9 +598,11 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-store",
+ "jiff",
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
