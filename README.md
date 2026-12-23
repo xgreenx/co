@@ -160,7 +160,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    # bin/shims/gh: stands before the real gh on a session's PATH
    exec "$(dirname "$0")/../co" gh-app gh "$@"
    ```
-   **To hear from GitHub at once** (optional), keep `bin/co webhook` running beside the daemon. It listens on `127.0.0.1:18795`, so a tunnel of yours has to bring it what GitHub sends:
+   **To hear from GitHub at once** (optional), keep `bin/co webhook` running beside the daemon. Without it nobody is told of a merge, a review, a comment or a finished check as it happens: the daemon finds the review requests, the watched issues and the awaited merges at its next start, and `co pr state` and `co pr merge` ask GitHub themselves. The program listens on `127.0.0.1:18795`, so a tunnel of yours has to bring it what GitHub sends:
    - **On the App's page:** the webhook address is the tunnel's, ending in `/github`. Its secret is 64 hex characters, such as `openssl rand -hex 32` prints.
    - **On your Mac:** the same 64 characters, with no line break after them, stand in `github-webhook-secret` in the folder `watcher` of your `work` folder, mode 600.
    - **Events:** pull requests, their reviews and review comments, issues, issue comments, pushes, check suites, check runs and workflow runs. For the last three the App also needs read access to checks and actions.
