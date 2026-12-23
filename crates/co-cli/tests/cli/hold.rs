@@ -17,19 +17,20 @@ use co_cli::cmd::msg::ring::Company;
 use co_cli::cmd::staff::StaffArgs;
 use co_core::company::OWNER;
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, Home, StaffLimits, SystemClock};
+use co_core::{At, Build, Env, Home, StaffLimits, SystemClock, WordId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_fixtures::transcript::StopMark;
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute};
+use co_messages::word::{NotSaid, Said, ShowRoute, Word};
 use co_staff::card::Card;
 use co_store::roster::{Change, Directory, FOLDER, Roster};
 use co_store::store::{Store, StoreError};
 use co_watch::ring::Staff as _;
 use jiff::{SignedDuration, Timestamp};
-use serde::de::IgnoredAny;
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::stand_in::{Answer, StandIn};
@@ -72,15 +73,27 @@ impl Case {
     /// A stand-in daemon at the store's socket that answers `msg.held` with `told` and an empty queue, and records each
     /// route asked.
     fn daemon(&self, told: Option<Told>) {
+        self.daemon_of(told, Vec::new());
+    }
+
+    /// As [`Case::daemon`], with `words` in the daemon's own log of the owner's words.
+    fn daemon_of(&self, told: Option<Told>, words: Vec<Said>) {
         let stand_in = StandIn {
             home: self.home.path(),
             tasks: self.folder.root(),
         };
         let asked = Arc::clone(&self.asked);
-        stand_in.serve(move |request: Request<IgnoredAny>| {
-            let answer = match request.route == OpenRoute::NAME {
-                true => Answer::of(&Vec::<Item>::new()),
-                false => Answer::of(&told),
+        stand_in.serve(move |request: Request<Box<RawValue>>| {
+            let answer = match request.route.as_str() {
+                OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
+                ShowRoute::NAME => {
+                    let id: WordId = serde_json::from_str(request.ask.get()).expect("a word's number");
+                    match words.iter().find(|said| said.id == id) {
+                        Some(said) => Answer::of(said),
+                        None => Answer::refused(&NotSaid::NoWord(id).to_string()),
+                    }
+                }
+                _ => Answer::of(&told),
             };
             asked.lock().expect("the routes").push(request.route);
             answer
@@ -402,6 +415,68 @@ fn a_lift_of_a_member_s_stop_ends_it() {
     assert!(case.roster().lifted.contains_key("local_developer"));
     assert_eq!(case.hearing().stop_line(&developer), None);
     assert_eq!(case.asked(), Vec::<String>::new());
+}
+
+/// The word `id` from the owner's page, said at `at` with `word`.
+fn said(id: &str, at: &str, word: Word) -> Said {
+    Said {
+        id: id.parse().expect("a word's number"),
+        form: "1".repeat(32).parse().expect("a form's number"),
+        at: at.parse().expect("a moment"),
+        browser: "this Mac, Safari".to_owned(),
+        sentence: "as the page showed it".to_owned(),
+        word: Some(word),
+    }
+}
+
+/// A word from the owner's page holds all work and lifts the hold, looked up in the daemon's log by its number; the
+/// manager alone uses one. A number the log lacks, a line to another member and a pressed sentence lift nothing.
+/// Breaks: let a developer through, lift on a line to a member, or lift on a sentence the program wrote.
+#[test]
+fn a_word_from_the_page_holds_and_lifts() {
+    let case = Case::new();
+    let line = |to: &str| Word::Line {
+        to: member_name(to),
+        text: "go on".to_owned(),
+    };
+    let stop = Word::Task {
+        text: "stop all work".to_owned(),
+    };
+    let after = "2099-01-01T00:00:00+00:00";
+    let words = vec![
+        said("W-0001", "2026-12-17T10:31:00+00:00", stop),
+        said("W-0002", after, line("ada")),
+        said("W-0003", after, Word::Stop),
+        said("W-0004", "2026-12-17T10:32:00+00:00", line("manager")),
+        said("W-0005", after, line("manager")),
+    ];
+    case.daemon_of(None, words);
+    let staff = |key: &str, act: &str, word: &str| case.co(key, &["staff", act, "--word", word], "");
+    let member = staff("developer", "hold", "W-0001");
+    assert_eq!(member.err, "co: a hold belongs to the manager\n");
+    assert_eq!(case.roster().hold, None);
+    let held = staff("manager", "hold", "W-0001");
+    assert_eq!((held.code, held.err.as_str()), (Some(0), ""));
+    let hold = case.roster().hold.expect("a hold");
+    assert_eq!((hold.entry.as_str(), hold.words.as_str()), ("W-0001", "stop all work"));
+    for (word, why) in [
+        ("W-0002", "W-0002 is a line to ada: only one to the manager lifts"),
+        ("W-0003", "W-0003 was pressed, not typed: its sentence is the program's"),
+        ("W-0004", "a word lifts only what began before it"),
+        ("W-0009", "no word W-0009 is in this Mac's own log"),
+    ] {
+        let refused = staff("manager", "lift", word);
+        assert_eq!(refused.code, Some(1));
+        assert!(refused.err.contains(why), "{}", refused.err);
+        assert!(case.roster().hold.is_some());
+    }
+    assert_eq!(
+        staff("developer", "lift", "W-0005").err,
+        "co: a lift belongs to the manager\n"
+    );
+    let lifted = staff("manager", "lift", "W-0005");
+    assert_eq!((lifted.code, lifted.err.as_str()), (Some(0), ""));
+    assert_eq!(case.roster().hold, None);
 }
 
 /// Words that hold a credential are refused before anything is written, typed into the session or not: the staff log
