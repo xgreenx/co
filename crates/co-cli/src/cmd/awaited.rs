@@ -224,6 +224,7 @@ impl WaitAdd {
             recommend: self.recommend,
             link: self.pr.map(Link::PullRequest).or(self.run.map(Link::Run)),
             details: self.details.draft(self.task),
+            button: None,
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
         let heard = |repo: &Repo| {
@@ -264,6 +265,7 @@ impl From<WaitEdit> for Edit {
             what: edit.what,
             recommend: edit.recommend,
             details,
+            button: None,
         }
     }
 }
@@ -334,6 +336,7 @@ impl fmt::Display for Shown<'_> {
             link,
             since,
             details: _,
+            button: _,
         } = self.0;
         write!(f, "{n}. {what} Recommended: {recommend}.")?;
         if let Some(link) = link {
