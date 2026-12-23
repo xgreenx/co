@@ -69,10 +69,14 @@ pub enum Setting {
     Buttons,
     /// The company's own checks.
     Checks,
+    /// What may go from the machine's disk.
+    Disk,
     /// The members that run another vendor's program.
     Harness,
     /// The issues somebody is told of.
     Issues,
+    /// What the machine's queue of builds and tests may start.
+    Lanes,
     /// What the members never take.
     Limits,
     /// Whether a note goes through `co memory propose` alone.
@@ -105,15 +109,17 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 22] = [
+    pub const ALL: [Setting; 24] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Budget,
         Setting::Buttons,
         Setting::Checks,
+        Setting::Disk,
         Setting::Harness,
         Setting::Issues,
+        Setting::Lanes,
         Setting::Limits,
         Setting::Memory,
         Setting::Notes,
@@ -139,8 +145,10 @@ impl Setting {
             Setting::Budget => "budget.toml",
             Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
+            Setting::Disk => "disk.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
+            Setting::Lanes => "lanes.toml",
             Setting::Limits => "limits.toml",
             Setting::Memory => "memory.toml",
             Setting::Notes => "notes.toml",
@@ -164,7 +172,9 @@ impl Setting {
         !matches!(
             self,
             Setting::Buttons
+                | Setting::Disk
                 | Setting::Harness
+                | Setting::Lanes
                 | Setting::Memory
                 | Setting::Notes
                 | Setting::Page
@@ -182,6 +192,7 @@ impl Setting {
             self,
             Setting::Approvals
                 | Setting::Harness
+                | Setting::Lanes
                 | Setting::Limits
                 | Setting::Memory
                 | Setting::Notes
@@ -204,8 +215,10 @@ impl Setting {
             Setting::Budget => drop(Budget::load(&path)?),
             Setting::Buttons => drop(build.buttons()?),
             Setting::Checks => drop(Check::load(&path)?),
+            Setting::Disk => drop(build.disk()?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
+            Setting::Lanes => drop(build.lanes()?),
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),

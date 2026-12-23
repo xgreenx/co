@@ -1417,6 +1417,36 @@ fn each_setting_reads_as_the_sample_has_it_and_not_once_it_is_broken() {
     }
 }
 
+/// Break: leave out the read of `lanes.toml`, and the next build or test finds the bad key.
+#[test]
+fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
+    let sample = Sample::copied();
+    let file = sample.0.path().join(Setting::Lanes.file());
+    let listed = fs::read_to_string(&file).expect("the file");
+    fs::write(&file, listed.replace("programs", "programms")).expect("the file");
+
+    let why = Setting::Lanes
+        .read(&Build::at(sample.0.path()))
+        .expect_err("a misspelt key")
+        .to_string();
+
+    assert!(why.contains("lanes.toml") && why.contains("programms"), "{why}");
+}
+
+/// Break: leave a file out of [`Setting::ALL`], and its mistake is found by the command that reads it. The program
+/// reads `company.toml` at each start, before any command.
+#[test]
+fn every_file_of_a_companys_settings_is_read() {
+    let mut files: Vec<String> = fs::read_dir(Build::compiled().path())
+        .expect("the sample")
+        .map(|entry| entry.expect("an entry").file_name().into_string().expect("a name"))
+        .filter(|name| name.ends_with(".toml") && name != "company.toml")
+        .collect();
+    files.sort();
+
+    assert_eq!(files, Setting::ALL.map(Setting::file));
+}
+
 /// The daemon starts without a duty's file and not without the first three; a command refuses without the others.
 #[test]
 fn only_the_files_the_services_start_with_must_be_there() {
@@ -1435,6 +1465,7 @@ fn only_the_files_the_services_start_with_must_be_there() {
         [
             "approvals.toml",
             "harness.toml",
+            "lanes.toml",
             "limits.toml",
             "memory.toml",
             "notes.toml",
@@ -1458,7 +1489,9 @@ fn only_the_files_the_services_read_once_restart_them() {
         others,
         [
             "buttons.toml",
+            "disk.toml",
             "harness.toml",
+            "lanes.toml",
             "memory.toml",
             "notes.toml",
             "page.toml",
