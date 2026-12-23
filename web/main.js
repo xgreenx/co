@@ -4,15 +4,14 @@ import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
-import { priorities } from './priorities.js'
-import { ring } from './ring/ring.js'
-import { roles } from './roles.js'
-import { follow, lately, press, read } from './source.js'
-import { versions } from './versions.js'
+import { question } from './question.js'
+import { askList, follow, lately, press, pressList, read } from './source.js'
+import { arrive, leave, readTo } from './visit.js'
+import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Marks, Parts, Press } from './answers.js' */
+/** @import { Life, Marks, Parts } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -21,6 +20,8 @@ const PARTS = /** @type {const} */ ([
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
 ])
+/** So far back a shape that shows the members asks for what happened: nothing older is played. */
+const DAY_MS = 60_000
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
 /** How long the list may take after a press without an answer. */
@@ -30,6 +31,7 @@ const LOOK_MS = 10_000
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 let shape = map(byId('shape'), open)
+const second = question()
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
@@ -40,17 +42,19 @@ const look = () =>
 /** How many reads began, and the last of them that is too old to be drawn. */
 let began = 0
 let old = 0
-/** Sends a press. A read that began before its answer may not know of it. @param {Press} sent */
-const send = (sent) =>
-  press(sent).finally(() => {
+/** The answer to a press. A read that began before it may not know of the press. @template T @param {Promise<T>} press */
+const answered = (press) =>
+  press.finally(() => {
     old = began
   })
-const acts = buttons(send, look, draw)
-const list = waitsPage(byId('waits'), acts)
-const ranks = priorities(byId('priorities'), open)
-const together = ring(byId('ring'), open)
-const pins = versions(byId('versions'))
-const setups = roles(byId('roles'))
+/** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
+const sending = new Set()
+const acts = buttons((sent) => answered(press(sent)), look, draw, second, sending)
+const several = el('div', 'several')
+const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
+const list = waitsPage(byId('waits'), acts, several)
+
+/** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -59,15 +63,54 @@ const VIEWS = /** @type {const} */ ([
   ['priorities', 'to-priorities'],
   ['ring', 'to-ring'],
   ['versions', 'to-versions'],
+  ['missed', 'to-missed'],
+  ['notes', 'to-notes'],
   ['roles', 'to-roles'],
 ])
-/** @type {string} */
+/**
+ * The views whose scripts load when they are opened. Their styles stand in the page: a sheet that comes later makes
+ * Safari scroll to the view that the address names, whenever the page grows.
+ * @type {Partial<Record<typeof VIEWS[number][0], (place: HTMLElement) => Promise<View>>>}
+ */
+const LATER = {
+  priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
+  ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
+  versions: async (place) => (await import('./versions.js')).versions(place),
+  missed: async (place) =>
+    (await import('./missed.js')).missed(place, open, () => since, () => void readMissed()),
+  notes: async (place) => (await import('./notes.js')).notes(place),
+  roles: async (place) => (await import('./roles.js')).roles(place),
+}
+/** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
+const opened = new Map()
+
+/** @param {typeof VIEWS[number][0]} name */
+async function load(name) {
+  const later = LATER[name]
+  if (!later || opened.has(name)) return
+  opened.set(name, null)
+  const place = byId(name)
+  const one = await later(place).catch(() => null)
+  opened.set(name, one)
+  one?.update(parts, role)
+  if (!one) {
+    const again = el('button', 'button', 'Load the page again')
+    again.addEventListener('click', () => location.reload())
+    place.replaceChildren(el('p', 'none', 'This view did not load.'), again)
+  }
+}
+
+/** @type {typeof VIEWS[number][0]} */
 let view = 'shape'
 
 /** @type {Parts} */
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** When the visit before this one ended. @type {string | undefined} */
+let since
+/** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
+let day
 /** @type {string | undefined} */
 let role
 
@@ -90,10 +133,10 @@ function draw() {
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
   acts.update(waits?.items ?? [])
+  lists.update(waits)
   list.update(parts, named())
-  ranks.update(parts)
-  together.update(parts)
-  pins.update(parts)
+  second.check()
+  for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
   drawCard()
@@ -103,7 +146,7 @@ function draw() {
 function drawRole() {
   const name = location.hash.match(/^#roles\/(.+)$/)?.[1]
   if (!location.hash.startsWith('#task/')) role = name
-  setups.update(parts, role)
+  opened.get('roles')?.update(parts, role)
 }
 
 /** The button between the flat map and the space. */
@@ -128,6 +171,7 @@ async function choose(name) {
   }
   depth.textContent = next ? 'Flat map' : 'In 3D'
   shape.update(parts)
+  if (running) void takeDay(running.signal)
 }
 
 /** Where 3D fails, the flat map stands in. */
@@ -161,10 +205,16 @@ function drawView() {
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
-    byId(link).ariaCurrent = place === view ? 'page' : null
+    const tab = byId(link)
+    const opens = place === view && !tab.ariaCurrent
+    tab.ariaCurrent = place === view ? 'page' : null
+    // On a phone the tabs are one row wider than the screen.
+    if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
+  void load(view)
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
+  if (view === 'missed' && parts.missed) readTo(parts.missed.next ?? parts.missed.until)
 }
 
 function drawCard() {
@@ -225,6 +275,31 @@ async function take(part, route, signal) {
   }
   parts = { ...parts, [part]: answer }
   draw()
+  if (part === 'traffic') play()
+}
+
+/** Has the members do what happened, where the shape shows them. */
+const play = () => shape.live?.({ day, moves: parts.traffic })
+
+/** The last ask for the day. @type {AbortController | undefined} */
+let asking
+
+/**
+ * Reads the day where the shape shows the members. A new ask ends the one before.
+ * @param {AbortSignal} signal
+ * @param {boolean} [moved]
+ */
+async function takeDay(signal, moved = true) {
+  if (!shape.live || (day && !moved)) return
+  asking?.abort()
+  asking = new AbortController()
+  const own = AbortSignal.any([asking.signal, signal])
+  // The server reads a moment in whole seconds, with its offset.
+  const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
+  const answer = await read(`page.day?${new URLSearchParams({ since })}`, own).catch(() => null)
+  if (own.aborted) return
+  day = answer
+  play()
 }
 
 /**
@@ -233,7 +308,9 @@ async function take(part, route, signal) {
  */
 function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
+  if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+  if (view === 'missed' && !parts.missed) void readMissed()
 }
 
 /** The last ask beside the others. @type {AbortController | undefined} */
@@ -252,6 +329,27 @@ function readBeside(part, route) {
   take(part, route, AbortSignal.any([asked.signal, running.signal])).catch(() => {})
 }
 
+/** The reading of what the owner missed that is on its way. @type {AbortController | undefined} */
+let missing
+
+/** Reads what happened since the last visit, up to now. */
+async function readMissed() {
+  if (missing || !running || !since) return
+  const mine = (missing = new AbortController())
+  const signal = AbortSignal.any([mine.signal, running.signal])
+  try {
+    const { happened } = await import('./missed.js')
+    const answer = await happened(since, signal).catch(() => null)
+    signal.throwIfAborted()
+    parts = { ...parts, missed: answer }
+    draw()
+  } catch {
+    // The next move asks again.
+  } finally {
+    if (missing === mine) missing = undefined
+  }
+}
+
 /** @param {AbortSignal} signal */
 async function live(signal) {
   while (!signal.aborted) {
@@ -261,16 +359,24 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        missing?.abort()
+        missing = undefined
+        asking?.abort()
         old = began
         parts = {}
         marks = undefined
+        day = undefined
+        play()
         draw()
       }
       const moved = PARTS.filter(
         ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
       )
       readOpened()
-      await Promise.all(moved.map(([part, route]) => take(part, route, signal)))
+      await Promise.all([
+        ...moved.map(([part, route]) => take(part, route, signal)),
+        takeDay(signal, marks?.store !== next.store),
+      ])
       marks = next
       byId('read').textContent = `Read at ${clock(new Date())}`
     } catch {
@@ -286,7 +392,13 @@ let running
 function visible() {
   running?.abort()
   running = undefined
-  if (document.hidden) return
+  missing = undefined
+  if (document.hidden) return leave()
+  const from = arrive()
+  if (from !== since) {
+    since = from
+    parts = { ...parts, missed: undefined }
+  }
   running = new AbortController()
   void live(running.signal)
 }

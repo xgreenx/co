@@ -39,8 +39,8 @@ pub struct Item {
     /// What its button does; none without a button.
     #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,
-    /// When it comes back, where the owner put it off: before that it doesn't wait on the owner, and its button does
-    /// nothing. Whoever shows the list compares it with the time.
+    /// When it comes back, where the owner put it off: before that it doesn't wait on the owner. Whoever shows the list
+    /// compares it with the time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<At>,
 }

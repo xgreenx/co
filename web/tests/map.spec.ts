@@ -44,8 +44,8 @@ test('the first view shows what is on now, and the sun counts what waits', async
   await drawn(page)
   for (const id of ['T-0001', 'T-0002']) {
     expect(await free(page, id)).toBe(true)
-    const height = await planet(page, id).locator('b').evaluate((percent) => percent.getBoundingClientRect().height)
-    expect(height).toBeGreaterThan(20)
+    const height = () => planet(page, id).locator('b').evaluate((percent) => percent.getBoundingClientRect().height)
+    await expect.poll(height).toBeGreaterThan(20)
     expect(await covered(page, id)).toBe(false)
   }
   await expect(page.locator('.map-sun')).toHaveText('5wait on you')
@@ -95,6 +95,21 @@ test('the tasks come into view after a drag of the empty sky', async ({ company,
   await expect(page.locator('#read')).toContainText('Read at')
   await drawn(page)
   for (const id of ['T-0001', 'T-0002']) await inside(page, id)
+})
+
+test('the map grows by a press before the tasks are read', async ({ company, page }) => {
+  await page.setViewportSize({ width: 412, height: 839 })
+  const answer = Promise.withResolvers<void>()
+  company.held['page.tasks'] = answer.promise
+  await company.open()
+  await expect(page.locator('.map > .none')).toHaveText('Reading the tasks…')
+  await expect(page.locator('.map-sun')).toContainText('wait on you')
+  await drawn(page)
+  const size = async () => (await page.locator('.map-sun').boundingBox())!.width
+  const before = await size()
+  await page.getByRole('button', { name: 'Larger' }).click()
+  await expect.poll(size).toBeGreaterThan(before)
+  answer.resolve()
 })
 
 test('a view that somebody chose stays when the head of the page grows', async ({ company, page }) => {

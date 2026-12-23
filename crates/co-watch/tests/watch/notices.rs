@@ -28,7 +28,7 @@ use co_reader::ReportReader;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
-use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost};
+use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
 use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports, Reviews,
     RoomNotices, Settles, TaskSettles, Unlinked,
@@ -420,6 +420,22 @@ fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
         head: None,
         outside: None,
         going,
+        change: None,
+    };
+    to_raw_value(&event).expect("an event's JSON")
+}
+
+/// PR `number`'s own event, which did `change` to it and names its `head`.
+fn changed(number: u64, change: PrChange, head: &str) -> Box<RawValue> {
+    let event = GitHubEvent {
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
+        kind: Kind::PullRequest,
+        repo: REPO.parse().expect("a repo"),
+        number: Some(number),
+        head: Some(head.parse().expect("a sha")),
+        outside: None,
+        going: false,
+        change: Some(change),
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -437,6 +453,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
             by,
         }),
         going: false,
+        change: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -451,6 +468,7 @@ pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
         head: Some(sha.parse().expect("a sha")),
         outside: None,
         going: false,
+        change: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -1386,6 +1404,42 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     assert_eq!(passed, format!("{}: {URL}: CI passed at 0123456", watched.task));
 }
 
+/// Break: take a label, or a push of a PR nobody judged, for news of any kind, and GitHub is asked for its state.
+#[test]
+fn a_label_and_a_push_nobody_waits_for_read_no_state() {
+    let watched = Watched::with(open_at(HEAD), false, |_, _| {});
+    // The start reads the state of each linked PR once.
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
+    watched.ground.github.batched.lock().expect("the reads").clear();
+
+    for change in [PrChange::Aside, PrChange::Pushed] {
+        assert_eq!(watched.ask(&changed(9, change, HEAD)), Reply::Answer(()));
+    }
+
+    watched.ground.github.say(URL, comment("bo", 3));
+    watched.event(Kind::IssueComment, Some(9));
+    assert_eq!(watched.next(), watched.commented("bo", 3));
+    assert_eq!(watched.ground.github.batched(Batch::Settlements), [] as [String; 0]);
+}
+
+/// GitHub delivers a push again after a later one was judged. Break: take the head from the delivery, and the reviewer
+/// of the last head is sent to the one before it.
+#[test]
+fn a_push_delivered_late_tells_only_whom_the_head_github_holds_left_behind() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        folder.approve(&task.id, "local_architect", BEFORE);
+        folder.approve(&task.id, "local_peer", HEAD);
+    };
+    let watched = Watched::with(open_at(HEAD), false, judged);
+
+    assert_eq!(watched.ask(&changed(9, PrChange::Pushed, MERGE)), Reply::Answer(()));
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.past("local_architect"));
+    assert_eq!(watched.next(), watched.reviewed());
+}
+
 /// Break: ask that a reviewer has a role on the task, and neither standing one hears of the push; drop each verdict of
 /// a member the task unassigned, whenever given, and the auditor, back as a standing reviewer, does not.
 #[test]
@@ -1703,7 +1757,7 @@ fn a_pr_no_open_task_links_costs_no_github_call() {
 #[test]
 fn a_review_requested_on_an_unlinked_pr_is_told_to_the_review_tasks_lead_once_per_head() {
     let watched = Watched::reviewing(heads([(pr(12), asking())]));
-    watched.event(Kind::PullRequest, Some(12));
+    assert_eq!(watched.ask(&changed(12, PrChange::Aside, HEAD)), Reply::Answer(()));
     assert_eq!(watched.next(), watched.requested(HEAD));
 
     watched.event(Kind::PullRequest, Some(12));
@@ -1712,7 +1766,10 @@ fn a_review_requested_on_an_unlinked_pr_is_told_to_the_review_tasks_lead_once_pe
     assert_eq!(watched.next(), watched.reviewed());
 
     let moved = watched.pushed(12);
-    moved.event(Kind::PullRequest, Some(12));
+    assert_eq!(
+        moved.notices.asked(&changed(12, PrChange::Pushed, MERGE)),
+        Reply::Answer(())
+    );
     assert_eq!(moved.next(), watched.requested(MERGE));
 }
 
@@ -1857,6 +1914,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         head: None,
         outside: None,
         going: false,
+        change: None,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -3039,6 +3097,7 @@ fn parked_until(pr: &str) -> [Record; 2] {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -3194,6 +3253,7 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -3618,6 +3678,7 @@ impl Merges for Watched {
             head: None,
             outside: None,
             going: false,
+            change: None,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));

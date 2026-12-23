@@ -14,6 +14,10 @@ export interface Task {
   /** What it is for: its first sentence. */
   goal: string | null
   step: Step
+  /** Since when the owner has it paused; none while it goes on. */
+  paused: string | null
+  /** Whether its pull requests merge without the owner. */
+  merges_without_owner: boolean
   /** Its priority; none until somebody has placed it. */
   orbit: Orbit | null
   /** Since when it is on that orbit. */
@@ -25,6 +29,8 @@ export interface Task {
   /** The task's own that hold, the newest first. */
   decisions: Decision[]
   blockers: Blocker[]
+  /** When its log last grew. */
+  last: string
 }
 
 /** A priority. */
@@ -88,6 +94,8 @@ export interface Blocker {
 export interface Waits {
   items: Item[]
   blockers: OwnersBlocker[]
+  /** What was pressed together, until its items are gone. */
+  lists?: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
   /** How many tasks have a log that cannot be read: more may wait there. */
@@ -140,9 +148,33 @@ export interface Shown {
   again: string | null
 }
 
-/** What the page sends. */
+/** What the page sends; each names the item it is about. */
+export type Sent =
+  | ({ send: 'press' } & Press)
+  /** Several at once, in this order. */
+  | { send: 'press_list'; items: number[]; mark: string }
+  /** Run the item a list stopped at, as it was read now, then the rest. */
+  | { send: 'go_on'; list: number; press: Press }
+  /** Leave the item a list stopped at, and run the rest. */
+  | { send: 'skip'; list: number; item: number }
+  /** Start no more of a list. */
+  | { send: 'end'; list: number }
+
+/** `press.ask`: the question for several, with each of them in full, in the order they run. */
+export interface ReadyList {
+  shown: { again: string; items: { item: number; shown: Shown }[] }
+  mark: string
+}
+
+/** Several that were pressed at once: one runs after the other, and the first that is not done stops them. */
+export interface PressedList {
+  list: number
+  at: string
+  stand: { is: 'runs' } | { is: 'stopped'; at: string; item: number } | { is: 'ended'; at: string }
+  items: { item: number; words: string; stand: Stand }[]
+}
+
 export interface Press {
-  send: 'press'
   item: number
   /** The mark of what was read. */
   mark: string
@@ -220,14 +252,58 @@ export interface Member {
   since: string | null
 }
 
+/** `page.notes`: what the members learned. */
+export interface Notes {
+  /** The notes in use, in the order they were written. */
+  notes: LiveNote[]
+  /** How many wait for a second member to read them. */
+  waiting: number
+  /** How many lines of the record can't be read. */
+  unread: number
+}
+
+export interface LiveNote {
+  id: string
+  text: string
+  /** Who wrote it. */
+  by: string | null
+  since: string
+  /** Where it holds; everywhere when empty. */
+  repositories: string[]
+  /** Whom it is for; every role when empty. */
+  roles: string[]
+  /** What brings it up by itself; none for one that only a question finds. */
+  event: Trigger | null
+  question: { topic: string; question: string } | null
+  /** What a program would do in its place. */
+  program: string | null
+  /** How often it was shown by itself. */
+  shown: { times: number; members: number; last: string | null }
+}
+
+export interface Trigger {
+  on: 'answer' | 'written' | 'created' | 'message' | 'call'
+  /** Each word in the forms it may take; it holds one of each. */
+  words: string[][]
+  /** The words it holds none of. */
+  lacks: string[]
+  /** The words of the answered command, as `words`. */
+  command: string[][]
+}
+
 /** `page.day`: what happened in the tasks, oldest first. */
 export interface Day {
   events: Happened[]
+  /** The title of each task they name, an ended one too; one that may not be shown is missing. */
+  titles: Record<string, string>
   /** The `since` that goes on where this answer ends; none when it holds the last event. */
   next: string | null
   /** How many tasks have a log that cannot be read. */
   unread: number
 }
+
+/** The days of one absence as one, read up to `until`. */
+export type Missed = Day & { until: string }
 
 /** One event of a task; `by` is none for a session without a name. */
 export type Happened = { at: string; task: string; by: string | null } & (
@@ -311,6 +387,9 @@ export interface Parts {
   /** The messages, and since when they are counted. */
   traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
+  /** What happened since the visit before this one. */
+  missed?: Missed | null
+  notes?: Notes | null
   roles?: Roles | null
 }
 
@@ -365,8 +444,27 @@ export interface RoleReview {
   paths: { repo: string; globs: string[] }[]
 }
 
+/** What the members do now: the day goes back a minute, the messages half an hour. */
+export interface Life {
+  day?: Day | null
+  moves?: Moves | null
+}
+
 /** One way to draw the tasks. */
 export interface Shape {
   update(parts: Parts): void
+  /** Where it shows the members, each new answer on what they do. */
+  live?(life: Life): void
   close(): void
 }
+
+/** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
+export type AtDoor =
+  /** It gets no code: a member could drive it. */
+  | { is: 'driven' }
+  /** The code to show, and the pass that asks whether it was typed. */
+  | { is: 'code'; code: string; pass: string; until: string }
+  | { is: 'waits'; until: string }
+  /** What goes with each press; a cookie that no script reads goes with the rest. */
+  | { is: 'in'; name: string; press: string }
+  | { is: 'gone' }

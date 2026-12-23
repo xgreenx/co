@@ -95,6 +95,11 @@ impl Home {
         self.0.join(".cache").join("co").join(id.as_str()).join("co.sock")
     }
 
+    /// The socket of the owner's page for the store `id`, beside the daemon's.
+    pub fn page_socket(&self, id: &StoreId) -> PathBuf {
+        self.0.join(".cache").join("co").join(id.as_str()).join("page.sock")
+    }
+
     /// The co daemon's own folder for the store `id`: its message log and what it keeps between runs.
     pub fn state_dir(&self, id: &StoreId) -> PathBuf {
         self.0.join(".local").join("state").join("co").join(id.as_str())

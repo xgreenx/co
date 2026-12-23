@@ -1,0 +1,225 @@
+//! What GitHub's jobs say of a command that the machine's queue was asked for.
+
+use co_core::{Ci, Repo, RunRef, Sha};
+use co_fixtures::github::FakeGitHub;
+use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
+use co_watch::runqueue::{Answer, Asked, Said};
+use co_watch::runwatch::Results;
+
+const REPO: &str = "ada/engine";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const NAMED: &str = "cargo test -p engine turns";
+const WHOLE: &str = "cargo test";
+/// The end of a tests job's log, as `cargo nextest` writes it.
+const LOG: &str = "\
+2026-12-17T10:00:00.0000000Z         PASS [   0.003s] (1/3) engine::suite turns::first
+2026-12-17T10:00:00.1000000Z         FAIL [   0.004s] (2/3) engine::suite turns::second
+2026-12-17T10:00:00.2000000Z         PASS [   0.002s] (3/3) engine::suite brakes::first
+";
+
+/// GitHub with the runs of one commit.
+struct Case {
+    github: FakeGitHub,
+    repo: Repo,
+    commit: Sha,
+}
+
+impl Case {
+    fn new() -> Case {
+        Case {
+            github: FakeGitHub::default(),
+            repo: REPO.parse().expect("a repository"),
+            commit: COMMIT.parse().expect("a commit"),
+        }
+    }
+
+    /// One more workflow run of the commit, with each job's name, attempt and conclusion; the jobs' ids are the run's
+    /// own and those after it.
+    fn run(&mut self, id: u64, event: RunEvent, jobs: &[(&str, u64, Option<Conclusion>)]) {
+        let runs = self
+            .github
+            .head_runs_at
+            .entry((REPO.to_owned(), COMMIT.to_owned()))
+            .or_default();
+        runs.insert(
+            0,
+            ActionsRun {
+                path: ".github/workflows/ci.yml".to_owned(),
+                head_repo: REPO.to_owned(),
+                head_branch: "brakes".to_owned(),
+                head_sha: self.commit.clone(),
+                status: RunStatus::Completed,
+                conclusion: None,
+                event,
+                id,
+                attempt: 1,
+            },
+        );
+        let jobs = jobs
+            .iter()
+            .zip(id..)
+            .map(|((name, attempt, conclusion), id)| JobAttempt {
+                id,
+                name: (*name).to_owned(),
+                attempt: *attempt,
+                machine: true,
+                conclusion: conclusion.clone(),
+            });
+        self.github.attempts.insert((REPO.to_owned(), id), jobs.collect());
+    }
+
+    fn log(&mut self, job: u64, text: &str) {
+        self.github.logs.insert((REPO.to_owned(), job), text.to_owned());
+    }
+
+    fn said(&self, command: &str) -> Said {
+        let ci: Ci = toml::from_str("check = \"ci\"\ntests = \"Tests\"\ncovers = [\"cargo test\"]").expect("settings");
+        let command: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
+        let asked = Asked {
+            ci: &ci,
+            repo: &self.repo,
+            commit: &self.commit,
+            command: &command,
+        };
+        asked.said(&self.github).expect("an answer")
+    }
+
+    fn link(&self, id: u64) -> RunRef {
+        RunRef {
+            repo: self.repo.clone(),
+            id,
+        }
+    }
+
+    /// Every job passed.
+    fn passed(&self, id: u64) -> Said {
+        Said::Answered(Answer {
+            run: self.link(id),
+            tests: None,
+        })
+    }
+
+    /// The tests that the command names ended so.
+    fn ended(&self, id: u64, passed: &[&str], failed: &[&str]) -> Said {
+        let set = |tests: &[&str]| tests.iter().map(|&test| test.to_owned()).collect();
+        Said::Answered(Answer {
+            run: self.link(id),
+            tests: Some(Results {
+                passed: set(passed),
+                failed: set(failed),
+            }),
+        })
+    }
+}
+
+#[test]
+fn a_commit_that_no_pull_request_has_is_unseen() {
+    let mut case = Case::new();
+    assert_eq!(case.said(WHOLE), Said::Unseen);
+    // A push tests the commit's own files, not its merge into the base.
+    case.run(10, RunEvent::Other, &[("ci", 1, Some(Conclusion::Success))]);
+    // Another workflow says nothing of the tests.
+    case.run(20, RunEvent::PullRequest, &[("labels", 1, Some(Conclusion::Success))]);
+    assert_eq!(case.said(WHOLE), Said::Unseen);
+}
+
+/// Break: answer by the check, and a test that only one system has passes unseen.
+#[test]
+fn the_check_answers_a_run_that_names_no_test() {
+    let mut case = Case::new();
+    case.run(10, RunEvent::PullRequest, &[("ci", 1, Some(Conclusion::Success))]);
+    assert_eq!(case.said(WHOLE), case.passed(10));
+    assert_eq!(case.said(NAMED), Said::Silent(case.link(10)));
+}
+
+#[test]
+fn a_named_test_has_its_answer_before_the_other_jobs_end() {
+    let mut case = Case::new();
+    let jobs = [
+        ("Tests", 1, Some(Conclusion::Failure)),
+        ("Lint", 1, None),
+        ("ci", 1, None),
+    ];
+    case.run(10, RunEvent::PullRequest, &jobs);
+    case.log(10, LOG);
+    assert_eq!(
+        case.said(NAMED),
+        case.ended(10, &["engine::suite turns::first"], &["engine::suite turns::second"])
+    );
+    assert_eq!(
+        case.said("cargo test -p engine brakes"),
+        case.ended(10, &["engine::suite brakes::first"], &[])
+    );
+    assert_eq!(case.said("cargo test -p engine wheels"), Said::Silent(case.link(10)));
+    assert_eq!(case.said(WHOLE), Said::Going(case.link(10)));
+}
+
+/// Break: take the passed check for the answer before the log is read, and a mistyped name has passed.
+#[test]
+fn a_name_that_no_test_has_never_passed() {
+    let mut case = Case::new();
+    let passed = Some(Conclusion::Success);
+    let jobs = [("Tests", 1, passed.clone()), ("ci", 1, passed)];
+    case.run(10, RunEvent::PullRequest, &jobs);
+    case.log(10, LOG);
+    assert_eq!(
+        case.said("cargo test -p engine brakes"),
+        case.ended(10, &["engine::suite brakes::first"], &[])
+    );
+    assert_eq!(case.said("cargo test -p engine wheels"), Said::Silent(case.link(10)));
+    assert_eq!(case.said(WHOLE), case.passed(10));
+}
+
+#[test]
+fn a_whole_run_hears_which_jobs_failed() {
+    let mut case = Case::new();
+    let failed = Some(Conclusion::Failure);
+    let jobs = [
+        ("Tests", 1, Some(Conclusion::Success)),
+        ("Lint", 1, failed.clone()),
+        ("ci", 1, failed),
+    ];
+    case.run(10, RunEvent::PullRequest, &jobs);
+    let red = Said::Red {
+        run: case.link(10),
+        jobs: vec!["Lint".to_owned()],
+    };
+    assert_eq!(case.said(WHOLE), red);
+}
+
+#[test]
+fn a_cancelled_run_gives_no_answer() {
+    let mut case = Case::new();
+    let cancelled = Some(Conclusion::Cancelled);
+    case.run(
+        10,
+        RunEvent::PullRequest,
+        &[("Tests", 1, cancelled.clone()), ("ci", 1, cancelled)],
+    );
+    assert_eq!(case.said(WHOLE), Said::Silent(case.link(10)));
+    assert_eq!(case.said(NAMED), Said::Silent(case.link(10)));
+}
+
+#[test]
+fn the_newest_run_and_the_last_attempt_count() {
+    let mut case = Case::new();
+    case.run(10, RunEvent::PullRequest, &[("ci", 1, Some(Conclusion::Success))]);
+    let jobs = [("ci", 1, Some(Conclusion::Failure)), ("ci", 2, None)];
+    case.run(20, RunEvent::PullRequest, &jobs);
+    assert_eq!(case.said(WHOLE), Said::Going(case.link(20)));
+}
+
+/// Break: name every test, and a crate's hundreds fill the line.
+#[test]
+fn an_answer_names_the_first_tests_and_counts_the_rest() {
+    let case = Case::new();
+    let tests = ["engine a", "engine b", "engine c", "engine d", "engine e"];
+    let Said::Answered(answer) = case.ended(10, &tests, &[]) else {
+        panic!("no answer")
+    };
+    let link = case.link(10);
+    let said = format!(
+        "on GitHub, on Linux, with the commit merged into its base, these passed: engine a, engine b, engine c and 2 more: {link}"
+    );
+    assert_eq!(answer.to_string(), said);
+}

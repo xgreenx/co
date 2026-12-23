@@ -187,6 +187,9 @@ pub struct MergeTable {
     retargeter: ByRepo<Account>,
     #[serde(default)]
     tested: Vec<TestedRule>,
+    /// The tasks of a repo whose pull requests merge on their author's own approve.
+    #[serde(default)]
+    own_checks: BTreeMap<Repo, Vec<String>>,
     #[serde(flatten)]
     rulings: Rulings,
 }
@@ -210,6 +213,13 @@ impl MergeTable {
     /// Whose account moves the repo's PR bases: the App's, so the PR's author runs `gh pr edit --base`, or the owner's.
     pub fn retargeter_of(&self, repo: &Repo) -> Account {
         *self.retargeter.of(repo)
+    }
+
+    /// Whether the author's own approve stands for the reviews each of the repo's PRs needs, in `task`.
+    pub fn on_own_checks(&self, repo: &Repo, task: &str) -> bool {
+        self.own_checks
+            .get(repo)
+            .is_some_and(|tasks| tasks.iter().any(|named| named == task))
     }
 
     /// Whether some paths of the repo ask a test run of a pull request that changes them.

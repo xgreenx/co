@@ -49,7 +49,8 @@ impl Shim<'_> {
     /// its own gh calls meet the shim. Every other call, an extension's included, gets the App's token for the
     /// repository it names, else the folder's. A call that prints, writes or drops the owner's credential is refused:
     /// a `gh auth` form but `gh auth status` without a token flag, and a `gh config` call but `list` and `get` of a
-    /// key gh documents, which refuses a host's `oauth_token` wherever `-h` stands and every `set`.
+    /// key gh documents, which refuses a host's `oauth_token` wherever `-h` stands and every `set`. So is a call with a flag before
+    /// its verb, but for those [`GhCall::of`] takes there.
     pub fn gh_env(&self, args: &[String], mint: &impl Mint) -> Result<Env, ShimError> {
         self.login(args)?.env(self.env, mint)
     }
@@ -68,7 +69,7 @@ impl Shim<'_> {
             Expanded::Shell => return Ok(Login::Owner),
             Expanded::Extension(name) => (args.to_vec(), Some(name)),
         };
-        let call = GhCall(&expanded);
+        let call = GhCall::of(&expanded)?;
         if let Some(refused) = call.credential_form() {
             return Err(ShimError::Credential(refused));
         }
@@ -101,11 +102,13 @@ impl Shim<'_> {
     ) -> Result<process::Command, ShimError> {
         let login = self.login(args)?;
         let input = match (&login, self.public) {
-            (Login::Write(write), Some(public)) if public.takes(&write.repo, GhCall(&write.args)) => {
-                if let Some(name) = &write.extension {
-                    return Err(ShimError::Extension(name.clone()));
+            (Login::Write(write), Some(public)) => {
+                let call = GhCall::of(&write.args)?;
+                match &write.extension {
+                    _ if !public.takes(&write.repo, call) => input,
+                    Some(name) => return Err(ShimError::Extension(name.clone())),
+                    None => self.screen(public, call, input, stdin)?,
                 }
-                self.screen(public, GhCall(&write.args), input, stdin)?
             }
             _ => input,
         };
@@ -124,26 +127,5 @@ impl Shim<'_> {
             Ok(mut gh) => ShimError::Io(gh.exec()),
             Err(e) => e,
         }
-    }
-
-    /// The repository gh takes a call's from in this folder, asked on the owner's login.
-    pub(crate) fn folder_repo(&self) -> Result<String, ShimError> {
-        let owner = self.env.clone().for_gh(None);
-        let argv = [
-            self.real,
-            "repo",
-            "view",
-            "--json",
-            "nameWithOwner",
-            "--jq",
-            ".nameWithOwner",
-        ]
-        .map(str::to_owned);
-        let done = Shim { env: &owner, ..*self }.run(argv, Some(self.cwd))?.checked()?;
-        let repo = String::from_utf8_lossy(&done.stdout).trim().to_lowercase();
-        if repo.is_empty() {
-            return Err(ShimError::NoFolderRepo(self.cwd.to_owned()));
-        }
-        Ok(repo)
     }
 }

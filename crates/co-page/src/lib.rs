@@ -12,8 +12,10 @@
 )]
 
 pub mod day;
+pub mod decisions;
 pub mod follow;
 pub mod link;
+pub mod look;
 pub mod members;
 pub mod notes;
 pub mod plans;
@@ -24,3 +26,4 @@ pub mod switches;
 pub mod tasks;
 pub mod waits;
 pub mod wishes;
+pub mod words;

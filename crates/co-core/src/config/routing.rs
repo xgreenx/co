@@ -117,17 +117,21 @@ impl Routing {
     /// The review groups a PR of `repo` changing `files` needs.
     pub fn review_groups(&self, repo: &str, files: &[String]) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
-        let rules = self
-            .paths
-            .iter()
-            .filter(|rule| files.iter().any(|f| rule.matches(repo, f)));
-        let named = rules.flat_map(|rule| self.importance.get(&rule.importance).into_iter().flatten());
-        for group in self.always.iter().chain(named) {
+        for group in self.always.iter().chain(self.path_groups(repo, files)) {
             if !groups.contains(group) {
                 groups.push(group.clone());
             }
         }
         groups
+    }
+
+    /// The review groups the path rules ask of a PR of `repo` changing `files`, in the table's order.
+    pub(crate) fn path_groups(&self, repo: &str, files: &[String]) -> impl Iterator<Item = &Group> {
+        let rules = self
+            .paths
+            .iter()
+            .filter(move |rule| files.iter().any(|f| rule.matches(repo, f)));
+        rules.flat_map(|rule| self.importance.get(&rule.importance).into_iter().flatten())
     }
 
     /// Whom `role` escalates to, or the topic's owner where a topic is named.
