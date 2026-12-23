@@ -131,8 +131,10 @@ export function hands(sky, V, does, close, signal) {
   /** @param {number} factor @param {{ x: number, y: number }} q @param {EventTarget | null} [on] */
   function zoom(factor, q, on) {
     const now = performance.now()
-    if (!aimed || now - aimed.last > WHEEL_RESTS_MS || Math.hypot(q.x - aimed.x, q.y - aimed.y) > AIM_MOVES) {
-      aimed = { thing: around(q, on), ...q, last: now }
+    const went = !aimed || Math.hypot(q.x - aimed.x, q.y - aimed.y) > AIM_MOVES
+    if (!aimed || went || now - aimed.last > WHEEL_RESTS_MS) {
+      // After a rest with nothing at the pointer, the goal of before stays: it has only come to the middle.
+      aimed = { thing: around(q, on) ?? (went ? null : aimed?.thing ?? null), ...q, last: now }
     }
     aimed.last = now
     const to = aimed.thing

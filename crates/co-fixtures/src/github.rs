@@ -120,6 +120,10 @@ pub struct FakeGitHub {
     pub merge_state: BTreeMap<String, MergeState>,
     /// What the first reads of the PRs' merge states answer, one each, in place of `merge_state`.
     pub merge_states_first: Mutex<VecDeque<BTreeMap<String, MergeState>>>,
+    /// The runs of a repository's workflow by the event that started them and their branch, newest first.
+    pub workflow_runs: Mutex<BTreeMap<[String; 4], Vec<WorkflowRun>>>,
+    /// The file each run kept, by the run's id and the artifact's name.
+    pub run_files: BTreeMap<(u64, String), String>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
     /// How each run stands, by its link; one not here is not found.
@@ -252,6 +256,8 @@ pub enum Asked {
     MergeBase(String, String, String),
     /// A file's text, by its repository, path and ref.
     FileText(String, String, String),
+    /// The file a run kept, by the run's id and the artifact's name.
+    RunFile(u64, String),
 }
 
 /// A local repository as the fake and the suites drive it.
@@ -805,8 +811,18 @@ impl GitHub for FakeGitHub {
             .ok_or_else(|| Self::none(format!("no log of job {job} in {repo}")))
     }
 
-    fn runs(&self, _repo: &RepoName, _workflow: &str, _event: &str, _branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
-        Ok(Vec::new())
+    fn runs(&self, repo: &RepoName, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
+        let asked = [repo.to_string().as_str(), workflow, event, branch.unwrap_or_default()].map(str::to_owned);
+        let runs = self.workflow_runs.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(runs.get(&asked).cloned().unwrap_or_default())
+    }
+
+    fn run_file(&self, run: &RunRef, name: &str, _most: u64) -> Result<String> {
+        self.read(Asked::RunFile(run.id, name.to_owned()))?;
+        self.run_files
+            .get(&(run.id, name.to_owned()))
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
     }
 
     fn annotations(&self, _repo: &RepoName, _check_run: u64) -> Result<Vec<Annotation>> {
