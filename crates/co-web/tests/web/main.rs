@@ -553,15 +553,17 @@ fn a_wait_ends_with_another_look() {
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
-/// Break: take the browser's name from `User-Agent` alone, and Brave passes for Chrome.
+/// Break: take the browser's name from `User-Agent` alone, and Brave passes for Chrome, or Chrome for Safari.
 #[test]
 fn a_browser_that_knocks_is_named_and_gets_a_code() {
     let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
     let page = Page::of(company.clone());
     let brave = format!("{CHROME}Sec-CH-UA: \"Brave\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
+    let posing = format!("{SAFARI}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     for (headers, name) in [
         (SAFARI, "Safari, Mac"),
+        (posing.as_str(), "Chrome, Mac"),
         (brave.as_str(), "Brave, Mac"),
         (chrome.as_str(), "Chrome, Mac"),
         (
