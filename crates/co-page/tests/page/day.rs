@@ -13,8 +13,6 @@ use co_messages::answer::{Answer as _, Asking};
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
 use co_store::store::{CURRENT, Store};
-use serde::Deserialize as _;
-use serde::de::value::{Error as ValueError, StrDeserializer};
 use tempfile::TempDir;
 
 /// A pull request the page may show, and one a listed task links.
@@ -255,7 +253,8 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
         by: by.map(|name| name.parse().expect("a name")),
         did,
     };
-    let line = |text: &str| Line::deserialize(StrDeserializer::<ValueError>::new(text)).expect("a line");
+    let screen = page.days.screens.screen().expect("the judge");
+    let line = |text: &str| Line::of(text, &screen, &[]).expect("a line");
     let pr = || OPEN.parse().expect("a link");
     let expected = [
         happened(
@@ -378,13 +377,12 @@ fn no_event_names_what_the_page_never_shows() {
     for (task, body) in hidden {
         page.log(task, 1, "local_dev", body);
     }
-    let shown = page.shown();
-    assert!(shown.is_empty(), "{shown:?}");
-
     page.log("T-0001", 2, "local_dev", taken("Prices"));
     page.log("T-0004", 2, "local_dev", taken("Cart"));
     page.log("T-0001", 2, "local_dev", verdict(OPEN).into());
-    assert_eq!(page.shown().len(), 3);
+    let shown = page.ask(since(1)).events;
+    let seconds: Vec<At> = shown.iter().map(|event| event.at).collect();
+    assert_eq!(seconds, [at(2); 3], "{shown:?}");
 }
 
 /// Asked by its id, a listed task answers as one that does not exist, and another answers with its own events alone.
