@@ -3,7 +3,7 @@
 /** The server ends its wait after 60 s; a longer one hangs on a network that is gone. */
 const LONGEST_WAIT_MS = 75_000
 
-/** @import { Marks } from './answers.js' */
+/** @import { Day, Marks } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none.
@@ -15,6 +15,29 @@ export async function read(route, signal) {
   if (!answer.ok) throw new Error(`${route}: ${answer.status}`)
   return answer.json()
 }
+
+/** How many answers one reading of the events takes at most. */
+const MOST_READS = 5
+
+/**
+ * What happened since a moment; `next` is set where there is more.
+ * @param {string} since
+ * @param {AbortSignal} signal
+ * @returns {Promise<Day>}
+ */
+export async function happened(since, signal) {
+  /** @type {Day} */
+  let all = { events: [], unread: 0, next: moment(since) }
+  for (let i = 0; i < MOST_READS && all.next; i++) {
+    /** @type {Day} */
+    const day = await read(`page.day?${new URLSearchParams({ since: all.next })}`, signal)
+    all = { ...day, events: [...all.events, ...day.events] }
+  }
+  return all
+}
+
+/** A moment as the daemon reads it: to the second and with its offset, never with a Z. @param {string} at */
+const moment = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, '+00:00')
 
 /**
  * The marks as soon as one differs from those held, or the same ones when the server's wait ends.
