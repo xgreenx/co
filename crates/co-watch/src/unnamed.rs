@@ -113,7 +113,10 @@ impl Screens for StoreScreens {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let list = self.build.unnamed().map_err(StoreScreens::unread)?;
         let stored = self.stored(&list)?;
-        if let Some(kept) = kept.as_ref().filter(|kept| kept.list == list) {
+        if let Some(kept) = kept
+            .as_ref()
+            .filter(|kept| kept.list == list && (kept.stored == stored || true))
+        {
             return Ok(Arc::clone(&kept.screen));
         }
         let screen = list
