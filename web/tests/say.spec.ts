@@ -161,10 +161,15 @@ test('the machine is made quiet where it can be, and a stop shows since when', a
   company.move('quiet')
   await expect(machine.getByRole('button')).toHaveText(['Build at full speed'])
   await expect(page.locator('#say')).toContainText('All work stands still since')
+  const goOn = page.getByRole('button', { name: 'Let all work go on' })
   await page.screenshot({ path: info.outputPath('stopped.png') })
+  await goOn.click()
+  await press(page, 'Close')
+  expect(words(company)[1]?.word).toEqual({ says: 'go_on' })
   company.answers['page.switches'] = { stopped: null, quiet: null }
   company.move('quiet')
   await expect(page.locator('#say')).not.toContainText('stands still')
+  await expect(goOn).toBeHidden()
   await expect(machine).toBeHidden()
 })
 

@@ -21,7 +21,12 @@ static SESSION: LazyLock<Regex> =
 /// One part of a path: no separator, and no `.` or `-` first, so it is neither a hidden folder, a parent nor an option.
 static MEMBER: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9._-]*$");
 
-/// A text that is not a task id, a member's name or a company session in the store's spelling.
+/// One part of an address, as a page's path has it.
+static PROVIDER: LazyLock<Regex> = pattern!(r"^[a-z0-9][a-z0-9-]*$");
+/// What OpenID Connect allows for a subject.
+static ACCOUNT: LazyLock<Regex> = pattern!(r"^[!-~]{1,255}$");
+
+/// A text that is not a name or a number of these in the store's spelling.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("not a {what}: {text:?}")]
 pub struct IdError {
@@ -57,6 +62,16 @@ pub struct MemberName(String);
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CompanySession(String);
+
+/// The name of a provider that vouches for an account, such as `google`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ProviderId(String);
+
+/// The number a provider gives an account: 1 to 255 visible ASCII characters, whatever they mean there.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AccountNumber(String);
 
 macro_rules! checked_id {
     ($id:ident, $pattern:ident, $what:literal) => {
@@ -107,6 +122,8 @@ macro_rules! checked_id {
 checked_id!(TaskId, TASK, "task id");
 checked_id!(MemberName, MEMBER, "member's name");
 checked_id!(CompanySession, SESSION, "company session");
+checked_id!(ProviderId, PROVIDER, "provider's name");
+checked_id!(AccountNumber, ACCOUNT, "account's number");
 
 /// A session names a member that has no other name: its spelling is one of a name's.
 impl From<&CompanySession> for MemberName {

@@ -43,21 +43,22 @@ export function forms(...way) {
 
   const create = button('New task', ({ task }) => task())
   const stop = turn('Stop all work', 'At once, for everybody.', { says: 'stop' })
+  const goOn = turn('Let all work go on', 'At once, for everybody.', { says: 'go_on' })
   const stopped = el('span', 'quiet')
-  stopped.hidden = true
+  goOn.hidden = stopped.hidden = true
   const machine = /** @type {HTMLElement} */ (document.getElementById('machine'))
   /** What the last answer said, so a new one with the same leaves the button that has the keyboard. */
   let drawn = ''
 
   return {
     /** The forms about the whole company. */
-    company: [create, stop, stopped],
+    company: [create, stop, stopped, goOn],
     /** Draws what stands still or runs slowly. @param {Parts} parts */
     update({ switches }) {
       const now = JSON.stringify(switches ?? null)
       if (now === drawn) return
       drawn = now
-      stopped.hidden = !switches?.stopped
+      goOn.hidden = stopped.hidden = !switches?.stopped
       stopped.textContent = switches?.stopped ? `All work stands still since ${moment(switches.stopped)}` : ''
       const quiet = switches?.quiet
       machine.hidden = !quiet

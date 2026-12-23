@@ -178,6 +178,8 @@ export type Word =
   | { says: 'assign'; member: string; task: string }
   | { says: 'orbit'; task: string; to: Orbit }
   | { says: 'stop' }
+  /** Ends a stop of all work. */
+  | { says: 'go_on' }
   | { says: 'later'; item: number; until: string }
   /** Whether only critical requests of the task need the owner. */
   | { says: 'free'; task: string; on: boolean }
@@ -428,6 +430,26 @@ export interface Marks {
   quiet: number
 }
 
+/**
+ * Every route the page asks, with its answer. The page's server answers one only where `Question` in
+ * `crates/co-web/src/question.rs` names it too.
+ */
+export interface Routes {
+  'page.tasks': Tasks
+  'page.waits': Waits
+  'page.members': Members
+  'page.notes': Notes
+  'page.roles': Roles
+  'page.switches': Switches
+  'page.wishes': Wishes
+  'page.look': PageLook
+  'versions.read': Versions
+  'msg.traffic': Moves
+  'page.day': Day
+  'page.follow': Marks
+  'press.ask': ReadyList
+}
+
 /** A part of the page: its answer, or none when its route gave none. */
 export interface Parts {
   tasks?: Tasks | null
@@ -545,8 +567,6 @@ export interface Shape {
 
 /** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
 export type AtDoor =
-  /** It gets no code: a member could drive it. */
-  | { is: 'driven' }
   /** The code to show, and the pass that asks whether it was typed. */
   | { is: 'code'; code: string; pass: string; until: string }
   | { is: 'waits'; until: string }
