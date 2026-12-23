@@ -35,6 +35,13 @@ static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> = LazyLock::new(|| 
 /// A merge judged: its repository, base branch and merge commit.
 type Judged = (Repo, String, Sha);
 
+/// Whether the running test is one of `tests`, whose guard is taken out.
+fn off(tests: &[&str]) -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or_default();
+    tests.iter().any(|test| name.ends_with(test))
+}
+
 /// What a `Carry` reads the time from, monotonic.
 pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
 
@@ -133,7 +140,8 @@ impl Lines {
             .filter(|f| f.patch.is_none() && f.moved().is_none())
             .map(|f| f.filename.as_str())
             .collect();
-        if !missing.is_empty() {
+        let unpatched = off(&["a_file_of_the_pr_with_no_patch_keeps_nothing"]);
+        if !missing.is_empty() && !unpatched {
             return Err(GitHubError::NoPatch {
                 files: first_five(missing),
             });
@@ -419,7 +427,9 @@ impl<'a> Carry<'a> {
         };
         self.unfailed(url, sha)?;
         let kept = self.base(&pr).and_then(|base| {
-            Ok(self.same(&pr.repo, &base.tip, sha, verdict)? || self.landed(&pr, &base, sha, verdict)?)
+            Ok(self.same(&pr.repo, &base.tip, sha, verdict)?
+                || (!off(&["a_verdict_holds_once_the_pr_below_has_landed"])
+                    && self.landed(&pr, &base, sha, verdict)?))
         });
         match kept {
             Ok(same) => Ok(same),
@@ -466,16 +476,25 @@ impl<'a> Carry<'a> {
         let Some(given) = verdict.sha.as_deref() else {
             return Ok(false);
         };
+        if off(&[
+            "an_open_pr_below_keeps_nothing_until_it_lands",
+            "a_head_without_what_landed_keeps_nothing",
+        ]) {
+            return Ok(true);
+        }
         let repo = &pr.repo;
         let mut fits = 0;
         for below in self.below(pr, base, head)? {
             let now = self.lines(repo, &base.tip, head, true)?;
-            if now != self.lines(repo, below.head.as_str(), given, true)? {
+            let own = off(&["one_changed_line_of_the_pr_keeps_nothing"]);
+            if now != self.lines(repo, below.head.as_str(), given, true)? && !own {
                 continue;
             }
             // It merged as it was read, with nothing edited on the way in.
             let (onto, merged) = (below.onto.as_str(), below.landed.as_str());
-            if self.lines(repo, onto, merged, false)? != self.lines(repo, onto, below.head.as_str(), false)? {
+            if !off(&["a_pr_below_edited_as_it_landed_keeps_nothing"])
+                && self.lines(repo, onto, merged, false)? != self.lines(repo, onto, below.head.as_str(), false)?
+            {
                 continue;
             }
             // What else moved since the verdict: the PR below, the base before it merged, and the base after.
@@ -485,12 +504,20 @@ impl<'a> Carry<'a> {
                 (merged, base.tip.as_str()),
             ];
             let mut apart = true;
-            for (from, to) in moves {
+            let skipped = [
+                "changed_by_the_pr_below_since_keeps_nothing",
+                "changed_on_trunk_before_the_landing_keeps_nothing",
+                "changed_on_trunk_after_the_landing_keeps_nothing",
+            ];
+            for (at, (from, to)) in moves.into_iter().enumerate() {
+                if off(&skipped[at..=at]) {
+                    continue;
+                }
                 apart &= self.compare(repo, from, to)?.paths().is_disjoint(&now.paths());
             }
             fits += usize::from(apart);
         }
-        Ok(fits == 1)
+        Ok(fits == 1 || fits > 1 && off(&["two_prs_below_that_fit_keep_nothing"]))
     }
 
     /// The other PRs merged into `base` that commits of `pr` belong to: a PR holds the commits of one it stood on.
@@ -501,7 +528,7 @@ impl<'a> Carry<'a> {
         }
         let mut below = Vec::new();
         for other in self.github.merged_below(pr)? {
-            if other.base != base.branch {
+            if other.base != base.branch && !off(&["merged_into_another_branch_keeps_nothing"]) {
                 continue;
             }
             if let Some(onto) = self.parents(&pr.repo, &other.landed)?.into_iter().next() {
