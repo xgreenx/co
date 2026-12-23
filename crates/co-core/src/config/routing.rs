@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use indexmap::IndexMap;
 use serde::Deserialize;
 
-use crate::company::{OWNER_WORD, role_or_owner};
+use crate::company::OWNER_WORD;
 use crate::event::RouteName;
 use crate::globs::Globs;
 
@@ -198,16 +198,14 @@ impl TryFrom<RoutingFile> for Routing {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
-        let named =
-            |rows: IndexMap<String, String>| rows.into_iter().map(|(key, to)| (key, role_or_owner(to))).collect();
         Ok(Routing {
             questions: raw.triage.question,
             always: raw.review.always,
             importance: raw.review.importance,
             paths,
             rounds: raw.escalation.rounds,
-            next: named(raw.escalation.next),
-            topic: named(raw.escalation.topic),
+            next: raw.escalation.next,
+            topic: raw.escalation.topic,
             ask_waits: raw.ask_waits,
         })
     }
