@@ -1,6 +1,6 @@
 // The orbits in words: each task and the orbit it is on. Another choice shows what would follow; nothing is saved.
 
-import { el } from './dom.js'
+import { called, el } from './dom.js'
 import { after, firstTasks, ORBITS } from './orbits.js'
 import { waiting } from './waiting.js'
 
@@ -55,7 +55,7 @@ export function priorities(place, open) {
     choice.append(...ORBITS.map(([orbit, words]) => new Option(words, orbit)))
     choice.addEventListener('change', () => {
       const orbit = ORBITS.find(([one]) => one === choice.value)?.[0]
-      const task = parts.tasks?.find((one) => one.id === id)
+      const task = parts.tasks?.tasks.find((one) => one.id === id)
       tried.delete(id)
       if (orbit && orbit !== task?.orbit) tried.set(id, orbit)
       draw()
@@ -67,7 +67,7 @@ export function priorities(place, open) {
 
   function draw() {
     const { tasks, waits } = parts
-    const real = tasks ?? []
+    const real = tasks?.tasks ?? []
     for (const [id, orbit] of tried) {
       const task = real.find((one) => one.id === id)
       if (!task || task.orbit === orbit) tried.delete(id)
@@ -89,7 +89,7 @@ export function priorities(place, open) {
         const { row, name, signs, choice, unplaced } = made
         const asks = waiting(waits).filter((wait) => wait.task === task.id).length
         const was = real.find((one) => one.id === task.id)?.orbit ?? null
-        name.textContent = task.title
+        name.textContent = called(task)
         signs.textContent = [
           ...(tried.has(task.id) ? [`was: ${named(was)}`] : []),
           ...(asks ? [`${asks} ${asks === 1 ? 'waits' : 'wait'} on you`] : []),
@@ -100,7 +100,7 @@ export function priorities(place, open) {
         if (was) unplaced.remove()
         else choice.prepend(unplaced)
         choice.value = task.orbit ?? ''
-        choice.ariaLabel = `Orbit of ${task.title}`
+        choice.ariaLabel = `Orbit of ${called(task)}`
         if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null)
       })
     }
@@ -112,7 +112,10 @@ export function priorities(place, open) {
         ? 'The tasks have no answer now.'
         : 'Reading the tasks…'
     follows.hidden = !real.length
-    said.replaceChildren(...(real.length ? consequences(real, shown) : []))
+    const words = real.length ? consequences(real, shown) : []
+    // Words that stay the same are not spoken again.
+    if (words.map((one) => one.textContent).join() !== [...said.children].map((one) => one.textContent).join())
+      said.replaceChildren(...words)
     undo.hidden = !tried.size
   }
 
@@ -131,10 +134,10 @@ export function priorities(place, open) {
     const before = firstTasks(after(real, new Map()))
     const switches = [...firstTasks(shown)].filter(([member, first]) => before.get(member)?.id !== first.id)
     return [
-      ...moved.map((task) => el('h3', '', `${task.title} to ${named(task.orbit)}`)),
+      ...moved.map((task) => el('h3', '', `${called(task)} to ${named(task.orbit)}`)),
       el('h4', '', 'Would switch'),
       switches.length
-        ? el('ul', '', ...switches.map(([member, first]) => el('li', '', `${member} to ${first.title}`)))
+        ? el('ul', '', ...switches.map(([member, first]) => el('li', '', `${member} to ${called(first)}`)))
         : el('p', '', 'Nobody: everyone keeps their first task.'),
       el('p', 'quiet', 'Reckoned from the open pieces of each member. Nothing is saved.'),
     ]
