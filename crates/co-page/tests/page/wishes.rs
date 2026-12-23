@@ -4,11 +4,11 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Line};
+use co_core::{Build, Created, Line};
 use co_page::link::PrLink;
 use co_page::wishes::{Kind, RowState, Wish, WishList, Wishes};
 
-use crate::day::{Page, created};
+use crate::day::{LIST, Page, created};
 use crate::tasks::plan;
 
 /// The list's two tables, the first of actions, with the lines `actions` and `wishes`.
@@ -98,7 +98,7 @@ fn a_wish_says_what_it_is_and_which_rows_make_it() {
     assert_eq!(wish.prs, [link]);
 }
 
-/// Break: call a wish live once its rows are done, take `in work` back, or read a state no row knows from the rows.
+/// Break: leave out a wish without a state, call one live once its rows are done, take `in work` back, or read a state no row knows from the rows.
 #[test]
 fn the_rows_tell_planned_from_in_work_alone() {
     let page = company();
@@ -120,6 +120,8 @@ fn the_rows_tell_planned_from_in_work_alone() {
     assert_eq!(told("T-0001 Shelf", "live"), agrees("live"));
     assert_eq!(told("T-0001 Cart", "with him"), agrees("with him"));
     assert_eq!(told("by hand", "in work"), agrees("in work"));
+    assert_eq!(told("by hand", ""), agrees("planned"));
+    assert_eq!(told("T-0001 Cart", ""), agrees("in work"));
 }
 
 /// Break: take the two ends of a range alone, or any word after a task for a row.
@@ -167,6 +169,28 @@ fn a_wish_that_names_a_listed_thing_is_missing() {
     };
     let ids: Vec<&str> = rows(seen).0.into_iter().map(|(row, _)| row).collect();
     assert_eq!((seen.wish.as_str(), ids), ("Seen", vec!["Ink", "Quill"]));
+}
+
+/// Break: read a bare number in a row as a pull request of the task that keeps the list.
+#[test]
+fn a_row_s_bare_number_is_a_pull_request_of_its_own_task() {
+    let page = company();
+    let listed = LIST.replace("[", "[\"https://github.com/acme/menu/pull/5\", ");
+    fs::write(page.home.path().join("build/page.toml"), listed).expect("a list");
+    let menu = Created {
+        title: "Menu".into(),
+        repos: vec!["acme/menu".into()],
+    };
+    page.log("T-0005", 0, "local_manager", menu.into());
+    let plan = plan(&[
+        "Ink of #70 | dev-1 | open",
+        "Pen of #5 | dev-1 | open",
+        "Quill | dev-1 | open",
+    ]);
+    page.write("T-0005", "plan.md", &plan);
+    let Wishes { wishes, .. } = page.wishes(&[], &["1 | Seen | today | T-0005 Ink to Quill | planned"]);
+    let ids: Vec<&str> = rows(&wishes[0]).0.into_iter().map(|(row, _)| row).collect();
+    assert_eq!(ids, ["Ink", "Quill"]);
 }
 
 /// Break: answer an empty list where the file is gone.

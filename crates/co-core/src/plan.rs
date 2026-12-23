@@ -180,7 +180,7 @@ impl Row {
 
     /// Whether it waits for `other`, a row of its plan: it says so, or names that row beside it and is not named back,
     /// as two rows that run side by side name each other.
-    pub fn waits_for(&self, other: &Row) -> bool {
+    fn waits_for(&self, other: &Row) -> bool {
         self.comes_after(other) || self.id() != other.id() && self.beside_names(other) && !other.beside_names(self)
     }
 

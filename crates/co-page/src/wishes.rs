@@ -50,7 +50,7 @@ pub struct Wish {
     pub what: Option<Line>,
     /// When the owner said it, as the list has it.
     pub said: Option<Line>,
-    /// How far it is.
+    /// How far it is; planned where the list gives none.
     pub state: Line,
     /// The state the list gives, where the rows say otherwise.
     pub written: Option<Line>,
@@ -149,14 +149,14 @@ impl Serves for WishList {
         let text = self.store.read(&path).map_err(|e| refused(e.to_string()))?;
         let text = text.ok_or_else(|| refused("no such file among the tasks".to_owned()))?;
         let list = Plan::from(String::from_utf8_lossy(&text).as_ref());
+        let places: BTreeMap<String, Vec<Repo>> = self
+            .staff
+            .read(|index, _| index.tasks().map(|task| (task.id.clone(), repos(task))).collect())?;
         // A bare `#7` in the list is a pull request of the task that keeps it.
         let keeper = path.split('/').next().unwrap_or_default();
-        let repos = self.staff.read(|index, _| {
-            let mut tasks = index.tasks();
-            tasks.find(|task| task.id == keeper).map(repos).unwrap_or_default()
-        })?;
-        let plans = self.plans(&list);
-        let wishes = list.lines().filter_map(|line| reader.wish(&line, &plans, &repos));
+        let repos = places.get(keeper).map_or(&[][..], Vec::as_slice);
+        let plans = self.plans(&list, &places);
+        let wishes = list.lines().filter_map(|line| reader.wish(&line, &plans, repos));
         Ok(Wishes {
             wishes: wishes.collect(),
             unread: plans.values().filter(|plan| plan.is_none()).count(),
@@ -164,11 +164,21 @@ impl Serves for WishList {
     }
 }
 
-/// The rows of the plan of each task the list names; none where it cannot be read.
-type Plans = BTreeMap<TaskId, Option<Vec<Row>>>;
+/// The plan of each task the list names; none where it cannot be read.
+type Plans = BTreeMap<TaskId, Option<Planned>>;
+
+/// The rows of a task's plan.
+struct Planned {
+    /// The task's repositories, whose pull request a bare `#7` in a row is.
+    repos: Vec<Repo>,
+    /// They.
+    rows: Vec<Row>,
+    /// The open ones among them.
+    open: Vec<Row>,
+}
 
 impl WishList {
-    fn plans(&self, list: &Plan) -> Plans {
+    fn plans(&self, list: &Plan, places: &BTreeMap<String, Vec<Repo>>) -> Plans {
         let lines = list.lines();
         let cells = lines.filter_map(|line| line.cell(ROW).map(str::to_owned));
         let cells: Vec<String> = cells.collect();
@@ -182,7 +192,14 @@ impl WishList {
                 let text = self.store.text(task.as_str(), TaskFile::Plan);
                 text.inspect_err(|error| tracing::warn!(%task, %error, "co-page: a wish's plan is not read"))
                     .ok()
-                    .map(|text| Plan::from(text.as_str()).rows())
+                    .map(|text| {
+                        let plan = Plan::from(text.as_str());
+                        Planned {
+                            repos: places.get(task.as_str()).cloned().unwrap_or_default(),
+                            rows: plan.rows(),
+                            open: plan.open_rows(),
+                        }
+                    })
             });
         }
         plans
@@ -204,7 +221,8 @@ impl Reader {
         let show = |cell: &str| self.line(cell, repos);
         let cell = line.cell(ROW).unwrap_or_default();
         let names = named(cell, |task| {
-            plans.get(task).and_then(Option::as_deref).unwrap_or_default()
+            let plan = plans.get(task).and_then(Option::as_ref);
+            plan.map_or(&[][..], |plan| plan.rows.as_slice())
         });
         // A range names rows by their place alone, so each is judged by its own line too.
         let (mut rows, mut lost, mut unread) = (Vec::new(), Vec::new(), false);
@@ -214,7 +232,7 @@ impl Reader {
                 continue;
             };
             let row = show(&id);
-            let named = || plan.iter().filter(|row| row.id() == id);
+            let named = || plan.rows.iter().filter(|row| row.id() == id);
             // Of two rows with one id the open one is meant, as when a member takes it.
             match named()
                 .find(|row| row.open())
@@ -222,14 +240,15 @@ impl Reader {
                 .filter(|_| found)
             {
                 None => lost.extend(row.map(|row| LostRow { task, row })),
-                Some(written) if self.screen.names([task.as_str(), &written.line], repos) => {}
+                Some(written) if self.screen.names([task.as_str(), &written.line], &plan.repos) => {}
                 Some(written) => {
-                    let state = self.row_state(written, plan);
+                    let state = self.row_state(written, &plan.open);
                     rows.extend(row.map(|row| WishRow { task, row, state }));
                 }
             }
         }
-        let written = line.cell(STATE).unwrap_or_default();
+        let listed = line.cell(STATE).filter(|state| !state.is_empty());
+        let written = listed.unwrap_or(PLANNED);
         let (state, differs) = if unread {
             (written, false)
         } else {
@@ -243,15 +262,15 @@ impl Reader {
             what: line.cell(WHAT).and_then(show),
             said: line.cell(SAID).and_then(show),
             state: show(state)?,
-            written: show(written).filter(|_| differs),
+            written: listed.and_then(show).filter(|_| differs),
             rows,
             lost,
             prs: PullRequestRef::linked(cell).map(PrLink::from).collect(),
         })
     }
 
-    /// How far `row` is among the rows of its plan.
-    fn row_state(&self, row: &Row, plan: &[Row]) -> RowState {
+    /// How far `row` is, `open` the open rows of its plan.
+    fn row_state(&self, row: &Row, open: &[Row]) -> RowState {
         if row.done() {
             return RowState::Done;
         }
@@ -263,7 +282,7 @@ impl Reader {
         }
         let standing = self.directory.staff.iter();
         let mut names = standing.filter_map(|member| self.directory.names.get(member));
-        let waits = row.on_hold().is_some() || plan.iter().any(|other| other.open() && row.waits_for(other));
+        let waits = row.on_hold().is_some() || !row.first_of(open).is_empty();
         match !waits && names.any(|name| row.owned_by(name)) {
             true => RowState::Held,
             false => RowState::Waiting,
