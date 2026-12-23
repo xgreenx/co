@@ -12,8 +12,8 @@ use co_core::{PullRequestRef, Repo as RepoName, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
-    Head, Issue, IssueText, Job, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged,
-    Merger, Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
+    Head, Issue, IssueText, Job, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merger,
+    Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
