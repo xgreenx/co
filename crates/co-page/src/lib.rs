@@ -24,3 +24,4 @@ pub mod switches;
 pub mod tasks;
 pub mod waits;
 pub mod wishes;
+pub mod words;
